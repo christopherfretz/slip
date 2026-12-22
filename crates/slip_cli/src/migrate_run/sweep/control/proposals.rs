@@ -24,6 +24,13 @@ impl Engine<'_, '_> {
         })
     }
 
+    fn directive(&self, at: &Site) -> bool {
+        let Site::Range(r) = at else { return false };
+        self.context.table.directives.get(&r.path).is_some_and(|rows| {
+            rows.values().flatten().any(|&(lo, hi, ..)| (lo, hi) == (r.lo, r.hi))
+        })
+    }
+
     /// The next step of each refuted site. A step that no image can take is
     /// passed over, for the one after it, and does not hold up the others.
     pub(super) fn next_units(
@@ -44,6 +51,10 @@ impl Engine<'_, '_> {
             }
             // The original spelling is no answer while the entity moves.
             let moves = !l.subjects.is_disjoint(&self.movers);
+            // A directive names a scope, not the entity. Its original text
+            // is right where part of the namespace stays behind.
+            let last = (moves && self.directive(at) && *l.chosen() != Rung::Base)
+                .then_some(&Rung::Base);
             let next: VecDeque<_> = l
                 .rungs()
                 .iter()
@@ -51,6 +62,7 @@ impl Engine<'_, '_> {
                 .skip_while(|rung| *rung != l.chosen())
                 .skip(1)
                 .filter(|rung| !moves || **rung != Rung::Base)
+                .chain(last)
                 .map(|rung| (step(ladders, at, rung), at.clone(), rung.clone()))
                 .filter(|(delta, ..)| ledger.available(delta))
                 .collect();
