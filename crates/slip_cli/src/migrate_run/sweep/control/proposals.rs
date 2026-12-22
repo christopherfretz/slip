@@ -9,8 +9,10 @@ type Requests = BTreeMap<protocol::Digest, BTreeSet<protocol::Digest>>;
 #[derive(Clone)]
 pub(super) enum Change {
     Step(Site, Rung, Rung),
+    NewOnly(Box<new_only::Write>),
     Pair(Site, Split),
     Anchor(Site, BTreeSet<Digest>),
+    FileAnchor(Site),
     Soft { at: Site, kind: &'static str, cuts: Rc<AliasCuts>, predicted: bool },
 }
 
@@ -46,6 +48,11 @@ impl Engine<'_, '_> {
     fn install_with_slot(&mut self, change: &Change, round: u64) -> Option<(Delta, Option<Site>)> {
         let p = &mut *self.p;
         let (slots, kind) = match change {
+            Change::FileAnchor(at) => {
+                let (slot, anchor) = p.file_anchor(at, self.context).ok()?;
+                p.trials.anchors.insert(slot.clone(), anchor);
+                (BTreeSet::from([slot]), "namespace_anchor")
+            }
             Change::Anchor(at, readers) => {
                 let mut request = anchors::Request::default();
                 request.readers.clone_from(readers);
@@ -100,6 +107,14 @@ impl Engine<'_, '_> {
                 };
                 (slots, *kind)
             }
+            Change::NewOnly(write) => {
+                let l = p.ladders.sites.get_mut(&write.at)?;
+                if l != &write.before {
+                    return None;
+                }
+                l.clone_from(&write.after);
+                return Some((step(&p.ladders, &write.at, write.after.chosen()), None));
+            }
             Change::Step(at, rung, _) => {
                 return p.ladders.retry(at, rung).then(|| (step(&p.ladders, at, rung), None));
             }
@@ -113,6 +128,9 @@ impl Engine<'_, '_> {
         let mut slots = BTreeSet::new();
         for d in group {
             match self.changes.get(d) {
+                Some(Change::NewOnly(write)) => {
+                    p.ladders.sites.insert(write.at.clone(), write.before.clone());
+                }
                 Some(Change::Step(at, _, before)) => {
                     if !p.ladders.retry(at, before) {
                         return false;
@@ -121,7 +139,7 @@ impl Engine<'_, '_> {
                 Some(Change::Soft { at, kind: "wrap", .. }) => {
                     slots.extend(p.trials.wrap_slots(at));
                 }
-                Some(Change::Anchor(at, _)) => {
+                Some(Change::Anchor(at, _) | Change::FileAnchor(at)) => {
                     let Some((slot, _)) = p.trials.anchors.iter().find(|(_, a)| &a.origin == at)
                     else {
                         return false;
@@ -208,6 +226,7 @@ impl Engine<'_, '_> {
     }
 
     pub(super) fn next_units(&mut self, c: &Control, ledger: &protocol::Ledger) -> Vec<Unit> {
+        self.directive_forms.observe(c);
         let m = &c.judgment.evidence;
         m.frame.restore(self.p);
         // Keep the inverse recipes of accepted units only. In particular
@@ -219,6 +238,29 @@ impl Engine<'_, '_> {
             let Some(l) = self.p.ladders.sites.get(at) else { continue };
             if l.unit.is_some() || self.p.ladders.dropped.contains_key(at) {
                 continue;
+            }
+            if m.missing_roots.contains(at)
+                && let Some(form) = self.directive_form(at)
+            {
+                match form {
+                    new_only::Form::Blocked(reason) => {
+                        self.directive_forms.blocked.insert(at.clone(), reason);
+                    }
+                    new_only::Form::NewOnly(write, retire) => {
+                        let d = step(&self.p.ladders, at, write.after.chosen());
+                        if ledger.available(&d) {
+                            self.directive_forms.tried.insert(d.clone(), at.clone());
+                            self.changes.insert(d.clone(), Change::NewOnly(write));
+                            let mut unit = Unit::one(d);
+                            if let Some(slot) = retire {
+                                unit.deltas.insert(self.remember_step(&slot, Rung::Base));
+                            }
+                            unit.requesters = m.requests.get(at).cloned().unwrap_or_default();
+                            units.push(unit);
+                            continue;
+                        }
+                    }
+                }
             }
             // A moving subject must keep its write until a repair replaces
             // it in the same unit. Other sites can try the original spelling
@@ -236,8 +278,78 @@ impl Engine<'_, '_> {
                 repairs.insert(at.clone());
             }
         }
+        if !self.context.table.anchors_disabled {
+            for at in self.directive_forms.rejected(ledger) {
+                if !repairs.contains(&at) {
+                    continue;
+                }
+                let candidate = self.anchored_pair(&at, m, ledger);
+                m.frame.restore(self.p);
+                if let Some(unit) = candidate {
+                    repairs.remove(&at);
+                    units.push(unit);
+                }
+            }
+        }
         self.soft_units(m, ledger, &repairs, &mut units);
         units
+    }
+
+    // Both prior spellings were judged. Restore the written old name
+    // and pair it with a new directive and an empty opening, atomically.
+    fn anchored_pair(
+        &mut self,
+        at: &Site,
+        m: &Measured,
+        ledger: &protocol::Ledger,
+    ) -> Option<Unit> {
+        use slip_model::edits::Side;
+        use slip_model::migrate::MigrateRule;
+        use slip_reduce::ladder::Insertion;
+        let Site::Range(r) = at else { return None };
+        if !self.p.ladders.nominations.contains_key(r) {
+            return None;
+        }
+        let (&(_, end), owners) =
+            self.context.table.directives.get(&r.path)?.range(..=(r.lo, u64::MAX)).next_back()?;
+        let &(lo, hi, key, _) = owners.first()?;
+        if owners.len() != 1 || (lo, hi) != (r.lo, r.hi) {
+            return None;
+        }
+        let round = m.verdict.verify_round;
+        let change = Change::FileAnchor(at.clone());
+        let (opening, slot) = self.install_with_slot(&change, round)?;
+        let slot = slot?;
+        let mut unit = Unit::one(opening.clone());
+        unit.requesters = m.requests.get(at)?.clone();
+        unit.deltas.insert(self.remember_step(at, Rung::Base));
+        let after =
+            Site::Insert(Insertion { path: r.path.clone(), at: end, side: Side::After, rank: 2 });
+        if let Some(other) = self.p.ladders.sites.get(&after) {
+            if other.unit.is_some() {
+                return None;
+            }
+            let name = MigrateRule::format_path(&self.context.rule.to);
+            if other.number() == 0 {
+                let (_, rung) =
+                    other.rungs().iter().find(|(_, r)| new_only::duplicate(r, end, &name))?;
+                unit.deltas.insert(self.remember_step(&after, rung.clone()));
+            } else if !new_only::duplicate(other.chosen(), end, &name) {
+                return None;
+            }
+        } else {
+            let pair =
+                Change::Pair(at.clone(), Split { end, key, path: self.context.rule.from.clone() });
+            let d = self.install(&pair, round)?;
+            self.changes.entry(d.clone()).or_insert(pair);
+            unit.deltas.insert(d);
+        }
+        if !unit.deltas.iter().all(|d| ledger.available(d)) {
+            return None;
+        }
+        self.changes.entry(opening).or_insert(change);
+        self.directive_forms.anchored.insert(at.clone(), slot);
+        Some(unit)
     }
 
     fn soft_units(

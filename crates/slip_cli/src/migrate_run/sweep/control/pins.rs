@@ -66,6 +66,7 @@ pub(in crate::migrate_run::sweep) struct Paused {
     changes: BTreeMap<Delta, Change>,
     report: retreat_report::Report,
     queue: Queue,
+    directive_forms: new_only::Forms,
 }
 
 pub(super) enum Next {
@@ -326,6 +327,7 @@ impl Engine<'_, '_> {
             changes: self.changes,
             report: self.retreat_report,
             queue: self.pins,
+            directive_forms: self.directive_forms,
         }));
         Outcome::Replan(Box::new(Replan {
             pins: keys,
@@ -345,8 +347,10 @@ impl Engine<'_, '_> {
                     Change::Step(at, ..)
                     | Change::Soft { at, .. }
                     | Change::Anchor(at, ..)
+                    | Change::FileAnchor(at)
                     | Change::Pair(at, ..),
                 ) => self.p.ladders.sites.contains_key(at),
+                Some(Change::NewOnly(write)) => self.p.ladders.sites.contains_key(&write.at),
                 None => matches!(d, Delta::Withdraw { .. }),
             });
             if !present || !self.apply_units(c, &[Unit::new(id.clone())]) {
@@ -362,7 +366,8 @@ impl Engine<'_, '_> {
     // A rejected trial cannot modify the stored control. Once the queue
     // drains on the wrong map, re-fold the last kept set before tier 3.
     pub(super) fn resume_pins(&mut self, state: Paused, complete: bool) -> Result<Next> {
-        let Paused { mut search, changes, report, queue } = state;
+        let Paused { mut search, changes, report, queue, directive_forms } = state;
+        self.directive_forms = directive_forms;
         self.counts = std::mem::take(&mut self.p.trace.counts);
         self.judges = self.p.trace.judges;
         self.changes = changes;

@@ -148,8 +148,10 @@ pub(crate) fn write_ladder(
     let inputs = shard.inputs.as_deref().unwrap_or_default();
     let mut e = Encoder::new();
     e.digest(&plan).digest(&id).bool(unit.cut_short).count(unit.diagnostics.len());
-    for diagnostic in &unit.diagnostics {
-        e.str(&diagnostic.message).count(diagnostic.sites.len());
+    for (i, diagnostic) in unit.diagnostics.iter().enumerate() {
+        e.str(&diagnostic.message)
+            .bool(unit.namespace_misses.contains(&i))
+            .count(diagnostic.sites.len());
         for site in &diagnostic.sites {
             let input = inputs
                 .binary_search(&site.file)
@@ -191,8 +193,12 @@ pub(crate) fn read_ladder(
         return None;
     }
     let mut diagnostics = Vec::new();
-    for _ in 0..count {
+    let mut namespace_misses = std::collections::BTreeSet::new();
+    for i in 0..count {
         let message = d.str().ok()?.to_owned();
+        if d.bool().ok()? {
+            namespace_misses.insert(i);
+        }
         let mut sites = Vec::new();
         for _ in 0..d.count().ok()? {
             let kind = *KINDS.get(usize::try_from(d.uv().ok()?).ok()?)?;
@@ -220,7 +226,13 @@ pub(crate) fn read_ladder(
         }
     }
     d.finish().ok()?;
-    Some(UnitEvidence { cut_short, diagnostics, openings, ..UnitEvidence::default() })
+    Some(UnitEvidence {
+        cut_short,
+        diagnostics,
+        namespace_misses,
+        openings,
+        ..UnitEvidence::default()
+    })
 }
 
 /// The shard failed but its sidecar is missing or unusable. Keep the

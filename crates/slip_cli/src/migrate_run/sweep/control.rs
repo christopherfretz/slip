@@ -5,6 +5,7 @@ use crate::migrate_run::protocol;
 use protocol::{Delta, Unit};
 use std::rc::Rc;
 mod compare;
+mod new_only;
 mod pins;
 mod prepare;
 pub(super) use pins::Paused;
@@ -133,6 +134,7 @@ struct Engine<'a, 'b> {
     judges: u64,
     discovered: BTreeMap<Digest, BTreeSet<Digest>>,
     changes: BTreeMap<Delta, Change>,
+    directive_forms: new_only::Forms,
     initial: Rc<InitialSites>,
     input_sets: BTreeMap<protocol::Digest, ReaderFiles>,
 }
@@ -294,6 +296,7 @@ pub(super) fn run(
         judges: 0,
         discovered: BTreeMap::new(),
         changes: BTreeMap::new(),
+        directive_forms: new_only::Forms::default(),
     };
     let mut result = if let Some(state) = pause {
         match engine.resume_pins(*state, complete)? {
@@ -327,6 +330,10 @@ pub(super) fn run(
         result
     };
     let mut report = protocol::report(&result);
+    if let Some(c) = &result.control {
+        engine.directive_forms.observe(c);
+    }
+    engine.directive_forms.report(&mut report, &result.ledger);
     let Engine { counts, judges, mut retreat_report, .. } = engine;
     if let Some(c) = &result.control {
         retreat_report.begin(c, &owned);
