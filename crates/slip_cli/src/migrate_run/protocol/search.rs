@@ -214,11 +214,14 @@ impl<D: Driver> Search<'_, D> {
             self.out.failure_readers.extend(control.rejected());
             return;
         }
-        self.out.failure_readers = control.rejected();
+        // A check that failed ended the search but says nothing of the
+        // control. Its reader is named unless the control is published.
+        let mut rejected = control.rejected();
         if let Some(readers) = self.reconciled.get(&control.id) {
-            self.out.failure_readers.extend(readers);
+            rejected.extend(readers);
         }
-        if !self.out.failure_readers.is_empty() {
+        if !rejected.is_empty() {
+            self.out.failure_readers.extend(rejected);
             if matches!(self.out.forward_stop, "nothing_to_propose" | "rounds_without_judgment") {
                 self.out.stop = Stop::Rejected;
             }
@@ -227,6 +230,7 @@ impl<D: Driver> Search<'_, D> {
         {
             self.out.stop = Stop::GateRejected;
         } else {
+            self.out.failure_readers.clear();
             self.out.states.push(State::Publish);
             self.out.stop = Stop::Published;
         }

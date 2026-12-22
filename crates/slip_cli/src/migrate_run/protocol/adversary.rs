@@ -273,6 +273,26 @@ fn wp583_a_reconciled_answer_is_the_one_the_cache_returns() {
     assert_eq!(out.control.unwrap().id, id(1, 0));
 }
 
+/// The check of reader 0 fails on a control that is not published, since it
+/// rejects reader 1 or its gate is shut. The outcome names reader 0 with the
+/// control's own. A published outcome names nobody.
+#[test]
+fn wp583_an_unpublished_outcome_names_the_reader_whose_check_ended_the_search() {
+    for (other, gate) in [(false, true), (true, false), (true, true)] {
+        let mut first = elsewhere(shot(id(0, 0), &[true, other]));
+        first.gate = gate;
+        let (out, _) = play(first, vec![elsewhere(shot(id(1, 0), &[false, other]))]);
+        assert_eq!(out.forward_stop, "regression_without_difference");
+        let (stop, named): (_, &[u32]) = match (other, gate) {
+            (false, _) => (Stop::RegressionWithoutDifference, &[0, 1]),
+            (true, false) => (Stop::GateRejected, &[0]),
+            (true, true) => (Stop::Published, &[]),
+        };
+        assert_eq!(out.stop, stop);
+        assert_eq!(out.failure_readers, named.iter().copied().map(digest).collect());
+    }
+}
+
 /// A reader that stays rejected is `changed` only if its rows are others.
 #[test]
 fn wp583_a_rejected_reader_with_the_same_rows_is_not_changed() {

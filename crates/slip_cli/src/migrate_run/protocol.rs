@@ -248,6 +248,8 @@ pub struct Outcome<I, E> {
     pub states: Vec<State>,
     pub stop: Stop,
     pub forward_stop: &'static str,
+    /// Empty if published. Else the readers that the control's judgments
+    /// reject and the one whose single check ended the search.
     pub failure_readers: Readers,
 }
 
