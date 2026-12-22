@@ -101,6 +101,26 @@ impl Ran {
         verify(&self.root, plan, id)
     }
 
+    /// The retargets the first round's plan did not write: file, target and note.
+    fn unwritten_retargets(&self) -> Vec<(String, u64, u64, String)> {
+        let id = get_str(&rounds_of(&self.summary)[0], "edit_set_id").unwrap();
+        let store = Store::open(&self.root.join("store"), Access::Shared).unwrap();
+        let bytes = store.read_object(Object::EditSet, &Digest::from_hex(id).unwrap());
+        let set = EditSet::from_bytes(&bytes.unwrap().unwrap()).unwrap();
+        let notes = set.reports.iter().map(|r| (&r.report.message, r.report.place));
+        notes
+            .filter(|(message, _)| message.starts_with(b"directive_retarget_unavailable: "))
+            .map(|(message, place)| {
+                let place = place.unwrap();
+                let path = &set.files[usize::try_from(place.file).unwrap()].path;
+                let name = path.rsplit(|&b| b == b'/').next().unwrap();
+                let [name, message] =
+                    [name, message].map(|b| String::from_utf8(b.to_vec()).unwrap());
+                (name, place.lo, place.hi, message)
+            })
+            .collect()
+    }
+
     /// `name`'s bytes in the published image.
     fn image(&self, name: &str) -> String {
         let store = Store::open(&self.root.join("store"), Access::Shared).unwrap();
@@ -338,23 +358,24 @@ fn wp589_a_retarget_that_is_not_written_is_noted_in_the_edit_set() {
     let files =
         [("a.h", DECL2), ("d.cpp", BODY2), ("u.h", "using namespace sys;\n"), ("m.cpp", source)];
     let ran = run("noted", LL, &files, false);
-    let first = &rounds_of(&ran.summary)[0];
-    assert_eq!(get_str(first, "edit_set_state"), Some("accepted"), "{first:?}");
-    let id = Digest::from_hex(get_str(first, "edit_set_id").unwrap()).unwrap();
-    let store = Store::open(&ran.root.join("store"), Access::Shared).unwrap();
-    let set =
-        EditSet::from_bytes(&store.read_object(Object::EditSet, &id).unwrap().unwrap()).unwrap();
-    let notes: Vec<_> = set
-        .reports
-        .iter()
-        .filter(|r| r.report.message.starts_with(b"directive_retarget_unavailable: "))
-        .map(|r| {
-            let at = r.report.place.unwrap();
-            let path = &set.files[usize::try_from(at.file).unwrap()].path;
-            (path.ends_with(b"/u.h"), at.lo, at.hi, r.report.message.as_slice())
-        })
-        .collect();
-    assert_eq!(notes, [(true, 16, 19, &b"directive_retarget_unavailable: 0"[..])]);
+    assert_eq!(get_str(&rounds_of(&ran.summary)[0], "edit_set_state"), Some("accepted"));
+    let note = "directive_retarget_unavailable: 0".to_owned();
+    assert_eq!(ran.unwritten_retargets(), [("u.h".to_owned(), 16, 19, note)]);
+}
+
+/// The first `using namespace` is written inside the moved namespace's own part, so
+/// the walk of the second one's target proposes nothing (`none`, not `keep`). That
+/// is no claim against the retarget either; `f` alone is refused (`route_unseen`).
+#[test]
+fn wp589_a_target_whose_walk_proposes_nothing_is_still_written() {
+    let header = "#pragma once\nnamespace llvm { namespace sys { int f(); namespace z { using namespace llvm; } } }\n";
+    let source = "#include \"a.h\"\nusing namespace llvm::sys::z;\nusing namespace sys;\n\
+                  int main() { return f(); }\n";
+    let files = [("a.h", header), ("d.cpp", BODY), ("m.cpp", source)];
+    let ran = run("no-proposal", LL, &files, false);
+    let sites = rounds_of(&ran.summary)[0].get("sites_by_reason").unwrap();
+    assert_eq!(get_u64(sites, "route_unseen"), Some(1), "{sites:?}");
+    assert_eq!(ran.unwritten_retargets(), []);
 }
 
 /// One reader includes the text twice, and there it names two namespaces: the
