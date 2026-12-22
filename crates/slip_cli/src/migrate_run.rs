@@ -67,6 +67,7 @@ use crate::transform::store::{DiskFiles, StoreBlobs, StoreShards};
 
 use census::{StayerCensus, Unpublished, check_mover_writes};
 
+mod blame;
 mod census;
 mod issues;
 mod judge;
@@ -373,6 +374,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let strict_surveys = KeyedShards::new(&store, plan_id, &plan, &sel_indices, expected);
 
     // Initialise per-observer tracking from round-0 shards.
+    let mut ladder_survey = blame::Survey::default();
     let mut definitions = (!plan.excluded.is_empty()).then(BTreeSet::new);
     let mut tracks: Vec<UnitTrack> = Vec::with_capacity(selected.len());
     for (pos, obs) in selected.iter().enumerate() {
@@ -394,6 +396,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             && let Ok(shard) = Shard::from_bytes(&bytes)
         {
             track.round0_status = shard.outcome.status;
+            if a.site_ladders && shard.outcome.status == Status::Ok {
+                ladder_survey.observe(&store, &shard)?;
+            }
             track.pending_sites = shard.pending_sites;
             if let Some(rows) = definitions.as_mut()
                 && !shard
@@ -783,7 +788,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut t2_sites = BTreeSet::new();
         let mut residue_proposals = (a.residue_budget.unwrap_or(0) != 0 || a.judge_rounds > 0)
             .then(ResidueProposals::default);
-        let mut sweep = a.site_ladders.then(sweep::Sweep::default);
+        let mut sweep =
+            a.site_ladders.then(|| sweep::Sweep::new(std::mem::take(&mut ladder_survey)));
         let mut judge_offers = (a.judge_rounds > 0).then(judge_sites::Offers::default);
         let mut chains = census.then(requal_chains::Census::default);
 
@@ -1114,6 +1120,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     explanation.to_text().as_bytes(),
                 )?;
             }
+            // Publish the same stays that the winning comparison judged.
+            sweep_pins.extend(result.held.keys().copied());
             sweep_pins.extend(result.withdrawn);
             if let Some(keys) = all_movers {
                 sweep_pins = keys;

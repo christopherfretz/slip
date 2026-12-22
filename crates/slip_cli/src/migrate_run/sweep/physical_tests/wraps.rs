@@ -221,6 +221,7 @@ fn wp466_wrap_retries_its_origin_for_any_refutation_in_the_opening() {
 
 #[test]
 fn wp466_wrap_diagnostic_between_sites_uses_the_applied_opening() {
+    use crate::verify_diagnostics::{Diagnostic, Kind, Site as Point, UnitEvidence};
     use slip_model::overlay::OverlaySpan;
     let (mut p, table) = shared_opening();
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
@@ -256,7 +257,32 @@ fn wp466_wrap_diagnostic_between_sites_uses_the_applied_opening() {
         let mut verdict = publication::Verdict::default();
         verdict.rejected.entry(HELD).or_default().points.push((0, offset));
         let mut failures = BTreeMap::new();
-        p.attribute(&verdict, &overlay, &mut failures);
+        p.attribute(&verdict, &overlay, &BTreeMap::new(), &mut failures);
+        assert_eq!(failures.contains_key(&origin), hits);
+    }
+    // WP-465 stores diagnostic coordinates separately from the ordinary
+    // publication points. Only this rejected reader's current post image counts.
+    for (reader, kind, digest, size, hits) in [
+        (HELD, Kind::Caret, OTHER, 188, true),
+        (HELD, Kind::Caret, MOVING, 188, false),
+        (HELD, Kind::Caret, OTHER, 187, false),
+        (HELD, Kind::Note, OTHER, 188, false),
+        (OTHER, Kind::Caret, OTHER, 188, false),
+    ] {
+        let mut verdict = publication::Verdict::default();
+        verdict.rejected.entry(HELD).or_default();
+        let point = Point {
+            file: slip_model::FileRef { path: FILE.to_vec(), size, content: digest },
+            lo: 124,
+            hi: 124,
+            kind,
+        };
+        let evidence = UnitEvidence {
+            cut_short: false,
+            diagnostics: vec![Diagnostic { message: String::new(), sites: vec![point] }],
+        };
+        let mut failures = BTreeMap::new();
+        p.attribute(&verdict, &overlay, &BTreeMap::from([(reader, evidence)]), &mut failures);
         assert_eq!(failures.contains_key(&origin), hits);
     }
     // A replacement of this brace invalidates the extent, even without a
@@ -267,7 +293,7 @@ fn wp466_wrap_diagnostic_between_sites_uses_the_applied_opening() {
         file.spans.push(OverlaySpan { pre_lo: lo, pre_hi: hi, post_lo: lo + 38, post_hi: lo + 40 });
         file.post.size += 2 - (hi - lo);
         let mut failures = BTreeMap::new();
-        p.attribute(&publication::Verdict::default(), &image, &mut failures);
+        p.attribute(&publication::Verdict::default(), &image, &BTreeMap::new(), &mut failures);
         assert_eq!(failures.contains_key(&origin), lost, "{lo}..{hi}");
     }
 }
@@ -342,4 +368,204 @@ fn wp466_a_shared_span_requires_every_owner_and_agreed_guards() {
     table.add_written(survey.as_bytes()).unwrap();
     assert!(table.wrap_runs(FILE, &row, &row.keys).is_none());
     assert_eq!(table.census(&[MOVING], &[]), (0, 0));
+}
+
+#[test]
+fn wp466_only_a_live_unpinned_mover_can_start_a_wrap() {
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    for (live, pinned, expected) in
+        [(true, false, true), (false, false, false), (true, true, false)]
+    {
+        let (mut p, table) = shared_opening();
+        let set = |yes: bool| yes.then_some(MOVING).into_iter().collect();
+        let result = p.trials.choose(
+            Context { table: &table, rule: &rule },
+            &mut p.ladders,
+            &site(FILE, 42, 43),
+            set(true),
+            &set(live),
+            &set(pinned),
+            1,
+        );
+        assert_eq!(result.kind == "wrap", expected);
+    }
+}
+
+#[test]
+fn wp466_only_the_pending_cut_in_the_same_judgment_covers_a_second_site() {
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    for (path, lo, round, pending, second_wrap, key, covered) in [
+        (FILE, 30, 1, true, false, MOVING, true),
+        (FILE, 60, 1, true, false, MOVING, false),
+        (FILE, 30, 2, true, false, MOVING, false),
+        (FILE, 30, 1, false, false, MOVING, false),
+        (FILE, 30, 1, true, false, OTHER, false),
+        // HELD is pending under a second wrap made in the same round, outside
+        // this wrap's closed set: must not be covered (kills X6).
+        (FILE, 30, 1, true, true, HELD, false),
+        // Same offset inside FILE's cut, but in a different file: must not be
+        // covered (kills X8).
+        (b"/src/other.cpp".as_slice(), 30, 1, true, false, MOVING, false),
+    ] {
+        let (mut p, mut table) = wrapped();
+        if second_wrap {
+            table.declarations.entry(FILE.to_vec()).or_default().push(Written {
+                lo: 225,
+                hi: 251,
+                keys: BTreeSet::from([HELD]),
+                root_name: Some((210, 216)),
+                root_close: Some((290, 291)),
+            });
+            table.anchors.entry(FILE.to_vec()).or_default().insert((225, 251), Some((228, 250)));
+            let mut extra = Proposals::default();
+            extra.add(Proposal {
+                site: site(FILE, 210, 216),
+                rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
+                subjects: vec![HELD, OTHER],
+                unit: vec![],
+            });
+            extra.observe(site(FILE, 242, 243), &[HELD], Reason::TagDeclares);
+            p.ladders
+                .sites
+                .extend(extra.reduce(|_, _| Base { rank: u32::MAX, start: false }).sites);
+            let failed_held = BTreeMap::from([(site(FILE, 242, 243), "diagnostic")]);
+            assert!(p.step(
+                &failed_held,
+                1,
+                false,
+                &BTreeSet::from([MOVING, OTHER, HELD]),
+                Some(Context { table: &table, rule: &rule }),
+            ));
+            assert!(p.trials.pending.contains_key(&MOVING));
+            assert!(p.trials.pending.contains_key(&HELD));
+        }
+        if !pending {
+            p.trials.pending.clear();
+        }
+        let at = site(path, lo, lo + 1);
+        let mut offers = Proposals::default();
+        offers.observe(at.clone(), &[key], Reason::None);
+        p.ladders.sites.extend(offers.reduce(|_, _| Base { rank: 0, start: true }).sites);
+        let result = p.trials.choose(
+            Context { table: &table, rule: &rule },
+            &mut p.ladders,
+            &at,
+            BTreeSet::from([key]),
+            &BTreeSet::from([MOVING, OTHER, HELD]),
+            &p.pins,
+            round,
+        );
+        assert_eq!(
+            result.keys.is_empty(),
+            covered,
+            "{} {lo} {round} {pending} {second_wrap} {key}",
+            String::from_utf8_lossy(path)
+        );
+    }
+}
+
+#[test]
+fn wp466_only_settled_pins_seed_later_identity_closure() {
+    let (mut p, mut table) = wrapped();
+    // A subsequent physical inventory ties another mover to the trial
+    // subject. It must not acquire a durable pin from a tentative cut.
+    table.tie(MOVING, HELD);
+    let live = BTreeSet::from([MOVING, OTHER, HELD]);
+    p.hold_ties(&table, &live, 2);
+    assert_eq!(p.pins, BTreeSet::from([MOVING]));
+    assert!(p.evidence.is_empty());
+    p.trials.pending.remove(&MOVING);
+    p.hold_ties(&table, &live, 3);
+    assert_eq!(p.pins, BTreeSet::from([MOVING, HELD]));
+    assert_eq!(p.evidence.len(), 1);
+    assert_eq!(p.evidence[0].get("verify_round"), Some(&json_u64(3)));
+}
+
+#[test]
+fn wp466_a_guarded_member_alone_does_not_reset_a_shared_opening() {
+    for root in [MOVING, OTHER] {
+        let (mut p, table) = wrapped();
+        let opening = site(FILE, 10, 16);
+        p.survey.openings.insert(opening.clone());
+        let before = p.ladders.sites[&opening].number();
+        let live = BTreeSet::from([MOVING, OTHER]);
+        p.close_writes(&BTreeMap::new(), &table, &live, BTreeSet::from([root]));
+        assert_eq!(p.ladders.sites[&opening].number(), if root == MOVING { before } else { 0 });
+    }
+}
+
+#[test]
+fn wp465_only_shared_holds_retain_pin_evidence_after_a_reset() {
+    let [neighbour, withdrawn, live] = [4, 5, 6].map(|n| Digest([n; 32]));
+    let movers = BTreeSet::from([MOVING, OTHER, HELD, neighbour, withdrawn, live]);
+    let first = site(FILE, 120, 126);
+    // This opening sorts before the direct hit and needs another turn of
+    // the closure. Its only link to MOVING is the shared subject OTHER.
+    let second = site(FILE, 10, 16);
+    let untouched = site(FILE, 140, 146);
+    let mut offers = Proposals::default();
+    for (at, subjects) in
+        [(&first, vec![MOVING, OTHER]), (&second, vec![OTHER, neighbour]), (&untouched, vec![live])]
+    {
+        offers.add(Proposal {
+            site: at.clone(),
+            rungs: vec![
+                (0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())])),
+                (2, Rung::replace(vec![Piece::Literal(b"acme_v2".to_vec())])),
+            ],
+            subjects,
+            unit: vec![],
+        });
+    }
+    let ordinary = site(FILE, 4, 5);
+    offers.observe(ordinary.clone(), &[HELD, withdrawn, live, OTHER], Reason::Pasted);
+    let mut p = Projection {
+        ladders: offers.reduce(|_, _| Base { rank: 1, start: false }),
+        ..Projection::default()
+    };
+    p.survey.openings.extend([first.clone(), second.clone()]);
+    p.withdrawal.entities.insert(withdrawn);
+    p.pins.insert(MOVING);
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let table = Physical::default();
+    p.undo_pinned(
+        1,
+        &BTreeMap::new(),
+        BTreeMap::new(),
+        Some(Context { table: &table, rule: &rule }),
+        &movers,
+    );
+    assert_eq!(p.pins, BTreeSet::from([MOVING]));
+    assert_eq!(p.ladders.sites[&untouched].number(), 1);
+    assert_eq!(p.held.keys().copied().collect::<Vec<_>>(), [OTHER, neighbour]);
+    let check = |p: &mut Projection, expected: &[Digest]| {
+        let held = p.base_only(&movers, &BTreeMap::new());
+        assert_eq!(held.len(), 1 + expected.len());
+        assert_eq!(held[&HELD].site, ordinary);
+        assert_eq!(held[&HELD].pin, None);
+        assert_eq!(held[&HELD].reason, "pasted");
+        assert_eq!(shared_writes(&held).collect::<Vec<_>>(), expected);
+        let json = p.report(2, None, &held);
+        let rows = json.get("shared_writes").unwrap().as_array().unwrap();
+        assert_eq!(rows, expected.iter().map(|k| Value::Str(k.to_string())).collect::<Vec<_>>());
+        for &key in expected {
+            assert_eq!(held[&key].pin, Some(MOVING));
+            assert_eq!(held[&key].reason, "shared_write");
+            assert_eq!(&held[&key].site, if key == OTHER { &first } else { &second });
+        }
+    };
+    check(&mut p, &[OTHER, neighbour]);
+    // The other opening and the independent observation are still at
+    // base. Neither can keep a reselected subject in the final record.
+    assert!(p.ladders.advance(&second));
+    // When the first site is a recorded declaration left untouched,
+    // the second write only releases the neighbour.
+    let stayed = BTreeMap::from([(OTHER, first.clone())]);
+    let held = p.base_only(&movers, &stayed);
+    assert_eq!(shared_writes(&held).collect::<Vec<_>>(), [OTHER]);
+    assert_eq!(held[&OTHER].site, first);
+    assert_eq!(held[&OTHER].pin, Some(MOVING));
+    assert_eq!(p.held[&OTHER].pin, Some(MOVING));
+    check(&mut p, &[]);
+    assert!(p.held.is_empty());
 }
