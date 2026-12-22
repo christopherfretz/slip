@@ -161,10 +161,16 @@ fn wp536_shared_nested_body_preserves_both_readers_without_waiving_the_literal()
         // under the existing G-str rule.
         assert_eq!(sc.verdict.as_ref().unwrap().kind, VerdictKind::Verified);
         if literal {
-            // Known dependency: the paired dependent spelling check gives no
-            // evidence to G-str, so the template reader's changed literal stays
-            // refused until Kiln records the holders of a stringized literal
-            // (consumed by the blocked WP-526 unit).
+            // The template reader still mismatches on the changed stringized
+            // literal for two distinct reasons: (1) the instantiation's
+            // admitted `SiteKind::String` site fails `claim_holds` because the
+            // paired dependent spelling check gives no evidence to G-str
+            // (waiting on Kiln's stringized-holders record, consumed by
+            // WP-526), and (2) the template pattern's enclosing call is
+            // type-dependent with no `ArrayToPointerDecay`, so G-str
+            // Condition 1 leaves the literal strict and step 2r refuses before
+            // `SiteKind::String` (waiting on separate Slip G-str pattern
+            // admissibility work).
             assert_eq!(st.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
         } else {
             assert_eq!(st.verdict.as_ref().unwrap().kind, VerdictKind::Verified);
@@ -361,13 +367,14 @@ fn wp536_edit_starting_inside_dependent_name_does_not_match_pre_ref() {
     );
 }
 
-#[allow(clippy::type_complexity)]
+type NestedRow = (String, VerdictKind, usize, usize, String, u64, Vec<String>);
+
 fn nested_stringized(
     tag: &str,
     inner: &str,
     readers: &[(&str, &str)],
     extra_header_edits: Vec<(&str, usize, Vec<TestPiece>)>,
-) -> Vec<(String, VerdictKind, usize, usize, String)> {
+) -> Vec<NestedRow> {
     let header = format!(
         "namespace legacy::detail {{ template<class T> int take(T &) {{ return 1; }} }}\n\
          int check(const char*,int,int);\n\
@@ -414,7 +421,15 @@ fn nested_stringized(
                 "reason={:?} total={} findings={:?} spellings={:?}",
                 v.reason, v.total, v.findings, s.spellings
             );
-            ((*name).to_owned(), v.kind, held, failed_cnt, detail)
+            let names: Vec<String> = v
+                .findings
+                .iter()
+                .map(|f| {
+                    assert_eq!(f.kind, FindingKind::Changed, "{detail}");
+                    f.name.clone()
+                })
+                .collect();
+            ((*name).to_owned(), v.kind, held, failed_cnt, detail, v.total, names)
         })
         .collect()
 }
@@ -426,6 +441,21 @@ const PATTERN_READER: (&str, &str) = (
     "#include \"t.h\"\ntemplate<class T> int use(T x){ return OUTER(x, 1); }\ntemplate int use<int>(int);\n",
 );
 
+/// Step-1 two-reader verdicts:
+/// - `concrete.cpp`: `Verified` (`total == 0`, spelling held `(1, 0)`).
+/// - `pattern.cpp`: `Mismatch` with spelling held `(1, 0)` and `total == 2`
+///   `Changed` findings on the stringized `StringLiteral`:
+///   1. `template <class> int use(type-parameter-0-0)` (pattern): `check(#v,
+///      legacy::detail::take(x), 1)` is type-dependent, so `#v` has no
+///      `ArrayToPointerDecay` cast in the pattern AST (`can_decay == false`).
+///      G-str Condition 1 (`eval_string_site`) returns `NotAdmitted`, leaving
+///      the literal strict so step 2r refuses on `pre_u.relaxed !=
+///      post_u.relaxed` before `SiteKind::String` (waits on separate Slip
+///      G-str pattern-call admissibility work beyond Kiln's holders record).
+///   2. `use<int>(int)` (instantiation): admitted as `SiteKind::String`
+///      (`can_decay == true`), refused at `claim_holds` because WP-536 gives
+///      no evidence to G-str (waits on Kiln's stringized-holders record,
+///      consumed by WP-526).
 #[test]
 fn wp536_step1_shape_verdicts() {
     let rows = nested_stringized(
@@ -435,8 +465,16 @@ fn wp536_step1_shape_verdicts() {
         vec![],
     );
     assert_eq!(rows[0].1, VerdictKind::Verified, "{}", rows[0].4);
+    assert_eq!(rows[0].5, 0, "{}", rows[0].4);
     assert_eq!(rows[1].1, VerdictKind::Mismatch, "{}", rows[1].4);
     assert_eq!((rows[1].2, rows[1].3), (1, 0), "{}", rows[1].4);
+    assert_eq!(rows[1].5, 2, "{}", rows[1].4);
+    assert_eq!(
+        rows[1].6,
+        vec!["template <class> int use(type-parameter-0-0)".to_owned(), "use<int>(int)".to_owned(),],
+        "{}",
+        rows[1].4
+    );
 }
 
 #[test]

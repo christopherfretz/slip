@@ -1016,3 +1016,40 @@ fn wp477_both_folds_must_cover_the_selected_readers() {
         }
     }
 }
+
+/// WP-536 (O7): `OverlayRun::list_uninstantiated` must record a
+/// `verify.spelling.never_instantiated.<i>` counter only when obligation `i` is
+/// in `section.held`. A shard carrying that counter alongside a `failed`
+/// spelling at index `0` must produce no `never_instantiated` row in the
+/// report (while a held control with the same counter does).
+#[test]
+fn wp536_failed_spelling_with_never_instantiated_counter_is_not_listed() {
+    let ob = Obligation { file: 0, lo: 5, hi: 7, key: d(5) };
+    let run_case = |held: &[u64], failed: &[(u64, Option<Digest>)]| {
+        let mut report =
+            with_overlay(Report::new(header(vec![], 1), &Declared::none()), false, false, vec![ob]);
+        let mut shard = with_spellings(verified(1), 1, held, failed);
+        shard.counters.push(slip_model::Counter {
+            name: "verify.spelling.never_instantiated.0".to_owned(),
+            value: 1,
+        });
+        add_parse(&mut report, 0, shard);
+        report.to_json()
+    };
+
+    // Control: held obligation 0 with never_instantiated counter IS listed.
+    let held_json = run_case(&[0], &[]);
+    let held_rows = held_json
+        .get("spellings")
+        .and_then(|s| s.get("never_instantiated"))
+        .and_then(slip_model::json::Value::as_array)
+        .expect("held obligation with never_instantiated counter must be listed");
+    assert_eq!(held_rows.len(), 1);
+
+    // O7: failed obligation 0 carrying the same counter must NOT be listed.
+    let failed_json = run_case(&[], &[(0, Some(d(0x99)))]);
+    assert!(
+        failed_json.get("spellings").and_then(|s| s.get("never_instantiated")).is_none(),
+        "failed spelling must not appear in never_instantiated: {failed_json:?}"
+    );
+}

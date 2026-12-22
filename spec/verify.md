@@ -6560,9 +6560,15 @@ or unavailable key fails the check. A recorded empty set is a lookup.
 With no instantiations on either side compare the definition evidence
 alone and list the site (§10.5). This check uses the guarded pre-image
 of §5.2. It gives no evidence to the stringized-literal rule (`G-str`):
-a changed stringized literal in a template reader remains refused until
+in a template reader with a changed stringized literal, the instantiation's
+admitted `SiteKind::String` site remains refused at `claim_holds` until
 Kiln records the holders of a stringized literal (consumed by the
-follow-up WP-526 unit). The separate D-1 definition-candidate check
+follow-up WP-526 unit), and the template pattern copy (where the
+enclosing call is type-dependent and carries no `ArrayToPointerDecay`
+conversion) is not admitted by `G-str` Condition 1 and stays strict in
+step 2r (`pre_u.relaxed != post_u.relaxed` before `SiteKind::String`),
+waiting on separate Slip `G-str` admissibility work for undecayed
+pattern-call string literals. The separate D-1 definition-candidate check
 below still applies where required.
 
 A name in a macro argument that is substituted twice gives two
