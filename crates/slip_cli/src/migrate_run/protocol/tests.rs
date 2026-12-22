@@ -41,6 +41,13 @@ struct Image {
     id: ImageId,
 }
 
+/// What a projection onto these bits gives in place of the ordinary image.
+enum Odd {
+    Refused,
+    OtherPlan,
+    Bytes(Vec<(u8, u32)>),
+}
+
 type TestControl = Control<Image, u32>;
 struct Lab {
     oracle: Box<dyn Fn(u32) -> Answers>,
@@ -50,7 +57,9 @@ struct Lab {
     retry_answer: Option<Retry<u32>>,
     gate_block: Option<u32>,
     changed_after: Option<ImageId>,
-    compounds: Option<Unit>,
+    /// The answers to a refuted unit of one delta, of two, and so on.
+    compounds: Vec<Unit>,
+    odd: BTreeMap<u32, Odd>,
     seen: Vec<(u32, Answers, BTreeSet<UnitId>)>,
     judged: Vec<ImageId>,
     discovered: BTreeMap<usize, Digest>,
@@ -66,7 +75,8 @@ impl Lab {
             retry_answer: None,
             gate_block: None,
             changed_after: None,
-            compounds: None,
+            compounds: vec![],
+            odd: BTreeMap::new(),
             seen: vec![],
             judged: vec![],
             discovered: BTreeMap::new(),
@@ -148,16 +158,25 @@ impl Driver for Lab {
                 _ => bits |= flag(d),
             }
         }
-        Ok((!self.refused).then(|| self.image(bits)))
+        let mut image = self.image(bits);
+        match self.odd.get(&bits) {
+            Some(Odd::Refused) => return Ok(None),
+            Some(Odd::OtherPlan) => image.id.plan = digest(77),
+            Some(Odd::Bytes(files)) => {
+                image.files = files.iter().map(|&(path, n)| (vec![path], digest(n))).collect();
+            }
+            None => (),
+        }
+        Ok((!self.refused).then_some(image))
     }
     fn compound(
         &mut self,
         _: &TestControl,
-        _: &Unit,
+        refuted: &Unit,
         regression: &Answers,
     ) -> Result<Option<Unit>, Infallible> {
         assert!(regression.values().all(|r| !r.accepted));
-        Ok(self.compounds.clone())
+        Ok(self.compounds.get(refuted.deltas.len() - 1).or(self.compounds.last()).cloned())
     }
 }
 
@@ -251,7 +270,7 @@ fn wp583_two_harmful_only_together_reuse_the_failed_whole_after_accepting_a() {
 }
 
 #[test]
-fn wp583_b8_generation_bound_over_harm_subsets() {
+fn wp583_judgments_of_a_generation_are_bounded_for_every_harmful_subset() {
     for n in 1_u8..=8 {
         for mask in 0_u32..(1 << n) {
             let mut lab = Lab::new(
@@ -294,7 +313,7 @@ fn wp583_missing_verdict_is_rejected_and_no_proposal_spends_nothing() {
 }
 
 #[test]
-fn wp583_unexplained_regression_reruns_that_reader_once_or_stops() {
+fn wp583_unexplained_regression_reruns_that_reader_once_and_never_publishes_on_it() {
     for fixed in [false, true] {
         let mut lab = Lab::new(|bits| one(reader(bits == 0, 2, 0)), vec![vec![unit(1)]]);
         lab.retry_answer = Some(if fixed {
@@ -306,12 +325,14 @@ fn wp583_unexplained_regression_reruns_that_reader_once_or_stops() {
         assert_eq!(out.reader_retries, 1);
         assert_eq!(out.judgments, 2);
         assert_eq!(lab.judged.len(), 2);
-        assert_eq!(out.stop, Stop::Published);
+        // The trial may become the control. Its whole judgment still rejected
+        // a reader, and a check of that reader alone publishes nothing.
+        assert_eq!(out.stop, if fixed { Stop::Rejected } else { Stop::Published });
         assert_eq!(
             out.forward_stop,
             if fixed { "nothing_to_propose" } else { "regression_without_difference" }
         );
-        assert!(out.failure_readers.is_empty());
+        assert_eq!(out.failure_readers.contains(&digest(0)), fixed);
         assert_eq!(out.control.unwrap().image.bits, if fixed { 2 } else { 0 });
     }
 }
@@ -362,7 +383,7 @@ fn wp583_atomic_pair_changes_rejected_rows_but_never_regresses_a_reader() {
 }
 
 #[test]
-fn wp583_g4_ineffective_insert_gets_a_judged_withdrawal() {
+fn wp583_ineffective_insert_gets_a_judged_withdrawal() {
     let mut proposal = unit(0);
     proposal.requesters.insert(digest(0), Readers::from([digest(7)]));
     for needed in [false, true] {
@@ -393,7 +414,7 @@ fn wp583_g4_ineffective_insert_gets_a_judged_withdrawal() {
 }
 
 #[test]
-fn wp583_g5_content_allows_one_retry_only_for_a_changed_input() {
+fn wp583_refuted_content_gets_one_retry_only_for_a_changed_input() {
     for related in [false, true] {
         let mut repeated = unit(0);
         repeated.requesters.insert(digest(0), Readers::from([digest(333)]));
@@ -425,7 +446,7 @@ fn wp583_g5_content_allows_one_retry_only_for_a_changed_input() {
 }
 
 #[test]
-fn wp583_b4_extra_repair_only_with_a_useful_refutation_and_only_once() {
+fn wp583_extra_repair_only_with_a_useful_refutation_and_only_once() {
     for (useful, fixed) in [(true, true), (true, false), (false, true)] {
         let mut lab = Lab::new(
             move |bits| {
@@ -436,7 +457,7 @@ fn wp583_b4_extra_repair_only_with_a_useful_refutation_and_only_once() {
             },
             vec![vec![unit(0)]],
         );
-        lab.compounds = Some(unit(1));
+        lab.compounds = vec![unit(1)];
         let out = lab.go();
         assert_eq!(out.generations.len(), if useful { 2 } else { 1 });
         if useful {
@@ -477,10 +498,13 @@ fn wp583_declined_projection_and_identical_image_are_never_judged_or_retried() {
     assert_eq!(out.generations[0].trials[0].declined, Some("unchanged"));
     assert_eq!(out.generations.len(), 1);
     assert_eq!(out.judgments, 1);
+    // Nor is the control's own judgment looked up and counted as a reuse.
+    assert!(!out.generations[0].trials[0].reused);
+    assert_eq!(out.reuses, 0);
 }
 
 #[test]
-fn wp583_b4_does_not_credit_another_units_improvement_or_stale_rows() {
+fn wp583_extra_repair_does_not_credit_another_units_improvement_or_stale_rows() {
     for shared in [true, false] {
         // Shared file: the first solo trial helps reader 0 and harms reader 1.
         // By the next generation the accepted second half changed its inputs.
@@ -504,7 +528,7 @@ fn wp583_b4_does_not_credit_another_units_improvement_or_stale_rows() {
         if !shared {
             lab.files[1] = 1;
         }
-        lab.compounds = Some(unit(2));
+        lab.compounds = vec![unit(2)];
         let out = lab.go();
         assert_eq!(out.generations.len(), 1);
         assert_eq!(out.control.unwrap().image.bits, 2);
@@ -540,6 +564,13 @@ fn wp583_budget_ending_in_a_split_keeps_the_last_passing_control() {
     );
 }
 
+fn hex(n: u32) -> String {
+    slip_model::Digest(digest(n)).to_string()
+}
+/// The strings of an array in the trace, such as its readers.
+fn strings(v: &slip_model::json::Value, key: &str) -> Vec<String> {
+    array(v, key).iter().map(|s| s.as_str().unwrap().to_owned()).collect()
+}
 fn array<'a>(v: &'a slip_model::json::Value, key: &str) -> &'a [slip_model::json::Value] {
     v.get(key).unwrap().as_array().unwrap()
 }
@@ -666,6 +697,11 @@ fn wp583_discovery_updates_trial_and_control_trace() {
     assert_eq!(g.trials[0].image, Some(lab.judged[1]));
     assert_eq!(g.control, Some(lab.judged[1]));
     assert_eq!(out.stop, Stop::Published);
+    let trace = report(&out);
+    let last = trace.get("control").unwrap();
+    for (field, value) in [("plan", 0), ("overlay", 1), ("declared", 8)] {
+        assert_eq!(last.get(field).unwrap().as_str(), Some(hex(value).as_str()), "{field}");
+    }
     assert_eq!(out.control.unwrap().id, lab.judged[1]);
 }
 
@@ -724,4 +760,665 @@ fn wp583_publication_rechecks_plan_overlay_and_declaration_after_judgment() {
         assert!(!out.states.contains(&State::Publish));
         assert_eq!(out.control.unwrap().id, lab.judged[0]);
     }
+}
+
+/// Two rejected readers change their rows in every trial. That is `changed`
+/// and passes. A third reader that such a trial breaks is still a regression.
+#[test]
+fn wp583_a_chain_of_changed_trials_cannot_hide_another_readers_regression() {
+    for breaks_at in 0..4_u32 {
+        let mut lab = Lab::new(
+            move |bits| {
+                BTreeMap::from([
+                    (digest(0), reader(false, 0, bits)),
+                    (digest(1), reader(false, 0, bits + 100)),
+                    (digest(2), reader(bits & (1 << breaks_at) == 0, 0, 0)),
+                ])
+            },
+            (0..4).map(|n| vec![unit(n)]).collect(),
+        );
+        let out = lab.go();
+        let trace = report(&out);
+        for (n, g) in out.generations.iter().enumerate() {
+            let trial = &g.trials[0];
+            assert_eq!(trial.changed, Readers::from([digest(0), digest(1)]));
+            let listed = array(&array(&array(&trace, "generations")[n], "trials")[0], "changed");
+            assert_eq!(listed.len(), 2);
+            let broken = n as u32 == breaks_at;
+            assert_eq!(trial.regressed.contains(&digest(2)), broken);
+            assert_eq!(g.control == trial.image, !broken);
+        }
+        assert_eq!(out.control.unwrap().image.bits, 15 ^ (1 << breaks_at));
+        // The rows never publish anything: both readers are still rejected.
+        assert_eq!(out.stop, Stop::Rejected);
+        assert_eq!(out.failure_readers, Readers::from([digest(0), digest(1)]));
+    }
+}
+
+/// Every verdict table of two readers over four images, offered at once or
+/// one by one, under every budget that matters. A trial in which one reader
+/// gets worse is never the control, whatever the other one gains.
+#[test]
+fn wp583_a_trial_in_which_one_reader_gets_worse_is_never_the_control() {
+    let verdict = |table: u32, bits: u32, r: u32| table & (1 << (2 * bits + r)) != 0;
+    let mut mixed = 0;
+    for table in 0..256_u32 {
+        for (at_once, budget) in
+            [true, false].into_iter().flat_map(|o| (1..=6).map(move |b| (o, b)))
+        {
+            let mut lab = Lab::new(
+                move |bits| {
+                    (0..2).map(|r| (digest(r), reader(verdict(table, bits, r), 0, bits))).collect()
+                },
+                if at_once {
+                    vec![vec![unit(0), unit(1)]]
+                } else {
+                    vec![vec![unit(0)], vec![unit(1)]]
+                },
+            );
+            let first = lab.image(0);
+            let set = Readers::from([digest(0), digest(1)]);
+            let out = run(&mut lab, first, set, budget).unwrap();
+            assert!(out.judgments <= budget);
+            let bits_of = |id: ImageId| u32::from(id.overlay[0]);
+            let worse = |a: ImageId, b: ImageId| {
+                (0..2).any(|r| verdict(table, bits_of(a), r) && !verdict(table, bits_of(b), r))
+            };
+            let last = out.control.as_ref().unwrap();
+            for g in &out.generations {
+                for t in &g.trials {
+                    let (Some(from), Some(image)) = (t.control, t.image) else { unreachable!() };
+                    assert_eq!(!t.regressed.is_empty(), worse(from, image), "{table:08b}");
+                    // Each set is exactly its definition. The rows of these
+                    // readers differ in every image.
+                    let set = |before: bool, after: bool| -> Readers {
+                        let at = |r: &u32| {
+                            verdict(table, bits_of(from), *r) == before
+                                && verdict(table, bits_of(image), *r) == after
+                        };
+                        if from == image {
+                            return Readers::new();
+                        }
+                        (0..2).filter(at).map(digest).collect()
+                    };
+                    assert_eq!(t.regressed, set(true, false), "{table:08b}");
+                    assert_eq!(t.improved, set(false, true), "{table:08b}");
+                    assert_eq!(t.changed, set(false, false), "{table:08b}");
+                    assert!(t.suspects.keys().eq(&t.regressed), "{table:08b}");
+                    mixed += u32::from(!t.regressed.is_empty() && !t.improved.is_empty());
+                }
+                for pair in g.trials.windows(2) {
+                    let next = pair[1].control.unwrap();
+                    let kept =
+                        if pair[0].regressed.is_empty() { pair[0].image } else { pair[0].control };
+                    assert_eq!(Some(next), kept, "{table:08b}");
+                }
+            }
+            assert!(!worse(lab.image(0).id, last.id), "{table:08b}");
+            let whole = (0..2).all(|r| verdict(table, last.image.bits, r));
+            assert_eq!(out.stop == Stop::Published, whole, "{table:08b}");
+            assert!(lab.judged.contains(&last.id));
+        }
+    }
+    assert!(mixed > 0, "a gain beside a loss was tried");
+}
+
+/// A budget that ends at every point of a bisection: five units, every set
+/// of harmful ones, a reader each half can fix or break.
+#[test]
+fn wp583_every_budget_ends_the_search_on_a_control_judged_whole() {
+    for harm in 0..32_u32 {
+        for cure in [0, 1, 16] {
+            let accepts = move |bits: u32| [bits & harm == 0, cure == 0 || bits & cure != 0];
+            let mut cut_short = 0;
+            for budget in 0..=14 {
+                let mut lab = Lab::new(
+                    move |bits| {
+                        let both = accepts(bits);
+                        (0..2).map(|r| (digest(r), reader(both[r as usize], 0, bits))).collect()
+                    },
+                    vec![(0..5).map(unit).collect()],
+                );
+                let first = lab.image(0);
+                let set = Readers::from([digest(0), digest(1)]);
+                let out = run(&mut lab, first, set, budget).unwrap();
+                assert!(out.judgments <= budget);
+                assert_eq!(out.judgments, lab.judged.len() as u64);
+                let Some(control) = out.control else {
+                    assert_eq!((budget, out.stop), (0, Stop::BudgetExhausted));
+                    continue;
+                };
+                assert!(lab.judged.contains(&control.id));
+                assert_eq!(control.image.bits & harm, 0);
+                let whole = accepts(control.image.bits) == [true; 2];
+                assert_eq!(out.stop == Stop::Published, whole, "{harm:b} {cure} {budget}");
+                if out.forward_stop == "budget" {
+                    assert_eq!(whole, out.stop != Stop::BudgetExhausted);
+                    cut_short += u32::from(out.states.contains(&State::Bisect));
+                }
+            }
+            assert!(harm.count_ones() < 2 || cut_short > 0, "{harm:b} {cure}");
+        }
+    }
+}
+
+/// A unit whose own projection is refused, or is of another plan, is not
+/// exonerated and not convicted.
+#[test]
+fn wp583_a_unit_without_a_projection_of_its_own_stays_a_suspect_without_proof() {
+    for other_plan in [false, true] {
+        for shared in [false, true] {
+            let mut lab = Lab::new(
+                |bits| one(reader(bits & 1 == 0, 0, bits)),
+                vec![(0..3).map(unit).collect()],
+            );
+            // Unit 0 writes file 0, alone or beside unit 1. Unit 2 does not.
+            lab.files[1] = u8::from(!shared);
+            lab.files[2] = 2;
+            lab.odd.insert(1, if other_plan { Odd::OtherPlan } else { Odd::Refused });
+            let out = lab.go();
+            let trial = &out.generations[0].trials[0];
+            let clean = if shared { Some(unit(2).deltas) } else { None };
+            let suspects = trial.units.iter().filter(|u| Some(*u) != clean.as_ref());
+            assert!(trial.suspects[&digest(0)].iter().eq(suspects), "{other_plan} {shared}");
+            assert!(trial.exact.is_empty(), "{other_plan} {shared}");
+            let split = trial.split.as_ref().expect("a group without proof is split");
+            assert_eq!(split[0].len() + split[1].len(), 3);
+            assert_eq!(out.control.unwrap().image.bits, 6);
+        }
+    }
+}
+
+/// One unit alone changes the reader's file, but not to the bytes that
+/// failed: those need both. It is not charged alone, and a third unit that
+/// touches another file goes with the first half.
+#[test]
+fn wp583_bytes_made_only_by_two_units_together_convict_neither_alone() {
+    let mut lab =
+        Lab::new(|bits| one(reader(bits & 3 != 3, 0, bits)), vec![(0..3).map(unit).collect()]);
+    lab.odd = BTreeMap::from([
+        (1, Odd::Bytes(vec![(0, 5)])),
+        (2, Odd::Bytes(vec![(1, 5)])),
+        (7, Odd::Bytes(vec![(0, 6), (1, 5), (2, 5)])),
+    ]);
+    lab.files[2] = 2;
+    let out = lab.go();
+    let trial = &out.generations[0].trials[0];
+    assert!(trial.exact.is_empty());
+    assert_eq!(trial.suspects[&digest(0)], trial.units);
+    let bits = out.control.unwrap().image.bits;
+    assert!(bits == 5 || bits == 6, "one of the two is kept: {bits}");
+}
+
+/// Two units that each write the failing bytes are both suspects, so
+/// neither is charged before the batch is split.
+#[test]
+fn wp583_two_units_with_the_same_failing_bytes_are_split_before_either_is_charged() {
+    let mut lab = Lab::new(
+        |bits| one(reader(bits & 1 == 0 && bits & 2 == 0, 0, bits)),
+        vec![vec![unit(0), unit(1), unit(2)]],
+    );
+    lab.files[2] = 3;
+    lab.odd = BTreeMap::from([
+        (1, Odd::Bytes(vec![(0, 5), (1, 5)])),
+        (2, Odd::Bytes(vec![(0, 5), (2, 5)])),
+        (7, Odd::Bytes(vec![(0, 5), (1, 5), (2, 5), (3, 5)])),
+    ]);
+    let out = lab.go();
+    let trial = &out.generations[0].trials[0];
+    assert!(trial.exact.is_empty());
+    let pair = BTreeSet::from([unit(0).deltas, unit(1).deltas]);
+    assert_eq!(trial.suspects[&digest(0)], pair);
+    // The unit that is no suspect rides with the first half.
+    let half = |bits: [u8; 2]| BTreeSet::from(bits.map(|b| unit(b).deltas));
+    let single = |b: u8| BTreeSet::from([unit(b).deltas]);
+    assert_eq!(trial.split, Some([half([0, 2]), single(1)]));
+    assert_eq!(out.control.unwrap().image.bits, 4);
+}
+
+/// One changed file among several is a changed input: the unit is charged
+/// and the reader is not checked again.
+#[test]
+fn wp583_one_changed_file_of_many_is_a_changed_input() {
+    let mut lab = Lab::new(
+        |bits| {
+            let inputs = Rc::new((0..4_u8).map(|f| vec![f]).collect());
+            one(Reader { inputs, ..reader(bits == 0, 0, bits) })
+        },
+        vec![vec![unit(0)]],
+    );
+    lab.files[0] = 3;
+    let out = lab.go();
+    assert_eq!(out.reader_retries, 0);
+    assert_eq!(out.generations[0].trials[0].exact[&digest(0)], unit(0).deltas);
+    assert_eq!(out.stop, Stop::Published);
+}
+
+/// The compound of a refuted unit is refuted too, and helps a reader as the
+/// first did. It does not grow a second time.
+#[test]
+fn wp583_a_refuted_compound_is_not_compounded_again() {
+    let mut lab = Lab::new(
+        |bits| {
+            BTreeMap::from([
+                (digest(0), reader(bits & 1 != 0, 0, bits)),
+                (digest(1), reader(bits == 0, 0, bits)),
+            ])
+        },
+        vec![vec![unit(0)]],
+    );
+    lab.compounds = vec![unit(1), unit(2)];
+    let out = lab.go();
+    assert_eq!(out.generations.len(), 2);
+    assert_eq!(out.generations[1].proposed, vec![Unit::new([insert(0), insert(1)])]);
+    assert_eq!(out.control.unwrap().image.bits, 0);
+}
+
+/// What became of a unit, in order.
+fn story<'a>(out: &'a Outcome<Image, u32>, unit: &Unit) -> Vec<&'a Decision> {
+    out.ledger.history.iter().filter(|(id, _)| *id == unit.deltas).map(|(_, d)| d).collect()
+}
+
+/// Unit 0 helps reader 0 and harms reader 1, so the driver is asked for an
+/// extra repair. It answers `extra`.
+fn with_extra(extra: Unit) -> Outcome<Image, u32> {
+    let mut asked = unit(0);
+    asked.requesters.insert(digest(0), Readers::from([digest(5)]));
+    let mut lab = Lab::new(
+        |bits| {
+            BTreeMap::from([
+                (digest(0), reader(bits & 1 != 0, 0, bits)),
+                (digest(1), reader(bits == 0, 0, bits)),
+            ])
+        },
+        vec![vec![asked]],
+    );
+    lab.compounds = vec![extra];
+    lab.go()
+}
+
+/// What a driver adds to a refuted unit is no way around the ban on pins.
+#[test]
+fn wp583_a_pin_is_not_available_as_an_extra_repair() {
+    let pin = Delta::Insert { kind: "hard_pin", anchor: [1; 32], text: [1; 32] };
+    assert_eq!(with_extra(unit(1)).generations.len(), 2);
+    let out = with_extra(Unit::one(pin.clone()));
+    assert_eq!(out.generations.len(), 1);
+    assert!(out.ledger.history.iter().all(|(deltas, _)| !deltas.contains(&pin)));
+}
+
+/// With nothing added it would be the refuted unit once more.
+#[test]
+fn wp583_an_empty_extra_repair_is_not_offered() {
+    let out = with_extra(Unit::default());
+    assert_eq!(out.generations.len(), 1);
+    assert_eq!(story(&out, &unit(0)).len(), 3, "proposed, in trial, refuted");
+}
+
+#[test]
+fn wp583_a_compound_keeps_the_requests_of_both_parts() {
+    let mut extra = unit(1);
+    extra.requesters.insert(digest(1), Readers::from([digest(6)]));
+    let out = with_extra(extra);
+    let [compound] = out.generations[1].proposed.as_slice() else { panic!("one compound") };
+    let row = |n| Readers::from([digest(n)]);
+    assert_eq!(compound.requesters, BTreeMap::from([(digest(0), row(5)), (digest(1), row(6))]));
+}
+
+/// The refuted unit became available again in the same round, since the
+/// next half changed its reader's file. An extra repair must bring other
+/// content, so one that contains the refuted insert is no compound.
+#[test]
+fn wp583_an_extra_repair_that_repeats_the_refuted_unit_is_not_offered() {
+    for repeats in [false, true] {
+        let mut lab = Lab::new(
+            |bits| {
+                BTreeMap::from([
+                    (digest(0), reader(bits & 1 != 0, 0, bits)),
+                    (digest(1), reader(bits & 1 == 0, 0, bits)),
+                ])
+            },
+            vec![(0..3).map(unit).collect()],
+        );
+        (lab.files[1], lab.files[2], lab.files[3]) = (1, 2, 3);
+        // Units 1 and 2 change file 0 only together. Unit 0 overwrites it.
+        lab.odd.insert(6, Odd::Bytes(vec![(0, 9), (1, 5), (2, 5)]));
+        lab.odd.insert(7, Odd::Bytes(vec![(0, 1), (1, 5), (2, 5)]));
+        lab.compounds = vec![if repeats { Unit::new([insert(0), insert(3)]) } else { unit(3) }];
+        let out = lab.go();
+        assert_eq!(out.generations[0].accepted.len(), 2);
+        assert_eq!(out.generations.len(), if repeats { 1 } else { 2 });
+        assert_eq!(out.control.unwrap().image.bits, 6);
+    }
+}
+
+/// The control has moved since the unit was refuted. The compound is offered
+/// only if the unit's projection on the new control gives the harmed and the
+/// helped reader the bytes they were judged on.
+#[test]
+fn wp583_a_compound_needs_the_bytes_of_the_harmed_and_the_helped_reader() {
+    // Unit 0 writes files 0 and 1, which the harmed and the helped reader
+    // open. Units 2 and 3 then pass together and write the file `moved`.
+    for (moved, offered) in [(2, true), (0, false), (1, false)] {
+        let mut lab = Lab::new(
+            |bits| {
+                BTreeMap::from([
+                    (digest(0), reader(bits & 1 != 0, 1, bits)),
+                    (digest(1), reader(bits & 1 == 0, 0, bits)),
+                ])
+            },
+            vec![(0..4).map(unit).collect()],
+        );
+        let both = |extra: Vec<(u8, u32)>| {
+            let files = BTreeMap::from([(0, 5), (1, 5)]).into_iter().chain(extra);
+            Odd::Bytes(files.collect::<BTreeMap<_, _>>().into_iter().collect())
+        };
+        lab.odd = BTreeMap::from([
+            (1, both(vec![])),
+            // Without a projection of its own a unit stays a suspect, so the
+            // batch is split and unit 0 is tried alone.
+            (2, Odd::Refused),
+            (4, Odd::Refused),
+            (8, Odd::Refused),
+            (3, both(vec![(2, 3)])),
+            (12, Odd::Bytes(vec![(moved, 6)])),
+            (13, both(vec![(moved, 7)])),
+            (15, both(vec![(2, 8)])),
+        ]);
+        lab.compounds = vec![unit(4)];
+        let out = lab.go();
+        assert_eq!(out.generations[0].trials[2].exact[&digest(1)], unit(0).deltas);
+        assert_eq!(out.control.as_ref().unwrap().image.bits, 12);
+        let compound = Unit::new([insert(0), insert(4)]);
+        assert_eq!(!story(&out, &compound).is_empty(), offered, "file {moved} moved");
+    }
+}
+
+/// On the new control the refuted unit leads to another plan.
+#[test]
+fn wp583_a_compound_needs_the_plan_of_the_refuted_trial() {
+    for other_plan in [false, true] {
+        let mut lab = Lab::new(
+            |bits| {
+                BTreeMap::from([
+                    (digest(0), reader(bits & 1 != 0, 0, bits)),
+                    (digest(1), reader(bits & 1 == 0, 0, bits)),
+                    (digest(2), reader(bits & 4 == 0, 2, bits)),
+                ])
+            },
+            vec![(0..3).map(unit).collect()],
+        );
+        lab.files[1] = 1;
+        lab.files[2] = 2;
+        if other_plan {
+            lab.odd.insert(3, Odd::OtherPlan);
+        }
+        lab.compounds = vec![unit(3)];
+        let out = lab.go();
+        assert_eq!(out.generations[0].trials[0].exact.len(), 2);
+        assert_eq!(out.control.as_ref().unwrap().image.bits, 2);
+        assert_eq!(out.generations.len(), if other_plan { 1 } else { 2 });
+    }
+}
+
+/// A new step takes the place of the old one at its site. The old one was
+/// accepted once and does not come back, alone or as a part of a unit.
+#[test]
+fn wp583_a_replaced_step_leaves_the_control_for_good() {
+    let old = Delta::Step { site: [0; 32], write: digest(9) };
+    let new = Unit::one(Delta::Step { site: [0; 32], write: digest(0) });
+    for again in [Unit::one(old.clone()), Unit::new([old.clone(), insert(1)])] {
+        let mut lab = Lab::new(
+            |bits| one(reader(true, 0, bits)),
+            vec![vec![Unit::one(old.clone())], vec![new.clone()], vec![again]],
+        );
+        let out = lab.go();
+        assert_eq!(out.generations.len(), 2);
+        assert_eq!(
+            story(&out, &Unit::one(old.clone())),
+            [&Decision::Proposed, &Decision::InTrial, &Decision::Accepted, &Decision::Withdrawn]
+        );
+        assert_eq!(out.control.unwrap().accepted, BTreeSet::from([new.deltas.clone()]));
+    }
+}
+
+/// A part that the control already has is not offered again. The rest is.
+#[test]
+fn wp583_a_unit_is_offered_without_the_parts_the_control_has() {
+    let mut lab = Lab::new(
+        |bits| one(reader(true, 0, bits)),
+        vec![vec![unit(0)], vec![Unit::new([insert(0), insert(1)])]],
+    );
+    let out = lab.go();
+    assert_eq!(out.generations[1].proposed, vec![unit(1)]);
+    assert_eq!(out.control.unwrap().image.bits, 3);
+}
+
+#[test]
+fn wp583_a_unit_with_one_refuted_part_is_not_tried() {
+    let mut lab = Lab::new(
+        |bits| one(reader(bits & 1 == 0, 0, bits)),
+        vec![vec![unit(0)], vec![Unit::new([insert(0), insert(1)])]],
+    );
+    let out = lab.go();
+    assert_eq!(out.generations.len(), 1);
+    assert_eq!(out.judgments, 2);
+    assert!(story(&out, &Unit::new([insert(0), insert(1)])).is_empty());
+}
+
+/// Declined on one control, a unit can be tried on the next one.
+#[test]
+fn wp583_a_declined_unit_is_offered_again_after_a_commit() {
+    let mut lab = Lab::new(
+        |bits| one(reader(true, 0, bits)),
+        vec![vec![unit(0)], vec![unit(0), unit(1)], vec![unit(0)]],
+    );
+    lab.odd.insert(1, Odd::Refused);
+    let out = lab.go();
+    assert_eq!(out.generations[1].proposed, vec![unit(1)]);
+    assert_eq!(
+        story(&out, &unit(0)),
+        [
+            &Decision::Proposed,
+            &Decision::InTrial,
+            &Decision::Declined("projection_unavailable"),
+            &Decision::Proposed,
+            &Decision::InTrial,
+            &Decision::Accepted,
+        ]
+    );
+}
+
+/// One changed file among those the lost reader read is enough.
+#[test]
+fn wp583_a_refuted_unit_is_offered_again_after_any_of_its_readers_files_changed() {
+    let mut lab = Lab::new(
+        |bits| {
+            let inputs = Rc::new((0..2_u8).map(|f| vec![f]).collect());
+            one(Reader { inputs, ..reader(bits != 1, 0, bits) })
+        },
+        vec![vec![unit(0)], vec![unit(0), unit(1)], vec![unit(0)]],
+    );
+    lab.files[1] = 1;
+    let out = lab.go();
+    assert_eq!(out.generations[1].proposed, vec![unit(1)]);
+    assert_eq!(out.generations[2].proposed, vec![unit(0)]);
+    assert_eq!(out.control.unwrap().image.bits, 3);
+}
+
+/// The second refutation closes the unit at once, before any commit.
+#[test]
+fn wp583_a_unit_refuted_twice_is_closed() {
+    let mut lab = Lab::new(
+        |bits| one(reader(bits & 1 == 0, 0, bits)),
+        vec![vec![unit(0)], vec![unit(1)], vec![unit(0)], vec![unit(0), unit(2)]],
+    );
+    let out = lab.go();
+    assert_eq!(out.generations[2].proposed, vec![unit(0)]);
+    assert_eq!(out.generations[3].proposed, vec![unit(2)]);
+    let refuted = |d: &&&Decision| matches!(d, Decision::Refuted { .. });
+    assert_eq!(story(&out, &unit(0)).iter().filter(refuted).count(), 2);
+}
+
+/// An accepted insert is offered for withdrawal if every row that asked for
+/// it, on a reader the control rejected, is still there. A reader that was
+/// accepted before asks for nothing. One that is accepted now is satisfied,
+/// whatever rows it has.
+#[test]
+fn wp583_an_insert_is_withdrawn_only_if_all_its_rows_stay() {
+    let row = |accepted, n| reader(accepted, 0, n);
+    // Reader 0 asks with row 7, reader 1 with row 8.
+    let cases = [
+        ("both rows stay", [row(false, 7), row(false, 8)], [row(false, 7), row(false, 8)], true),
+        ("one row goes", [row(false, 7), row(false, 8)], [row(false, 7), row(false, 9)], false),
+        ("one was accepted", [row(false, 7), row(true, 8)], [row(false, 7), row(true, 8)], true),
+        ("fixed with its row", [row(false, 7), row(true, 0)], [row(true, 7), row(true, 0)], false),
+    ];
+    for (name, before, after, withdrawn) in cases {
+        let mut asked = unit(0);
+        asked.requesters.insert(digest(0), Readers::from([digest(7)]));
+        asked.requesters.insert(digest(1), Readers::from([digest(8)]));
+        let mut lab = Lab::new(
+            move |bits| {
+                let answers = if bits == 0 { &before } else { &after };
+                (0..).map(digest).zip(answers.iter().cloned()).collect()
+            },
+            vec![vec![asked]],
+        );
+        let out = lab.go();
+        let withdraw = Unit::one(Delta::Withdraw { target: Box::new(insert(0)) });
+        assert_eq!(!story(&out, &withdraw).is_empty(), withdrawn, "{name}");
+    }
+}
+
+/// Without a budget nothing is judged, and no reader is accepted.
+#[test]
+fn wp583_without_a_budget_the_search_stops_unpublished_and_names_every_reader() {
+    let mut lab = Lab::new(|bits| one(reader(true, 0, bits)), vec![vec![unit(0)]]);
+    let first = lab.image(0);
+    let set = Readers::from([digest(0), digest(1)]);
+    let out = run(&mut lab, first, set.clone(), 0).unwrap();
+    assert_eq!(out.judgments, 0);
+    assert!(lab.judged.is_empty() && out.control.is_none());
+    assert_eq!(out.stop, Stop::BudgetExhausted);
+    assert_eq!(out.failure_readers, set);
+    assert_eq!(out.states, [State::First, State::Stopped]);
+}
+
+/// Two units break reader 0 together, so the batch is split. In the first
+/// half reader 1 is rejected though nothing it reads changed, and its check
+/// fails. That ends the search: the half and the one still pending are
+/// declined, and the trial names the reader without a suspect.
+#[test]
+fn wp583_a_failed_check_declines_its_batch_and_the_pending_half() {
+    let mut lab = Lab::new(
+        |bits| {
+            BTreeMap::from([
+                (digest(0), reader(bits != 3, 0, bits)),
+                (digest(1), reader(bits != 1, 9, 0)),
+            ])
+        },
+        vec![vec![unit(0), unit(1)]],
+    );
+    lab.retry_answer = Some(Retry::Rejected);
+    let out = lab.go();
+    let declined = Decision::Declined("regression_without_difference");
+    let tried = [&Decision::Proposed, &Decision::InTrial, &Decision::InTrial, &declined];
+    assert_eq!(story(&out, &unit(0)), tried);
+    assert_eq!(story(&out, &unit(1)), [&Decision::Proposed, &Decision::InTrial, &declined]);
+    let last = &out.generations[0].trials[1];
+    assert_eq!(last.regressed, Readers::from([digest(1)]));
+    assert_eq!(last.suspects, BTreeMap::from([(digest(1), BTreeSet::new())]));
+
+    let trace = report(&out);
+    let states = strings(&trace, "states").join(" ");
+    assert_eq!(states, "first generation trial charge bisect trial charge publish");
+    assert_eq!(trace.get("reader_retries"), Some(&slip_model::json::Value::Int(1)));
+    assert_eq!(trace.get("reuses"), Some(&slip_model::json::Value::Int(0)));
+    assert_eq!(trace.get("stop").unwrap().as_str(), Some("published"));
+    let why = Some("regression_without_difference");
+    assert_eq!(trace.get("forward_stop").unwrap().as_str(), why);
+    for entry in array(&trace, "units") {
+        assert_eq!(array(entry, "history").last().unwrap().get("reason").unwrap().as_str(), why);
+    }
+}
+
+/// The unit that is a suspect of two lost readers is tried first.
+#[test]
+fn wp583_a_split_puts_the_unit_with_the_most_charges_first() {
+    let mut lab = Lab::new(
+        |bits| {
+            BTreeMap::from([
+                (digest(0), reader(bits & 5 != 5, 0, bits)),
+                (digest(1), reader(bits & 6 != 6, 1, bits)),
+            ])
+        },
+        vec![(0..3).map(unit).collect()],
+    );
+    lab.files[1] = 1;
+    lab.odd.insert(4, Odd::Bytes(vec![(0, 4), (1, 4)]));
+    lab.odd.insert(7, Odd::Bytes(vec![(0, 5), (1, 6)]));
+    let out = lab.go();
+    let trial = &out.generations[0].trials[0];
+    assert_eq!(trial.suspects[&digest(0)], BTreeSet::from([unit(0).deltas, unit(2).deltas]));
+    assert_eq!(trial.suspects[&digest(1)], BTreeSet::from([unit(1).deltas, unit(2).deltas]));
+    let first = BTreeSet::from([unit(0).deltas, unit(2).deltas]);
+    assert_eq!(trial.split, Some([first, BTreeSet::from([unit(1).deltas])]));
+}
+
+/// The trace gives each trial its own sets of readers and its reason.
+#[test]
+fn wp583_trace_names_the_readers_and_the_reason_of_each_trial() {
+    // Unit 0 helps reader 0 and harms reader 1. Unit 1 has no projection.
+    let mut lab = Lab::new(
+        |bits| {
+            BTreeMap::from([
+                (digest(0), reader(bits & 1 != 0, 0, bits)),
+                (digest(1), reader(bits & 1 == 0, 0, bits)),
+            ])
+        },
+        vec![vec![unit(0)], vec![unit(1)]],
+    );
+    lab.odd.insert(2, Odd::Refused);
+    let trace = report(&lab.go());
+    let generations = array(&trace, "generations");
+    let [judged] = array(&generations[0], "trials") else { panic!("one trial") };
+    assert_eq!(strings(judged, "regressed"), [hex(1)]);
+    assert_eq!(strings(judged, "improved"), [hex(0)]);
+    assert_eq!(judged.get("declined"), Some(&slip_model::json::Value::Null));
+    let [refused] = array(&generations[1], "trials") else { panic!("one trial") };
+    assert_eq!(refused.get("declined").unwrap().as_str(), Some("projection_unavailable"));
+    assert_eq!(strings(&trace, "failure_readers"), [hex(0)]);
+}
+
+/// `rounds_without_judgment` is the number at the end of the search, not of
+/// the whole search, and a last round with a judgment has no reason.
+#[test]
+fn wp583_trace_counts_only_the_last_rounds_without_a_judgment() {
+    use slip_model::json::Value;
+    for (rounds, reason) in [(0, None), (1, Some("projection_unavailable"))] {
+        let mut offers = vec![vec![unit(0)], vec![unit(1)]];
+        if rounds == 1 {
+            offers.push(vec![unit(2)]);
+        }
+        let mut lab = Lab::new(|bits| one(reader(true, 0, bits)), offers);
+        lab.odd.insert(1, Odd::Refused);
+        lab.odd.insert(6, Odd::Refused);
+        let trace = report(&lab.go());
+        assert_eq!(trace.get("rounds_without_judgment"), Some(&Value::Int(rounds)));
+        assert_eq!(trace.get("last_round_reason").unwrap().as_str(), reason);
+        assert_eq!(trace.get("forward_stop").unwrap().as_str(), Some("nothing_to_propose"));
+        assert_eq!(trace.get("stop").unwrap().as_str(), Some("published"));
+    }
+}
+
+/// A check that comes back rejected reconciles nothing, whatever it is
+/// called.
+#[test]
+fn wp583_a_reconciled_answer_that_is_a_rejection_ends_the_search() {
+    let mut lab = Lab::new(|bits| one(reader(bits == 0, 2, 0)), vec![vec![unit(1)]]);
+    lab.retry_answer = Some(Retry::Reconciled { reader: reader(false, 2, 0), evidence: 2 });
+    let out = lab.go();
+    assert_eq!(out.forward_stop, "regression_without_difference");
+    assert_eq!(out.control.unwrap().image.bits, 0);
 }

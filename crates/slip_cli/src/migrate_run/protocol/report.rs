@@ -177,6 +177,14 @@ fn generation(g: &Generation) -> Value {
     ])
 }
 
+/// The generations at the end that spent no judgment, and why the last trial
+/// of the last one needed none.
+fn unjudged(generations: &[Generation]) -> (u64, Option<&'static str>) {
+    let rounds = generations.iter().rev().take_while(|g| g.judgments == 0).count();
+    let last = generations.last().filter(|g| g.judgments == 0).and_then(|g| g.trials.last());
+    (rounds as u64, last.map(|t| t.declined.unwrap_or("already_judged")))
+}
+
 /// Serialize only protocol facts. In a trial, control is the starting image.
 /// A generation's control, accepted units and rejected readers are its result.
 /// `forward_accepted` is the final control's set of accepted units.
@@ -184,6 +192,7 @@ fn generation(g: &Generation) -> Value {
 /// only by the canonical set of deltas.
 pub fn report<I, E>(result: &Outcome<I, E>) -> Value {
     let control = result.control.as_ref();
+    let (rounds, reason) = unjudged(&result.generations);
     json_obj(vec![
         ("states", Value::Array(result.states.iter().copied().map(state).collect())),
         ("stop", text(result.stop.as_str())),
@@ -191,6 +200,8 @@ pub fn report<I, E>(result: &Outcome<I, E>) -> Value {
         ("judgments", json_u64(result.judgments)),
         ("reader_retries", json_u64(result.reader_retries)),
         ("reuses", json_u64(result.reuses)),
+        ("rounds_without_judgment", json_u64(rounds)),
+        ("last_round_reason", reason.map_or(Value::Null, text)),
         ("failure_readers", readers(&result.failure_readers)),
         ("control", control.map_or(Value::Null, |c| image(c.id))),
         ("forward_accepted", control.map_or_else(|| Value::Array(vec![]), |c| ids(&c.accepted))),
