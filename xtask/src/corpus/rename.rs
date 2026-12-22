@@ -1564,17 +1564,19 @@ fn run_streamed(
     prefix: &str,
     out: &mut dyn Write,
 ) -> Result<Ran, String> {
+    use slip_exec::process::{Child, Io, Limits};
     use std::os::unix::process::ExitStatusExt;
     let shown = slip.display();
-    let mut child = Command::new(slip)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .map_err(|e| format!("cannot run {shown}: {e}"))?;
+    let mut cmd = Command::new(slip);
+    cmd.args(args);
+    let mut child = Child::spawn(
+        &cmd,
+        Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::inherit() },
+        &Limits::default(),
+    )
+    .map_err(|e| format!("cannot run {shown}: {e}"))?;
     let mut text = Vec::new();
-    if let Some(pipe) = child.stdout.take() {
+    if let Some(pipe) = child.take_stdout() {
         let mut r = std::io::BufReader::new(pipe);
         loop {
             let mut line = Vec::new();

@@ -1083,6 +1083,30 @@ fn s7_1_error_lines_are_cut_at_100() {
     assert_eq!(lines.lines().last(), Some("slip: and 30 more (see the report)"));
 }
 
+#[test]
+fn wp470_only_whole_entity_users_drop_from_strict() {
+    use slip_verify::run::acceptance::{Reason, Tier};
+    let decl = declared(&[1, 2], &[3], &[4]);
+    for (used, tier) in [(&[1, 2][..], Tier::ByOutcome), (&[][..], Tier::Strict)] {
+        let mut report = Report::new(header(vec![], 2), &decl);
+        report.set_pattern_premise(true, true, false);
+        report.add(&d(1), b"/1.cpp", Some(&ok_shard(1, verified_verdict(used), None)), MAP_OK);
+        report.add(&d(2), b"/2.cpp", Some(&ok_shard(2, verified_verdict(&[3, 4]), None)), MAP_OK);
+        let acceptance = report.acceptance();
+        assert_eq!(acceptance.run, tier);
+        assert_eq!(acceptance.observers[0].tier, tier);
+        assert_eq!(acceptance.observers[1].tier, Tier::Strict);
+        assert!(acceptance.observers[1].reasons.is_empty());
+        let json = report.to_json();
+        let observers = json.get("observers").unwrap();
+        let strict = if used.is_empty() { 2 } else { 1 };
+        assert_eq!(observers.get("strict_verified").unwrap().as_u64(), Some(strict));
+        if !used.is_empty() {
+            assert_eq!(acceptance.observers[0].reasons, [Reason::DeclaredEntity { n: 2 }]);
+        }
+    }
+}
+
 // §7.1 exemptions: every key of every list, in the order changed,
 // created, removed and then by key, with the observers whose verdict has
 // it in `used`: some, none, and one key in two lists (the same number in

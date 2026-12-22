@@ -353,8 +353,21 @@ fn compare_live(
     let notes = names_changed(&pre_names.units, &post.names.units);
     post.note(&notes);
 
+    // Rule S (§4.5, WP-291): the declared sites, from the edit set the
+    // overlay names.
+    let declared_sites = crate::verify_sites::sites(
+        walk.store,
+        &params.declared,
+        through.as_ref().map(|t| t.loaded.overlay()),
+    );
+    let unmappable = params.declared.site_scoped() && declared_sites.pre.is_empty();
+    if unmappable {
+        post.counters
+            .push(Counter { name: "verify.sites.refused.unmappable_place".to_owned(), value: 1 });
+    }
     // Step 3: the sums.
     let g = match at_sums(pre_digests, &post.digests) {
+        AtSums::Equal if unmappable => return unverifiable_now(post, "unmappable_place"),
         AtSums::Equal => return Ok((post, verified(pre.id, rules_id))),
         AtSums::Differing(g) => g,
     };
@@ -388,13 +401,6 @@ fn compare_live(
     if let Some(exact) = through.as_ref().and_then(|t| t.exact.as_ref()) {
         post_held.retain(|idx| exact.contains(idx));
     }
-    // Rule S (§4.5, WP-291): the declared sites, from the edit set the
-    // overlay names.
-    let declared_sites = crate::verify_sites::sites(
-        walk.store,
-        &params.declared,
-        through.as_ref().map(|t| t.loaded.overlay()),
-    );
     let parsed = pre_image(
         walk.store,
         walk.work,
@@ -409,7 +415,7 @@ fn compare_live(
         ns_used,
         &edits,
         &post_held,
-        &declared_sites.pre,
+        &declared_sites,
     )?;
     post.reparsed += 1;
     let (comparison, pre_side, pre_image) = match parsed {
@@ -419,6 +425,13 @@ fn compare_live(
 
     // Step 5: the verdict from the comparison.
     let mut comparison = compared(comparison, observer)?;
+    // Keep a concrete mismatch for diagnosis. With no finding or only
+    // derived indeterminacy, the ordinary tier could otherwise accept
+    // an invalid declaration through an unrelated waiver.
+    if unmappable && comparison.findings.iter().all(|f| f.kind == FindingKind::DerivedIndeterminate)
+    {
+        return unverifiable_now(post, "unmappable_place");
+    }
     comparison.notes = notes;
     post.relaxed = std::mem::take(&mut comparison.accepted);
     post.relaxed_stats = comparison.relaxed_stats;
@@ -533,6 +546,24 @@ fn compare_live(
     if v.total > 0 && locate_n > 0 {
         if let Some(post_side) = trace(&keys) {
             locate::fill(&mut v.findings, locate_n, pre_side.as_ref(), &post_side);
+            if params.declared.site_scoped()
+                && let Some(before) = &pre_side
+            {
+                for f in v.findings.iter_mut().take(locate_n) {
+                    if let Some(key) = f.key
+                        && f.kind == FindingKind::Changed
+                        && params.declared.changed().binary_search(&key).is_ok()
+                        && !decided.accepted.contains_key(&key)
+                    {
+                        let why = if declared_sites.owners.contains_key(&key) {
+                            "unaligned or changed outside hole"
+                        } else {
+                            "unmappable_place"
+                        };
+                        locate::site_difference(f, before, &post_side, why);
+                    }
+                }
+            }
             locate::fill_one_sided(&mut one_sided, locate_n, pre_side.as_ref(), Some(&post_side));
             (post.unstable, post.panicked) = locate::unplaced(pre_side.as_ref(), &post_side);
             sides = (pre_side, Some(post_side));
@@ -1295,7 +1326,7 @@ fn pre_image(
     namespace_rule_used: bool,
     edits: &[MarkableEdit],
     post_held: &HashSet<u64>,
-    declared_sites: &[slip_digest::tree::DeclaredSite],
+    declared_sites: &crate::verify_sites::Sites,
 ) -> Result<Result<Compared, String>, String> {
     let in_g = |grp: &&Group| {
         g.binary_search_by(|(c, f)| (*c, f.as_slice()).cmp(&(grp.class, &grp.file))).is_ok()
@@ -1320,7 +1351,7 @@ fn pre_image(
     let relax_on = relaxed_active_with_edits(&params.declared, edits);
     let has_ns_rule = has_namespace_rule(&params.declared);
     let mut parse_opts = pre_image_parse_options(&params.declared, edits);
-    parse_opts.decl_extents_only |= !declared_sites.is_empty();
+    parse_opts.decl_extents_only |= !declared_sites.pre.is_empty();
     let parsed =
         pre_cache::run(store, observer, params, pre, parse_opts, work, |unit, subject| {
             (unit.errors() == 0).then(|| {
@@ -1427,12 +1458,16 @@ fn pre_image(
                     };
                     // Rule S (§4.5, WP-291) on the pre-image.
                     let sites = match &comparison {
-                        Ok(c) => crate::verify_sites::pre_sites(
-                            input,
-                            unit.tokens(),
-                            &crate::verify_sites::candidates(&c.findings),
-                            declared_sites,
-                        ),
+                        Ok(c) => {
+                            let mut sides = crate::verify_sites::pre_sites(
+                                input,
+                                unit.tokens(),
+                                &crate::verify_sites::candidates(&c.findings, declared_sites),
+                                &declared_sites.pre,
+                            );
+                            crate::verify_sites::restrict_direct(&mut sides.sides, declared_sites);
+                            sides
+                        }
                         Err(_) => crate::verify_sites::PreSites::default(),
                     };
                     let keys = (

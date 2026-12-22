@@ -45,6 +45,8 @@ pub const ONE_SIDED: &str = "one_sided_specialisation";
 pub struct Sites {
     pub pre: Vec<DeclaredSite>,
     pub post: Vec<DeclaredSite>,
+    /// The indices of the places explicitly declared on each direct holder.
+    pub owners: BTreeMap<Digest, Vec<usize>>,
 }
 
 /// The overlay file of `path`.
@@ -159,7 +161,7 @@ pub fn sites(store: &Store, declared: &Declared, overlay: Option<&Overlay>) -> S
     let Some(overlay) = overlay else {
         return out;
     };
-    if !declared.rules().is_empty() || declared.changed().is_empty() {
+    if !declared.site_scoped() || !declared.rules().is_empty() {
         return out;
     }
     let Ok(Some(bytes)) = store.read_object(Object::EditSet, &overlay.edits) else {
@@ -176,17 +178,17 @@ pub fn sites(store: &Store, declared: &Declared, overlay: Option<&Overlay>) -> S
             continue;
         }
         let Some(file) = usize::try_from(c.place.file).ok().and_then(|i| set.files.get(i)) else {
-            continue;
+            return Sites::default();
         };
         let Some(of) = overlay_file(overlay, &file.path) else {
-            continue;
+            return Sites::default();
         };
         if of.pre.content != file.content || of.pre.size != file.size {
-            continue;
+            return Sites::default();
         }
-        let Some(write) = atomic_place(&set, &c.place) else { continue };
+        let Some(write) = atomic_place(&set, &c.place) else { return Sites::default() };
         let Some((plo, phi)) = map_place(of, c.place.lo, c.place.hi) else {
-            continue;
+            return Sites::default();
         };
         let (Ok(lo), Ok(hi), Ok(plo), Ok(phi)) = (
             u32::try_from(c.place.lo),
@@ -194,19 +196,23 @@ pub fn sites(store: &Store, declared: &Declared, overlay: Option<&Overlay>) -> S
             u32::try_from(plo),
             u32::try_from(phi),
         ) else {
-            continue;
+            return Sites::default();
         };
         let pre = DeclaredSite { file: file.path.clone(), lo, hi, write };
-        if out.pre.contains(&pre) {
-            continue;
-        }
-        out.pre.push(pre);
-        out.post.push(DeclaredSite {
-            file: file.path.clone(),
-            lo: plo,
-            hi: phi,
-            write: (plo, phi),
+        let index = out.pre.iter().position(|site| site == &pre).unwrap_or_else(|| {
+            out.pre.push(pre);
+            out.post.push(DeclaredSite {
+                file: file.path.clone(),
+                lo: plo,
+                hi: phi,
+                write: (plo, phi),
+            });
+            out.pre.len() - 1
         });
+        out.owners.entry(c.key).or_default().push(index);
+    }
+    if out.owners.len() != declared.changed().len() {
+        return Sites::default();
     }
     out
 }
@@ -220,16 +226,35 @@ pub struct PreSites {
     pub labels: Vec<String>,
 }
 
-/// The keys of the determinate `derived_changed` findings, ascending.
-pub fn candidates(findings: &[Finding]) -> Vec<Digest> {
+/// Direct changed holders and derived changes, ascending.
+pub fn candidates(findings: &[Finding], sites: &Sites) -> Vec<Digest> {
     let mut keys: Vec<Digest> = findings
         .iter()
-        .filter(|f| f.kind == FindingKind::DerivedChanged)
+        .filter(|f| {
+            f.kind == FindingKind::DerivedChanged
+                || (f.kind == FindingKind::Changed
+                    && f.key.is_some_and(|k| sites.owners.contains_key(&k)))
+        })
         .filter_map(|f| f.key)
         .collect();
     keys.sort_unstable();
     keys.dedup();
     keys
+}
+
+/// Direct holders can use only their own declared sites. A derived
+/// definition inherits the pattern's places by written extent.
+pub fn restrict_direct(holders: &mut [(Digest, Result<SiteSide, NoSide>)], sites: &Sites) {
+    for (key, result) in holders {
+        if let Ok(side) = result
+            && side.definition.is_none()
+        {
+            side.held.retain(|(i, _)| sites.owners.get(key).is_some_and(|v| v.contains(i)));
+            if side.held.is_empty() {
+                *result = Err(NoSide::NoSite);
+            }
+        }
+    }
 }
 
 /// Rule S's answer on the pre-image (inside step 4's parse).
@@ -281,11 +306,20 @@ pub fn post_sites(
         .sides
         .iter()
         .filter_map(|(k, s)| {
-            s.as_ref().ok().map(|s| (*k, (s.entity.base_offset, s.definition.base_offset)))
+            s.as_ref().ok().map(|s| {
+                (
+                    *k,
+                    (
+                        s.entity.base_offset,
+                        s.definition.as_ref().map_or(0, |tree| tree.base_offset),
+                    ),
+                )
+            })
         })
         .collect();
     let back = |path: &[u8], post: u32| map_back(overlay_file(overlay, path), post);
-    let found = site_sides(input, tokens, &keys, &sites.post, Some((&back, &bases)));
+    let mut found = site_sides(input, tokens, &keys, &sites.post, Some((&back, &bases)));
+    restrict_direct(&mut found, sites);
     let places = sites.post.iter().map(|s| site_place(input, tokens, s)).collect();
     (found, places)
 }
@@ -337,6 +371,7 @@ pub fn decide(pre: &PreSites, post: Option<&PostSites>, one_sided: u64) -> Decid
     };
     let post_of: BTreeMap<Digest, &Result<SiteSide, NoSide>> =
         post_sides.iter().map(|(k, s)| (*k, s)).collect();
+    let mut specialisations = 0;
     for (key, side) in &pre.sides {
         let Ok(pre_side) = side else {
             continue;
@@ -352,6 +387,7 @@ pub fn decide(pre: &PreSites, post: Option<&PostSites>, one_sided: u64) -> Decid
                 continue;
             }
         };
+        let direct = pre_side.definition.is_none();
         d.pack_unplaced += u64::from(pre_side.pack_unplaced || post_side.pack_unplaced);
         let place = pre_side.body.err().or(post_side.body.err()).or_else(|| {
             pre_side.held.iter().find_map(|&(i, _)| {
@@ -388,7 +424,7 @@ pub fn decide(pre: &PreSites, post: Option<&PostSites>, one_sided: u64) -> Decid
                     *d.refused.entry(ONE_SIDED.to_owned()).or_default() += 1;
                     continue;
                 }
-                None if d.accepted.len() >= SPECIALISATION_BUDGET => "budget".to_owned(),
+                None if !direct && specialisations >= SPECIALISATION_BUDGET => "budget".to_owned(),
                 None => {
                     let held: Vec<usize> = pre_side.held.iter().map(|&(i, _)| i).collect();
                     for &i in &held {
@@ -396,13 +432,18 @@ pub fn decide(pre: &PreSites, post: Option<&PostSites>, one_sided: u64) -> Decid
                         *d.by_site.entry(l).or_default() += 1;
                     }
                     *d.templates.entry(pre_side.template.clone()).or_default() += 1;
+                    if !direct {
+                        specialisations += 1;
+                    }
                     d.accepted.insert(*key, held);
                     continue;
                 }
             },
         };
         *d.refused.entry(reason).or_default() += 1;
-        d.consequences.push(*key);
+        if !direct {
+            d.consequences.push(*key);
+        }
     }
     d.consequences.sort_unstable();
     d
@@ -489,7 +530,7 @@ pub fn tier_with_sites(
 /// How many findings Rule S accepted, and the others.
 pub fn split(findings: &[Finding], decided: &Decided) -> (u64, Vec<Finding>) {
     let is = |f: &Finding| {
-        f.kind == FindingKind::DerivedChanged
+        matches!(f.kind, FindingKind::DerivedChanged | FindingKind::Changed)
             && f.key.is_some_and(|k| decided.accepted.contains_key(&k))
     };
     let n = findings.iter().filter(|f| is(f)).count() as u64;

@@ -113,7 +113,7 @@ no shared byte); a key may be in more than one of the exemption lists and
 in `kept`, except that a kept key is in neither `removed` nor the keys a
 rule produces (row 3a). Every `KeyId` is in the key space of the pre-image: for an
 entity a rule renames, the key it had before. The container form is kind
-`DECL`, versions 1 to 6 (one required section `declared`, id 1, holding
+`DECL`, versions 1 to 7 (one required section `declared`, id 1, holding
 this record); its JSON rendering follows `spec/model.md` §10, with
 members `rules`, `changed`, `created`, `removed`, in version 2 `kept` and
 `files` (`null`, or `{"owned": [...], "readonly": [...]}`, each path in
@@ -123,8 +123,11 @@ inside `files`, in version 4 `"existing"` and `"existing_local"`
 "hi", "was", "now"}, ...]`), and in version 6 `"existing_openings"`
 (`[{"key": …, "file": …}]`). `files` is encoded as `opt` of the record
 `owned: list<bytes>, readonly: list<bytes>` (plus `rebuilt: list<bytes>`
-in versions 3 to 6, which may be empty in versions 4 to 6). A writer
-writes version 6 iff `existing_openings` is not empty (WP-223), else
+in versions 3 to 7, which may be empty in versions 4 to 7).
+Version 7 uses the version 6 layout. Its version tag binds every
+`changed` key to the edit set's places (§2.2, WP-470). The tag is
+covered by the container id and survives dump and undump. A writer
+uses version 7 for site-scoped changes, otherwise version 6 iff `existing_openings` is not empty (WP-223), else
 version 5 iff `tokens` is not empty (WP-154), else version 4 iff
 `existing` or `existing_local` is not empty (WP-144), else version 3 iff
 `files.rebuilt` is not empty (WP-118), else version 2; `dump` and
@@ -155,7 +158,7 @@ post-image**: each token names a byte range of a post-image file, so the
 container cannot be reused across a different post-image (on another image
 a range that does not match a dependent entry's name token is inert, never
 wrong). `tokens` does not require `rules`, `files` or `existing` to be
-present. A `DECL` with no `existing_openings` has the exact bytes and
+present. A whole-entity `DECL` with no `existing_openings` has the exact bytes and
 `rules_id` of version 2, 3, 4 or 5; a reader reads versions 1 to 5 as
 `existing_openings` empty, versions 1 to 4 as `tokens` empty and
 versions 1 to 3 as both `existing` lists empty.
@@ -172,6 +175,9 @@ reader reports `Malformed` at the offset named, a JSON reader at the path
    is least, after the order of every rule is checked).
 2. `changed`, `created`, `removed`, in that order:
    `<list> is not strictly ascending`, at the later key.
+2a. In version 7, an empty `changed` list gives
+   `a site-scoped declaration needs changed keys` at its count
+   (`sections.declared.changed`).
 3. `kept is not strictly ascending`, at the later key.
 3a. (WP-220 fix round 2) A kept key says its pre-image entity stays,
    keyed as it was (§9.2), so it contradicts two other declarations; at
@@ -1491,8 +1497,28 @@ mapped key), **unless it is listed** in `Declared.existing` or
 
 ### 2.2 Exemptions
 
-- `changed`: a unit with this key may have any digest in either image. It
-  must still exist in both.
+The form of the declaration determines the scope of `changed` (WP-470).
+The key must still exist in both images.
+
+| Declaration | Recorded scope | Comparison |
+|---|---|---|
+| Standalone `slip declare` and `slip verify --declared`, including `<order>` | `whole_entity`, DECL 1–6 | The named entity may have any digest. Using this exemption is by outcome, with the entity listed. |
+| An edit set's in-force `Exempt` | `site`, DECL 7 | Compare the holder outside the exact place (§4.5). Acceptance is by outcome. |
+
+Reduction records the scope before it drops places from the key list.
+A supplied `check --declared` can narrow the edit set's keys. The check
+publishes that subset with site scope before dispatch. Reading a stored
+version 7 through another command preserves its scope. Workers never
+infer scope from the presence or absence of a matching place. No key of
+a site-scoped list enters the whole-entity exemption list.
+
+For a standalone declaration, the user takes responsibility for every
+change within that entity. The verdict's `used` keys identify actual uses.
+The report names each entity by key and counts its observers (§7.1).
+An unused entry leaves the tier alone. An edit set never grants this
+authority, even if no place can be mapped.
+
+The other two lists retain their meanings.
 - `created`: a unit with this key may be absent from the pre-image.
 - `removed`: a unit with this key may be absent from the post-image.
 
@@ -2060,7 +2086,7 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    multisets: what only the pre-image has of the key, and what only the
    post-image has.
    - both empty: no finding.
-   - both non-empty: finding `changed`, unless `k` is in `changed`.
+   - both non-empty: finding `changed`, unless `k` is in whole-entity `changed`.
    - only `R(k)` non-empty: finding `removed`, unless `k` is in `removed`.
    - only `A(k)` non-empty: finding `added`, unless `k` is in `created`.
 
@@ -2077,7 +2103,11 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    `removed`, not `changed`: the rule is stated on the differences so that
    what is equal on both sides never decides the kind of a finding (§4.1
    depends on that).
-3. **Derived units.** Let `Vp`, `Vq` be the derived multisets. Every key
+3. **Derived units.** A site-scoped key still has its step 2 finding.
+   Neither whole-entity exemption nor step 2r consumes that finding.
+   §4.5 can accept a direct holder and its specialisations separately.
+   An unaccepted finding in either group still counts.
+   Let `Vp`, `Vq` be the derived multisets. Every key
    that has a unit with the indeterminate flag in `Vp` or in `Vq` is one
    finding `derived_indeterminate`, and takes no further part. For each
    other key, with `R(k)` and `A(k)` as in step 2: if both are non-empty,
@@ -2105,7 +2135,7 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
 4. **Declared on one side, derived on the other.** Where step 2 would
    give `removed` for a key that has a unit in `Vq`, or `added` for a
    key that has a unit in `Vp`, the finding is `changed` instead, unless
-   `k` is in `changed`. `removed` and `created` do not prevent it and
+   `k` is in whole-entity `changed`. `removed` and `created` do not prevent it and
    are not used by it, and step 3 does not count the key in `only_post`
    or `only_pre` and gives it no `derived_only_pre` or
    `derived_only_post`, marked or not (a `derived_indeterminate` or
@@ -2167,10 +2197,10 @@ The observer is **verified** when there is no finding.
    (`model.md` §8, id 49) with the counters of §7.2. The rules, checked in
    the order R5, R1, R2, R3, R4, each failing closed:
    - **R1. Findings.** Every finding is `derived_indeterminate` and has a
-     key, or is a `derived_changed` that Rule S accepted (§4.5: those are
+     key, or is a `changed` or `derived_changed` that Rule S accepted (§4.5: those are
      taken out before R1 to R5 run over the others, and waived under
      the cause `declared_site`; the run's fold checks that every
-     `derived_changed` finding of a shard with the section is one,
+     `changed` and `derived_changed` finding of a shard with the section is one,
      `verify.sites.accepted` of them); no other kind (so none of the emitted rule's `derived_only_pre`
      and `derived_only_post`). A difference on a using-directive or a
      namespace alias is never waived (WP-250): what the nomination brings
@@ -2942,16 +2972,27 @@ sides. G-pat and G-dep stay behind the namespace rule: without one no set site
 is recorded, step 2r accepts none, and the fold refuses a shard with one
 (§9.3).
 
-### 4.5 Declared sites in specialisations (Rule S)
+### 4.5 Declared sites in entities and specialisations (Rule S)
 
-A declared change (`changed`, §2) exempts the unit it names, and no
-exemption reaches a derived key (§4 step 3): a template whose body holds
-a declared edit instantiates specialisations whose `definition` units
-differ with it, and each of those is a `derived_changed` finding. Rule S
-(WP-291; `docs/design/08-transform-api-v1.md` §9.2 "Templated
-entities") accepts such a finding **by outcome** when the only
-difference is at the declared site: a declared change is a **site**,
-not an entity.
+Rule S applies only to site-scoped changes (§2.2). A direct
+`changed` finding must have the very key named by the edit-set entry.
+The two entity trees are compared with holes at that key's own sites.
+This requires neither a pattern nor an instance. A separately recorded
+definition is compared flat when the entity tree is holed. A derived
+`derived_changed` finding instead requires the specialised definition
+below (WP-291). Both paths use the same exact-node check, flat sides,
+`edit_verdict`, place checks and one-sided guard. Both retain their
+findings and can be accepted only by outcome.
+
+The hole covers the declared expression, including names selected inside
+it. Its boundary still compares type and value category. Implicit
+conversions of the result, the callee of an enclosing call and the
+reader of a compile-time value stay outside. Changing a constexpr
+function can therefore be accepted while a changed array bound or
+template argument read from it remains a finding. Each of two sites in one function has its
+own hole. The interval between them is compared. A failed comparison
+can list changed reference targets from the existing traces of the
+whole unit. Those names are diagnostic and do not select the holes.
 
 **The sites.** The edit set the overlay names (`Overlay.edits`, read
 from the store and checked against its content id) gives each
@@ -2973,9 +3014,16 @@ overlay's own spans: a span that straddles either end leaves no site,
 and an insertion exactly at either end stays outside it (its bytes are
 compared). With a rule table that is not empty, or without a declared
 change, an overlay or its edit set in the store, there is no site and
-the rule is inert.
+the rule accepts nothing. A site-scoped declaration whose places
+cannot be mapped has reason `unmappable_place`. A missing or invalid
+place disables the set of holes, including for other entries of the
+same key. An observer with no findings or only `derived_indeterminate`
+findings in that case is unverifiable. An unrelated outcome waiver
+cannot validate an unmappable place. The transform report names the
+reason even when it has no concrete mismatch to list. The EDTS reader
+rejects an empty range.
 
-**The rule.** A determinate `derived_changed` finding on key D is
+**The rule for specialisations.** A determinate `derived_changed` finding on key D is
 accepted by Rule S when all five hold:
 
 1. D is the `definition` unit of an entity instantiated from a pattern
@@ -3001,11 +3049,11 @@ accepted by Rule S when all five hold:
    the site from that pair. An implicit node with no written tokens
    supplies no such pair.
 
-   For each instantiated definition `e`, require **`pack_free(e)`** on
-   each image. Kiln marks a pack by the pack flag of a template parameter
-   or by a declared type that is a pack expansion. Compute the following
-   set of holders once per image. Positions, extents and include chains
-   play no part in this computation.
+   For each direct holder and each instantiated definition `e`, require
+   **`pack_free(e)`** on each image. Kiln marks a pack by the pack flag
+   of a template parameter or by a declared type that is a pack expansion.
+   Compute the following set of holders once per image. Positions, extents
+   and include chains play no part in this computation.
 
    The owners of a declaration `d` are Kiln's `text_owner(d)` if distinct
    from `d`, its `closure_owner(d)` if present and its `lexical_ctx(d)`
@@ -3043,8 +3091,14 @@ accepted by Rule S when all five hold:
    substitution is a pack or appears in a pattern that names one.
    Thus, without these operations, substitution cannot multiply a node
    through a pack or give several pack elements one written place.
-   A definition holed as a written tree without instantiation needs no
-   pack condition.
+   The same ownership test applies to a direct entity tree. For example,
+   a variadic lambda beside a declared call in a plain function makes
+   the function a holder and refuses the site. An uninstantiated pattern
+   can pass when a pack query or fold beside the site does not put the
+   direct entity in the holder set. The occurrence of a query or fold
+   in the written tree alone is not a refusal. The site must still be
+   listed by outcome, and an undeclared change beside it still fails
+   the holed comparison.
 
    This argument relies on five facts about Kiln.
 
@@ -3084,8 +3138,9 @@ accepted by Rule S when all five hold:
    program is made of; no hole excuses it, so while one exists the rule
    accepts nothing in the observer (`one_sided_specialisation`).
 
-Within the budget: at most 256 specialisations are accepted per
-observer (`08` §9.2 "A budget per site"); past it, `budget`. Anything
+Direct holders do not consume the specialisation budget and remain
+eligible after it is exhausted. At most 256 specialisations are accepted
+per observer (`08` §9.2 "A budget per site"); past it, `budget`. Anything
 else keeps the finding. The pre-image's answer comes from step
 4's parse; the post-image's from a parse of its own through the same
 entries as step 1's, whose inputs must equal step 1's (G3); a parse
@@ -3105,7 +3160,7 @@ observer is never strict.
 observer's section 49 (`ByOutcome`) under the cause `declared_site`,
 one entry per site with its place as the kind (`<path>:<line>:<column>`
 of the pre-image, 1-based, by bytes) and the keys it accepted; the
-patterns are its `templates` (by display name). The run's text (§7.1,
+direct holders and patterns are its `templates` (by display name). The run's text (§7.1,
 `slip verify`) prints them as `waived declared_site
 <path>:<line>:<column> <keys>` and `template <keys> <name>` under the
 observer's `verified_by_outcome` line, and §7.4 lists the observer with
@@ -3117,6 +3172,10 @@ the other findings: an observer with another finding the tier refuses
 stays `not_accepted`.
 
 **What a reader must trust** (the trusted-base addition of Rule S).
+The declaration producer and the checked DECL tag preserve the form
+of the declaration. The comparison keeps site keys out of
+`Exemptions::list_for` and the judge binds each direct tree to its
+own in-force entries. The overlay binds the set by content id.
 `slip_digest::tree::site` (`site_sides`, `site_place`, `site_verdict`),
 which builds both images' trees with the comparison's walk (no rule) and
 compares them through `edit_verdict`; Kiln's written extents of
@@ -4393,11 +4452,12 @@ left, or put there since, is not read as a result of this one.
 The run has the verdict:
 
 - **verified**: at least one observer was selected, and every selected
-  observer is `verified` or `unchanged`;
+  observer is `verified` or `unchanged`, with none of the exceptions below;
 - **not verified**: some observer is `mismatch` or `not_parsed`; or,
   without a namespace rule, step 2r accepted a changed string literal in
   some `verified` or `mismatch` observer (§7.4 `strings_changed`,
-  WP-285: it is accepted by outcome, never strictly);
+  WP-285: it is accepted by outcome, never strictly), or an observer used
+  a whole-entity change (§7.4 `declared_entity`);
 - **incomplete**: neither of those. A run over no observer is incomplete:
   nothing was checked.
 
@@ -4561,10 +4621,13 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   the verdict.
 - `exemptions` has one entry for every key of every list of `Declared`,
   in the order `changed`, `created`, `removed` and then by key, with the
-  number of observers whose verdict has the key in `used`. A verdict's
+  number of observers whose verdict has the key in `used`. Changed rows
+  include `scope` (`whole_entity` or `site`). Text includes
+  `declared <scope> <key>`. Site acceptance appears in section 49,
+  so it does not increment the whole-entity use count. A verdict's
   `used` does not say which list a key was used from, so a key in two
   lists has the same number in both entries ("Open questions"). An entry
-  with 0 observers is an exemption no observer needed.
+  with 0 observers had no whole-unit use.
 - `names_changed` (WP-112, §4.4): present only when an observer's
   shard has a note. `total` is the number of distinct keys noted by the
   `verified` and `mismatch` shards of the run (a key noted by ten
@@ -4692,9 +4755,9 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.findings.nominations_witnessed` | of the findings of dropped nominations, those whose post-image directives have witnesses reaching a moved declaration, WP-255; only when not 0 |
 | `verify.findings.nomination_gap.<reason>` | of the findings of dropped nominations, those whose post-image directives Kiln cannot answer exactly, by each reason of its gaps (`not_using_directive`, `not_recorded`, `unrecorded_source`, `incomplete_routes`, `fail_closed_path`, `no_route_evidence`, `dependent_name`, `unresolved_name`, `unkeyable`, `implicit_lookup`, `unrecorded_candidates`), WP-255; only when not 0 |
 | `verify.findings.consequence` | of a `mismatch`'s `derived_changed` findings, the expected consequences of declared changes: a specialisation's definition that holds a declared site, compared holed at it and aligned, that Rule S did not accept (§4.5, §7.4 `consequence`, WP-288, WP-291); a label, read by no verdict, no tier and no gate; only when not 0 |
-| `verify.sites.accepted` | of a `mismatch`'s `derived_changed` findings, those Rule S accepted by outcome (§4.5, WP-291); only when not 0 |
+| `verify.sites.accepted` | of a `mismatch`'s `changed` and `derived_changed` findings, those Rule S accepted by outcome (§4.5, WP-291); only when not 0 |
 | `verify.sites.pack_unplaced` | paired specialisations refused for a pack with incomplete ownership on either image (§4.5), counted once per pair and omitted when zero |
-| `verify.sites.refused.<reason>` | the specialisations holding a declared site that Rule S did not accept, by reason: `holed_differs`, `derived_differs`, `unaligned`, `out_of_bounds`, `indeterminate`, `mispaired`, `tree`, `no_node`, `dependent`, `under_dependent`, `pack`, `generic_lambda`, `budget`, `one_side`, `one_sided_specialisation`, `not_definition`, `not_specialisation`, `no_tree`, `no_site` (§4.5); only when not 0 |
+| `verify.sites.refused.<reason>` | the units holding a declared site that Rule S did not accept, by reason: `unmappable_place`, `holed_differs`, `derived_differs`, `unaligned`, `out_of_bounds`, `indeterminate`, `mispaired`, `tree`, `no_node`, `dependent`, `under_dependent`, `pack`, `generic_lambda`, `budget`, `one_side`, `one_sided_specialisation`, `not_definition`, `not_specialisation`, `no_tree`, `no_site` (§4.5); only when not 0 |
 | `verify.outcome.consequence_only` | 1 on a `mismatch` with a `verify.findings.consequence` whose other findings the tier of §4 step 5 would waive (or that has none), WP-288; a label, the observer stays where §4 put it; only when not 0 |
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
@@ -4795,10 +4858,14 @@ Per observer, in plan order, a **tier** with its **reasons**:
 - `by_outcome` also: a `verified` observer in which, without a namespace
   rule, step 2r accepted a changed string literal (§4.4; WP-285), with the
   reason `strings_changed`.
+- A `verified` observer that used a whole-entity change is also
+  `by_outcome` with reason `declared_entity`, subject to the same
+  pattern residue check.
 - `strict`: `verified` or `unchanged`, no unwitnessed pattern site (C1: an
   unwitnessed site is never strict; a waived one is `by_outcome`, an
   unwaived one `not_accepted` with `pattern_residue`), and, without a
-  namespace rule, no changed string literal accepted.
+  namespace rule, no changed string literal accepted. No whole-entity
+  change was used.
 - `not_accepted`: every other observer.
 
 The reasons, a closed list, each once, in this order: `finding` (kind,
@@ -4812,7 +4879,7 @@ strict findings from notes, `--strict-names`, `--strict-strings`),
 reason then), `strings_changed` (n: without a namespace rule, the changed
 string literals step 2r accepted in the observer, the sum of
 `Accepted.strings`; listed in every tier, and it keeps the observer from
-`strict`), `declared_site` (n: below), `string_qualified_name` (sites: of a `not_accepted` observer
+`strict`), `declared_site` and `declared_entity` (n: below), `string_qualified_name` (sites: of a `not_accepted` observer
 without a namespace rule, `verify.strings.qualified_name`, §7.2: string
 sites kept strict because a mark is the name of a qualified reference, which
 G-str does not accept, §4.4; the findings they cause are listed under
@@ -4878,7 +4945,7 @@ that was refused is never labelled. Such findings are counted
 `consequence { n, only }` instead of `finding { derived_changed }`;
 `only` is true when no other reason but `tier_rule` applies to the
 observer (no other finding, determinate or not, no `notes`,
-`strings_changed`, `string_qualified_name`, `stale`, `spelling`,
+`strings_changed`, `declared_entity`, `string_qualified_name`, `stale`, `spelling`,
 `ownership_pending` or `pattern_residue`; it is settled once all of
 them are known) and the tier would waive every finding that is
 not a consequence (`verify.outcome.consequence_only`).
@@ -4891,7 +4958,15 @@ label is keyed to the site, an undeclared change beside a declared
 site in the same body is a difference outside the hole: its finding
 keeps `finding`, and the observer is not `only`.
 
-**`declared_site`** (n: WP-291): Rule S accepted `n` `derived_changed`
+**`declared_entity`** (WP-470) counts the observer's `used` keys in
+whole-entity `changed` as `n`. A key also in another list counts once,
+since `used` does not distinguish the lists. The reason can lower a
+strict tier but can never clear a finding. The comparison state stays
+the same. The strict verdict of `slip verify` is `not_verified` (exit 1)
+and the report gives the separate `outcome_verdict` (§9.3). Only a run
+that meets the other acceptance conditions gets `verified_by_outcome`.
+
+**`declared_site`** (n: WP-291): Rule S accepted `n` `changed` or `derived_changed`
 findings of the observer (`verify.sites.accepted`, §4.5). Listed only
 for an observer in the outcome set; the observer is `by_outcome`, never
 `strict`.
@@ -6013,12 +6088,14 @@ stale, or holds a kept key, exactly as it would be without Rule U.
 **The run's verdict**, in full, with the additions in italics:
 
 - **verified**: at least one observer was selected; every selected
-  observer is `verified` or `unchanged`; *no selected observer is stale;
+  observer is `verified` or `unchanged`, with none of the exceptions below;
+  *no selected observer is stale;
   every obligation passed (§10.3); the ownership fold found no
   conflict and no unkeyable entry (§9.6); and, when the declaration has
   a namespace rule, no observer's shard has an `ownership_pending`
   section*;
-- **not verified**: some observer is `mismatch` or `not_parsed`; *or
+- **not verified**: some observer is `mismatch` or `not_parsed`, or
+  a changed string or whole-entity change bars strict verification (§7); *or
   some observer is stale; or some obligation failed or was seen by no
   observer (§10.3); or the ownership fold found a conflict or an
   unkeyable entry (§9.6); or the declaration has a namespace rule and
@@ -6209,9 +6286,10 @@ difference in a selection row remains a finding.
 The report keeps its name, `slip.verify.v1`. Every report gives the
 booleans `closed_world`, `closed_world_effective` and `strict_patterns`.
 When comparison used the premise, `observers.strict_verified` counts
-strictly verified observers after accounting for pattern residue and
-missing coverage. The comparison-state counts of §7.1 are unchanged.
-For a closed-world plan, `outcome_verdict` is `verified`,
+strictly verified observers after accounting for pattern residue,
+whole-entity exemptions and missing coverage. The comparison-state counts of §7.1 are unchanged.
+For a closed-world plan or a run that used a whole-entity change,
+`outcome_verdict` is `verified`,
 `verified_by_outcome` or `not_verified`: the run tier of §7.4 (`strict`,
 `by_outcome`, `not_accepted`). The outcome tier still needs
 the run-wide agreement, ownership and spelling checks to pass.
