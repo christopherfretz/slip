@@ -390,6 +390,49 @@ fn wp611_what_a_lambda_in_a_type_holds() {
     }
 }
 
+/// A lambda in an argument list that the user's own stream writes in full
+/// (a concept-id's, a template's own call) is held there: the user has the
+/// row, and the right twin has none.
+#[test]
+fn wp611_a_lambda_in_an_argument_list_is_held() {
+    const HEAD: &str = "\
+namespace a { struct E { }; template<class T> char f(const T&, ...); }
+template<class T, auto F> concept C = F(0) == 7;
+template<auto F> int call() { return F(0); }
+";
+    const LAMBDA: &str = "[](int) { return sizeof(f(a::E{}, 0)) == 1 ? 7 : 50; }";
+    for (tag, uses, user) in [
+        ("concept", "int g() { return C<int, #> ? 7 : 50; }", ("changed", "g()")),
+        (
+            "concept-of-a-variable",
+            "constexpr bool v = C<int, #>;\nint g() { return v ? 7 : 50; }",
+            ("changed", "v"),
+        ),
+        (
+            "call-in-a-template",
+            "template<class T> int h() { return call<#>(); }\nint g() { return h<int>(); }",
+            ("derived_changed", "h<int>()::local(0)"),
+        ),
+    ] {
+        let uses = uses.replace('#', LAMBDA);
+        let [pre, post] = ["a", "b"].map(|name| {
+            format!(
+                "{HEAD}namespace {name} {{ int f(const a::E&, int); }}\n{uses}\n\
+                 int main() {{ return g(); }}\n"
+            )
+        });
+        for standard in ["c++20", "c++23"] {
+            let r = judge_at(standard, tag, "", (&pre, 50), (&post, 7));
+            assert_eq!((r.verdict.as_str(), r.tier.0), ("not_verified", 0), "{tag}: {r:?}");
+            let row = (user.0.to_owned(), user.1.to_owned());
+            assert!(r.findings.contains(&row), "{tag}: no row {row:?}: {r:?}");
+            let same = judge_at(standard, tag, "", (&pre, 50), (&pre, 50));
+            let unheld = same.causes.iter().any(|(cause, _)| cause.contains("body-unheld"));
+            assert!(!unheld, "{tag}: {same:?}");
+        }
+    }
+}
+
 /// Two lambdas in one type have a key each, and an exchange of them is
 /// seen, also of two that are equal but for what they call.
 #[test]
