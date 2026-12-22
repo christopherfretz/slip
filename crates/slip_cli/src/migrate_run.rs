@@ -2093,7 +2093,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         unfrozen_failed,
         !frozen.is_empty(),
     );
-    let alias_count = if overlay_id.is_some() { aliases.len() as u64 } else { 0 };
+    let alias_count = published_alias_count(overlay_id, &aliases);
     if let Some(summary_path) = &a.summary {
         let coordinator_peak = self_hwm();
         let coordinator_metrics = PhaseMetrics {
@@ -2223,6 +2223,11 @@ fn retain_published_aliases(
 ) {
     aliases
         .retain(|keys| keys.iter().all(|k| alias_key_published(k, final_declared, sweep_created)));
+}
+
+// A failed final gate can leave the last bank's declaration intact.
+fn published_alias_count(overlay_id: Option<Digest>, aliases: &BTreeSet<[Digest; 2]>) -> u64 {
+    if overlay_id.is_some() { aliases.len() as u64 } else { 0 }
 }
 
 // At publication, keep only insertions present in the published declared set in
@@ -4347,6 +4352,12 @@ mod tests {
         assert_eq!(created.len(), 2);
         let bank =
             Declared::new(vec![], vec![], created.iter().copied().collect(), vec![]).unwrap();
+        let mut retained = BTreeSet::from([keys]);
+        retain_published_aliases(&mut retained, Some(&bank), &created);
+        assert_eq!(retained, BTreeSet::from([keys]));
+        assert_eq!(published_alias_count(None, &retained), 0);
+        assert_eq!(published_alias_count(Some(content_digest(b"overlay")), &retained), 1);
+
         let alias = json_obj(vec![
             ("text", Value::Str("namespace legacy { using ::acme::Name; }".into())),
             ("created", Value::Array(keys.iter().map(|key| Value::Str(key.to_string())).collect())),
