@@ -333,6 +333,7 @@ pub(crate) fn write_store_file_atomic(store: &Store, name: &str, bytes: &[u8]) -
         fs::create_dir_all(&tmp_dir)
             .map_err(|e| Failure::Input(format!("{}: {e}", tmp_dir.display())))?;
     }
+    // test-scratch: one case owner: the CLI test supplies a private output tree.
     let tmp_path = tmp_dir.join(format!("{}.{name}", std::process::id()));
     let final_path = store.root().join(name);
     fs::write(&tmp_path, bytes)
@@ -356,6 +357,7 @@ pub(crate) fn write_store_file_streamed(
         fs::create_dir_all(&tmp_dir)
             .map_err(|e| Failure::Input(format!("{}: {e}", tmp_dir.display())))?;
     }
+    // test-scratch: one case owner: the CLI test supplies a private output tree.
     let tmp_path = tmp_dir.join(format!("{}.{name}", std::process::id()));
     let final_path = store.root().join(name);
     let written = (|| {

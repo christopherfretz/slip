@@ -1070,6 +1070,61 @@ mod tests {
         .expect("the snippet parses");
     }
 
+    #[test]
+    fn wp530_a_written_default_argument_cannot_claim_its_function_as_a_creation() {
+        let files = [(
+            "main.cpp",
+            "template<class T> int f(T n = 42) { return n; } int g() { return f<int>(); }",
+        )];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        slip_kiln::snippet::parse(&snippet, |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
+            let rules = RuleTable::empty();
+            let opts = super::record_options(&rules, crate::ReadOnly::NO_FILE, &[], &[], &[]);
+            // The Part and the declaration have distinct keys but point
+            // to the same written entity. Only the latter can own a link.
+            let (part, owner) = crate::walk::run_with(&input, &opts, |_, written, _| {
+                let arg = written
+                    .iter()
+                    .find(|u| u.default_argument().is_some() && u.kind == KeyKind::DefaultArgument)
+                    .unwrap();
+                let entity = arg.entity.unwrap();
+                let function = written
+                    .iter()
+                    .find(|u| u.entity == Some(entity) && !super::is_part(u))
+                    .unwrap();
+                (arg.key, function.key)
+            });
+            assert_ne!(part, owner);
+            let mut created = [part, owner];
+            created.sort_unstable();
+            let mut links = std::collections::BTreeSet::new();
+            super::digest_with_creations(
+                &input,
+                &opts,
+                &[],
+                None,
+                &mut std::collections::BTreeMap::new(),
+                &created,
+                &mut links,
+            );
+            assert_eq!(links, [(owner, owner)].into());
+        })
+        .unwrap();
+    }
+
     // WP-144: the independent counterfactual oracle in `key_agreement`
     // catches a missing probe-abort cause on any key that differs between
     // the two counterfactual resolutions (aborted entity forced existing vs
