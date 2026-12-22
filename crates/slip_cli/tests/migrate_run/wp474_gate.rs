@@ -121,6 +121,7 @@ fn strict_run(
     root: &Path,
     judge: &str,
     main: &str,
+    dep: &str,
     uses: &str,
     q: &str,
     options: &[&str],
@@ -131,7 +132,7 @@ fn strict_run(
         main,
         "stay legacy::s()\n",
         &[
-            ("dep/keep.h", DEP),
+            ("dep/keep.h", dep),
             ("own.h", OWN_YAML),
             ("uses.h", uses),
             ("a.cpp", A),
@@ -149,6 +150,7 @@ fn nominated_after_rollback(tag: &str, judge: &str) {
         &root,
         judge,
         wp438_judge::SOURCE,
+        DEP,
         "using namespace yaml;\n",
         Q,
         &["--max-rounds", "20"],
@@ -200,6 +202,7 @@ fn shared_retry(root: &Path, options: &[&str]) -> Value {
         root,
         "0",
         "namespace legacy { int spare(); }\n",
+        DEP,
         "#ifndef OMIT\nusing namespace yaml;\nnamespace legacy { int shared(); }\n#endif\n",
         &format!("{Q}#define OMIT\n#include \"uses.h\"\n"),
         options,
@@ -430,3 +433,46 @@ fn wp474_keyed_alias_obeys_the_gate_pin_limit() {
 
 #[path = "wp553_pending.rs"]
 mod wp553_pending;
+
+// After q.cpp was withdrawn the dropped nomination requires a fully
+// verified image. The judged image also merges hook into a read-only
+// declaration. That rejection must be repaired on the judged image.
+#[test]
+fn wp532_strict_rollback_repairs_the_judged_ownership_merge() {
+    let root = test_root("wp532-strict");
+    let summary = strict_run(
+        &root,
+        "4",
+        &format!("{}namespace legacy {{ int hook(int x){{return x;}} }}\n", wp438_judge::SOURCE),
+        &format!("{DEP}namespace acme {{ int hook(int); }}\n"),
+        "using namespace yaml;\n",
+        Q,
+        &["--max-rounds", "20"],
+    );
+    let frozen = summary.get("frozen_observers").unwrap().as_array().unwrap();
+    let q = frozen.iter().find(|r| get_str(r, "main_path").unwrap().ends_with("/q.cpp")).unwrap();
+    assert_eq!(get_str(q, "cause"), Some("inline_view"));
+    let first = get_u64(q, "first_failed_round").unwrap();
+    let judged = rounds_of(&summary)
+        .iter()
+        .find(|r| {
+            get_u64(r, "round").unwrap() > first && get_u64(r, "m4.rq.judge.passes") == Some(1)
+        })
+        .unwrap();
+    let pass = &judged.get("judge_passes").unwrap().as_array().unwrap()[0];
+    assert_eq!(get_field(pass, "preview"), Some(&Value::Bool(false)));
+    assert_eq!(get_u64(pass, "m4.rq.cert.post"), Some(1));
+    let gate = judged.get("publication").expect("repair the judged image");
+    assert_eq!(get_u64(gate, "verify_round").unwrap(), get_u64(pass, "verify_round").unwrap());
+    assert_eq!(get_field(gate, "checked"), Some(&Value::Bool(true)));
+    assert!(gate.get("rejected").unwrap().as_array().unwrap().is_empty());
+    assert_eq!(get_u64(gate, "nomination_only"), Some(1));
+    assert!(get_u64(gate, "unverified").unwrap() > 0);
+    assert_eq!(get_u64(gate, "pins_added"), Some(1));
+    let issues = summary.get("refutations").unwrap().as_array().unwrap();
+    let merge = issues.iter().find(|r| get_str(r, "cause") == Some("ownership_merge")).unwrap();
+    assert_eq!(get_u64(merge, "round"), get_u64(judged, "round"));
+    assert_eq!(get_str(merge, "pin").unwrap(), get_str(merge, "made_key").unwrap());
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert!(get_str(&summary, "overlay").is_some());
+}

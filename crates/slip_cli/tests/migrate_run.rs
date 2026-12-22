@@ -47,13 +47,17 @@ fn slip_bin() -> PathBuf {
 }
 
 fn write_cdb(dir: &Path, compiler: &Path, files: &[&str]) -> PathBuf {
+    write_cdb_standard(dir, compiler, files, "c++20")
+}
+
+fn write_cdb_standard(dir: &Path, compiler: &Path, files: &[&str], standard: &str) -> PathBuf {
     let dir_s = dir.to_string_lossy();
     let cc = compiler.to_string_lossy();
     let mut entries = Vec::new();
     for f in files {
         let abs = format!("{dir_s}/{f}");
         entries.push(format!(
-            "  {{\"directory\": \"{dir_s}\", \"file\": \"{abs}\", \"arguments\": [\"{cc}\", \"-std=c++20\", \"-I{dir_s}\", \"-c\", \"{abs}\"]}}"
+            "  {{\"directory\": \"{dir_s}\", \"file\": \"{abs}\", \"arguments\": [\"{cc}\", \"-std={standard}\", \"-I{dir_s}\", \"-c\", \"{abs}\"]}}"
         ));
     }
     let db = dir.join("compile_commands.json");
@@ -3232,6 +3236,12 @@ mod wp463_withdraw;
 
 #[path = "migrate_run/wp469_using_overload_set.rs"]
 mod wp469_using_overload_set;
+
+#[path = "migrate_run/wp539_using_definition.rs"]
+mod wp539_using_definition;
+
+#[path = "migrate_run/wp532.rs"]
+mod wp532;
 
 #[path = "migrate_run/wp474_rollback.rs"]
 mod wp474_rollback;
