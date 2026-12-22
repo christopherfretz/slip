@@ -2554,6 +2554,8 @@ mod wp438_judge;
 mod wp463_ladders;
 #[path = "migrate_run/wp496_ladder.rs"]
 mod wp496_ladder;
+#[path = "migrate_run/wp512_created.rs"]
+mod wp512_created;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
