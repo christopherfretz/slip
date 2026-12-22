@@ -2074,7 +2074,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
 
   Separately, audit the applied spans against each opening or leading
   cut and each qualified declarator outside the openings. A kept
-  declarator can follow its moved binding. A class opening writes the
+  declarator can follow its moved binding. A binding through a
+  using-declaration counts as the entity it introduces, which a kept
+  name follows (RQ-24). A class opening writes the
   friends declared in its text, including those defined later at
   namespace scope. The ladder's written declaration data records these
   friend and class keys separately from the physical definition links.

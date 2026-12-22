@@ -3283,6 +3283,9 @@ mod wp547_stringized_unknown;
 #[path = "migrate_run/wp532.rs"]
 mod wp532;
 
+#[path = "migrate_run/wp557_using_shadow.rs"]
+mod wp557_using_shadow;
+
 #[path = "migrate_run/wp474_rollback.rs"]
 mod wp474_rollback;
 

@@ -16,6 +16,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::pp::PpRecord;
 use slip_model::Digest;
 use slip_model::declared::{ExistingLocal, ExistingOpening};
 use slip_model::designator::Designator;
@@ -131,22 +132,23 @@ pub fn digest_with_placement(
     relax: Option<crate::Relax<'_>>,
     placement: &mut std::collections::BTreeMap<Digest, bool>,
 ) -> Output {
-    digest_with_creations(input, options, kept, relax, placement, &[], &mut BTreeSet::new())
+    digest_with_creations(input, options, kept, relax, None, placement, (&[], &mut BTreeSet::new()))
 }
 
 /// Join the declaration keys of this judgment to the unruled units of
 /// the next survey, through the very same post-image entities. A key
-/// without an entity cannot establish an identity across passes.
+/// without an entity cannot establish an identity across passes. `pp` is
+/// the unit's preprocessing record, as for [`crate::digest_post`].
 pub fn digest_with_creations(
     input: &Input<'_>,
     options: &Options<'_>,
     kept: &[Digest],
     relax: Option<crate::Relax<'_>>,
+    pp: Option<&PpRecord>,
     placement: &mut std::collections::BTreeMap<Digest, bool>,
-    created: &[Digest],
-    links: &mut BTreeSet<(Digest, Digest)>,
+    (created, links): (&[Digest], &mut BTreeSet<(Digest, Digest)>),
 ) -> Output {
-    walk::run_relaxed(input, options, kept, relax, |w, written, output| {
+    walk::run_relaxed(input, options, kept, relax, pp, |w, written, output| {
         links.clear();
         if !created.is_empty() {
             let mut raw = crate::query::Keys::new(input);
@@ -1128,9 +1130,9 @@ mod tests {
                 &opts,
                 &[],
                 None,
+                None,
                 &mut std::collections::BTreeMap::new(),
-                &created,
-                &mut links,
+                (&created, &mut links),
             );
             assert_eq!(links, [(owner, owner)].into());
         })
