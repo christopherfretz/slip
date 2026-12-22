@@ -132,6 +132,14 @@ pub trait Driver {
         control: &Control<Self::Image, Self::Evidence>,
         ledger: &Ledger,
     ) -> Result<Vec<Unit>, Self::Error>;
+    // WP-556 measurement only. Snapshot the real coalesced proposals before a trial.
+    fn checkpoint_offers(
+        &self,
+        _control: &Control<Self::Image, Self::Evidence>,
+        _ledger: &Ledger,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
     fn project(
         &mut self,
         control: &Control<Self::Image, Self::Evidence>,

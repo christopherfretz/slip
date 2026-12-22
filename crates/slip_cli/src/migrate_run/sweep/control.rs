@@ -176,6 +176,15 @@ impl protocol::Driver for Engine<'_, '_> {
     fn propose(&mut self, c: &Control, ledger: &protocol::Ledger) -> Result<Vec<Unit>> {
         Ok(self.next_units(c, ledger))
     }
+    fn checkpoint_offers(&self, c: &Control, ledger: &protocol::Ledger) -> Result<()> {
+        let Some(dir) = &self.basis.args.rounds_dir else { return Ok(()) };
+        let round = c.judgment.evidence.verdict.verify_round;
+        let value = self.offers_report.forward_snapshot(round, ledger);
+        let text = slip_model::json::write_pretty(&value)
+            .map_err(|e| Failure::Input(format!("site offers {round}: {e}")))?;
+        let path = dir.join(format!("site-offers-{round}-{}.json", ledger.history.len()));
+        crate::migrate_run::write_file_atomic(&path, text.as_bytes())
+    }
     fn project(&mut self, c: &Control, units: &[Unit]) -> Result<Option<Prepared>> {
         c.judgment.evidence.frame.restore(self.p);
         if !self.apply_units(c, units) {

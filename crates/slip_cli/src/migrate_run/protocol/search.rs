@@ -128,6 +128,7 @@ impl<D: Driver> Search<'_, D> {
             let offered = self.driver.propose(control, &self.out.ledger)?;
             let compounds = self.offer_compounds(control)?;
             let units = self.out.ledger.collect(offered, compounds);
+            self.driver.checkpoint_offers(control, &self.out.ledger)?;
             if units.is_empty() {
                 self.out.forward_stop = "nothing_to_propose";
                 break;

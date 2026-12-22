@@ -223,6 +223,13 @@ impl Report {
         self.rounds.insert(round, entry);
     }
 
+    // Only completed forward batches are known here. No retreat or trial result is inferred.
+    pub(super) fn forward_snapshot(&self, round: u64, ledger: &Ledger) -> Value {
+        let data = &self.rounds[&round];
+        let sites = data.rows(&ledger.history, &[], &mut BTreeMap::new());
+        json_obj(vec![("verify_round", json_u64(round)), ("sites", Value::Array(sites))])
+    }
+
     pub(super) fn terminal(&mut self, round: u64) {
         if let Some(entry) = self.rounds.get_mut(&round) {
             entry.terminal = true;
