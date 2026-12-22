@@ -445,3 +445,56 @@ fn zz_persistent_original_reader_rows_return_as_added_harm() {
     assert!(!last.1);
     assert!(!both, "pair and step both kept although together they reproduce THIRD's original rows");
 }
+
+// Round 4: a rollback whose retained step strip cannot undo (unit member or
+// dropped site) becomes a plain control. What does the control row name,
+// and does the image still differ from the pre-bundle image at that site?
+fn r4_proposal(at: &Site, bytes: &[u8]) -> slip_reduce::ladder::Proposal {
+    use slip_reduce::ladder::{Piece, Proposal};
+    Proposal {
+        site: at.clone(),
+        rungs: bytes.iter().map(|&c| (0, Rung::replace(vec![Piece::Literal(vec![c])]))).collect(),
+        subjects: vec![KEY],
+        unit: vec![],
+    }
+}
+
+#[test]
+fn zz_r4_non_independent_step_rollback_control_row() {
+    for case in ["unit", "dropped"] {
+        for (name, reader) in [("THIRD", THIRD), ("OTHER", OTHER)] {
+            let (mut run, _) = pairs(1, false);
+            let at = site(b"/fresh", 5, 9);
+            let mut props = Proposals::default();
+            props.add(r4_proposal(&at, b"abc"));
+            run.p.ladders.sites.extend(props.reduce(|_, _| Base { rank: u32::MAX, start: false }).sites);
+            let prior = run.writes().get(&at).cloned();
+            assert!(run.judge_at(&[THIRD], Some(at.clone())).1);
+            let stepped = run.writes().get(&at).cloned();
+            let mut props = Proposals::default();
+            let unit = case == "unit";
+            let other = if unit { site(b"/fresh", 2, 3) } else { site(b"/fresh", 3, 7) };
+            let mut at_offer = r4_proposal(&at, b"abc");
+            if unit {
+                at_offer.rungs[0].0 = 1;
+                at_offer.unit.push(other.clone());
+            }
+            props.add(at_offer);
+            props.add(r4_proposal(&other, b"x"));
+            let rebuilt = props.reduce(|_, _| Base { rank: u32::MAX, start: false });
+            run.p.ladders.sites.extend(rebuilt.sites);
+            run.p.ladders.units.extend(rebuilt.units);
+            run.p.ladders.dropped.extend(rebuilt.dropped);
+            let (control, more) = run.judge(&[reader]);
+            let now = run.writes().get(&at).cloned();
+            eprintln!(
+                "R4 case={case} reader={name} more={more} stage={} uncharged={:?} not_caused={:?} unexplained={:?} at: prior={prior:?} stepped={stepped:?} control_image={now:?} differs_from_prior={}",
+                stage(&control),
+                control.uncharged.iter().map(|d| d.0[0]).collect::<Vec<_>>(),
+                iso_field(&control, "not_caused"),
+                iso_field(&control, "unexplained"),
+                now != prior,
+            );
+        }
+    }
+}
