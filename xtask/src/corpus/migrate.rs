@@ -944,6 +944,13 @@ pub fn run_recorded(
         out,
     );
 
+    // On SIGTERM/SIGINT, wait for the forwarding signal thread to exit with
+    // 128 + sig without deleting the stopped run's store/rounds or appending a
+    // bogus error row to the history file of record (WP-524).
+    if slip_exec::signals::interrupted().is_some() {
+        slip_exec::signals::exit_interrupted();
+    }
+
     let keep = if exec_result.is_ok() { opts.keep } else { opts.keep_failed };
     let kept = if keep {
         say(out, &format!("kept {}", work_dir.display()));
@@ -1248,7 +1255,8 @@ fn execute_run(
     if std::env::var_os("SLIP_REQUAL_CENSUS").is_none() {
         m_cmd.env("SLIP_REQUAL_CENSUS", "1");
     }
-    let m_out = m_cmd.output().map_err(|e| format!("cannot run {}: {e}", slip.display()))?;
+    let m_out = slip_run::output_child(&mut m_cmd)
+        .map_err(|e| format!("cannot run {}: {e}", slip.display()))?;
     let stderr = String::from_utf8_lossy(&m_out.stderr);
     if m_out.status.code() == Some(2)
         && stderr.starts_with("slip: migrate run: fold: unlisted_declaring_file:")

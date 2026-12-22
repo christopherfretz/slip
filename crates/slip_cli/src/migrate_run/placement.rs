@@ -105,10 +105,7 @@ impl Pass {
                 }
             }
         }
-        let path = dir.join("placement-request");
-        fs::write(&path, enc.into_bytes())
-            .map_err(|err| Failure::Input(format!("{}: {err}", path.display())))?;
-        Ok(())
+        publish_file(dir, "placement-request", enc.into_bytes()).map_err(Failure::Input)
     }
 
     pub(crate) fn read(dir: &Path) -> Result<Option<Self>, String> {

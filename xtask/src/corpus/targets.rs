@@ -1028,21 +1028,10 @@ pub(crate) fn closure_selection(
     let args = corpus::cmake_args(c, &configure, &cc, &cxx);
     let log = scratch.join("configure.log");
     say(out, &format!("closure: configuring {} (log {})", t.name, log.display()));
-    let file =
-        fs::File::create(&log).map_err(|e| format!("cannot create {}: {e}", log.display()))?;
-    let err = file.try_clone().map_err(|e| format!("cannot open {}: {e}", log.display()))?;
-    let status = BuildEnv::new(&path, &tmp, &jobs)?
-        .command(&cmake)
-        .args(&args)
-        .current_dir(&build)
-        .stdin(Stdio::null())
-        .stdout(file)
-        .stderr(err)
-        .status()
-        .map_err(|e| format!("cannot run cmake: {e}"))?;
-    if !status.success() {
-        return Err(format!("cmake failed ({status}); the log is {}", log.display()));
-    }
+    let mut cmd = BuildEnv::new(&path, &tmp, &jobs)?.command(&cmake);
+    cmd.args(&args).current_dir(&build);
+    let status = super::support_tests::run_to_log(&mut cmd, "cmake", &log)?;
+    super::support_tests::checked(status, "cmake", &log)?;
     let model = closure::read_codemodel(&build)?;
     let db = fs::read(layout.database())
         .map_err(|e| format!("cannot read {}: {e}", layout.database().display()))?;

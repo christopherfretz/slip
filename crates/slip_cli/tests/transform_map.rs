@@ -11,6 +11,8 @@
 #![cfg(target_os = "linux")]
 
 mod common;
+#[path = "transform_map/direct.rs"]
+mod direct;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
 #[path = "transform_map/pack.rs"]
@@ -281,7 +283,7 @@ fn wp092_swap_arguments_across_two_units() {
     assert!(s.counter("api.host_calls") > 0 && s.counter("api.steps") > 0);
     assert_eq!(s.counter("api.edits"), 12, "{:?}", s.set.counters);
     assert_eq!(s.check.code(), Some(0), "{s:?}");
-    assert!(s.check.has_line("state verified"), "{s:?}");
+    assert!(s.check.has_line("state verified_by_outcome"), "{s:?}");
     let apply = s.apply.as_ref().unwrap();
     assert_eq!(apply.code(), Some(0), "{apply:?}");
     assert!(t.read("src/lib.h").contains("return bar(2 * x, x);"), "{}", t.read("src/lib.h"));
@@ -932,7 +934,7 @@ fn wp092_a_failed_run_beside_edits_is_residue() {
     assert!(s.map.has_line("map: selected 2, ok 2, not ok 0, failed runs 1"), "{s:?}");
     assert!(s.reduce.has_line("failed run not_constant: division by zero (1 observer(s)"), "{s:?}");
     assert!(!s.set.edits.is_empty(), "{s:?}");
-    assert!(s.check.has_line("state verified_with_residue"), "{s:?}");
+    assert!(s.check.has_line("state verified_by_outcome"), "{s:?}");
     let write = s.apply.as_ref().expect("apply --write was tried");
     assert_eq!(write.code(), Some(1), "{write:?}");
     assert!(write.stderr.contains("nothing was written"), "{write:?}");
@@ -1024,16 +1026,16 @@ fn check_again(t: &Tree, s: &Stages, extra: &[&str]) -> Out {
 }
 
 const CONSEQUENCE_LINES: &str = "not accepted: 1 observer(s)\n  \
-    1 with differences only in entities holding a declared change (build and tests judge)\n  \
-    0 with other differences\n";
+    0 with differences only in entities holding a declared change (build and tests judge)\n  \
+    1 with other differences\n";
 
 /// WP-288 (`spec/verify.md` §7.4 `consequence`, design
 /// `verify-general-acceptance` §5.3): the instantiation of a template whose
 /// own unit is declared changed changes with it. The finding stays (no
 /// exemption reaches a derived key), labelled an expected consequence: a
 /// label only. The result is `not_verified`, `apply --patch` refuses it
-/// (`permits` is false), and the lines say the observer has expected
-/// consequences only.
+/// (`permits` is false), and the direct holder also fails the place check, so the observer
+/// has another finding beside the derived consequence.
 #[test]
 fn wp288_a_derived_consequence_of_a_declared_change_is_labelled() {
     let t = consequence_tree("consequence");
@@ -1046,7 +1048,7 @@ fn wp288_a_derived_consequence_of_a_declared_change_is_labelled() {
     assert!(s.check.has_line("finding derived_changed lib::each<int>(int)::<definition>"), "{s:?}");
     assert!(s.check.stdout.contains(CONSEQUENCE_LINES), "{}", s.check.stdout);
     assert_eq!(verify_counters(&t, "verify.findings.consequence"), [1]);
-    assert_eq!(verify_counters(&t, "verify.outcome.consequence_only"), [1]);
+    assert_eq!(verify_counters(&t, "verify.outcome.consequence_only"), [0]);
     assert_eq!(verify_counters(&t, "verify.outcome.waived"), [0], "never in the tier");
     // A label never accepts: `apply` refuses the result.
     let out = t.slip(
@@ -1198,7 +1200,7 @@ fn wp288_an_accepted_candidate_says_accepted() {
 fn wp288_a_consequence_through_a_lambda_in_a_template(t: &Tree, s: &Stages) {
     let shards = verify_shards(t);
     let shard = site_observer(&shards, t, "src/lambda.h");
-    assert_observer_sites(shard, 1, &[("src/lambda.h:6:31", 1)], "lib::each");
+    assert_observer_sites(shard, 2, &[("src/lambda.h:6:31", 2)], "lib::each");
     assert!(!s.check.stdout.contains("not accepted:"), "{}", s.check.stdout);
 }
 
@@ -1295,11 +1297,11 @@ fn wp288_an_undeclared_change_beside_a_declared_one_is_not_labelled(t: &Tree, s:
     assert_eq!(counter(shard, "verify.findings.consequence"), 0);
     assert_eq!(counter(shard, "verify.outcome.consequence_only"), 0);
     assert_eq!(counter(shard, "verify.sites.accepted"), 0);
-    assert_eq!(counter(shard, "verify.sites.refused.holed_differs"), 1);
+    assert_eq!(counter(shard, "verify.sites.refused.holed_differs"), 2);
 }
 
 /// Control for the limit: the same tree with only the declared change is
-/// labelled and consequence-only (what the label is for).
+/// labelled on the derived key. The dependent direct holder still refuses.
 #[test]
 fn wp288_limit_control_the_declared_change_alone() {
     let t = same_body_tree("wp288-same-body-control");
@@ -1310,7 +1312,7 @@ fn wp288_limit_control_the_declared_change_alone() {
     assert!(s.check.has_line("state not_verified"), "{s:?}");
     assert!(s.check.stdout.contains(CONSEQUENCE_LINES), "{}", s.check.stdout);
     assert_eq!(verify_counters(&t, "verify.findings.consequence"), [1]);
-    assert_eq!(verify_counters(&t, "verify.outcome.consequence_only"), [1]);
+    assert_eq!(verify_counters(&t, "verify.outcome.consequence_only"), [0]);
 }
 
 // WP-291 (`spec/verify.md` §4.5, Rule S): a declared change is a site.
@@ -1440,10 +1442,13 @@ fn wp291_wp288_widened_places_cannot_hide_either_overload_change() {
             );
             assert_eq!(counter(shard, "verify.sites.accepted"), 0, "{file}");
             assert_eq!(counter(shard, "verify.findings.consequence"), 0, "{file}");
-            if !widened {
-                assert_eq!(counter(shard, "verify.sites.refused.holed_differs"), 1, "{file}");
-            } else if name == "more" {
-                assert_eq!(counter(shard, "verify.sites.refused.unaligned"), 1, "{file}");
+            if widened {
+                // The adjacent width encloses two independent writes. One
+                // invalid place makes the entire declaration unmappable.
+                assert_eq!(counter(shard, "verify.sites.refused.unmappable_place"), 1, "{file}");
+                assert_eq!(counter(shard, "verify.sites.refused.unaligned"), 0, "{file}");
+            } else {
+                assert_eq!(counter(shard, "verify.sites.refused.holed_differs"), 2, "{file}");
             }
         }
     };
@@ -1471,10 +1476,369 @@ fn check_with_places(t: &Tree, s: &Stages, f: impl Fn(&mut slip_model::edits::Pl
     for c in &mut set.changed {
         f(&mut c.place);
     }
+    check_with_set(t, &set)
+}
+
+fn check_with_set(t: &Tree, set: &EditSet) -> Out {
     let bytes = set.to_bytes();
     let id = slip_model::formats::content_id(&bytes).unwrap();
     std::fs::write(t.path("store").join("edits").join(format!("{id}.edts")), &bytes).unwrap();
     let plan = set.plan.to_string();
     let id = id.to_string();
-    t.slip(&["check", "--plan", &plan, "--round", "1", "--edits", &id, "--store", "store"], &[])
+    // The combined reader has 13 direct and 13 derived findings.
+    // Localise both sets so the named refusal checks still reach each.
+    t.slip(
+        &[
+            "check",
+            "--plan",
+            &plan,
+            "--round",
+            "1",
+            "--edits",
+            &id,
+            "--store",
+            "store",
+            "--locate",
+            "64",
+            "--findings",
+            "64",
+        ],
+        &[],
+    )
+}
+
+/// A tree whose `src/lib.h` declares `lib::foo` and `lib::bar` (two `int`
+/// parameters, returning `int` unless `lib` declares them itself) and
+/// then holds `lib`, all in namespace `lib`; `src/a.cpp` includes it and
+/// holds `a`. One unit, compiled as `std` (`-std=c++17` or later).
+fn site_tree(name: &str, std: &str, lib: &str, a: &str) -> Tree {
+    let t = Tree::new(name);
+    t.write("src/lib.h", &site_header(lib));
+    t.write("src/a.cpp", &format!("#include \"lib.h\"\n{a}"));
+    let extra = format!("-std={std}");
+    t.db(&[("src/a.cpp", extra.as_str())]);
+    t
+}
+
+fn site_header(lib: &str) -> String {
+    let decls = if lib.contains(" foo(int") || lib.contains("Error foo(Error") {
+        String::new()
+    } else {
+        "int foo(int a, int b);\nint bar(int a, int b);\n".to_owned()
+    };
+    format!("#pragma once\nnamespace lib {{\n{decls}{lib}}}\n")
+}
+
+/// `t`'s run was accepted by outcome through Rule S: `n` findings
+/// accepted, each declared site of `sites` (`<path>:<line>:<column>`)
+/// listed with the keys it accepted, and `template` the pattern named.
+fn assert_site_accepted(t: &Tree, s: &Stages, n: u64, sites: &[(&str, u64)], template: &str) {
+    assert_eq!(s.set.state, SetState::Accepted, "{s:?}");
+    assert!(s.check.has_line("state verified_by_outcome"), "{s:?}");
+    assert!(
+        s.check.has_line("tier by_outcome: strict 0, by_outcome 1, not_accepted 0"),
+        "{}",
+        s.check.stdout
+    );
+    assert_eq!(s.check.code(), Some(0), "{s:?}");
+    // Section 49: one entry per site under `declared_site`, its place the
+    // pre-image's path (absolute here) with line and column, and the
+    // pattern among its templates.
+    let section = by_outcome(t);
+    let declared: Vec<(&str, u64)> = section
+        .waived
+        .iter()
+        .filter(|w| w.cause == "declared_site")
+        .map(|w| (w.kind.as_str(), w.keys))
+        .collect();
+    assert_eq!(declared.len(), sites.len(), "{section:?}");
+    for (site, k) in sites {
+        let tail = format!("/{site}");
+        assert!(declared.iter().any(|(p, n)| p.ends_with(&tail) && n == k), "{site}\n{section:?}");
+    }
+    assert!(
+        section.templates.iter().any(|x| x.name.starts_with(template)),
+        "{template}\n{section:?}"
+    );
+    assert_eq!(verify_counters(t, "verify.sites.accepted"), [n]);
+    assert_eq!(verify_counters(t, "verify.findings.consequence"), [0]);
+}
+
+/// Section 49 (`ByOutcome`) of the one verify shard.
+fn by_outcome(t: &Tree) -> slip_model::verdict::ByOutcome {
+    let mut shards = verify_shards(t);
+    assert_eq!(shards.len(), 1);
+    let shard = shards.pop().unwrap();
+    shard.by_outcome.expect("a by_outcome section")
+}
+
+/// `t`'s run was refused: `not_verified`, status 1, nothing accepted by
+/// Rule S, and `finding` printed.
+fn assert_site_refused(t: &Tree, s: &Stages, finding: &str) {
+    assert!(s.check.has_line("state not_verified"), "{s:?}");
+    assert_eq!(s.check.code(), Some(1), "{s:?}");
+    assert!(s.check.has_line(finding), "{finding}\n{}", s.check.stdout);
+    assert_eq!(verify_counters(t, "verify.sites.accepted"), [0], "{}", s.check.stdout);
+}
+
+/// The counter `verify.sites.refused.<reason>` of the one verify shard.
+fn site_refused(t: &Tree, reason: &str) -> u64 {
+    verify_counters(t, &format!("verify.sites.refused.{reason}"))[0]
+}
+
+fn change_h(t: &Tree) -> PathBuf {
+    site_transform(
+        t,
+        "change_h",
+        r#"  for (slip::info e : slip::lookup("lib::h"))
+    if (slip::is_function(e))
+      for (slip::info call : slip::calls_to(e))
+        slip::replace(slip::extent_of(call), slip::text("h(1L)"));"#,
+    )
+}
+
+#[test]
+fn wp470_plain_swap_lists_the_direct_holder() {
+    let t = site_tree(
+        "wp470-plain",
+        "c++17",
+        "inline int k(int a, int b) { return foo(a, b); }\n",
+        "int ua() { return lib::k(1, 2); }\n",
+    );
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_accepted(&t, &s, 1, &[("src/lib.h:5:37", 1)], "lib::k");
+    assert!(t.read("src/lib.h").contains("return bar(b, a);"));
+}
+
+#[test]
+fn wp470_undeclared_overload_change_in_the_same_expression() {
+    let t = site_tree(
+        "wp470-overload",
+        "c++17",
+        "int h(int);\nint h(long);\ninline int k(int a, int b) { return foo(a, b) + h(1); }\n",
+        "int ua() { return lib::k(1, 2); }\n",
+    );
+    let s = site_run(&t, &change_h(&t));
+    assert_site_refused(&t, &s, "finding changed lib::k");
+    assert_eq!(site_refused(&t, "holed_differs"), 1);
+    assert!(
+        s.check
+            .stdout
+            .lines()
+            .any(|line| line.starts_with("finding changed lib::k") && line.contains("lib::h")),
+        "{}",
+        s.check.stdout
+    );
+    let text = t.read("src/lib.h");
+    let lo = text.find("foo(a, b) + h(1)").unwrap() as u64;
+    let check = check_with_places(&t, &s, |p| {
+        p.lo = lo;
+        p.hi = lo + "foo(a, b) + h(1)".len() as u64;
+    });
+    assert!(check.has_line("state not_verified"), "{}", check.stdout);
+    assert_eq!(site_refused(&t, "unmappable_place"), 1);
+}
+
+#[test]
+fn wp470_a_place_declared_for_another_key_opens_no_hole() {
+    let t = site_tree(
+        "wp470-rekey",
+        "c++17",
+        "inline int k() { return foo(1, 2) + foo(3, 4); }\ninline int m() { return foo(5, 6); }\n",
+        "int ua() { return lib::k() + lib::m(); }\n",
+    );
+    let pre = t.read("src/lib.h");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert!(s.check.has_line("state verified_by_outcome"), "{}", s.check.stdout);
+    t.write("src/lib.h", &pre);
+    let at = |w: &str| pre.find(w).unwrap() as u64;
+    let (p2, p3) = (at("foo(3, 4)"), at("foo(5, 6)"));
+    let mut set = s.set;
+    let m = set.changed.iter().find(|c| c.place.lo == p3).expect("m's entry").key;
+    let e = set.changed.iter_mut().find(|c| c.place.lo == p2).expect("k's second entry");
+    assert_ne!(e.key, m);
+    e.key = m;
+    set.changed.sort_by_key(|c| (c.key, c.place.file, c.place.lo, c.place.hi));
+    let check = check_with_set(&t, &set);
+    assert!(check.has_line("state not_verified"), "{}", check.stdout);
+    assert!(check.has_line("finding changed lib::k()"), "{}", check.stdout);
+}
+
+struct Unmappable {
+    check: Out,
+    plain: slip_model::Shard,
+    equal: slip_model::Shard,
+}
+
+/// Both controls change the same place in the same plain function.
+/// Retain the two readers' own results so neither can supply the other's refusal.
+fn unmappable_observers() -> &'static Unmappable {
+    static RUN: std::sync::OnceLock<Unmappable> = std::sync::OnceLock::new();
+    RUN.get_or_init(|| {
+        let t = site_tree(
+            "wp470-equal",
+            "c++17",
+            "int k() { return foo(1, 2); }\n",
+            "int ua() { return lib::k(); }\n",
+        );
+        // A whitespace edit makes b read the overlay (avoiding Rule U)
+        // while leaving its group sums equal. It never includes lib.h.
+        let b = "namespace lib { int h(long); int ub() { return h( 1L ); } }\n";
+        t.write("src/b.cpp", b);
+        t.db(&[("src/a.cpp", ""), ("src/b.cpp", "")]);
+        let pre = t.read("src/lib.h");
+        let s = site_run(&t, &change_h(&t));
+        assert!(s.check.has_line("state verified_by_outcome"), "{}", s.check.stdout);
+        assert!(t.read("src/b.cpp").contains("return h(1L);"));
+        assert_eq!(s.check.code(), Some(0));
+        let before = verify_shards(&t);
+        assert_observer_sites(
+            site_observer(&before, &t, "src/lib.h"),
+            1,
+            &[("src/lib.h:5:18", 1)],
+            "lib::k",
+        );
+        t.write("src/lib.h", &pre);
+        t.write("src/b.cpp", b);
+        // Starts inside the callee replacement. There is no post-image
+        // boundary for this byte, even though the edit shares the place.
+        let check = check_with_places(&t, &s, |p| p.lo += 1);
+        assert!(check.has_line("state not_verified"), "{}", check.stdout);
+        assert_eq!(check.code(), Some(1));
+        let shards = verify_shards(&t);
+        assert_eq!(shards.len(), 2);
+        Unmappable {
+            check,
+            plain: site_observer(&shards, &t, "src/lib.h").clone(),
+            equal: site_observer(&shards, &t, "src/b.cpp").clone(),
+        }
+    })
+}
+
+#[test]
+fn wp470_equal_observer_cannot_clear_an_unmappable_place() {
+    let run = unmappable_observers();
+    assert!(run.check.stdout.contains("unverifiable 1"), "{}", run.check.stdout);
+    let v = run.equal.verdict.as_ref().unwrap();
+    assert_eq!(v.kind, slip_model::verdict::VerdictKind::Unverifiable);
+    assert_eq!(v.reason, "unmappable_place");
+    assert_eq!(counter(&run.equal, "verify.sites.accepted"), 0);
+}
+
+#[test]
+fn wp470_the_enclosing_overload_is_not_a_site() {
+    let lib = "int foo(int, int); long bar(int, int); int h(int); int h(long);\nint k() { return h(foo(1, 2)); }\n";
+    let t = site_tree("wp470-wider", "c++17", lib, "int ua() { return lib::k(); }\n");
+    let pre = t.read("src/lib.h");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert!(s.check.has_line("state not_verified"), "{}", s.check.stdout);
+    let call = pre.find("h(foo(1, 2))").unwrap() as u64;
+    let arg = pre.find("foo(1, 2)").unwrap() as u64 + 4;
+    let narrowed = check_with_places(&t, &s, |p| {
+        p.lo = arg;
+        p.hi = arg + 1;
+    });
+    assert!(narrowed.has_line("state not_verified"), "{}", narrowed.stdout);
+    assert!(narrowed.has_line("finding changed lib::k()"), "{}", narrowed.stdout);
+    let widened = check_with_places(&t, &s, |p| {
+        p.lo = call;
+        p.hi = call + "h(foo(1, 2))".len() as u64;
+    });
+    assert!(widened.has_line("state not_verified"), "{}", widened.stdout);
+    assert_eq!(site_refused(&t, "unaligned"), 1);
+}
+
+#[test]
+fn wp470_an_unmappable_place_cannot_exempt_a_plain_function() {
+    let run = unmappable_observers();
+    assert!(run.check.stdout.contains("unmappable_place"), "{}", run.check.stdout);
+    assert_eq!(
+        run.plain.verdict.as_ref().unwrap().kind,
+        slip_model::verdict::VerdictKind::Mismatch
+    );
+    assert!(run.plain.by_outcome.is_none());
+    assert_eq!(counter(&run.plain, "verify.sites.refused.unmappable_place"), 1);
+    assert_eq!(counter(&run.plain, "verify.sites.accepted"), 0);
+}
+
+#[test]
+fn wp470_supplied_changed_keys_cannot_widen_an_edit_set() {
+    use slip_model::declared::Declared;
+    let t = site_tree(
+        "wp470-narrow",
+        "c++17",
+        "int h(int); int h(long); int k() { return foo(1, 2) + h(1); }\n",
+        "int ua() { return lib::k(); }\n",
+    );
+    let s = site_run(&t, &change_h(&t));
+    assert_site_refused(&t, &s, "finding changed lib::k");
+    let key = s.set.changed[0].key;
+    let given = Declared::new(vec![], vec![key], vec![], vec![]).unwrap();
+    std::fs::write(t.path("given.decl"), given.to_bytes()).unwrap();
+    let check = check_again(&t, &s, &["--declared", "given.decl"]);
+    assert!(check.has_line("state not_verified"), "{}", check.stdout);
+    assert!(check.has_line("finding changed lib::k"), "{}", check.stdout);
+}
+
+#[test]
+fn wp470_unmappable_place_with_an_unrelated_waiver() {
+    let t = site_tree(
+        "wp470-mixed",
+        "c++17",
+        "int k() { return foo(1,1); }\n",
+        r"template<class T> constexpr bool empty_v() { return __is_empty(T); }
+template<class T> struct empty { static constexpr bool value = empty_v<T>(); };
+template<class T, bool = empty<T>::value> struct head { T field; };
+int ua() { head<int> x{1}; return lib::k() + x.field; }
+",
+    );
+    let pre = t.read("src/lib.h");
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = t.run(
+        &example("swap_arguments.cpp"),
+        &[r#"-DSWAP_PAIRS={"lib::foo","lib::foo"}"#],
+        "16",
+        &dir,
+    );
+    // The swap leaves the same calls and arguments. The default
+    // argument of head<int> independently qualifies for a waiver.
+    assert!(s.check.has_line("state verified_by_outcome"), "{}", s.check.stdout);
+    assert!(s.check.stdout.contains("finding derived_indeterminate"), "{}", s.check.stdout);
+    t.write("src/lib.h", &pre);
+    let check = check_with_places(&t, &s, |p| p.lo += 1);
+    assert!(check.has_line("state not_verified"), "{}", check.stdout);
+    assert!(check.stdout.contains("unmappable_place"), "{}", check.stdout);
+}
+
+const RENAME_K: &str = "  for (slip::info e : slip::lookup(\"lib::k\"))\n    \
+                        for (slip::info d : slip::declarations_of(e))\n      \
+                        slip::replace(slip::name_range_of(d), slip::identifier(\"h\"));";
+
+/// Only the swap writes inside `foo(a, b) + h(1L)`. Renaming k(long)
+/// outside the widened place changes which overload h(1L) selects.
+#[test]
+fn wp291_widened_place_hides_a_selection_changed_from_outside() {
+    let lib = "int h(int);\nint k(long);\n\
+               template <class R, class F, class G> int reduce(R &&r, F f, G g) {\n  \
+               return f(g(r[0]), g(r[5]));\n}\n\
+               template <class R, class G> int each(R &&r, G g) {\n  \
+               return reduce(r, [](int a, int b) { return foo(a, b) + h(1L); }, g);\n}\n";
+    let t = site_tree("wp291-r3-widen-out", "c++17", lib, PARALLEL_USE);
+    let x = site_transform(&t, "rk", RENAME_K);
+    let s = site_run(&t, &x);
+    assert_site_refused(&t, &s, "finding derived_changed lib::each<");
+    assert_eq!(site_refused(&t, "holed_differs"), 2);
+    let text = t.read("src/lib.h");
+    let lo = text.find("foo(a, b) + h(1L)").unwrap() as u64;
+    let hi = lo + "foo(a, b) + h(1L)".len() as u64;
+    let check = check_with_places(&t, &s, |p| {
+        p.lo = lo;
+        p.hi = hi;
+    });
+    assert!(check.has_line("state not_verified"), "{check:?}");
+    assert!(check.has_line("finding derived_changed lib::each<"), "{}", check.stdout);
+    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0]);
+    assert_eq!(site_refused(&t, "unaligned"), 2);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [0]);
 }

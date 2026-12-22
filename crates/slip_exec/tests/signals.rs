@@ -64,6 +64,21 @@ fn probe() {
             let _ = std::fs::write(&report, idle.to_string());
         }),
     };
+    if phase == "forwarding-hold" {
+        assert!(signals::install_forwarding(
+            Duration::from_secs(2),
+            "probe-fwd",
+            Box::new(move |_| cleanup()),
+        ));
+        let _tokens: Vec<_> = (0..3).map(|_| pool.acquire()).collect();
+        let ready = dir.join("ready");
+        let tmp = dir.join("ready.tmp");
+        std::fs::write(&tmp, b"ready").unwrap();
+        std::fs::rename(&tmp, &ready).unwrap();
+        loop {
+            std::thread::park();
+        }
+    }
     assert!(signals::install_with(cleanup, timing));
     assert!(!signals::install(Box::new(|| {})), "installed twice");
     let workers = if phase == "between" { 2 } else { 6 };
@@ -399,6 +414,69 @@ fn s7_stuck_cleanup_is_bounded() {
     });
     killed_by(&o, SIGINT);
     assert!(o.stderr.contains("cleanup still running after 1.0s; exiting anyway"), "{}", o.stderr);
+}
+
+/// WP-524: `signals::install_forwarding` returns every held jobserver token
+/// via `jobserver::release_all()` even when the holding thread never drops
+/// its `Token` guards, and exits with distinct code `128 + sig`. Kills the
+/// mutant that drops `release_all()` from the forwarding stop path.
+#[test]
+fn wp524_forwarding_returns_held_tokens_without_drop() {
+    let scratch =
+        case_scratch::Scratch::from_root(common::work_root, "slip-exec-wp524-fwd").unwrap();
+    let dir = scratch.path().to_path_buf();
+    let fifo = dir.join("fifo");
+    let status = proc::tool("mkfifo").arg(&fifo).status().unwrap();
+    assert!(status.success(), "mkfifo failed: {status}");
+    let mut keep_open = std::fs::OpenOptions::new().read(true).write(true).open(&fifo).unwrap();
+    keep_open.write_all(&[b'+'; POOL]).unwrap();
+    assert_eq!(jobserver::status(&fifo).unwrap(), POOL);
+
+    let me = std::env::current_exe().unwrap();
+    let mut child = proc::program(me)
+        .args(["--exact", "probe", "--nocapture"])
+        .env(PROBE, "forwarding-hold")
+        .env(PROBE_DIR, &dir)
+        .env_remove("MAKEFLAGS")
+        .env_remove("CARGO_MAKEFLAGS")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let ready = dir.join("ready");
+    let start = Instant::now();
+    while !ready.exists() {
+        assert!(child.try_wait().unwrap().is_none(), "probe exited before ready");
+        assert!(start.elapsed() < DEADLINE, "timed out waiting for probe ready");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        jobserver::status(&fifo).unwrap(),
+        POOL - 2,
+        "expected 2 real FIFO tokens checked out before SIGTERM"
+    );
+
+    let k = proc::tool("kill").args(["-TERM", &child.id().to_string()]).status().unwrap();
+    assert!(k.success(), "kill -TERM failed: {k}");
+    let out = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(128 + SIGTERM), "expected exit 143, stderr:\n{stderr}");
+    assert!(
+        stderr.contains("probe-fwd: run stopped by SIGTERM (signal 15)"),
+        "missing stopped line:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("returned 2 jobserver token(s)"),
+        "missing returned-tokens count:\n{stderr}"
+    );
+    assert_eq!(
+        jobserver::status(&fifo).unwrap(),
+        POOL,
+        "forwarding stop path leaked jobserver tokens"
+    );
+    drop(keep_open);
 }
 
 #[path = "../../../tests/common/scratch.rs"]
