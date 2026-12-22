@@ -68,6 +68,15 @@ template<class T> int call(T t) { return legacy::pick(t); }
     check(&summary, 1, 6, 14.3, &[("S3:policy", 5), ("-:stay_not_honoured", 1)]);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { inline int spare()"), "{patch}");
+    let stay = fs::read_to_string(root.join("store/stay-explain.1")).unwrap();
+    let opening = header.find("namespace legacy {\n#ifndef").unwrap();
+    assert!(
+        stay.lines().any(|line| {
+            line.starts_with("-\tstay_not_honoured\tlegacy::next()\t")
+                && line.ends_with(&format!("/t.h@{opening}"))
+        }),
+        "{stay}"
+    );
     assert!(patch.contains(" int use() { return legacy::next(); }"), "{patch}");
     assert!(!patch.contains("acme::next"), "{patch}");
 }

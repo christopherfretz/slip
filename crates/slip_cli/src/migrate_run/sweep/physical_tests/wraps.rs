@@ -704,7 +704,7 @@ fn wp465_only_shared_holds_feed_the_next_comparison_and_the_report() {
     assert_eq!(p.ladders.sites[&untouched].number(), 1);
     assert_eq!(p.held.keys().copied().collect::<Vec<_>>(), [OTHER, neighbour]);
     let check = |p: &Projection, expected: &[Digest]| {
-        let held = p.base_only(&movers);
+        let held = p.base_only(&movers, &table);
         assert_eq!(held.len(), 1 + expected.len());
         assert_eq!(held[&HELD].site, ordinary);
         assert_eq!(held[&HELD].pin, None);

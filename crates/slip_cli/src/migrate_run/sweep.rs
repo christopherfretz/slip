@@ -890,7 +890,7 @@ impl Projection {
     // Read the winning cursors, independently of the reduced edit set.
     // One selected write suffices here. The publication check must still
     // catch a selected subject dropped by reduction, or an unknown key.
-    fn base_only(&self, movers: &BTreeSet<Digest>) -> BTreeMap<Digest, Hold> {
+    fn base_only(&self, movers: &BTreeSet<Digest>, table: &Physical) -> BTreeMap<Digest, Hold> {
         let selected: BTreeSet<_> = self
             .ladders
             .sites
@@ -913,7 +913,17 @@ impl Projection {
                 if selected.contains(&key)
                     || self.pins.contains(&key)
                     || self.withdrawal.entities.contains(&key)
-                    || held.contains_key(&key)
+                {
+                    continue;
+                }
+                // A plain kept reference can sort before the refusal
+                // on its declaration. Prefer the reason at that declaration
+                // and keep its location with it. A shared reset already
+                // records the write and the responsible pin.
+                if let Some(first) = held.get(&key)
+                    && (first.reason != "base"
+                        || l.reasons.is_empty()
+                        || !self.declarations.contains(table, key, at))
                 {
                     continue;
                 }
@@ -1366,7 +1376,7 @@ impl Projection {
             }
         }
         let held = match stop {
-            "refusal_free" => self.base_only(&movers),
+            "refusal_free" => self.base_only(&movers, context.table),
             "base_verified" => std::mem::take(&mut self.held),
             _ => BTreeMap::new(),
         };
@@ -2121,7 +2131,7 @@ mod tests {
             assert_eq!(projection.ladders.sites[&b].number(), 2);
             assert!(!projection.step(&failed, 4, true, &movers, None));
             assert_eq!(projection.evidence.len(), 1);
-            projection.report(3, Some(4), &projection.base_only(&movers))
+            projection.report(3, Some(4), &projection.base_only(&movers, &Physical::default()))
         };
         assert_eq!(
             run([(&a, first_key), (&b, second_key), (&c, first_key)]),
@@ -2437,6 +2447,46 @@ mod physical_tests {
     }
 
     #[test]
+    fn wp489_only_a_declaration_refusal_can_replace_a_generic_base_hold() {
+        use slip_reduce::fold::DeclarationRoot;
+        let movers = BTreeSet::from([MOVING]);
+        let reference = site(b"/a.cpp", 10, 16);
+        let opening = site(b"/t.h", 10, 19);
+        let mut table = Physical::default();
+        table.roots.insert(
+            b"/t.h".to_vec(),
+            vec![DeclarationRoot {
+                open: 10,
+                end: 60,
+                sites: BTreeSet::from([(20, 26)]),
+                units: movers.clone(),
+            }],
+        );
+        for (at, reason, expected) in [
+            (None, "base", &reference),
+            (Some(site(b"/b.cpp", 10, 19)), "base", &reference),
+            (Some(site(b"/t.h", 30, 39)), "base", &reference),
+            (Some(opening.clone()), "stay_not_honoured", &opening),
+        ] {
+            let mut pass = Sweep::default();
+            pass.proposals.observe(reference.clone(), &[MOVING], Reason::None);
+            if let Some(at) = at {
+                pass.proposals.observe(at, &[MOVING], Reason::StayNotHonoured);
+            }
+            let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+            let held = p.base_only(&movers, &table);
+            assert_eq!(held[&MOVING].reason, reason);
+            assert_eq!(&held[&MOVING].site, expected);
+            assert_eq!(held[&MOVING].pin, None);
+            p.held.insert(MOVING, Hold::shared(&reference, OTHER));
+            let held = p.base_only(&movers, &table);
+            assert_eq!(held[&MOVING].reason, "shared_write");
+            assert_eq!(held[&MOVING].site, reference);
+            assert_eq!(held[&MOVING].pin, Some(OTHER));
+        }
+    }
+
+    #[test]
     fn wp496_pin_reset_attributes_the_other_member_of_an_atomic_unit() {
         let sites = [site(FILE, 10, 16), site(FILE, 120, 126)];
         let movers = BTreeSet::from([MOVING, OTHER]);
@@ -2455,10 +2505,10 @@ mod physical_tests {
                 ladders: offers.reduce(|_, _| Base { rank: u32::MAX, start: false }),
                 ..Projection::default()
             };
-            assert!(p.base_only(&movers).is_empty());
+            assert!(p.base_only(&movers, &Physical::default()).is_empty());
             p.pins.insert(pin);
             p.undo_pinned(1, &BTreeMap::new(), BTreeMap::new(), None, &movers);
-            let held = p.base_only(&movers);
+            let held = p.base_only(&movers, &Physical::default());
             assert_eq!(held.len(), 1);
             assert_eq!(&held[&sibling].site, at);
             assert_eq!(held[&sibling].reason, "shared_write");
@@ -2487,15 +2537,15 @@ mod physical_tests {
             ladders: offers.reduce(|_, _| Base { rank: 1, start: false }),
             ..Projection::default()
         };
-        assert!(p.base_only(&movers).is_empty());
+        assert!(p.base_only(&movers, &Physical::default()).is_empty());
         p.pins.insert(MOVING);
         p.undo_pinned(1, &BTreeMap::new(), BTreeMap::new(), None, &movers);
-        assert_eq!(p.base_only(&movers)[&OTHER].pin, Some(MOVING));
+        assert_eq!(p.base_only(&movers, &Physical::default())[&OTHER].pin, Some(MOVING));
         // A fresh selection can propose the write again. The earlier
         // reset remains in the trace but no longer holds the neighbour.
         assert!(p.ladders.advance(&opening));
         assert_eq!(p.ladders.sites[&opening].number(), 2);
-        assert!(p.base_only(&movers).is_empty());
+        assert!(p.base_only(&movers, &Physical::default()).is_empty());
     }
 
     fn shared_opening() -> (Projection, Physical) {
