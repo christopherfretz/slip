@@ -359,3 +359,37 @@ namespace depns { void consume(int); }
     assert_eq!(get_str(reader, "reasons"), Some("ownership"));
     assert_eq!(reader.get("accepted"), Some(&Value::Bool(true)));
 }
+
+/// A STATED LIMIT, not wanted behaviour. The string of a macro argument
+/// changes its spelling with the move. If the call that takes it depends on
+/// a template parameter, its conversion is only decided at instantiation, and
+/// verify does not accept the change. The ladder loop publishes with the old
+/// spelling and an alias for it. The twin's call does not depend on the
+/// parameter, and its string may change.
+#[test]
+fn wp584_limit_a_string_in_a_dependent_call_is_not_published() {
+    let main = |callee: &str| {
+        format!(
+            "namespace legacy {{ struct S {{ const char *p; S(const char *q) : p(q) {{}} }}; }}
+int rep(const char *, int x) {{ return x; }}
+#define ONE(x) rep(#x, x)
+template <class HE> int hw(legacy::S s) {{ return s.p[0]; }}
+template <class T> struct P {{ int run() {{ return ONE({callee}(legacy::S(\"123\"))); }} }};
+int main() {{ return P<int>().run(); }}
+"
+        )
+    };
+    let run = |name: &str, callee: &str, mode| migrate(name, &main(callee), &[], "", mode, None);
+    let dependent = run("wp584-string-dependent", "hw<T>", JUDGED);
+    let left = unpublished(&dependent.summary, &dependent.patch, "/m.cpp");
+    assert!(left.iter().any(|(why, _)| *why == "finding"), "{left:?}");
+
+    let ladder = run("wp584-string-ladder", "hw<T>", &["--site-ladders"]);
+    assert_eq!(ladder.stop(), "refusal_free", "{:?}", ladder.summary);
+    assert!(ladder.patch.contains("using ::acme::S;"), "{}", ladder.patch);
+    assert!(!ladder.patch.contains("acme::S(\"123\")"), "{}", ladder.patch);
+
+    let twin = run("wp584-string-twin", "hw<int>", JUDGED);
+    assert_eq!(get_str(control(&twin.summary), "stop"), Some("published"));
+    assert!(twin.patch.contains("acme::S(\"123\")"), "{}", twin.patch);
+}
