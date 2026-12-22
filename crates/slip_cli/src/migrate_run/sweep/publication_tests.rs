@@ -75,6 +75,21 @@ fn wp463_reader_without_a_post_parse_needs_unchanged_evidence() {
 }
 
 #[test]
+fn wp553_open_pending_group_vetoes_an_otherwise_publishable_image() {
+    use super::super::issues::{Issue, Source};
+    use super::super::publication::{Decision, Verdict, decide};
+    let checked = checked();
+    let empty = BTreeSet::new();
+    let mut verdict = Verdict { checked: true, ..Verdict::default() };
+    // No direct reader rejection or refuted slot can mask either veto.
+    assert!(publishable(&checked, &verdict, 1, 1));
+    assert_eq!(decide(&empty, &empty, Some(&verdict)), Decision::Publish);
+    verdict.issues.push(Issue::new("ownership_pending", Source::Missing, vec![]));
+    assert!(!publishable(&checked, &verdict, 1, 1));
+    assert_eq!(decide(&empty, &empty, Some(&verdict)), Decision::Repair);
+}
+
+#[test]
 fn wp471_ownership_blocks_publication_even_when_every_slot_is_confirmed() {
     let mut result = checked();
     assert!(allowed(&result));

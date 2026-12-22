@@ -23,6 +23,7 @@ use slip_model::migrate::StaySetPart;
 use slip_model::overlay::Overlay;
 use slip_reduce::fold::FrozenMapFailure;
 use slip_verify::run::Report;
+use slip_verify::run::acceptance::Tier;
 use slip_verify::run::migration::{JudgeInput, MigrationReport, MigrationTier};
 
 use super::judge::{Basis, Driver, FIRST_JUDGE_ROUND};
@@ -150,6 +151,8 @@ pub(super) struct Verdict {
     /// Retain the exact readers for a strict rollback. An ordinary image
     /// reports them, with verify's reasons, without withdrawing them.
     pub unverified: NoVerdict,
+    /// Whether verify accepts every reader (`spec/verify.md` §7.4).
+    pub all_accepted: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -268,19 +271,22 @@ impl Basis<'_> {
             None,
             err,
         )?;
-        let checked = report
-            .migration_verdicts(JudgeInput {
+        let (_, verdict) = super::pending::judge(
+            self.store,
+            super::pending::survey(self.tracks),
+            &report,
+            &image.1,
+            JudgeInput {
                 plan: self.plan_id,
                 declared: declared_id,
                 round,
                 overlay: overlay_id,
                 sites: &[],
-            })
-            .ok_or_else(|| Failure::Input("publication gate is missing its image report".into()))?;
-        let mut verdict = verdict_of(&report, &checked, &image.1, round, no_pre_image);
-        if verdict.missing.is_empty() {
-            super::pending::classify(self.store, self.tracks, &report, &image.1, &mut verdict)?;
-        }
+            },
+            no_pre_image,
+            (self.fold, self.tracks),
+        )?;
+        driver.observe(overlay_id, &verdict);
         Ok(Publication { image, verdict })
     }
 }
@@ -288,14 +294,16 @@ impl Basis<'_> {
 /// The gate's reading of a verify `report` of an image, whose migration
 /// tiers are `checked`, made in verify round `round`. The readers in
 /// `no_pre_image` (all frozen) are left out. The judge reads its accepted
-/// images with it too.
+/// images with it too. `plan` tells which stale rows name a mover.
 pub(super) fn verdict_of(
     report: &Report,
     checked: &MigrationReport,
     image: &Overlay,
     round: u64,
     no_pre_image: BTreeSet<Digest>,
+    (fold, tracks): (&super::FoldOutput, &[super::UnitTrack]),
 ) -> Verdict {
+    let mut issues = super::issues::splits(report, fold, tracks);
     let mut definite = report.migration_definite_rejections();
     definite.rejected.retain(|observer| !no_pre_image.contains(observer));
     definite.nomination_only.retain(|observer| !no_pre_image.contains(observer));
@@ -325,16 +333,18 @@ pub(super) fn verdict_of(
         .map(|row| (row.observer, row.reasons.iter().map(|reason| reason.name()).collect()))
         .collect();
     let (missing, complete) = report.migration_coverage();
+    issues.extend(super::issues::collect(report, checked, image, !rejected.is_empty()));
     Verdict {
         checked: complete,
         missing,
         carried: Vec::new(),
-        issues: super::issues::collect(report, checked, image, !rejected.is_empty()),
+        issues,
         verify_round: round,
         no_pre_image,
         rejected,
         nomination_only: definite.nomination_only,
         unverified,
+        all_accepted: report.acceptance().observers.iter().all(|o| o.tier != Tier::NotAccepted),
     }
 }
 

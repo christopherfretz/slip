@@ -28,6 +28,8 @@ pub struct Bodies {
     pub read_only: BTreeSet<Vec<u8>>,
     pub sites: BTreeMap<Range, Body>,
     pub openings: BTreeMap<Vec<u8>, BTreeSet<u64>>,
+    /// The members of each opening a refused body writes, by invocation.
+    held: BTreeMap<Vec<u8>, BTreeMap<u64, BTreeSet<Digest>>>,
 }
 
 impl Bodies {
@@ -130,11 +132,13 @@ impl Bodies {
             if let Some(why) = why {
                 body.reason = Some(why.to_owned());
             }
-            if body.reason.is_none() {
-                for row in &body.observations {
-                    if matches!(row.delivery, Delivery::Opening(_)) {
-                        self.openings.entry(row.invocation.clone()).or_default().insert(row.offset);
-                    }
+            for row in &body.observations {
+                let Delivery::Opening(keys) = &row.delivery else { continue };
+                if body.reason.is_none() {
+                    self.openings.entry(row.invocation.clone()).or_default().insert(row.offset);
+                } else {
+                    let file = self.held.entry(row.invocation.clone()).or_default();
+                    file.entry(row.offset).or_default().extend(keys);
                 }
             }
             true
@@ -143,6 +147,18 @@ impl Bodies {
 
     pub fn writes(&self, path: &[u8], offset: u64) -> bool {
         self.openings.get(path).is_some_and(|offsets| offsets.contains(&offset))
+    }
+
+    /// One invocation can expand several bodies. [`Bodies::writes`] is true
+    /// when one of them is eligible, but a member of an opening that comes
+    /// from a refused one still cannot move.
+    pub fn writes_member(&self, path: &[u8], offset: u64, key: &Digest) -> bool {
+        self.writes(path, offset)
+            && !self
+                .held
+                .get(path)
+                .and_then(|file| file.get(&offset))
+                .is_some_and(|keys| keys.contains(key))
     }
 }
 
@@ -242,6 +258,29 @@ mod tests {
         ] {
             let result = join(file, &[vec![a.clone()]], &[ReadInstance::default(), reading]);
             assert_eq!(result.writes(b"/src/a", 8), permitted);
+        }
+    }
+
+    /// Two bodies expand at one invocation, and only the first is eligible.
+    /// A member both deliver, or only the refused one, cannot be written.
+    #[test]
+    fn wp571_an_eligible_body_does_not_write_a_refused_ones_members() {
+        let [first, both, second, unlisted] = [1, 2, 3, 4].map(|n| Digest([n; 32]));
+        let opening = |keys: &[Digest]| Delivery::Opening(keys.iter().copied().collect());
+        let a = use_at(22, b"/src/a", opening(&[first, both]));
+        let b = use_at(88, b"/src/a", opening(&[both, second]));
+        let refused = use_at(88, b"/src/a", Delivery::Other("stringized".into()));
+        let reads = [ReadInstance::default()];
+        for (rows, writes) in [
+            (vec![a.clone(), b.clone()], [true; 4]),
+            (vec![a.clone(), b.clone(), refused.clone()], [true, false, false, true]),
+            (vec![refused.clone(), b, a], [true, false, false, true]),
+        ] {
+            let bodies = join(b"/src/defs.h", &[rows], &reads);
+            assert!(bodies.writes(b"/src/a", 8));
+            let members = [first, both, second, unlisted];
+            assert_eq!(members.map(|key| bodies.writes_member(b"/src/a", 8, &key)), writes);
+            assert!(!bodies.writes_member(b"/src/b", 8, &first));
         }
     }
 

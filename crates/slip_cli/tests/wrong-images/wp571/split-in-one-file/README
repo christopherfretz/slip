@@ -1,0 +1,1 @@
+WP-571: `m.cpp` declares `f` in `legacy` and defines it in `acme`. Both files compile, and the program does not link: the call in `b.cpp` names `acme::f`, but the definition made another entity than the declaration. The stale row names `legacy::f()`.

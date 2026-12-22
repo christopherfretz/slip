@@ -227,7 +227,7 @@ struct GateRecord {
 /// Per-observer tracking across rounds for `--summary`.
 #[derive(Clone, Debug)]
 struct UnitTrack {
-    pending_sites: Option<Digest>,
+    pending_sites: Option<pending::Survey>,
     observer: Digest,
     main_path: Vec<u8>,
     round0_status: Status,
@@ -412,7 +412,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             if a.site_ladders && shard.outcome.status == Status::Ok {
                 ladder_survey.observe(&store, &shard)?;
             }
-            track.pending_sites = shard.pending_sites;
+            track.pending_sites = pending::Survey::from_shard(&shard);
             if let Some(rows) = definitions.as_mut()
                 && !shard
                     .made_by
@@ -1070,6 +1070,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 ordinary: &first,
                 directive_fallback: &fallback,
                 tracks: &tracks,
+                fold: &fold_out,
                 retained: &retained,
                 heads: &heads,
             };
@@ -1240,6 +1241,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                             base: bank.take(),
                             creations,
                             ladders: std::mem::take(&mut result.ladders),
+                            table: fold_out.physical.clone().expect("ladder fold"),
                             offers,
                             retained,
                             heads,
@@ -1379,9 +1381,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 sweep_pins = keys;
             }
             if let Some(prior) = &final_fold {
-                reported.mover_units.extend(&prior.mover_units);
-                reported.mover_units.sort_unstable();
-                reported.mover_units.dedup();
+                passes::include_movers(&mut reported, prior);
                 reported.residents.clone_from(&prior.residents);
                 // The written-declaration denominator stays in T(0) coordinates.
                 reported.physical.clone_from(&prior.physical);
@@ -1446,6 +1446,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 ordinary: &edit_set,
                 directive_fallback: &fallback,
                 tracks: &tracks,
+                fold: &fold_out,
                 retained: &retained,
                 heads: &heads,
             };
@@ -1685,6 +1686,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             && (edit_set.state == SetState::Accepted || original)
             && final_judged.is_none()
         {
+            #[cfg(test)]
+            passes::driver::lose_from(&mut edit_set_id, &mut edit_set);
             let basis = judge::Basis {
                 pass: None,
                 store: &store,
@@ -1700,6 +1703,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 ordinary: &edit_set,
                 directive_fallback: &fallback,
                 tracks: &tracks,
+                fold: &fold_out,
                 retained: &retained,
                 heads: &heads,
             };
@@ -1775,13 +1779,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             } else if repairs.is_empty() {
                 if !record.issues.is_empty() {
                     gate_blocked = true;
-                    let ownership =
-                        record.issues.iter().any(|i| i.ownership() && i.entity.is_none());
-                    let spelling =
-                        record.issues.iter().any(|i| !i.ownership() && i.entity.is_none());
-                    issues::unplaced(ownership, spelling)
-                        .unwrap_or("unresolved_refutation")
-                        .clone_into(&mut stop_reason);
+                    issues::gate_stop(&record.issues).clone_into(&mut stop_reason);
                 } else if stops {
                     gate_blocked = true;
                     "verify_rejected".clone_into(&mut stop_reason);
@@ -1970,8 +1968,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     }
 
     if frames.len() > 1 {
+        #[cfg(test)]
+        passes::driver::lose_banked(&store, bank.as_mut().expect("accepted bank"))?;
         let current = bank.as_ref().expect("accepted bank");
         let frame = frames.last().expect("last pass");
+        let moved = passes::image_movers(final_fold.as_ref().expect("banked fold"), &frames);
         let basis = judge::Basis {
             pass: None,
             rollback: &rollback,
@@ -1987,6 +1988,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             ordinary: &current.flat,
             directive_fallback: &fallback,
             tracks: &tracks,
+            fold: &moved,
             retained: &RetainedSpellings::default(),
             heads: &HeadObligations::default(),
         };
@@ -2000,6 +2002,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             &mut checked,
             &rule,
             &strict_surveys,
+            &mut judge_driver,
         )?;
         pass_log.sweeps += 1;
         if !checked.clean {
@@ -2067,6 +2070,37 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 reconcile_published_aliases(
                     report,
                     final_edit_set.is_some(),
+                    final_declared.as_ref(),
+                    &sweep_created,
+                    &pass_log.replays,
+                    last.round,
+                );
+            }
+            write_round_record(a.rounds_dir.as_deref(), last)?;
+        }
+    }
+    let judged = final_judged.as_ref().map(|(id, ..)| *id);
+    if final_edit_set.as_ref().is_some_and(|(_, set)| judge_driver.withholds(set.state, judged)) {
+        (final_edit_set, final_judged) = (None, None);
+        "split_unverified".clone_into(&mut final_stop_reason);
+        for track in &mut tracks {
+            track.mark_withheld_edits(publication::FROZEN_CAUSE);
+        }
+        if let Some(fold) = &mut final_fold {
+            let movers = fold.mover_units.iter().copied().collect();
+            record_replayed_stayers(fold, &movers, &mut pinned_by);
+        }
+        if let Some(last) = rounds.last_mut() {
+            (last.edit_set_id, last.edit_set_state, last.edits) = (None, None, 0);
+            last.stop_reason.clone_from(&final_stop_reason);
+            if let Some(fold) = &final_fold {
+                last.movers = fold.mover_units.len() as u64;
+                last.stayers = fold.stayer_units.len() as u64;
+            }
+            if let Some(report) = last.ladder_report.as_mut() {
+                reconcile_published_aliases(
+                    report,
+                    false,
                     final_declared.as_ref(),
                     &sweep_created,
                     &pass_log.replays,
@@ -2318,8 +2352,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         census::report_defect(out, &census);
     }
     let (ownership_issues, failed_spellings) =
-        refutations(&rounds).fold((0u64, 0u64), |(o, s), (_, issue, _)| {
-            if issue.ownership() { (o + 1, s) } else { (o, s + 1) }
+        refutations(&rounds).fold((0u64, 0u64), |(o, s), (_, issue, _)| match issue.class() {
+            "ownership" => (o + 1, s),
+            "spelling" => (o, s + 1),
+            _ => (o, s),
         });
     let assumptions_suffix =
         placement_report.status_tag().map_or_else(String::new, |tag| format!(", {tag}"));

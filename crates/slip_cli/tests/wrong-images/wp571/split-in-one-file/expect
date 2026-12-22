@@ -1,0 +1,5 @@
+declare ok
+states indeterminate_only mismatch verified
+stale direct
+stale observers 1
+stale left legacy::f()

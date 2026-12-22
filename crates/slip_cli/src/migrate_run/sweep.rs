@@ -1004,7 +1004,10 @@ impl Projection {
     // A selected reference can name a declaration that stayed behind.
     // Check the reduced writes against the recorded physical openings,
     // including a refused opening with no proposal of its own.
-    fn unchanged_declarations(table: &Physical, set: &EditSet) -> BTreeMap<Digest, Site> {
+    pub(super) fn unchanged_declarations(
+        table: &Physical,
+        set: &EditSet,
+    ) -> BTreeMap<Digest, Site> {
         let path = |file: u64| set.files[file as usize].path.as_slice();
         let written: BTreeSet<_> = set
             .edits
@@ -1452,17 +1455,17 @@ impl Projection {
             };
             let mut evidence = crate::verify_diagnostics::Evidence::new();
             judges += 1;
-            let (report, checked, cpu) = basis.compare(
-                round,
+            // A later pass edits the banked input. Its pending groups
+            // already include any shifts made by the preceding passes.
+            let (report, checked, verdict, cpu) = basis.compare(
+                (&mut *driver, round),
                 (overlay_id, &image),
                 (&declared, declared_id),
-                &sites,
+                (&sites, |id| self.survey.pending(id)),
                 Some(&mut evidence),
                 err,
             )?;
             pending = Some(round);
-            let mut verdict =
-                publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
             let mut blame = blame::Round::default();
             let live = movers.difference(applied).copied().collect();
             if !verdict.missing.is_empty() {
@@ -1492,13 +1495,6 @@ impl Projection {
                 stop = "incomplete_verification";
                 break;
             }
-            super::pending::classify_with(
-                basis.store,
-                |id| self.survey.pending_sites.get(&id).copied().flatten(),
-                &report,
-                &overlay,
-                &mut verdict,
-            )?;
             let mut base_readers = report.migration_base_readers();
             withdraw::retain_original_base_readers(&mut base_readers, basis.tracks, &overlay);
             if self.withdrawal.retired.values().any(|readers| !readers.is_subset(&base_readers)) {
@@ -1688,6 +1684,8 @@ impl Projection {
                     stop = "unresolved_ownership";
                 } else if !checked.failed_spellings.is_empty() {
                     stop = "unresolved_spelling";
+                } else if !decision.issues.is_empty() {
+                    stop = "unresolved_split";
                 }
                 break;
             }
@@ -1763,6 +1761,8 @@ impl Projection {
             census.account_wraps(&self.trials, &w.set, image);
         }
         census.applied.retain(|k| owned.contains(k));
+        #[cfg(test)]
+        super::passes::driver::unplaced(&mut self.placement);
         if winner.is_some() && stop != "base_verified" {
             census.reconcile(&self.placement, owned, &self.ladders, &self.history);
         }
@@ -1826,6 +1826,13 @@ impl Projection {
             let post = &overlay.files[i].post;
             if post.content == point.file.content && post.size == point.file.size {
                 points.entry(i).or_default().insert(u64::from(point.lo));
+            }
+        }
+        // The blame index already matched the pending post range to
+        // the edited site. Also charge an enclosing trial at that point.
+        for issue in &verdict.issues {
+            if let super::issues::Source::Pending { file, lo, .. } = issue.source {
+                points.entry(file).or_default().insert(lo);
             }
         }
         self.trials.attribute_openings(overlay, &points, failures);
