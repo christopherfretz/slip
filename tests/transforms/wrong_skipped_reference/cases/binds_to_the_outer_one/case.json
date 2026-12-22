@@ -1,0 +1,7 @@
+{
+  "why": "The reference left behind finds a function of the enclosing namespace with the old name: the program compiles and computes something else.",
+  "args": [
+    "-DRENAME_FROM=\"app::lib::scale\"",
+    "-DRENAME_TO=\"resize\""
+  ]
+}

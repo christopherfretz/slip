@@ -1,0 +1,7 @@
+{
+  "why": "The class already has a member of the new name: the transform itself refuses.",
+  "args": [
+    "-DRENAME_FROM=\"lib::box::area\"",
+    "-DRENAME_TO=\"surface\""
+  ]
+}

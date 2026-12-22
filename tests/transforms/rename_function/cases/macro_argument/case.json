@@ -1,0 +1,7 @@
+{
+  "why": "A reference in a macro argument is ordinary text of the file, also where the macro uses the argument twice: it is edited once, at the invocation.",
+  "args": [
+    "-DRENAME_FROM=\"lib::scale\"",
+    "-DRENAME_TO=\"resize\""
+  ]
+}

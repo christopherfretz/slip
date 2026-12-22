@@ -1,0 +1,7 @@
+{
+  "why": "The control: the same transform and declarations, and the call of the overload passes a long, so it binds as before. It is accepted: the case beside it is refused for the call that rebinds, not for the shared name.",
+  "args": [
+    "-DRENAME_FROM=\"lib::area\"",
+    "-DRENAME_TO=\"measure\""
+  ]
+}

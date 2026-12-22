@@ -1,0 +1,17 @@
+{
+  "state": "not_verified",
+  "candidate": "does not build",
+  "units": [
+    {
+      "at": "src/main.cpp:2:5",
+      "cause": "not_parsed"
+    },
+    {
+      "at": "src/main.cpp:5:38",
+      "cause": "not_parsed"
+    }
+  ],
+  "reports": [
+    "src/main.cpp:5:21 error: the rename is incomplete: the name written here cannot be edited"
+  ]
+}

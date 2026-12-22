@@ -1,0 +1,6 @@
+{
+  "why": "What the transform does not rewrite it reports: a call with a default argument, a call that comes from a macro's body, and the function named without a call. The plain call beside them is still rewritten.",
+  "args": [
+    "-DSWAP_PAIRS={\"lib::minus\",\"lib::from\"}"
+  ]
+}

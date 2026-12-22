@@ -1,0 +1,7 @@
+{
+  "reports": [
+    "src/main.cpp:7:24 review: not rewritten: the function is named here and not called",
+    "src/main.cpp:8:20 review: not rewritten: the call does not have two written arguments",
+    "src/main.cpp:8:36 review: not rewritten: the call is not plain text that Slip may edit"
+  ]
+}

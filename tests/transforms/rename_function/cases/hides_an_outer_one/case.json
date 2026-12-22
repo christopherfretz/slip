@@ -1,0 +1,7 @@
+{
+  "why": "A function of the enclosing namespace has the old name, so a reference that is missed would still compile. All are edited. The control of wrong_skipped_reference.",
+  "args": [
+    "-DRENAME_FROM=\"app::lib::scale\"",
+    "-DRENAME_TO=\"resize\""
+  ]
+}

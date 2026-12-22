@@ -1,0 +1,6 @@
+{
+  "why": "The replacement does not compute the same, and nothing declares it.",
+  "args": [
+    "-DSWAP_PAIRS={\"lib::minus\",\"lib::apart\"}"
+  ]
+}

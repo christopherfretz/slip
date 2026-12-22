@@ -1,0 +1,7 @@
+{
+  "why": "A reference in a macro's replacement list cannot be edited where it is used. A rename without it does not compile, so the transform makes it an error and nothing is written.",
+  "args": [
+    "-DRENAME_FROM=\"lib::scale\"",
+    "-DRENAME_TO=\"resize\""
+  ]
+}

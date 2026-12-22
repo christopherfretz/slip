@@ -1,0 +1,6 @@
+{
+  "why": "A call in a template whose three instances all hold it: one edit, and the declaration holds in the template and in each instance.",
+  "args": [
+    "-DSWAP_PAIRS={\"lib::less\",\"lib::greater\"}"
+  ]
+}

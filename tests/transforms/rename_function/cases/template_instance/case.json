@@ -1,0 +1,7 @@
+{
+  "why": "A reference in a template that is bound at its definition: edited once, for every instance.",
+  "args": [
+    "-DRENAME_FROM=\"lib::scale\"",
+    "-DRENAME_TO=\"resize\""
+  ]
+}

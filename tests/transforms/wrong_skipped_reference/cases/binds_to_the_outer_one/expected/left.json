@@ -1,0 +1,17 @@
+{
+  "state": "not_verified",
+  "candidate": "builds and fails",
+  "units": [
+    {
+      "at": "src/main.cpp:4:5",
+      "cause": "mismatch"
+    },
+    {
+      "at": "src/main.cpp:5:27",
+      "cause": "mismatch"
+    }
+  ],
+  "rows": [
+    "finding changed app::lib::twice(int): 1 observer(s), first src/main.cpp: src/main.cpp:5:38"
+  ]
+}

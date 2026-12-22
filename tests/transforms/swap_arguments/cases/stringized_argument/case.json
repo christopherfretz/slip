@@ -1,0 +1,6 @@
+{
+  "why": "The macro also makes a string of the call, and the program reads it. The declaration covers the call and not the string, so nothing is written.",
+  "args": [
+    "-DSWAP_PAIRS={\"lib::less\",\"lib::greater\"}"
+  ]
+}

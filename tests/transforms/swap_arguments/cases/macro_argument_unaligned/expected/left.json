@@ -1,0 +1,18 @@
+{
+  "state": "not_verified",
+  "candidate": "builds and passes",
+  "units": [
+    {
+      "at": "src/main.cpp:11:16",
+      "cause": "mismatch"
+    },
+    {
+      "at": "src/main.cpp:14:38",
+      "cause": "mismatch"
+    }
+  ],
+  "rows": [
+    "finding changed whole(): 1 observer(s), first src/main.cpp: src/main.cpp:11:3 declared site refused (unaligned or changed outside hole) + lib::greater(int, int) - lib::less(int, int)",
+    "finding changed inner(): 1 observer(s), first src/main.cpp: src/main.cpp:14:22 declared site refused (unaligned or changed outside hole) + lib::greater(int, int) - lib::less(int, int)"
+  ]
+}

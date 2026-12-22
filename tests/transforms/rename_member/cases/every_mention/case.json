@@ -1,0 +1,7 @@
+{
+  "why": "Both overloads, a call through this, calls in and through a derived class, a qualified call, a pointer to member. A member of another class with the same name and the word in a comment stay.",
+  "args": [
+    "-DRENAME_FROM=\"lib::box::area\"",
+    "-DRENAME_TO=\"surface\""
+  ]
+}

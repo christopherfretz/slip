@@ -1,0 +1,12 @@
+{
+  "why": "The new name is already a function of the same namespace, an overload that calls could bind to: the transform itself refuses.",
+  "args": [
+    "-DRENAME_FROM=\"lib::scale\"",
+    "-DRENAME_TO=\"resize\""
+  ],
+  "counters": {
+    "passes": 1,
+    "judgments": 0,
+    "accepted": 0
+  }
+}
