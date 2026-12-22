@@ -68,6 +68,8 @@ mod wp475_content;
 mod wp475_determinate;
 #[path = "verify/wp484_prototypes.rs"]
 mod wp484_prototypes;
+#[path = "verify/zz_wp557_readers.rs"]
+mod zz_wp557_readers;
 #[path = "verify/wp504_ctor_errors.rs"]
 mod wp504_ctor_errors;
 #[path = "verify/wp512_created.rs"]
