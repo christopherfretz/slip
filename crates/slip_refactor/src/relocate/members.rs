@@ -386,7 +386,6 @@ pub(super) fn collect(
         let (first, index) = component(c);
         innermost[&first] == index
     });
-    candidates.sort_by_key(|c| (c.incl, c.open_offset));
     component_counts(ast, &mut roles);
     // Outside-opening units (MF3) per owned file path.
     let mut outside_by_file: BTreeMap<Vec<u8>, BTreeSet<Digest>> = BTreeMap::new();
