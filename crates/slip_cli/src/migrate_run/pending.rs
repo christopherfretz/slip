@@ -765,3 +765,7 @@ mod tests {
         assert!(matches!(out.issues[0].source, Source::Pending { file: 0, lo: 16, hi: 25 }));
     }
 }
+
+#[cfg(test)]
+#[path = "zz_review_392r5_pending.rs"]
+mod zz_review_392r5_pending;

@@ -476,3 +476,6 @@ fn wp532_strict_rollback_repairs_the_judged_ownership_merge() {
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     assert!(get_str(&summary, "overlay").is_some());
 }
+
+#[path = "zz_review_392r5_two_openers.rs"]
+mod zz_review_392r5_two_openers;
