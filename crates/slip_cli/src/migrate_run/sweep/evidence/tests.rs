@@ -611,3 +611,4 @@ fn wp509_only_the_newly_pinned_participant_harms_the_reader() {
 }
 
 mod wp522;
+mod wp522_pending_retry;

@@ -379,7 +379,8 @@ impl Projection {
                     if self.trace.decisions.isolated() && self.trace.was_chosen(&choice) {
                         return false;
                     }
-                    !self.trace.cursor.pending_retries.contains(&choice)
+                    (self.trace.decisions.isolated()
+                        || !self.trace.cursor.pending_retries.contains(&choice))
                         && self.trace.quality(&choice).is_some()
                 })
                 .count();
