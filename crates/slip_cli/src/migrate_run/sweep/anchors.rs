@@ -390,7 +390,7 @@ mod tests {
         );
         let req = &p.trials.requests[&at];
         assert!(!req.recheck);
-        assert!(req.members.values().all(|keys| keys.is_empty()));
+        assert!(req.members.values().all(BTreeSet::is_empty));
         let skipped: Vec<_> = req
             .skipped
             .iter()
