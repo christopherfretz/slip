@@ -144,6 +144,27 @@ fn wp558_a_wider_owner_range_excludes_the_trial() {
 }
 
 #[test]
+fn wp558_a_single_target_nomination_is_not_the_pair() {
+    // A reader with no earlier opening can nominate just the new name.
+    // Its owner, rank and rung count still match the generated pair.
+    exercise(pair(), |e, at| {
+        let mut offers = Proposals::default();
+        offers.add(Proposal {
+            site: at.clone(),
+            rungs: vec![(1, literal(b"::acme"))],
+            subjects: vec![KEY],
+            unit: vec![],
+        });
+        let mut ladders = offers.reduce(|_, _| Base { rank: 0, start: true });
+        assert!(ladders.advance(at));
+        e.p.ladders.sites.insert(at.clone(), ladders.sites.remove(at).unwrap());
+        assert_eq!(e.p.ladders.sites[at].number(), 1);
+        assert_eq!(e.p.ladders.sites[at].rungs().len(), 2);
+        assert!(e.directive_form(at).is_none());
+    });
+}
+
+#[test]
 fn wp558_a_third_rung_excludes_the_trial() {
     inapplicable(Case { extra_rung: true, ..pair() });
 }
