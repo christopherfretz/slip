@@ -36,7 +36,7 @@ fn wp492_withdrawn_reader_carries_the_unchanged_group() {
             &pending(),
             judge,
             wp438_judge::SOURCE,
-            "using namespace yaml;\n",
+            (DEP, "using namespace yaml;\n"),
             Q,
             &["--max-rounds", "20"],
         );
@@ -53,7 +53,7 @@ fn wp492_shared_writer_retry_carries_the_unchanged_group() {
         &pending(),
         "0",
         "namespace legacy { int spare(); }\n",
-        "#ifndef OMIT\nusing namespace yaml;\nnamespace legacy { int shared(); }\n#endif\n",
+        (DEP, "#ifndef OMIT\nusing namespace yaml;\nnamespace legacy { int shared(); }\n#endif\n"),
         &format!("{Q}#define OMIT\n#include \"uses.h\"\n"),
         &["--max-rounds", "4", "--max-pins", "2"],
     );

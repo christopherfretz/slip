@@ -9,13 +9,12 @@ use std::collections::BTreeMap;
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::decl::{DeclKind, TemplLinkKind};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
 use slip_model::Digest;
-use slip_model::keys::KeyKind;
 use slip_model::migrate::{ExistingEntry, ExistingFact, MigrateRule};
 use slip_model::transform::FileClass;
 
-use super::{FileCache, NsCache, is_synthetic_or_invalid};
+use super::{FileCache, NsCache};
 
 type EntryMap = BTreeMap<Digest, ExistingEntry>;
 
@@ -32,13 +31,10 @@ pub(super) fn collect(
     let mut by_file: BTreeMap<Vec<u8>, (EntryMap, EntryMap)> = BTreeMap::new();
 
     for d in ast.decls.ids() {
-        if is_synthetic_or_invalid(ast, d) {
-            continue;
-        }
-        if matches!(ast.templ_link(d).get(), Some((TemplLinkKind::Pattern, _))) {
-            continue;
-        }
-        if ast.decls.get(d).kind() == DeclKind::Namespace {
+        // Implicit declarations can be independent digest units, e.g.
+        // each shadow introduced by a written using-declaration.
+        let node = ast.decls.get(d);
+        if node.has(DeclFlags::INVALID) || node.kind() == DeclKind::Namespace {
             continue;
         }
         if !ns_cache.under_to(ast, d) {
@@ -46,7 +42,7 @@ pub(super) fn collect(
         }
         // MF3: residents must be owned (`09` §2) — reject declarations in read-only files
         // and any entity `verify.md` §2.1 classifies as a dependency entity.
-        let Some((file, class)) = file_cache.expansion_file(sm, ast.decls.get(d).loc()) else {
+        let Some((file, class)) = file_cache.expansion_file(sm, node.loc()) else {
             continue;
         };
         if class == FileClass::ReadOnly {
@@ -56,19 +52,15 @@ pub(super) fn collect(
         if !keys.owned(e) {
             continue;
         }
-        let Ok(key) = keys.key(e) else { continue };
-        if key.kind == KeyKind::Namespace {
-            continue;
-        }
-        let key_id = key.id();
+        let Some((key_id, kind)) = keys.resident_key(e) else { continue };
         let mut name = slip_digest::display_name(ast, e);
         if name.is_empty() {
             name = format!("{key_id}");
         }
-        let entry = ExistingEntry { key: key_id, kind: key.kind, name };
+        let entry = ExistingEntry { key: key_id, kind, name };
         let buckets = by_file.entry(file).or_default();
         // Evaluate `is_program_wide` on `Walk::representative(e)` via `Keys::is_program_wide`.
-        if keys.is_program_wide(e, key.kind) {
+        if keys.is_program_wide(e, kind) {
             buckets.0.entry(key_id).or_insert(entry);
         } else {
             buckets.1.entry(key_id).or_insert(entry);
