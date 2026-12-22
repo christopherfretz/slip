@@ -242,7 +242,8 @@ pub(crate) fn run_survey_pool(
     err: &mut dyn Write,
 ) -> Result<pool::Summary> {
     let tokens = commands::token_pool(run_args.jobs);
-    let options = commands::pool_options(run_args, tokens.jobs(), err);
+    let mut options = commands::pool_options(run_args, tokens.jobs(), err);
+    options.image_identity = survey_key::coordinator_image_identity();
     let mut worker = commands::worker_command(run_args)?;
     worker.args.push("--survey-from".into());
     worker.args.push(MigrateRule::format_path(&key.rule.from).into());
@@ -256,7 +257,7 @@ pub(crate) fn run_survey_pool(
         worker.args.push("--migrate-sites-dir".into());
         worker.args.push(sites.as_os_str().to_owned());
     }
-    let extra = JobExtra { transform: None, post: None, files: Some(key.files) };
+    let extra = JobExtra { transform: None, post: None, files: Some(key.files), base_image: None };
     let run = pool::run_with(
         store,
         &key.plan,
@@ -516,6 +517,7 @@ mod tests {
                     cpu_ns: 1,
                     peak_rss,
                     estimate: 0,
+                    verify: None,
                 })
                 .collect(),
         };

@@ -225,6 +225,7 @@ fn records(store: &Path) -> (Digest, Digest) {
         insertions: slip_model::editset::SetInsertions::default(),
         pins: Vec::new(),
         residue: Vec::new(),
+        flat: None,
     };
     let set_id = st.publish_object(Object::EditSet, &set.to_bytes()).unwrap();
     let (pre, post) = ("int a = 1;\n", "int b = 1;\n");

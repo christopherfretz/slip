@@ -1938,7 +1938,8 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
 cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
         [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
         [--only <substring>]… [--max-rounds <n>] [--residue-budget <n>] [-j <n>]
-        [--slip <path>] [--verify-timeout <seconds>] [--keep]
+        [--slip <path>] [--verify-timeout <seconds>] [--iteration]
+        [--reuse-store <dir>] [--keep]
 cargo xtask corpus migrate-plot <corpus>
 ```
 
@@ -1957,12 +1958,13 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   the next round (R-loop, WP-295; design 09 §11.3):
   - a round with new pins or newly failed maps joins both sets and runs again
     within the round and pin limits;
-  - it stops with `pin_none` when the round's refusals include a `pin none`
-    site and the round offers neither a new pin nor a new freeze. When a
-    positive residue budget admits every remaining site, the stop is
-    `residue` and the accepted plan carries those sites (`migrate.md` §8.3);
-  - it stops with `stuck` when no refusal is `pin none` and there is neither
-    a new pin nor a new freeze;
+  - at a fixed point the run tries the named subject and then the
+    reporting readers under `migrate.md` §8.3 (WP-474). An explicit residue
+    budget retains the stop unless it admits every remaining site, in
+    which case the stop is `residue`. A global refusal with no narrower
+    reader bound covers the selection. Explicit limits still apply.
+    A repaired run with no surviving write can verify its unchanged image
+    and stop with `base_verified`;
   - it stops with `max_pins` when `--max-pins <n>` is given and the new pins
     would take the pins in force past `n`, and with `max_rounds` in round
     `--max-rounds`;
@@ -1970,7 +1972,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   - a set with a blocking refusal is never applied.
 
   The target registry can supply an inherited integer `residue_budget`,
-  with 0 as the default. With admitted residue, verify considers every
+  including explicit zero. An absent budget leaves the flag omitted and
+  allows bounded rollback. Explicit zero preserves strict refusal.
+  With admitted residue, verify considers every
   selected observer, including those whose main file was not edited.
   The result reports the site list and its count beside moved percentages
   and judge counts. Observers that see residue have outcome
@@ -1984,11 +1988,11 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   `frozen_added` and `frozen_total` (after joining any new failures),
   `s8_units` (S8-only stayers in the round's basis),
   `movers` and `stayers` (the owned units under `--from` its basis moves and
-  keeps, the fold's `m4.fold.movers` and `m4.fold.stayers`) and
+  keeps, with the final-round publication rule below) and
   `stay_seeds_by_rule` (the stay set's entries, each counted once under its
   lowest rule: `S1` … `S7`, `S1g`). The summary records `pins_added` over
   every round, `pin_budget` (design 09 §11.3's default `--max-pins`: 2% of
-  round 1's movers, rounded up) and `pins_over_budget` (`pins_added` above
+  round 1's attempted movers, rounded up) and `pins_over_budget` (`pins_added` above
   it). The harness passes no `--max-pins`: the budget is recorded and the
   run keeps measuring past it (WP-295, D-C). The summary also records the
   last round's `policy` report and `sides` (§6.6.2, WP-397). Each round also records
@@ -2004,6 +2008,44 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   refusals by cause note (`spec/migrate.md` §9.2: each `note` report whose
   message starts `stay_not_honoured: `, counted under the rest of the
   message, an object from note to count).
+  **Published counts (WP-496).** Earlier rounds describe the fold at that
+  round. The final round and the summary describe the published image.
+  Before writing a changed image, check every mover key
+  against the union of the final edit set's replacement and insertion
+  subjects. Missing coverage is an internal error reporting the number of
+  movers and the number covered. Other subjects can have writes too.
+
+  With site ladders, read the winning selection independently of that
+  check. A planned mover observed only at base rungs stays. When a pin
+  restored a shared write, the final stay explanation records
+  `shared_write`, the site and the responsible pin. A later selection of
+  a write for that subject supersedes that explanation. A selected mover
+  missing from the final writes still fails the check.
+
+  With no changed file, the final round has zero movers. Its stayers are
+  all owned units under `--from`. The same counts appear in the summary's
+  `stayer_census`, with `by_rule` attributing all of them to
+  `stop:<stop_reason>`, an empty `pinned_by_class` and `moved_pct` zero
+  (null for an empty population). The run prints `moved 0/<owned> (<stop_reason>)`.
+  Only the final round's optional `attempted` object preserves the
+  unpublished fold's census, including its pin causes. If the fold failed
+  there is no attempted census. Count the owned units evidenced by valid
+  survey ownership rows, with the same file-scoped keys for local entities
+  as in the fold. Readers without facts provide no evidence of further units.
+  Failures that return before a summary, including invalid arguments or an
+  interruption, do not produce a movement result. Save the attempted
+  round before publication so a failed publication retains its diagnostic
+  record. On a completed run without changes, replace the final record
+  with the published counts.
+
+  Both corpus commands require an overlay, changed files and a nonempty
+  final patch to credit moves, including when reading older summaries.
+  The outcome line, the target's `moved_owned`, the result and the history
+  point use these published counts. Moved and stayed witnesses use the
+  same projection, including for legacy summaries. Written declarations
+  retain their own denominator with zero movers on an unpublished run.
+  Earlier history lines remain as recorded.
+
   Each round also writes the stay explanation `stay-explain.<round>` into
   its store (kept with `--keep`; diagnostic, read by nothing): a line
   `incomplete_use TAB <file>` per file whose use record is incomplete, then
@@ -2058,7 +2100,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   publication gate rejected, or a unit refuted by the ownership fold or a
   spelling obligation). For these unit pins the run's `refutations` list
   records the specific cause, evidence and adopted key
-  ([WP-477](landed/migrate/WP-477.md)). A pin none of these names is `unattributed`
+  ([WP-477](landed/migrate/WP-477.md)). A pin recovered from a refusal's subject
+  or a write shared with a held reader uses `source=rollback` with that
+  refusal's class or `shared_with_held_reader`. A pin none of these names is `unattributed`
   with `source=none`. The lines are diagnostic and change no decision.
   With `SLIP_REQUAL_CENSUS=1` (set by `cargo xtask corpus migrate` unless the
   caller set it) each round also writes the refusal-chain census
@@ -2248,8 +2292,11 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   the fold failed. A `refusal_free` run with frozen observers and only the
   reducer's `no_edit` sentinel still reports `partial`. The raw
   `edit_set_state` preserves the reducer's verdict for that empty set.
-  The plan is `incomplete` for a stop other than `refusal_free` or
-  `residue`, a failed round-zero survey, or a failed final map of an
+  A `base_verified` stop also preserves the raw reduction verdict. The
+  ordinary rollback reports `partial` with frozen readers or `complete`
+  with none. The ladder sweep reports its checked base as `complete`.
+  The plan is `incomplete` for a stop other than `refusal_free`,
+  `base_verified` or `residue`, a failed round-zero survey, or a failed final map of an
   unfrozen observer. An incomplete plan's overlay and patch are diagnostic.
   A `refusal_free` run without those failures is `partial` with frozen
   observers and `complete` with an empty frozen set. A `residue` stop
@@ -2343,13 +2390,18 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
 
 ```
 cargo xtask corpus target list
-cargo xtask corpus target run <target> [--plan-only] [--no-tests] [--keep]
-        [-j <n>] [--slip <path>] [--verify-timeout <seconds>] [--history-dir <dir>]
-        [--test-timeout <seconds>] [--fresh-baseline]
+cargo xtask corpus target run <target> [--plan-only] [--no-tests] [--iteration]
+        [--reuse-store <dir>] [--keep] [-j <n>] [--slip <path>]
+        [--verify-timeout <seconds>] [--history-dir <dir>]
+        [--test-timeout <seconds>] [--fresh-baseline] [--assert-flatten-i4]
 cargo xtask corpus target sweep --tier <tier> [the options of run but --plan-only,
-        --no-tests, --keep and --fresh-baseline]
+        --no-tests, --iteration, --reuse-store, --keep and --fresh-baseline]
 cargo xtask corpus target plot [--history-dir <dir>]
 ```
+
+The optional `--assert-flatten-i4` checks the migration's flattened
+image against sequential application and the published overlay bytes
+(`edits.md` §8.7.2). The flag leaves the candidate and score unchanged.
 
 `bench/targets.toml` names the migrations the harness measures, one table
 per target (WP-392). The code is `xtask/src/corpus/targets.rs`.
@@ -2451,8 +2503,33 @@ in `verified_by_outcome`.
     the totals only when not zero, so `corpus migrate`'s results keep their
     shape). The other units keep their outcome. The result and the history
     line carry `plan_only: true`.
-  - `-j`, `--slip`, `--verify-timeout` and `--keep` are `corpus migrate`'s;
-    `-j` overrides the row's `jobs`.
+  - `--iteration` (WP-480, available on both `corpus migrate` and
+    `corpus target run`): skips the harness's independent step 2b (`slip parse`
+    + `slip verify` in a clean store) and instead reads per-command verify
+    counts from the tool's own last judge verify pass in the migrate store
+    (refused with an error if the driver produced none for the published
+    overlay, or if any selected verify shard of that judge pass is `Diagnosed`
+    with `errors > 0`, since migration diagnostic sidecars are not kept in the
+    store after `slip migrate run` exits). Every summary line, result line, and JSON record carries fixed
+    fields `audit=skipped`, `verify_source=tool_judge`, and `met=false`
+    regardless of the run's numbers; result JSON is written to an
+    `*.iteration.json` / `*.iteration.tests.json` sibling so run-of-record
+    files are untouched, and no line is appended to `bench/history/` (keeps the
+    tracked convergence curves strictly runs of record). Without `--iteration`,
+    output and records are byte-for-byte unchanged. **Rule: iteration figures
+    are never quoted as figures of record.**
+  - `--reuse-store <dir>` (WP-480, available on both `corpus migrate` and
+    `corpus target run`; relative paths resolve under the repository): keeps
+    the migrate store at `<dir>` across runs so `slip migrate run` reuses valid
+    round-0 survey shards through its existing content keys (`spec/migrate.md`
+    §10: plan, observer, binary digest, rule, ownership, inputs, and negatives;
+    filtered databases are written to a content-addressed path under
+    `<dir>/filtered-dbs/` so identical selections keep the same plan id). Prints
+    `step survey reuse: reused=<n> recomputed=<m>` and records `survey_reused`
+    and `survey_recomputed` from the store's round-0 run records and shards.
+    Step 2b, whenever it runs, still uses its own clean `verify-store`.
+  - `-j`, `--slip`, `--verify-timeout`, `--iteration`, `--reuse-store` and
+    `--keep` are `corpus migrate`'s; `-j` overrides the row's `jobs`.
   - The result is `bench/results/targets/<target>.json` (§6.6's result with
     `target` first, the selection's `target_tests`, `excluded` and
     `closure_units`, and a `closure` object of the closure's targets, units
@@ -2507,16 +2584,19 @@ and `wrong` are unchanged by it. Code: `xtask/src/corpus/asked.rs`.
   `unit`, `name`, and the `rule` and `arm` of its stay explanation
   (`FoldOutput::stay_why`, the line of `stay-explain.<round>`; `-` and
   `outside` for a unit the stay set does not hold that is no mover either:
-  not owned, or not under `--from`). Nothing is derived again: the bindings and the explanation are
-  the fold's. `null` without a fold (a fold error); `[]` without a policy.
+  not owned, or not under `--from`). When no change is published, every
+  bound owned unit stays. A request to move one then has rule `stop`
+  and the stop reason as its arm. The policy is `null` without a fold
+  and `[]` without a policy.
 - **The sides** (the summary's `sides`), unit ids, sorted: `movers`, the
   owned units under `--from` the last round's stay set does not hold (the
   units `m4.fold.movers` counts, `FoldOutput::mover_units`), and `stayers`,
   every unit the stay set holds (the keys of `stay-explain.<round>`): the
   owned units `m4.fold.stayers` counts and the rest, read-only dependencies
-  (S1) included. "Ended as a stayer" has one meaning: a `stay` entry's unit
-  is achieved, a `stayed` witness's unit passes, and the unit has a stay
-  explanation line, exactly when it is in `stayers`. `null` without a fold.
+  (S1) included. Without a published change, `movers` is empty and
+  `stayers` also includes every attempted mover. With a fold error,
+  `stayers` lists the owned keys available from the survey (§6.6).
+  Witnesses use these same published sides.
 - **Witnesses.** A registry target's `moved` and `stayed` names are bound by
   the product, never by the harness: after `slip migrate run`, and before the
   judges, each is passed to `slip units --plan <the run's plan> --store <its

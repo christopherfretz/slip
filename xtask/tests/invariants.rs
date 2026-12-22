@@ -146,6 +146,7 @@ fn shard(observer: Digest, status: Status, digest: u8) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 
@@ -159,6 +160,7 @@ fn job(observer: Digest, attempt: u64, end: End, shard: Option<Digest>) -> Job {
         attempt,
         end,
         shard,
+        verify: None,
         queued_ns: 0,
         wall_ns: 1_000,
         cpu_ns: 1_000,

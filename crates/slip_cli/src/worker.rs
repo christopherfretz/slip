@@ -14,11 +14,14 @@ use std::collections::{BTreeMap, HashSet};
 use std::hash::BuildHasher;
 use std::io::Write;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use slip_digest::map::{cause_word, counters, map_unit, map_unit_owned, with_input};
 use slip_digest::{Cause, Detail, Options, ReadOnlyFiles};
-use slip_exec::store::{Access, Store};
-use slip_exec::worker::{Job, Post, PostImage, ServeOptions, Task, serve};
+use slip_exec::store::{Access, Object, Store};
+use slip_exec::worker::{ImageIdentity, Job, Post, PostImage, ServeOptions, Task, serve};
+use slip_kiln::openings::PlacementOptions;
+use slip_kiln::placement_checks::Policy;
 use slip_kiln::{ParseOptions, parse_observer_with};
 use slip_model::declared::Declared;
 use slip_model::edits::Edits;
@@ -28,7 +31,9 @@ use slip_model::keys::RuleTable;
 use slip_model::migrate::MigrateRule;
 use slip_model::owned_lists::{OwnedList, OwnedLists, encode as encode_owned_list};
 use slip_model::transform::{Ownership, TransformKind};
-use slip_model::{Counter, Digest, Observer, Phase, Shard, Status, Transform};
+use slip_model::{
+    Counter, Digest, ImageObject, Observer, Overlay, Phase, Shard, Status, Transform,
+};
 use slip_refactor::relocate::{BlobSink, ObserverFacts};
 
 use crate::args::WorkerArgs;
@@ -87,6 +92,9 @@ pub struct MapTask {
     published: HashSet<Digest>,
     /// The last job's `Ownership` blob, kept while `job.files` is the same.
     kept_files: Option<(Digest, Ownership)>,
+    /// The last job's base image `(img_id, ovly_id, overlay)`, kept while
+    /// `job.base_image` is the same (`spec/edits.md` §8, M4; WP-464).
+    kept_base_image: Option<(Digest, Digest, Arc<Overlay>)>,
     /// When set, the map job runs the M4-S0 migration survey under this rule
     /// (`spec/migrate.md` §10, WP-192): raw facts (`1..=6`, `16..=29`, `32`, `33`) are
     /// published as content-addressed `FactBlob`s and referenced by shard
@@ -129,11 +137,12 @@ pub(crate) struct ScriptState<'l> {
     pub(crate) loaded: transform::LoadedScript<'l>,
     store: Option<Store>,
     published: HashSet<Digest>,
+    kept_base_image: Option<(Digest, Digest, Arc<Overlay>)>,
 }
 
 impl<'l> ScriptState<'l> {
     pub(crate) fn new(loaded: transform::LoadedScript<'l>) -> Self {
-        ScriptState { loaded, store: None, published: HashSet::new() }
+        ScriptState { loaded, store: None, published: HashSet::new(), kept_base_image: None }
     }
 }
 
@@ -154,8 +163,13 @@ pub(crate) fn map_script_job(
 ) -> Result<Shard, String> {
     if state.store.as_ref().is_some_and(|s| s.root() != job.store_path()) {
         state.published.clear();
+        state.kept_base_image = None;
     }
     let store = open_store(&mut state.store, job)?;
+    let base_img = match job.base_image {
+        None => None,
+        Some(id) => Some(read_base_image_overlay(store, id, &mut state.kept_base_image)?),
+    };
     let owned = owned_for_map(None, Some(transform));
     map_shard_with_reach_net(
         &job.observer,
@@ -165,7 +179,63 @@ pub(crate) fn map_script_job(
         owned.map(|(id, o)| (id, o, store, &mut state.published)),
         false,
         Some(&mut state.loaded),
+        base_img.as_ref().map(|(img_id, ovly_id, ovly)| (*img_id, *ovly_id, ovly.as_ref(), store)),
     )
+}
+
+/// Reads and validates the `IMAG` object `img_id` and its single `OVLY`
+/// (`spec/edits.md` §8, M4; WP-464), reusing `kept` while `img_id` matches.
+///
+/// `ImageObject::base` is history only and is NEVER read or chained here:
+/// parsing an image always applies ONE overlay directly over the original
+/// files.
+fn read_base_image_overlay(
+    store: &Store,
+    img_id: Digest,
+    kept: &mut Option<(Digest, Digest, Arc<Overlay>)>,
+) -> Result<(Digest, Digest, Arc<Overlay>), String> {
+    if let Some((kept_id, ovly_id, ovly)) = kept
+        && *kept_id == img_id
+    {
+        return Ok((*kept_id, *ovly_id, Arc::clone(ovly)));
+    }
+    let img_path = store.object_path(Object::Image, &img_id);
+    let img_bytes = store
+        .read_object(Object::Image, &img_id)
+        .map_err(|e| format!("cannot read base image {img_id}: {e}"))?
+        .ok_or_else(|| {
+            format!("base image {img_id} is not in the store ({})", img_path.display())
+        })?;
+    let (img, actual_img) = ImageObject::from_bytes_with_id(&img_bytes)
+        .map_err(|e| format!("{} is not a valid IMAG file: {e}", img_path.display()))?;
+    if actual_img != img_id {
+        return Err(format!(
+            "{} has the content id {actual_img}, not {img_id}",
+            img_path.display()
+        ));
+    }
+    let ovly_id = img.overlay;
+    let ovly_path = store.object_path(Object::Overlay, &ovly_id);
+    let ovly_bytes = store
+        .read_object(Object::Overlay, &ovly_id)
+        .map_err(|e| format!("cannot read overlay {ovly_id} of base image {img_id}: {e}"))?
+        .ok_or_else(|| {
+            format!(
+                "overlay {ovly_id} of base image {img_id} is not in the store ({})",
+                ovly_path.display()
+            )
+        })?;
+    let (overlay, actual_ovly) = Overlay::from_bytes_with_id(&ovly_bytes)
+        .map_err(|e| format!("{} is not a valid OVLY file: {e}", ovly_path.display()))?;
+    if actual_ovly != ovly_id {
+        return Err(format!(
+            "{} has the content id {actual_ovly}, not {ovly_id}",
+            ovly_path.display()
+        ));
+    }
+    let ovly = Arc::new(overlay);
+    *kept = Some((img_id, ovly_id, Arc::clone(&ovly)));
+    Ok((img_id, ovly_id, ovly))
 }
 
 /// Reads, checks, and decodes the `Ownership` blob `id` (`Job.files`, WP-172),
@@ -293,6 +363,10 @@ fn publish_owned_lists<S: BuildHasher>(
 }
 
 impl Task for MapTask {
+    fn coordinator_image(&mut self, image: ImageIdentity) {
+        let _ = crate::survey_key::accept_coordinator_image(image);
+    }
+
     fn run(&mut self, job: &Job) -> Result<Shard, String> {
         if job.phase != Phase::Map {
             return Err(format!(
@@ -311,8 +385,13 @@ impl Task for MapTask {
         if self.store.as_ref().is_some_and(|s| s.root() != job.store_path()) {
             self.published.clear();
             self.kept_files = None;
+            self.kept_base_image = None;
         }
         let store = open_store(&mut self.store, job)?;
+        let base_img = match job.base_image {
+            None => None,
+            Some(id) => Some(read_base_image_overlay(store, id, &mut self.kept_base_image)?),
+        };
         // spec/edits.md §8.1 (WP-074): with a transform, the request is
         // read and checked, and a kind this worker does not run refused,
         // before anything is parsed.
@@ -375,12 +454,17 @@ impl Task for MapTask {
             files.as_ref().map(|(id, o)| (*id, o)),
             transform.as_ref().map(|(t, _)| t),
         );
-        map_shard(
+        map_shard_with_reach_net(
             &job.observer,
             job.round,
             true,
             transform.as_ref().map(|(t, id)| (t, *id)),
             owned.map(|(id, o)| (id, o, store, &mut self.published)),
+            false,
+            None,
+            base_img
+                .as_ref()
+                .map(|(img_id, ovly_id, ovly)| (*img_id, *ovly_id, ovly.as_ref(), store)),
         )
     }
 }
@@ -475,9 +559,119 @@ fn map_shard(
     transform: Option<(&Transform, Digest)>,
     owned: Option<(Digest, &Ownership, &Store, &mut HashSet<Digest>)>,
 ) -> Result<Shard, String> {
-    map_shard_with_reach_net(observer, round, negatives, transform, owned, false, None)
+    map_shard_with_reach_net(observer, round, negatives, transform, owned, false, None, None)
 }
 
+/// Kiln recording options for plain / judge / transform map passes (WP-482).
+#[allow(
+    clippy::fn_params_excessive_bools,
+    reason = "maps independent map-job mode switches directly to ParseOptions"
+)]
+pub(crate) fn map_parse_options(
+    negatives: bool,
+    has_transform: bool,
+    has_owned: bool,
+    reach_net: bool,
+    on_calling_thread: bool,
+) -> ParseOptions<'static> {
+    let mut parse = ParseOptions::default();
+    parse.lookups = negatives;
+    // Every digested parse records the written-reference table: the
+    // digest's ledger of written names reads it (`spec/digest.md` §2.4,
+    // WP-156 fix round 3, L0). Plain `slip parse` never reads
+    // `decl_extents` (WP-210); transform map jobs, and the reach net
+    // (`ensure_reach_net_written`), enable full `written` (both tables).
+    if has_transform {
+        parse.written = true;
+    } else {
+        parse.written_refs = true;
+    }
+    ensure_reach_net_written(&mut parse, reach_net);
+    // An owned walk classifies files under per-file ownership, which reads
+    // the inclusion rows of the preprocessing record (`spec/verify.md`
+    // §2.1, WP-180); without them every file is read-only.
+    if has_transform || has_owned {
+        parse.pp_record = true;
+    }
+    // A loaded transform runs only on the thread that loaded it, which
+    // parses (`docs/wp/WP-092.md` rule 2).
+    parse.on_calling_thread = on_calling_thread;
+    parse
+}
+
+/// Kiln recording options for survey placement discover / rediscover (WP-482).
+pub(crate) fn survey_discover_parse_options<'a>(
+    options: &'a PlacementOptions,
+    checks: Option<&'a Policy<'a>>,
+) -> ParseOptions<'a> {
+    let mut parse = ParseOptions::default();
+    parse.placement = Some(options);
+    parse.resolve_skipped_includes = true;
+    parse.placement_checks = checks;
+    parse.decl_extents_only = true;
+    parse.pp_record = true;
+    parse
+}
+
+/// Kiln recording options for strict or qualified round-0 survey (WP-482).
+pub(crate) fn survey_plan_parse_options<'a>(
+    options: Option<&'a PlacementOptions>,
+    checks: Option<&'a Policy<'a>>,
+) -> ParseOptions<'a> {
+    let mut parse = ParseOptions::default();
+    parse.placement = options;
+    parse.resolve_skipped_includes = options.is_some();
+    parse.placement_checks = checks;
+    parse.lookups = true;
+    parse.written = true;
+    parse.pp_record = true;
+    parse.odr_uses = true;
+    parse
+}
+
+/// Kiln recording options for placement check / recheck (WP-482).
+pub(crate) fn placement_check_parse_options() -> ParseOptions<'static> {
+    let mut parse = ParseOptions::default();
+    parse.pp_record = true;
+    parse.resolve_skipped_includes = true;
+    parse
+}
+
+/// Kiln recording options for round >= 1 placement discover / rediscover (WP-482).
+pub(crate) fn round_discover_parse_options<'a>(
+    options: &'a PlacementOptions,
+    checks: Option<&'a Policy<'a>>,
+) -> ParseOptions<'a> {
+    let mut parse = ParseOptions::default();
+    parse.placement = Some(options);
+    parse.resolve_skipped_includes = true;
+    parse.placement_checks = checks;
+    parse.written = true;
+    parse.no_written_ref_keys = true;
+    parse.pp_record = true;
+    parse
+}
+
+/// Kiln recording options for round >= 1 plan map (WP-482).
+pub(crate) fn round_plan_parse_options<'a>(
+    negatives: bool,
+    placement: Option<&'a PlacementOptions>,
+    checks: Option<&'a Policy<'a>>,
+    fact_placement: Option<slip_kiln::PlacementPolicy<'a>>,
+) -> ParseOptions<'a> {
+    let mut parse = ParseOptions::default();
+    parse.placement = placement;
+    parse.resolve_skipped_includes = placement.is_some() || fact_placement.is_some();
+    parse.placement_checks = checks;
+    parse.fact_placement = fact_placement;
+    parse.lookups = negatives;
+    parse.written = true;
+    parse.pp_record = true;
+    parse.odr_uses = true;
+    parse
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn map_shard_with_reach_net(
     observer: &Observer,
     round: u64,
@@ -485,7 +679,8 @@ fn map_shard_with_reach_net(
     transform: Option<(&Transform, Digest)>,
     owned: Option<(Digest, &Ownership, &Store, &mut HashSet<Digest>)>,
     reach_net: bool,
-    script: Option<&mut transform::LoadedScript<'_>>,
+    mut script: Option<&mut transform::LoadedScript<'_>>,
+    base_image: Option<(Digest, Digest, &Overlay, &Store)>,
 ) -> Result<Shard, String> {
     let rules = RuleTable::empty();
     let options = Options {
@@ -502,48 +697,99 @@ fn map_shard_with_reach_net(
         owned_lists: false,
     };
     let identity = |path: &[u8]| path.to_vec();
-    let mut parse = ParseOptions::default();
-    parse.lookups = negatives;
-    // Every digested parse records the written-reference table: the
-    // digest's ledger of written names reads it (`spec/digest.md` §2.4,
-    // WP-156 fix round 3, L0). Plain `slip parse` never reads
-    // `decl_extents` (WP-210); transform map jobs, and the reach net
-    // (`ensure_reach_net_written`), enable full `written` (both tables).
-    if transform.is_some() {
-        parse.written = true;
-    } else {
-        parse.written_refs = true;
-    }
-    ensure_reach_net_written(&mut parse, options.reach_net);
-    // An owned walk classifies files under per-file ownership, which reads
-    // the inclusion rows of the preprocessing record (`spec/verify.md`
-    // §2.1, WP-180); without them every file is read-only.
-    if transform.is_some() || owned.is_some() {
-        parse.pp_record = true;
-    }
-    // A loaded transform runs only on the thread that loaded it, which
-    // parses (`docs/wp/WP-092.md` rule 2).
-    parse.on_calling_thread = script.is_some();
+    let parse = map_parse_options(
+        negatives,
+        transform.is_some(),
+        owned.is_some(),
+        options.reach_net,
+        script.is_some(),
+    );
     let ownership = owned.as_ref().map(|(_, o, _, _)| *o);
     let directory = &observer.command.directory;
-    let (mut shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
-        let places = unit.lookups().map(|l| {
-            (crate::negatives::places(directory, l), crate::negatives::found_places(directory, l))
-        });
-        let walked = match ownership {
-            Some(o) => map_unit_owned(unit, o, &identity),
-            None => map_unit(unit, &options, &identity),
-        };
-        // §8.1: the transform is entered once the walk's output is
-        // complete, and only after a walk that succeeded.
-        let edits = match (transform, &walked) {
-            (Some((t, id)), Some(Ok(_))) => Some(with_input(unit, &identity, |input| {
-                transform::run_transform(t, id, unit, input, script)
-            })),
-            _ => None,
-        };
-        (walked, places, edits)
-    })?;
+    let (mut shard, ran) = match base_image {
+        None => parse_observer_with(observer, Phase::Map, round, parse, |unit| {
+            let places = unit.lookups().map(|l| {
+                (
+                    crate::negatives::places(directory, l),
+                    crate::negatives::found_places(directory, l),
+                )
+            });
+            let walked = match ownership {
+                Some(o) => map_unit_owned(unit, o, &identity),
+                None => map_unit(unit, &options, &identity),
+            };
+            // §8.1: the transform is entered once the walk's output is
+            // complete, and only after a walk that succeeded.
+            let edits = match (transform, &walked) {
+                (Some((t, id)), Some(Ok(_))) => Some(with_input(unit, &identity, |input| {
+                    transform::run_transform(t, id, unit, input, script)
+                })),
+                _ => None,
+            };
+            (walked, places, edits)
+        })?,
+        Some((img_id, ovly_id, overlay, store)) => {
+            // M4 (§4.3): parse directly through the image's single overlay over
+            // the original files — never chaining overlays.
+            let mut loaded = post::Loaded::new(overlay, ovly_id);
+            loaded.index()?;
+            loaded.load(store, &mut std::iter::once(observer.main.path.as_slice()))?;
+            loop {
+                let mut opts = parse;
+                opts.overlay = loaded.entries();
+                #[cfg(test)]
+                if !opts.overlay.is_empty() && tests::OMIT_LOADED_OVERLAY.replace(false) {
+                    opts.overlay = &[];
+                }
+                let l = &loaded;
+                let (mut sh, step) =
+                    parse_observer_with(observer, Phase::Map, round, opts, |unit| {
+                        let read = post::reads(unit);
+                        let missing = l.missing(unit.inputs(), &read);
+                        if !missing.is_empty() {
+                            return (read, missing, None);
+                        }
+                        let places = unit.lookups().map(|lk| {
+                            (
+                                crate::negatives::places(directory, lk),
+                                crate::negatives::found_places(directory, lk),
+                            )
+                        });
+                        let walked = match ownership {
+                            Some(o) => map_unit_owned(unit, o, &identity),
+                            None => map_unit(unit, &options, &identity),
+                        };
+                        let edits = match (transform, &walked) {
+                            (Some((t, id)), Some(Ok(_))) => {
+                                Some(with_input(unit, &identity, |input| {
+                                    transform::run_transform(
+                                        t,
+                                        id,
+                                        unit,
+                                        input,
+                                        script.as_deref_mut(),
+                                    )
+                                }))
+                            }
+                            _ => None,
+                        };
+                        (read, missing, Some((walked, places, edits)))
+                    })?;
+                let Some((read, missing, ran)) = step else {
+                    sh.base_image = Some(img_id);
+                    break (sh, None);
+                };
+                if !missing.is_empty() {
+                    if loaded.load_indices(store, &mut missing.into_iter())? == 0 {
+                        unreachable!("missing overlay files are files not given");
+                    }
+                    continue;
+                }
+                finish_base_map(&mut sh, img_id, &loaded, &read)?;
+                break (sh, ran);
+            }
+        }
+    };
     let (walked, places, edits) = ran.map_or((None, None, None), |(w, p, e)| (w, p, e));
     // An `Err` of the transform fails the job, whatever the outcome.
     let edits = edits.map(|ran| ran.and_then(|e| e)).transpose()?;
@@ -590,6 +836,25 @@ fn map_shard_with_reach_net(
         });
     }
     Ok(shard)
+}
+
+/// Mark an image only after the final parse accounts for every overlay input.
+fn finish_base_map(
+    shard: &mut Shard,
+    img_id: Digest,
+    loaded: &post::Loaded<'_>,
+    read: &[post::Read],
+) -> Result<(), String> {
+    if let Some(inputs) = &shard.inputs
+        && let Some(bad) = loaded.not_overlaid(inputs, read)
+    {
+        return Err(format!(
+            "base image {img_id}: overlay file {} was not read through the overlay",
+            crate::image::show_path(bad)
+        ));
+    }
+    shard.base_image = Some(img_id);
+    Ok(())
 }
 
 /// [`BlobSink`] backed by a [`Store`] with an in-worker deduplication cache
@@ -647,6 +912,54 @@ fn survey_counters(facts: &ObserverFacts) -> Vec<Counter> {
 /// this process's own image and the job's `Ownership` blob `files_id` (design 254r2
 /// §1.2; no `made_by` when the image cannot be read, and such a shard is never reused).
 /// A DECL request reuses this parse for the additional unruled cover records walk.
+/// Round-0 placement discover / rediscover pass (WP-482): runs only
+/// `discover_survey_placements` and publishes `{observer}.placement`. Never
+/// computes a semantic digest, raw facts, or cover records.
+fn map_survey_discover(
+    observer: &Observer,
+    round: u64,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    dir: &std::path::Path,
+    pass: &placement::Pass,
+) -> Result<Shard, String> {
+    debug_assert!(pass.discovering());
+    let options = pass.options();
+    let checks = pass.policy();
+    let parse = survey_discover_parse_options(&options, checks.as_ref());
+    let (shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
+        let discovered = (unit.errors() == 0).then(|| {
+            let classify_path = |file| -> Vec<u8> {
+                if let Some(real) = unit.real_path(file) {
+                    return real.to_vec();
+                }
+                let name = unit.sm().file_name(file);
+                if name.starts_with('<') {
+                    return name.as_bytes().to_vec();
+                }
+                Vec::new()
+            };
+            slip_refactor::relocate::discover_survey_placements(
+                unit,
+                rule,
+                ownership,
+                &classify_path,
+            )
+        });
+        let evidence = pass.evidence(unit);
+        (discovered, evidence)
+    })?;
+    if let Some((discovered, evidence)) = ran {
+        if let Some(res) = discovered {
+            res?;
+        }
+        if shard.outcome.status == Status::Ok {
+            evidence.publish(dir, &observer.id)?;
+        }
+    }
+    Ok(shard)
+}
+
 #[allow(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -668,17 +981,15 @@ fn map_shard_survey(
     if let Some((dir, pass @ placement::Pass::Check(..))) = placement {
         return map_placement_check(observer, round, Some(dir), pass);
     }
+    if let Some((dir, pass)) = placement
+        && pass.discovering()
+    {
+        return map_survey_discover(observer, round, rule, ownership, dir, pass);
+    }
     let identity = |path: &[u8]| path.to_vec();
-    let mut parse = ParseOptions::default();
     let options = placement.map(|(_, pass)| pass.options());
     let checks = placement.and_then(|(_, pass)| pass.policy());
-    parse.placement = options.as_ref();
-    parse.resolve_skipped_includes = options.is_some();
-    parse.placement_checks = checks.as_ref();
-    parse.lookups = true;
-    parse.written = true;
-    parse.pp_record = true;
-    parse.odr_uses = true;
+    let parse = survey_plan_parse_options(options.as_ref(), checks.as_ref());
     let directory = &observer.command.directory;
     let (mut shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
         let places = unit.lookups().map(|l| {
@@ -731,12 +1042,9 @@ fn map_shard_survey(
         shard.negatives = Some(missed);
     }
     if shard.outcome.status == Status::Ok
-        && let Some(((dir, pass), evidence)) = placement.zip(evidence)
+        && let Some(((dir, _), evidence)) = placement.zip(evidence)
     {
         evidence.publish(dir, &observer.id)?;
-        if pass.discovering() {
-            return Ok(shard);
-        }
     }
     let (output, obs_facts, cover_records) = match walked {
         Some(Ok(pair)) => pair,
@@ -934,15 +1242,69 @@ fn map_placement_check(
     dir: Option<&std::path::Path>,
     pass: &placement::Pass,
 ) -> Result<Shard, String> {
-    let mut parse = ParseOptions::default();
-    parse.pp_record = true;
-    parse.resolve_skipped_includes = true;
+    let parse = placement_check_parse_options();
     let (shard, evidence) =
         parse_observer_with(observer, Phase::Map, round, parse, |unit| pass.evidence(unit))?;
     if shard.outcome.status == Status::Ok
         && let Some((dir, evidence)) = dir.zip(evidence)
     {
         evidence.publish(dir, &observer.id)?;
+    }
+    Ok(shard)
+}
+
+/// Round >= 1 placement discover / rediscover pass (WP-482): runs only
+/// `discover_round_placements` (`plan_blocks` + `write_requalify_claims`) and
+/// publishes `{observer}.placement`. Never computes a semantic digest, raw
+/// facts, `requalify::survey`, `MigratePlan`, or `Survey`.
+#[allow(clippy::too_many_arguments)]
+fn map_migrate_plan_discover(
+    observer: &Observer,
+    round: u64,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    basis_root: &slip_model::migrate::BasisRoot,
+    part_loader: &StoreBasisLoader<'_>,
+    sites_dir: Option<&std::path::Path>,
+    pass: &placement::Pass,
+) -> Result<Shard, String> {
+    debug_assert!(pass.discovering());
+    let placement_options = pass.options();
+    let placement_checks = pass.policy();
+    let parse = round_discover_parse_options(&placement_options, placement_checks.as_ref());
+    let (shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
+        let discovered = (unit.errors() == 0).then(|| {
+            let classify_path = |file| -> Vec<u8> {
+                if let Some(real) = unit.real_path(file) {
+                    return real.to_vec();
+                }
+                let name = unit.sm().file_name(file);
+                if name.starts_with('<') {
+                    return name.as_bytes().to_vec();
+                }
+                Vec::new()
+            };
+            slip_refactor::relocate::harness::discover_round_placements(
+                unit,
+                rule,
+                ownership,
+                basis_root,
+                part_loader,
+                &classify_path,
+            )
+        });
+        let evidence = pass.evidence(unit);
+        (discovered, evidence)
+    })?;
+    if let Some((discovered, evidence)) = ran {
+        if let Some(res) = discovered {
+            res?;
+        }
+        if shard.outcome.status == Status::Ok
+            && let Some(dir) = sites_dir
+        {
+            evidence.publish(dir, &observer.id)?;
+        }
     }
     Ok(shard)
 }
@@ -973,25 +1335,37 @@ fn map_shard_migrate_plan(
         .map_err(|e| format!("invalid basis {}: {e}", mp.basis_id))?;
     let part_loader = StoreBasisLoader(store);
 
+    if let Some(pass) = &mp.placement
+        && pass.discovering()
+    {
+        return map_migrate_plan_discover(
+            observer,
+            round,
+            rule,
+            ownership,
+            &basis_root,
+            &part_loader,
+            mp.sites_dir.as_deref(),
+            pass,
+        );
+    }
+
     let identity = |path: &[u8]| path.to_vec();
     let placement_options = mp.placement.as_ref().map(placement::Pass::options);
     let placement_checks = mp.placement.as_ref().and_then(placement::Pass::policy);
     let fact_options = mp.fact_placement.as_ref().map(placement::Pass::options);
-    let mut parse = ParseOptions::default();
-    parse.placement = placement_options.as_ref();
-    parse.resolve_skipped_includes = placement_options.is_some() || fact_options.is_some();
-    parse.placement_checks = placement_checks.as_ref();
-    parse.fact_placement = fact_options.as_ref().map(|options| slip_kiln::PlacementPolicy {
+    let fact_policy = fact_options.as_ref().map(|options| slip_kiln::PlacementPolicy {
         options,
         checks: mp.fact_placement.as_ref().and_then(placement::Pass::policy),
     });
-    parse.lookups = negatives;
-    parse.written = true;
-    parse.pp_record = true;
-    parse.odr_uses = true;
+    let parse = round_plan_parse_options(
+        negatives,
+        placement_options.as_ref(),
+        placement_checks.as_ref(),
+        fact_policy,
+    );
     let directory = &observer.command.directory;
     let transform_id = mp.transform_id;
-    let discovering = mp.placement.as_ref().is_some_and(placement::Pass::discovering);
     let mut written = mp.physical.then(Vec::new);
     let (mut shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
         let places = unit.lookups().map(|l| {
@@ -1011,22 +1385,17 @@ fn map_shard_migrate_plan(
                     }
                     Vec::new()
                 };
-                let facts = (!discovering)
-                    .then(|| {
-                        let ro = ReadOnlyFiles::new(Some(ownership), input.sm, &classify_path);
-                        let options = slip_refactor::relocate::digest_options(&rules, &ro);
-                        let digest_out = slip_digest::digest(input, &options);
-                        let obs_facts = slip_refactor::relocate::extract_with_declarations(
-                            unit,
-                            &digest_out,
-                            rule,
-                            ownership,
-                            &classify_path,
-                            written.as_mut(),
-                        )?;
-                        Ok::<_, String>((digest_out, obs_facts))
-                    })
-                    .transpose()?;
+                let ro = ReadOnlyFiles::new(Some(ownership), input.sm, &classify_path);
+                let options = slip_refactor::relocate::digest_options(&rules, &ro);
+                let digest_out = slip_digest::digest(input, &options);
+                let obs_facts = slip_refactor::relocate::extract_with_declarations(
+                    unit,
+                    &digest_out,
+                    rule,
+                    ownership,
+                    &classify_path,
+                    written.as_mut(),
+                )?;
                 let (plan, rq) = slip_refactor::relocate::harness::plan_unit_with_census(
                     unit,
                     rule,
@@ -1038,9 +1407,7 @@ fn map_shard_migrate_plan(
                     mp.judge_sites,
                     mp.census,
                 )?;
-                Ok::<_, String>(
-                    facts.map(|(digest_out, obs_facts)| (digest_out, obs_facts, plan, rq)),
-                )
+                Ok::<_, String>((digest_out, obs_facts, plan, rq))
             })?
         });
         let evidence = mp.placement.as_ref().map(|pass| pass.evidence(unit));
@@ -1054,7 +1421,7 @@ fn map_shard_migrate_plan(
         shard.found = Some(crate::negatives::record(found, inputs)?);
         shard.negatives = Some(missed);
     }
-    let walked = walked.transpose()?.flatten();
+    let walked = walked.transpose()?;
     if shard.outcome.status == Status::Ok {
         if let Some((dir, evidence)) = mp.sites_dir.as_deref().zip(placement_evidence) {
             evidence.publish(dir, &observer.id)?;
@@ -1179,7 +1546,7 @@ impl VerifyTask {
 /// does not exist or is not spelled on disk
 /// ([`crate::commands::entries_on_disk`]); the image is refused
 /// (`Image::from_post`).
-fn make_params(
+pub(crate) fn make_params(
     store: &Store,
     post: &Post,
     limit: usize,
@@ -1221,6 +1588,10 @@ fn make_params(
 }
 
 impl Task for VerifyTask {
+    fn coordinator_image(&mut self, image: ImageIdentity) {
+        let _ = crate::survey_key::accept_coordinator_image(image);
+    }
+
     fn run(&mut self, job: &Job) -> Result<Shard, String> {
         if job.phase != Phase::Verify {
             return Err(format!(
@@ -1234,6 +1605,9 @@ impl Task for VerifyTask {
         }
         if job.files.is_some() {
             return Err("a verify job with files".to_owned());
+        }
+        if job.base_image.is_some() {
+            return Err("a verify job with a base image".to_owned());
         }
         let Some(post) = &job.post else {
             return Err("a verify job without a post".to_owned());
@@ -1295,6 +1669,10 @@ impl PhaseTask {
 }
 
 impl Task for PhaseTask {
+    fn coordinator_image(&mut self, image: ImageIdentity) {
+        let _ = crate::survey_key::accept_coordinator_image(image);
+    }
+
     fn run(&mut self, job: &Job) -> Result<Shard, String> {
         match job.phase {
             Phase::Map => self.map.run(job),
@@ -1356,10 +1734,6 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
         ),
         _ => (None, args.migrate_sites_dir.clone().zip(placement)),
     };
-    if survey_rule.is_some() {
-        // Design 254r2 §1.2: the image is read once, at process start.
-        let _ = crate::survey_key::running_image();
-    }
     let mut task = PhaseTask::with_migrate(args.findings, args.locate, survey_rule, migrate_plan);
     task.map.survey_cover_records = args.survey_cover_records;
     task.map.survey_placement = survey_placement;
@@ -1416,6 +1790,84 @@ mod tests {
         };
         let shard = map_observer(&observer, 2, true);
         (dir, shard)
+    }
+
+    thread_local! {
+        // One-shot parse fault, isolated from jobs on other test threads.
+        pub(super) static OMIT_LOADED_OVERLAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[test]
+    fn m4_map_job_rejects_disk_header_on_final_parse() {
+        use slip_exec::store::{Access, Object, Store};
+        use slip_exec::worker::{Job, Task};
+        use slip_model::image::ImageObject;
+        use slip_model::overlay::{Content, Overlay, OverlayFile};
+        let (dir, shard) = map_in(
+            "image-disk",
+            &[("a.cpp", "#include \"a.h\"\n"), ("a.h", "int f();\n")],
+            &["c++", "a.cpp"],
+        );
+        let inputs = shard.unwrap().inputs.unwrap();
+        let file = inputs.iter().find(|f| f.path.ends_with(b"/a.h")).unwrap();
+        let store = Store::open(&dir.join("store"), Access::Shared).unwrap();
+        let post = store.publish_blob(b"int g();\n").unwrap();
+        let overlay = Overlay {
+            edits: Digest([6; 32]),
+            files: vec![OverlayFile {
+                path: file.path.clone(),
+                pre: Content { size: file.size, content: file.content },
+                post: Content { size: 9, content: post },
+                spans: Vec::new(),
+            }],
+            heads: Vec::new(),
+            spellings: Vec::new(),
+            spelling_roles: Vec::new(),
+            residue: Vec::new(),
+        };
+        let image = ImageObject {
+            plan: Digest([1; 32]),
+            pass: 1,
+            flat: overlay.edits,
+            overlay: store.publish_object(Object::Overlay, &overlay.to_bytes()).unwrap(),
+            base: None,
+            declared: Digest([2; 32]),
+            residue: Vec::new(),
+        };
+        let id = store.publish_object(Object::Image, &image.to_bytes()).unwrap();
+        let command = Command {
+            directory: dir.as_os_str().as_encoded_bytes().to_vec(),
+            argv: vec![b"c++".to_vec(), b"a.cpp".to_vec()],
+            env: Vec::new(),
+        };
+        let job = Job {
+            store: store.root().as_os_str().as_encoded_bytes().to_vec(),
+            plan: image.plan,
+            phase: slip_model::Phase::Map,
+            round: 2,
+            observer: Observer {
+                id: command.observer_id(),
+                command,
+                language: Language::Cxx,
+                main: inputs.iter().find(|f| f.path.ends_with(b"/a.cpp")).unwrap().clone(),
+                cost_hint: 1,
+                origins: vec![Origin { configuration: 0, entry: 0 }],
+            },
+            transform: None,
+            post: None,
+            files: None,
+            base_image: Some(id),
+        };
+        let mut task = super::MapTask::new();
+        let ok = task.run(&job).unwrap();
+        assert_eq!(ok.base_image, Some(id));
+        assert!(ok.inputs.unwrap().iter().any(|f| f.path == file.path && f.content == post));
+
+        // The first parse discovers the header and loads its blob. Withhold
+        // it from Kiln on the retry while leaving the loader's state intact.
+        OMIT_LOADED_OVERLAY.set(true);
+        let err = task.run(&job).unwrap_err();
+        assert!(err.ends_with("/a.h was not read through the overlay"), "{err}");
     }
 
     fn names(shard: &slip_model::Shard) -> Vec<&str> {
@@ -1503,6 +1955,7 @@ mod tests {
             transform: None,
             post: None,
             files: None,
+            base_image: None,
         };
         let run = |job: &Job| super::MapTask::new().run(job).unwrap_err();
         let verify = Job { phase: slip_model::Phase::Verify, ..job.clone() };
@@ -1608,7 +2061,7 @@ template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
             origins: vec![Origin { configuration: 0, entry: 0 }],
         };
         let shard =
-            super::map_shard_with_reach_net(&obs, 1, false, None, None, true, None).unwrap();
+            super::map_shard_with_reach_net(&obs, 1, false, None, None, true, None, None).unwrap();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
         let tu_wide = shard
@@ -1673,7 +2126,7 @@ int use() { return hdr_a() + hdr_b(); }
             origins: vec![Origin { configuration: 0, entry: 0 }],
         };
         let shard =
-            super::map_shard_with_reach_net(&obs, 1, false, None, None, true, None).unwrap();
+            super::map_shard_with_reach_net(&obs, 1, false, None, None, true, None, None).unwrap();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
         let tu_wide = shard
@@ -1841,5 +2294,427 @@ int use() { return hdr_a() + hdr_b(); }
             1
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// WP-482 item C: every worker pass's effective Kiln recording options
+    /// must match the table in `docs/wp/WP-482.md` §4 exactly. Adding an
+    /// option to any pass without updating the table (and verifying a reader)
+    /// fails this test immediately.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "checks all worker passes against the WP-482 recording table in one test"
+    )]
+    fn wp482_worker_pass_recording_options_match_table() {
+        use slip_kiln::EffectiveRecording;
+        use slip_kiln::openings::PlacementOptions;
+        use slip_kiln::placement_checks::Policy;
+        use slip_model::declared::Declared;
+        use slip_model::keys::{KeyKind, Name, Parent, Rule};
+        use slip_model::overlay::{Obligation, Overlay};
+
+        let rec = |written_refs,
+                   written_ref_keys,
+                   decl_extents,
+                   pp_record,
+                   resolve_skipped_includes,
+                   odr_uses,
+                   lookups| EffectiveRecording {
+            written_refs,
+            written_ref_keys,
+            decl_extents,
+            pp_record,
+            resolve_skipped_includes,
+            odr_uses,
+            lookups,
+        };
+        let place = PlacementOptions::with_a5_discover_all();
+        let policy = Policy::Discover;
+
+        // 1. Strict survey (no placement)
+        assert_eq!(
+            super::survey_plan_parse_options(None, None).effective_recording(),
+            rec(true, true, true, true, false, true, true)
+        );
+        // 2. Survey placement discover / rediscover
+        assert_eq!(
+            super::survey_discover_parse_options(&place, Some(&policy)).effective_recording(),
+            rec(false, false, true, true, true, false, false)
+        );
+        // 3. Placement check / recheck (survey & round)
+        assert_eq!(
+            super::placement_check_parse_options().effective_recording(),
+            rec(false, false, false, true, true, false, false)
+        );
+        // 4. Qualified survey (Pass::Plan)
+        assert_eq!(
+            super::survey_plan_parse_options(Some(&place), None).effective_recording(),
+            rec(true, true, true, true, true, true, true)
+        );
+        // 5. Round discover / rediscover
+        assert_eq!(
+            super::round_discover_parse_options(&place, Some(&policy)).effective_recording(),
+            rec(true, false, true, true, true, false, false)
+        );
+        // 6. Round plan map (with and without placement / negatives)
+        assert_eq!(
+            super::round_plan_parse_options(true, None, None, None).effective_recording(),
+            rec(true, true, true, true, false, true, true)
+        );
+        assert_eq!(
+            super::round_plan_parse_options(true, Some(&place), None, None).effective_recording(),
+            rec(true, true, true, true, true, true, true)
+        );
+        // 7. Plain / judge pre-image map (without and with owned lists)
+        assert_eq!(
+            super::map_parse_options(true, false, false, false, false).effective_recording(),
+            rec(true, true, false, false, false, false, true)
+        );
+        assert_eq!(
+            super::map_parse_options(true, false, true, false, false).effective_recording(),
+            rec(true, true, false, true, false, false, true)
+        );
+        // 8. Transform map & reach_net map
+        assert_eq!(
+            super::map_parse_options(true, true, false, false, false).effective_recording(),
+            rec(true, true, true, true, false, false, true)
+        );
+        assert_eq!(
+            super::map_parse_options(true, false, false, true, false).effective_recording(),
+            rec(true, true, true, false, false, false, true)
+        );
+
+        // 9. Verify passes (empty vs namespace rule; obligated=false vs true)
+        let empty = Declared::none();
+        let ns_rule = Rule {
+            parent: Parent::Root,
+            kind: KeyKind::Namespace,
+            name: Name::Identifier(b"acme".to_vec()),
+            disc: None,
+            to_parent: Parent::Root,
+            to_name: Name::Identifier(b"legacy".to_vec()),
+        };
+        let ns_decl = Declared::new(vec![ns_rule], vec![], vec![], vec![]).unwrap();
+
+        // 9a. Verify post_walk (tree): never decl_extents or odr_uses
+        assert_eq!(
+            crate::verify_job::post_walk_parse_options(&empty).effective_recording(),
+            rec(true, true, false, false, false, false, true)
+        );
+        assert_eq!(
+            crate::verify_job::post_walk_parse_options(&ns_decl).effective_recording(),
+            rec(true, true, false, true, false, false, true)
+        );
+
+        // 9b. Verify overlay_walk: decl_extents ONLY when obligated
+        let empty_overlay = Overlay {
+            edits: Digest([0; 32]),
+            files: Vec::new(),
+            spellings: Vec::new(),
+            heads: Vec::new(),
+            spelling_roles: Vec::new(),
+            residue: Vec::new(),
+        };
+        let loaded_plain = super::post::Loaded::new(&empty_overlay, Digest([1; 32]));
+        assert_eq!(
+            crate::verify_job::overlay_walk_parse_options(&empty, &loaded_plain, &[])
+                .effective_recording(),
+            rec(true, true, false, false, false, false, true)
+        );
+        assert_eq!(
+            crate::verify_job::overlay_walk_parse_options(&ns_decl, &loaded_plain, &[])
+                .effective_recording(),
+            rec(true, true, false, true, false, false, true)
+        );
+        let obligated_overlay = Overlay {
+            edits: Digest([0; 32]),
+            files: Vec::new(),
+            spellings: vec![Obligation { file: 0, lo: 0, hi: 1, key: Digest([2; 32]) }],
+            heads: Vec::new(),
+            spelling_roles: Vec::new(),
+            residue: Vec::new(),
+        };
+        let loaded_ob = super::post::Loaded::new(&obligated_overlay, Digest([3; 32]));
+        assert_eq!(
+            crate::verify_job::overlay_walk_parse_options(&empty, &loaded_ob, &[])
+                .effective_recording(),
+            rec(true, true, true, true, false, false, true)
+        );
+
+        // 9c. Verify pre_image (Step 4): lookup facts for snapshot admission
+        assert_eq!(
+            crate::verify_job::pre_image_parse_options(&empty, &[]).effective_recording(),
+            rec(true, true, false, false, false, false, true)
+        );
+        assert_eq!(
+            crate::verify_job::pre_image_parse_options(&ns_decl, &[]).effective_recording(),
+            rec(true, true, false, true, false, false, true)
+        );
+    }
+
+    /// WP-482 item B: survey discover (`Pass::Discover` and `Pass::Rediscover`)
+    /// writes `{observer}.placement` evidence without computing a semantic
+    /// digest, raw facts, edits, names, or `made_by`.
+    #[test]
+    fn wp482_survey_discover_skips_digest_and_facts() {
+        use std::collections::{BTreeSet, HashSet};
+
+        use slip_exec::store::{Access, Store};
+        use slip_model::migrate::MigrateRule;
+        use slip_model::transform::Ownership;
+
+        let dir = super::case_scratch::Scratch::in_test_root_or_temp("wp482-survey-discover")
+            .unwrap()
+            .canonicalized()
+            .unwrap();
+        let src = dir.join("src");
+        let sites = dir.join("sites");
+        let store_dir = dir.join("store");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&sites).unwrap();
+        std::fs::write(
+            src.join("h.h"),
+            "#ifdef A6_SCOPE\n#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n#define WRAP }\nWRAP\n#endif\n\
+             namespace legacy {\n#if 1\ninline int move() { return 1; }\n#endif\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            src.join("a.cpp"),
+            "#include \"h.h\"\nint main() { return legacy::move(); }\n",
+        )
+        .unwrap();
+        let observer = Observer {
+            id: Digest([9; 32]),
+            command: Command {
+                directory: src.to_str().unwrap().as_bytes().to_vec(),
+                argv: ["clang++", "-std=c++20", "-UA6_SCOPE", "-c", "a.cpp"]
+                    .iter()
+                    .map(|a| a.as_bytes().to_vec())
+                    .collect(),
+                env: Vec::new(),
+            },
+            language: Language::Cxx,
+            main: FileRef { path: Vec::new(), size: 0, content: Digest([0; 32]) },
+            cost_hint: 1,
+            origins: vec![Origin { configuration: 0, entry: 0 }],
+        };
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let ownership = Ownership {
+            owned: vec![src.to_str().unwrap().as_bytes().to_vec()],
+            readonly: vec![],
+            rebuilt: vec![],
+        };
+        let store = Store::open(&store_dir, Access::Exclusive).unwrap();
+        let mut published = HashSet::new();
+
+        for pass in [
+            crate::migrate_run::placement::Pass::Discover,
+            crate::migrate_run::placement::Pass::Rediscover(BTreeSet::new()),
+        ] {
+            let ev_path = sites.join(format!("{}.placement", observer.id));
+            let _ = std::fs::remove_file(&ev_path);
+            let shard = super::map_shard_survey(
+                &observer,
+                1 << 62,
+                true,
+                &rule,
+                (Digest([5; 32]), &ownership),
+                Some((sites.as_path(), &pass)),
+                &store,
+                &mut published,
+            )
+            .unwrap();
+            assert_eq!(shard.outcome.status, Status::Ok, "{}", shard.outcome.message);
+            assert!(ev_path.is_file(), "discover must publish placement evidence");
+            assert!(shard.digests.is_none(), "discover must not compute digests");
+            assert!(shard.facts.is_none(), "discover must not extract facts");
+            assert!(shard.edits.is_none(), "discover must not produce edits");
+            assert!(shard.names.is_none(), "discover must not emit names");
+            assert!(shard.made_by.is_none(), "discover must not stamp made_by");
+            assert!(shard.negatives.is_none(), "discover must not record lookups");
+            assert!(shard.found.is_none(), "discover must not record found lookups");
+            assert!(published.is_empty(), "discover must publish no fact/cover blobs");
+        }
+    }
+
+    /// WP-482 (F1, F2): `map_survey_discover` (using `decl_only_ties` +
+    /// `members::collect` under reduced `decl_extents_only` parse options)
+    /// produces byte-identical `.placement` and `.hazards` evidence to full
+    /// `extract_facts` (main's code path) across all three active-macro-
+    /// namespace tie fixtures (hidden friend + friend class, block-scope
+    /// entity, keyless partial specialisation + deduction guide).
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "three active-macro tie fixtures compared byte-for-byte against full extract"
+    )]
+    fn wp482_discover_placement_evidence_matches_full_extract() {
+        use std::collections::{BTreeSet, HashSet};
+
+        use slip_exec::store::{Access, Store};
+        use slip_model::migrate::MigrateRule;
+        use slip_model::transform::Ownership;
+        use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
+
+        let cases = [
+            (
+                "hidden-friend",
+                "#define WRAP namespace hidden {\n\
+                 WRAP\n\
+                 #undef WRAP\n\
+                 #define WRAP }\n\
+                 WRAP\n\
+                 #define LEGACY_FN(n, v) inline int n() { return v; }\n\
+                 namespace legacy {\n\
+                 struct hc { int v; friend struct partner; friend bool operator==(hc a, hc b) { return a.v == b.v; } };\n\
+                 #if 1\n\
+                 inline int together() { return 4; }\n\
+                 LEGACY_FN(guarded, 5)\n\
+                 #endif\n\
+                 inline int move() { return 1; }\n\
+                 namespace { int stay() { return 2; } }\n\
+                 }\n",
+                "#include \"tied.h\"\n\
+                 int main() { legacy::hc a{1}, b{1}; return (a == b) ? legacy::move() + legacy::together() + legacy::guarded() + legacy::stay() - 12 : 1; }\n",
+            ),
+            (
+                "block-scope",
+                "#define WRAP namespace hidden {\n\
+                 WRAP\n\
+                 #undef WRAP\n\
+                 #define WRAP }\n\
+                 WRAP\n\
+                 namespace legacy {\n\
+                 inline int caller_fn() { extern int bx; return bx; }\n\
+                 #if 1\n\
+                 inline int together() { return 4; }\n\
+                 #endif\n\
+                 }\n",
+                "#include \"tied.h\"\n\
+                 namespace legacy { int bx = 7; }\n\
+                 int main() { return legacy::caller_fn() + legacy::together() - 11; }\n",
+            ),
+            (
+                "keyless-spec",
+                "#define WRAP namespace hidden {\n\
+                 WRAP\n\
+                 #undef WRAP\n\
+                 #define WRAP }\n\
+                 WRAP\n\
+                 namespace legacy {\n\
+                 template <class T> struct Box { T v; };\n\
+                 template <class T> requires ([] { return true; }()) struct Box<T *> { int m() { return 3; } };\n\
+                 template <class T> requires ([] { return true; }()) Box(T) -> Box<T>;\n\
+                 #if 1\n\
+                 inline int together() { return 4; }\n\
+                 #endif\n\
+                 }\n",
+                "#include \"tied.h\"\n\
+                 int main() { auto b = legacy::Box(1); return b.v + legacy::Box<int *>{}.m() + legacy::together() - 8; }\n",
+            ),
+        ];
+
+        for (label, hdr, cpp) in cases {
+            let dir =
+                crate::case_scratch::Scratch::in_test_root_or_temp(&format!("wp482-ev-{label}"))
+                    .unwrap();
+            let src = dir.join("src");
+            let store_dir = dir.join("store");
+            let discover_sites = dir.join("discover-sites");
+            let full_sites = dir.join("full-sites");
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::create_dir_all(&discover_sites).unwrap();
+            std::fs::create_dir_all(&full_sites).unwrap();
+            std::fs::write(src.join("tied.h"), hdr).unwrap();
+            let main_cpp = src.join("first.cpp");
+            std::fs::write(&main_cpp, cpp).unwrap();
+
+            let observer = Observer {
+                id: Digest([9; 32]),
+                command: Command {
+                    directory: src.to_str().unwrap().as_bytes().to_vec(),
+                    argv: vec![
+                        b"clang++".to_vec(),
+                        b"-std=c++20".to_vec(),
+                        b"-c".to_vec(),
+                        main_cpp.to_str().unwrap().as_bytes().to_vec(),
+                    ],
+                    env: Vec::new(),
+                },
+                language: Language::Cxx,
+                main: FileRef { path: Vec::new(), size: 0, content: Digest([0; 32]) },
+                cost_hint: 1,
+                origins: vec![Origin { configuration: 0, entry: 0 }],
+            };
+            let rule = MigrateRule::parse("legacy", "acme").unwrap();
+            let ownership = Ownership {
+                owned: vec![src.to_str().unwrap().as_bytes().to_vec()],
+                readonly: vec![],
+                rebuilt: vec![],
+            };
+            let store = Store::open(&store_dir, Access::Exclusive).unwrap();
+            let mut published = HashSet::new();
+
+            for pass in [
+                crate::migrate_run::placement::Pass::Discover,
+                crate::migrate_run::placement::Pass::Rediscover(BTreeSet::new()),
+            ] {
+                let d_ev = discover_sites.join(format!("{}.placement", observer.id));
+                let d_hz = discover_sites.join(format!("{}.hazards", observer.id));
+                let f_ev = full_sites.join(format!("{}.placement", observer.id));
+                let f_hz = full_sites.join(format!("{}.hazards", observer.id));
+                for p in [&d_ev, &d_hz, &f_ev, &f_hz] {
+                    let _ = std::fs::remove_file(p);
+                }
+
+                // 1. Head discover path (`map_survey_discover` under `decl_extents_only`).
+                let shard = super::map_shard_survey(
+                    &observer,
+                    1 << 62,
+                    false,
+                    &rule,
+                    (Digest([5; 32]), &ownership),
+                    Some((discover_sites.as_path(), &pass)),
+                    &store,
+                    &mut published,
+                )
+                .unwrap();
+                assert_eq!(shard.outcome.status, Status::Ok, "{label}: {}", shard.outcome.message);
+
+                // 2. Main full-extract path (`survey_plan_parse_options` + `extract_facts`).
+                let opts = pass.options();
+                let checks = pass.policy();
+                let parse = super::survey_plan_parse_options(Some(&opts), checks.as_ref());
+                let (full_shard, full_ev) =
+                    super::parse_observer_with(&observer, Phase::Map, 1 << 62, parse, |unit| {
+                        assert_eq!(unit.errors(), 0);
+                        let classify_path = |file| -> Vec<u8> {
+                            unit.real_path(file).map_or_else(Vec::new, <[u8]>::to_vec)
+                        };
+                        let _ = slip_refactor::relocate::extract_facts(
+                            unit,
+                            &rule,
+                            &ownership,
+                            &classify_path,
+                        )
+                        .unwrap();
+                        pass.evidence(unit)
+                    })
+                    .unwrap();
+                assert_eq!(full_shard.outcome.status, Status::Ok);
+                full_ev.unwrap().publish(&full_sites, &observer.id).unwrap();
+
+                assert_eq!(
+                    std::fs::read(&d_ev).unwrap(),
+                    std::fs::read(&f_ev).unwrap(),
+                    "{label}: .placement evidence bytes must match full extract byte-for-byte"
+                );
+                assert_eq!(
+                    std::fs::read(&d_hz).ok(),
+                    std::fs::read(&f_hz).ok(),
+                    "{label}: .hazards evidence bytes must match full extract byte-for-byte"
+                );
+            }
+        }
     }
 }

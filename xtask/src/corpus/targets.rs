@@ -42,9 +42,10 @@ pub const HISTORY_DIR: &str = "bench/history/targets";
 
 pub const USAGE: &str = "\
 usage: cargo xtask corpus target list
-       cargo xtask corpus target run <target> [--site-ladders] [--judge-rounds <n>] [--plan-only] [--no-tests] [--keep] [-j <n>]
-               [--slip <path>] [--verify-timeout <seconds>] [--history-dir <dir>]
-               [--test-timeout <seconds>] [--fresh-baseline]
+       cargo xtask corpus target run <target> [--site-ladders] [--judge-rounds <n>] [--plan-only]
+               [--no-tests] [--iteration] [--reuse-store <dir>] [--keep] [-j <n>] [--slip <path>]
+               [--verify-timeout <seconds>] [--history-dir <dir>]
+               [--test-timeout <seconds>] [--fresh-baseline] [--assert-flatten-i4]
        cargo xtask corpus target sweep --tier <tier> [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--history-dir <dir>] [--test-timeout <seconds>]
        cargo xtask corpus target plot [--history-dir <dir>]";
@@ -128,7 +129,7 @@ pub struct Target {
     pub why: Option<String>,
     pub until: Option<String>,
     pub max_rounds: u64,
-    pub residue_budget: u64,
+    pub residue_budget: Option<u64>,
     pub jobs: Option<u64>,
     /// A policy file, relative to the repository root.
     pub policy: Option<String>,
@@ -397,7 +398,7 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
     };
     let (max_rounds, jobs, budget_minutes, budget_rss_gb) =
         (count("max_rounds"), count("jobs"), count("budget_minutes"), count("budget_rss_gb"));
-    let residue_budget = count("residue_budget").unwrap_or(0);
+    let residue_budget = count("residue_budget");
     let line_of = |key: &str| m.keys.get(key).map_or(m.line, |e| e.line);
     if !tier.is_empty() && !TIERS.contains(&tier.as_str()) {
         problems.push(Problem::new(
@@ -865,9 +866,12 @@ pub fn render_list(targets: &[Target]) -> String {
 pub struct RunOptions {
     pub target: String,
     pub plan_only: bool,
+    pub assert_flatten_i4: bool,
     pub site_ladders: bool,
     pub judge_rounds: Option<u64>,
     pub no_tests: bool,
+    pub iteration: bool,
+    pub reuse_store: Option<PathBuf>,
     pub keep: bool,
     pub jobs: Option<usize>,
     pub slip: Option<PathBuf>,
@@ -900,12 +904,21 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
     while let Some(arg) = it.next() {
         let mut value = || it.next().cloned().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
+            "--assert-flatten-i4" if !o.assert_flatten_i4 => o.assert_flatten_i4 = true,
             "--site-ladders" if !o.site_ladders => o.site_ladders = true,
             "--judge-rounds" if o.judge_rounds.is_none() => {
                 o.judge_rounds = Some(migrate::parse_limit(arg, &value()?, 0)?);
             }
             "--plan-only" if !o.plan_only => o.plan_only = true,
             "--no-tests" if !o.no_tests => o.no_tests = true,
+            "--iteration" if !o.iteration => o.iteration = true,
+            "--reuse-store" if o.reuse_store.is_none() => {
+                let v = value()?;
+                if v.is_empty() {
+                    return Err("--reuse-store must not be empty".to_owned());
+                }
+                o.reuse_store = Some(PathBuf::from(v));
+            }
             "--keep" if !o.keep => o.keep = true,
             "-j" if o.jobs.is_none() => {
                 let n = positive(arg, &value()?)?;
@@ -922,9 +935,20 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
                 o.test_timeout = Some(Duration::from_secs(positive(arg, &value()?)?));
             }
             "--fresh-baseline" if !o.fresh_baseline => o.fresh_baseline = true,
-            "--site-ladders" | "--judge-rounds" | "--plan-only" | "--no-tests" | "--keep"
-            | "-j" | "--slip" | "--verify-timeout" | "--history-dir" | "--test-timeout"
-            | "--fresh-baseline" => {
+            "--site-ladders"
+            | "--judge-rounds"
+            | "--plan-only"
+            | "--no-tests"
+            | "--iteration"
+            | "--reuse-store"
+            | "--keep"
+            | "-j"
+            | "--slip"
+            | "--verify-timeout"
+            | "--history-dir"
+            | "--test-timeout"
+            | "--fresh-baseline"
+            | "--assert-flatten-i4" => {
                 return Err(format!("{arg} given twice"));
             }
             a if a.starts_with('-') => return Err(format!("unknown option {a}")),
@@ -1074,6 +1098,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         unobserved: paths(&t.unobserved),
         only: t.only.clone(),
         closed_world: t.corpus == "llvm" && t.excluded.is_empty(),
+        assert_flatten_i4: o.assert_flatten_i4,
         max_rounds: o.max_rounds.unwrap_or(t.max_rounds),
         residue_budget: t.residue_budget,
         site_ladders: o.site_ladders,
@@ -1086,6 +1111,8 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         policy: t.policy.as_ref().map(|p| repo.join(p)),
         database: Database::Corpus,
         plan_only: o.plan_only,
+        iteration: o.iteration,
+        reuse_store: o.reuse_store.clone(),
     }
 }
 
@@ -1356,6 +1383,7 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     if matches!(point.get("plan_only"), Some(Value::Bool(true))) {
         put("plan_only", Some("true".to_owned()));
     }
+    append_iteration_and_reuse_fields(point, &mut fields);
     let mut line = fields.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ");
     append_premise_and_wp481_fields(&mut line, point, result);
     line
@@ -1374,6 +1402,32 @@ fn append_premise_and_wp481_fields(line: &mut String, point: &Value, result: Opt
     {
         line.push(' ');
         line.push_str(&status);
+    }
+}
+
+fn append_iteration_and_reuse_fields(point: &Value, fields: &mut Vec<(&'static str, String)>) {
+    if let Some(reused) = point.get("survey_reused").and_then(Value::as_u64) {
+        fields.push(("survey_reused", reused.to_string()));
+    }
+    if let Some(recomputed) = point.get("survey_recomputed").and_then(Value::as_u64) {
+        fields.push(("survey_recomputed", recomputed.to_string()));
+    }
+    if point
+        .get("audit")
+        .and_then(Value::as_str)
+        .is_some_and(|a| a == super::iteration::AUDIT_SKIPPED)
+    {
+        let source = point
+            .get("verify_source")
+            .and_then(Value::as_str)
+            .unwrap_or(super::iteration::VERIFY_SOURCE_TOOL_JUDGE);
+        fields.push(("verify_source", source.to_owned()));
+        fields.push(("audit", super::iteration::AUDIT_SKIPPED.to_owned()));
+        if let Some((_, value)) = fields.iter_mut().find(|(k, _)| *k == "met") {
+            "false".clone_into(value);
+        } else {
+            fields.push(("met", "false".to_owned()));
+        }
     }
 }
 
@@ -1896,9 +1950,9 @@ mod tests {
         let options = |name| {
             migrate_options(Path::new("/repo"), target(&targets, name), &RunOptions::default())
         };
-        assert_eq!(options("root").residue_budget, 0);
-        assert_eq!(options("root.inherit").residue_budget, 2);
-        assert_eq!(options("root.strict").residue_budget, 0);
+        assert_eq!(options("root").residue_budget, None);
+        assert_eq!(options("root.inherit").residue_budget, Some(2));
+        assert_eq!(options("root.strict").residue_budget, Some(0));
         assert!(parse(&text.replace("residue_budget = 2", "residue_budget = -2")).is_err());
     }
 
@@ -2643,6 +2697,20 @@ state = \"planned\"
                 String::from_utf8_lossy(bad)
             );
         }
+    }
+
+    #[test]
+    fn wp464_target_run_forwards_the_flatten_assertion() {
+        let targets = parse(&registry("")).unwrap();
+        let t = target(&targets, "root");
+        let mut args = vec!["root".to_owned()];
+        let options =
+            |a: &[String]| migrate_options(Path::new("/repo"), t, &parse_run_args(a).unwrap());
+        assert!(!options(&args).assert_flatten_i4);
+        args.push("--assert-flatten-i4".to_owned());
+        assert!(options(&args).assert_flatten_i4);
+        args.push("--assert-flatten-i4".to_owned());
+        assert!(parse_run_args(&args).unwrap_err().contains("given twice"));
     }
 
     #[test]

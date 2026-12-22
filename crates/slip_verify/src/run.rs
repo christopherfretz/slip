@@ -38,8 +38,8 @@ use slip_model::overlay::ObligationAt;
 use slip_model::relaxed::{CHANGED_EXPOSED, CHANGED_OWNED, UnwitnessedPattern};
 use slip_model::text_escape::escape;
 use slip_model::verdict::{
-    BlameClass, ByOutcome, Finding, FindingKind, NotWaived, OneSidedDerivedSection, OneSidedSide,
-    Site, Verdict, VerdictKind, Where,
+    AttemptBlame, BlameClass, ByOutcome, Finding, FindingKind, NotWaived, OneSidedDerivedSection,
+    OneSidedSide, Site, Verdict, VerdictKind, Where,
 };
 use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
 
@@ -229,6 +229,13 @@ fn group_detail_text(g: &FindingGroup, out: &mut String) {
             let _ = writeln!(out, "  {word} {v}");
         }
     }
+    if let Some(a) = g.attempt {
+        for (word, key) in [("holder", a.holder), ("outer", a.outer)] {
+            if let Some(k) = key {
+                let _ = writeln!(out, "  {word} {k}");
+            }
+        }
+    }
 }
 
 /// What a listed finding's shard says of it: its cause (section 66,
@@ -238,17 +245,15 @@ struct About<'a> {
     cause: Option<&'a str>,
     field: Option<&'a str>,
     reason: Option<&'a str>,
+    attempt: Option<AttemptBlame>,
 }
 
 /// The field and reason of each listed finding of `verdict`, from
 /// `shard`'s `blame` section (§4 step 5 "Blame", WP-287), in the
 /// verdict's order; `None` for a finding the section does not list, or
 /// without the section.
-fn finding_blame<'a>(
-    shard: Option<&'a Shard>,
-    verdict: &Verdict,
-) -> Vec<(Option<&'a str>, Option<&'a str>)> {
-    let mut out = vec![(None, None); verdict.findings.len()];
+fn finding_blame<'a>(shard: Option<&'a Shard>, verdict: &Verdict) -> Vec<About<'a>> {
+    let mut out = vec![About::default(); verdict.findings.len()];
     if let Some(b) = shard.and_then(|s| s.blame.as_ref()) {
         for (list, reason) in [(&b.fields, false), (&b.reasons, true)] {
             for f in list {
@@ -256,11 +261,16 @@ fn finding_blame<'a>(
                 let slot = usize::try_from(f.finding).ok().and_then(|at| out.get_mut(at));
                 if let (Some(name), Some(slot)) = (name, slot) {
                     if reason {
-                        slot.1 = Some(name.as_str());
+                        slot.reason = Some(name.as_str());
                     } else {
-                        slot.0 = Some(name.as_str());
+                        slot.field = Some(name.as_str());
                     }
                 }
+            }
+        }
+        for a in &b.attempts {
+            if let Some(slot) = usize::try_from(a.finding).ok().and_then(|at| out.get_mut(at)) {
+                slot.attempt = Some(*a);
             }
         }
     }
@@ -345,11 +355,16 @@ fn migration_finding_keys(findings: &[Finding]) -> impl Iterator<Item = Digest> 
     findings.iter().filter(move |f| direct.contains(&f.kind)).filter_map(|f| f.key)
 }
 
-/// §7.1, §7.2 (WP-342): a shard's section 49 agrees with its verdict and
-/// counters: every finding is `derived_indeterminate` and waived, and
-/// `verify.outcome.waived` is the section's `keys`; a shard without the
-/// section has no `verify.outcome.waived`. Section 49's own invariants
-/// (a `mismatch` verdict whose `total` is `keys`) are the decoder's.
+/// §7.1, §7.2 (WP-342, WP-291): a shard's section 49 agrees with its
+/// verdict and counters: every finding is waived, each either
+/// `derived_indeterminate` or a `derived_changed` that Rule S accepted
+/// (§4.5: every `derived_changed` finding, and as many as
+/// `verify.sites.accepted` counts), and `verify.outcome.waived` is the
+/// section's `keys`; a shard without the section has no
+/// `verify.outcome.waived` (Rule S's `verify.sites.accepted` stands without
+/// it: what the rule accepted in an observer another finding keeps out of
+/// the tier). Section 49's own invariants (a `mismatch` verdict whose
+/// `total` is `keys`) are the decoder's.
 fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Result<(), String> {
     let waived = counter(shard, "verify.outcome.waived");
     let Some(b) = &shard.by_outcome else {
@@ -360,9 +375,12 @@ fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Res
                 .to_owned()),
         };
     };
-    if counts[kind_index(FindingKind::DerivedIndeterminate)] != verdict.total {
+    let sites = counter(shard, SITES_ACCEPTED_COUNTER).unwrap_or(0);
+    let indeterminate = counts[kind_index(FindingKind::DerivedIndeterminate)];
+    let changed = counts[kind_index(FindingKind::DerivedChanged)];
+    if changed != sites || indeterminate.checked_add(sites) != Some(verdict.total) {
         return Err("the shard's by_outcome section waives findings that are not all \
-                    derived_indeterminate"
+                    derived_indeterminate or accepted at a declared site"
             .to_owned());
     }
     if waived != Some(b.keys) {
@@ -635,6 +653,7 @@ struct FindingGroup {
     /// section does not list it.
     field: Option<String>,
     reason: Option<String>,
+    attempt: Option<AttemptBlame>,
 }
 
 /// The run's determinate findings of one class (§7.1 `classes`, WP-287).
@@ -909,6 +928,18 @@ pub const NOMINATIONS_COUNTER: &str = "verify.findings.nominations";
 /// written qualified (`::f`, `n::f`), which G-str does not hold (the
 /// reason `string_qualified_name`); written only when not 0.
 pub const STRING_QUALIFIED_COUNTER: &str = "verify.strings.qualified_name";
+
+/// §4.5, §7.2 (Rule S, WP-291): the `derived_changed` findings of a
+/// specialisation's definition that the verify job accepted by outcome
+/// because the pattern holds a declared site and the specialisation,
+/// holed at it, is aligned; written only when not 0. The observer is by
+/// outcome at best (§7.4 `declared_site`).
+pub const SITES_ACCEPTED_COUNTER: &str = "verify.sites.accepted";
+
+/// §7.2 (WP-291): the prefix of the counters of the specialisations that
+/// hold a declared site and that Rule S did not accept, by reason
+/// (`verify.sites.refused.<reason>`); written only when not 0.
+pub const SITES_REFUSED_PREFIX: &str = "verify.sites.refused.";
 
 /// §7.2 (WP-255): of the nominations, the findings of dropped nominations
 /// (`outcome::dropped_directives`) whose post-image directives Kiln answers
@@ -1265,6 +1296,10 @@ pub struct Report {
     /// how many (the sum of `Accepted.strings`). Each is accepted by outcome
     /// at best, never strict (§7.4 `strings_changed`, WP-285).
     strings_by_outcome: BTreeMap<u64, u64>,
+    /// The `mismatch` observers whose shard counts findings Rule S
+    /// accepted (§4.5, [`SITES_ACCEPTED_COUNTER`]), by plan position: how
+    /// many (§7.4 `declared_site`, WP-291).
+    sites_by_outcome: BTreeMap<u64, u64>,
     /// Without a namespace rule, the observers whose shard counts string
     /// sites refused because a mark is a qualified name
     /// ([`STRING_QUALIFIED_COUNTER`]), by plan position: how many (§7.4
@@ -1432,6 +1467,7 @@ impl Report {
             names: BTreeMap::new(),
             strings: BTreeMap::new(),
             strings_by_outcome: BTreeMap::new(),
+            sites_by_outcome: BTreeMap::new(),
             string_qualified: BTreeMap::new(),
             identities: None,
             rebuilt,
@@ -2424,6 +2460,13 @@ impl Report {
                 self.strings_by_outcome.insert(index, n);
             }
         }
+        // §7.4 `declared_site` (WP-291): the findings Rule S accepted.
+        if state == State::Mismatch
+            && let Some(n) =
+                ours.and_then(|s| counter(s, SITES_ACCEPTED_COUNTER)).filter(|&n| n > 0)
+        {
+            self.sites_by_outcome.insert(index, n);
+        }
         // §7.4 `string_qualified_name` (WP-285): the refusal of a qualified
         // name in a stringized argument, counted apart.
         if !self.relaxed_fold.has_namespace_rule
@@ -2488,9 +2531,8 @@ impl Report {
                 self.listed = self.listed.saturating_add(listed);
                 let causes = finding_causes(ours, verdict);
                 let blame = finding_blame(ours, verdict);
-                for ((f, cause), (field, reason)) in verdict.findings.iter().zip(&causes).zip(blame)
-                {
-                    self.group(index, main, f, About { cause: *cause, field, reason });
+                for ((f, cause), about) in verdict.findings.iter().zip(&causes).zip(blame) {
+                    self.group(index, main, f, About { cause: *cause, ..about });
                 }
                 classes = ours
                     .and_then(|s| s.blame.as_ref())
@@ -3207,6 +3249,7 @@ impl Report {
                     cause: about.cause.map(str::to_owned),
                     field: about.field.map(str::to_owned),
                     reason: about.reason.map(str::to_owned),
+                    attempt: about.attempt,
                 };
                 self.groups.insert(id, g);
             }
@@ -3228,6 +3271,7 @@ impl Report {
                     g.cause = about.cause.map(str::to_owned);
                     g.field = about.field.map(str::to_owned);
                     g.reason = about.reason.map(str::to_owned);
+                    g.attempt = about.attempt;
                 }
             }
         }
@@ -3517,6 +3561,14 @@ impl Report {
                 }
                 if let Some(reason) = &g.reason {
                     members.push(("reason", Value::Str(reason.clone())));
+                }
+                if let Some(a) = g.attempt {
+                    if let Some(k) = a.holder {
+                        members.push(("holder", digest(&k)));
+                    }
+                    if let Some(k) = a.outer {
+                        members.push(("outer", digest(&k)));
+                    }
                 }
                 obj(members)
             })

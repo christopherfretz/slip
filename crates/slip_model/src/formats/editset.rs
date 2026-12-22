@@ -31,6 +31,7 @@ use super::edits::{
     read_macro, read_piece, read_place, read_report, read_subject, record, rule_names,
     subject_violation, tier_violation, within,
 };
+use super::flat;
 use super::insertions::{
     dec_group_member, dec_rank, dec_site, dec_token, enc_group_member, enc_site, enc_token,
     insert_tier_violation, json_group_member, json_site, json_token, offset_within,
@@ -44,11 +45,12 @@ use super::{
     seal,
 };
 
-/// The section ids (`spec/edits.md` §6).
+/// The section ids (`spec/edits.md` §6, §8 M4).
 const SET: u64 = 1;
 const INSERTIONS: u64 = 2;
 const PINS: u64 = pins::EDITSET_ID;
 const RESIDUE: u64 = residue::EDITSET_ID;
+const FLAT: u64 = flat::ID;
 
 impl Enumeration for SetState {
     const TABLE: &'static [(Self, u64, &'static str)] =
@@ -172,6 +174,7 @@ enum Loc {
     InsertRefusalFirst(usize),
     Pins(pins::Loc),
     Residue(usize),
+    Flat(flat::Loc),
 }
 
 impl Loc {
@@ -244,6 +247,7 @@ impl Loc {
             Loc::InsertRefusalFirst(i) => format!("{I}.refusals[{i}].first"),
             Loc::Pins(l) => l.path(),
             Loc::Residue(i) => format!("sections.residue[{i}]"),
+            Loc::Flat(l) => l.path(),
         }
     }
 }
@@ -321,7 +325,7 @@ fn violation(x: &EditSet, version: u32) -> Violation {
             return Some((Loc::InsertGroup(0), "a refused edit set has insertion groups"));
         }
     }
-    geometry_violation(&x.edits, &x.insertions.edits)
+    geometry_violation(&x.edits, &x.insertions.edits, x.is_flat())
         .map(|(i, what)| (Loc::Edit(i), what))
         .or_else(|| edit_violation(x))
         .or_else(|| group_violation(x))
@@ -355,6 +359,7 @@ fn violation(x: &EditSet, version: u32) -> Violation {
         .or_else(|| insertions_violation(x))
         .or_else(|| pins::editset_violation(x).map(|(l, what)| (Loc::Pins(l), what)))
         .or_else(|| residue_violation(x))
+        .or_else(|| flat::violation(x).map(|(l, what)| (Loc::Flat(l), what)))
 }
 
 /// Row 20 (WP-154 §5.2): `unresolved_reasons`, carried in version 4 exactly
@@ -607,15 +612,12 @@ fn insertions_violation(x: &EditSet) -> Violation {
 fn instance_violation(x: &EditSet) -> Violation {
     let sites: BTreeSet<(u64, u64, u64)> =
         x.refusals.iter().filter_map(|r| Some((r.file?, r.lo, r.hi))).collect();
-    let at_edit = |p: &Place| {
-        x.edits.binary_search_by(|e| (e.file, e.lo, e.hi).cmp(&(p.file, p.lo, p.hi))).is_ok()
-    };
     for (i, s) in x.instances.iter().enumerate() {
         let p = &s.instance.place;
         if i > 0 && x.instances[i - 1].instance >= s.instance {
             return Some((Loc::Instance(i), "instances are not strictly ascending"));
         }
-        if !at_edit(p) && !sites.contains(&(p.file, p.lo, p.hi)) {
+        if !x.edited_instance(p) && !sites.contains(&(p.file, p.lo, p.hi)) {
             return Some((
                 Loc::Instance(i),
                 "an instance's place is the range of no edit and of no refusal of a site",
@@ -635,10 +637,25 @@ fn instance_violation(x: &EditSet) -> Violation {
 }
 
 /// Row 7 for every edit in turn: strictly ascending by `(file,
-/// lo, hi)`; `lo < hi`; crosses no earlier edit of its file; crosses no
-/// range an edit copies. `O((E + C) log C)` for `E` edits and `C` copies.
-fn geometry_violation(edits: &[Edit], insertions: &[InsertEdit]) -> Option<(usize, &'static str)> {
+/// lo, hi)`; `lo < hi` (or `lo <= hi` with non-empty `pieces` for a flat edit
+/// set, never meeting a replace edit's endpoint); crosses no earlier edit of
+/// its file; crosses no range an edit copies. `O((E + C) log C)` for `E`
+/// edits and `C` copies.
+fn geometry_violation(
+    edits: &[Edit],
+    insertions: &[InsertEdit],
+    is_flat: bool,
+) -> Option<(usize, &'static str)> {
     let copies = Copies::new(edits, insertions);
+    let mut replace_ends: BTreeSet<(u64, u64)> = BTreeSet::new();
+    if is_flat {
+        for e in edits {
+            if e.lo < e.hi {
+                replace_ends.insert((e.file, e.lo));
+                replace_ends.insert((e.file, e.hi));
+            }
+        }
+    }
     // The edits of the current file with a `lo` below the current one that
     // contain the current `lo`, outermost first (a chain: the edits before
     // the first violation are disjoint or nested), and those with the
@@ -654,8 +671,22 @@ fn geometry_violation(edits: &[Edit], insertions: &[InsertEdit]) -> Option<(usiz
                 return Some((i, "edits are not strictly ascending by (file, lo, hi)"));
             }
         }
-        if e.lo >= e.hi {
-            return Some((i, "an edit's range is empty"));
+        if !is_flat {
+            if e.lo >= e.hi {
+                return Some((i, "an edit's range is empty"));
+            }
+        } else if e.lo > e.hi {
+            return Some((i, "an edit's range is inverted"));
+        } else if e.lo == e.hi {
+            if e.pieces.is_empty() {
+                return Some((i, "a zero-width flat edit has no pieces"));
+            }
+            if replace_ends.contains(&(e.file, e.lo)) {
+                return Some((
+                    i,
+                    "a zero-width flat edit meets a replace edit; merge into one flat edit",
+                ));
+            }
         }
         match at {
             Some((file, lo)) if file == e.file && lo == e.lo => {}
@@ -675,9 +706,47 @@ fn geometry_violation(edits: &[Edit], insertions: &[InsertEdit]) -> Option<(usiz
         if open.last().is_some_and(|&t| cross(t, r)) {
             return Some((i, "an edit crosses another edit"));
         }
-        group.push(r);
-        if copies.crossed_by(e.file, r) {
+        if e.lo < e.hi {
+            group.push(r);
+        }
+        if e.lo < e.hi && copies.crossed_by(e.file, r) {
             return Some((i, "an edit crosses a range an edit copies"));
+        }
+    }
+    if is_flat {
+        return flat_geometry(edits);
+    }
+    None
+}
+
+/// The byte stage already expanded every carried edit. A flat set has
+/// exactly one root edit per overlay span (§8.7, N).
+fn flat_geometry(edits: &[Edit]) -> Option<(usize, &'static str)> {
+    for (i, pair) in edits.windows(2).enumerate() {
+        let [a, b] = pair else { unreachable!() };
+        if a.file == b.file {
+            if a.hi > b.lo {
+                return Some((i + 1, "flat edits must be roots"));
+            }
+            if a.hi == b.lo && a.pieces.is_empty() && b.pieces.is_empty() {
+                return Some((i + 1, "touching flat deletions must form one edit"));
+            }
+        }
+    }
+    for (i, edit) in edits.iter().enumerate() {
+        for piece in &edit.pieces {
+            let Piece::Copy(c) = piece else { continue };
+            // The first possible carried root must start in [lo, hi).
+            // An edit equal to or containing the source carries nothing.
+            let n = edits.partition_point(|e| (e.file, e.lo) < (c.file, c.lo));
+            if let Some(e) = edits.get(n)
+                && e.file == c.file
+                && e.lo < c.hi
+                && e.hi <= c.hi
+                && (e.lo, e.hi) != (c.lo, c.hi)
+            {
+                return Some((i, "a flat copy must not carry another edit"));
+            }
         }
     }
     None
@@ -833,7 +902,7 @@ fn place_violation(x: &EditSet) -> Violation {
         }
     }
     for (i, c) in x.changed.iter().enumerate() {
-        if !within(f, &c.place) || c.place.lo == c.place.hi {
+        if !within(f, &c.place) || (!x.is_flat() && c.place.lo == c.place.hi) {
             return Some((
                 Loc::Changed(i),
                 "a changed entry's place is empty or not within its file",
@@ -935,6 +1004,13 @@ fn named_violation(x: &EditSet) -> Violation {
             name(s.file);
         }
     }
+    if let Some(flat) = &x.flat {
+        for p in flat.provenance.iter().chain(&flat.cancelled) {
+            for o in &p.origins {
+                name(o.file);
+            }
+        }
+    }
     named.iter().position(|n| !n).map(|i| (Loc::File(i), "no record names the file"))
 }
 
@@ -943,16 +1019,17 @@ fn named_violation(x: &EditSet) -> Violation {
 /// place's `hi`, and the greatest `hi` among them.
 fn in_force_violation(x: &EditSet) -> Violation {
     let e = &x.edits;
-    // The greatest `hi` of the edits of one file up to each index.
+    // The greatest `hi` of the non-empty edits of one file up to each index.
     let mut reach: Vec<u64> = Vec::with_capacity(e.len());
     for i in 0..e.len() {
         let before = if i > 0 && e[i - 1].file == e[i].file { reach[i - 1] } else { 0 };
-        reach.push(before.max(e[i].hi));
+        let hi = if e[i].lo < e[i].hi { e[i].hi } else { 0 };
+        reach.push(before.max(hi));
     }
-    // Rows 7 and 11: every edit and every `changed` place has a byte.
+    // A projected point has no byte to share, even inside a wider edit.
     let touched = |p: &Place| {
         let n = e.partition_point(|t| (t.file, t.lo) < (p.file, p.hi));
-        n > 0 && e[n - 1].file == p.file && reach[n - 1] > p.lo
+        p.lo < p.hi && n > 0 && e[n - 1].file == p.file && reach[n - 1] > p.lo
     };
     x.changed.iter().position(|c| c.in_force != touched(&c.place)).map(|i| {
         (Loc::ChangedInForce(i), "in_force is not whether an edit shares a byte with the place")
@@ -1161,7 +1238,9 @@ fn counter_violation(counters: &[Counter]) -> Violation {
     None
 }
 
-/// Row 19: an accepted set has an edit or admitted residue, and no refusal of a subject,
+/// Row 19: an accepted non-flat set has an edit or admitted residue.
+/// F(0) and a fully cancelled flat image can be empty (§8.7).
+/// No accepted set has a refusal of a subject,
 /// `no_observer` or `rule_conflict`; a refused set has a refusal (§5.5:
 /// "with the refusals that explain it, or with `no_edit`"); a set with a
 /// `header_units` refusal is refused (G1, WP-174 I0).
@@ -1171,7 +1250,8 @@ fn state_violation(x: &EditSet) -> Violation {
     };
     let what = match x.state {
         SetState::Accepted
-            if (!x.has_edits() && x.residue.is_empty()) || x.refusals.iter().any(forces) =>
+            if (!x.is_flat() && !x.has_edits() && x.residue.is_empty())
+                || x.refusals.iter().any(forces) =>
         {
             "an edit set with no edit, or with a refusal of a subject, no_observer or \
              rule_conflict, is not refused"
@@ -1357,6 +1437,7 @@ pub(super) fn encode(x: &EditSet, extras: &[Extra<'_>]) -> Vec<u8> {
     let mut ie = Encoder::new();
     let mut pe = Encoder::new();
     let mut re = Encoder::new();
+    let mut fe = Encoder::new();
     let mut sections: Vec<(u64, &[u8])> = vec![(SET, e.as_bytes())];
     if !x.insertions.is_empty() {
         enc_insertions(&mut ie, &x.insertions);
@@ -1369,6 +1450,10 @@ pub(super) fn encode(x: &EditSet, extras: &[Extra<'_>]) -> Vec<u8> {
     if !x.residue.is_empty() {
         residue::encode(&mut re, &x.residue);
         sections.push((RESIDUE, re.as_bytes()));
+    }
+    if let Some(f) = &x.flat {
+        flat::encode(&mut fe, f);
+        sections.push((FLAT, fe.as_bytes()));
     }
     seal(EditSet::KIND, version, &sections, extras)
 }
@@ -1452,6 +1537,7 @@ struct Offsets {
     insert_refusal: Vec<InsertRefusalOffsets>,
     pins: Option<pins::Offsets>,
     residue: Vec<usize>,
+    flat: Option<flat::Offsets>,
 }
 
 #[derive(Debug, Default)]
@@ -1572,6 +1658,10 @@ impl Offsets {
                 .as_ref()
                 .map_or_else(|| unreachable!("a pins violation without pins"), |o| o.of(l)),
             Loc::Residue(i) => self.residue[i],
+            Loc::Flat(l) => self
+                .flat
+                .as_ref()
+                .map_or_else(|| unreachable!("a flat violation without flat"), |o| o.of(l)),
         }
     }
 }
@@ -1598,11 +1688,12 @@ const OLD_VERSION: &str = "container version older than supported";
 /// The edit set, its unknown ignorable sections and its content id.
 #[allow(clippy::too_many_lines, reason = "one statement per field of spec/edits.md §6")]
 pub(super) fn decode(bytes: &[u8]) -> Result<(EditSet, Vec<Extra<'_>>, Digest)> {
-    let opened = open(bytes, EditSet::KIND, EditSet::VERSION, [SET, INSERTIONS, PINS, RESIDUE])?;
+    let opened =
+        open(bytes, EditSet::KIND, EditSet::VERSION, [SET, INSERTIONS, PINS, RESIDUE, FLAT])?;
     if opened.version < SINCE {
         return Err(Error::new(ErrorKind::UnsupportedVersion, 12, OLD_VERSION));
     }
-    let [section, ins_section, pins_section, residue_section] = opened.sections;
+    let [section, ins_section, pins_section, residue_section, flat_section] = opened.sections;
     let mut section = super::required(section, opened.end, "edit set has no set section")?;
     let d = &mut section;
     let mut o = Offsets { scheme: d.offset(), ..Offsets::default() };
@@ -1771,6 +1862,15 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(EditSet, Vec<Extra<'_>>, Digest)> 
             entries
         }
     };
+    let flat = match flat_section {
+        None => None,
+        Some(mut fd) => {
+            let (f, fo) = flat::decode(&mut fd)?;
+            fd.finish()?;
+            o.flat = Some(fo);
+            Some(f)
+        }
+    };
     let x = EditSet {
         scheme,
         plan,
@@ -1796,6 +1896,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(EditSet, Vec<Extra<'_>>, Digest)> 
         insertions,
         pins,
         residue: residue::decode(residue_section, &mut o.residue)?,
+        flat,
     };
     if let Some((l, what)) = violation(&x, opened.version) {
         return Err(malformed(o.of(l), what));
@@ -1889,11 +1990,12 @@ fn dec_insertions(d: &mut Decoder<'_>, o: &mut Offsets) -> Result<SetInsertions>
 // ---------------------------------------------------------------------------
 // JSON
 
-const NAMES: [SectionName; 4] = [
+const NAMES: [SectionName; 5] = [
     SectionName { id: SET, name: "set", required: true },
     SectionName { id: INSERTIONS, name: "insertions", required: false },
     SectionName { id: PINS, name: "pins", required: false },
     SectionName { id: RESIDUE, name: "residue", required: false },
+    SectionName { id: FLAT, name: "flat", required: false },
 ];
 
 const FIELDS: [&str; 20] = [
@@ -2127,6 +2229,9 @@ pub(super) fn render(x: &EditSet, extras: &[Extra<'_>]) -> Value {
     if !x.residue.is_empty() {
         sections.push(("residue", residue::render(&x.residue)));
     }
+    if let Some(f) = &x.flat {
+        sections.push(("flat", flat::render(f)));
+    }
     render_container(EditSet::KIND, version, &NAMES, sections, extras)
 }
 
@@ -2195,7 +2300,7 @@ pub(super) fn read(v: &Value) -> JResult<(EditSet, OwnedExtras)> {
             EditSet::VERSION
         )));
     }
-    let [Some(section), ins_section, pins_section, residue_section] = s.known else {
+    let [Some(section), ins_section, pins_section, residue_section, flat_section] = s.known else {
         unreachable!("read_container returns every required section")
     };
     let root = At::Root;
@@ -2400,6 +2505,7 @@ pub(super) fn read(v: &Value) -> JResult<(EditSet, OwnedExtras)> {
             }
         },
         residue: residue::read(residue_section, &sections.key("residue"))?,
+        flat: flat_section.map(|v| flat::read(v, &sections.key("flat"))).transpose()?,
     };
     if let Some((l, what)) = violation(&x, s.version) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });

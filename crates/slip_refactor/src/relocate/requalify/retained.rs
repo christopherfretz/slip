@@ -414,7 +414,7 @@ fn single_nested_guarded_pair<'a>(
         let (row, wr) = ast
             .written_refs
             .iter()
-            .find(|&(_, row)| row.role == RefRole::UsingDirective && row.enclosing == Some(decl))?;
+            .find(|&(id, _)| super::super::holder::using_directive_of(ast, id) == Some(decl))?;
         let site = plain_nomination_site(unit, wr)?;
         if site.0 != *file {
             return None;
@@ -718,7 +718,7 @@ pub(super) fn session<'u>(
             segment: None,
             opening: None,
             boundary: None,
-            decl: ast.written_refs.get(directive).enclosing,
+            decl: super::super::holder::using_directive_of(ast, directive),
             reason: RequalReason::DirectiveNomination,
         }));
     }
@@ -847,7 +847,7 @@ pub(super) fn required_nomination(
     }
     let ast = unit.ast();
     let row = ast.written_refs.get(id);
-    let decl = row.enclosing?;
+    let decl = super::super::holder::using_directive_of(ast, id)?;
     let target = ast.using_target(decl)?;
     match image.get(&decl).map(|a| &a.edit) {
         Some(UdirEdit::Pair { file: pair_file, rooted: true, old_site: None, .. })
@@ -893,11 +893,9 @@ pub(super) fn moved_nomination(
     id: WrittenRefId,
 ) -> Option<(Site, Vec<Symbol>)> {
     let ast = unit.ast();
-    let row = ast.written_refs.get(id);
-    let decl = row.enclosing?;
+    let decl = super::super::holder::using_directive_of(ast, id)?;
     let nominee = ast.using_target(decl)?;
-    if row.role != RefRole::UsingDirective
-        || image.contains_key(&decl)
+    if image.contains_key(&decl)
         || rooted_follower(session, kept_rooted, decl, nominee)
         || !matches!(session.split_retained_emptiness(nominee), Ok(SplitNomineeEmptiness::Empty))
     {
