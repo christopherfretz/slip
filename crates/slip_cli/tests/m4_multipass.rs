@@ -213,6 +213,33 @@ fn observer_of(subject: &Path, main: &str, entry: u64) -> Observer {
     }
 }
 
+/// Built-in rename requests each describe just one name. Keep the
+/// independent requests as a negative control. For the downstream test
+/// model one two-step transformation with exactly those physical writes.
+/// Verify I4 against the original inputs, including their spelling tags.
+fn compose_rename_writes(first: &EditSet, second: &EditSet) -> EditSet {
+    let base = settle_to_flat(first, 1, &Disk).unwrap();
+    assert_ne!(first.transform, second.transform);
+    assert!(matches!(flatten(&base, second, 2, &Disk), Err(slip_apply::ApplyError::Invalid(_))));
+    let mut steps = first.transform.0.to_vec();
+    steps.extend_from_slice(&second.transform.0);
+    let transform = slip_model::hash::tagged_digest("slip.test.two-renames", &steps);
+    let writes = |step: &EditSet| {
+        let mut input = EditSet::original_image(step.plan, transform);
+        input.flat = None;
+        input.round = step.round;
+        input.basis = step.basis;
+        input.files.clone_from(&step.files);
+        input.edits.clone_from(&step.edits);
+        input.insertions.edits.clone_from(&step.insertions.edits);
+        input.validate().unwrap();
+        input
+    };
+    let composed = flatten(&writes(first), &writes(second), 2, &Disk).unwrap();
+    assert_i4(&base, second, &composed, &Disk).unwrap();
+    composed
+}
+
 // ---------------------------------------------------------------------------
 // 1. Map job on base image + no overlay chaining + VerifyTask refuses base_image
 
@@ -258,8 +285,7 @@ fn m4_map_job_on_base_image_sees_pass1_bytes_without_chaining() {
     let (_, es2, decl2) =
         reduce_round(&tree.store, tree.plan_id, &tree.plan, 2, &[0], (t2_id, &t2), 1).unwrap();
     let (decl2_id, _) = decl2.unwrap();
-    let f2 = flatten(&f1, &es2, 2, &Disk).unwrap();
-    assert_i4(&f1, &es2, &f2, &Disk).unwrap();
+    let f2 = compose_rename_writes(&es1, &es2);
 
     // Pass 3 NO-CHAINING PROOF: publish IMAG(2) whose `base` points to a
     // non-existent digest (`Digest([0xde; 32])` NOT in the store!). A pass-3
@@ -319,8 +345,7 @@ fn m4_downstream_stringized_argument_acceptance_on_two_pass_flat_set() {
     // Pass 2: rename `k` -> `renamed_k` on `base_image: Some(img1_id)` — BOTH
     // pass 1 and pass 2 edit tokens inside the stringized `CHECK(f(k)==3)` arg!
     let (es2, _, decl2, _) = tree.map_and_reduce(2, "k", "renamed_k", Some(img1_id));
-    let f2 = flatten(&f1, &es2, 2, &Disk).unwrap();
-    assert_i4(&f1, &es2, &f2, &Disk).unwrap();
+    let f2 = compose_rename_writes(&es1, &es2);
 
     // Combine Declared rules from pass 1 and pass 2 (both are renames in T(0) -> T(2)).
     let mut rules = decl1.rules().rules().to_vec();

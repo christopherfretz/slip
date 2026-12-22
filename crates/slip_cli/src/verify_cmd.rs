@@ -263,7 +263,8 @@ pub(crate) fn verify_pass(
         && selected.len() == plan.observers.len()
         && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile);
     let tokens = commands::token_pool(a.run.jobs);
-    let options = commands::pool_options(&a.run, tokens.jobs(), err);
+    let mut options = commands::pool_options(&a.run, tokens.jobs(), err);
+    options.image_identity = crate::survey_key::cached_coordinator_image_identity();
     let mut worker = commands::worker_command(&a.run)?;
     worker.args.extend(worker_options(a.findings, a.locate));
     if closed_world {
@@ -276,10 +277,8 @@ pub(crate) fn verify_pass(
     observation_args(&mut worker.args, store, a.round, observe)?;
     let diagnostics = diagnostic_dir(store, &mut worker.args, migration || evidence.is_some());
     let extra = JobExtra {
-        transform: None,
         post: Some(Post { pre: pre_round, declared: declared_id, image: image.to_post() }),
-        files: None,
-        base_image: None,
+        ..JobExtra::default()
     };
 
     let summary = match pool::run_with(
@@ -326,11 +325,8 @@ pub(crate) fn verify_pass(
     for o in selected {
         let mut verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
         if let Some(evidence) = &mut evidence {
-            let binding = slip_model::Binding {
-                overlay: image.overlay_id(),
-                declared: declared_id,
-                pre: pre_round,
-            };
+            let overlay = image.overlay_id();
+            let binding = slip_model::Binding { overlay, declared: declared_id, pre: pre_round };
             let expected = (o.id, a.round, binding);
             collect_ladder(evidence, sidecars.as_ref(), &last, expected, verify.as_mut());
         }
@@ -716,6 +712,7 @@ pub(crate) fn diagnostic_dir(
 /// A temporary file in the directory of `path`: `.<name>.<pid>.tmp`.
 pub(crate) fn beside(path: &Path) -> PathBuf {
     let name = path.file_name().map_or_else(|| "report".into(), |n| n.to_string_lossy());
+    // test-scratch: one case owner: the CLI test supplies a private output tree.
     let tmp = format!(".{name}.{}.tmp", std::process::id());
     match path.parent() {
         Some(dir) => dir.join(tmp),
@@ -812,6 +809,7 @@ mod tests {
             cpu_ns: 0,
             peak_rss: 0,
             estimate: 0,
+            verify: None,
         }
     }
 

@@ -1,0 +1,475 @@
+//! WP-474. A gate repair (a pin or a
+//! reader freeze) must not make a later, otherwise publishable image
+//! unpublishable.
+use super::*;
+
+/// The read-only part of `legacy` that stays.
+const DEP: &str = "#pragma once\nnamespace legacy {\nint dep_anchor();\n\
+    namespace yaml { int stays_yaml(); }\n\
+    namespace sys {\nint stays_sys();\nnamespace fs { int stays_fs(); }\n}\n}\n";
+const OWN_YAML: &str = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\n\
+    namespace yaml {\n\nint stays_yaml();\n\n}\n}\n";
+const A: &str = "#include \"own.h\"\nusing namespace legacy;\n#include \"uses.h\"\n\
+    namespace legacy { int owned_fn() { return 1; } }\n\
+    int user() { return owned_fn() + dep_anchor() + stays_yaml(); }\n";
+const B: &str =
+    "namespace yaml { int b_yaml(); }\n#include \"uses.h\"\nint user2() { return b_yaml(); }\n";
+/// A mover whose out-of-line member is defined in a read-only header: the
+/// first gate rejects `u.cpp` (it does not parse) and freezes it.
+const H: &str = "#pragma once\nnamespace legacy { template <class T> struct V { int get(); \
+    int k() { return 2; } }; }\n#include \"dep/impl.h\"\n";
+const IMPL: &str =
+    "#pragma once\nnamespace legacy { template <class T> int V<T>::get() { return 1; } }\n";
+const U: &str = "#include \"h.h\"\nint f() { legacy::V<int> v; return v.get() + v.k(); }\n";
+
+fn run(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> (String, Value) {
+    let root = test_root(tag);
+    let src = root.join("src");
+    let dep = src.join("dep");
+    fs::create_dir_all(&dep).unwrap();
+    for (path, text) in files {
+        fs::write(src.join(path), text).unwrap();
+    }
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), tus);
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    for (flag, path) in [
+        ("--db", cdb.clone()),
+        ("--owned", src.clone()),
+        ("--readonly", dep.clone()),
+        ("--store", root.join("store")),
+        ("--patch", root.join("final.patch")),
+        ("--vfs", root.join("vfs.json")),
+        ("--declared", root.join("declared.decl")),
+        ("--summary", root.join("summary.json")),
+        ("--relative-to", src.clone()),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{tag}: {out}\n{err}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    let gate = get_field(rounds_of(&summary).last().unwrap(), "publication").unwrap();
+    assert!(get_u64(gate, "nomination_only").unwrap() > 0, "{gate:?}");
+    assert!(get_u64(gate, "unverified").unwrap() > 0, "{gate:?}");
+    (patch, summary)
+}
+
+const MOVED: &str = "+namespace acme { int owned_fn() { return 1; }";
+
+/// Control: the WP-361 contest fixture alone publishes its move with the
+/// dropped nomination reported (the gate publishes it unverified).
+#[test]
+fn wp474_nomination_only_publishes_without_a_prior_repair() {
+    let (patch, summary) = run(
+        "wp474-gate-control",
+        &[
+            ("dep/keep.h", DEP),
+            ("own.h", OWN_YAML),
+            ("uses.h", "using namespace yaml;\n"),
+            ("a.cpp", A),
+            ("b.cpp", B),
+        ],
+        &["a.cpp", "b.cpp"],
+    );
+    assert!(get_str(&summary, "overlay").is_some(), "{summary:?}");
+    assert!(patch.contains(MOVED), "{patch}");
+}
+
+/// The same fixture plus an unrelated reader the first gate freezes.
+/// After that repair the final image still holds a nomination-only
+/// (unverified) reader, which an ordinary image may publish.
+#[test]
+fn wp474_gate_freeze_then_nomination_only_still_publishes() {
+    let (patch, summary) = run(
+        "wp474-gate-attack",
+        &[
+            ("dep/keep.h", DEP),
+            ("own.h", OWN_YAML),
+            ("uses.h", "using namespace yaml;\n"),
+            ("a.cpp", A),
+            ("b.cpp", B),
+            ("h.h", H),
+            ("dep/impl.h", IMPL),
+            ("u.cpp", U),
+        ],
+        &["a.cpp", "b.cpp", "u.cpp"],
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let first = rounds_of(&summary).iter().find_map(|r| get_field(r, "publication")).unwrap();
+    assert_eq!(get_u64(first, "frozen_added"), Some(1), "{first:?}");
+    assert!(get_str(&summary, "overlay").is_some(), "{summary:?}");
+    assert!(patch.contains(MOVED), "{patch}");
+}
+
+/// The macro refusal withdraws q.cpp first. If enabled, the judge can
+/// certify a dependent call but cannot release the unverified image.
+#[test]
+fn wp474_unverified_judged_choice_cannot_finish_a_rollback() {
+    nominated_after_rollback("wp474-judge-after-rollback", "4");
+}
+
+#[test]
+fn wp474_ordinary_gate_withdraws_the_unverified_reader_after_rollback() {
+    nominated_after_rollback("wp474-ordinary-after-rollback", "0");
+}
+
+const Q: &str = "#include \"h.h\"\n#define CALL_S s()\nnamespace legacy {\n\
+                       inline int m() { return 1; }\n}\ninline int u() { return m() + CALL_S; }\n";
+
+fn strict_run(
+    root: &Path,
+    judge: &str,
+    main: &str,
+    dep: &str,
+    uses: &str,
+    q: &str,
+    options: &[&str],
+) -> Value {
+    wp438_judge::run_with_options(
+        root,
+        judge,
+        main,
+        "stay legacy::s()\n",
+        &[
+            ("dep/keep.h", dep),
+            ("own.h", OWN_YAML),
+            ("uses.h", uses),
+            ("a.cpp", A),
+            ("b.cpp", B),
+            ("h.h", "#pragma once\ninline namespace legacy {\ninline int s() { return 0; }\n}\n"),
+            ("q.cpp", q),
+        ],
+        options,
+    )
+}
+
+fn nominated_after_rollback(tag: &str, judge: &str) {
+    let root = test_root(tag);
+    let summary = strict_run(
+        &root,
+        judge,
+        wp438_judge::SOURCE,
+        DEP,
+        "using namespace yaml;\n",
+        Q,
+        &["--max-rounds", "20"],
+    );
+    let rounds = rounds_of(&summary);
+    let withdrawal = rounds.iter().position(|r| get_u64(r, "frozen_added") == Some(1)).unwrap();
+    let gate = rounds[withdrawal + 1..].iter().find_map(|r| get_field(r, "publication")).unwrap();
+    if judge != "0" {
+        let judged = rounds[withdrawal + 1..]
+            .iter()
+            .find(|r| get_u64(r, "m4.rq.judge.passes") == Some(1))
+            .unwrap();
+        let pass = &judged.get("judge_passes").unwrap().as_array().unwrap()[0];
+        assert_eq!(get_field(pass, "preview"), Some(&Value::Bool(false)));
+        assert_eq!(get_u64(pass, "m4.rq.cert.post"), Some(1));
+        assert_eq!(get_u64(judged, "m4.rq.cert.post"), Some(0));
+        assert!(get_u64(gate, "verify_round").unwrap() > get_u64(pass, "verify_round").unwrap());
+    }
+    assert_eq!(get_u64(gate, "unverified"), Some(1));
+    assert_eq!(get_u64(gate, "nomination_only"), Some(1));
+    assert_eq!(get_u64(gate, "frozen_added"), Some(1));
+    let frozen = summary.get("frozen_observers").unwrap().as_array().unwrap();
+    assert_eq!(frozen.len(), 2);
+    assert!(frozen.iter().any(|r| get_str(r, "cause") == Some("nomination_only")
+        && get_str(r, "main_path").unwrap().ends_with("/a.cpp")));
+    let checked = get_field(rounds.last().unwrap(), "publication").unwrap();
+    assert!(get_u64(checked, "verify_round").unwrap() > get_u64(gate, "verify_round").unwrap());
+    assert_eq!(get_field(checked, "checked"), Some(&Value::Bool(true)));
+    for key in ["unverified", "nomination_only", "frozen_added"] {
+        assert_eq!(get_u64(checked, key), Some(0));
+    }
+    for key in ["rejected", "no_pre_image"] {
+        assert!(checked.get(key).unwrap().as_array().unwrap().is_empty());
+    }
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
+    assert!(get_str(&summary, "overlay").is_some());
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace acme::detail"), "{patch}");
+    let changed: Vec<_> = patch.lines().filter_map(|l| l.strip_prefix("+++ ")).collect();
+    assert_eq!(changed, ["m.cpp"]);
+}
+
+// q.cpp's fixed-point withdrawal requires a fully verified remainder.
+// After the gate withholds a.cpp for the dropped nomination, b.cpp still
+// moves shared() in uses.h. This keeps a.cpp unverified for one more gate.
+fn shared_retry(root: &Path, options: &[&str]) -> Value {
+    let summary = strict_run(
+        root,
+        "0",
+        "namespace legacy { int spare(); }\n",
+        DEP,
+        "#ifndef OMIT\nusing namespace yaml;\nnamespace legacy { int shared(); }\n#endif\n",
+        &format!("{Q}#define OMIT\n#include \"uses.h\"\n"),
+        options,
+    );
+    let rounds = rounds_of(&summary);
+    let frozen = summary.get("frozen_observers").unwrap().as_array().unwrap();
+    assert_eq!(frozen.len(), 2);
+    for (file, cause, round) in [("/q.cpp", "inline_view", 3), ("/a.cpp", "nomination_only", 4)] {
+        let reader =
+            frozen.iter().find(|r| get_str(r, "main_path").unwrap().ends_with(file)).unwrap();
+        assert_eq!(get_str(reader, "cause"), Some(cause));
+        assert_eq!(get_u64(reader, "first_failed_round"), Some(round));
+    }
+    // q.cpp reads uses.h with the declaration skipped. Its shared-file
+    // retry must wait while the gate can still withdraw a new reader.
+    assert_eq!(get_u64(&rounds[3], "pins_added"), Some(0));
+    for (index, added) in [(3, 1), (4, 0)] {
+        let gate = rounds[index].get("publication").unwrap();
+        assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+        assert!(gate.get("rejected").unwrap().as_array().unwrap().is_empty());
+        assert_eq!(get_u64(gate, "unverified"), Some(1));
+        assert_eq!(get_u64(gate, "nomination_only"), Some(1));
+        assert_eq!(get_u64(gate, "frozen_added"), Some(added));
+        assert_eq!(get_u64(gate, "pins_added"), Some(0));
+    }
+    summary
+}
+
+#[test]
+fn wp474_held_nomination_retries_the_shared_writer_and_publishes() {
+    let root = test_root("wp474-held-nomination");
+    let summary = shared_retry(&root, &["--max-rounds", "4", "--max-pins", "2"]);
+    let rounds = rounds_of(&summary);
+    // No new gate repair is available. The retry itself must pin the
+    // writer, then a fresh verification must clear the held reader.
+    let retry = &rounds[4];
+    assert_eq!(get_str(retry, "stop_reason"), Some("continue"));
+    assert_eq!(get_u64(retry, "pins_added"), Some(1));
+    assert_eq!(get_u64(retry, "frozen_added"), Some(0));
+    let pins = summary.get("stayer_census").unwrap().get("pinned_by_class").unwrap();
+    assert_eq!(get_u64(pins, "shared_with_held_reader"), Some(1));
+    assert_eq!(rounds.len(), 6);
+    let checked = rounds[5].get("publication").unwrap();
+    let prior = retry.get("publication").unwrap();
+    assert!(get_u64(checked, "verify_round").unwrap() > get_u64(prior, "verify_round").unwrap());
+    assert_eq!(checked.get("checked"), Some(&Value::Bool(true)));
+    assert_eq!(get_u64(checked, "unverified"), Some(0));
+    for key in ["rejected", "no_pre_image"] {
+        assert!(checked.get(key).unwrap().as_array().unwrap().is_empty());
+    }
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
+    assert!(get_str(&summary, "overlay").is_some());
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace acme { int spare(); }"), "{patch}");
+    assert!(!patch.contains("uses.h"), "{patch}");
+}
+
+/// A gate withdrawal can leave an otherwise accepted write in a shared
+/// input. The residue budget only controls site refusals. It must not
+/// prevent the driver from pinning this writer and verifying the remainder.
+#[test]
+fn wp474_shared_writer_still_retries_with_a_residue_budget() {
+    for options in [&[][..], &["--residue-budget", "1"]] {
+        let root = test_root("wp474-budget-shared");
+        let summary = wp438_judge::run_with_options(
+            &root,
+            "0",
+            "#include \"shared.h\"\nnamespace legacy { int spare(); }\n",
+            "",
+            &[
+                ("h.h", H),
+                ("dep/impl.h", IMPL),
+                ("shared.h", "namespace legacy { int shared(); }\n"),
+                ("u.cpp", &format!("{U}#include \"shared.h\"\n")),
+            ],
+            options,
+        );
+        let rounds = rounds_of(&summary);
+        let first = rounds[0].get("publication").unwrap();
+        assert_eq!(get_u64(first, "frozen_added"), Some(1));
+        let held = summary.get("frozen_observers").unwrap().as_array().unwrap();
+        assert_eq!(held.len(), 1);
+        assert!(get_str(&held[0], "main_path").unwrap().ends_with("/u.cpp"));
+        assert_eq!(get_str(&held[0], "cause"), Some("verify_rejected"));
+
+        // The second gate itself passes and takes no pins. The shared
+        // writer alone forces a third verification.
+        let retry = &rounds[1];
+        let gate = retry.get("publication").unwrap();
+        assert!(gate.get("rejected").unwrap().as_array().unwrap().is_empty());
+        assert_eq!(get_u64(gate, "pins_added"), Some(0));
+        assert_eq!(get_u64(retry, "pins_added"), Some(1), "{options:?}");
+        let pins = summary.get("stayer_census").unwrap().get("pinned_by_class").unwrap();
+        assert_eq!(get_u64(pins, "shared_with_held_reader"), Some(1));
+        assert_eq!(rounds.len(), 3);
+        let final_gate = rounds[2].get("publication").unwrap();
+        assert!(
+            get_u64(final_gate, "verify_round").unwrap() > get_u64(gate, "verify_round").unwrap()
+        );
+        assert_eq!(final_gate.get("checked"), Some(&Value::Bool(true)));
+        assert_eq!(get_u64(final_gate, "unverified"), Some(0));
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+        assert!(get_str(&summary, "overlay").is_some());
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert!(patch.contains("+namespace acme { int spare(); }"), "{patch}");
+        let changed: Vec<_> = patch.lines().filter_map(|l| l.strip_prefix("+++ ")).collect();
+        assert_eq!(changed, ["m.cpp"]);
+    }
+}
+
+#[test]
+fn wp474_shared_retry_cannot_publish_past_the_pin_or_round_limit() {
+    // One fewer pin or one fewer ordinary round than the publishing twin.
+    for (limit, value, stop) in
+        [("--max-pins", "1", "max_pins"), ("--max-rounds", "3", "max_rounds")]
+    {
+        let root = test_root(&format!("wp474-held-{stop}"));
+        let summary = shared_retry(&root, &[limit, value]);
+        assert_eq!(get_str(&summary, "stop_reason"), Some(stop));
+        assert_eq!(rounds_of(&summary).len(), 5);
+        assert_eq!(get_u64(&rounds_of(&summary)[4], "pins_added"), Some(0));
+        assert_eq!(summary.get("overlay"), Some(&Value::Null));
+        assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+    }
+}
+
+/// A plan-wide header-unit guard is still in force after its readers
+/// freeze. The independent insertion must stay too. A replacement in a
+/// different reader can still publish.
+#[test]
+fn wp474_nine_guard_readers_and_the_insertion_writer_stay() {
+    let root = test_root("wp474-g1");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    let guards: Vec<_> = (0..9).map(|i| format!("guard{i}.cppm")).collect();
+    let mut tus = vec!["unit.cpp", "b.cpp"];
+    for name in &guards {
+        fs::write(src.join(name), "extern int untouched;\n").unwrap();
+        tus.push(name);
+    }
+    fs::write(src.join("unit.cpp"), "namespace legacy {\nint a(){ return 1; }\nint s(){return 1;}\n}\nusing namespace legacy;\nint f(){return a()+s();}\n").unwrap();
+    fs::write(src.join("b.cpp"), "namespace legacy { int spare(){return 9;} }\n").unwrap();
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &tus);
+    let db = fs::read_to_string(&cdb)
+        .unwrap()
+        .replace("\"-std=c++20\"", "\"-x\", \"c++\", \"-std=c++20\"");
+    fs::write(&cdb, db).unwrap();
+    fs::write(root.join("policy"), "stay legacy::s()\n").unwrap();
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    for (flag, path) in [
+        ("--db", cdb),
+        ("--owned", src),
+        ("--policy", root.join("policy")),
+        ("--store", root.join("store")),
+        ("--patch", root.join("final.patch")),
+        ("--summary", root.join("summary.json")),
+        ("--vfs", root.join("vfs.json")),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{out}\n{err}");
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    let rounds = rounds_of(&summary);
+    let reasons = get_field(&rounds[0], "pin_none_by_reason").unwrap();
+    assert_eq!(get_u64(reasons, "header_units"), Some(1));
+    assert_eq!(get_u64(&rounds[0], "frozen_added"), Some(10));
+    let frozen = summary.get("frozen_observers").unwrap().as_array().unwrap();
+    assert!(frozen.iter().all(|row| get_str(row, "cause") == Some("header_units")));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
+    let gate = rounds.last().unwrap().get("publication").unwrap();
+    assert_eq!(get_u64(gate, "unverified"), Some(0));
+    assert!(gate.get("rejected").unwrap().as_array().unwrap().is_empty());
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace acme { int spare()"), "{patch}");
+    assert!(!patch.contains("unit.cpp") && !patch.contains(".cppm"), "{patch}");
+}
+
+/// The using-declaration can be unkeyed, so also exercise the gate limit
+/// with a rejection that definitely names a live writer. The alias is a
+/// trial pin. Its target still splits after the pin, so the gate releases
+/// the trial when it has to withhold the reader anyway.
+#[test]
+fn wp474_keyed_alias_obeys_the_gate_pin_limit() {
+    for limit in ["0", "1"] {
+        let root = test_root(&format!("wp474-alias-{limit}"));
+        let summary = wp438_judge::run_with_options(
+            &root,
+            "0",
+            "#include \"lookup.h\"\n#include \"dep/visibility.h\"\n\
+             int route::f() { return 7; }\nint caller() { return route::f() - 7 + stays(); }\n",
+            "stay legacy::vfs::f\nstay legacy::stays\n",
+            &[
+                (
+                    "lookup.h",
+                    "#pragma once\nnamespace legacy {\nint stays();\nnamespace vfs {\n\
+                    int moving();\nint f();\n}\nnamespace route = vfs;\n}\n",
+                ),
+                ("dep/visibility.h", "using namespace legacy;\n"),
+            ],
+            &["--max-pins", limit],
+        );
+        let rounds = rounds_of(&summary);
+        let first = rounds[0].get("publication").unwrap();
+        assert_eq!(first.get("rejected").unwrap().as_array().unwrap().len(), 1);
+        assert_eq!(get_u64(first, "frozen_added"), Some(0));
+        assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+        if limit == "0" {
+            assert_eq!(get_u64(first, "pins_added"), Some(0));
+            assert_eq!(rounds.len(), 1);
+            assert_eq!(get_str(&summary, "stop_reason"), Some("max_pins"));
+            assert_eq!(summary.get("overlay"), Some(&Value::Null));
+        } else {
+            assert_eq!(get_u64(first, "pins_added"), Some(1));
+            assert_eq!(rounds.len(), 3);
+            let second = rounds[1].get("publication").unwrap();
+            assert_eq!(get_u64(second, "frozen_added"), Some(1));
+            assert_eq!(second.get("pins_withdrawn").unwrap().as_array().unwrap().len(), 1);
+            assert_eq!(get_u64(&rounds[1], "pins_total"), Some(0));
+            assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+            assert_eq!(get_str(&summary, "plan_state"), Some("partial"));
+            assert!(get_str(&summary, "overlay").is_some());
+        }
+    }
+}
+
+// After q.cpp was withdrawn the dropped nomination requires a fully
+// verified image. The judged image also merges hook into a read-only
+// declaration. That rejection must be repaired on the judged image.
+#[test]
+fn wp532_strict_rollback_repairs_the_judged_ownership_merge() {
+    let root = test_root("wp532-strict");
+    let summary = strict_run(
+        &root,
+        "4",
+        &format!("{}namespace legacy {{ int hook(int x){{return x;}} }}\n", wp438_judge::SOURCE),
+        &format!("{DEP}namespace acme {{ int hook(int); }}\n"),
+        "using namespace yaml;\n",
+        Q,
+        &["--max-rounds", "20"],
+    );
+    let frozen = summary.get("frozen_observers").unwrap().as_array().unwrap();
+    let q = frozen.iter().find(|r| get_str(r, "main_path").unwrap().ends_with("/q.cpp")).unwrap();
+    assert_eq!(get_str(q, "cause"), Some("inline_view"));
+    let first = get_u64(q, "first_failed_round").unwrap();
+    let judged = rounds_of(&summary)
+        .iter()
+        .find(|r| {
+            get_u64(r, "round").unwrap() > first && get_u64(r, "m4.rq.judge.passes") == Some(1)
+        })
+        .unwrap();
+    let pass = &judged.get("judge_passes").unwrap().as_array().unwrap()[0];
+    assert_eq!(get_field(pass, "preview"), Some(&Value::Bool(false)));
+    assert_eq!(get_u64(pass, "m4.rq.cert.post"), Some(1));
+    let gate = judged.get("publication").expect("repair the judged image");
+    assert_eq!(get_u64(gate, "verify_round").unwrap(), get_u64(pass, "verify_round").unwrap());
+    assert_eq!(get_field(gate, "checked"), Some(&Value::Bool(true)));
+    assert!(gate.get("rejected").unwrap().as_array().unwrap().is_empty());
+    assert_eq!(get_u64(gate, "nomination_only"), Some(1));
+    assert!(get_u64(gate, "unverified").unwrap() > 0);
+    assert_eq!(get_u64(gate, "pins_added"), Some(1));
+    let issues = summary.get("refutations").unwrap().as_array().unwrap();
+    let merge = issues.iter().find(|r| get_str(r, "cause") == Some("ownership_merge")).unwrap();
+    assert_eq!(get_u64(merge, "round"), get_u64(judged, "round"));
+    assert_eq!(get_str(merge, "pin").unwrap(), get_str(merge, "made_key").unwrap());
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert!(get_str(&summary, "overlay").is_some());
+}

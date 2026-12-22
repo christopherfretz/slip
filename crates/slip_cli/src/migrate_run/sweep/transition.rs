@@ -38,7 +38,6 @@ pub(super) struct Batch {
 struct Before {
     ladders: Ladders,
     pins: BTreeSet<Digest>,
-    shared_writes: BTreeSet<Digest>,
     trials: Trials,
     evidence: usize,
     explain: usize,
@@ -142,7 +141,6 @@ impl Transition {
         }
         p.ladders = before.ladders;
         p.pins = before.pins;
-        p.shared_writes = before.shared_writes;
         p.trials = before.trials;
         p.evidence.truncate(before.evidence);
         p.explain.truncate(before.explain);
@@ -173,7 +171,6 @@ impl Transition {
         .then(|| Before {
             ladders: p.ladders.clone(),
             pins: p.pins.clone(),
-            shared_writes: p.shared_writes.clone(),
             trials: p.trials.clone(),
             evidence: p.evidence.len(),
             explain: p.explain.len(),

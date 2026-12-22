@@ -446,3 +446,57 @@ fn m4_shrd_section_51_base_image_round_trip_and_map_only() {
     s_verify.phase = Phase::Verify;
     assert!(s_verify.validate().is_err());
 }
+
+#[test]
+fn m4_live_and_cancelled_rows_enforce_each_provenance_field() {
+    let edit = basic_edit(0, 3, 5, vec![Piece::Literal(b"new".to_vec())]);
+    let mut row = EditProvenance::from_edit(1, 0, &edit);
+    let mut insertion = row.origins[0];
+    insertion.pass = 2;
+    insertion.hi = insertion.lo;
+    insertion.insertion = Some(InsertionOrigin {
+        at: 3,
+        side: Side::Before,
+        rank: 1,
+        token: TokenRange { lo: 3, hi: 4 },
+        inline: true,
+    });
+    row.origins.push(insertion);
+    let set = minimal_accepted_set(
+        vec![file_ref(b"/h", 8)],
+        vec![edit],
+        Some(FlatSet { provenance: vec![row.clone()], cancelled: vec![row] }),
+    );
+    set.validate().unwrap();
+    let reject = |name: &str, corrupt: fn(&mut EditProvenance)| {
+        for live in [true, false] {
+            let mut broken = set.clone();
+            let flat = broken.flat.as_mut().unwrap();
+            corrupt(if live { &mut flat.provenance[0] } else { &mut flat.cancelled[0] });
+            assert!(broken.validate().is_err(), "{name} accepted, live={live}");
+        }
+    };
+    reject("no origins", |r| r.origins.clear());
+    reject("duplicate origin", |r| r.origins.push(r.origins[1]));
+    reject("pass zero", |r| r.origins[0].pass = 0);
+    reject("dangling file", |r| r.origins[0].file = 1);
+    reject("inverted range", |r| r.origins[0].hi = 1);
+    reject("insertion range", |r| r.origins[1].hi += 1);
+    reject("insertion offset", |r| r.origins[1].insertion.as_mut().unwrap().at -= 1);
+    reject("empty token", |r| r.origins[1].insertion.as_mut().unwrap().token.hi = 3);
+    reject("before past token start", |r| r.origins[1].insertion.as_mut().unwrap().token.lo = 2);
+    reject("after before token end", |r| {
+        r.origins[1].insertion.as_mut().unwrap().side = Side::After;
+    });
+    reject("subject order", |r| r.subjects = vec![d(1), d(1)]);
+    reject("tiers zero", |r| r.tiers = 0);
+    reject("unknown tier", |r| r.tiers = tiers::ALL + 1);
+    reject("tier zero macro", |r| {
+        r.macro_sites = vec![MacroSite { name_start: 0, name: b"M".to_vec() }];
+    });
+    reject("macro order", |r| {
+        r.tiers = tiers::T1;
+        r.macro_sites = vec![MacroSite { name_start: 0, name: b"M".to_vec() }; 2];
+    });
+    reject("note order", |r| r.notes = vec![b"z".to_vec(), b"a".to_vec()]);
+}

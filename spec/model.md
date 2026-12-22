@@ -689,7 +689,7 @@ the same bytes.
 | 45 | relaxed | no | `list<Accepted>` (§8.11): pairs accepted by step 2r, strictly ascending by `(class, key)` (WP-187; id 45 since WP-189 FR2); phase `verify`, status `ok`, verdict `verified` or `mismatch`, non-empty |
 | 46 | pins | no | `list<PinEntry>` (`migrate.md` §8): refusal pin sets keyed by `PinSite` (`Range` or `Insert`), strictly ascending (WP-193); phase `map`, status `ok`, present only with `edits` (32) when `failure` is absent and non-empty |
 | 47 | cmdline_skipped | no | `list<CmdlineSkipped>` (`verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180 limit (iii) option (c)): non-empty, strictly ascending by `(file, line, column)`, each `{ file: bytes, line: uv, column: uv, count: uv (>= 1), macros: list<str> (non-empty, strictly ascending, each 1 to 4096 bytes) }`: read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D`, a definition-ending `-U`, or a derived command-line macro (and were not refused by rule (2), never counted); informational (does not refuse; each such group that holds a skipped inclusion directive is also a `kiln/skipped-include-rows` cause of `<order>`, WP-216; the count's contract, its named over- and under-counts, is `verify.md` §2.1 limit (iii)); the per-macro breakdown credits each macro of a site's union with the site's whole count, so the per-macro figures can sum to more than the total (U5); phase `verify`, status `ok` |
-| 48 | rule_use | no | `RuleUse` (`verify.md` §9.1), with `kept_via` and `kept` as one `KeptUse` per key some entity has, and `named`/`named_more`, the entities the counts stand for (WP-111; WP-220 fix round 2); phase `verify`, status `ok` |
+| 48 | rule_use | no | `RuleUse` (`verify.md` §9.1), with `kept_via` and `kept` as one `KeptUse` per key some entity has, and `named`/`named_more`, the entities the counts stand for (WP-111; WP-220 fix round 2). WP-512 adds an optional final `created` list of `{ rule: uv, declaration: digest, shadow: digest, resolved: bool }` in strict field order with distinct keys. Omit the count and rows in binary and the member in JSON when empty. A present empty list is malformed. No tail means no import evidence. The previous encoding of a shard with no such evidence is unchanged. Phase `verify`, status `ok` |
 | 49 | by_outcome | no | `ByOutcome` (`verify.md` §4 step 5, §7.1; WP-342): `{ keys: uv, waived: list<{ cause: str, kind: str, keys: uv }>, templates: list<{ name: str, keys: uv }>, templates_more: uv }`: the observer is `verified-by-outcome`; `keys` is the verdict's `total` (so not 0); `waived` not empty, strictly ascending by `(cause, kind)`, each string 1 to 4096 bytes, each `keys` 1 to the section's; `templates` 1 to 16, by `keys` descending then name strictly ascending, names unique and at most 4096 bytes, each `keys` 1 to the section's; `templates_more` 0 unless `templates` has 16; phase `verify`, status `ok`, verdict `mismatch`. Critical: a reader that predates it refuses the shard |
 | 50 | incomplete | no | `list<uv>` (`spec/landed/verify/WP-385.md` §5): the head obligations' members the observer read and left incomplete, part of `spellings` (26): strictly ascending, none in its `held` or `failed`, and with them at most its `seen`; present only with `spellings` and not empty (an empty one, or one without 26, is `Malformed` at its first payload byte, JSON path `sections.incomplete`); phase `verify`, status `ok`. Critical: a reader that predates it refuses the shard (WP-385) |
 | 52 | pending_sites | no | `digest` of this observer's pending ownership evidence blob, including every skipped-group opener and its causes in the surveyed or verified image (WP-477). Phase `map` or `verify`, status `ok`. Critical. Independent of the verify-only finding in section 44. |
@@ -1835,7 +1835,7 @@ Home       := key: KeyId, digest: Digest, ordinal: uv
 ## 9. The run record
 
 One per invocation of a parallel phase; kind `RUNR`, version 1. Not
-deterministic. All sections are required. A record names its plan, phase,
+deterministic. Sections 1 and 2 are required. A record names its plan, phase,
 round and start time itself, so a reader never takes them from its file
 name (`spec/exec.md` §2, `spec/harness.md` §7).
 
@@ -1843,6 +1843,7 @@ name (`spec/exec.md` §2, `spec/harness.md` §7).
 |---|---|---|
 | 1 | run | `Run` |
 | 2 | jobs | `list<Job>` in completion order |
+| 64 | verify | optional, ignorable `list<opt<VerifyWork>>` in the same order as `jobs` |
 
 ```
 Run := tool_slip:     str
@@ -1867,12 +1868,32 @@ Job := observer:   digest
        peak_rss:   uv           bytes; 0 if unknown
        estimate:   uv           bytes the admission controller reserved for it
 
+VerifyWork := frontend_runs: uv    actual front-end invocations for this job
+              pre_cached:    bool  the store supplied the pre-image result
+              snapshot_bytes: uv   pre-image snapshot bytes successfully written by this job
+
 End := completed = 0            the worker returned a shard (whatever its status)
      | crashed = 1              the worker died or panicked
      | killed_memory = 2        the worker exceeded its memory cap
      | killed_time = 3          the worker exceeded its time limit
      | cancelled = 4            the run was interrupted
 ```
+
+When present, `verify` has exactly one entry per job. Entry *i* refers to
+`jobs[i]`, including when an observer is retried with the same attempt
+number. A measurement requires phase `verify`, end `completed` and a
+shard. All other entries are absent. Omit the section when every entry
+is absent. A missing measurement means the work was unreported, which
+differs from a measured zero. Older records have no such section.
+
+`frontend_runs` includes each pre-image and post-image front-end run the
+job actually started, including retries within that job. A store hit
+for the pre-image sets `pre_cached` and adds no run. `snapshot_bytes`
+counts each successfully written pre-image snapshot including its 32-byte
+trailer. It is zero when the job writes none, including on a store hit.
+These measurements travel with the worker's completion (`spec/exec.md`
+§5.2). They can vary between two invocations with identical inputs, so
+they are excluded from shard bytes and play no part in any verdict.
 
 ## 10. JSON rendering
 
@@ -1920,7 +1941,9 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
   (`PLAN`, `RUNR`, `RUNT`, `IMAG`: 1; `OVLY`: 1 or 2; `SHRD`: 2; `TRFM`: 2 or 3; `DECL`:
   1 to 6; `EDTS`: 3 to 6; `RSLT`: 2, 3, or 4).
 - The run record's `"run"` has `"round"` right after `"phase"` (§9 field
-  order).
+  order). Its optional `"verify"` follows `"jobs"`. Each entry is either
+  `null` or an object with `"frontend_runs"`, `"pre_cached"` and
+  `"snapshot_bytes"` in that order.
 - The shard's optional sections appear in ascending id order after
   `"counters"`: `"verdict"` (21), `"digests"` (22), `"surplus"` (23),
   `"binding"`, `"spellings"`, `"names"`, `"negatives"`,
