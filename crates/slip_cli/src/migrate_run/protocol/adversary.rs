@@ -2,6 +2,7 @@
 //! (`spec/landed/migrate/WP-583.md` §4 and §5). `Script` plays one written
 //! image per generation. `Chaos` answers every call from a seeded stream.
 use super::*;
+use slip_model::json::Value;
 
 fn digest(n: u32) -> Digest {
     let mut bytes = [0; 32];
@@ -46,7 +47,8 @@ fn shot(id: ImageId, accepted: &[bool]) -> Shot {
 /// generations is reported as a search without an end.
 struct Script {
     shots: Vec<Shot>,
-    forever: Option<fn(usize) -> Option<Shot>>,
+    forever: Option<Box<dyn Fn(usize) -> Option<Shot>>>,
+    offer: fn(usize) -> Unit,
     generation: usize,
     judged: Vec<ImageId>,
 }
@@ -91,7 +93,7 @@ impl Driver for Script {
             return Err("the search has no end");
         }
         let more = self.forever.is_some() || self.generation <= self.shots.len();
-        Ok(if more { vec![fresh(self.generation)] } else { vec![] })
+        Ok(if more { vec![(self.offer)(self.generation)] } else { vec![] })
     }
     fn project(
         &mut self,
@@ -99,7 +101,7 @@ impl Driver for Script {
         _: &[Unit],
     ) -> Result<Option<Shot>, &'static str> {
         let n = self.generation - 1;
-        Ok(match (self.shots.get(n), self.forever) {
+        Ok(match (self.shots.get(n), &self.forever) {
             (Some(shot), _) => Some(shot.clone()),
             (None, Some(forever)) => forever(n),
             (None, None) => None,
@@ -108,7 +110,7 @@ impl Driver for Script {
 }
 
 fn play(first: Shot, shots: Vec<Shot>) -> (Outcome<Shot, (Digest, bool)>, Script) {
-    let mut script = Script { shots, forever: None, generation: 0, judged: vec![] };
+    let mut script = Script { shots, forever: None, offer: fresh, generation: 0, judged: vec![] };
     let out = run(&mut script, first, Readers::from([digest(0)]), 40).unwrap();
     (out, script)
 }
@@ -187,32 +189,102 @@ fn wp583_a_rejection_by_an_unlisted_reader_is_never_published() {
     }
 }
 
-/// New content in every generation, none of which costs a judgment.
+/// A driver that never runs dry and never earns a judgment. The first two
+/// images are judged, with two readers rejected in each, and every later
+/// round proposes again. A twin of each script has all readers accepted.
 #[test]
-fn wp583_generations_without_a_judgment_come_to_an_end() {
-    let unavailable: fn(usize) -> Option<Shot> = |_| None;
-    let unchanged: fn(usize) -> Option<Shot> = |_| Some(shot(id(0, 0), &[true]));
-    let other_plan: fn(usize) -> Option<Shot> =
-        |_| Some(shot(ImageId { plan: digest(1), ..id(0, 0) }, &[true]));
-    // Two judged images in turn, each accepted from the cache.
-    let to_and_fro: fn(usize) -> Option<Shot> =
-        |n| Some(shot(id(u32::from(n % 2 == 0), 0), &[true]));
-    for (name, forever) in [
-        ("unavailable", unavailable),
-        ("unchanged", unchanged),
-        ("other plan", other_plan),
-        ("to and fro", to_and_fro),
-    ] {
-        let mut script =
-            Script { shots: vec![], forever: Some(forever), generation: 0, judged: vec![] };
-        let first = shot(id(0, 0), &[true]);
-        let out = run(&mut script, first, Readers::from([digest(0)]), 40);
-        let out = out.unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(out.forward_stop, "idle", "{name}");
-        assert!(out.generations.len() <= 80, "{name}");
-        // The control was judged whole and accepted, so it is published.
-        assert_eq!(out.stop, Stop::Published, "{name}");
+fn wp583_rounds_without_a_judgment_come_to_an_end() {
+    type Next = fn(usize, bool) -> Option<Shot>;
+    fn image(overlay: u32, ok: bool) -> Shot {
+        shot(id(overlay, 0), &[true, ok, ok])
     }
+    let cases: [(&str, &str, Next); 6] = [
+        ("unavailable", "projection_unavailable", |_, _| None),
+        ("equal to the control", "unchanged", |_, ok| Some(image(1, ok))),
+        // The replan changed the plan's identity and nothing else.
+        ("another inventory", "plan_changed", |n, ok| {
+            let mut next = image(1, ok);
+            next.id.plan = digest(n as u32 + 1);
+            Some(next)
+        }),
+        // New units each round for an image judged before. No reader is
+        // worse in it, so the control goes to and fro between the two.
+        ("judged before, to and fro", "already_judged", |n, ok| Some(image(n as u32 % 2, ok))),
+        ("unavailable and unchanged in turn", "unchanged", |n, ok| {
+            (n % 2 == 0).then(|| image(1, ok))
+        }),
+        // Two judged images, one of them refused every time.
+        ("judged before and refuted", "already_judged", |n, ok| {
+            let mut next = image(1 + n as u32 % 2, ok);
+            if next.id.overlay == digest(2) {
+                next.readers = answers(&[false, ok, ok]);
+            }
+            Some(next)
+        }),
+    ];
+    for (name, reason, forever) in cases {
+        for ok in [false, true] {
+            let mut script = Script {
+                shots: vec![image(1, ok)],
+                forever: Some(Box::new(move |n| forever(n, ok))),
+                offer: fresh,
+                generation: 0,
+                judged: vec![],
+            };
+            let set = (0..3).map(digest).collect();
+            let out =
+                run(&mut script, image(0, ok), set, 40).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let refuted = u64::from(name.ends_with("refuted"));
+            assert_eq!(out.judgments, 2 + refuted, "{name}");
+            assert_eq!(out.generations.len() as u64, 1 + refuted + 8, "{name}");
+            assert_eq!(out.forward_stop, "rounds_without_judgment", "{name}");
+            let trace = report(&out);
+            assert_eq!(trace.get("rounds_without_judgment"), Some(&Value::Int(8)), "{name}");
+            assert_eq!(trace.get("last_round_reason").unwrap().as_str(), Some(reason), "{name}");
+            // Published only on a control that was accepted whole.
+            assert_eq!(out.stop, if ok { Stop::Published } else { Stop::Rejected }, "{name}");
+            assert_eq!(out.states.contains(&State::Publish), ok, "{name}");
+            assert_eq!(out.failure_readers.len(), if ok { 0 } else { 2 }, "{name}");
+        }
+    }
+}
+
+/// Two units offered in turn for ever, and one that was refuted offered for
+/// ever. Neither is available a second time, so there is nothing to propose.
+#[test]
+fn wp583_the_same_units_in_turn_or_again_after_refutation_end_at_once() {
+    for refuted in [false, true] {
+        let mut script = Script {
+            shots: vec![shot(id(1, 0), &[true, false])],
+            forever: Some(Box::new(move |_| refuted.then(|| shot(id(2, 0), &[false, false])))),
+            offer: if refuted { |n| fresh(n.min(2)) } else { |n| fresh(n % 2) },
+            generation: 0,
+            judged: vec![],
+        };
+        let set = Readers::from([digest(0), digest(1)]);
+        let out = run(&mut script, shot(id(0, 0), &[true, false]), set, 40).unwrap();
+        assert_eq!(out.judgments, if refuted { 3 } else { 2 });
+        assert_eq!(out.generations.len(), 2);
+        assert_eq!(out.forward_stop, "nothing_to_propose");
+        assert_eq!(out.stop, Stop::Rejected);
+    }
+}
+
+/// A judgment starts the count again: a ladder can be walked past more
+/// unavailable steps in all than the bound on those in a row.
+#[test]
+fn wp583_a_judgment_starts_the_count_of_empty_rounds_again() {
+    let mut script = Script {
+        shots: vec![],
+        forever: Some(Box::new(|n| (n % 8 == 7).then(|| shot(id(n as u32, 0), &[n >= 39])))),
+        offer: fresh,
+        generation: 0,
+        judged: vec![],
+    };
+    let out = run(&mut script, shot(id(0, 0), &[false]), Readers::from([digest(0)]), 6).unwrap();
+    assert_eq!(out.judgments, 6);
+    assert_eq!(out.generations.len(), 40);
+    assert_eq!(out.stop, Stop::Published);
 }
 
 /// Equal plan and overlay, different declared entities: two images.
@@ -378,7 +450,7 @@ fn wp583_no_sequence_of_answers_publishes_an_image_not_judged_whole_and_accepted
             .unwrap_or_else(|e| panic!("seed {seed}: {e}"));
         assert_eq!(out.judgments, chaos.log.len() as u64, "seed {seed}");
         assert!(out.judgments <= budget, "seed {seed}");
-        assert!(out.generations.len() as u64 <= 2 * budget, "seed {seed}");
+        assert!(out.generations.len() as u64 <= ROUNDS_WITHOUT_JUDGMENT * budget, "seed {seed}");
         contradicted += u32::from(out.forward_stop == "judgments_disagreed");
         assert_eq!(out.stop == Stop::Published, out.states.contains(&State::Publish));
         let Some(control) = out.control else {

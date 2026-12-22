@@ -1,7 +1,8 @@
 //! One control, one cache of whole judgments, and a stack of pending halves.
 use super::{
     BTreeMap, BTreeSet, Control, Decision, Digest, Driver, Files, Generation, ImageId, Judgment,
-    Ledger, Outcome, Rc, Reader, Readers, Retry, State, Stop, Trial, Unit, UnitId,
+    Ledger, Outcome, ROUNDS_WITHOUT_JUDGMENT, Rc, Reader, Readers, Retry, State, Stop, Trial, Unit,
+    UnitId,
 };
 
 type Judged<E> = (ImageId, Rc<Judgment<E>>);
@@ -35,7 +36,7 @@ struct Search<'a, D: Driver> {
     reconciled: BTreeMap<ImageId, Readers>,
     // Two whole judgments of one identity gave different answers.
     contradicted: bool,
-    // Generations that spent no judgment. See `idle`.
+    // Generations in a row that spent no judgment.
     free: u64,
     out: Outcome<D::Image, D::Evidence>,
 }
@@ -44,8 +45,8 @@ struct Search<'a, D: Driver> {
 /// are normalized to rejection before any comparison. Only fresh whole-image
 /// judgments consume budget. A one-reader consistency check is counted apart.
 /// The first image is judged whenever the budget is not zero.
-/// Generations that spend no judgment are bounded by the same number, so the
-/// search ends after at most twice `budget` generations whatever is proposed.
+/// The search also ends after `ROUNDS_WITHOUT_JUDGMENT` generations in a row
+/// that spend none, so there are never more than that many times `budget`.
 pub fn run<D: Driver>(
     driver: &mut D,
     first: D::Image,
@@ -156,17 +157,10 @@ impl<D: Driver> Search<'_, D> {
         self.out.judgments >= self.budget
     }
 
-    /// The driver may answer a declined unit with the next one, so a
-    /// generation without a judgment is no reason to stop. As many of them
-    /// as there are judgments in the budget is.
-    fn idle(&self) -> bool {
-        self.free >= self.budget
-    }
-
     fn forward(&mut self, control: &mut Current<D>) -> Result<(), D::Error> {
         while !self.spent() {
-            if self.idle() {
-                self.out.forward_stop = "idle";
+            if self.free >= ROUNDS_WITHOUT_JUDGMENT {
+                self.out.forward_stop = "rounds_without_judgment";
                 break;
             }
             self.out.states.push(State::Generation);
@@ -200,7 +194,7 @@ impl<D: Driver> Search<'_, D> {
                 }
             }
             generation.judgments = self.out.judgments - before;
-            self.free += u64::from(generation.judgments == 0);
+            self.free = if generation.judgments == 0 { self.free + 1 } else { 0 };
             generation.rejected = control.rejected();
             generation.control = Some(control.id);
             generation.accepted.clone_from(&control.accepted);
@@ -225,7 +219,7 @@ impl<D: Driver> Search<'_, D> {
             self.out.failure_readers.extend(readers);
         }
         if !self.out.failure_readers.is_empty() {
-            if self.out.forward_stop == "nothing_to_propose" {
+            if matches!(self.out.forward_stop, "nothing_to_propose" | "rounds_without_judgment") {
                 self.out.stop = Stop::Rejected;
             }
         } else if self.driver.identity(&control.image) != self.advertised

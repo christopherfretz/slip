@@ -29,6 +29,11 @@ pub type UnitId = BTreeSet<Delta>;
 pub type Files = BTreeMap<Vec<u8>, Digest>;
 pub type Readers = BTreeSet<Digest>;
 
+/// The search ends after this many generations in a row without a judgment.
+/// A driver can answer a declined unit with the next one of its ladder, so
+/// one such generation is no reason to stop.
+pub const ROUNDS_WITHOUT_JUDGMENT: u64 = 8;
+
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Delta {
     Step { site: Digest, write: Digest },
@@ -229,8 +234,8 @@ pub struct Generation {
 /// Published means a whole judgment of the control accepted every reader and
 /// passed the ordinary publication gate. On an error or any other stop never
 /// publish, though `control` is present. `forward_stop` says why the search
-/// ended: `nothing_to_propose`, `budget`, `idle` (too many generations that
-/// spent no judgment), `judgments_disagreed` or a stop's own name. The cache
+/// ended: `nothing_to_propose`, `budget`, `rounds_without_judgment`
+/// ([`ROUNDS_WITHOUT_JUDGMENT`]), `judgments_disagreed` or a stop's own name. The cache
 /// drops on return, leaving the control's judgment uniquely owned.
 #[derive(Debug)]
 pub struct Outcome<I, E> {
