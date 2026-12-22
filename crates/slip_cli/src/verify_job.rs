@@ -193,7 +193,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     published: &mut HashSet<Digest, S>,
     diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
     observation: Option<crate::worker::Observation<'_>>,
-    placement: Option<&mut BTreeMap<Digest, bool>>,
+    placement: Option<&mut crate::verify_diagnostics::Placement>,
 ) -> Result<Shard, String> {
     let ladders = matches!(diagnostics, Some(slip_kiln::diagnostics::Capture::Ladder(_)));
     if job.phase != Phase::Verify {
@@ -953,7 +953,7 @@ fn step_1(
     detail: Detail<'_>,
     diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
     observation: Option<crate::worker::Observation<'_>>,
-    placement: Option<&mut BTreeMap<Digest, bool>>,
+    placement: Option<&mut crate::verify_diagnostics::Placement>,
 ) -> Result<Step1, String> {
     match walk.params.image.overlay_of() {
         None => post_walk(walk, round, detail),
@@ -1020,7 +1020,7 @@ fn overlay_walk(
     detail: Detail<'_>,
     mut diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
     mut observation: Option<crate::worker::Observation<'_>>,
-    mut placement: Option<&mut BTreeMap<Digest, bool>>,
+    mut placement: Option<&mut crate::verify_diagnostics::Placement>,
 ) -> Result<Step1, String> {
     let (params, observer, existing_openings) = (walk.params, walk.observer, walk.active_openings);
     // §5.1: start with the pre shard's inputs, or all overlay files
@@ -1103,8 +1103,14 @@ fn overlay_walk(
                             .with_main(unit.private_main_file())
                     });
                     let output = match (placement.as_deref_mut(), relax) {
-                        (Some(rows), relaxed) => slip_digest::records::digest_with_placement(
-                            input, &options, kept, relaxed, rows,
+                        (Some(rows), relaxed) => slip_digest::records::digest_with_creations(
+                            input,
+                            &options,
+                            kept,
+                            relaxed,
+                            &mut rows.sides,
+                            params.declared.created(),
+                            &mut rows.created,
                         ),
                         (None, Some(relaxed)) => digest_relaxed(input, &options, kept, relaxed),
                         (None, None) => digest_kept(input, &options, kept),

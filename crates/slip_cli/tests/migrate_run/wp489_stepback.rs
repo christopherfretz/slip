@@ -464,7 +464,7 @@ fn wp489_macro_opens_namespace_and_specializes() {
     assert!(initial.patch.contains("+#define IS_SEQUENCE(TYPE) namespace acme"));
     fs::rename(root.join("store"), root.join("accepted")).unwrap();
     let source = format!(
-        "{MACRO_SPECIALIZATION}#define ID(x) (#x, x)\nint probe() {{return ID(sizeof(legacy::yaml::SequenceElementTraits<int>));}}\n"
+        "{MACRO_SPECIALIZATION}#define DISCARD_PASTE(...)\n#define ID(x) (#x, DISCARD_PASTE(prefix_ ## x) sizeof(x))\nint probe() {{return ID(legacy::yaml::SequenceElementTraits<int>);}}\n"
     );
     let after = pair(&root, "10", &source, &[], PICK, "stay legacy::yaml::SequenceElementTraits\n");
     let pins = rows(report(&after.summary), "pins");
@@ -475,7 +475,7 @@ fn wp489_macro_opens_namespace_and_specializes() {
         get_u64(trigger, "lo"),
         Some(source.find("legacy::yaml::SequenceElementTraits<int>").unwrap() as u64)
     );
-    assert_eq!(rows(trigger, "classes"), [Value::Str("stringized".into())]);
+    assert_eq!(rows(trigger, "classes"), ["pasted", "stringized"].map(|s| Value::Str(s.into())));
     assert_eq!(get_str(trigger, "repair"), Some("hard_pin"));
     assert!(!after.patch.contains("+#define IS_SEQUENCE"));
     assert!(after.patch.contains("+namespace acme { int spare()"));
@@ -483,12 +483,23 @@ fn wp489_macro_opens_namespace_and_specializes() {
 
 #[test]
 fn wp489_first_image_after_replan_uses_the_new_ordinary_set() {
-    let root = test_root("wp489-first-image");
+    first_image(true);
+}
+
+#[test]
+fn wp489_unpasted_retries_before_the_new_ordinary_set() {
+    first_image(false);
+}
+
+fn first_image(pasted: bool) {
+    let root = test_root(if pasted { "wp489-first-image" } else { "wp489-unpasted-first" });
     let source = r"#define XX(x) (#x, x)
 namespace legacy { int f() { return 0; } }
 int main() { return XX(legacy::f()); }
 namespace legacy { int spare() { return 42; } }
 ";
+    let twin = paste_trigger(source);
+    let source = if pasted { &twin } else { source };
     let run = |policy| {
         let summary = run_with_options(&root, "2", source, policy, &[], &["--site-ladders"]);
         capture(&root, summary, &[])
@@ -497,7 +508,14 @@ namespace legacy { int spare() { return 42; } }
     fs::rename(root.join("store"), root.join("after")).unwrap();
     let before = run("stay legacy::f\n");
     let ladder = report(&after.summary);
-    let [pin, first] = rows(ladder, "blame") else { panic!("{ladder:?}") };
+    let judgments = rows(ladder, "blame");
+    let tail = if pasted {
+        judgments
+    } else {
+        check_unpasted(&after.summary, &[(1, 0), (1, 0), (0, 0)], 1, 1);
+        &judgments[1..]
+    };
+    let [pin, first] = tail else { panic!("{ladder:?}") };
     let [replan] = rows(ladder, "replans") else { panic!("{ladder:?}") };
     assert_eq!(replan.get("verify_round"), pin.get("verify_round"));
     assert_ne!(id(pin, "overlay"), id(first, "overlay"));
@@ -521,7 +539,8 @@ namespace legacy { int spare() { return 42; } }
 fn wp489_stringized_pin_replans_the_whole_edit_set() {
     let root = test_root("wp489-stringized");
     let source = r"namespace legacy { int f() { return 0; } }
-#define XX(x) (#x, x)
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 int main() { return XX(legacy::f()); }
 namespace legacy { struct S {}; int other(S) { return 1; } }
 ";
@@ -551,7 +570,8 @@ fn wp489_template_pin_does_not_keep_an_independent_neighbour() {
 #[test]
 fn wp489_second_step_back_replans_at_the_judge_ceiling() {
     let root = test_root("wp489-second");
-    let source = r"#define XX(x) (#x, x)
+    let source = r"#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 namespace legacy { int b() { return 2; } }
 namespace legacy { int a() { return XX(b()); } }
 int main() { return XX(legacy::a()); }
@@ -588,7 +608,8 @@ namespace legacy { int spare() { return 42; } }
 fn wp489_step_back_invalidates_an_accepted_call_in_another_file() {
     let root = test_root("wp489-earlier");
     let source = r#"#include "shared.h"
-#define XX(x) (#x, x)
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 int main() { return XX(legacy::a()); }
 namespace legacy { int spare() { return 42; } }
 "#;
@@ -643,13 +664,25 @@ pub(super) fn cross_reader(root: &Path, main: &str, header: &str, second: &str) 
 /// settled. The fresh map must try the wrap again before it can count.
 #[test]
 fn wp489_replan_carries_the_settled_pin_but_retries_the_tentative_wrap() {
-    let root = test_root("wp489-mixed");
+    mixed_replan(true);
+}
+
+#[test]
+fn wp489_unpasted_replan_follows_the_first_wrap() {
+    mixed_replan(false);
+}
+
+fn mixed_replan(pasted: bool) {
+    let tag = if pasted { "wp489-mixed" } else { "wp489-unpasted-mixed" };
+    let root = test_root(tag);
     let src = "namespace acme { using S=int; }\n\
         namespace legacy { struct S { int v; int get() const { return v; } }; int other(){return 0;} }\n\
         int main(){return legacy::other();}\n";
     let other = "namespace legacy { int f() { return 0; } }\n\
         #define XX(x) (#x, x)\n\
         int call() { return XX(legacy::f()); }\n";
+    let twin = paste_trigger(other);
+    let other = if pasted { &twin } else { other };
     let summary = run_with_options(&root, "4", src, "", &[("b.cpp", other)], &["--site-ladders"]);
     let ledger = report(&summary);
     let [step] = rows(ledger, "replans") else { panic!("{ledger:?}") };
@@ -657,7 +690,15 @@ fn wp489_replan_carries_the_settled_pin_but_retries_the_tentative_wrap() {
     let wraps: Vec<_> =
         rows(ledger, "repairs").iter().filter(|r| get_str(r, "kind") == Some("wrap")).collect();
     assert_eq!(wraps.len(), 2, "{ledger:?}");
-    assert_eq!(step.get("verify_round"), wraps[0].get("verify_round"));
+    if pasted {
+        assert_eq!(step.get("verify_round"), wraps[0].get("verify_round"));
+    } else {
+        check_unpasted(&summary, &[(2, 0), (1, 0), (1, 0), (0, 0)], 2, 1);
+        let judgments = rows(ledger, "blame");
+        assert_eq!(wraps[0].get("verify_round"), judgments[0].get("verify_round"));
+        assert_eq!(step.get("verify_round"), judgments[1].get("verify_round"));
+        assert_eq!(wraps[1].get("verify_round"), judgments[2].get("verify_round"));
+    }
     assert_ne!(step.get("verify_round"), wraps[1].get("verify_round"));
     assert_eq!(rows(wraps[0], "keys"), rows(wraps[1], "keys"));
     assert!(!rows(wraps[0], "keys").contains(pin));
@@ -679,7 +720,7 @@ fn wp489_replan_carries_the_settled_pin_but_retries_the_tentative_wrap() {
     assert!(added.contains("namespace acme { int other()"), "{patch}");
     assert!(!patch.contains("+++ b.cpp"), "{patch}");
     wp343_compile_image(
-        "wp489-mixed",
+        tag,
         &root.join("src"),
         &root.join("vfs.json"),
         &["m.cpp", "b.cpp"],
@@ -702,8 +743,9 @@ template<class T> struct Box { T value; };
 inline int use() { return legacy::next() + legacy::Box<int>{4}.value; }
 "#;
     let main = r#"#include "uses.h"
-#define XX(x) (#x, x)
-int main() { return XX(sizeof(legacy::A<char>)) + use(); }
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) sizeof(x))
+int main() { return XX(legacy::A<char>) + use(); }
 "#;
     let other = "#include \"uses.h\"\nint other() { return legacy::next() + use(); }\n";
     let image = pair(
