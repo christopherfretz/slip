@@ -379,11 +379,14 @@ pub fn exit_interrupted() -> ! {
 
 /// `main`'s exit: `code`, unless the process is being interrupted, in which
 /// case the signal thread ends it (with the signal's status, after the
-/// cleanup) instead of `main` racing it to `exit`.
+/// cleanup) instead of `main` racing it to `exit`. Every pool byte the
+/// process still has goes back first ([`crate::jobserver::release_all`]): a
+/// token may be on its way to a job nobody waits for any more.
 pub fn finish(code: ExitCode) -> ExitCode {
     if interrupted().is_some() {
         exit_interrupted();
     }
+    crate::jobserver::release_all();
     code
 }
 

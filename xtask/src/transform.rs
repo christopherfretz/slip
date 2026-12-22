@@ -353,6 +353,8 @@ pub fn main(root: &Path, args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // Both runs hold a jobserver token per test.
+    crate::test_runner::install_signal_handlers();
     let ok = if opts.clang_lint { run_clang_lint(root, &opts) } else { run_all(root, &opts) };
     if ok { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }

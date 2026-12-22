@@ -50,6 +50,12 @@ commands:
                                                script tests (docs/wp/WP-091.md)";
 
 fn main() -> ExitCode {
+    // Also when a command panics.
+    let _tokens = slip_exec::jobserver::ReleaseAtExit;
+    slip_exec::signals::finish(run())
+}
+
+fn run() -> ExitCode {
     // The entry probe's target runner (`spec/harness.md` §2, WP-256 N-a) and
     // the test-step postpone wrapper (`docs/design/notes/258r-test-step-from-cargo.md`):
     // their arguments are paths cargo gives, passed on or recorded unread, so

@@ -28,6 +28,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+mod exit_tests;
+#[cfg(test)]
+use exit_tests::at;
+
 /// The fifo `cargo xtask jobserver` and [`default_fifo`] fall back to.
 pub const DEFAULT_FIFO: &str = "/run/slip/jobserver.fifo";
 
@@ -97,6 +102,28 @@ pub fn available_cores() -> usize {
 pub(crate) fn say(args: std::fmt::Arguments<'_>) {
     let _ = writeln!(io::stderr(), "{args}");
 }
+
+/// The points at which a test stops a thread that has a pool byte in its
+/// hands, or lets another one end the process (`exit_tests`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum At {
+    /// [`Pool::try_acquire`] has read a byte and not listed it yet.
+    TryRead,
+    /// The helper has unlocked and not delivered its token yet.
+    Deliver,
+    /// [`Token::drop`] has taken a byte off the list and not written it yet.
+    Drop,
+    /// [`Pool::release_all`] is about to lock.
+    Release,
+    /// [`Pool::release_all`] has emptied the list and written nothing yet.
+    ReleaseWrite,
+    /// [`Pool::release_all`] is about to return.
+    Released,
+}
+
+#[cfg(not(test))]
+#[inline]
+fn at(_: At, _: &Shared) {}
 
 /// A jobserver connection (or the "no jobserver" stand-in) and the `-j`
 /// bound. Cloning shares the connection.
@@ -347,6 +374,7 @@ impl Pool {
         loop {
             return match (&*nb).read(&mut byte) {
                 Ok(1) => {
+                    at(At::TryRead, sh);
                     st.held.push(byte[0]);
                     Some(Token { kind: Kind::Pool(byte[0]), shared: Some(Arc::clone(sh)) })
                 }
@@ -355,9 +383,9 @@ impl Pool {
                 Ok(_) => None,
                 Err(e) if e.kind() == ErrorKind::WouldBlock => None,
                 Err(e) => {
-                    let pending = sh.fail(&mut st, &e);
+                    let failed = sh.fail(&mut st, &e);
                     drop(st);
-                    deliver_free(sh, pending);
+                    failed.finish(sh);
                     Some(Token { kind: Kind::Free, shared: Some(Arc::clone(sh)) })
                 }
             };
@@ -397,9 +425,9 @@ impl Pool {
             let spawned =
                 std::thread::Builder::new().name("jobserver".into()).spawn(move || helper(&weak));
             if let Err(e) = spawned {
-                let pending = sh.fail(&mut st, &e);
+                let failed = sh.fail(&mut st, &e);
                 drop(st);
-                deliver_free(sh, pending);
+                failed.finish(sh);
                 return Request { shared: Some(Arc::clone(sh)), id };
             }
         }
@@ -432,7 +460,9 @@ impl Pool {
 }
 
 /// [`Pool::release_all`] for every pool of this process; returns the bytes
-/// written back. The signal path (§7) calls it after the children are dead.
+/// written back. It is the last act of the process on every way out: the
+/// signal path (§7) calls it after the children are dead, a panic after they
+/// are killed, and a normal end in [`crate::signals::finish`].
 pub fn release_all() -> usize {
     let pools: Vec<Arc<Shared>> = POOLS
         .lock()
@@ -443,6 +473,17 @@ pub fn release_all() -> usize {
     pools.iter().map(Shared::release_all).sum()
 }
 
+/// Returns every pool byte of the process when dropped ([`release_all`]):
+/// held by a `main` across its command, so that a panic returns them too.
+#[derive(Debug)]
+pub struct ReleaseAtExit;
+
+impl Drop for ReleaseAtExit {
+    fn drop(&mut self) {
+        release_all();
+    }
+}
+
 impl Shared {
     /// The state is a handful of counters and queues updated atomically
     /// under the lock, so a poisoned lock still holds a consistent value.
@@ -450,9 +491,18 @@ impl Shared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Returns `byte` to the fifo.
-    fn give_back(&self, byte: u8) {
-        if let Err(e) = (&self.fifo).write_all(&[byte]) {
+    /// Writes `byte`, just taken off [`State::held`], back to the fifo. The
+    /// state stays locked from there to here, so whoever ends the process
+    /// ([`Pool::release_all`]) finds the byte on the list or in the pool. An
+    /// error is for [`Self::warn_lost`], once the lock is gone.
+    fn give_back(&self, _locked: &mut State, byte: u8) -> io::Result<()> {
+        (&self.fifo).write_all(&[byte])
+    }
+
+    /// Reports a byte that could not be written back. Never called with the
+    /// state locked: standard error may be a full pipe.
+    fn warn_lost(&self, written: io::Result<()>) {
+        if let Err(e) = written {
             say(format_args!(
                 "slip: warning: lost a jobserver token: write to {} failed: {e}",
                 self.path.display()
@@ -460,32 +510,33 @@ impl Shared {
         }
     }
 
-    /// The fifo failed: acquisition becomes free (warned once). Returns the
-    /// pending requests, to be served free tokens outside the lock.
-    fn fail(&self, st: &mut State, e: &io::Error) -> Vec<Deliver> {
+    /// The fifo failed: acquisition becomes free. The caller unlocks and
+    /// then calls [`Failed::finish`].
+    fn fail(&self, st: &mut State, e: &io::Error) -> Failed {
         st.broken = true;
-        if !st.warned {
-            st.warned = true;
-            say(format_args!(
+        let warning = (!st.warned).then(|| {
+            format!(
                 "slip: warning: jobserver fifo {} failed ({e}); falling back to -j",
                 self.path.display()
-            ));
-        }
-        st.pending.drain(..).map(|(_, d)| d).collect()
+            )
+        });
+        st.warned = true;
+        Failed { pending: st.pending.drain(..).map(|(_, d)| d).collect(), warning }
     }
 
     fn release_all(self: &Arc<Self>) -> usize {
-        let (bytes, pending) = {
-            let mut st = self.lock();
-            st.released = true;
-            let bytes = std::mem::take(&mut st.held);
-            let pending: Vec<Deliver> = st.pending.drain(..).map(|(_, d)| d).collect();
-            (bytes, pending)
-        };
+        at(At::Release, self);
+        // One locked step: a second caller (the signal thread at its bound,
+        // or at a second signal) finds nothing to return only once every
+        // byte is in the fifo, so it cannot end the process before that.
+        let mut st = self.lock();
+        st.released = true;
+        let bytes = std::mem::take(&mut st.held);
+        at(At::ReleaseWrite, self);
+        let written: Vec<_> = bytes.iter().map(|&b| self.give_back(&mut st, b)).collect();
+        let pending: Vec<Deliver> = st.pending.drain(..).map(|(_, d)| d).collect();
+        drop(st);
         self.helper.notify_all();
-        for &b in &bytes {
-            self.give_back(b);
-        }
         // The helper may be blocked in `read`, and the bytes just written
         // back wake it: the one it takes goes straight back too, but only if
         // the process lives that long. Wait (briefly: with an empty pool it
@@ -500,8 +551,28 @@ impl Shared {
             st = self.settled.wait_timeout(st, left).unwrap_or_else(PoisonError::into_inner).0;
         }
         drop(st);
+        for w in written {
+            self.warn_lost(w);
+        }
         deliver_free(self, pending);
+        at(At::Released, self);
         bytes.len()
+    }
+}
+
+/// What a fifo error leaves to do once the state is unlocked.
+struct Failed {
+    pending: Vec<Deliver>,
+    /// The first error of a pool is reported.
+    warning: Option<String>,
+}
+
+impl Failed {
+    fn finish(self, sh: &Arc<Shared>) {
+        if let Some(w) = self.warning {
+            say(format_args!("{w}"));
+        }
+        deliver_free(sh, self.pending);
     }
 }
 
@@ -548,6 +619,7 @@ fn helper(weak: &Weak<Shared>) {
             }
         };
         let mut st = sh.lock();
+        let mut written = Ok(());
         let served = match r {
             Ok(b) => {
                 let next = if st.released { None } else { st.pending.pop_front() };
@@ -557,23 +629,25 @@ fn helper(weak: &Weak<Shared>) {
                 } else {
                     // Under the lock, so `release_all` sees `reading` clear
                     // only once the byte is back.
-                    sh.give_back(b);
+                    written = sh.give_back(&mut st, b);
                     None
                 }
             }
             Err(e) => {
                 st.reading = false;
                 sh.settled.notify_all();
-                let pending = sh.fail(&mut st, &e);
+                let failed = sh.fail(&mut st, &e);
                 drop(st);
-                deliver_free(&sh, pending);
+                failed.finish(&sh);
                 return;
             }
         };
         st.reading = false;
         sh.settled.notify_all();
         drop(st);
+        sh.warn_lost(written);
         if let Some((deliver, b)) = served {
+            at(At::Deliver, &sh);
             deliver(Token { kind: Kind::Pool(b), shared: Some(Arc::clone(&sh)) });
         }
     }
@@ -605,11 +679,18 @@ impl Drop for Token {
                     drop(st);
                     deliver(Token { kind: Kind::Pool(b), shared: Some(Arc::clone(sh)) });
                 } else {
-                    if let Some(i) = st.held.iter().position(|&h| h == b) {
+                    // Off the list and into the fifo in one locked step.
+                    // Only a byte that was listed is written: an extra one
+                    // would oversubscribe the host for every client.
+                    let listed = st.held.iter().position(|&h| h == b);
+                    debug_assert!(listed.is_some(), "a live token's byte is listed");
+                    let written = listed.map_or(Ok(()), |i| {
                         st.held.swap_remove(i);
-                    }
+                        at(At::Drop, sh);
+                        sh.give_back(&mut st, b)
+                    });
                     drop(st);
-                    sh.give_back(b);
+                    sh.warn_lost(written);
                 }
             }
         }

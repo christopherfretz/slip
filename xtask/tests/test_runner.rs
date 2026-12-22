@@ -1148,6 +1148,8 @@ fn run_signal_case(tag: &str, sig: i32, use_fifo: bool, mode: &str) {
     // Wait until all required binaries have explicitly signalled readiness
     // (and in race-finish mode, the anchor is live while fast jobs have begun
     // churning through spawns/completions, so the probe cannot finish early).
+    // `jobserver::status` takes tokens out to count them, so it has no place
+    // in this loop, while the runner is asking for tokens.
     let deadline = Instant::now() + Duration::from_mins(1);
     loop {
         if let Some(st) = probe_guard.child.as_mut().unwrap().try_wait().unwrap() {
@@ -1163,14 +1165,17 @@ fn run_signal_case(tag: &str, sig: i32, use_fifo: bool, mode: &str) {
             .flatten()
             .filter(|e| e.path().extension().is_some_and(|x| x == "done"))
             .count();
-        let fifo_taken = match &fifo_pair {
-            Some((fifo, _)) => jobserver::status(fifo).unwrap() < 4,
-            None => true,
-        };
         let ready_ok = if mode == "race-finish" {
-            ready_dir.join("anchor0.ready").exists() && done_count >= 2 && fifo_taken
+            // The anchor is the first binary, so it has the implicit token: a
+            // fast one that has started and not finished holds a FIFO byte.
+            let fast_running = std::fs::read_dir(&pids_dir).unwrap().flatten().any(|e| {
+                e.file_name().to_str().and_then(|name| name.strip_suffix(".pid")).is_some_and(
+                    |id| id.starts_with("fast") && !done_dir.join(format!("{id}.done")).exists(),
+                )
+            });
+            ready_dir.join("anchor0.ready").exists() && done_count >= 2 && fast_running
         } else {
-            ready_count >= 4 && fifo_taken
+            ready_count >= 4
         };
         if ready_ok {
             break;
@@ -1180,6 +1185,17 @@ fn run_signal_case(tag: &str, sig: i32, use_fifo: bool, mode: &str) {
             "{tag}: timed out waiting for binaries (ready={ready_count}, done={done_count})"
         );
         std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // Every binary runs, so the runner asks for no token any more.
+    if mode != "race-finish"
+        && let Some((fifo, _)) = &fifo_pair
+    {
+        assert_eq!(
+            jobserver::status(fifo).unwrap(),
+            1,
+            "{tag}: four binaries hold the implicit token and 3 of 4 FIFO bytes"
+        );
     }
 
     // Send signal to the probe process.
