@@ -237,7 +237,8 @@ pub(crate) fn verify_pass(
         && selected.len() == plan.observers.len()
         && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile);
     let tokens = commands::token_pool(a.run.jobs);
-    let options = commands::pool_options(&a.run, tokens.jobs(), err);
+    let mut options = commands::pool_options(&a.run, tokens.jobs(), err);
+    options.image_identity = crate::survey_key::cached_coordinator_image_identity();
     let mut worker = commands::worker_command(&a.run)?;
     worker.args.extend(worker_options(a.findings, a.locate));
     if closed_world {
@@ -245,9 +246,8 @@ pub(crate) fn verify_pass(
     }
     let diagnostics = diagnostic_dir(store, &mut worker.args, migration);
     let extra = JobExtra {
-        transform: None,
         post: Some(Post { pre: pre_round, declared: declared_id, image: image.to_post() }),
-        files: None,
+        ..JobExtra::default()
     };
 
     let summary = match pool::run_with(
@@ -330,7 +330,7 @@ pub(crate) fn verify_pass(
         report.directory_at(position, &o.command.directory);
     }
     let peak = ownership_fold
-        .finish(&mut report, a.findings as usize, &|pos| {
+        .finish(&mut report, ownership_limit(a, migration), &|pos| {
             plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())
         })
         .map_err(input)?;
@@ -339,6 +339,12 @@ pub(crate) fn verify_pass(
     }
 
     Ok((summary, report))
+}
+
+// The in-process planner needs every made key for repair. Standalone
+// verify (including harness selections) retains its display limit.
+fn ownership_limit(a: &VerifyArgs, migration: bool) -> usize {
+    if migration && a.harness_selection.is_none() { usize::MAX } else { a.findings as usize }
 }
 
 // An unchanged candidate outside the overlay needs the exact pre-shard
@@ -662,6 +668,7 @@ mod tests {
             relaxed: None,
             owned_lists: None,
             ownership_pending: None,
+            pending_sites: None,
             pins: None,
             cmdline_skipped: None,
             read_only_cuts: None,
@@ -671,6 +678,7 @@ mod tests {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            base_image: None,
         }
         .to_bytes()
     }
@@ -703,6 +711,7 @@ mod tests {
             cpu_ns: 0,
             peak_rss: 0,
             estimate: 0,
+            verify: None,
         }
     }
 

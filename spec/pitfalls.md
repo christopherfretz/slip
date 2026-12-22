@@ -73,7 +73,11 @@ expect.txt      what each tree must give
   xfail bad-2: the walk does not write statements yet (WP-034)
   ```
 
-  - `verified`: the run's verdict is `verified`.
+  - `verified` requires the strict verdict `verified`.
+  - `verified_by_outcome` requires the strict verdict `not_verified`,
+    the outcome verdict `verified_by_outcome` and a verified observer.
+    Use this for a good tree that relies on a declared whole-entity
+    change (WP-470). Neither acceptance tier is allowed for a bad tree.
   - `not_parsed`: the observer's state is `not_parsed`.
   - `ownership <split|merge> <entity>`: the run's verdict is `not_verified`
     (with no failed observer) and the report's `ownership.conflicts.listed`

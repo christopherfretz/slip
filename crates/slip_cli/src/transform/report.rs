@@ -525,6 +525,18 @@ fn json_bytes(v: Option<&Value>) -> Vec<u8> {
 /// post-image's, when the finding has one.
 fn findings(report: &Report, rel: Option<&[u8]>, file: Option<&Path>, out: &mut dyn Write) {
     let json = report.to_json();
+    // An invalid place can leave no concrete mismatch to carry the
+    // reason, including when the only findings would be waived.
+    let invalid = json
+        .get("not_verified")
+        .and_then(Value::as_array)
+        .unwrap_or(&[])
+        .iter()
+        .filter(|n| n.get("message").and_then(Value::as_str) == Some("unmappable_place"))
+        .count();
+    if invalid > 0 {
+        let _ = writeln!(out, "declared site refused unmappable_place: {invalid} observer(s)");
+    }
     let groups =
         json.get("findings").and_then(|f| f.get("groups")).and_then(Value::as_array).unwrap_or(&[]);
     for g in groups.iter().take(FINDING_GROUPS_MAX) {
@@ -546,6 +558,16 @@ fn findings(report: &Report, rel: Option<&[u8]>, file: Option<&Path>, out: &mut 
             line.extend_from_slice(b": ");
             line.extend_from_slice(shown_path(&path, rel));
             line.extend_from_slice(format!(":{l}:{c}").as_bytes());
+        }
+        if let Some(what) = g
+            .get("where")
+            .and_then(|w| w.get("pre"))
+            .and_then(|p| p.get("what"))
+            .and_then(Value::as_str)
+            && what.starts_with("declared site refused")
+        {
+            line.extend_from_slice(b" ");
+            line.extend_from_slice(printable(what.as_bytes()).as_bytes());
         }
         let _ = out.write_all(&line);
         let _ = out.write_all(b"\n");
@@ -621,6 +643,7 @@ mod tests {
             relaxed: None,
             owned_lists: None,
             ownership_pending: None,
+            pending_sites: None,
             pins: None,
             cmdline_skipped: None,
             read_only_cuts: None,
@@ -630,6 +653,7 @@ mod tests {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            base_image: None,
         }
     }
 

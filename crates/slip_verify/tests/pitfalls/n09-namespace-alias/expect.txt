@@ -1,5 +1,5 @@
 # N09: namespace L = legacy; names moved and staying entities.
 # After the rule L names one of legacy's two parts, so good declares `changed L`.
 # Caught only by a failed parse (spec/pitfalls.md §5).
-good: verified
+good: verified_by_outcome
 bad:  not_parsed

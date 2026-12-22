@@ -19,7 +19,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{ExitCode, Stdio};
+use std::process::ExitCode;
 use std::time::Duration;
 
 use slip_model::json::{self, Value};
@@ -42,9 +42,10 @@ pub const HISTORY_DIR: &str = "bench/history/targets";
 
 pub const USAGE: &str = "\
 usage: cargo xtask corpus target list
-       cargo xtask corpus target run <target> [--site-ladders] [--judge-rounds <n>] [--plan-only] [--no-tests] [--keep] [-j <n>]
-               [--slip <path>] [--verify-timeout <seconds>] [--history-dir <dir>]
-               [--test-timeout <seconds>] [--fresh-baseline]
+       cargo xtask corpus target run <target> [--site-ladders] [--judge-rounds <n>] [--plan-only]
+               [--no-tests] [--iteration] [--reuse-store <dir>] [--keep] [-j <n>] [--slip <path>]
+               [--verify-timeout <seconds>] [--history-dir <dir>]
+               [--test-timeout <seconds>] [--fresh-baseline] [--assert-flatten-i4]
        cargo xtask corpus target sweep --tier <tier> [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--history-dir <dir>] [--test-timeout <seconds>]
        cargo xtask corpus target plot [--history-dir <dir>]";
@@ -128,7 +129,7 @@ pub struct Target {
     pub why: Option<String>,
     pub until: Option<String>,
     pub max_rounds: u64,
-    pub residue_budget: u64,
+    pub residue_budget: Option<u64>,
     pub jobs: Option<u64>,
     /// A policy file, relative to the repository root.
     pub policy: Option<String>,
@@ -397,7 +398,7 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
     };
     let (max_rounds, jobs, budget_minutes, budget_rss_gb) =
         (count("max_rounds"), count("jobs"), count("budget_minutes"), count("budget_rss_gb"));
-    let residue_budget = count("residue_budget").unwrap_or(0);
+    let residue_budget = count("residue_budget");
     let line_of = |key: &str| m.keys.get(key).map_or(m.line, |e| e.line);
     if !tier.is_empty() && !TIERS.contains(&tier.as_str()) {
         problems.push(Problem::new(
@@ -865,9 +866,12 @@ pub fn render_list(targets: &[Target]) -> String {
 pub struct RunOptions {
     pub target: String,
     pub plan_only: bool,
+    pub assert_flatten_i4: bool,
     pub site_ladders: bool,
     pub judge_rounds: Option<u64>,
     pub no_tests: bool,
+    pub iteration: bool,
+    pub reuse_store: Option<PathBuf>,
     pub keep: bool,
     pub jobs: Option<usize>,
     pub slip: Option<PathBuf>,
@@ -900,12 +904,21 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
     while let Some(arg) = it.next() {
         let mut value = || it.next().cloned().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
+            "--assert-flatten-i4" if !o.assert_flatten_i4 => o.assert_flatten_i4 = true,
             "--site-ladders" if !o.site_ladders => o.site_ladders = true,
             "--judge-rounds" if o.judge_rounds.is_none() => {
                 o.judge_rounds = Some(migrate::parse_limit(arg, &value()?, 0)?);
             }
             "--plan-only" if !o.plan_only => o.plan_only = true,
             "--no-tests" if !o.no_tests => o.no_tests = true,
+            "--iteration" if !o.iteration => o.iteration = true,
+            "--reuse-store" if o.reuse_store.is_none() => {
+                let v = value()?;
+                if v.is_empty() {
+                    return Err("--reuse-store must not be empty".to_owned());
+                }
+                o.reuse_store = Some(PathBuf::from(v));
+            }
             "--keep" if !o.keep => o.keep = true,
             "-j" if o.jobs.is_none() => {
                 let n = positive(arg, &value()?)?;
@@ -922,9 +935,20 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
                 o.test_timeout = Some(Duration::from_secs(positive(arg, &value()?)?));
             }
             "--fresh-baseline" if !o.fresh_baseline => o.fresh_baseline = true,
-            "--site-ladders" | "--judge-rounds" | "--plan-only" | "--no-tests" | "--keep"
-            | "-j" | "--slip" | "--verify-timeout" | "--history-dir" | "--test-timeout"
-            | "--fresh-baseline" => {
+            "--site-ladders"
+            | "--judge-rounds"
+            | "--plan-only"
+            | "--no-tests"
+            | "--iteration"
+            | "--reuse-store"
+            | "--keep"
+            | "-j"
+            | "--slip"
+            | "--verify-timeout"
+            | "--history-dir"
+            | "--test-timeout"
+            | "--fresh-baseline"
+            | "--assert-flatten-i4" => {
                 return Err(format!("{arg} given twice"));
             }
             a if a.starts_with('-') => return Err(format!("unknown option {a}")),
@@ -1004,21 +1028,10 @@ pub(crate) fn closure_selection(
     let args = corpus::cmake_args(c, &configure, &cc, &cxx);
     let log = scratch.join("configure.log");
     say(out, &format!("closure: configuring {} (log {})", t.name, log.display()));
-    let file =
-        fs::File::create(&log).map_err(|e| format!("cannot create {}: {e}", log.display()))?;
-    let err = file.try_clone().map_err(|e| format!("cannot open {}: {e}", log.display()))?;
-    let status = BuildEnv::new(&path, &tmp, &jobs)?
-        .command(&cmake)
-        .args(&args)
-        .current_dir(&build)
-        .stdin(Stdio::null())
-        .stdout(file)
-        .stderr(err)
-        .status()
-        .map_err(|e| format!("cannot run cmake: {e}"))?;
-    if !status.success() {
-        return Err(format!("cmake failed ({status}); the log is {}", log.display()));
-    }
+    let mut cmd = BuildEnv::new(&path, &tmp, &jobs)?.command(&cmake);
+    cmd.args(&args).current_dir(&build);
+    let status = super::support_tests::run_to_log(&mut cmd, "cmake", &log)?;
+    super::support_tests::checked(status, "cmake", &log)?;
     let model = closure::read_codemodel(&build)?;
     let db = fs::read(layout.database())
         .map_err(|e| format!("cannot read {}: {e}", layout.database().display()))?;
@@ -1074,6 +1087,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         unobserved: paths(&t.unobserved),
         only: t.only.clone(),
         closed_world: t.corpus == "llvm" && t.excluded.is_empty(),
+        assert_flatten_i4: o.assert_flatten_i4,
         max_rounds: o.max_rounds.unwrap_or(t.max_rounds),
         residue_budget: t.residue_budget,
         site_ladders: o.site_ladders,
@@ -1086,6 +1100,8 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         policy: t.policy.as_ref().map(|p| repo.join(p)),
         database: Database::Corpus,
         plan_only: o.plan_only,
+        iteration: o.iteration,
+        reuse_store: o.reuse_store.clone(),
     }
 }
 
@@ -1239,6 +1255,14 @@ pub fn witnesses(t: &Target) -> Vec<Witness> {
     w
 }
 
+fn movement_fields(point: &Value, put: &mut impl FnMut(&'static str, Option<String>)) {
+    let share = |row| migrate::movement(row).map(|(m, s)| migrate::moved_text(m, s));
+    put("moved_owned", share(point));
+    if let Some(written) = point.get("written_declarations") {
+        put("moved_written", share(written));
+    }
+}
+
 fn ladder_fields(point: &Value, put: &mut impl FnMut(&'static str, Option<String>)) {
     if let Some(Value::Bool(enabled)) = point.get("site_ladders") {
         put("site_ladders", Some(enabled.to_string()));
@@ -1293,9 +1317,7 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     let (r1, fin) = (num(point, "movers_round1"), num(point, "movers_final"));
     put("movers", r1.zip(fin).map(|(a, b)| format!("{a}->{b}")));
     put("moved", moved_pct(r1, fin).map(|p| format!("{p:.1}%")));
-    // WP-404: completeness, the last round's movers over its movers and stayers.
-    let (movers, stayers) = (num(point, "movers"), num(point, "stayers"));
-    put("moved_owned", movers.zip(stayers).map(|(m, s)| migrate::moved_text(m, s)));
+    movement_fields(point, &mut put);
     if let Some(count) = num(point, "unobserved_count") {
         put("unobserved", Some(count.to_string()));
     }
@@ -1350,12 +1372,52 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     if matches!(point.get("plan_only"), Some(Value::Bool(true))) {
         put("plan_only", Some("true".to_owned()));
     }
+    append_iteration_and_reuse_fields(point, &mut fields);
     let mut line = fields.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ");
+    append_premise_and_wp481_fields(&mut line, point, result);
+    line
+}
+
+fn append_premise_and_wp481_fields(line: &mut String, point: &Value, result: Option<&Value>) {
     if let Some(Value::Bool(closed)) = point.get("closed_world") {
         line.push(' ');
         line.push_str(&migrate::premise_text(*closed, point.get("selection")));
     }
-    line
+    if let Some(status) = point
+        .get("assumptions_status")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| migrate::assumptions_status_text(result.and_then(|r| r.get("assumptions"))))
+    {
+        line.push(' ');
+        line.push_str(&status);
+    }
+}
+
+fn append_iteration_and_reuse_fields(point: &Value, fields: &mut Vec<(&'static str, String)>) {
+    if let Some(reused) = point.get("survey_reused").and_then(Value::as_u64) {
+        fields.push(("survey_reused", reused.to_string()));
+    }
+    if let Some(recomputed) = point.get("survey_recomputed").and_then(Value::as_u64) {
+        fields.push(("survey_recomputed", recomputed.to_string()));
+    }
+    if point
+        .get("audit")
+        .and_then(Value::as_str)
+        .is_some_and(|a| a == super::iteration::AUDIT_SKIPPED)
+    {
+        let source = point
+            .get("verify_source")
+            .and_then(Value::as_str)
+            .unwrap_or(super::iteration::VERIFY_SOURCE_TOOL_JUDGE);
+        fields.push(("verify_source", source.to_owned()));
+        fields.push(("audit", super::iteration::AUDIT_SKIPPED.to_owned()));
+        if let Some((_, value)) = fields.iter_mut().find(|(k, _)| *k == "met") {
+            "false".clone_into(value);
+        } else {
+            fields.push(("met", "false".to_owned()));
+        }
+    }
 }
 
 fn judge_fields(
@@ -1509,6 +1571,16 @@ pub fn render_table(histories: &BTreeMap<String, Vec<HistoryPoint>>) -> String {
 const COLORS: [&str; 8] =
     ["#2563eb", "#16a34a", "#d97706", "#9333ea", "#0891b2", "#be123c", "#4d7c0f", "#475569"];
 
+fn movement_panels(census: bool, step: f64) -> Vec<(&'static str, f64)> {
+    let mut panels =
+        vec![("verified + verified_by_outcome %", 0.0), ("moved % (movers final / round 1)", step)];
+    if census {
+        panels.push(("moved % (owned entities)", 2.0 * step));
+        panels.push(("moved % (written declarations)", 3.0 * step));
+    }
+    panels
+}
+
 /// The SVG of `target plot`: per target, verified + vbo % and moved % by
 /// run, and a red ring on each run with `wrong` above 0.
 #[allow(clippy::cast_precision_loss, reason = "plot coordinates")]
@@ -1517,18 +1589,16 @@ pub fn render_svg(histories: &BTreeMap<String, Vec<HistoryPoint>>) -> String {
     let plot_w = width - left - 220.0;
     let runs = histories.values().map(Vec::len).max().unwrap_or(0).max(2);
     let x = |i: usize| left + plot_w * (i as f64) / ((runs - 1) as f64);
-    let height = top + 2.0 * panel_h + gap + 40.0;
+    let census = histories.values().flatten().any(|p| p.written.is_some());
+    let height =
+        top + 2.0 * panel_h + gap + 40.0 + if census { 2.0 * (panel_h + gap) } else { 0.0 };
     let mut s = String::new();
     let _ = writeln!(
         s,
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" font-family="sans-serif" font-size="12">"#
     );
     let _ = writeln!(s, r#"<rect width="100%" height="100%" fill="white"/>"#);
-    let panels = [
-        ("verified + verified_by_outcome %", 0.0),
-        ("moved % (movers final / round 1)", panel_h + gap),
-    ];
-    for (title, off) in panels {
+    for (title, off) in movement_panels(census, panel_h + gap) {
         let y0 = top + off;
         let _ = writeln!(
             s,
@@ -1585,6 +1655,12 @@ pub fn render_svg(histories: &BTreeMap<String, Vec<HistoryPoint>>) -> String {
             (!p.plan_only).then(|| p.pct(p.totals.verified + p.totals.verified_by_outcome))
         });
         series(panel_h + gap, &HistoryPoint::moved_pct);
+        if census {
+            series(2.0 * (panel_h + gap), &|p| p.owned.and_then(|(m, s)| migrate::moved_pct(m, s)));
+            series(3.0 * (panel_h + gap), &|p| {
+                p.written.and_then(|(m, s)| migrate::moved_pct(m, s))
+            });
+        }
         let ly = top + 14.0 * (k as f64) + 4.0;
         let _ = writeln!(
             s,
@@ -1863,9 +1939,9 @@ mod tests {
         let options = |name| {
             migrate_options(Path::new("/repo"), target(&targets, name), &RunOptions::default())
         };
-        assert_eq!(options("root").residue_budget, 0);
-        assert_eq!(options("root.inherit").residue_budget, 2);
-        assert_eq!(options("root.strict").residue_budget, 0);
+        assert_eq!(options("root").residue_budget, None);
+        assert_eq!(options("root.inherit").residue_budget, Some(2));
+        assert_eq!(options("root.strict").residue_budget, Some(0));
         assert!(parse(&text.replace("residue_budget = 2", "residue_budget = -2")).is_err());
     }
 
@@ -2613,6 +2689,20 @@ state = \"planned\"
     }
 
     #[test]
+    fn wp464_target_run_forwards_the_flatten_assertion() {
+        let targets = parse(&registry("")).unwrap();
+        let t = target(&targets, "root");
+        let mut args = vec!["root".to_owned()];
+        let options =
+            |a: &[String]| migrate_options(Path::new("/repo"), t, &parse_run_args(a).unwrap());
+        assert!(!options(&args).assert_flatten_i4);
+        args.push("--assert-flatten-i4".to_owned());
+        assert!(options(&args).assert_flatten_i4);
+        args.push("--assert-flatten-i4".to_owned());
+        assert!(parse_run_args(&args).unwrap_err().contains("given twice"));
+    }
+
+    #[test]
     fn run_arguments() {
         let args =
             |a: &[&str]| parse_run_args(&a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
@@ -2765,5 +2855,45 @@ state = \"planned\"
         let err = read_histories(&dir).unwrap_err();
         assert!(err.contains("a line of target `b` in the file of `c`"), "{err}");
         assert!(read_histories(&scratch.path().join("none")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn wp499_target_line_counts_distinct_withheld_files_and_names() {
+        let result = json::parse(
+            br#"{"assumptions":{"requested":true,"enabled":true,"excluded":[
+                {"path":"one.S","class":"touches_run","files":["one.S","config.h"],
+                 "macros":[{"name":"OWNED","file":"config.h"}]},
+                {"path":"two.S","class":"touches_run","files":["config.h"],
+                 "macros":[{"name":"OWNED","file":"config.h"}]}
+            ]}}"#,
+        )
+        .unwrap();
+        let text = line(&Value::Null, Some(&result));
+        assert!(text.contains("assumptions=on(withheld 2 files, 1 macros)"), "{text}");
+    }
+
+    #[test]
+    fn wp481_target_line_prints_assumptions() {
+        let on_point = json::parse(
+            br#"{"target":"slice","commit":"c","kiln_pin":"k","status":"ok","stop_reason":"refusal_free",
+                 "rounds":1,"closed_world":true,
+                 "assumptions_status":"assumptions=on",
+                 "totals":{"total":10,"verified":10,"verified_by_outcome":0,"unchanged":0,"indeterminate":0,
+                           "verify_rejected":0,"refused":0,"frozen":0,"broken":0,"wrong":0}}"#,
+        )
+        .unwrap();
+        let l_on = line(&on_point, None);
+        assert!(l_on.contains("assumptions=on"), "{l_on}");
+
+        let off_point = json::parse(
+            br#"{"target":"slice","commit":"c","kiln_pin":"k","status":"ok","stop_reason":"refusal_free",
+                 "rounds":1,"closed_world":true,
+                 "assumptions_status":"assumptions=off(1 excluded, 0 unselected, 0 failed)",
+                 "totals":{"total":10,"verified":1,"verified_by_outcome":0,"unchanged":0,"indeterminate":0,
+                           "verify_rejected":0,"refused":9,"frozen":0,"broken":0,"wrong":0}}"#,
+        )
+        .unwrap();
+        let l_off = line(&off_point, None);
+        assert!(l_off.contains("assumptions=off(1 excluded, 0 unselected, 0 failed)"), "{l_off}");
     }
 }

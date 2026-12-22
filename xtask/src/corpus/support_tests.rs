@@ -587,11 +587,17 @@ pub(crate) fn run_to_log(
     let file =
         fs::File::create(log).map_err(|e| format!("cannot create {}: {e}", log.display()))?;
     let err = file.try_clone().map_err(|e| format!("cannot open {}: {e}", log.display()))?;
-    cmd.stdin(Stdio::null())
-        .stdout(file)
-        .stderr(err)
-        .status()
-        .map_err(|e| format!("cannot run {what}: {e}"))
+    let mut child = slip_exec::process::Child::spawn_command(
+        cmd,
+        slip_exec::process::Io {
+            stdin: Stdio::null(),
+            stdout: Stdio::from(file),
+            stderr: Stdio::from(err),
+        },
+        &slip_exec::process::Limits::default(),
+    )
+    .map_err(|e| format!("cannot run {what}: {e}"))?;
+    child.wait().map_err(|e| format!("cannot run {what}: {e}"))
 }
 
 pub(crate) fn checked(
@@ -1515,5 +1521,38 @@ make: *** [Makefile:156: SupportTests] Error 2
         );
         assert_eq!(u, Usage { max_rss_kb: Some(123_456), cpu_s: Some(1.75) });
         assert_eq!(parse_time_v(""), Usage::default());
+    }
+
+    #[test]
+    fn wp524_run_to_log_keeps_build_env_hermetic() {
+        let env_bin = Path::new("/usr/bin/env");
+        if !env_bin.is_file() {
+            return;
+        }
+        let dir = scratch("wp524-run-to-log-env");
+        let tmp = dir.path().join("tmp");
+        fs::create_dir_all(&tmp).unwrap();
+        let jobs = Jobserver::of_caller(None).unwrap();
+        let build_env = BuildEnv::new(std::ffi::OsStr::new("/usr/bin:/bin"), &tmp, &jobs).unwrap();
+        let mut cmd = build_env.command(env_bin);
+        let log = dir.path().join("env.log");
+        let status = run_to_log(&mut cmd, "env", &log).unwrap();
+        assert!(status.success(), "env failed: {status}");
+        let mut actual: Vec<String> =
+            fs::read_to_string(&log).unwrap().lines().map(str::to_owned).collect();
+        actual.sort();
+        let mut expected: Vec<String> = build_env
+            .vars()
+            .iter()
+            .map(|(k, v)| format!("{}={}", k.to_string_lossy(), v.to_string_lossy()))
+            .collect();
+        expected.sort();
+        assert!(
+            actual == expected,
+            "run_to_log dropped env_clear(): child saw {} variable(s), expected {} (names: {:?})",
+            actual.len(),
+            expected.len(),
+            actual.iter().map(|l| l.split('=').next().unwrap_or("")).collect::<Vec<_>>()
+        );
     }
 }

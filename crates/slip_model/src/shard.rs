@@ -167,6 +167,9 @@ pub struct Shard {
     /// opener (`spec/verify.md` §2.1 rule (2), §9.3; WP-180 fix round 4);
     /// only for phase `Verify` and status `Ok`.
     pub ownership_pending: Option<crate::ownership::Pending>,
+    /// Section 52 (critical): content id of all pending ownership opener
+    /// evidence for this observer. Only for successful map or verify jobs.
+    pub pending_sites: Option<Digest>,
     /// Section 46: pin sets for each `refuse` claim of `edits`, sorted strictly
     /// ascending by site key (`spec/migrate.md` §8, work package WP-193); only
     /// for phase `Map`, status `Ok`, with `edits` present (`failure` absent),
@@ -212,6 +215,10 @@ pub struct Shard {
     /// in `Verdict::only_pre` / `Verdict::only_post`, with side, display name,
     /// and first-mark position. Report-only: never affects a verdict.
     pub one_sided_derived: Option<crate::verdict::OneSidedDerivedSection>,
+    /// Section 51 (critical): content id of the base image (`IMAG`) observed
+    /// by a pass `k > 1` map job (`spec/edits.md` §8, M4; WP-464). Only for
+    /// phase `Map`; absent for base `T(0)` map jobs and verify shards.
+    pub base_image: Option<Digest>,
 }
 
 /// Section 65 (`made_by`) of a map shard: the producer's half of the round-0 reuse key

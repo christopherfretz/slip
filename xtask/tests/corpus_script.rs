@@ -225,6 +225,7 @@ fn records(store: &Path) -> (Digest, Digest) {
         insertions: slip_model::editset::SetInsertions::default(),
         pins: Vec::new(),
         residue: Vec::new(),
+        flat: None,
     };
     let set_id = st.publish_object(Object::EditSet, &set.to_bytes()).unwrap();
     let (pre, post) = ("int a = 1;\n", "int b = 1;\n");
@@ -345,4 +346,129 @@ fn wp288_an_accepted_run_exits_by_its_candidate_and_names_its_residue() {
     let c = doc.get("candidate").unwrap();
     assert_eq!(c.get("build").and_then(json::Value::as_str), Some("not_run"), "{doc:?}");
     assert_eq!(c.get("tests").and_then(json::Value::as_str), Some("not_run"), "{doc:?}");
+}
+
+#[test]
+fn wp499_corpus_script_closure_and_slice_include_assembly() {
+    let f = Fixture::empty("script-assembly");
+    let (ws, corpus_root) = mini(&f);
+    let src = corpus_root.join("mini/src");
+    let build = corpus_root.join("mini/build");
+    let asm = src.join("fast_asm.S");
+    fs::write(&asm, ".text\n.globl f\nf:\n  ret\n").unwrap();
+    let unit = src.join("a.cpp");
+    let db = format!(
+        "[\n  {{\"directory\":\"{}\",\"file\":\"{}\",\"arguments\":[\"c++\",\"-c\",\"{}\"]}},\n  \
+         {{\"directory\":\"{}\",\"file\":\"{}\",\"arguments\":[\"cc\",\"-c\",\"{}\"]}}\n]\n",
+        build.display(),
+        unit.display(),
+        unit.display(),
+        build.display(),
+        asm.display(),
+        asm.display(),
+    );
+    fs::write(build.join("compile_commands.json"), db).unwrap();
+    fs::write(corpus_root.join("mini/fetch.stamp"), "step fetch\ncommit c1\n").unwrap();
+    fs::write(corpus_root.join("mini/configure.stamp"), "step configure\n").unwrap();
+
+    // Write CMake file-api reply listing a.cpp and fast_asm.S under test target T1.
+    let reply = f.path("file-api-reply");
+    fs::create_dir_all(&reply).unwrap();
+    fs::write(reply.join("index-1.json"), r#"{"reply":{"codemodel-v2":{"jsonFile":"cm.json"}}}"#)
+        .unwrap();
+    fs::write(
+        reply.join("cm.json"),
+        r#"{"configurations":[{"targets":[{"id":"t1#","name":"T1","jsonFile":"t1.json"}]}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        reply.join("t1.json"),
+        r#"{"id":"t1#","name":"T1","dependencies":[],"artifacts":[{"path":"bin/T1"}],"sources":[{"path":"a.cpp","compileGroupIndex":0},{"path":"fast_asm.S","compileGroupIndex":0}]}"#,
+    )
+    .unwrap();
+
+    // Minimal fake cmake, make, time, and test binary for baseline build.
+    let tools = f.path("tools");
+    fs::create_dir_all(&tools).unwrap();
+    common::write_executable(
+        &tools.join("cmake"),
+        format!(
+            "#!/bin/sh\nset -eu\nmkdir -p .cmake/api/v1/reply\ncp {}/* .cmake/api/v1/reply/\n\
+             printf '[]\\n' > compile_commands.json\n",
+            reply.display()
+        ),
+    )
+    .unwrap();
+    let tbin = f.path("test-bin");
+    common::write_executable(
+        &tbin,
+        "#!/bin/sh\nout=\"\"\nfor a; do case \"$a\" in --gtest_output=json:*) out=\"${a#--gtest_output=json:}\" ;; esac; done\n\
+         printf '{\"tests\":1,\"testsuites\":[{\"name\":\"S\",\"testsuite\":[{\"name\":\"a\",\"status\":\"RUN\",\"result\":\"COMPLETED\"}]}]}\\n' > \"$out\"\n",
+    )
+    .unwrap();
+    common::write_executable(
+        &tools.join("make"),
+        format!("#!/bin/sh\nset -eu\nmkdir -p bin\ncp {} bin/T1\n", tbin.display()),
+    )
+    .unwrap();
+    common::write_executable(&tools.join("time"), "#!/bin/sh\nshift 3\nexec \"$@\"\n").unwrap();
+
+    // Targets: one with `tests = ["T1"]` (closure paths), one with `only = ["src/"]` (slice path).
+    f.write(
+        "ws/bench/targets.toml",
+        "[mini-tests]\ncorpus = \"mini\"\nfrom = \"a\"\nto = \"b\"\nowned = [\"src\"]\n\
+         tests = [\"T1\"]\ntier = \"manual\"\nstate = \"planned\"\n\n\
+         [mini-slice]\ncorpus = \"mini\"\nfrom = \"a\"\nto = \"b\"\nowned = [\"src\"]\n\
+         only = [\"src/\"]\ntier = \"manual\"\nstate = \"planned\"\n",
+    );
+
+    let (set_id, res_id) = records(&f.path("records"));
+    let slip = f.path("bin/slip");
+    common::make_script(
+        &slip,
+        &format!(
+            "cmd=$1\nshift\nstore=\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in --store) \
+             store=$2; shift ;; esac\n  shift\ndone\ncase \"$cmd\" in\n  plan) mkdir -p \
+             \"$store\" && cp -r {records}/. \"$store/\" && echo \"plan {plan}\" ;;\n  map) echo \
+             \"round 1\" ;;\n  reduce) echo \"edits {set_id}\" ;;\n  check) echo \"state \
+             verified_with_residue\"; echo \"result {res_id}\" ;;\n  *) exit 99 ;;\nesac\n",
+            records = f.path("records").display(),
+            plan = d(1),
+        ),
+    );
+    fs::write(f.path("transform.cpp"), "// transform\n").unwrap();
+
+    let mut path = std::ffi::OsString::from(&tools);
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap_or_default());
+    let env = Env {
+        corpus_dir: Some(corpus_root.into_os_string()),
+        target_dir: Some(f.path("target").into_os_string()),
+        path: Some(path),
+        probe_cache: None,
+    };
+
+    for (label, target, build_flag) in [
+        ("baseline-closure", "mini-tests", true),
+        ("scratch-closure", "mini-tests", false),
+        ("slice", "mini-slice", false),
+    ] {
+        let work = f.path(&format!("work-{label}"));
+        let opts = Options {
+            target: target.to_owned(),
+            transform: f.path("transform.cpp"),
+            work: Some(work.clone()),
+            slip: Some(slip.clone()),
+            build: build_flag,
+            ..Options::default()
+        };
+        let mut out = Vec::new();
+        let _ = script::run(&ws, &opts, &env, &mut out)
+            .unwrap_or_else(|e| panic!("{label}: {e:?}\n{}", String::from_utf8_lossy(&out)));
+        let filtered_db = fs::read_to_string(work.join("compile_commands.json")).unwrap();
+        assert!(
+            filtered_db.contains("fast_asm.S"),
+            "{label}: filtered db must keep fast_asm.S:\n{filtered_db}"
+        );
+    }
 }

@@ -21,6 +21,7 @@ fn checked() -> MigrationReport {
         ambiguity_candidates: BTreeSet::new(),
         parsed_readers: BTreeSet::from([READER]),
         unparsed_files: BTreeSet::new(),
+        failed_spellings: BTreeSet::new(),
     }
 }
 

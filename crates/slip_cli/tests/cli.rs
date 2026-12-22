@@ -770,11 +770,17 @@ fn s7_interrupted_parse() {
     f.write("src/a.cpp", "#include \"pipe.h\"\nint a() { return 0; }\n");
     let made = proc::tool("mkfifo").arg(f.path("src/pipe.h")).status().expect("mkfifo");
     assert!(made.success());
+    let js_fifo = f.path("jobserver.fifo");
+    assert!(proc::tool("mkfifo").arg(&js_fifo).status().expect("mkfifo js").success());
+    let mut js_rw =
+        std::fs::OpenOptions::new().read(true).write(true).open(&js_fifo).expect("open js fifo");
+    std::io::Write::write_all(&mut js_rw, b"++++").unwrap();
     f.db("cdb.json", &[("src/a.cpp", "clang++ -std=c++17 -c src/a.cpp")]);
 
     let mut cmd = proc::program(SLIP);
     cmd.args(["parse", "--db", "cdb.json", "--store", "store", "-j1"])
         .env("KILN_SLIP_CLI_TEST", "1")
+        .env("MAKEFLAGS", format!("-j --jobserver-auth=fifo:{}", js_fifo.display()))
         .current_dir(&f.root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -796,11 +802,15 @@ fn s7_interrupted_parse() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(!gone(worker), "the worker blocks on the pipe");
-    // The brief's worker environment: no `KILN_*` variable of the
-    // coordinator reaches the worker.
+    // The brief's worker environment: no `KILN_*` or `MAKEFLAGS` variable of
+    // the coordinator reaches the worker (WP-524).
     let environ = std::fs::read(format!("/proc/{worker}/environ")).unwrap();
     assert!(environ.split(|&b| b == 0).any(|v| v.starts_with(b"PATH=")), "environ is readable");
     assert!(!environ.split(|&b| b == 0).any(|v| v.starts_with(b"KILN_")), "no KILN_ variable");
+    assert!(
+        !environ.split(|&b| b == 0).any(|v| v.starts_with(b"MAKEFLAGS=")),
+        "no MAKEFLAGS variable in worker environ"
+    );
 
     let sent = proc::tool("kill").args(["-INT", &pid.to_string()]).status().unwrap();
     assert!(sent.success());
@@ -809,6 +819,12 @@ fn s7_interrupted_parse() {
     assert_eq!(status.signal(), Some(2), "killed by SIGINT: {status:?}\n{stdout}\n{stderr}");
     assert!(!stdout.contains("selected "), "no summary: {stdout}");
     assert!(stderr.contains("slip: signal 2: "), "{stderr}");
+    assert_eq!(
+        slip_exec::jobserver::status(&js_fifo).unwrap(),
+        4,
+        "interrupted parse must leave private jobserver pool whole"
+    );
+    drop(js_rw);
 
     wait_until("the worker to be gone", Duration::from_mins(1), || gone(worker));
     let store = f.store();
@@ -824,6 +840,138 @@ fn s7_interrupted_parse() {
     assert_eq!(record.jobs.len(), 1);
     assert_eq!(record.jobs[0].end, End::Cancelled);
     assert_eq!(record.jobs[0].shard, None);
+}
+
+/// WP-524: `slip plan` installs a signal handler before acquiring jobserver
+/// tokens in `build_and_publish`, so `SIGTERM` while blocked reading the
+/// compilation database returns every held FIFO token.
+#[test]
+fn wp524_interrupted_plan_returns_jobserver_tokens() {
+    use std::os::unix::process::ExitStatusExt as _;
+
+    let f = Fixture::new("wp524-plan-sigterm");
+    let js_fifo = f.path("jobserver.fifo");
+    assert!(proc::tool("mkfifo").arg(&js_fifo).status().expect("mkfifo js").success());
+    let mut js_rw =
+        std::fs::OpenOptions::new().read(true).write(true).open(&js_fifo).expect("open js fifo");
+    std::io::Write::write_all(&mut js_rw, b"++++").unwrap();
+    let db_fifo = f.path("cdb.json");
+    assert!(proc::tool("mkfifo").arg(&db_fifo).status().expect("mkfifo db").success());
+
+    let mut cmd = proc::program(SLIP);
+    cmd.args(["plan", "--db", "cdb.json", "--store", "store", "-j3"])
+        .env("MAKEFLAGS", format!("-j --jobserver-auth=fifo:{}", js_fifo.display()))
+        .current_dir(&f.root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut slip = cmd.spawn().unwrap();
+    let stdout = reader(slip.stdout.take().unwrap());
+    let stderr = reader(slip.stderr.take().unwrap());
+    let pid = slip.id();
+
+    // `-j3` acquires 1 implicit token + 2 FIFO tokens before opening `cdb.json`.
+    wait_until("slip plan to hold 2 jobserver tokens", Duration::from_mins(1), || {
+        slip_exec::jobserver::status(&js_fifo).ok() == Some(2)
+    });
+
+    assert!(proc::tool("kill").args(["-TERM", &pid.to_string()]).status().unwrap().success());
+    let status = wait_bounded(&mut slip, Duration::from_mins(1));
+    let (_stdout, stderr) = (stdout.join().unwrap(), stderr.join().unwrap());
+    assert_eq!(status.signal(), Some(15), "killed by SIGTERM: {status:?}\n{stderr}");
+    assert_eq!(
+        slip_exec::jobserver::status(&js_fifo).unwrap(),
+        4,
+        "slip plan must return all held jobserver tokens on SIGTERM"
+    );
+    drop(js_rw);
+}
+
+/// WP-524: `slip declare` installs a signal handler in `enumerate::run` before
+/// acquiring jobserver tokens, so `SIGTERM` while blocked reading a map shard
+/// returns every held FIFO token.
+#[test]
+fn wp524_interrupted_declare_returns_jobserver_tokens() {
+    use std::os::unix::process::ExitStatusExt as _;
+
+    let f = Fixture::new("wp524-declare-sigterm");
+    f.write("src/a.cpp", "namespace legacy { int x; }\n");
+    f.write("rules.txt", "relocate [namespace] legacy => ::acme\nenumerate\n");
+    f.db("cdb.json", &[("src/a.cpp", "clang++ -std=c++17 -c src/a.cpp")]);
+
+    let parse_out = proc::program(SLIP)
+        .args(["parse", "--db", "cdb.json", "--store", "store", "--owned", "src", "-j1"])
+        .current_dir(&f.root)
+        .output()
+        .unwrap();
+    assert!(
+        parse_out.status.success(),
+        "setup slip parse failed: {}",
+        String::from_utf8_lossy(&parse_out.stderr)
+    );
+    let plan_id = String::from_utf8_lossy(&parse_out.stdout)
+        .lines()
+        .find_map(|l| l.strip_prefix("plan "))
+        .expect("plan id")
+        .to_owned();
+
+    // Replace the observer's round-0 map shard with a FIFO so `slip declare`
+    // blocks inside `read_observer_shard` after acquiring jobserver tokens.
+    let shard_dir = f.store().join("shards").join(&plan_id).join("map.0");
+    let shard_path = std::fs::read_dir(&shard_dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.is_file())
+        .expect("round-0 map shard");
+    std::fs::remove_file(&shard_path).unwrap();
+    assert!(proc::tool("mkfifo").arg(&shard_path).status().expect("mkfifo shard").success());
+
+    let js_fifo = f.path("jobserver.fifo");
+    assert!(proc::tool("mkfifo").arg(&js_fifo).status().expect("mkfifo js").success());
+    let mut js_rw =
+        std::fs::OpenOptions::new().read(true).write(true).open(&js_fifo).expect("open js fifo");
+    std::io::Write::write_all(&mut js_rw, b"++++").unwrap();
+
+    let mut cmd = proc::program(SLIP);
+    cmd.args([
+        "declare",
+        "--plan",
+        &plan_id,
+        "--store",
+        "store",
+        "--owned",
+        "src",
+        "--from",
+        "rules.txt",
+        "--out",
+        "decl.out",
+        "-j3",
+    ])
+    .env("MAKEFLAGS", format!("-j --jobserver-auth=fifo:{}", js_fifo.display()))
+    .current_dir(&f.root)
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    let mut slip = cmd.spawn().unwrap();
+    let stdout = reader(slip.stdout.take().unwrap());
+    let stderr = reader(slip.stderr.take().unwrap());
+    let pid = slip.id();
+
+    wait_until("slip declare to hold 2 jobserver tokens", Duration::from_mins(1), || {
+        slip_exec::jobserver::status(&js_fifo).ok() == Some(2)
+    });
+
+    assert!(proc::tool("kill").args(["-TERM", &pid.to_string()]).status().unwrap().success());
+    let status = wait_bounded(&mut slip, Duration::from_mins(1));
+    let (_stdout, stderr) = (stdout.join().unwrap(), stderr.join().unwrap());
+    assert_eq!(status.signal(), Some(15), "killed by SIGTERM: {status:?}\n{stderr}");
+    assert_eq!(
+        slip_exec::jobserver::status(&js_fifo).unwrap(),
+        4,
+        "slip declare must return all held jobserver tokens on SIGTERM"
+    );
+    drop(js_rw);
 }
 
 // ----- the map task (spec/model.md §8.5) ----------------------------------------
@@ -1010,6 +1158,80 @@ fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
     assert_eq!(
         val_fake.get("resource_dir").and_then(json::Value::as_str),
         Some(custom_res.to_str().unwrap())
+    );
+}
+
+/// WP-482: image hashing is demand-driven — standalone `parse` and standalone
+/// `verify` perform zero binary image hashes and never send `ToWorker::Image`.
+#[test]
+fn wp482_standalone_parse_and_verify_perform_zero_image_hashes() {
+    use std::ffi::OsString;
+
+    let f = Fixture::new("wp482-zero-hash");
+    f.db("cdb.json", &[]);
+    let store = f.path("store");
+    let db = f.path("cdb.json");
+    let before = slip_cli::image_hash_count();
+    assert_eq!(before, 0, "no test in cli binary should have hashed the binary");
+
+    // 1. Standalone `slip parse` over an empty database exercises the full
+    //    coordinator setup (`pool_options`, `worker_command`, `pool::run`) with
+    //    zero binary hashes.
+    let parse_args: Vec<OsString> =
+        ["parse", "--db", db.to_str().unwrap(), "--store", store.to_str().unwrap(), "-j", "1"]
+            .iter()
+            .map(OsString::from)
+            .collect();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let inv = slip_cli::args::parse(&parse_args).expect("parse args");
+    let code = slip_cli::commands::dispatch(inv, &mut out, &mut err);
+    assert_eq!(code, std::process::ExitCode::SUCCESS, "{}", String::from_utf8_lossy(&err));
+    assert_eq!(
+        slip_cli::image_hash_count(),
+        0,
+        "standalone parse must perform zero binary image hashes"
+    );
+
+    let plan_id = String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("plan "))
+        .expect("plan line")
+        .to_owned();
+
+    // 2. Standalone `slip verify` over that plan exercises `verify_cmd`
+    //    (`pool_options`, `cached_coordinator_image_identity`, `pool::run_with`)
+    //    with zero binary hashes.
+    let verify_args: Vec<OsString> = [
+        "verify",
+        "--plan",
+        &plan_id,
+        "--store",
+        store.to_str().unwrap(),
+        "--round",
+        "1",
+        "-j",
+        "1",
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let inv = slip_cli::args::parse(&verify_args).expect("verify args");
+    let code = slip_cli::commands::dispatch(inv, &mut out, &mut err);
+    assert_eq!(
+        code,
+        std::process::ExitCode::from(slip_cli::status::INCOMPLETE),
+        "out={}\nerr={}",
+        String::from_utf8_lossy(&out),
+        String::from_utf8_lossy(&err)
+    );
+    assert_eq!(
+        slip_cli::image_hash_count(),
+        0,
+        "standalone verify must perform zero binary image hashes"
     );
 }
 

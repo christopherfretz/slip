@@ -180,6 +180,7 @@ fn check_valid(v: &Verdict) {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -189,6 +190,7 @@ fn check_valid(v: &Verdict) {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     };
     if let Err(e) = shard.validate() {
         panic!("verdict rejected by slip_model: {e}\n{v:?}");
@@ -2254,4 +2256,14 @@ fn wp143_many_groups_and_alternates() {
     let c_rev = compare_groups_with_alternates(&pre_all, &post_all, &rev_alts, &Exemptions::none())
         .expect("unsorted alts");
     assert_eq!(c_rev, c);
+}
+
+#[test]
+fn wp470_an_edit_set_key_alone_is_never_an_entity_exemption() {
+    let whole = slip_model::declared::Declared::new(vec![], vec![key(1)], vec![], vec![]).unwrap();
+    let pre = [decl("/a.h", &[u(1, 1)])];
+    let post = [decl("/a.h", &[u(1, 2)])];
+    assert_eq!(run(&pre, &post, &Exemptions::from_declared(&whole)), used(&[1]));
+    let scoped = whole.at_edit_sites();
+    assert_eq!(run(&pre, &post, &Exemptions::from_declared(&scoped)), plain(&pre, &post));
 }

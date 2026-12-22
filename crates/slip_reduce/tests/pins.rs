@@ -121,6 +121,7 @@ fn make_shard(
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -130,6 +131,7 @@ fn make_shard(
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     };
     let bytes = shard.to_bytes();
     assert_eq!(Shard::from_bytes(&bytes).unwrap(), shard);

@@ -1,34 +1,131 @@
-//! Keep the physical edges needed to withdraw writes without a second fold.
-use super::{BarrierKind, BlockAcc, Digest, EntityInfo, MigrateRule};
+//! The ladder pass records two different graphs. Only shared text and the
+//! language's required same-side links propagate a stay. A lookup is an
+//! alternative for the judge at its recorded site, never an edge of that graph.
+
+use super::{BlockAcc, EntityInfo, choose_row_repair, row_is_alive};
+use slip_model::Digest;
+use slip_model::designator::Designator;
+use slip_model::edits::TokenRange;
+use slip_model::migrate::{BarrierKind, HoldClass, HoldRow, ReadingFact};
 use std::collections::{BTreeMap, BTreeSet};
 
+type ByExtent<T> = BTreeMap<Vec<u8>, BTreeMap<(u64, u64), T>>;
 type Links = BTreeMap<Digest, BTreeSet<Digest>>;
 
 #[derive(Clone, Debug, Default)]
 pub struct Physical {
     links: Links,
-    pub declarations: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
-    pub names: BTreeMap<Digest, String>,
+    reaches: Vec<(Vec<u8>, HoldRow)>,
+    labels: BTreeMap<Digest, String>,
+    written: ByExtent<BTreeSet<Digest>>,
+    /// Name tokens of owned, file-written tags. Only a judge diagnostic
+    /// on the token can turn one into a new comparison site.
+    pub tags: ByExtent<BTreeSet<Digest>>,
+    pub anchors: ByExtent<Option<(u64, u64)>>,
+    pub declarations: BTreeMap<Vec<u8>, Vec<Written>>,
+    pub names: BTreeMap<Digest, (Vec<Vec<u8>>, Designator)>,
+    pub lookups: BTreeMap<Vec<u8>, BTreeMap<u64, Vec<HoldRow>>>,
+}
+
+/// One member extent, regardless of observer count or template expansion
+/// multiplicity. The closing brace is an insertion anchor only for a simple,
+/// file-written root opening.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Written {
+    pub lo: u64,
+    pub hi: u64,
+    pub keys: BTreeSet<Digest>,
+    pub root_name: Option<(u64, u64)>,
+    pub root_close: Option<(u64, u64)>,
 }
 
 impl Physical {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "borrow existing fold tables without rebuilding them"
+    )]
     pub(super) fn record(
-        rule: &MigrateRule,
+        &mut self,
+        options: &super::FoldOptions,
+        writable: &super::macro_openings::Decisions,
         blocks: &BTreeMap<Vec<u8>, BTreeMap<u64, BlockAcc>>,
+        readings: &BTreeMap<Vec<u8>, Vec<(ReadingFact, u32)>>,
         entities: &BTreeMap<Digest, EntityInfo>,
         links: &Links,
-    ) -> Self {
-        let mut table = Self::default();
-        for (&a, bs) in links {
-            for &b in bs {
-                table.tie(a, b);
+        holds: &[(Vec<u8>, HoldRow)],
+    ) -> BTreeMap<Digest, (Vec<u8>, u64)> {
+        let rule = &options.rule;
+        for (&key, info) in entities {
+            self.labels.insert(key, info.name.clone());
+            if let Some(d) = &info.designator {
+                self.names.insert(key, (info.namespace_path.clone(), d.clone()));
             }
         }
+        for (&a, bs) in links {
+            for &b in bs {
+                self.tie(a, b);
+            }
+        }
+        for (file, row) in holds {
+            if row.class == HoldClass::HReach {
+                self.reaches.push((file.clone(), row.clone()));
+            } else {
+                self.lookups
+                    .entry(file.clone())
+                    .or_default()
+                    .entry(row.site)
+                    .or_default()
+                    .push(row.clone());
+            }
+        }
+        let mut unwritable = BTreeMap::new();
         for (file, openings) in blocks {
-            for b in openings.values() {
+            let mut spans = BTreeMap::new();
+            let mut macros = BTreeSet::new();
+            let mut names = BTreeMap::new();
+            for (rf, _) in readings.get(file).into_iter().flatten() {
+                for role in rf.instances.iter().flat_map(|i| &i.roles) {
+                    if role.spelled && rf.path_of(role) == rule.from {
+                        names.insert(role.open, role.name);
+                    }
+                    if !role.spelled && rf.path_of(role) == rule.from {
+                        macros.insert(role.open);
+                    }
+                }
+            }
+            for (&open, b) in openings {
                 if !b.views.iter().any(|(path, _)| path.starts_with(&rule.from)) {
                     continue;
                 }
+                // The root name (including a macro spelling of the first
+                // component of namespace a::b) cannot be rewritten. This
+                // concerns this opening and its descendants only. Reopenings
+                // elsewhere share no text and can still move.
+                let root = b.views.iter().any(|(path, inc)| path == &rule.from && !inc);
+                let can_cut = options.wraps == super::Wraps::Wired
+                    && rule.from.len() == 1
+                    && rule.to.len() == 1
+                    && writable.cause(file, open) == "rename_projection"
+                    && openings.range(open..b.close_offset).any(|(_, inner)| {
+                        inner.members.iter().any(|m| open < m.lo && m.lo < b.body_hi)
+                    });
+                if !can_cut
+                    && (macros.contains(&open)
+                        || (root && (open == b.body_lo || b.body_hi == b.close_offset)))
+                {
+                    for (_, inner) in openings.range(open..b.close_offset) {
+                        for m in &inner.members {
+                            unwritable.entry(m.key).or_insert_with(|| (file.clone(), open));
+                        }
+                    }
+                }
+                let anchor = (root
+                    && options.ownership.is_owned(file)
+                    && b.views.len() == 1
+                    && !b.bounds_conflict
+                    && b.body_hi < b.close_offset
+                    && !macros.contains(&open))
+                .then_some((b.body_hi, b.close_offset));
                 for m in &b.members {
                     if b.barriers
                         .iter()
@@ -36,14 +133,38 @@ impl Physical {
                     {
                         continue;
                     }
-                    table.declarations.entry(file.clone()).or_default().insert(m.key);
-                    if let Some(info) = entities.get(&m.key) {
-                        table.names.entry(m.key).or_insert_with(|| info.name.clone());
+                    let row = spans.entry((m.lo, m.hi)).or_insert_with(|| Written {
+                        lo: m.lo,
+                        hi: m.hi,
+                        keys: BTreeSet::new(),
+                        root_close: anchor,
+                        root_name: anchor.and_then(|_| names.get(&open).copied().flatten()),
+                    });
+                    if row.root_close != anchor {
+                        row.root_close = None;
+                        row.root_name = None;
                     }
+                    row.keys.insert(m.key);
                 }
             }
+            self.declarations.insert(file.clone(), spans.into_values().collect());
         }
-        table
+        unwritable
+    }
+
+    /// Diagnostic name for a stay and the pin that caused it.
+    pub fn label(&self, key: &Digest) -> Option<&str> {
+        self.labels.get(key).map(String::as_str)
+    }
+
+    /// Potential calls outside the compilation database supply no repair.
+    pub fn reach_lost(&self, stays: &dyn Fn(&Digest) -> bool) -> Vec<super::AdlReachLost> {
+        super::collect_reach(
+            &self.reaches,
+            stays,
+            &|k| self.labels.get(k).cloned().unwrap_or_default(),
+            true,
+        )
     }
 
     /// Record the same-side constraint of a primary and its dependent.
@@ -62,5 +183,130 @@ impl Physical {
             }
         }
         seen
+    }
+
+    /// No guess by name or by file. Only the lookup rows inside this
+    /// refuted range may supply a route, and a live row needs no repair.
+    pub fn broken<'a>(
+        &'a self,
+        path: &[u8],
+        lo: u64,
+        hi: u64,
+        stays: &'a dyn Fn(&Digest) -> bool,
+    ) -> impl Iterator<Item = &'a HoldRow> {
+        self.lookups
+            .get(path)
+            .into_iter()
+            .flat_map(move |rows| rows.range(lo..hi))
+            .flat_map(|(_, rows)| rows)
+            .filter(move |row| !row_is_alive(row, stays))
+    }
+
+    pub fn co_location(
+        &self,
+        path: &[u8],
+        lo: u64,
+        hi: u64,
+        stays: &dyn Fn(&Digest) -> bool,
+    ) -> Option<Vec<Digest>> {
+        self.broken(path, lo, hi, stays)
+            .filter_map(|row| choose_row_repair(row, stays))
+            .min_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
+    }
+
+    /// Merge identical extents across observers. Conflicting anchors
+    /// make the declaration unavailable as an insertion target.
+    pub fn add_written(&mut self, bytes: &[u8]) -> Result<(), slip_model::wire::Error> {
+        let mut d = slip_model::wire::Decoder::new(bytes);
+        for _ in 0..d.count()? {
+            let path = d.bytes()?;
+            let span = (d.uv()?, d.uv()?);
+            let pair = (d.uv()?, d.uv()?);
+            let anchors = (pair != (0, 0)).then_some(pair);
+            if d.bool()? {
+                let key = d.digest()?;
+                let tag = (d.uv()?, d.uv()?);
+                if tag != (0, 0) {
+                    self.tags.entry(path.to_vec()).or_default().entry(tag).or_default().insert(key);
+                }
+                self.written.entry(path.to_vec()).or_default().entry(span).or_default().insert(key);
+            }
+            self.anchors
+                .entry(path.to_vec())
+                .or_default()
+                .entry(span)
+                .and_modify(|old| {
+                    if *old != anchors {
+                        *old = None;
+                    }
+                })
+                .or_insert(anchors);
+        }
+        d.finish()
+    }
+
+    /// The two inventories can see different writers. Walk their union in
+    /// source order, outermost first for equal starts. Only an intervening
+    /// writer outside the physical closure separates consecutive cuts.
+    pub fn wrap_runs(
+        &self,
+        path: &[u8],
+        row: &Written,
+        closed: &BTreeSet<Digest>,
+    ) -> Option<Vec<[TokenRange; 2]>> {
+        let (_, start) = row.root_name?;
+        let (end, _) = row.root_close?;
+        let members = self.declarations.get(path)?.iter().map(|m| ((m.lo, m.hi), &m.keys));
+        let writers =
+            self.written.get(path).into_iter().flatten().map(|(&span, keys)| (span, keys));
+        let mut spans: Vec<_> =
+            members.chain(writers).filter(|&((lo, hi), _)| lo < end && start < hi).collect();
+        spans.sort_unstable_by_key(|&((lo, hi), _)| (lo, std::cmp::Reverse(hi)));
+        let anchors = self.anchors.get(path)?;
+        let mut runs = Vec::new();
+        let mut current: Option<[TokenRange; 2]> = None;
+        let mut other_end = start;
+        for ((lo, hi), keys) in spans {
+            if keys.is_disjoint(closed) {
+                if let Some(run) = current.take() {
+                    if lo < run[1].hi {
+                        return None;
+                    }
+                    runs.push(run);
+                }
+                other_end = other_end.max(hi);
+                continue;
+            }
+            if !keys.is_subset(closed) || lo < other_end || hi > end {
+                return None;
+            }
+            // A contained member needs no insertion of its own.
+            if current.as_ref().is_some_and(|run| hi <= run[1].hi) {
+                continue;
+            }
+            let (after, before) = (*anchors.get(&(lo, hi))?)?;
+            let last = TokenRange { lo: before, hi };
+            if let Some(run) = &mut current {
+                run[1] = last;
+            } else {
+                current = Some([TokenRange { lo, hi: after }, last]);
+            }
+        }
+        runs.extend(current);
+        (!runs.is_empty()).then_some(runs)
+    }
+
+    /// One vote per physical declaration, even when several entities share
+    /// its text. A declaration moves only if all its owned unit keys move.
+    pub fn census(&self, movers: &[Digest], stayers: &[Digest]) -> (u64, u64) {
+        let mut counts = (0, 0);
+        for keys in self.written.values().flat_map(BTreeMap::values) {
+            if keys.iter().any(|k| stayers.binary_search(k).is_ok()) {
+                counts.1 += 1;
+            } else if keys.iter().any(|k| movers.binary_search(k).is_ok()) {
+                counts.0 += 1;
+            }
+        }
+        counts
     }
 }

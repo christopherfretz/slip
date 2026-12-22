@@ -38,8 +38,8 @@ use slip_model::overlay::ObligationAt;
 use slip_model::relaxed::{CHANGED_EXPOSED, CHANGED_OWNED, UnwitnessedPattern};
 use slip_model::text_escape::escape;
 use slip_model::verdict::{
-    BlameClass, ByOutcome, Finding, FindingKind, NotWaived, OneSidedDerivedSection, OneSidedSide,
-    Site, Verdict, VerdictKind, Where,
+    AttemptBlame, BlameClass, ByOutcome, Finding, FindingKind, NotWaived, OneSidedDerivedSection,
+    OneSidedSide, Site, Verdict, VerdictKind, Where,
 };
 use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
 
@@ -47,6 +47,7 @@ use crate::ownership::{ConflictKind, OwnershipFoldResult, UnkeyableKind};
 use crate::spelling::{Fold, Outcome};
 
 pub mod acceptance;
+mod created;
 pub mod migration;
 
 /// The report's format name (§7.1).
@@ -229,6 +230,13 @@ fn group_detail_text(g: &FindingGroup, out: &mut String) {
             let _ = writeln!(out, "  {word} {v}");
         }
     }
+    if let Some(a) = g.attempt {
+        for (word, key) in [("holder", a.holder), ("outer", a.outer)] {
+            if let Some(k) = key {
+                let _ = writeln!(out, "  {word} {k}");
+            }
+        }
+    }
 }
 
 /// What a listed finding's shard says of it: its cause (section 66,
@@ -238,17 +246,15 @@ struct About<'a> {
     cause: Option<&'a str>,
     field: Option<&'a str>,
     reason: Option<&'a str>,
+    attempt: Option<AttemptBlame>,
 }
 
 /// The field and reason of each listed finding of `verdict`, from
 /// `shard`'s `blame` section (§4 step 5 "Blame", WP-287), in the
 /// verdict's order; `None` for a finding the section does not list, or
 /// without the section.
-fn finding_blame<'a>(
-    shard: Option<&'a Shard>,
-    verdict: &Verdict,
-) -> Vec<(Option<&'a str>, Option<&'a str>)> {
-    let mut out = vec![(None, None); verdict.findings.len()];
+fn finding_blame<'a>(shard: Option<&'a Shard>, verdict: &Verdict) -> Vec<About<'a>> {
+    let mut out = vec![About::default(); verdict.findings.len()];
     if let Some(b) = shard.and_then(|s| s.blame.as_ref()) {
         for (list, reason) in [(&b.fields, false), (&b.reasons, true)] {
             for f in list {
@@ -256,11 +262,16 @@ fn finding_blame<'a>(
                 let slot = usize::try_from(f.finding).ok().and_then(|at| out.get_mut(at));
                 if let (Some(name), Some(slot)) = (name, slot) {
                     if reason {
-                        slot.1 = Some(name.as_str());
+                        slot.reason = Some(name.as_str());
                     } else {
-                        slot.0 = Some(name.as_str());
+                        slot.field = Some(name.as_str());
                     }
                 }
+            }
+        }
+        for a in &b.attempts {
+            if let Some(slot) = usize::try_from(a.finding).ok().and_then(|at| out.get_mut(at)) {
+                slot.attempt = Some(*a);
             }
         }
     }
@@ -345,11 +356,23 @@ fn migration_finding_keys(findings: &[Finding]) -> impl Iterator<Item = Digest> 
     findings.iter().filter(move |f| direct.contains(&f.kind)).filter_map(|f| f.key)
 }
 
-/// §7.1, §7.2 (WP-342): a shard's section 49 agrees with its verdict and
-/// counters. Only matched pending defaults can waive direct indeterminacies.
-/// `verify.outcome.waived` is the section's `keys`; a shard without the
-/// section has no `verify.outcome.waived`. Section 49's own invariants
-/// (a `mismatch` verdict whose `total` is `keys`) are the decoder's.
+/// Rule S and pending defaults account for disjoint kinds. Check the
+/// uncapped counts even when the verdict lists only a few findings.
+fn waiver_counts_agree(counts: &[u64; 8], defaults: u64, sites: u64, total: u64) -> bool {
+    let derived = counts[kind_index(FindingKind::DerivedIndeterminate)];
+    let changes = counts[kind_index(FindingKind::Changed)]
+        .checked_add(counts[kind_index(FindingKind::DerivedChanged)]);
+    counts[kind_index(FindingKind::Indeterminate)] == defaults
+        && changes == Some(sites)
+        && derived.checked_add(defaults).and_then(|n| n.checked_add(sites)) == Some(total)
+}
+
+/// §7.1, §7.2 (WP-342, WP-291, WP-486). Section 49 covers every finding.
+/// Only matched pending defaults can waive direct indeterminacies and
+/// only Rule S can waive direct or derived changes. The waived count must be the
+/// section's key count. Without the section there is no waived count,
+/// though Rule S may still have accepted sites. The decoder checks
+/// section 49 against the mismatch verdict and its total.
 fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Result<(), String> {
     let waived = counter(shard, "verify.outcome.waived");
     let Some(b) = &shard.by_outcome else {
@@ -365,12 +388,11 @@ fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Res
         .iter()
         .find(|w| w.cause == crate::outcome::DEFAULT_PENDING && w.kind == "default_argument")
         .map_or(0, |w| w.keys);
-    if counts[kind_index(FindingKind::Indeterminate)] != defaults
-        || counts[kind_index(FindingKind::DerivedIndeterminate)].checked_add(defaults)
-            != Some(verdict.total)
-    {
+    let sites = counter(shard, SITES_ACCEPTED_COUNTER).unwrap_or(0);
+    if !waiver_counts_agree(counts, defaults, sites, verdict.total) {
         return Err(
-            "the shard's by_outcome section disagrees with its indeterminate counts".to_owned()
+            "the shard's by_outcome section disagrees with its indeterminate or accepted site counts"
+                .to_owned(),
         );
     }
     if waived != Some(b.keys) {
@@ -643,6 +665,7 @@ struct FindingGroup {
     /// section does not list it.
     field: Option<String>,
     reason: Option<String>,
+    attempt: Option<AttemptBlame>,
 }
 
 /// The run's determinate findings of one class (§7.1 `classes`, WP-287).
@@ -838,6 +861,7 @@ struct StaleAt {
 /// matched a key of it, and their opener.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingAt {
+    pub sites: Option<Digest>,
     pub observer: Digest,
     pub main: Vec<u8>,
     pub pending: slip_model::ownership::Pending,
@@ -917,6 +941,18 @@ pub const NOMINATIONS_COUNTER: &str = "verify.findings.nominations";
 /// reason `string_qualified_name`); written only when not 0.
 pub const STRING_QUALIFIED_COUNTER: &str = "verify.strings.qualified_name";
 
+/// §4.5, §7.2 (Rule S, WP-291): the `derived_changed` findings of a
+/// specialisation's definition that the verify job accepted by outcome
+/// because the pattern holds a declared site and the specialisation,
+/// holed at it, is aligned; written only when not 0. The observer is by
+/// outcome at best (§7.4 `declared_site`).
+pub const SITES_ACCEPTED_COUNTER: &str = "verify.sites.accepted";
+
+/// §7.2 (WP-291): the prefix of the counters of the specialisations that
+/// hold a declared site and that Rule S did not accept, by reason
+/// (`verify.sites.refused.<reason>`); written only when not 0.
+pub const SITES_REFUSED_PREFIX: &str = "verify.sites.refused.";
+
 /// §7.2 (WP-255): of the nominations, the findings of dropped nominations
 /// (`outcome::dropped_directives`) whose post-image directives Kiln answers
 /// with no witness reaching a moved declaration (nothing looks a moved
@@ -973,9 +1009,11 @@ struct ReadOnlyCutFold {
     all: CutFiles,
     /// The cutter's files folded only over the shards of `mismatch` or
     /// stale observers that listed it: the text note's lists (§9.4, PR #69
-    /// fix round 4). Whether an observer is `mismatch` or stale is final
-    /// when its shard is added, so this fold is order-independent too.
+    /// fix round 4).
     affected: CutFiles,
+    /// Staleness due to a created import can be discharged by a later
+    /// reader. Include these files only if that reader stays affected.
+    pending: Vec<(u64, slip_model::ownership::ReadOnlyCut)>,
 }
 
 /// One cutter's `entered` and `tainted` files, folded over some shards
@@ -1173,6 +1211,27 @@ struct ByOutcomeAt {
 
 type OutcomeObservers<'a> = BTreeMap<u64, (Option<&'a ByOutcomeAt>, u64)>;
 
+/// The authority recorded by the declaration, independent of which
+/// places the worker could map (§2.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChangedScope {
+    WholeEntity,
+    Site,
+}
+
+impl ChangedScope {
+    fn of(declared: &Declared) -> Self {
+        if declared.site_scoped() { Self::Site } else { Self::WholeEntity }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::WholeEntity => "whole_entity",
+            Self::Site => "site",
+        }
+    }
+}
+
 /// The report of one run (§7.1), built one observer at a time.
 #[derive(Clone, Debug)]
 pub struct Report {
@@ -1196,6 +1255,7 @@ pub struct Report {
     /// The stale pairs by `(rule, plan position)`.
     stale: BTreeMap<(u64, u64), StaleAt>,
     stale_count: usize,
+    imports: created::Imports,
     /// `stale` flattened, made on demand and dropped by `add`.
     stale_flat: OnceCell<Vec<Stale>>,
     /// The fold's outcomes, made on demand and dropped by `add`.
@@ -1203,6 +1263,7 @@ pub struct Report {
     /// The observer and main file of every plan position that became the
     /// `first` of an obligation's failure.
     firsts: BTreeMap<usize, (Digest, Vec<u8>)>,
+    scope: ChangedScope,
     changed: Vec<Digest>,
     created: Vec<Digest>,
     removed: Vec<Digest>,
@@ -1272,6 +1333,13 @@ pub struct Report {
     /// how many (the sum of `Accepted.strings`). Each is accepted by outcome
     /// at best, never strict (§7.4 `strings_changed`, WP-285).
     strings_by_outcome: BTreeMap<u64, u64>,
+    /// Whole-entity changed exemptions actually used, by plan position
+    /// (§2.2, §7.4). An unused declaration does not lower the tier.
+    entities_by_outcome: BTreeMap<u64, u64>,
+    /// The `mismatch` observers whose shard counts findings Rule S
+    /// accepted (§4.5, [`SITES_ACCEPTED_COUNTER`]), by plan position: how
+    /// many (§7.4 `declared_site`, WP-291).
+    sites_by_outcome: BTreeMap<u64, u64>,
     /// Without a namespace rule, the observers whose shard counts string
     /// sites refused because a mark is a qualified name
     /// ([`STRING_QUALIFIED_COUNTER`]), by plan position: how many (§7.4
@@ -1370,15 +1438,19 @@ pub struct Report {
     first_error_points: BTreeMap<u64, (Vec<u8>, u64)>,
 }
 
+fn initial_use_counts(declared: &Declared) -> BTreeMap<Digest, u64> {
+    declared
+        .changed()
+        .iter()
+        .chain(declared.created())
+        .chain(declared.removed())
+        .map(|&k| (k, 0))
+        .collect()
+}
+
 impl Report {
     pub fn new(header: Header, declared: &Declared) -> Report {
-        let used = declared
-            .changed()
-            .iter()
-            .chain(declared.created())
-            .chain(declared.removed())
-            .map(|&k| (k, 0))
-            .collect();
+        let used = initial_use_counts(declared);
         let rules = declared.rules().rules().len();
         let namespace_rules: Vec<bool> = declared
             .rules()
@@ -1406,9 +1478,11 @@ impl Report {
             overlay: None,
             stale: BTreeMap::new(),
             stale_count: 0,
+            imports: created::Imports::default(),
             stale_flat: OnceCell::new(),
             outcomes: OnceCell::new(),
             firsts: BTreeMap::new(),
+            scope: ChangedScope::of(declared),
             changed: declared.changed().to_vec(),
             created: declared.created().to_vec(),
             removed: declared.removed().to_vec(),
@@ -1439,6 +1513,8 @@ impl Report {
             names: BTreeMap::new(),
             strings: BTreeMap::new(),
             strings_by_outcome: BTreeMap::new(),
+            entities_by_outcome: BTreeMap::new(),
+            sites_by_outcome: BTreeMap::new(),
             string_qualified: BTreeMap::new(),
             identities: None,
             rebuilt,
@@ -2023,6 +2099,14 @@ impl Report {
         if s.verdict.as_ref().is_some_and(|v| v.rules != h.rules) {
             return Err("the shard's verdict was made under other rules than the run's".to_owned());
         }
+        if self.scope == ChangedScope::WholeEntity
+            && s.by_outcome.is_some()
+            && counter(s, "verify.findings.changed").unwrap_or(0) != 0
+        {
+            return Err(
+                "a whole-entity declaration cannot waive a changed finding by site".to_owned()
+            );
+        }
         if s.outcome.status != Status::Failed {
             let want = Binding {
                 overlay: self.overlay.as_ref().map(|o| o.id),
@@ -2083,6 +2167,7 @@ impl Report {
                         ));
                     }
                     named_agrees(u)?;
+                    self.check_imports(u)?;
                 }
                 None => {}
             }
@@ -2264,6 +2349,7 @@ impl Report {
     /// each with its reason as the message. The `rule_use` and `spellings` of an `ok` shard the state table
     /// accepts with a verdict (`verified`, `mismatch`, `unverifiable`) are
     /// read: a stale pair for every `Use` with `direct` or `kept_via` not 0
+    /// after discharging used created imports (§9.2, WP-512)
     /// (WP-111: for a namespace rule too; `kept_via` is never not 0 for
     /// another kind, and would be stale if it were); every rule with a use
     /// is used; every kept key it names is seen by one more observer. The fold reads the
@@ -2431,6 +2517,13 @@ impl Report {
                 self.strings_by_outcome.insert(index, n);
             }
         }
+        // §7.4 `declared_site` (WP-291): the findings Rule S accepted.
+        if state == State::Mismatch
+            && let Some(n) =
+                ours.and_then(|s| counter(s, SITES_ACCEPTED_COUNTER)).filter(|&n| n > 0)
+        {
+            self.sites_by_outcome.insert(index, n);
+        }
         // §7.4 `string_qualified_name` (WP-285): the refusal of a qualified
         // name in a stringized argument, counted apart.
         if !self.relaxed_fold.has_namespace_rule
@@ -2452,7 +2545,9 @@ impl Report {
         if let (Some(stale), Some(cuts)) = (read, ours.and_then(|s| s.read_only_cuts.as_ref()))
             && (stale || state == State::Mismatch)
         {
-            self.fold_read_only_cuts_affected(cuts);
+            let pending = state != State::Mismatch
+                && ours.and_then(|s| s.rule_use.as_ref()).is_some_and(|u| !u.created.is_empty());
+            self.fold_read_only_cuts_affected(cuts, pending.then_some(index));
         }
         let (mut findings, mut indeterminate, mut listed) = (0, 0, 0);
         let (mut direct, mut nominations, mut nominations_clear) = (0, 0, 0);
@@ -2463,6 +2558,11 @@ impl Report {
         if let Some((verdict, counts)) = judged.verdict {
             if matches!(state, State::Verified | State::Mismatch) {
                 for k in &verdict.used {
+                    if self.scope == ChangedScope::WholeEntity
+                        && self.changed.binary_search(k).is_ok()
+                    {
+                        *self.entities_by_outcome.entry(index).or_default() += 1;
+                    }
                     if let Some(n) = self.used.get_mut(k) {
                         *n += 1;
                     }
@@ -2495,9 +2595,8 @@ impl Report {
                 self.listed = self.listed.saturating_add(listed);
                 let causes = finding_causes(ours, verdict);
                 let blame = finding_blame(ours, verdict);
-                for ((f, cause), (field, reason)) in verdict.findings.iter().zip(&causes).zip(blame)
-                {
-                    self.group(index, main, f, About { cause: *cause, field, reason });
+                for ((f, cause), about) in verdict.findings.iter().zip(&causes).zip(blame) {
+                    self.group(index, main, f, About { cause: *cause, ..about });
                 }
                 classes = ours
                     .and_then(|s| s.blame.as_ref())
@@ -2902,7 +3001,12 @@ impl Report {
         // whatever the verdict (`ours` refused it under no rule), after
         // the one check that can refuse the shard.
         if let Some(p) = &s.ownership_pending {
-            let at = PendingAt { observer: *observer, main: main.to_vec(), pending: p.clone() };
+            let at = PendingAt {
+                sites: s.pending_sites,
+                observer: *observer,
+                main: main.to_vec(),
+                pending: p.clone(),
+            };
             self.ownership_pending.insert(index, at);
         }
         // Section 47 (WP-180 limit (iii) option (c)) and the predefine-only
@@ -2930,6 +3034,10 @@ impl Report {
         }
         if let (true, Some(u)) = (fold, &s.rule_use) {
             is_stale = self.fold_rule_use(index, observer, main, u);
+            if !u.created.is_empty() {
+                self.fold_imports(index, u, s);
+                is_stale = u.uses.iter().any(|x| self.stale.contains_key(&(x.rule, index)));
+            }
         }
         // WP-143 Item 5: informational surplus counts over `verified` and
         // `mismatch` shards, folded per rule.
@@ -3209,6 +3317,7 @@ impl Report {
                     cause: about.cause.map(str::to_owned),
                     field: about.field.map(str::to_owned),
                     reason: about.reason.map(str::to_owned),
+                    attempt: about.attempt,
                 };
                 self.groups.insert(id, g);
             }
@@ -3230,6 +3339,7 @@ impl Report {
                     g.cause = about.cause.map(str::to_owned);
                     g.field = about.field.map(str::to_owned);
                     g.reason = about.reason.map(str::to_owned);
+                    g.attempt = about.attempt;
                 }
             }
         }
@@ -3246,6 +3356,7 @@ impl Report {
         let states = if self.any_bad
             || !self.pattern_residue().is_empty()
             || !self.strings_by_outcome.is_empty()
+            || !self.entities_by_outcome.is_empty()
         {
             RunVerdict::NotVerified
         } else if self.selected > 0 && self.all_good {
@@ -3479,13 +3590,15 @@ impl Report {
         observers.push(("indeterminate_only", uv(self.indeterminate_only)));
         observers.push(("verified_by_outcome", uv(outcome_count)));
         if self.pattern_premise.requested {
-            let residue = self
-                .pattern_residue()
-                .keys()
-                .filter(|pos| !self.not_verified.contains_key(pos))
-                .count() as u64;
             let verified = if self.closed_world_complete() {
-                self.states[State::Verified.index()] - residue
+                self.accepted
+                    .iter()
+                    .filter(|(pos, (_, _, state))| {
+                        *state == State::Verified
+                            && !self.pattern_residue().contains_key(pos)
+                            && !self.entities_by_outcome.contains_key(pos)
+                    })
+                    .count() as u64
             } else {
                 0
             };
@@ -3520,6 +3633,14 @@ impl Report {
                 if let Some(reason) = &g.reason {
                     members.push(("reason", Value::Str(reason.clone())));
                 }
+                if let Some(a) = g.attempt {
+                    if let Some(k) = a.holder {
+                        members.push(("holder", digest(&k)));
+                    }
+                    if let Some(k) = a.outer {
+                        members.push(("outer", digest(&k)));
+                    }
+                }
                 obj(members)
             })
             .collect();
@@ -3549,6 +3670,9 @@ impl Report {
                 let mut m = vec![("list", Value::Str(e.list.to_owned())), ("key", digest(&e.key))];
                 if let Some(f) = e.file {
                     m.push(("file", bytes(f)));
+                }
+                if e.list == "changed" {
+                    m.push(("scope", Value::Str(self.scope.name().to_owned())));
                 }
                 m.push(("observers", uv(e.observers)));
                 obj(m)
@@ -3589,7 +3713,7 @@ impl Report {
         if self.overlay.is_some() {
             members.push(("overlay_read", self.overlay_read_json()));
         }
-        if self.pattern_premise.declared {
+        if self.pattern_premise.declared || !self.entities_by_outcome.is_empty() {
             members.push(("outcome_verdict", Value::Str(self.outcome_verdict().to_owned())));
         }
         if !outcome.is_empty() {
@@ -4536,7 +4660,7 @@ impl Report {
         let _ = writeln!(out, "mismatch indeterminate_only {}", self.indeterminate_only);
         let outcome = self.outcome_observers();
         let _ = writeln!(out, "mismatch verified_by_outcome {}", outcome.len());
-        if self.pattern_premise.declared {
+        if self.pattern_premise.declared || !self.entities_by_outcome.is_empty() {
             let _ = writeln!(out, "outcome_verdict {}", self.outcome_verdict());
         }
         let groups = self.sorted_groups();
@@ -4662,6 +4786,10 @@ impl Report {
     /// The `exemption` lines of [`Report::to_text`].
     fn exemptions_text(&self, out: &mut String) {
         for e in self.exemptions() {
+            if e.list == "changed" {
+                let scope = self.scope.name();
+                let _ = writeln!(out, "declared {scope} {}", short(&e.key));
+            }
             match e.file {
                 None => {
                     let _ = writeln!(
@@ -5072,9 +5200,18 @@ impl Report {
     /// cutter's `affected` files, the text note's lists (§9.4; PR #69 fix
     /// round 4). Called after [`Report::fold_read_only_cuts`] for the same
     /// shard, so every cutter has its slot.
-    fn fold_read_only_cuts_affected(&mut self, section: &slip_model::ownership::ReadOnlyCuts) {
+    fn fold_read_only_cuts_affected(
+        &mut self,
+        section: &slip_model::ownership::ReadOnlyCuts,
+        pending: Option<u64>,
+    ) {
         for c in &section.cuts {
-            self.read_only_cuts.entry(c.file.clone()).or_default().affected.add(c);
+            let slot = self.read_only_cuts.entry(c.file.clone()).or_default();
+            if let Some(index) = pending {
+                slot.pending.push((index, c.clone()));
+            } else {
+                slot.affected.add(c);
+            }
         }
     }
 
@@ -5138,7 +5275,12 @@ impl Report {
             let mut details = Vec::new();
             // The lists fold only the shards of `mismatch` or stale
             // observers (`affected`), the scope the note names (§9.4).
-            let a = &c.affected;
+            let mut a = std::borrow::Cow::Borrowed(&c.affected);
+            for (index, cut) in &c.pending {
+                if affected(index) {
+                    a.to_mut().add(cut);
+                }
+            }
             if !a.entered.is_empty() || unknown {
                 details.push(format!(
                     "entered: {}",
@@ -5841,6 +5983,70 @@ fn format_cut_files(files: &BTreeSet<Vec<u8>>, more: u64, unknown: bool) -> Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Counts by kind already rejects an impossible sum over all eight
+    // kinds. Exercise each independent tier check directly as well.
+    fn waiver_counts(defaults: u64, sites: u64, derived: u64) -> [u64; 8] {
+        [0, 0, 0, defaults, sites, derived, 0, 0]
+    }
+
+    #[test]
+    fn wp486_mixed_default_count_must_match_in_both_directions() {
+        for found in [1, 3] {
+            assert!(!waiver_counts_agree(&waiver_counts(found, 3, 4), 2, 3, 9));
+        }
+    }
+
+    #[test]
+    fn wp486_mixed_site_count_must_match_in_both_directions() {
+        for found in [2, 4] {
+            assert!(!waiver_counts_agree(&waiver_counts(2, found, 4), 2, 3, 9));
+        }
+    }
+
+    #[test]
+    fn wp486_direct_and_derived_counts_are_both_exact() {
+        for (direct, derived) in [(1, 2), (0, 3), (3, 0)] {
+            let mut counts = waiver_counts(2, derived, 4);
+            counts[0] = direct;
+            assert!(waiver_counts_agree(&counts, 2, 3, 9));
+            for index in [0, 4] {
+                let mut wrong = counts;
+                wrong[index] += 1;
+                assert!(!waiver_counts_agree(&wrong, 2, 3, 9));
+                if counts[index] > 0 {
+                    wrong[index] -= 2;
+                    assert!(!waiver_counts_agree(&wrong, 2, 3, 9));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wp486_changed_sum_must_not_saturate_or_wrap() {
+        let mut counts = waiver_counts(0, 1, 0);
+        counts[0] = u64::MAX;
+        assert!(!waiver_counts_agree(&counts, 0, u64::MAX, u64::MAX));
+        assert!(!waiver_counts_agree(&counts, 0, 0, 0));
+    }
+
+    #[test]
+    fn wp486_mixed_waiver_total_must_match_in_both_directions() {
+        let counts = waiver_counts(2, 3, 4);
+        assert!(waiver_counts_agree(&counts, 2, 3, 9));
+        for total in [8, 10] {
+            assert!(!waiver_counts_agree(&counts, 2, 3, total));
+        }
+    }
+
+    #[test]
+    fn wp486_mixed_waiver_total_checks_each_addition() {
+        let max = u64::MAX;
+        assert!(waiver_counts_agree(&waiver_counts(1, 2, max - 3), 1, 2, max));
+        // The first addition wraps to zero or the second wraps to one.
+        assert!(!waiver_counts_agree(&waiver_counts(1, 1, max), 1, 1, 1));
+        assert!(!waiver_counts_agree(&waiver_counts(1, 2, max - 1), 1, 2, 1));
+    }
 
     fn finding(kind: FindingKind, key: Option<Digest>) -> Finding {
         Finding {
