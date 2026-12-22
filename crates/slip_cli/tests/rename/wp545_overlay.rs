@@ -241,6 +241,7 @@ fn wp545_uncovered_edit_read_through_parent_directory() {
 
 #[test]
 fn wp545_uncovered_edit_read_through_folded_spelling() {
+    // test-scratch: never written: probe the volume only. Tree owns a private directory.
     if common::folding_volume("wp545_uncovered_edit_read_through_folded_spelling").is_none() {
         return;
     }
