@@ -4,6 +4,9 @@ use super::wp463_ladders::rows;
 use super::*;
 
 const SIMPLE: &str = "namespace legacy { int f() {return 42;} } int main() {return legacy::f();}\n";
+// The replan controls need a hard pin even when the old spelling is recoverable.
+const PIN_TWO: &[&str] =
+    &["--site-ladders", "--no-old-spelling-aliases", "--passes", "2", "--assert-flatten-i4"];
 const TWO: &[&str] = &["--site-ladders", "--passes", "2", "--assert-flatten-i4"];
 
 fn run(root: &Path, src: &str, options: &[&str]) -> Value {
@@ -108,7 +111,7 @@ fn wp476_one_parse_job_per_command_for_judge_and_next_survey() {
 fn wp476_only_the_winning_survey_reaches_the_next_pass() {
     let root = test_root("wp476-refuted");
     let src = "namespace legacy { int f() { return 0; } }\n#define DISCARD_PASTE(...)\n#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)\nint main() { return XX(legacy::f()); }\nnamespace legacy { struct S {}; int other(S) { return 1; } }\n";
-    let result = run(&root, src, TWO);
+    let result = run(&root, src, PIN_TWO);
     let [first, next] = rows(&result, "passes") else { panic!("{result:?}") };
     assert_eq!(get_u64(first, "sweeps"), Some(3));
     assert_eq!(get_u64(first.get("refuted_by_cause").unwrap(), "diagnostic"), Some(1));
@@ -194,7 +197,7 @@ fn shared(root: &Path, limit: &str, b: &str, policy: &str, options: &[&str]) -> 
         &command(TEMPLATE, ""),
         policy,
         &[("b.cpp", &command(b, " int h(); ")), ("shared.h", SHARED)],
-        options,
+        &[options, &["--no-old-spelling-aliases"]].concat(),
     )
 }
 
@@ -465,8 +468,9 @@ int main(){return legacy::other();}
     let result = withdraw_then_try(&root, good, TWO);
     let passes = rows(&result, "passes");
     assert_eq!(passes.len(), 2);
-    for pass in passes {
-        assert_eq!(get_str(pass, "state"), Some("banked"));
+    // The replay discards the second bank (WP-511).
+    for (pass, state) in passes.iter().zip(["banked", "stepped_back"]) {
+        assert_eq!(get_str(pass, "state"), Some(state));
         assert_eq!(get_u64(pass, "sweeps"), Some(5));
     }
     let rounds = rows(&result, "rounds");
@@ -588,7 +592,14 @@ namespace sub { namespace acme {int h();}
         ("d.cpp", "#include \"dep/d.h\"\n"),
         ("dep/d.h", "namespace acme { int hook(int); }\n"),
     ];
-    run_with_options(root, limit, main, "", &files, options)
+    run_with_options(
+        root,
+        limit,
+        main,
+        "",
+        &files,
+        &[options, &["--no-old-spelling-aliases"]].concat(),
+    )
 }
 
 #[test]
@@ -706,7 +717,10 @@ int user(){return legacy::pick(0);}
         ("d.cpp", "#include \"dep/d.h\"\n"),
         ("dep/d.h", "namespace acme { int hook(int); }\n"),
     ];
-    let attempt = |options: &[&str]| run_with_options(&root, "6", main, "", &files, options);
+    let attempt = |options: &[&str]| {
+        let options = [options, &["--no-old-spelling-aliases"]].concat();
+        run_with_options(&root, "6", main, "", &files, &options)
+    };
     let one = attempt(&["--site-ladders"]);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { int outer(int x){return x;} }"), "{patch}");
@@ -852,7 +866,7 @@ fn wp476_header_only_second_pass_reads_both_banked_sources() {
         &source(""),
         "",
         &[("b.cpp", &source("int h();")), ("shared.h", SHARED), ("defs.h", &defs)],
-        TWO,
+        PIN_TWO,
     );
     shared_choices(&result, 5, 3);
     let [a, b] = rows(&result, "passes") else { panic!("{result:?}") };

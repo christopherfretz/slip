@@ -2044,6 +2044,13 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   record. On a completed run without changes, replace the final record
   with the published counts.
 
+  **Old spellings ([WP-511](landed/migrate/WP-511.md)).** With site
+  ladders, the summary and harness line include `old_spelling_aliases`
+  (enabled by default) and `alias_count` (distinct published named imports
+  for old spellings). Pass `--no-old-spelling-aliases` with
+  `--site-ladders` to disable that repair. The per-round
+  `site_ladders.aliases` lists its insertions and their requesting sites.
+
   **Ladder counts (WP-495, WP-501).** For each owned unit in a published
   image, use the declarations in the final post-image judgment. The unit
   moved if the judgment saw it in the destination namespace and every
