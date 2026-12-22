@@ -658,7 +658,27 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         fold_opts.bringer_holders =
             BringerHolders { units: bringer_holders.iter().copied().collect() };
 
-        let mut fold_out = match fold(survey_shards, &blob_store, &file_source, &mut fold_opts) {
+        let mut enclosed: BTreeSet<Digest> = BTreeSet::new();
+        let mut folded = fold(survey_shards, &blob_store, &file_source, &mut fold_opts);
+        while a.judged_control
+            && std::env::var_os("M604A").is_some()
+            && let Ok(out) = &folded
+        {
+            let n = enclosed.len();
+            for refusal in out.file_parts.values().flat_map(|f| &f.blocks).flat_map(|b| &b.refusals) {
+                if refusal.kind == slip_model::migrate::BlockRefusalKind::StayNotHonoured {
+                    enclosed.extend(&refusal.pins);
+                }
+            }
+            eprintln!("DBG refold {n} -> {} movers={} took={:?}", enclosed.len(), out.mover_units.len(), round_start.elapsed());
+            if enclosed.len() == n {
+                break;
+            }
+            fold_opts.judged_pins = true;
+            fold_opts.pins = pins.adopted.iter().chain(&enclosed).copied().collect();
+            folded = fold(survey_shards, &blob_store, &file_source, &mut fold_opts);
+        }
+        let mut fold_out = match folded {
             Ok(fo) => fo,
             Err(e) if bank.is_some() => {
                 pass_log.abandon_fold(

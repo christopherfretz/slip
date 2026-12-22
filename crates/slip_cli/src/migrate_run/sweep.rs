@@ -1255,9 +1255,7 @@ impl Projection {
         err: &mut dyn Write,
     ) -> Result<Outcome> {
         if basis.args.judged_control {
-            let pass =
-                control::run(self, basis, first_id, offers, plan, context, &declare, driver, err)?;
-            return Ok(Outcome::Done(pass));
+            return control::run(self, basis, first_id, offers, plan, context, &declare, driver, err);
         }
         let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
         let mut previous_stays = BTreeSet::new();

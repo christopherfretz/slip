@@ -354,6 +354,26 @@ pub(crate) fn verify_pass(
             let pre = diagnostic_pre(store, plan_id, pre_round, &o.id, map, &diagnostics)?;
             report.migration_diagnostics(position, shard, pre.as_deref(), &diagnostics);
         }
+        // MUTANT M604P: hand the ladder record's primary points to the verdict.
+        if std::env::var_os("M604P").is_some()
+            && let (Some(evidence), Some(shard)) = (&evidence, &verify)
+            && let (Some(data), Some(inputs)) = (evidence.diagnosed.get(&o.id), &shard.inputs)
+        {
+            let diagnostics: Vec<_> = data
+                .diagnostics
+                .iter()
+                .filter_map(|d| {
+                    let caret = d.sites.iter().find(|s| s.kind == slip_model::relaxed::SiteKind::Caret)?;
+                    let input = inputs.iter().position(|f| f.path == caret.file.path)?;
+                    Some(slip_model::MigrationDiagnostic {
+                        primary: slip_model::DiagnosticPoint { input, offset: caret.lo },
+                        candidates: Vec::new(),
+                    })
+                })
+                .collect();
+            eprintln!("DBG points {} of {}", diagnostics.len(), data.diagnostics.len());
+            report.migration_diagnostics(position, shard, None, &diagnostics);
+        }
         report.directory_at(position, &o.command.directory);
     }
     let peak = ownership_fold

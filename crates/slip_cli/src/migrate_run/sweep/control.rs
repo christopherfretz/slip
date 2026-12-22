@@ -198,7 +198,7 @@ pub(super) fn run(
     declare: &Declare<'_>,
     driver: &mut Driver,
     err: &mut dyn Write,
-) -> Result<Box<ResultOfPass>> {
+) -> Result<Outcome> {
     let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
     let owned = movers.iter().chain(&plan.stayer_units).copied().collect();
     let complete = complete_map(basis, driver, err)?;
@@ -211,7 +211,7 @@ pub(super) fn run(
         declare,
         driver,
         err,
-        movers,
+        movers: movers.clone(),
         judges: 0,
         steps: BTreeMap::new(),
         written: BTreeSet::new(),
@@ -220,6 +220,7 @@ pub(super) fn run(
         stopped: BTreeMap::new(),
         outside: BTreeSet::new(),
     };
+    let left = basis.args.judge_rounds.saturating_sub(engine.driver.engine_spent);
     let first = if complete {
         engine.prepare(Some(first_id))?
     } else {
@@ -228,11 +229,35 @@ pub(super) fn run(
     let searched = match first {
         Ok(first) => {
             let readers = basis.selected.iter().map(|o| o.id.0).collect();
-            Ok(protocol::run(&mut engine, first, readers, basis.args.judge_rounds)?)
+            Ok(protocol::run(&mut engine, first, readers, left)?)
         }
         Err(why) => Err(why),
     };
     let Engine { counts, judges, outside, unavailable, steps, stopped, .. } = engine;
+    if std::env::var_os("M604C").is_some() {
+        driver.engine_spent += judges;
+        eprintln!("DBG judgments {judges} total {} left {}", driver.engine_spent, left - judges.min(left));
+    }
+    if std::env::var_os("M604C").is_some()
+        && let Ok(result) = &searched
+        && result.stop != protocol::Stop::Published
+    {
+        eprintln!("DBG end stop={} forward={}", result.stop.as_str(), result.forward_stop);
+        if result.forward_stop == "nothing_to_propose"
+            && let Some(c) = &result.control
+        {
+            let pins = judged_pins(basis, &movers, c);
+            if pins.is_empty() {
+                eprintln!("DBG repin none: end");
+            } else if driver.engine_spent >= basis.args.judge_rounds {
+                eprintln!("DBG repin {} but BUDGET spent: end", pins.len());
+            } else {
+                eprintln!("DBG repin {}", pins.len());
+                c.judgment.evidence.frame.restore(&mut p);
+                return Ok(Outcome::Replan(Box::new(Replan { survey: p.survey, pins, trace: p.trace })));
+            }
+        }
+    }
     let (mut winner, mut held, mut gate) = (None, BTreeMap::new(), None);
     let mut refutations = Vec::new();
     let mut trace;
@@ -298,7 +323,79 @@ pub(super) fn run(
     if let Value::Object(fields) = &mut pass.report {
         fields.push(("judged_control".into(), trace));
     }
-    Ok(Box::new(pass))
+    Ok(Outcome::Done(Box::new(pass)))
+}
+
+/// MUTANT. The pins that the ordinary gate's own repair names for this image.
+fn judged_pins(basis: &Basis<'_>, movers: &BTreeSet<Digest>, c: &Control) -> BTreeSet<Digest> {
+    let (m, image) = (&c.judgment.evidence, &c.image);
+    let mains: BTreeMap<_, _> =
+        basis.tracks.iter().map(|t| (t.observer, t.main_path.clone())).collect();
+    let fixed = (BTreeSet::new(), publication::Trials::new(), publication::BroughtKeeps::new());
+    let ask = |v: &publication::Verdict, held: bool| -> BTreeSet<Digest> {
+        let frozen = v.rejected.keys().filter(|_| held).map(|id| {
+            let main_file = mains.get(id).cloned().unwrap_or_default();
+            (*id, slip_reduce::fold::FrozenMapFailure { main_file, round: 0, cause: publication::FROZEN_CAUSE.to_owned() })
+        });
+        let got = publication::repairs(
+            &image.set, &image.overlay, v,
+            (&fixed.0, &basis.fold.stay_set, &fixed.1),
+            &frozen.collect(), (&mains, &fixed.2), (0, false),
+        );
+        got.pins.intersection(movers).copied().collect()
+    };
+    let v = &m.verdict;
+    let show = |id: &Digest| String::from_utf8_lossy(mains.get(id).map_or(b"?", |p| p)).into_owned();
+    for issue in &v.issues {
+        eprintln!("DBG issue {} entity={:?}", issue.cause, issue.entity.map(|e| e.to_string()));
+    }
+    for id in c.rejected() {
+        if !v.rejected.contains_key(&Digest(id)) {
+            eprintln!("DBG engine-only rejection {} rows={}", show(&Digest(id)), c.judgment.readers[&id].rows.len());
+        }
+    }
+    let pins = ask(v, false);
+    let mut declared = BTreeSet::new();
+    if pins.is_empty() && std::env::var_os("M604D").is_some() {
+        let table = basis.fold.physical.as_ref().expect("ladder fold");
+        for (id, rejection) in &v.rejected {
+            for &(file, at) in &rejection.points {
+                let Some(file) = image.overlay.files.get(file) else { continue };
+                let before = file.spans.iter().filter(|s| s.post_hi <= at).max_by_key(|s| s.post_hi);
+                let pre = before.map_or(at, |s| at - s.post_hi + s.pre_hi);
+                let rows = table.declarations.get(&file.path).into_iter().flatten();
+                let Some(least) = rows.filter(|w| w.lo <= pre && pre < w.hi).min_by_key(|w| w.hi - w.lo) else {
+                    eprintln!("DBG nodecl reader={} row={}:{pre}", show(id), String::from_utf8_lossy(&file.path));
+                    continue;
+                };
+                for key in least.keys.intersection(movers) {
+                    eprintln!("DBG cause decl {key} reader={} row={}:{pre}", show(id), String::from_utf8_lossy(&file.path));
+                    declared.insert(*key);
+                }
+            }
+        }
+    }
+    let named = !declared.is_empty();
+    let pins = if named { declared } else { pins };
+    let held = pins.is_empty();
+    let pins = if held { ask(v, true) } else { pins };
+    for (id, rejection) in v.rejected.iter().filter(|_| !named) {
+        let mut one = v.clone();
+        one.issues.clear();
+        one.rejected.retain(|o, _| o == id);
+        if held {
+            eprintln!("DBG cause tier2 {} pins={}", show(id), ask(&one, true).len());
+            continue;
+        }
+        for &(file, at) in &rejection.points {
+            one.rejected.get_mut(id).unwrap().points = vec![(file, at)];
+            let path = image.overlay.files.get(file).map(|f| String::from_utf8_lossy(&f.path).into_owned());
+            for key in ask(&one, false) {
+                eprintln!("DBG cause tier1 {key} reader={} row={path:?}:{at}", show(id));
+            }
+        }
+    }
+    pins
 }
 
 /// Name the readers that kept the image from being published.

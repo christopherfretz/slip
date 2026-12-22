@@ -39,6 +39,7 @@ use crate::transform::store::{DiskFiles, StoreBlobs};
 pub(super) const FIRST_JUDGE_ROUND: u64 = 1 << 63;
 
 pub(super) struct Driver {
+    pub engine_spent: u64,
     next_round: u64,
     /// Rounds the publication gate took from `next_round`: not judge passes,
     /// so not spent from `--judge-rounds`.
@@ -55,6 +56,7 @@ pub(super) struct Driver {
 impl Default for Driver {
     fn default() -> Self {
         Self {
+            engine_spent: 0,
             next_round: FIRST_JUDGE_ROUND,
             gate_rounds: 0,
             pre_unpublished: None,

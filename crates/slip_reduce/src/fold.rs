@@ -2848,6 +2848,7 @@ fn fold_from_summary(
                                 .entry((mv.lo, mv.hi, BlockRefusalKind::IncludeSplit))
                                 .or_default()
                                 .insert(mv.key);
+                            if std::env::var_os("DBGH").is_some() { eprintln!("DBGM {}@{}..{} mover={} stayers={:?}", String::from_utf8_lossy(file), mv.lo, mv.hi, mv.key, direct_stayers[i].iter().filter(|s| (s.lo, s.hi) == sp).map(|s| s.key.to_string()).collect::<Vec<_>>()); }
                             refused_spans_all[i].insert(sp);
                         }
                     }
@@ -3252,6 +3253,7 @@ fn fold_from_summary(
                                     .get(spans.partition_point(|&(_, hi)| hi < m.hi))
                                     .is_some_and(|&(lo, _)| lo <= m.lo));
                         if !covered {
+                            if std::env::var_os("DBGH").is_some() { eprintln!("DBGH root={}@{} block={} refused={} stayer={}..{} macro={}", String::from_utf8_lossy(file), ordered[r].0, ordered[b].0, block_refused[b], m.lo, m.hi, ordered[b].1.barriers.contains(&MemberBarrier { lo: m.lo, hi: m.hi, kind: BarrierKind::MacroExpansion })); }
                             uncovered = true;
                             hf_uncovered_stayers += 1;
                             if ordered[b].1.barriers.contains(&MemberBarrier {
@@ -3266,6 +3268,7 @@ fn fold_from_summary(
                 }
                 let local_pins: BTreeSet<_> =
                     subtree.iter().flat_map(|&b| enclosing_holds[b].pins.iter().copied()).collect();
+                if std::env::var_os("DBGH").is_some() && (uncovered || !local_pins.is_empty()) { eprintln!("DBGH ROOT {}@{} uncovered={uncovered} movers={} local={local_pins:?}", String::from_utf8_lossy(file), ordered[r].0, subtree_movers[r].len()); }
                 if !uncovered && local_pins.is_empty() {
                     continue;
                 }
