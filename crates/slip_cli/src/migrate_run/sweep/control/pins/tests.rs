@@ -87,7 +87,9 @@ fn wp552_a_second_regression_declines_the_grown_family() {
         trials.push(batch[0].keys.clone());
         queue.tried.insert(batch[0].keys.clone());
         queue.split_or_grow(&table, &mut events, batch, Keys::from([growth]));
-        let Some(next) = queue.take_ready(&failed) else { break };
+        let Some(next) = queue.take_ready(&Physical::default(), &failed, &mut vec![]) else {
+            break;
+        };
         batch = queue.pending.pop().unwrap();
         assert_eq!(batch[0].keys, next);
     }
@@ -113,7 +115,10 @@ fn wp552_a_refuted_set_cannot_return_through_another_request() {
         vec![requested(&[b], 1)],
         Keys::from([a]),
     );
-    assert_eq!(queue.take_ready(&Readers::from([[1; 32], [2; 32]])), Some(Keys::from([c])));
+    assert_eq!(
+        queue.take_ready(&Physical::default(), &Readers::from([[1; 32], [2; 32]]), &mut vec![]),
+        Some(Keys::from([c]))
+    );
 }
 
 #[test]
@@ -123,8 +128,50 @@ fn wp552_bisection_never_tries_the_harmful_member_alone() {
     let batch = vec![requested(&[a, b], 1), requested(&[c, d], 2)];
     let failed = Readers::from([[1; 32], [2; 32]]);
     queue.split_or_grow(&Physical::default(), &mut vec![], batch, Keys::from([c]));
-    assert_eq!(queue.take_ready(&failed), Some(Keys::from([a, b])));
+    assert_eq!(
+        queue.take_ready(&Physical::default(), &failed, &mut vec![]),
+        Some(Keys::from([a, b]))
+    );
     queue.pending.pop();
     queue.kept.extend([a, b]);
-    assert_eq!(queue.take_ready(&failed), Some(Keys::from([a, b, c, d])));
+    assert_eq!(
+        queue.take_ready(&Physical::default(), &failed, &mut vec![]),
+        Some(Keys::from([a, b, c, d]))
+    );
+}
+
+#[test]
+fn wp552_two_separate_pins_together_disable_the_last_bringer() {
+    let [a, b, op] = std::array::from_fn(|i| Digest([i as u8; 32]));
+    let mut table = Physical::default();
+    table.lookups.insert(b"/a.h".to_vec(), BTreeMap::from([(1, vec![lookup(&[a, b], op)])]));
+    let original = Keys::from([a, b, op]);
+    let batch = vec![requested(&[a], 1), requested(&[b], 2)];
+    let rejected = Readers::from([[1; 32], [2; 32]]);
+    let mut events = vec![];
+    for cap in [1, 2, 3] {
+        let mut queue = Queue {
+            original: original.clone(),
+            cap,
+            pending: vec![batch.clone()],
+            ..Queue::default()
+        };
+        let next = queue.take_ready(&table, &rejected, &mut events);
+        if cap == 3 {
+            assert_eq!(next, Some(original.clone()));
+            assert_eq!(queue.pending[0][0].keys, Keys::from([a]));
+            assert_eq!(queue.pending[0][1].keys, Keys::from([b]));
+        } else {
+            assert_eq!(next, Some(Keys::from([a])));
+            queue.pending.pop();
+            queue.kept.insert(a);
+            assert_eq!(
+                queue.take_ready(&table, &rejected, &mut events),
+                (cap == 2).then(|| original.clone())
+            );
+        }
+    }
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].get("decision"), Some(&Value::Str("closure_over_cap".into())));
+    assert_eq!(events[0].get("size"), Some(&json_u64(2)));
 }

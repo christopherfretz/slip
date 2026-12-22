@@ -5,14 +5,7 @@ use super::{BTreeMap, BTreeSet, Family, Keys, Physical, Queue, Readers, Value};
 
 impl Queue {
     pub(in crate::migrate_run::sweep::control) fn target(&self) -> Option<Keys> {
-        let batch = self.pending.last()?;
-        Some(
-            self.kept
-                .iter()
-                .copied()
-                .chain(batch.iter().flat_map(|f| f.keys.iter().copied()))
-                .collect(),
-        )
+        self.active.clone()
     }
 
     pub(super) fn candidates(
@@ -68,19 +61,51 @@ impl Queue {
         }
     }
 
-    pub(super) fn take_ready(&mut self, rejected: &Readers) -> Option<Keys> {
+    // Two independently closed sets can jointly remove the last ADL
+    // route. Close again against the entire trial, including kept keys.
+    // Retain the original units for bisection, even if the union grew.
+    pub(super) fn take_ready(
+        &mut self,
+        table: &Physical,
+        rejected: &Readers,
+        report: &mut Vec<Value>,
+    ) -> Option<Keys> {
+        self.active = None;
         while !rejected.is_empty() {
-            let batch = self.pending.last_mut()?;
+            let mut batch = self.pending.pop()?;
             batch.retain(|f| !f.requesters.is_disjoint(rejected) && !f.keys.is_subset(&self.kept));
-            if !batch.is_empty()
-                && let Some(next) = self.target()
-                && !self.tried.contains(&next)
-            {
+            if batch.is_empty() {
+                continue;
+            }
+            let mut seeds = self.kept.clone();
+            seeds.extend(batch.iter().flat_map(|f| f.keys.iter().copied()));
+            let next = if batch.len() == 1 && self.kept.is_empty() {
+                seeds.clone()
+            } else {
+                table.pin_family(&seeds, &self.original, &self.atomic)
+            };
+            if next != seeds && next.difference(&self.kept).count() as u64 > self.cap {
+                if batch.len() > 1 {
+                    self.split_or_grow(table, report, batch, Keys::new());
+                } else {
+                    let mut family = batch.pop().unwrap();
+                    family.keys = next.difference(&self.kept).copied().collect();
+                    report.push(family.event(
+                        "closure_over_cap",
+                        self.cap,
+                        None,
+                        &BTreeSet::new(),
+                        &Readers::new(),
+                    ));
+                }
+                continue;
+            }
+            if !self.tried.contains(&next) {
+                self.pending.push(batch);
+                self.active = Some(next.clone());
                 return Some(next);
             }
-            self.pending.pop();
         }
-
         None
     }
 }

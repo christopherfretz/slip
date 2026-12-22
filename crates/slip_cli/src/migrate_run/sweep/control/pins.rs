@@ -56,6 +56,7 @@ pub(super) struct Queue {
     original: Keys,
     atomic: Vec<Keys>,
     kept: Keys,
+    active: Option<Keys>,
     pending: Vec<Vec<Family>>,
     tried: BTreeSet<Keys>,
     restoring: bool,
@@ -286,7 +287,7 @@ impl Engine<'_, '_> {
             return false;
         }
         self.pins.pending.push(batch);
-        true
+        self.pins.take_ready(self.context.table, &rejected, &mut self.retreat_report.pins).is_some()
     }
 
     pub(super) fn pause(self, search: Search, keys: Keys) -> Outcome {
@@ -348,8 +349,11 @@ impl Engine<'_, '_> {
             }
             return Ok(Next::Finish(Box::new(search)));
         }
-        let target = self.pins.target().expect("requested pin map");
+        let target = self.pins.active.take().expect("requested pin map");
         let batch = self.pins.pending.pop().expect("pin batch");
+        let mut additions = target.clone();
+        additions
+            .retain(|k| !self.pins.kept.contains(k) && !batch.iter().any(|f| f.keys.contains(k)));
         let c = search.control.as_mut().expect("retreat follows a control");
         let before = c.rejected();
         let lost = self.reapply(c);
@@ -399,13 +403,13 @@ impl Engine<'_, '_> {
             }
         }
         for f in &batch {
-            self.retreat_report.pins.push(f.event(
-                decision,
-                self.pins.cap,
-                round,
-                &lost,
-                &regressed,
-            ));
+            let mut event = f.event(decision, self.pins.cap, round, &lost, &regressed);
+            if !additions.is_empty()
+                && let Value::Object(fields) = &mut event
+            {
+                fields.push(("trial_additions".into(), list(&additions)));
+            }
+            self.retreat_report.pins.push(event);
         }
         self.pins.tried.insert(target.clone());
         if decision != "kept" {
@@ -423,7 +427,8 @@ impl Engine<'_, '_> {
         let rejected = search.control.as_ref().unwrap().rejected();
         let budget = self.basis.args.judge_rounds;
         if search.judgments + 1 < budget
-            && let Some(next) = self.pins.take_ready(&rejected)
+            && let Some(next) =
+                self.pins.take_ready(self.context.table, &rejected, &mut self.retreat_report.pins)
         {
             return Next::Replan(Box::new(search), next);
         }
