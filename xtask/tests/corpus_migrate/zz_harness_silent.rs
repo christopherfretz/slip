@@ -60,13 +60,16 @@ fn with_waived(findings: i128, rows: Option<Value>) -> Value {
 #[test]
 fn zz_a_row_that_waives_nothing_is_refused() {
     assert!(grade(&with_waived(3, Some(waived(&[("s/unaccounted", "deduction", 3)])))).is_some());
-    for (name, report) in [
+    let accepted: Vec<_> = [
         ("absent", with_waived(3, None)),
         ("empty", with_waived(3, Some(Value::Array(vec![])))),
         ("short", with_waived(3, Some(waived(&[("s/unaccounted", "deduction", 1)])))),
-    ] {
-        assert_eq!(grade(&report), None, "{name}");
-    }
+    ]
+    .iter()
+    .filter(|(_, report)| grade(report).is_some())
+    .map(|(name, _)| *name)
+    .collect();
+    assert!(accepted.is_empty(), "accepted: {accepted:?}");
 }
 
 /// The whole run: verify accepts by outcome a unit that Clang rejects. The
