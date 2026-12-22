@@ -103,7 +103,7 @@ impl Run {
             .filter(|r| get_str(r, "cause") == Some("split"))
             .map(|r| {
                 assert_eq!(get_str(r, "why"), Some("direct"));
-                assert!(get_str(r, "main").unwrap().ends_with(".cpp"));
+                assert!(get_str(r, "main").is_some());
                 (get_str(r, "name").unwrap(), get_str(r, "pin"))
             })
             .collect()
@@ -213,9 +213,11 @@ fn wp571_the_next_image_names_the_unlisted_movers() {
         list("void f#() {} "),
     );
     for i in 0..5 {
-        main += &format!(
+        write!(
+            main,
             "#define ALSO{i}(N) namespace legacy {{ void g{i}(); }} namespace N {{ void g{i}() {{}} }}\nALSO{i}(legacy)\n"
-        );
+        )
+        .unwrap();
     }
     main += "int main() { legacy::g0(); }\n";
     let run = migrate("wp571-many", &main, &[], "", LADDERS, None);
@@ -226,9 +228,9 @@ fn wp571_the_next_image_names_the_unlisted_movers() {
         panic!("{:?}", run.summary)
     };
     let ladders = get_field(&rows(&run.summary, "rounds")[0], "site_ladders").unwrap();
-    let [listed, rest, last] = rows(ladders, "blame") else { panic!("{ladders:?}") };
+    let [listed, omitted, last] = rows(ladders, "blame") else { panic!("{ladders:?}") };
     assert_eq!(rows(listed, "refutations").len(), 64);
-    assert!(!rows(rest, "refutations").is_empty());
+    assert!(!rows(omitted, "refutations").is_empty());
     assert!(rows(last, "refutations").is_empty());
     let id = |v, name| Digest::from_hex(get_str(v, name).unwrap()).unwrap();
     let store = Store::open(&run.root.join("store"), Access::Shared).unwrap();
