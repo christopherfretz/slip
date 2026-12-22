@@ -46,6 +46,11 @@ impl Ran {
         get_u64(get_field(&rounds_of(&self.summary)[0], "sites_by_reason").unwrap(), reason)
     }
 
+    /// The string literals verify reports as changed.
+    fn changed_strings(&self) -> Option<u64> {
+        get_u64(get_field(&self.report, "strings").unwrap(), "changed")
+    }
+
     /// Verify's direct and derived findings, as `(name, cause)`.
     fn causes(&self) -> BTreeSet<(&str, &str)> {
         let findings = get_field(&self.report, "findings").unwrap();
@@ -181,9 +186,16 @@ fn wp569_a_held_name_in_a_lambda_keeps_the_declaration_that_holds_it() {
     wp343_verified("holders", &run.report, &run.lines.join("\n"));
 }
 
-/// The judged mode. A name the macro stringizes has no spelling the judge can
-/// accept, so its holder is kept (each in a wrap of its own); a qualifier Kiln
-/// does not let Slip respell is no candidate and stays as written.
+/// The judged mode. A name in a read-only macro's body cannot be written, so its
+/// holder is kept, as is that of a qualifier Kiln does not let Slip respell. A
+/// name an owned macro stringizes is respelled (`spec/landed/migrate/WP-509.md`)
+/// and its holder moves. The literal changes with it: `STR` reads its first
+/// character (`B`, then `:`), which is no zero in either, and verify reports the
+/// changed literals.
+///
+/// The macro body is a run of its own. Beside another of these holders the
+/// ladders edit nothing in the file (`base_verified`), and the same with
+/// functions in place of the lambdas.
 #[test]
 fn wp569_the_judged_mode_keeps_the_holder_too() {
     let (body, result) = program(&[
@@ -198,17 +210,25 @@ fn wp569_the_judged_mode_keeps_the_holder_too() {
     let body = format!("#define STR(x) (#x[0] ? (x) : 0)\n{body}");
     let run = ran("judged", &body, &[], result, &JUDGED);
     assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-    let kept =
-        |text| format!("namespace acme {{ }} namespace legacy {{  {text} }} namespace acme {{  }}");
     assert_eq!(
         run.lines,
         [
-            kept("inline auto text = [] { return STR(B::k()); };"),
-            kept("int text_argument(int v = [] { return STR(B::k()); }()) { return v; }"),
-            MOVED.to_owned()
+            "namespace acme { inline auto text = [] { return STR(::legacy::B::k()); }; }",
+            "namespace acme { int text_argument(int v = [] { return STR(::legacy::B::k()); }()) \
+             { return v; } }",
+            "int main() { legacy::S s; return acme::text() + acme::text_argument() + \
+             legacy::qualifier(&s); }",
+            MOVED
         ]
     );
     wp343_verified("judged", &run.report, &run.lines.join("\n"));
+    assert_eq!(run.changed_strings(), Some(2), "{:?}", run.report);
+    let holder = "inline auto macro_body = [] { return DEPK(); };".to_owned();
+    let (body, result) = program(&[(holder, "legacy::macro_body()", 4)]);
+    let run = ran("judged-macro-body", &body, &[], result, &JUDGED);
+    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+    assert_eq!(run.lines, [MOVED]);
+    wp343_verified("judged-macro-body", &run.report, &run.lines.join("\n"));
 }
 
 /// Holders that stay as the others do, in units verify does not account for,
@@ -604,15 +624,11 @@ fn wp569_a_macro_written_using_declaration_of_an_enumeration_in_a_lambda() {
     wp343_verified("using-decltype", &run.report, &run.lines.join("\n"));
 }
 
-/// A stated limit (`spec/landed/migrate/WP-569.md`): in the site ladders a tie
-/// says an end stays that the ladders do not keep, so verify accepts the unit,
-/// reports nothing and withholds the run (`not_verified`). The program, its image
-/// and the verdict are the same with the text in the function `make`. A lambda's
-/// tie used to name the closure, which verify looked for nowhere, and the run
-/// passed for that reason only. `body` and `lines` give the lambda; the function
-/// is derived. `run_wide` is false where the cause is `using_enum_unkept`.
-fn a_ladder_limit(tag: &str, body: &str, policy: &str, lines: &[&str], run_wide: bool) {
-    for kind in ["lambda", "function"] {
+/// The runs, under the site ladders, of `body` with the text in the lambda `make`
+/// and with the same text in a function `make`, which is derived. Both give
+/// `lines`.
+fn ladders_in_both_forms(tag: &str, body: &str, policy: &str, lines: &[&str]) -> [Ran; 2] {
+    ["lambda", "function"].map(|kind| {
         let form = |text: &str| match kind {
             "lambda" => text.to_owned(),
             _ => text.replace("auto make = []", "auto make()").replace("a; };", "a; }"),
@@ -622,7 +638,20 @@ fn a_ladder_limit(tag: &str, body: &str, policy: &str, lines: &[&str], run_wide:
         let run = ran_with_policy(&tag, &form(body), 4, policy, &JUDGED);
         assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
         assert_eq!(run.lines, expected, "{tag}");
-        assert_eq!(run.verdict(), "not_verified", "{tag}");
+        run
+    })
+}
+
+/// A stated limit (`spec/landed/migrate/WP-569.md`): in the site ladders a tie
+/// says an end stays that the ladders do not keep, so verify accepts the unit,
+/// reports nothing and withholds the run (`not_verified`). The program, its image
+/// and the verdict are the same with the text in the function `make`. A lambda's
+/// tie used to name the closure, which verify looked for nowhere, and the run
+/// passed for that reason only. `run_wide` is false where the cause is
+/// `using_enum_unkept`.
+fn a_ladder_limit(tag: &str, body: &str, policy: &str, lines: &[&str], run_wide: bool) {
+    for run in ladders_in_both_forms(tag, body, policy, lines) {
+        assert_eq!(run.verdict(), "not_verified", "{tag}: {:?}", run.report);
         assert_eq!(run.causes(), BTreeSet::new(), "{tag}");
         let failed = get_field(&run.report, "run_wide_failure");
         assert_eq!(failed, Some(&Value::Bool(run_wide)), "{tag}");
@@ -638,14 +667,17 @@ const MAKE_MOVED: &str = "namespace acme { \
     namespace legacy { using FE = decltype(::acme::make()); } namespace acme { }";
 const G: &str = "namespace legacy { inline int g() { return static_cast<int>(a); } }\n\
     int main() { return legacy::g(); }";
-const G_MOVED: &str = "namespace acme { inline int g() { return static_cast<int>(::legacy::a); } }";
+const G_MOVED: &str = "namespace acme { inline int g() { return static_cast<int>(a); } }";
+const G_KEPT: &str = "namespace acme { } namespace legacy {  \
+    inline int g() { return static_cast<int>(a); } } namespace acme {  }";
 const MAIN_MOVED: &str = "int main() { return acme::g(); }";
 
-/// The using-declaration is kept by name: `make`, which it ties, moves.
+/// The using-declaration is kept by name: `make`, which it ties, moves. The user
+/// `g` stays beside the using-declaration.
 #[test]
 fn wp569_ladder_limit_a_kept_using_declaration() {
     let body = macro_using(MAKE, "");
-    let lines = [MAKE_MOVED, G_MOVED, MAIN_MOVED, MOVED];
+    let lines = [MAKE_MOVED, G_KEPT, MOVED];
     a_ladder_limit("using", &body, "stay legacy::a\n", &lines, true);
 }
 
@@ -669,24 +701,30 @@ fn wp569_ladder_limit_a_using_declaration_kept_by_a_wildcard() {
         "namespace acme { namespace in { inline auto make = [] { enum E { a = 4 }; return a; }; }} \
          namespace legacy { namespace in { using FE = decltype(::acme::in::make()); }} \
          namespace acme { namespace in { } }",
-        "namespace acme { inline int g() { return static_cast<int>(::legacy::in2::a); } }",
-        MAIN_MOVED,
+        &G_KEPT.replace("(a)", "(in2::a)"),
         MOVED,
     ];
     a_ladder_limit("wildcard", &body, "stay legacy::in2::*\n", &lines, true);
 }
 
-/// The using-declaration is kept by a refused name in the same macro.
+/// A name the same macro stringizes keeps nothing: it is respelled
+/// (`spec/landed/migrate/WP-509.md`), so all moves together and the run verifies.
+/// `STR` reads the literal's first character, which changes from `B` to `:`.
 #[test]
-fn wp569_ladder_limit_a_refused_name_beside_the_using_declaration() {
+fn wp569_a_stringized_name_beside_the_using_declaration_is_respelled() {
     let body = format!(
         "#define STR(x) (#x[0] ? (x) : 0)\n\
          #define BOTH(x, y) using FE::x; int k() {{ return STR(y); }}\n\
          namespace legacy {{ {MAKE} }}\n// apart\n// apart\n\
          namespace legacy {{ BOTH(a, B::k()) }}\n// apart\n// apart\n{G}"
     );
-    let lines = [MAKE_MOVED, G_MOVED, MAIN_MOVED, MOVED];
-    a_ladder_limit("refused", &body, "", &lines, true);
+    let make = format!("namespace acme {{ {MAKE} }}");
+    let both = "namespace acme { BOTH(a, ::legacy::B::k()) }";
+    let lines = [make.as_str(), both, G_MOVED, MAIN_MOVED, MOVED];
+    for run in ladders_in_both_forms("stringized", &body, "", &lines) {
+        wp343_verified("stringized", &run.report, &run.lines.join("\n"));
+        assert_eq!(run.changed_strings(), Some(1), "{:?}", run.report);
+    }
 }
 
 /// `using enum FE;` beside a kept `make`: the tie keeps the declaration, whose
@@ -702,9 +740,7 @@ fn wp569_ladder_limit_a_using_enum_beside_a_kept_end() {
     );
     a_ladder_limit("using-enum", &one_line, "stay legacy::make\n", &[MOVED], false);
     let apart = macro_using(MAKE, "").replace("using FE::x;", "using enum FE;");
-    let kept = "namespace acme { } namespace legacy {  \
-                inline int g() { return static_cast<int>(a); } } namespace acme {  }";
-    a_ladder_limit("using-enum-apart", &apart, "stay legacy::make\n", &[kept, MOVED], false);
+    a_ladder_limit("using-enum-apart", &apart, "stay legacy::make\n", &[G_KEPT, MOVED], false);
 }
 
 /// The same tie where no unit holds the lambda (an explicit instantiation's
@@ -731,6 +767,86 @@ fn wp569_a_macro_written_using_declaration_of_an_enumeration_no_unit_holds() {
             MOVED.to_owned()
         ]
     );
+}
+
+/// What only the tie to a closure no unit holds decides (`spec/migrate.md`
+/// §2.2). A using-declaration that names an enumerator is also tied to the
+/// enumerator's own unit, so in the test above the tie is not the only cause.
+/// Here it is:
+/// - the qualifying type is an alias in a class local to the lambda, and the
+///   enumerator's own unit is an enumeration that can move;
+/// - `using enum` names an enumeration with no enumerator;
+/// - the target counts as found in the qualifying namespace. Uncounted, the
+///   declaration is tied to each unit before it there, one of which has no key,
+///   and the extract stops the run (`unit_unknown`).
+///
+/// Verify does not account for a lambda with no unit (`unsupported
+/// local/closure-owner`), tie or no tie, so the runs are `not_verified`.
+#[test]
+fn wp569_what_only_the_tie_to_a_closure_no_unit_holds_decides() {
+    let carried = |lambda: &str| {
+        format!(
+            "template <auto V> struct Q {{ friend auto get() {{ return V; }} }}; \
+             template struct Q<[] {{ {lambda} }}()>; auto get();"
+        )
+    };
+    let user = "// apart\n// apart\nnamespace legacy { inline int g() { return USE; } }\n\
+                int main() { return legacy::g(); }";
+    let main = "int main() { return acme::g(); }";
+    let empty = carried("enum E {}; return E();");
+    for (tag, body, written, lines) in [
+        (
+            "alias",
+            format!(
+                "#define UE using decltype(get())::T::a;\n\
+                 namespace legacy {{ namespace in {{ enum E {{ a = 4 }}; }} }}\n\
+                 // apart\n// apart\nnamespace legacy {{ {} }}\n",
+                carried("struct L { using T = in::E; }; return L();")
+            ),
+            "static_cast<int>(a)",
+            vec![
+                "namespace acme { inline int g() { return static_cast<int>(::legacy::a); } }"
+                    .to_owned(),
+                main.to_owned(),
+            ],
+        ),
+        (
+            "empty",
+            format!(
+                "#define UE using enum FE;\n\
+                 namespace legacy {{ {empty} using FE = decltype(get()); }}\n"
+            ),
+            "static_cast<int>(get()) + 4",
+            vec![
+                format!(
+                    "namespace acme {{ {empty} }} namespace legacy {{ using FE = \
+                     decltype(::acme::get()); }} namespace acme {{ }}"
+                ),
+                "namespace acme { inline int g() { return static_cast<int>(get()) + 4; } }"
+                    .to_owned(),
+                main.to_owned(),
+            ],
+        ),
+        (
+            "nested",
+            format!(
+                "#define UE using in::a;\nnamespace legacy {{ namespace in {{ {} \
+                 using FE = decltype(get()); using FE::a; }} }}\n",
+                carried("enum E { a = 4 }; return a;")
+            ),
+            "static_cast<int>(a)",
+            vec![],
+        ),
+    ] {
+        let body = format!(
+            "{body}// apart\n// apart\nnamespace legacy {{ UE }}\n{}",
+            user.replace("USE", written)
+        );
+        let run = ran(&format!("only-tie-{tag}"), &body, &[], 4, &[]);
+        assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+        assert_eq!(run.lines, [lines, vec![MOVED.to_owned()]].concat(), "{tag}");
+        assert_eq!(run.verdict(), "not_verified", "{tag}: {:?}", run.report);
+    }
 }
 
 /// `spec/migrate.md` §2.2, kind 1: a policy entry that covers a method of a class local
