@@ -532,6 +532,10 @@ pub(crate) struct Walk<'a> {
     /// being walked (`expr_dep::profile_expr`): their facts are read by
     /// that site, not by `absorb_type` for the types inside them.
     pub spelling_off: u32,
+    /// The argument list a unit writes straight into its stream is being
+    /// written (`Walk::write_args`), which raised `spelling_off` to 1: an
+    /// expression in it is walked in full, and is the unit's own.
+    pub own_args: bool,
     /// Numberings of owners and the numbering mode (`local.rs`).
     pub local: crate::local::LocalState,
     /// The temporaries each variable extends, by its first declaration,
@@ -934,6 +938,7 @@ pub(crate) struct TypeState {
     left_out: u64,
     type_nesting: u32,
     spelling_off: u32,
+    own_args: bool,
     head_key_mode: u32,
     head_depth_base: Option<u32>,
     head_claims: bool,
@@ -1038,6 +1043,7 @@ impl<'a> Walk<'a> {
             bytes: 0,
             alias_due: FastMap::default(),
             spelling_off: 0,
+            own_args: false,
             local: crate::local::LocalState::default(),
             lets: None,
             emitted_hosts: None,
@@ -1447,6 +1453,7 @@ impl<'a> Walk<'a> {
             left_out: self.left_out,
             type_nesting: std::mem::take(&mut self.type_nesting),
             spelling_off: std::mem::take(&mut self.spelling_off),
+            own_args: std::mem::take(&mut self.own_args),
             head_key_mode: std::mem::take(&mut self.head_key_mode),
             head_depth_base: self.head_depth_base.take(),
             head_claims: std::mem::take(&mut self.head_claims),
@@ -1458,6 +1465,7 @@ impl<'a> Walk<'a> {
         self.left_out = t.left_out;
         self.type_nesting = t.type_nesting;
         self.spelling_off = t.spelling_off;
+        self.own_args = t.own_args;
         self.head_key_mode = t.head_key_mode;
         self.head_depth_base = t.head_depth_base;
         self.head_claims = t.head_claims;
@@ -1564,8 +1572,12 @@ impl<'a> Walk<'a> {
     /// ([`Walk::dropped`]). Read by `emitted::in_place` (rule 1 of the
     /// mark) and by [`Walk::hold_body`] and its siblings (WP-158).
     pub(crate) fn in_own_stream(&self) -> bool {
+        self.unit_level() && self.in_kept_stream()
+    }
+
+    /// [`Walk::in_own_stream`] without the unit level.
+    fn in_kept_stream(&self) -> bool {
         !crate::local::numbering_mode(self)
-            && self.unit_level()
             && self.unit.expr.profile.is_none()
             && !self.unit.local.detached
             && self.dropped == 0
@@ -1573,9 +1585,13 @@ impl<'a> Walk<'a> {
 
     /// [`Walk::in_own_stream`], and not an entry of the unit's operand
     /// unit: that unit is what a lookup found, evidence for a report and
-    /// not a comparison of a body (digest §2.2 "Every body is in one unit").
+    /// not a comparison of a body (digest §2.2 "Every body is in one
+    /// unit"). An expression in an argument list of the stream is walked
+    /// in full too ([`Walk::own_args`]).
     fn in_held_stream(&self) -> bool {
-        self.in_own_stream() && self.unit.operands.writing == 0
+        let args =
+            self.own_args && self.spelling_off == 1 && self.in_key == 0 && self.type_nesting == 0;
+        (self.unit_level() || args) && self.in_kept_stream() && self.unit.operands.writing == 0
     }
 
     /// Whether what is written now goes straight into a unit stream: not

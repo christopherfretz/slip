@@ -362,7 +362,7 @@ fn wp611_what_a_lambda_in_a_type_holds() {
         (
             "of-a-local-class",
             "int g() { struct L { decltype([] { M m; return m.v; }) x; }; return L{}.x(); }",
-            "g()::local(0)",
+            "g()::local(0)::x::local(0)",
         ),
         (
             "in-a-method",
@@ -467,7 +467,7 @@ fn wp611_a_body_in_one_image_is_refused_through_its_user() {
     let programs = [
         (
             "library",
-            "",
+            "std::make_unique<Box<target::E, L>, L &>(L &)::<definition>",
             format!(
                 "template<class T, class X> struct Box {{\n    int v;\n    \
                  template<class Q = T, typename en<S<Q>::ok>::t = 0> Box(const X& x) : v(0) \
@@ -478,7 +478,7 @@ fn wp611_a_body_in_one_image_is_refused_through_its_user() {
         ),
         (
             "virtual",
-            "",
+            "make<target::E>()::<definition>",
             "template<class T, bool Y = S<T>::ok> struct V : Base { int go() override { return 50; } };\n\
              template<class T> struct V<T, true> : Base {\n    \
              int go() override { struct L { M m; L() = default; }; L l; return l.m.v; }\n};\n\
