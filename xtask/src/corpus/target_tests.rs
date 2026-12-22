@@ -26,6 +26,7 @@ use slip_model::json::{self, Value};
 
 use crate::corpus::build_env::Jobserver;
 use crate::corpus::closure::{self, TargetInfo, read_json};
+use crate::corpus::frozen::MigratedSide;
 use crate::corpus::migrate::{self, Database, Env, Failure, Record, TargetRecord};
 use crate::corpus::support_tests::{
     self, Built, Change, Comparison, Difference, Lines, MigratedUnit, Reaper, Run, Side,
@@ -1308,8 +1309,13 @@ pub fn run_slice(
             let patch_file =
                 final_patch.as_deref().ok_or("the migration kept no work directory")?;
             say(out, &format!("judge: copying and applying {}", patch_file.display()));
-            runner.copy(&migr)?;
-            runner.apply(&migr, patch_file, 1, "the migration's final.patch")?;
+            let side = MigratedSide::copy_and_apply(
+                &runner,
+                &migr,
+                patch_file,
+                migrated.generated.as_ref(),
+                out,
+            )?;
             let readonly_changed =
                 readonly_changes(&runner.shared.dir, &migr.dir, &t.owned, &t.readonly, &t.rebuilt)?;
             if !readonly_changed.is_empty() {
@@ -1319,13 +1325,13 @@ pub fn run_slice(
                 ));
             }
             runner.seal(&migr)?;
-            let model = runner.configure(&migr)?;
+            let model = side.configure()?;
             let ml = migr.layout();
             let to_build =
                 closure::slice_closures(&model, &ml.source_dir(row), &ml.src, &selected_units)?;
             for item in to_build {
                 say(out, &format!("judge: building {}", item.name));
-                let built = runner.build(&migr, &item.name, &item.units)?;
+                let built = side.build(&item.name, &item.units)?;
                 say(
                     out,
                     &format!(
@@ -1773,8 +1779,13 @@ fn after_migration(
     if a.baseline_clean && migrated_anything {
         let final_patch = final_patch.as_deref().ok_or("the migration kept no work directory")?;
         say(out, &format!("migrated: copying and applying {}", final_patch.display()));
-        a.run.copy(a.migr)?;
-        a.run.apply(a.migr, final_patch, 1, "the migration's final.patch")?;
+        let side = MigratedSide::copy_and_apply(
+            a.run,
+            a.migr,
+            final_patch,
+            a.migrated.generated.as_ref(),
+            out,
+        )?;
         // Read-only sources are checked against the corpus's before any
         // companion patch: the migration's own patch must leave them alone.
         readonly_changed =
@@ -1793,15 +1804,14 @@ fn after_migration(
         );
         for (i, p) in t.patch.iter().enumerate() {
             say(out, &format!("migrated: applying the companion patch {}", p.subject));
-            a.run.apply(
-                a.migr,
+            side.apply(
                 &a.repo.join(&p.subject),
                 i + 2,
                 &format!("the companion patch {}", p.subject),
             )?;
         }
         a.run.seal(a.migr)?;
-        let model = a.run.configure(a.migr)?;
+        let model = side.configure()?;
         let ml = a.migr.layout();
         let msrc_dir = ml.source_dir(a.run.corpus);
         let mclosures = closures(&model, &ml.build, &msrc_dir, &ml.src, &t.tests)?;
@@ -1812,7 +1822,7 @@ fn after_migration(
         for b in a.bins {
             let cl = &b.closure;
             say(out, &format!("migrated: building {}", cl.name));
-            let built = a.run.build(a.migr, &cl.name, &cl.units)?;
+            let built = side.build(&cl.name, &cl.units)?;
             say(
                 out,
                 &format!(
@@ -1844,7 +1854,7 @@ fn after_migration(
         for ex in a.extras {
             let cl = &ex.closure;
             say(out, &format!("migrated: building {}", cl.name));
-            let mut built = a.run.build(a.migr, &cl.name, &cl.units)?;
+            let mut built = side.build(&cl.name, &cl.units)?;
             say(
                 out,
                 &format!(

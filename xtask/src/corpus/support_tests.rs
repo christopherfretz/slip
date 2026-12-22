@@ -696,13 +696,22 @@ impl Run<'_> {
     /// Configures `side` as the corpus row says, with a file API query, and
     /// reads its codemodel.
     pub(crate) fn configure(&self, side: &Side) -> Result<BTreeMap<String, TargetInfo>, String> {
+        self.configure_with(side, &[])
+    }
+
+    /// [`Run::configure`] with further cmake arguments after the row's.
+    pub(crate) fn configure_with(
+        &self,
+        side: &Side,
+        more: &[String],
+    ) -> Result<BTreeMap<String, TargetInfo>, String> {
         let layout = side.layout();
         closure::write_query(&layout.build)?;
         let args = corpus::cmake_args(self.corpus, &layout, &self.tools.cc, &self.tools.cxx);
         let log = side.file("configure.log");
         let env = self.env(&side.file("tmp"))?;
         let status = run_to_log(
-            env.command(&self.tools.cmake).args(&args).current_dir(&layout.build),
+            env.command(&self.tools.cmake).args(&args).args(more).current_dir(&layout.build),
             "cmake",
             &log,
         )?;

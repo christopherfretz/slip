@@ -28,6 +28,7 @@ use slip_model::migrate::Policy;
 use crate::corpus::asked::{Asked, Witness};
 use crate::corpus::build_env::{BuildEnv, Jobserver};
 use crate::corpus::closure;
+use crate::corpus::generated;
 use crate::corpus::migrate::{self, Database, Env, Failure, Options, Record, TargetRecord};
 use crate::corpus::migrate_plot::{self, HistoryPoint};
 use crate::corpus::target_tests;
@@ -68,6 +69,7 @@ const KEYS: &[&str] = &[
     "readonly",
     "rebuilt",
     "unobserved",
+    "generated",
     "tier",
     "state",
     "max_rounds",
@@ -122,6 +124,9 @@ pub struct Target {
     pub readonly: Vec<String>,
     pub rebuilt: Vec<String>,
     pub unobserved: Vec<String>,
+    /// Generated files and directories under `build/` the target owns
+    /// (WP-586 §1); empty: none, and the run is as without the key.
+    pub generated: Vec<String>,
     pub tier: String,
     pub state: String,
     /// Why a `parked` target is parked, and until what (both required for
@@ -381,7 +386,7 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
             })
         })
     };
-    let (tests, closure_targets, only, owned, readonly, rebuilt, unobserved, moved, stayed) = (
+    let (tests, closure_targets, only, owned, readonly, rebuilt, unobserved, generated) = (
         list("tests"),
         list("closure_targets"),
         list("only"),
@@ -389,9 +394,9 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
         list("readonly"),
         list("rebuilt"),
         list("unobserved"),
-        list("moved"),
-        list("stayed"),
+        list("generated"),
     );
+    let (moved, stayed) = (list("moved"), list("stayed"));
     let mut count = |key: &str| -> Option<u64> {
         let e = m.keys.get(key)?;
         integer(e).map_err(|msg| problems.push(Problem::new(e.line, msg))).ok()
@@ -464,6 +469,9 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
                 .push(Problem::new(line_of(key), format!("`{name}`: `{key}` must be positive")));
         }
     }
+    for message in generated::check_entries(&generated, &owned, &readonly, &rebuilt, &unobserved) {
+        problems.push(Problem::new(line_of("generated"), format!("`{name}`: {message}")));
+    }
     let mut items = |kind, subject| items(name, m, kind, subject, &mut problems);
     let (excluded, frozen, patch, expected_diff) = (
         items("excluded", "unit"),
@@ -527,6 +535,7 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
         readonly,
         rebuilt,
         unobserved,
+        generated,
         tier,
         state,
         why,
@@ -1103,6 +1112,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         readonly: paths(&t.readonly),
         rebuilt: paths(&t.rebuilt),
         unobserved: paths(&t.unobserved),
+        generated: t.generated.clone(),
         only: t.only.clone(),
         closed_world: t.corpus == "llvm" && t.excluded.is_empty(),
         assert_flatten_i4: o.assert_flatten_i4,
@@ -1283,6 +1293,24 @@ fn movement_fields(point: &Value, put: &mut impl FnMut(&'static str, Option<Stri
     }
 }
 
+/// The fields of a target with a `generated` key (WP-586 §4): the moved share
+/// of the units only its generated files declare and of the others, how many
+/// units both kinds of file declare, and how many of its generated files the
+/// migration rewrote.
+fn generated_fields(point: &Value, put: &mut impl FnMut(&'static str, Option<String>)) {
+    let Some(inventory) = point.get("generated_inventory") else { return };
+    let census = point.get("generated_census");
+    let share =
+        |k| census?.get(k).and_then(migrate::movement).map(|(m, s)| migrate::moved_text(m, s));
+    put("moved_generated", share("generated"));
+    put("moved_hand_written", share("hand_written"));
+    let both = census.and_then(|c| c.get("declared_in_both")).and_then(Value::as_u64);
+    put("declared_in_both", both.map(|n| n.to_string()));
+    let files = |k| inventory.get(k).and_then(Value::as_array).map(<[Value]>::len);
+    let counts = files("rewritten").zip(files("inputs"));
+    put("generated_rewritten", counts.map(|(r, n)| format!("{r}/{n}")));
+}
+
 fn ladder_fields(point: &Value, put: &mut impl FnMut(&'static str, Option<String>)) {
     if let Some(Value::Bool(enabled)) = point.get("site_ladders") {
         put("site_ladders", Some(enabled.to_string()));
@@ -1345,6 +1373,7 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     put("movers", r1.zip(fin).map(|(a, b)| format!("{a}->{b}")));
     put("moved", moved_pct(r1, fin).map(|p| format!("{p:.1}%")));
     movement_fields(point, &mut put);
+    generated_fields(point, &mut put);
     if let Some(count) = num(point, "unobserved_count") {
         put("unobserved", Some(count.to_string()));
     }
