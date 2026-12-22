@@ -26,13 +26,14 @@ use slip_model::{
     json::{self, Value},
 };
 
-const CASES: [(&str, &str); 8] = [
+const CASES: [(&str, &str); 9] = [
     ("wp530_unreconciled_pass_publishes_the_first_bank", "abandon"),
     ("wp530_second_frame_rebuild_carries_or_refuses_the_forwarder", "rebuild"),
     ("wp530_replay_drops_the_first_pass_forwarder", "drop"),
     ("wp571_the_ordinary_gate_refutes_a_split", "ordinary"),
     ("wp571_the_ordinary_judge_refutes_a_split", "judge"),
     ("wp571_the_last_gate_refutes_a_split", "last"),
+    ("wp571_the_last_gate_knows_a_mover_the_report_lacks", "unplaced"),
     ("wp571_a_replay_declares_what_it_left_behind", "declared"),
     ("wp571_an_unedited_replay_keeps_every_mover", "unedited"),
 ];
@@ -57,7 +58,7 @@ fn main() -> ExitCode {
         } else {
             println!("running {name}");
             match case {
-                "ordinary" | "judge" | "last" => check_split(case),
+                "ordinary" | "judge" | "last" | "unplaced" => check_split(case),
                 "declared" => check_declared(),
                 "unedited" => check_unedited(),
                 _ => check(case),
@@ -199,17 +200,21 @@ fn check_split(mode: &str) {
     let moved = |l: &str| l.starts_with('+') && l.contains("void f()");
     assert!(!patch.lines().any(moved), "{patch}");
     assert!(patch.contains("acme::other()"), "{patch}");
-    if mode == "last" {
+    if matches!(mode, "last" | "unplaced") {
         assert_eq!(rows(&summary, "passes").len(), 2);
         // f has two openings. A replay drops one and is refuted, the next
         // drops the other.
         let actions: Vec<_> =
             rows(&summary, "replays").iter().map(|r| field(r, "action")).collect();
         assert_eq!(actions, ["step_back", "step_back"]);
-        let census = summary.get("stayer_census").unwrap();
-        let row = rows(census, "rows").iter().find(|r| field(r, "name") == "legacy::f()");
-        let declared = Declared::from_bytes(&fs::read(root.join("declared")).unwrap()).unwrap();
-        assert!(declared.kept().contains(&id(row.unwrap(), "key")), "{:?}", declared.kept());
+        // Without the placement records the report has no row for f. The
+        // separate verify below still checks the declaration.
+        if mode == "last" {
+            let census = summary.get("stayer_census").unwrap();
+            let row = rows(census, "rows").iter().find(|r| field(r, "name") == "legacy::f()");
+            let declared = Declared::from_bytes(&fs::read(root.join("declared")).unwrap()).unwrap();
+            assert!(declared.kept().contains(&id(row.unwrap(), "key")), "{:?}", declared.kept());
+        }
         assert!(patch.contains("+namespace acme { int operator+(::legacy::T"), "{patch}");
         verify(&root, &summary);
     } else {
@@ -245,6 +250,7 @@ fn run_with(
     let output = proc::program(env::current_exe().unwrap())
         .env("SLIP_HARNESS", "1")
         .env(variable, value)
+        .envs((case == "unplaced").then_some(("WP571_UNPLACED", "1")))
         .args(["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"])
         .args(options)
         .arg("--db")

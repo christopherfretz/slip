@@ -1772,10 +1772,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             } else if repairs.is_empty() {
                 if !record.issues.is_empty() {
                     gate_blocked = true;
-                    let open = record.issues.iter().filter(|i| i.entity.is_none());
-                    issues::unplaced(&open.map(issues::Issue::class).collect())
-                        .unwrap_or("unresolved_refutation")
-                        .clone_into(&mut stop_reason);
+                    issues::gate_stop(&record.issues).clone_into(&mut stop_reason);
                 } else if stops {
                     gate_blocked = true;
                     "verify_rejected".clone_into(&mut stop_reason);
@@ -2062,6 +2059,38 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 reconcile_published_aliases(
                     report,
                     final_edit_set.is_some(),
+                    final_declared.as_ref(),
+                    &sweep_created,
+                    &pass_log.replays,
+                    last.round,
+                );
+            }
+            write_round_record(a.rounds_dir.as_deref(), last)?;
+        }
+    }
+    if final_edit_set.as_ref().is_some_and(|(_, set)| set.state == SetState::Accepted)
+        && !judge_driver.publishes(final_judged.as_ref().map(|(id, ..)| *id))
+    {
+        (final_edit_set, final_judged) = (None, None);
+        "split_unverified".clone_into(&mut final_stop_reason);
+        for track in &mut tracks {
+            track.mark_withheld_edits(publication::FROZEN_CAUSE);
+        }
+        if let Some(fold) = &mut final_fold {
+            let movers = fold.mover_units.iter().copied().collect();
+            record_replayed_stayers(fold, &movers, &mut pinned_by);
+        }
+        if let Some(last) = rounds.last_mut() {
+            (last.edit_set_id, last.edit_set_state, last.edits) = (None, None, 0);
+            last.stop_reason.clone_from(&final_stop_reason);
+            if let Some(fold) = &final_fold {
+                last.movers = fold.mover_units.len() as u64;
+                last.stayers = fold.stayer_units.len() as u64;
+            }
+            if let Some(report) = last.ladder_report.as_mut() {
+                reconcile_published_aliases(
+                    report,
+                    false,
                     final_declared.as_ref(),
                     &sweep_created,
                     &pass_log.replays,

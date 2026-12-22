@@ -493,7 +493,7 @@ pub fn gate(
     let mut placement = crate::verify_diagnostics::Evidence::new();
     // This image is flat. Its pre-image is T(0), including on replay.
     let (report, checked, verdict, _) = basis.compare(
-        round,
+        (driver, round),
         (id, &crate::image::Image::overlay(id, Arc::clone(overlay))),
         (declared, decl),
         (&sites, super::pending::survey(basis.tracks)),
