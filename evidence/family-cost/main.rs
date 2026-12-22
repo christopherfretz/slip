@@ -81,19 +81,28 @@ fn main() -> Result<()> {
         &args.next().ok_or("need control overlay id or unique prefix")?,
     )?;
     let (ov, oid) = Overlay::from_bytes_with_id(&read(&path)?)?;
-    let (set, eid) =
-        EditSet::from_bytes_with_id(&read(&root.join(format!("edits/{}.edts", ov.edits)))?)?;
-    if eid != ov.edits || path.file_stem().unwrap().to_string_lossy() != oid.to_string() {
-        return Err("overlay or edit ID mismatch".into());
-    }
-    let (tr, tid) = Transform::from_bytes_with_id(&read(
-        &root.join(format!("transforms/{}.trfm", set.transform)),
-    )?)?;
-    if tid != set.transform {
-        return Err("transform ID mismatch".into());
+    if path.file_stem().unwrap().to_string_lossy() != oid.to_string() {
+        return Err("overlay ID mismatch".into());
     }
     let b = BasisRoot::from_bytes(&read(&root.join("basis.1"))?)?;
-    let maps = root.join(format!("shards/{}", set.plan));
+    let edts = root.join(format!("edits/{}.edts", ov.edits));
+    let (set, plan, transform) = if edts.try_exists()? {
+        let (set, eid) = EditSet::from_bytes_with_id(&read(&edts)?)?;
+        if eid != ov.edits {
+            return Err("edit ID mismatch".into());
+        }
+        let ids = (set.plan, set.transform);
+        (Some(set), ids.0, ids.1)
+    } else {
+        let (plan, transform) = retained(&root, &b)?;
+        (None, plan, transform)
+    };
+    let (tr, tid) =
+        Transform::from_bytes_with_id(&read(&root.join(format!("transforms/{transform}.trfm")))?)?;
+    if tid != transform {
+        return Err("transform ID mismatch".into());
+    }
+    let maps = root.join(format!("shards/{plan}"));
     let lane = env::var("SURVEY").unwrap_or_else(|_| {
         if maps.join("map.2305843009213693952").is_dir() {
             "map.2305843009213693952".into()
@@ -134,7 +143,11 @@ fn main() -> Result<()> {
         owned / 100
     );
     drop(fo);
-    run(&t, &movers, &set, owned / 100, args.collect(), &input)
+    let active = match set {
+        Some(set) => groups(&input, &set)?,
+        None => replay_groups(&input, &ov, tid, &t, &movers)?,
+    };
+    run(&t, &movers, active, owned / 100, args.collect())
 }
 fn label(t: &Physical, k: &Digest) -> String {
     format!("{}@{}", &k.to_string()[..12], t.label(k).unwrap_or("?"))
@@ -226,10 +239,9 @@ fn groups(input: &Survey, set: &EditSet) -> Result<Vec<(String, Keys)>> {
 fn run(
     t: &Physical,
     movers: &Keys,
-    set: &EditSet,
+    active: Vec<(String, Keys)>,
     cap: usize,
     files: Vec<String>,
-    input: &Survey,
 ) -> Result<()> {
     let mut batches = vec![];
     if files.is_empty() {
@@ -273,7 +285,7 @@ fn run(
             batches.push((file, keys));
         }
     }
-    let active = groups(input, set)?;
+
     let stays = |k: &Digest| !movers.contains(k);
     let mut baseline = Set::new();
     for path in t.lookups.keys() {
@@ -409,4 +421,141 @@ fn run(
         }
     }
     Ok(())
+}
+// A failed publication has an OVLY and SHRDs but never publishes EDTS.
+// Require a unique plan and match the request by the transform id in the map itself.
+fn retained(root: &Path, b: &BasisRoot) -> Result<(Digest, Digest)> {
+    let p = unique(&root.join("plans"), "plan", &env::var("PLAN").unwrap_or_default())?;
+    let plan =
+        Digest::from_hex(&p.file_stem().unwrap().to_string_lossy()).ok_or("invalid plan id")?;
+    for observer in &b.observers {
+        let path = root.join(format!("shards/{plan}/map.1/{observer}.shard"));
+        if !path.is_file() {
+            continue;
+        }
+        if let Some(e) = slip_model::Shard::from_bytes(&read(&path)?)?.edits {
+            return Ok((plan, e.transform));
+        }
+    }
+    let file =
+        unique(&root.join("transforms"), "trfm", &env::var("TRANSFORM").unwrap_or_default())?;
+    let tid = Digest::from_hex(&file.file_stem().unwrap().to_string_lossy())
+        .ok_or("invalid transform id")?;
+    Ok((plan, tid))
+}
+
+fn replay_groups(
+    input: &Survey,
+    ov: &Overlay,
+    tid: Digest,
+    t: &Physical,
+    movers: &Keys,
+) -> Result<Vec<(String, Keys)>> {
+    use slip_model::edits::Piece;
+    let mut by_file = Map::new();
+    let mut active = Set::new();
+    for f in &ov.files {
+        let mut spans = Map::new();
+        for span in &f.spans {
+            spans
+                .entry((span.pre_lo, span.pre_hi))
+                .or_insert_with(Vec::new)
+                .push(span.post_lo as usize..span.post_hi as usize);
+        }
+        if let Some(roots) = t.roots.get(&f.path) {
+            for r in roots {
+                for site in &r.sites {
+                    if site.0 < site.1 && spans.contains_key(site) {
+                        let keys: Keys = r.units.intersection(movers).copied().collect();
+                        if keys.len() > 1 {
+                            active.insert((
+                                format!("opening:{}:{}", String::from_utf8_lossy(&f.path), site.0),
+                                keys,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        by_file.insert(&f.path, (spans, f.post.content));
+    }
+    let mut blobs = Map::new();
+    let mut seen = Set::new();
+    let mut partial = 0;
+    let mut map_rows = 0;
+    for observer in &input.ids {
+        let p = input.dir.with_file_name("map.1").join(format!("{observer}.shard"));
+        if !p.is_file() {
+            continue;
+        }
+        let Some(e) = slip_model::Shard::from_bytes(&read(&p)?)?.edits else { continue };
+        if e.transform != tid {
+            return Err("map transform mismatch".into());
+        }
+        map_rows += 1;
+        for (kind, g) in e
+            .groups
+            .iter()
+            .map(|g| ("atomic", g.iter().copied().map(GroupMember::Replace).collect::<Vec<_>>()))
+            .chain(e.insert_groups.iter().cloned().map(|g| ("insertion_group", g)))
+        {
+            let mut keys = Keys::new();
+            let mut matched = 0;
+            let mut unknown = false;
+            for item in &g {
+                let (file, pos, pieces, subjects) = match *item {
+                    GroupMember::Replace(i) => {
+                        let c = &e.claims[i as usize];
+                        (c.file, (c.lo, c.hi), &c.pieces, &c.subjects)
+                    }
+                    GroupMember::Insert(i) => {
+                        let c = &e.insertions[i as usize];
+                        (c.file, (c.at, c.at), &c.pieces, &c.subjects)
+                    }
+                };
+                keys.extend(subjects);
+                let path = &e.files[file as usize].path;
+                let Some((spans, id)) = by_file.get(path) else { continue };
+                let Some(ranges) = spans.get(&pos) else { continue };
+                let mut text = Vec::new();
+                for piece in pieces {
+                    match piece {
+                        Piece::Literal(b)
+                        | Piece::Spelled { text: b, .. }
+                        | Piece::Identifier { text: b, .. }
+                        | Piece::Dependent { text: b, .. } => text.extend_from_slice(b),
+                        Piece::Copy(_) => {
+                            unknown = true;
+                            break;
+                        }
+                    }
+                }
+                if unknown {
+                    continue;
+                }
+                if !blobs.contains_key(id) {
+                    blobs.insert(*id, input.get(id)?.ok_or("post blob missing")?);
+                }
+                let post = &blobs[id];
+                if ranges.iter().any(|r| post.get(r.clone()) == Some(text.as_slice())) {
+                    matched += 1;
+                }
+            }
+            if keys.len() < 2 {
+                continue;
+            }
+            if matched == g.len() {
+                if seen.insert((kind, keys.clone())) {
+                    active.insert((format!("{kind}:{}", seen.len()), keys));
+                }
+            } else if matched > 0 || unknown {
+                partial += 1;
+            }
+        }
+    }
+    eprintln!(
+        "source=OVLY+map.1 map_rows={map_rows}/{} partial_or_copy_group_observations={partial} (omitted); transient judge-only groups unavailable",
+        input.len()
+    );
+    Ok(active.into_iter().collect())
 }
