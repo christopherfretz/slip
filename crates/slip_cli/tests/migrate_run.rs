@@ -3281,6 +3281,9 @@ mod wp547_stringized_unknown;
 #[path = "migrate_run/wp567_member_qualifier.rs"]
 mod wp567_member_qualifier;
 
+#[path = "migrate_run/zz_review_405_member_qualifier.rs"]
+mod zz_review_405_member_qualifier;
+
 #[path = "migrate_run/wp532.rs"]
 mod wp532;
 
