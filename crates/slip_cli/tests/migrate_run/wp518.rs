@@ -116,6 +116,43 @@ fn pin(reason: &str) {
                 *src = format!("int pick(int);\n{}", src.replace("moving()", "test()"));
             }
         }
+        "namespace" => {
+            shared = shared
+                .replace("using namespace legacy;", "namespace outer { using namespace legacy; }");
+            let enclose = |src: &str| {
+                let (prefix, function) = src.trim_end().rsplit_once('\n').unwrap();
+                format!("{prefix}\nnamespace outer {{ {function} }}\n")
+            };
+            main = enclose(&main);
+            second = enclose(&second);
+            third = enclose(&third);
+        }
+        "linkage" => {
+            shared = shared
+                .replace("using namespace legacy;", r#"extern "C++" { using namespace legacy; }"#);
+        }
+        "different_openings" => {
+            // Both paths have an inline component, so both readers agree
+            // the directive cannot be guarded. They disagree on detail.
+            shared = "#ifdef MAKE_INLINE\n\
+                namespace legacy { inline namespace v1 { inline namespace detail { inline int moving(){return 4;} } } }\n\
+                #else\n\
+                namespace legacy { inline namespace v1 { namespace detail { inline int moving(){return 4;} } } }\n\
+                #endif\nusing namespace legacy::v1::detail;\n".into();
+            // Kiln omits inline parents from diagnostic names. The nested
+            // v1 gives both requesters an acme::v1::detail retarget to try.
+            let destination = "namespace acme { inline namespace v1 { namespace v1 { namespace detail {int keep();} } } }\n";
+            main = format!("{destination}{}", MAIN.replace("moving()", "1"));
+            second =
+                format!("{destination}#define MAKE_INLINE\n{}", SECOND.replace("moving()", "1"));
+            dep =
+                "namespace legacy { inline namespace v1 { namespace detail { int anchor(); } } }\n"
+                    .into();
+            third = THIRD.replace(
+                "namespace acme { int pick(int); }",
+                "namespace acme { inline namespace v1 { namespace detail { int pick(int); } } }",
+            );
+        }
         "refuted" => {
             // The third reader spells the nominee through an alias of
             // legacy. Reopening that alias is invalid in this reader.
@@ -134,8 +171,12 @@ fn pin(reason: &str) {
         &[("dep/anchor.h", &dep), ("shared.h", &shared), ("b.cpp", &second), ("c.cpp", &third)],
         &options,
     );
-    let patch = published(&root, &result, 1);
-    let ladder = report(&result);
+    check_pin(&root, &result, reason);
+}
+
+fn check_pin(root: &Path, result: &Value, reason: &str) {
+    let patch = published(root, result, 1);
+    let ladder = report(result);
     let pin = trial(ladder, "hard_pin");
     assert_eq!(rows(pin, "keys").len(), 1);
     let retarget = trial(ladder, "directive_retarget");
@@ -148,7 +189,7 @@ fn pin(reason: &str) {
         assert_eq!(request.get(field), original.get(field));
     }
     assert_eq!(get_str(pin, "state"), Some("accepted"));
-    assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(0));
+    assert_eq!(get_u64(result, "namespace_anchor_count"), Some(0));
     assert!(patch.contains("+namespace acme { inline int unrelated()"), "{patch}");
     assert!(patch.contains("+namespace acme { int spare()"), "{patch}");
     assert!(!patch.contains("+namespace acme { inline int moving()"));
@@ -168,7 +209,14 @@ fn pin(reason: &str) {
                 .any(|e| get_str(e, "kind") == Some("namespace_anchor"))
         );
         let [skip] = rows(pin, "skipped") else { panic!("{pin:?}") };
-        assert_eq!(get_str(skip, "reason"), Some(reason));
+        let expected = match reason {
+            "namespace" | "linkage" => "enclosing_scope",
+            _ => reason,
+        };
+        assert_eq!(get_str(skip, "reason"), Some(expected));
+        if reason == "different_openings" {
+            assert_eq!(rows(request, "readers").len(), 2);
+        }
     }
 }
 
@@ -301,4 +349,143 @@ fn wp518_a_live_alias_in_another_reader_cannot_save_the_directive() {
     assert_eq!(get_u64(&result, "alias_count"), Some(1));
     assert!(patch.contains("using ::acme::named;"));
     assert!(!patch.contains("+namespace acme { inline int moving()"));
+}
+
+#[test]
+fn wp518_namespace_scope_directive_skips_the_anchor_and_pins() {
+    pin("namespace");
+}
+
+#[test]
+fn wp518_linkage_block_directive_skips_the_anchor_and_pins() {
+    pin("linkage");
+}
+
+#[test]
+fn wp518_different_openings_skip_the_anchor_and_pin() {
+    pin("different_openings");
+}
+
+fn published_keys(result: &Value, anchor: &Value, nested: bool, shared: bool) -> Vec<Digest> {
+    let mut components = Vec::new();
+    let mut expected = Vec::new();
+    for part in if nested { &["legacy", "detail"][..] } else { &["legacy"][..] } {
+        components.push(part.as_bytes().to_vec());
+        let slip_model::keys::Parent::Unit(key) =
+            slip_model::migrate::namespace_parent(&components)
+        else {
+            panic!()
+        };
+        expected.push(key);
+    }
+    expected.sort_unstable();
+    let advertised: Vec<_> =
+        strs(anchor, "created").iter().map(|s| Digest::from_hex(s).unwrap()).collect();
+    assert_eq!(advertised, expected);
+    let creations = rows(result, "created_units");
+    assert_eq!(creations.len(), expected.len() + if shared { 2 } else { 0 });
+    let mut keys = Vec::new();
+    for source in creations {
+        let key = Digest::from_hex(get_str(source, "key").unwrap()).unwrap();
+        if expected.contains(&key) {
+            assert_eq!(get_str(source, "repair"), Some("namespace_anchor"));
+            assert_eq!(source.get("key"), source.get("unit"));
+        } else {
+            assert_eq!(get_str(source, "repair"), Some("old_spelling_alias"));
+        }
+        assert_eq!(get_u64(source, "pass"), Some(1));
+        assert_eq!(source.get("insertion"), anchor.get("insertion"));
+        keys.push(key);
+    }
+    keys.sort_unstable();
+    assert!(expected.iter().all(|key| keys.contains(key)));
+    keys
+}
+
+fn bank_anchor(shared: bool, nested: bool, limit: &str) {
+    let root = test_root(if shared { "wp518-bank-alias" } else { "wp518-bank" });
+    let generated = root.join("src/gen.inc");
+    let declared = root.join("declared");
+    let mut args =
+        vec!["--site-ladders", "--passes", limit, "--declared", declared.to_str().unwrap()];
+    let (dep, header, third) = if nested {
+        let nest = |src: &str| {
+            src.replace("legacy {", "legacy { namespace detail {")
+                .replace(" }\n", " } }\n")
+                .replace("namespace legacy;", "namespace legacy::detail;")
+        };
+        (
+            nest(DEP),
+            nest(SHARED),
+            THIRD.replace(
+                "namespace acme { int pick(int); }",
+                "namespace acme { namespace detail { int pick(int); } }",
+            ),
+        )
+    } else {
+        (DEP.to_owned(), SHARED.to_owned(), THIRD.to_owned())
+    };
+    let mut files = vec![("dep/anchor.h", dep.as_str()), ("shared.h", &header), ("c.cpp", &third)];
+    let independent = SECOND.replace("moving()", "1");
+    let main = if shared {
+        files.extend([("b.cpp", SECOND), ("gen.inc", "int x(){return moving();}\n")]);
+        args.extend(["--rebuilt", generated.to_str().unwrap()]);
+        format!("#include \"shared.h\"\n#include \"gen.inc\"\n{EXTRA}")
+    } else {
+        files.push(("b.cpp", &independent));
+        format!("{}{EXTRA}", MAIN.replace("moving()", "1"))
+    };
+    let result = run_with_options(&root, "8", &main, "", &files, &args);
+    let passes = rows(&result, "passes");
+    assert_eq!(get_str(&passes[0], "state"), Some("banked"), "{passes:?}");
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(1));
+    let [anchor] = rows(&result, "namespace_anchor_residue") else { panic!() };
+    assert_eq!(
+        get_str(anchor, "namespace"),
+        Some(if nested { "legacy::detail" } else { "legacy" })
+    );
+    let keys = published_keys(&result, anchor, nested, shared);
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let [first, second] = passes else { panic!("{passes:?}") };
+    wp530_forwarders::bank(&store, first, &keys);
+    assert_eq!(get_str(second, "state"), Some("no_advance"));
+    assert_eq!(second.get("image"), first.get("image"));
+    let bytes = fs::read(declared).unwrap();
+    assert_eq!(Declared::from_bytes(&bytes).unwrap().created(), keys);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    let text = if shared {
+        "namespace legacy { using ::acme::moving; }"
+    } else if nested {
+        "namespace legacy { namespace detail {} }"
+    } else {
+        "namespace legacy {}"
+    };
+    assert_eq!(patch.matches(text).count(), 1, "{patch}");
+    wp343_compile_image(
+        "wp518-bank",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "b.cpp", "c.cpp"],
+        &patch,
+    );
+}
+
+#[test]
+fn wp518_banks_the_namespace_anchor_insertion() {
+    for limit in ["2", "3"] {
+        bank_anchor(false, false, limit);
+    }
+}
+
+#[test]
+fn wp518_banks_the_namespace_anchor_at_its_shared_alias_slot() {
+    bank_anchor(true, false, "2");
+}
+
+#[test]
+fn wp518_banks_every_component_of_a_nested_nominee() {
+    for limit in ["2", "3"] {
+        bank_anchor(false, true, limit);
+    }
 }

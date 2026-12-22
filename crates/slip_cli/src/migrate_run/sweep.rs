@@ -374,6 +374,7 @@ pub(super) struct ResultOfPass {
     pub created: BTreeSet<Digest>,
     pub aliases: BTreeSet<[Digest; 2]>,
     pub anchors: BTreeMap<Site, anchors::Anchor>,
+    pub created_units: BTreeSet<(Digest, Digest)>,
     pub stop: String,
     pub pins: BTreeSet<Digest>,
     pub counts: Counts,
@@ -460,6 +461,7 @@ pub(super) struct Projection {
     missing_view: BTreeMap<Site, Site>,
     directive_skips: BTreeMap<Site, BTreeSet<Digest>>,
     anchor_votes: BTreeMap<Site, BTreeSet<Digest>>,
+    pub banked_anchors: BTreeMap<Site, (u64, BTreeSet<Digest>)>,
     nominations: BTreeMap<Site, BTreeSet<directives::Choice>>,
     guards: BTreeMap<Site, (Digest, String)>,
     shared_writes: BTreeSet<Digest>,
@@ -1511,6 +1513,7 @@ impl Projection {
                     );
                 }
             }
+            blame.failed_bindings = bindings;
             self.survey.alias_slots = self.trials.alias_slots();
             blame.attribute(
                 &self.survey,
@@ -1583,7 +1586,7 @@ impl Projection {
                 gate = Some(verdict);
                 continue;
             }
-            if self.trace.ledger.restored_withdrawal.is_some() && !clean {
+            if !clean && !self.can_widen(overlay_id, &overlay, &report) {
                 gate = Some(verdict);
                 break;
             }
@@ -1752,8 +1755,16 @@ impl Projection {
         // Repairs can add sites during choosing. Withdrawal changes rungs
         // and readings only, so the final inventory includes those sites.
         let sites = self.ladders.sites.len() as u64;
+        // Each rejected trial and its restoration cost two judgments.
+        // A retry adds a new edited file, whose write is gone on success.
+        // At most one final restoration can end without a retry.
+        let extra = if self.trace.ledger.restored_withdrawal {
+            sites.saturating_add(1).saturating_mul(2)
+        } else {
+            0
+        };
         let withdrawal_bound = 1u64
-            .saturating_add(u64::from(self.trace.ledger.restored_withdrawal.is_some()))
+            .saturating_add(extra)
             .saturating_add(sites)
             .saturating_add(movers.len() as u64)
             .saturating_add(sites.saturating_mul(basis.plan.observers.len() as u64));
@@ -1859,6 +1870,7 @@ impl Projection {
             withdrawal_bound,
             anchors,
             aliases: aliases.into_keys().collect(),
+            created_units: self.placement.created,
             created: winner.as_ref().map(|w| self.trials.created(&w.set)).unwrap_or_default(),
             trials: self.trials,
             winner,
@@ -2148,6 +2160,7 @@ mod tests {
         assert_eq!(p.evidence[0].get("direct"), Some(&Value::Bool(true)));
         assert_eq!(p.evidence[1].get("direct"), Some(&Value::Bool(false)));
         assert_eq!(p.evidence[1].get("via"), Some(&Value::Str(inactive.to_string())));
+        assert_eq!(p.evidence[1].get("edge"), Some(&Value::Str("other".into())));
         assert_eq!(p.evidence[1].get("element"), p.evidence[0].get("element"));
     }
 

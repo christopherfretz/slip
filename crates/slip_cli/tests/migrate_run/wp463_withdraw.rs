@@ -436,3 +436,140 @@ fn wp500_ambiguous_directive_pair_is_rolled_back() {
 fn wp500_parseable_pair_that_changes_the_callee_is_rolled_back() {
     competing_nomination("long");
 }
+
+const INDEPENDENT: &str =
+    "namespace legacy { int lonely(){return 1;} }\nint d(){return legacy::lonely();}\n";
+
+fn check_widening(files: &[(&str, &str)], harms: &[u64], final_files: &[&str]) {
+    let root = test_root("wp518-independent");
+    let summary = run_with_options(
+        &root,
+        "1",
+        SPLIT_WRITER,
+        "stay legacy::fixed\n",
+        files,
+        &["--site-ladders"],
+    );
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace acme { int lonely()"), "d.cpp lost its move: {patch}");
+    assert!(patch.contains("+int d(){return acme::lonely();}"), "{patch}");
+    assert_eq!(patch.matches("+++ ").count(), 1);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    let [frozen] = rows(&summary, "frozen_observers") else { panic!() };
+    assert!(get_str(frozen, "main_path").unwrap().ends_with("/m.cpp"));
+    assert_eq!(get_str(frozen, "cause"), Some("verify_rejected"));
+    let writer = frozen.get("observer").unwrap();
+    for unit in rows(&summary, "units") {
+        if unit.get("observer") != Some(writer) {
+            assert!(rows(unit, "refusal_reasons").is_empty(), "{unit:?}");
+        }
+    }
+    let ladder = rows(&summary, "rounds")[0].get("site_ladders").unwrap();
+    let events = rows(ladder.get("withdrawal").unwrap(), "events");
+    let passes = rows(ladder, "blame");
+    assert_eq!(events.len(), harms.len() + 1);
+    assert_eq!(passes.len(), 2 * events.len() + 1);
+    for (i, event) in events.iter().enumerate() {
+        let trial = &rows(ladder, "elements")[get_u64(event, "element").unwrap() as usize];
+        assert_eq!(rows(event, "rejected_readers"), std::slice::from_ref(writer));
+        assert_eq!(rows(trial, "readers"), std::slice::from_ref(writer));
+        assert_eq!(get_str(trial, "kind"), Some("withdrawal"));
+        let source = &passes[2 * i + 1];
+        assert_eq!(event.get("verify_round"), source.get("verify_round"));
+        assert_eq!(source.get("overlay"), passes[1].get("overlay"));
+        assert_eq!(rows(source, "refutations"), rows(&passes[1], "refutations"));
+        if i > 0 {
+            let prior = &events[i - 1];
+            assert_eq!(event.get("widened_from"), prior.get("element"));
+            assert!(rows(event, "files").len() > rows(prior, "files").len());
+            assert!(rows(prior, "files").iter().all(|path| rows(event, "files").contains(path)));
+        }
+        if let Some(&harmed) = harms.get(i) {
+            assert_eq!(get_str(trial, "state"), Some("reverted"));
+            assert_eq!(get_u64(trial, "harmed"), Some(harmed));
+            assert_eq!(event.get("reverted_at"), passes[2 * i + 2].get("verify_round"));
+        } else {
+            assert_eq!(get_str(trial, "state"), Some("accepted"));
+            assert_eq!(get_u64(trial, "harmed"), Some(0));
+            assert_eq!(rows(trial, "helped_readers"), std::slice::from_ref(writer));
+        }
+    }
+    let paths = rows(events.last().unwrap(), "files");
+    assert_eq!(paths.len(), final_files.len());
+    for &name in final_files {
+        assert!(paths.contains(&Value::Str(root.join("src").join(name).to_str().unwrap().into())));
+    }
+    assert_eq!(passes.last().unwrap().get("overlay"), summary.get("overlay"));
+    assert!(rows(passes.last().unwrap(), "refutations").is_empty());
+    let mut units = vec!["m.cpp"];
+    units.extend(files.iter().filter_map(|&(name, _)| {
+        Path::new(name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cpp"))
+            .then_some(name)
+    }));
+    wp343_compile_image(
+        "wp518-independent",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &units,
+        &patch,
+    );
+}
+
+#[test]
+fn wp518_reverted_withdrawal_keeps_an_independent_readers_move() {
+    let mut files = SPLIT_INPUTS.to_vec();
+    files.push(("d.cpp", INDEPENDENT));
+    check_widening(&files, &[2], &["b.cpp", "c.cpp", "inner.h", "lib.h", "m.cpp"]);
+}
+
+#[test]
+fn wp518_widening_repeats_until_the_next_reader_accepts() {
+    // The first retry reaches bridge.h through b.cpp. Only then does
+    // e.cpp lose hop(). Sharing an unchanged config.h never draws in d.cpp.
+    let mut files = SPLIT_INPUTS.to_vec();
+    let b = format!(
+        "#include \"bridge.h\"\n{}namespace legacy {{ int hop(){{return 2;}} }}\n",
+        files[3].1
+    );
+    files[3] = ("b.cpp", &b);
+    let d = format!("#include \"config.h\"\n{INDEPENDENT}");
+    files.extend([
+        ("bridge.h", "namespace legacy { int hop(); }\n"),
+        ("e.cpp", "#include \"bridge.h\"\nnamespace legacy {int far(){return hop();}}\n"),
+        ("d.cpp", d.as_str()),
+    ]);
+    check_widening(
+        &files,
+        &[2, 1],
+        &["b.cpp", "bridge.h", "c.cpp", "e.cpp", "inner.h", "lib.h", "m.cpp"],
+    );
+}
+
+#[test]
+fn wp518_sweep_bound_includes_rejected_withdrawals_and_restorations() {
+    let root = test_root("wp518-retry-bound");
+    let mut files = SPLIT_INPUTS.to_vec();
+    files.push(("d.cpp", INDEPENDENT));
+    let result = run_with_options(
+        &root,
+        "1",
+        SPLIT_WRITER,
+        "stay legacy::fixed\n",
+        &files,
+        &["--site-ladders", "--passes", "2"],
+    );
+    let ladder = rounds_of(&result)[0].get("site_ladders").unwrap();
+    let [first, second] = rows(ladder.get("withdrawal").unwrap(), "events") else { panic!() };
+    assert_eq!(get_str(first, "state"), Some("reverted"));
+    assert_eq!(second.get("widened_from"), first.get("element"));
+    assert_eq!(rows(ladder, "sites").len(), 15);
+    assert_eq!(get_u64(ladder, "plan_movers"), Some(7));
+    assert_eq!(rows(&result, "units").len(), 4);
+    // The first pass has the largest inventory. Each new file consumes a
+    // site. One final trial and restoration may end without a larger set.
+    let extra = 2 * (15 + 1);
+    let withdrawal = 1 + extra + 15 + 7 + 15 * 4;
+    assert_eq!(get_u64(&result, "sweep_bound"), Some(1 + 2 * (1 + 1 + withdrawal) + 2));
+}
