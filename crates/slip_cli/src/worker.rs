@@ -41,6 +41,7 @@ use crate::args::WorkerArgs;
 use crate::image::Image;
 use crate::migrate_run::placement;
 use crate::verify_job::{Params, verify_caching_diagnostics};
+use crate::verify_sites::Sites;
 
 pub mod post;
 pub mod transform;
@@ -976,6 +977,9 @@ fn map_shard_survey(
     store: &Store,
     published: &mut HashSet<Digest>,
 ) -> Result<Shard, String> {
+    if let Some((dir, placement::Pass::Preprocess)) = placement {
+        return placement::excluded::job(store, dir, observer, round);
+    }
     if let Some((dir, pass @ placement::Pass::Check(..))) = placement {
         return map_placement_check(observer, round, Some(dir), pass);
     }
@@ -1019,7 +1023,10 @@ fn map_shard_survey(
                 )?;
                 let records = if cover_records {
                     let records = slip_digest::records::cover_records(input)?;
-                    Some(crate::declare::cover_records::encode(&records))
+                    Some(crate::declare::cover_records::encode_survey(
+                        &records,
+                        slip_kiln::preprocess::owned_definitions(unit, ownership),
+                    ))
                 } else {
                     None
                 };
@@ -1519,7 +1526,7 @@ pub struct VerifyTask {
     diagnostics_dir: Option<std::path::PathBuf>,
     ladders: bool,
     /// The parameters of the last job, by its `(declared, image)`.
-    kept: Option<(Digest, PostImage, Params)>,
+    kept: Option<(Digest, PostImage, Params, Sites)>,
     /// Content ids of ownership list blobs already published to `store`
     /// by this worker (`spec/model.md` §8.9, WP-150 stage 2).
     published: HashSet<Digest>,
@@ -1560,14 +1567,14 @@ pub(crate) fn make_params(
     limit: usize,
     locate: usize,
     closed_world: bool,
-    kept: Option<(Digest, PostImage, Params)>,
-) -> Result<(Digest, PostImage, Params), String> {
-    if let Some((declared, image, mut params)) = kept
+    kept: Option<(Digest, PostImage, Params, Sites)>,
+) -> Result<(Digest, PostImage, Params, Sites), String> {
+    if let Some((declared, image, mut params, sites)) = kept
         && declared == post.declared
         && image == post.image
     {
         params.pre = post.pre;
-        return Ok((declared, image, params));
+        return Ok((declared, image, params, sites));
     }
     let id = post.declared;
     let path = store.declared_path(&id);
@@ -1590,9 +1597,10 @@ pub(crate) fn make_params(
         crate::commands::entries_on_disk(files).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     let image = Image::from_post(store, &post.image)?;
+    let sites = crate::verify_sites::sites(store, &declared, image.overlay_of().map(|(_, o)| o));
     let params =
         Params { pre: post.pre, declared, declared_id: id, image, limit, locate, closed_world };
-    Ok((id, post.image.clone(), params))
+    Ok((id, post.image.clone(), params, sites))
 }
 
 impl Task for VerifyTask {
@@ -1622,17 +1630,24 @@ impl Task for VerifyTask {
         };
         if self.store.as_ref().is_some_and(|s| s.root() != job.store_path()) {
             self.published.clear();
+            self.kept = None;
         }
         let store = open_store(&mut self.store, job)?;
-        let (declared, image, params) =
+        let (declared, image, params, sites) =
             make_params(store, post, self.limit, self.locate, self.closed_world, self.kept.take())?;
         let mut capture = if self.ladders {
             Some(Capture::Ladder(UnitEvidence::default()))
         } else {
             self.diagnostics_dir.as_ref().map(|_| Capture::Points(Vec::new()))
         };
-        let shard =
-            verify_caching_diagnostics(store, job, &params, &mut self.published, capture.as_mut());
+        let shard = verify_caching_diagnostics(
+            store,
+            job,
+            &params,
+            &sites,
+            &mut self.published,
+            capture.as_mut(),
+        );
         if let (Some(dir), Ok(shard), Some(data)) = (&self.diagnostics_dir, &shard, capture) {
             // If the transport fails, keep the diagnosed shard and its original
             // message. A missing sidecar cannot supply attribution.
@@ -1645,7 +1660,7 @@ impl Task for VerifyTask {
                 }
             };
         }
-        self.kept = Some((declared, image, params));
+        self.kept = Some((declared, image, params, sites));
         shard
     }
 }

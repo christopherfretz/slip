@@ -348,13 +348,9 @@ fn wp288_an_accepted_run_exits_by_its_candidate_and_names_its_residue() {
     assert_eq!(c.get("tests").and_then(json::Value::as_str), Some("not_run"), "{doc:?}");
 }
 
-/// WP-481 F2 (M12): `script::run`'s closure selection logs left-out `.S`
-/// entries on both the baseline-built closure path (`build=true`, M12) and the
-/// scratch-closure path (`build=false`), as well as the `only` slice path, and
-/// omits them from the database passed to `slip`.
 #[test]
-fn wp481_corpus_script_closure_and_slice_log_left_out_assembly() {
-    let f = Fixture::empty("script-left-out");
+fn wp499_corpus_script_closure_and_slice_include_assembly() {
+    let f = Fixture::empty("script-assembly");
     let (ws, corpus_root) = mini(&f);
     let src = corpus_root.join("mini/src");
     let build = corpus_root.join("mini/build");
@@ -427,31 +423,6 @@ fn wp481_corpus_script_closure_and_slice_log_left_out_assembly() {
     );
 
     let (set_id, res_id) = records(&f.path("records"));
-    let filter_plan_id = {
-        let st = Store::open(&f.path("records"), Access::Exclusive).unwrap();
-        let plan = slip_model::Plan {
-            tool_slip: "0.1.0".into(),
-            tool_kiln: "kiln-test".into(),
-            closed_world: false,
-            configurations: vec![slip_model::Configuration {
-                name: "default".into(),
-                database: slip_model::FileRef {
-                    path: b"/db".to_vec(),
-                    size: 2,
-                    content: content_digest(b"[]"),
-                },
-            }],
-            observers: Vec::new(),
-            excluded: vec![slip_model::Excluded {
-                configuration: 0,
-                entry: 1,
-                file: asm.display().to_string().into_bytes(),
-                reason: slip_model::Reason::NotACompile,
-                detail: "input `fast_asm.S` is not a source file".into(),
-            }],
-        };
-        st.publish_plan(&plan.to_bytes()).unwrap()
-    };
     let slip = f.path("bin/slip");
     common::make_script(
         &slip,
@@ -462,7 +433,7 @@ fn wp481_corpus_script_closure_and_slice_log_left_out_assembly() {
              \"round 1\" ;;\n  reduce) echo \"edits {set_id}\" ;;\n  check) echo \"state \
              verified_with_residue\"; echo \"result {res_id}\" ;;\n  *) exit 99 ;;\nesac\n",
             records = f.path("records").display(),
-            plan = filter_plan_id,
+            plan = d(1),
         ),
     );
     fs::write(f.path("transform.cpp"), "// transform\n").unwrap();
@@ -494,16 +465,10 @@ fn wp481_corpus_script_closure_and_slice_log_left_out_assembly() {
         let mut out = Vec::new();
         let _ = script::run(&ws, &opts, &env, &mut out)
             .unwrap_or_else(|e| panic!("{label}: {e:?}\n{}", String::from_utf8_lossy(&out)));
-        let text = String::from_utf8(out).unwrap();
-        assert!(
-            text.contains("database filter: db_entries_left_out=1(not_a_compile)")
-                && text.contains("fast_asm.S"),
-            "{label}: expected left-out log for fast_asm.S:\n{text}"
-        );
         let filtered_db = fs::read_to_string(work.join("compile_commands.json")).unwrap();
         assert!(
-            !filtered_db.contains("fast_asm.S"),
-            "{label}: filtered db must omit fast_asm.S:\n{filtered_db}"
+            filtered_db.contains("fast_asm.S"),
+            "{label}: filtered db must keep fast_asm.S:\n{filtered_db}"
         );
     }
 }

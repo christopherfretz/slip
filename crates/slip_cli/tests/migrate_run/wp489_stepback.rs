@@ -90,8 +90,7 @@ fn published(root: &Path, summary: Value, direct: &[(&str, &str)]) -> Image {
         assert_eq!((shard.observer, shard.round, shard.phase), (observer, edits.round, Phase::Map));
         map.push(Basis { observer, shard: Some(content_id(&raw).unwrap()) });
         let shard = verify_shard(&store, plan_id, observer, last);
-        if !direct.is_empty() {
-            let uses = shard.rule_use.as_ref().unwrap();
+        if let Some(uses) = &shard.rule_use {
             assert_eq!(uses.named_more, [0; 3]);
             for named in &uses.named {
                 assert!(named.keyed);
@@ -545,8 +544,8 @@ namespace legacy { inline int a() { return b(); } }
 
 pub(super) fn cross_reader(root: &Path, main: &str, header: &str, second: &str) -> Value {
     // Pinning the primary before map 1 also keeps the opening shared
-    // with next. Both shards verify, but migration separately records
-    // one direct use of next in b.cpp on both freshly judged images.
+    // with next. WP-465 declares next kept in both images, so neither
+    // reader has a direct rule use in either judgment.
     let run = pair_with_readers(
         root,
         "10",
@@ -554,7 +553,7 @@ pub(super) fn cross_reader(root: &Path, main: &str, header: &str, second: &str) 
         &[("t.h", header), ("b.cpp", second)],
         PICK,
         "stay legacy::A\n",
-        &[("b.cpp", "legacy::next()")],
+        &[],
     );
     assert_eq!(run.tiers.len(), 2);
     assert!(run.tiers.values().all(|t| *t == (VerdictKind::Verified, false)));

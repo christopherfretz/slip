@@ -197,7 +197,7 @@ const BAD_NAME: Cause = Cause::Unaccounted("key/name");
 const CTX_LIMIT: u32 = 4096;
 /// A local entity that is not a local type (a block-scope typedef or
 /// using-declaration, a local variable asked for its key): it has none.
-const LOCAL_ENTITY: Cause = Cause::Unaccounted("key/local");
+pub(crate) const LOCAL_ENTITY: Cause = Cause::Unaccounted("key/local");
 
 impl Walk<'_> {
     /// The redeclaration-chain representative of the digest unit.

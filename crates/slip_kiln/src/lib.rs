@@ -117,7 +117,7 @@ pub mod directive_witnesses;
 pub mod observed_arms;
 pub mod openings;
 pub mod placement_checks;
-pub use parse::{PlacementDiscovery, PlacementPolicy, diagnostics};
+pub use parse::{PlacementDiscovery, PlacementPolicy, diagnostics, preprocess};
 pub mod readings;
 pub mod scan;
 pub mod session;
