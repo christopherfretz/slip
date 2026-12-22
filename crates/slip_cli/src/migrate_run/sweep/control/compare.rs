@@ -17,6 +17,7 @@ pub(super) struct Measured {
     pub(super) evidence: Evidence,
     pub(super) ready: bool,
     pub(super) requests: Requests,
+    pub(super) missing_roots: BTreeSet<Site>,
     pub(super) declared_id: Digest,
 }
 
@@ -202,8 +203,10 @@ impl Engine<'_, '_> {
         }
         let frame = Frame::cached(p, &self.initial);
         share_inputs(&mut readers, &mut self.input_sets);
+        let missing_roots = new_only::refuted(&verdict, overlay, &evidence.diagnosed);
         let evidence = placement(evidence);
         let evidence = Measured {
+            missing_roots,
             frame,
             failures: blame.failures,
             refutations: blame.refutations,

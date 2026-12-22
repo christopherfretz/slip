@@ -14,7 +14,8 @@ use slip_exec::store::Store;
 
 use slip_model::json::Value;
 use slip_model::migrate::{
-    FACT_KIND_MEMBERS, FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit, MembersFact, RootEntitiesFact,
+    DirectiveWitnessRecord, FACT_KIND_MEMBERS, FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit,
+    MembersFact, RootEntitiesFact,
 };
 use slip_model::overlay::{Content, Overlay};
 use slip_model::verdict::{Finding, Site as Mark};
@@ -35,6 +36,7 @@ type DirectivePaths = BTreeMap<(Vec<u8>, u64), BTreeSet<Vec<Vec<u8>>>>;
 pub(super) struct Survey {
     pub stringized: BTreeMap<(Vec<u8>, u64), BTreeSet<Site>>,
     pub directives: DirectivePaths,
+    pub directive_uses: BTreeMap<(Vec<u8>, u64), DirectiveUses>,
     pub alias_slots: BTreeSet<Site>,
     pub old_components: BTreeMap<slip_reduce::ladder::Range, BTreeSet<(u64, u64)>>,
     pub directive_sites: BTreeMap<(Vec<u8>, u64), Site>,
@@ -48,6 +50,16 @@ pub(super) struct Survey {
     files: BTreeMap<Vec<u8>, Content>,
     members: BTreeMap<Vec<u8>, BTreeSet<MemberUnit>>,
     units: BTreeMap<Digest, BTreeSet<Digest>>,
+}
+
+/// Kiln lookup evidence from every survey blob of this file. A gap
+/// in one reader cannot be cleared by exact evidence from another.
+#[derive(Default)]
+pub(super) struct DirectiveUses {
+    pub keys: BTreeSet<Digest>,
+    pub unkeyed: bool,
+    pub unknown: bool,
+    pub namespaces: BTreeSet<Vec<Vec<u8>>>,
 }
 
 impl Survey {
@@ -67,10 +79,19 @@ impl Survey {
                 let fact =
                     slip_model::migrate::DirectivesFact::from_bytes(row).map_err(malformed)?;
                 for d in fact.entries {
-                    self.directives
-                        .entry((blob.file.clone(), d.file_offset))
-                        .or_default()
-                        .insert(d.nominated);
+                    let at = (blob.file.clone(), d.file_offset);
+                    self.directives.entry(at.clone()).or_default().insert(d.nominated);
+                    let uses = self.directive_uses.entry(at).or_default();
+                    uses.keys.extend(d.reached);
+                    uses.unkeyed |= d.reached_unkeyed;
+                    match d.witnesses {
+                        DirectiveWitnessRecord::Unknown { .. } => uses.unknown = true,
+                        DirectiveWitnessRecord::Exact { keys, namespaces, unkeyed } => {
+                            uses.keys.extend(keys);
+                            uses.unkeyed |= unkeyed;
+                            uses.namespaces.extend(namespaces);
+                        }
+                    }
                 }
             }
             if let Some(row) = blob.row(FACT_KIND_MEMBERS) {

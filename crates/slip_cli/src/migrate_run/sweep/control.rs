@@ -5,6 +5,7 @@ use crate::migrate_run::protocol;
 use protocol::{Delta, Unit};
 use std::rc::Rc;
 mod compare;
+mod new_only;
 mod prepare;
 mod proposals;
 use compare::Measured;
@@ -127,6 +128,7 @@ struct Engine<'a, 'b> {
     judges: u64,
     discovered: BTreeMap<Digest, BTreeSet<Digest>>,
     changes: BTreeMap<Delta, Change>,
+    directive_forms: new_only::Forms,
     initial: Rc<InitialSites>,
     input_sets: BTreeMap<protocol::Digest, ReaderFiles>,
 }
@@ -234,6 +236,7 @@ pub(super) fn run(
         judges: 0,
         discovered: BTreeMap::new(),
         changes: BTreeMap::new(),
+        directive_forms: new_only::Forms::default(),
     };
     let first = engine.prepare(Some(first_id))?;
     let Some(first) = first.filter(|_| complete) else {
@@ -259,7 +262,11 @@ pub(super) fn run(
         basis.args.judge_rounds,
         6,
     )?;
-    let report = protocol::report(&result);
+    let mut report = protocol::report(&result);
+    if let Some(c) = &result.control {
+        engine.directive_forms.observe(c);
+    }
+    engine.directive_forms.report(&mut report, &result.ledger);
     let Engine { counts, judges, .. } = engine;
     let mut winner = None;
     let mut stop = result.stop.as_str();
