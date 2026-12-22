@@ -8,6 +8,8 @@ const volatile int cv = 1;
 extern int ub[];
 int ub[3];
 extern int never[];
+int after[2];
+extern int after[];
 auto a = 1L;
 decltype(auto) da = (i);
 template <class T> T vt = T();

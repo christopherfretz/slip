@@ -17,7 +17,7 @@ consteval void one(info e, std::string_view name) {
 consteval void transform() {
   for (std::string_view name :
        {"S::bits", "S::k", "S::r", "S::m", "S::s", "S::in", "e0", "F::f0", "i", "ri", "rr", "cv", "ub",
-        "never", "a", "da", "use", "p", "af"})
+        "never", "after", "a", "da", "use", "p", "af"})
     one(lookup(name)[0], name);
   for (info x : parameters_of(lookup("p")[0])) one(x, identifier_of(x));
 }

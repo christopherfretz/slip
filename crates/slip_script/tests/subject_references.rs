@@ -15,7 +15,9 @@ use slip_kiln::snippet::{Extra, Parsed, Snippet, parse_with_tables};
 use slip_kiln::tree::Tree;
 use slip_script::host::parse_qualified_name;
 use slip_script::kiln_subject::KilnSubject;
-use slip_script::subject::{Declaration, Entity, PlaceOf, Range, Reference, Subject, Value};
+use slip_script::subject::{
+    Context, Declaration, Entity, PlaceOf, Range, Reference, Subject, Value,
+};
 
 // ---------------------------------------------------------------------------
 // Harness.
@@ -293,6 +295,64 @@ fn s6_5_rule4_using_declaration() {
         "using a::b::T;\n",
         &[("a", &["names a"]), ("a::b", &["names a::b"]), ("a::b::T", &["names a::b::T"])],
     );
+}
+
+/// §6.5 rule 4: the context of each kind of declarative reference, which the
+/// message of an error names (§7.5 rule 2). A qualifier in any of them is a
+/// qualifier; a use has no context.
+#[test]
+fn s6_5_rule4_the_context_of_each() {
+    use Context::{
+        ConceptName, DeclaredAgain, Designator, NamespaceAlias, Qualifier, Specialisation,
+        UsingDeclaration, UsingDirective, UsingEnumDeclaration,
+    };
+    let lines: [(&str, &[(&str, Option<Context>)]); 13] = [
+        ("namespace a { namespace b { struct T { int m; void f(); }; enum class E { e }; } }", &[]),
+        (
+            "using a::b::T;",
+            &[("a", Some(Qualifier)), ("b", Some(Qualifier)), ("T", Some(UsingDeclaration))],
+        ),
+        (
+            "using enum a::b::E;",
+            &[("a", Some(Qualifier)), ("b", Some(Qualifier)), ("E", Some(UsingEnumDeclaration))],
+        ),
+        ("using namespace a::b;", &[("a", Some(Qualifier)), ("b", Some(UsingDirective))]),
+        ("namespace Y = a::b;", &[("a", Some(Qualifier)), ("b", Some(NamespaceAlias))]),
+        (
+            "void a::b::T::f() {}",
+            &[("a", Some(Qualifier)), ("b", Some(Qualifier)), ("T", Some(Qualifier))],
+        ),
+        ("struct X; struct X;", &[("X", Some(DeclaredAgain))]),
+        ("template <class A> struct S { void g(); };", &[]),
+        ("template struct S<long>;", &[("S", Some(Specialisation))]),
+        ("template <> void S<int>::g() {}", &[("S", Some(Qualifier)), ("g", Some(Specialisation))]),
+        ("template <class A> concept C = true;", &[]),
+        ("template <C A> void h(A);", &[("C", Some(ConceptName)), ("A", None)]),
+        ("T t{.m = 1};", &[("T", None), ("m", Some(Designator))]),
+    ];
+    let src: String = lines.iter().map(|(l, _)| format!("{l}\n")).collect();
+    main_only(&src, |_, s| {
+        let mut found: Vec<(u32, Option<Context>)> = all(s)
+            .into_iter()
+            .map(|r| (name(s, r).expect("a name range").lo, s.declarative_context(r)))
+            .collect();
+        found.sort_by_key(|&(lo, _)| lo);
+        let mut base = 0;
+        for (line, want) in lines {
+            let end = base + line.len() as u32 + 1;
+            let got: Vec<(&str, Option<Context>)> = found
+                .iter()
+                .filter(|&&(lo, _)| (base..end).contains(&lo))
+                .map(|&(lo, c)| {
+                    let rest = &line[(lo - base) as usize..];
+                    let n = rest.find(|c: char| !c.is_alphanumeric()).unwrap_or(rest.len());
+                    (&rest[..n], c)
+                })
+                .collect();
+            assert_eq!(got, want, "{line}");
+            base = end;
+        }
+    });
 }
 
 #[test]

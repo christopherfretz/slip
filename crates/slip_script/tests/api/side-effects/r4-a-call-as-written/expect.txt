@@ -1,0 +1,5 @@
+transform <id>
+report t.cpp:5:9-5:12 note "none"
+report t.cpp:6:10-6:13 note "none"
+report t.cpp:7:9-7:12 note "may have side effects"
+report t.cpp:8:9-8:16 note "may have side effects"

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::side_effects;
-use slip_kiln::kiln::ast::types::{PrintOptions, TypeFlags, TypeView, print_type};
+use slip_kiln::kiln::ast::types::{PrintOptions, TypeView, print_type};
 use slip_kiln::kiln::ast::{DeclId, QualType};
 
 use super::KilnSubject;
@@ -37,9 +37,6 @@ impl KilnSubject<'_> {
     fn known_type(&self, q: QualType) -> Option<Type> {
         let types = &self.ast.types;
         let c = types.canonical(q);
-        if types.flags(c.ty()).contains(TypeFlags::UNDEDUCED) {
-            return None;
-        }
         // Where a declaration can write a placeholder: under pointers,
         // references and arrays, and as a function's return type.
         let mut inner = c;

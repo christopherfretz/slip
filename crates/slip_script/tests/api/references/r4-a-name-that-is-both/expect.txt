@@ -1,5 +1,8 @@
 transform <id>
-report t.cpp:9:12-9:16 note "names n::f"
-report t.cpp:10:6-10:7 note "names n::g" attached
-report t.cpp:10:6-10:7 note "uses n::g"
-report t.cpp:11:7-11:8 note "names n::h" attached
+report - note "n::k: two references with one extent"
+report t.cpp:11:12-11:16 note "names n::f"
+report t.cpp:12:6-12:7 note "names n::g" attached
+report t.cpp:12:6-12:7 note "uses n::g"
+report t.cpp:13:7-13:8 note "names n::h" attached
+report t.cpp:14:7-14:11 note "names n::k"
+report t.cpp:14:7-14:11 note "uses n::k"

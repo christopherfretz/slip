@@ -2,7 +2,8 @@
 // A name in a macro argument, at tier 1 (§5.4). Written in a declarative
 // context only, it is one declarative reference; expanded into a
 // using-declaration and into a call, it is a declarative reference and a use,
-// two references with one extent; twice into one kind, one reference.
+// two references, with one extent when the argument is the whole name (`n::k`);
+// twice into one kind, one reference.
 #include <slip/meta.h>
 
 using namespace slip;
@@ -20,9 +21,10 @@ consteval void show(std::initializer_list<std::string_view> names) {
 }
 
 consteval void transform() {
-  show({"n::f", "n::g", "n::h"});
+  show({"n::f", "n::g", "n::h", "n::k"});
   // One range, and each kind of it once.
-  std::vector<info> both = references_to(lookup("n::g")[0]);
-  if (both.size() == 2 && extent_of(both[0]) == extent_of(both[1]) && both[0] != both[1])
-    report(severity::note, "two references with one extent");
+  std::vector<info> both = references_to(lookup("n::k")[0]);
+  bool one = both.size() == 2 && extent_of(both[0]) && extent_of(both[0]) == extent_of(both[1]) &&
+             is_declarative(both[0]) != is_declarative(both[1]);
+  report(severity::note, one ? "n::k: two references with one extent" : "n::k: otherwise");
 }
