@@ -798,3 +798,16 @@ fn wp550_withdrawal_cannot_publish_with_a_failed_global_gate() {
     assert!(!out.states.contains(&State::Publish));
     assert_eq!(out.states.last(), Some(&State::Stopped));
 }
+
+// Test an engine's next proposal against a real content refusal without
+// exposing the ledger's mutation methods to the production driver.
+impl Ledger {
+    pub(in crate::migrate_run) fn refute_for_test<I, E>(
+        &mut self,
+        delta: Delta,
+        control: &Control<I, E>,
+    ) {
+        let readers = control.judgment.readers.keys().copied().collect();
+        self.refute(&Unit::one(delta), control.id, &Files::new(), &control.judgment, readers);
+    }
+}

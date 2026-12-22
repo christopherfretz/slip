@@ -7,18 +7,30 @@ use super::wp558::{
 use super::*;
 
 fn run(label: &str, header: &str, order: &[&str], nested: bool) -> (Value, String) {
+    run_sources(label, header, order, nested, AFTER, BEFORE, BITS)
+}
+
+fn run_sources(
+    label: &str,
+    header: &str,
+    order: &[&str],
+    nested: bool,
+    main: &str,
+    second: &str,
+    bits: &str,
+) -> (Value, String) {
     let root = test_root(label);
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
     let ns = if nested { "outer::legacy" } else { "legacy" };
     let to = if nested { "outer::acme" } else { "acme" };
-    fs::write(src.join("bits.h"), BITS.replace("legacy", ns)).unwrap();
+    fs::write(src.join("bits.h"), bits.replace("legacy", ns)).unwrap();
     fs::write(src.join("shared.h"), header).unwrap();
     fs::write(dep.join("old.h"), OLD.replace("legacy", ns)).unwrap();
-    fs::write(src.join("m.cpp"), AFTER).unwrap();
+    fs::write(src.join("m.cpp"), main).unwrap();
     if order.contains(&"b.cpp") {
-        fs::write(src.join("b.cpp"), BEFORE).unwrap();
+        fs::write(src.join("b.cpp"), second).unwrap();
     }
     let db = write_cdb(&src, oracle::oracle().as_command_word(), order);
     let mut args = os(&[
@@ -295,4 +307,123 @@ fn wp560_an_outer_opening_in_an_includer_supplies_no_anchor() {
     assert_eq!(get_str(&result, "stop_reason"), Some("base_verified"));
     let control = report(&result).get("judged_control").unwrap();
     no_anchor_trial(control);
+}
+
+fn no_common_form(result: &Value, patch: &str) {
+    assert_eq!(get_str(result, "stop_reason"), Some("base_verified"), "{patch}");
+    assert!(patch.is_empty(), "{patch}");
+    assert_eq!(get_u64(result, "namespace_anchor_count"), Some(0));
+    let control = report(result).get("judged_control").unwrap();
+    no_anchor_trial(control);
+    assert!(
+        rows(control, "directive_skips").iter().any(|s| {
+            get_str(s, "reason") == Some("no_common_directive_form")
+                && get_str(s.get("site").unwrap(), "path").unwrap().ends_with("/shared.h")
+        }),
+        "{control:?}"
+    );
+}
+
+#[test]
+fn wp560_a_relative_nominee_inside_its_parent_stays_refused() {
+    let header = HEADER.replace("namespace {", "namespace outer {");
+    let (result, patch) = run("wp560-relative", &header, &["m.cpp"], true);
+    no_common_form(&result, &patch);
+}
+
+#[test]
+fn wp560_qualified_nominee_without_a_late_opening_needs_no_anchor() {
+    let header = HEADER.replace("namespace legacy;", "namespace outer::legacy;");
+    let (result, patch) =
+        run_sources("wp560-qual-none", &header, &["m.cpp"], true, INCLUDE, BEFORE, BITS);
+    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"), "{patch}");
+    assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(0));
+    no_anchor_trial(report(&result).get("judged_control").unwrap());
+    assert!(patch.contains("+using namespace outer::acme;"), "{patch}");
+}
+
+#[test]
+fn wp560_file_scope_pair_anchors_before_using() {
+    for (name, written) in [("global", "legacy"), ("global-rooted", "::legacy")] {
+        let header = HEADER.replace("namespace {\n", "").strip_suffix("}\n").unwrap().to_owned();
+        let header = header.replace("namespace legacy;", &format!("namespace {written};"));
+        let (result, patch) = run(&format!("wp560-{name}"), &header, &["m.cpp"], false);
+        published(&result, &patch, 1);
+        anchor(
+            &rows(&result, "namespace_anchor_residue")[0],
+            &header,
+            "using",
+            &format!("{written};"),
+            "legacy",
+        );
+        assert!(
+            patch.contains(&format!(
+                "+namespace legacy {{}} using namespace {written}; using namespace ::acme;"
+            )),
+            "{patch}"
+        );
+    }
+}
+
+#[test]
+fn wp560_a_later_directive_in_the_reader_still_needs_the_opening_in_the_header() {
+    let source = format!(
+        "{AFTER}using namespace legacy;\n\
+         namespace {{\nunsigned w() {{ unsigned n = 0; each(1u, [&](Bits b) {{ n = b.width; }}); return n; }}\n}}\n\
+         unsigned call() {{ return w(); }}\n"
+    );
+    let (result, patch) =
+        run_sources("wp560-reader-directive", HEADER, &["m.cpp"], false, &source, BEFORE, BITS);
+    published(&result, &patch, 1);
+    anchor(
+        &rows(&result, "namespace_anchor_residue")[0],
+        HEADER,
+        "namespace {",
+        "legacy;",
+        "legacy",
+    );
+}
+
+fn readers_disagree(label: &str, enclosing: &str) -> (Value, String) {
+    let second =
+        format!("#include \"bits.h\"\n{enclosing} {{\n{INCLUDE}}}\n#include \"dep/old.h\"\n");
+    run_sources(
+        label,
+        HEADER,
+        &["m.cpp", "b.cpp"],
+        false,
+        AFTER,
+        &second,
+        &format!("#pragma once\n{BITS}"),
+    )
+}
+
+#[test]
+fn wp560_a_linkage_includer_cannot_supply_the_same_file_anchor() {
+    let (result, patch) = readers_disagree("wp560-linkage-disagreement", "extern \"C++\"");
+    no_common_form(&result, &patch);
+}
+
+#[test]
+fn wp560_a_namespace_includer_would_open_the_wrong_namespace() {
+    let (result, patch) = readers_disagree("wp560-namespace-disagreement", "namespace wrap");
+    assert_eq!(get_str(&result, "stop_reason"), Some("base_verified"));
+    assert!(patch.is_empty(), "{patch}");
+    assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(0));
+    // The incompatible enclosing scopes prevent even the first proposal.
+    let control = report(&result).get("judged_control").unwrap();
+    assert!(rows(control, "units").is_empty());
+    assert_eq!(get_u64(control, "judgments"), Some(2));
+}
+
+#[test]
+fn wp560_a_directive_through_an_alias_never_declares_the_alias_as_a_namespace() {
+    let header = HEADER
+        .replace("using namespace legacy;", "namespace view = legacy;\nusing namespace view;");
+    let (result, patch) = run("wp560-late-alias", &header, &["m.cpp"], false);
+    assert_eq!(get_u64(&result, "namespace_anchor_count"), Some(0), "{patch}");
+    no_anchor_trial(report(&result).get("judged_control").unwrap());
+    assert!(!patch.contains("namespace view {}"), "{patch}");
+    assert_eq!(get_str(&result, "stop_reason"), Some("base_verified"));
+    assert!(patch.is_empty(), "{patch}");
 }

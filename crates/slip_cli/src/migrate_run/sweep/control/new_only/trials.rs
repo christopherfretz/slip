@@ -20,6 +20,7 @@ struct Case {
     subjects: Vec<Digest>,
     extra_rung: bool,
     companion: Option<Companion>,
+    opening: Option<&'static str>,
 }
 
 fn pair() -> Case {
@@ -91,6 +92,21 @@ fn exercise(mut case: Case, test: impl FnOnce(&mut Engine<'_, '_>, &Site)) {
         .entry(HEADER.to_vec())
         .or_default()
         .insert((0, 23), std::mem::take(&mut case.owners).into_iter().collect());
+    if let Some(skip) = case.opening {
+        let nominee = slip_reduce::fold::Nominee {
+            token_end: 5,
+            skip: skip.into(),
+            inline: vec![false],
+            members: Some(BTreeSet::from([KEY])),
+            file_anchor: Some((0, 5)),
+            ..Default::default()
+        };
+        table
+            .nominees
+            .entry(HEADER.to_vec())
+            .or_default()
+            .insert((0, 23), BTreeMap::from([(READER, BTreeSet::from([nominee]))]));
+    }
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
     let mut p = projection(&at, case);
     restore::tests::fixture(|input, _, _| {
@@ -324,5 +340,76 @@ fn wp558_a_later_passing_judgment_clears_the_recorded_refusal() {
         let mut report = json_obj(vec![]);
         std::mem::take(&mut e.directive_forms).report(&mut report, &protocol::Ledger::default());
         assert!(report.get("directive_skips").is_none());
+    });
+}
+
+fn opening() -> Case {
+    Case { opening: Some("enclosing_scope"), ..pair() }
+}
+
+fn is_opening(delta: &Delta) -> bool {
+    matches!(delta, Delta::Insert { kind: "namespace_anchor", .. })
+}
+
+// A prior rejection survives the return to the control. The current
+// diagnostic still asks for a repair but is not a fresh lookup miss.
+fn after_refusal(e: &mut Engine<'_, '_>, at: &Site) -> Control {
+    e.directive_forms.failed.insert(at.clone());
+    let mut c = control(e, at, true);
+    Rc::get_mut(&mut c.judgment).unwrap().evidence.missing_roots.clear();
+    c
+}
+
+#[test]
+fn wp560_a_refuted_opening_cannot_claim_the_site_again() {
+    exercise(opening(), |e, at| {
+        let c = after_refusal(e, at);
+        let mut ledger = protocol::Ledger::default();
+        let units = e.next_units(&c, &ledger);
+        assert_eq!(units.len(), 1);
+        let opening = units[0].deltas.iter().find(|d| is_opening(d)).unwrap().clone();
+        assert!(e.directive_forms.anchored.remove(at).is_some());
+        ledger.refute_for_test(opening.clone(), &c);
+        assert!(!ledger.available(&opening));
+        let retry = e.next_units(&c, &ledger);
+        assert!(retry.iter().all(|u| !u.deltas.contains(&opening)));
+        assert!(!e.directive_forms.anchored.contains_key(at));
+    });
+}
+
+#[test]
+fn wp560_an_anchor_cannot_split_a_tied_second_directive() {
+    for companion in [Companion::Separate, Companion::Tied] {
+        exercise(Case { companion: Some(companion), ..opening() }, |e, at| {
+            let c = after_refusal(e, at);
+            let units = e.next_units(&c, &protocol::Ledger::default());
+            let offered = units.iter().any(|u| u.deltas.iter().any(is_opening));
+            assert_eq!(offered, matches!(companion, Companion::Separate));
+            assert_eq!(e.directive_forms.anchored.contains_key(at), offered);
+        });
+    }
+}
+
+#[test]
+fn wp560_an_untried_rung_precedes_a_recorded_opening() {
+    exercise(Case { extra_rung: true, ..opening() }, |e, at| {
+        let c = after_refusal(e, at);
+        let units = e.next_units(&c, &protocol::Ledger::default());
+        assert_eq!(units.len(), 1);
+        let expected = literal(b"::other").content_id().0;
+        assert!(
+            matches!(units[0].deltas.first(), Some(Delta::Step { write, .. }) if *write == expected)
+        );
+        assert!(!e.directive_forms.anchored.contains_key(at));
+    });
+}
+
+#[test]
+fn wp560_file_scope_relaxes_enclosing_scope_but_never_a_namespace_alias() {
+    // Hold the lexical token, inline path and opening membership fixed.
+    // The alias is a recorded nomination, not a namespace to reopen.
+    exercise(opening(), |e, at| assert!(e.p.file_anchor(at, e.context).is_ok()));
+    exercise(Case { opening: Some("namespace_alias"), ..pair() }, |e, at| {
+        assert_eq!(e.p.file_anchor(at, e.context).err(), Some("namespace_alias"));
     });
 }
