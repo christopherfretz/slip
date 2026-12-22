@@ -1165,6 +1165,7 @@ pub(super) type TextUse = (Loc, String, String);
 
 #[cfg(test)]
 mod tests {
+    mod zz_wp557_udir_probe;
     use slip_kiln::ParseOptions;
     use slip_kiln::kiln::ast::written_refs::{AdlSet, RefRole, SPEC_BUILTIN};
     use slip_kiln::tree::Tree;
