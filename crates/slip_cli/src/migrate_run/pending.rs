@@ -522,9 +522,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn wp553_a_vanished_group_charges_the_shifted_edit_of_its_definition() {
-        let vanished = Group {
+    fn shifted_definition_edit() -> (Group, Overlay) {
+        let before = Group {
             directive: (b"/a.h".to_vec(), 60, 70),
             definitions: vec![(b"/a.h".to_vec(), 40, 50)],
             ..group()
@@ -536,11 +535,81 @@ mod tests {
             post_lo: 80,
             post_hi: 82,
         });
+        (before, overlay)
+    }
+
+    #[test]
+    fn wp553_a_vanished_group_charges_the_shifted_edit_of_its_definition() {
+        let (vanished, overlay) = shifted_definition_edit();
         let mut out = Comparison::default();
         out.observe(Digest([2; 32]), &overlay, &[vanished], 1, &[], false);
         assert!(out.carried.is_empty() && out.restored.is_empty());
         assert_eq!(out.issues.len(), 1);
         assert!(matches!(out.issues[0].source, Source::Pending { file: 0, lo: 80, hi: 82 }));
+    }
+
+    #[test]
+    fn wp553_a_touched_group_at_its_shifted_opener_is_charged_once() {
+        let (before, overlay) = shifted_definition_edit();
+        // The first edit shifts both inputs by 36 bytes. The later edit
+        // changes the definition, but this opener is still in the post set.
+        let after = Group {
+            directive: (b"/a.h".to_vec(), 96, 106),
+            definitions: vec![(b"/a.h".to_vec(), 76, 86)],
+            ..group()
+        };
+        let mut out = Comparison::default();
+        out.observe(Digest([2; 32]), &overlay, &[before], 1, &[after], true);
+        assert!(out.carried.is_empty() && out.restored.is_empty());
+        assert_eq!(out.issues.len(), 1);
+        assert_eq!(out.issues[0].source, Source::Pending { file: 0, lo: 80, hi: 82 });
+    }
+
+    #[test]
+    fn wp553_vanished_group_charges_respect_half_open_input_boundaries() {
+        // Definition [0, 12), opener [20, 32). An insertion has an empty
+        // pre-image range but still changes the input if strictly inside.
+        let mut adjacent = image(12, 14, 2);
+        adjacent.files[0].spans.push(OverlaySpan {
+            pre_lo: 18,
+            pre_hi: 20,
+            post_lo: 18,
+            post_hi: 20,
+        });
+        let pending = |lo, hi| Some(Source::Pending { file: 0, lo, hi });
+        for (case, overlay, expected) in [
+            ("inside definition", image(8, 8, 3), pending(8, 11)),
+            ("inside opener", image(26, 26, 3), pending(26, 29)),
+            ("after definition", image(12, 14, 2), None),
+            ("before opener", image(18, 20, 2), None),
+            ("both adjacent edits", adjacent, None),
+            ("insertion at definition end", image(12, 12, 3), None),
+            ("insertion at opener start", image(20, 20, 3), None),
+            ("last definition byte", image(11, 12, 1), pending(11, 12)),
+            ("first opener byte", image(20, 21, 1), pending(20, 21)),
+        ] {
+            let mut out = Comparison::default();
+            out.observe(Digest([2; 32]), &overlay, &[group()], 1, &[], false);
+            assert!(out.carried.is_empty() && out.restored.is_empty(), "{case}");
+            let sources: Vec<_> = out.issues.into_iter().map(|i| i.source).collect();
+            assert_eq!(sources, expected.as_slice(), "{case}");
+        }
+    }
+
+    #[test]
+    fn wp553_distinct_edits_to_a_vanished_group_leave_the_source_ambiguous() {
+        let mut overlay = image(8, 10, 2);
+        overlay.files[0].spans.push(OverlaySpan {
+            pre_lo: 26,
+            pre_hi: 28,
+            post_lo: 26,
+            post_hi: 28,
+        });
+        let mut out = Comparison::default();
+        out.observe(Digest([2; 32]), &overlay, &[group()], 1, &[], false);
+        assert!(out.carried.is_empty() && out.restored.is_empty());
+        assert_eq!(out.issues.len(), 1);
+        assert_eq!(out.issues[0].source, Source::Missing);
     }
 
     #[test]
