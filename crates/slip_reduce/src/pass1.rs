@@ -52,6 +52,12 @@ pub(crate) struct Joined {
     pub ties: Ties,
     pub counters: BTreeMap<String, u64>,
     pub stats: Stats,
+    /// First decoded shard's `(index, base_image)` for mixed-image basis check
+    /// (`spec/edits.md` §8, M4; WP-464).
+    pub base_image: Option<(usize, Option<Digest>)>,
+    /// Least `(index, message)` where a shard's `base_image` disagreed with an
+    /// earlier shard's (internal consistency error, never a site outcome).
+    pub base_image_conflict: Option<(usize, String)>,
 }
 
 /// §6.3: a shard counter named `api.*` or `edits.*` is summed; for
@@ -87,6 +93,39 @@ impl Joined {
         for (x, y) in a.by_stance.iter_mut().zip(b.by_stance) {
             *x += y;
         }
+        if let Some((idx, img)) = other.base_image {
+            self.record_base_image(idx, img);
+        }
+        if let Some((idx, msg)) = other.base_image_conflict
+            && self.base_image_conflict.as_ref().is_none_or(|(cur, _)| idx < *cur)
+        {
+            self.base_image_conflict = Some((idx, msg));
+        }
+    }
+
+    /// Records the base image observed by shard `index` and flags an internal
+    /// consistency error if the basis mixes images (`spec/edits.md` §8, M4).
+    pub fn record_base_image(&mut self, index: usize, image: Option<Digest>) {
+        match self.base_image {
+            None => self.base_image = Some((index, image)),
+            Some((_, expected)) if expected == image => {}
+            Some((_, expected)) => {
+                if self.base_image_conflict.as_ref().is_none_or(|(cur, _)| index < *cur) {
+                    let show = |x: Option<Digest>| match x {
+                        None => "base T(0)".to_owned(),
+                        Some(id) => format!("image {id}"),
+                    };
+                    self.base_image_conflict = Some((
+                        index,
+                        format!(
+                            "mixed-image basis: shard observes {}, earlier shard observed {}",
+                            show(image),
+                            show(expected),
+                        ),
+                    ));
+                }
+            }
+        }
     }
 
     /// The least observer index whose subject's rule disagrees with an
@@ -117,12 +156,40 @@ pub(crate) fn kpieces(edits: &Edits, pieces: &[Piece]) -> Vec<KPiece> {
         .collect()
 }
 
+/// What base image (if any) a decoded shard observed (`spec/edits.md` §8.7.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ObservedImage {
+    /// No shard was present for this observer.
+    Absent,
+    /// Decoded shard observed `T(0)` (`shard.base_image == None`).
+    Base,
+    /// Decoded shard observed image `id` (`shard.base_image == Some(id)`).
+    Image(Digest),
+}
+
+impl ObservedImage {
+    fn from_shard(base_image: Option<Digest>) -> Self {
+        match base_image {
+            None => Self::Base,
+            Some(id) => Self::Image(id),
+        }
+    }
+}
+
 /// A shard read and checked: its basis entry, and the shard if it is `ok`,
 /// counted as held (`reduce.peak.sections`) while it is.
 pub(crate) struct Read<'a> {
     pub entry: BasisEntry,
     pub shard: Option<Shard>,
+    /// Base image observed by this shard, or [`ObservedImage::Absent`].
+    pub base_image: ObservedImage,
     pub _held: Option<Held<'a>>,
+}
+
+impl Read<'_> {
+    fn unparsed(observer: Digest, base_image: ObservedImage) -> Self {
+        Self { entry: BasisEntry { observer, shard: None }, shard: None, base_image, _held: None }
+    }
 }
 
 /// Decodes the bytes a store gave for a shard, and their content id: the
@@ -141,11 +208,10 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<(Shard, Digest), String> {
 /// an `Input` error naming the shard's observer.
 pub(crate) fn read<'a>(ctx: &Ctx<'a>, index: usize) -> Result<Read<'a>, String> {
     let observer = ctx.shards.observer(index);
-    let unparsed = Read { entry: BasisEntry { observer, shard: None }, shard: None, _held: None };
     let Some(bytes) =
         ctx.shards.open(index).map_err(|e| format!("the shard cannot be read: {e}"))?
     else {
-        return Ok(unparsed);
+        return Ok(Read::unparsed(observer, ObservedImage::Absent));
     };
     let (shard, id) = decode(&bytes)?;
     let held = ctx.meter.sections.hold();
@@ -159,8 +225,9 @@ pub(crate) fn read<'a>(ctx: &Ctx<'a>, index: usize) -> Result<Read<'a>, String> 
     if shard.round != ctx.round {
         return Err(format!("the shard is of round {}, not {}", shard.round, ctx.round));
     }
+    let observed_base_image = ObservedImage::from_shard(shard.base_image);
     if shard.outcome.status != Status::Ok {
-        return Ok(unparsed);
+        return Ok(Read::unparsed(observer, observed_base_image));
     }
     let Some(edits) = &shard.edits else {
         return Err("an ok shard has no edits section".into());
@@ -235,6 +302,7 @@ pub(crate) fn read<'a>(ctx: &Ctx<'a>, index: usize) -> Result<Read<'a>, String> 
     Ok(Read {
         entry: BasisEntry { observer, shard: Some(id) },
         shard: Some(shard),
+        base_image: observed_base_image,
         _held: Some(held),
     })
 }
@@ -405,6 +473,94 @@ pub(crate) fn fold(
             )?;
         }
         at = end;
+    }
+    // Judge-generated insertion proposals share the exact map's file
+    // table and the usual insertion checks, without changing its basis id.
+    if let Some(ladders) = ctx.shards.site_ladders() {
+        for site in ladders.body_claims(shard.observer) {
+            let ladder = &ladders.sites[&crate::ladder::Site::Range(site.clone())];
+            let f = shard
+                .inputs
+                .iter()
+                .flatten()
+                .find(|f| f.path == site.path)
+                .ok_or("missing macro definition input")?;
+            if !ctx.request.ownership.is_owned(&site.path) || site.lo >= site.hi || site.hi > f.size
+            {
+                return Err("invalid macro definition site".into());
+            }
+            put(
+                records,
+                Key::File { path: f.path.clone(), size: f.size, content: f.content },
+                Val::File,
+            )?;
+            // Keep the same checked comparison range at zero, including
+            // when the body was the map's only write.
+            let (stance, pieces) = match ladder.chosen() {
+                crate::ladder::Rung::Write { token: None, pieces } => {
+                    (Stance::Replace, pieces.clone())
+                }
+                crate::ladder::Rung::Base => (Stance::Keep, Vec::new()),
+                crate::ladder::Rung::Write { token: Some(_), .. } => {
+                    return Err("invalid macro body rung".into());
+                }
+            };
+            put(
+                records,
+                Key::Claim { site: site.clone(), entry: Entry::Claim { stance, pieces } },
+                Val::Claim(ClaimVal {
+                    subjects: ladder.subjects.iter().copied().collect(),
+                    tiers: slip_model::edits::tiers::T2,
+                    macro_site: None,
+                    reason: Reason::None,
+                    notes: vec![],
+                    votes: 1,
+                    sample: Sample::one(index),
+                    single: Sample::one(index),
+                    pins: None,
+                    vocab,
+                }),
+            )?;
+        }
+        for slot in &ladders.repairs {
+            let Ok(file) = edits.files.binary_search_by(|f| f.path.cmp(&slot.path)) else {
+                continue;
+            };
+            let ladder = &ladders.sites[&crate::ladder::Site::Insert(slot.clone())];
+            let crate::ladder::Rung::Write { token: Some(token), pieces } = ladder.chosen() else {
+                continue;
+            };
+            if !ctx.request.ownership.is_owned(&slot.path)
+                || token.lo >= token.hi
+                || token.hi > edits.files[file].size
+                || slot.at > edits.files[file].size
+            {
+                return Err("invalid migration repair placement".into());
+            }
+            put(
+                records,
+                Key::InsertClaim {
+                    site: slot.clone(),
+                    entry: IEntry::Claim {
+                        stance: InsertStance::Insert,
+                        token: Some(*token),
+                        pieces: pieces.clone(),
+                    },
+                },
+                Val::Claim(ClaimVal {
+                    subjects: ladder.subjects.iter().copied().collect(),
+                    tiers: slip_model::edits::tiers::T0,
+                    macro_site: None,
+                    reason: Reason::None,
+                    notes: vec![],
+                    votes: 1,
+                    sample: Sample::one(index),
+                    single: Sample::one(index),
+                    pins: None,
+                    vocab,
+                }),
+            )?;
+        }
     }
     // Insertion claims are sorted by `(file, at, side, rank)` first (§4.7):
     // the claims of one insertion site are adjacent.

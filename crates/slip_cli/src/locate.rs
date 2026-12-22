@@ -400,6 +400,38 @@ pub fn fill(findings: &mut [Finding], locate: usize, pre: Option<&Side>, post: &
     }
 }
 
+/// Diagnostic only. The first changed byte can point inside an allowed
+/// site. Also name changed reference targets from the two existing traces
+/// so a later change of overload remains visible.
+pub(crate) fn site_difference(f: &mut Finding, pre: &Side, post: &Side, reason: &str) {
+    let (Some(key), Some(a), Some(b), Some(location)) = (f.key, f.pre, f.post, &mut f.location)
+    else {
+        return;
+    };
+    let mut detail = format!("declared site refused ({reason})");
+    if let (Some(left), Some(right)) = (pre.trace_of(&key, &a), post.trace_of(&key, &b)) {
+        let mut changes = std::collections::BTreeMap::<Digest, i64>::new();
+        for r in &left.refs {
+            *changes.entry(r.key).or_default() -= 1;
+        }
+        for r in &right.refs {
+            *changes.entry(r.key).or_default() += 1;
+        }
+        for (target, count) in changes {
+            if count != 0
+                && let Some(name) = pre.name(&target).or_else(|| post.name(&target))
+            {
+                detail.push_str(if count < 0 { " - " } else { " + " });
+                detail.push_str(name);
+                if detail.len() >= NAME_MAX {
+                    break;
+                }
+            }
+        }
+    }
+    cut(&detail).clone_into(&mut location.pre.what);
+}
+
 /// The `Where` of finding `f` of key `key` (§6.1 "The site of a
 /// difference", "Other findings"); `None` when a unit it needs has no
 /// trace in its image.
@@ -497,6 +529,7 @@ fn first_of_least(s: &Side, key: &Digest, keep: impl Fn(&UnitAt) -> bool) -> Opt
 /// The site of a trace's first mark (offset 0), with `what`.
 fn first_mark(t: &Trace, what: &str) -> Site {
     let mut site = t.marks.first().map_or_else(Site::default, |m| Site {
+        source: m.source,
         file: m.file.clone(),
         line: m.line,
         column: m.column,
@@ -509,7 +542,7 @@ fn first_mark(t: &Trace, what: &str) -> Site {
 
 /// The first offset at which `a` and `b` differ; the length of the
 /// shorter if one is a prefix of the other.
-fn first_difference(a: &[u8], b: &[u8]) -> u64 {
+pub(crate) fn first_difference(a: &[u8], b: &[u8]) -> u64 {
     let n = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     n as u64
 }
@@ -522,6 +555,7 @@ fn site(t: &Trace, d: u64, s: &Side) -> Site {
     let end = t.marks.partition_point(|m| m.offset <= d);
     let mut site = match end.checked_sub(1).map(|i| &t.marks[i]) {
         Some(m) => Site {
+            source: m.source,
             file: m.file.clone(),
             line: m.line,
             column: m.column,
@@ -605,7 +639,7 @@ mod tests {
     }
 
     fn mark(offset: u64, node: &'static str, line: u64) -> Mark {
-        Mark { offset, node, file: b"t.cpp".to_vec(), line, column: 1 }
+        Mark { source: None, offset, node, file: b"t.cpp".to_vec(), line, column: 1 }
     }
 
     /// A side holding one unit of `key` (class `class`) with the trace

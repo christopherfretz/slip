@@ -95,6 +95,7 @@ fn verify_shard(by_outcome: Option<ByOutcome>) -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -104,6 +105,7 @@ fn verify_shard(by_outcome: Option<ByOutcome>) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 

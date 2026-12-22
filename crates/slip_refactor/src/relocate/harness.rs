@@ -101,6 +101,7 @@ pub fn plan_unit_with_judge_sites<L: BasisPartLoader>(
         subject_path,
         judge_sites,
         false,
+        false,
     )
 }
 
@@ -122,6 +123,7 @@ pub fn plan_unit_with_census<L: BasisPartLoader>(
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
     judge_sites: bool,
     census: bool,
+    site_ladders: bool,
 ) -> Result<(MigratePlan, Survey), String> {
     require_harness_gate()?;
     let input = unit_plan_input(unit, subject_path);
@@ -144,6 +146,7 @@ pub fn plan_unit_with_census<L: BasisPartLoader>(
     let mut block_plan = builder.clone();
     if judge_sites {
         builder.enable_judge_sites();
+        builder.site_ladders = site_ladders;
     }
     write_requalify_claims(
         unit,
@@ -182,6 +185,46 @@ pub fn plan_unit_with_census<L: BasisPartLoader>(
     }
     rq.chains = chains;
     Ok((finish_unit_plan(builder, transform_id, basis), rq))
+}
+
+/// Runs only the product claim writers (`plan_blocks` and
+/// `write_requalify_claims`) needed for round >= 1 placement discovery
+/// (WP-482): skips `requalify::survey`, `s2_linkage::find_culprits`, chain
+/// capture, judge-site capture, and `finish_unit_plan`, constructing neither
+/// [`MigratePlan`] nor [`Survey`].
+///
+/// # Errors
+///
+/// Returns `Err` if `SLIP_HARNESS=1` is not set, or if `plan_blocks` or
+/// `write_requalify_claims` fails.
+#[allow(clippy::too_many_arguments)]
+pub fn discover_round_placements<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    basis_root: &BasisRoot,
+    part_loader: &L,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+) -> Result<(), String> {
+    require_harness_gate()?;
+    let input = unit_plan_input(unit, subject_path);
+    let mut keys = Keys::new(&input);
+    let mut basis = BasisLookup::new(basis_root, part_loader);
+    let sites = slip_kiln::sites::Sites::new(unit, ownership);
+    let files = |f| sites.file_ref(f);
+    let mut builder = MigrateClaimBuilder::new();
+    plan_blocks(unit, rule, ownership, &mut keys, &mut basis, &files, subject_path, &mut builder)?;
+    write_requalify_claims(
+        unit,
+        rule,
+        ownership,
+        &mut keys,
+        &mut basis,
+        &files,
+        subject_path,
+        &mut builder,
+    )?;
+    Ok(())
 }
 
 /// Refusal-pin summary extracted from a reduced [`EditSet`] for the multi-round
@@ -263,6 +306,22 @@ pub fn guarded_directive_pair_origins(
         let raw = note.strip_prefix(requalify::claims::GUARDED_PAIR_NOTE.as_bytes())?;
         let offset = std::str::from_utf8(raw).ok()?.parse().ok()?;
         (offset < edit.token.lo && edit.token.hi == edit.at).then_some(offset)
+    })
+}
+
+/// Same as [`guarded_directive_pair_origins`], reading a settled insertion's
+/// preserved metadata from flat edit provenance (`spec/edits.md` §8, M4; WP-464).
+pub fn guarded_directive_pair_flat_origins(
+    prov: &slip_model::editset::EditProvenance,
+) -> impl Iterator<Item = u64> + '_ {
+    prov.notes.iter().filter_map(|note| {
+        let raw = note.strip_prefix(requalify::claims::GUARDED_PAIR_NOTE.as_bytes())?;
+        let offset: u64 = std::str::from_utf8(raw).ok()?.parse().ok()?;
+        prov.origins
+            .iter()
+            .filter_map(|o| o.insertion)
+            .any(|ins| offset < ins.token.lo && ins.token.hi == ins.at)
+            .then_some(offset)
     })
 }
 
@@ -935,7 +994,7 @@ pub fn t2_contested(edit_set: &EditSet, t2_sites: &BTreeSet<(Vec<u8>, u64, u64)>
 /// and wraps from `edit_set`.
 pub fn count_edit_set_refusals(edit_set: &EditSet) -> RoundRefusalCounts {
     let mut out = RoundRefusalCounts {
-        wraps: edit_set.insertions.edits.len() as u64,
+        wraps: edit_set.insertion_count() as u64,
         ..RoundRefusalCounts::default()
     };
     for r in &edit_set.refusals {
@@ -996,6 +1055,7 @@ mod tests {
             insertions: SetInsertions::default(),
             pins: vec![],
             residue: Vec::new(),
+            flat: None,
         }
     }
 

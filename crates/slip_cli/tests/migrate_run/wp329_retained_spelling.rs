@@ -291,6 +291,7 @@ int main() { sys::run(); return sys::c_fn(0) + outside() + sys::moving() + sys::
         assert_eq!(get_u64(sweep, "step_back_rounds"), Some(0));
         let blame = sweep.get("blame").unwrap().as_array().unwrap();
         assert_eq!(blame.len(), 1);
+        assert!(blame[0].get("refutations").unwrap().as_array().unwrap().is_empty());
         assert!(
             sweep.get("sites").unwrap().as_array().unwrap().iter().all(|s| s
                 .get("refutations")

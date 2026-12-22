@@ -41,6 +41,39 @@ pub(crate) fn encode(records: &[CoverRecord]) -> Vec<u8> {
     e.into_bytes()
 }
 
+/// The strict survey stores these together. A warm survey must answer an
+/// excluded reader with exactly the definitions its cold parse saw.
+pub(crate) fn encode_survey(
+    records: &[CoverRecord],
+    definitions: Option<BTreeSet<(String, Vec<u8>)>>,
+) -> Vec<u8> {
+    let mut e = Encoder::new();
+    e.bytes(&encode(records)).bool(definitions.is_some());
+    if let Some(rows) = definitions {
+        e.count(rows.len());
+        for (name, file) in rows {
+            e.str(&name).bytes(&file);
+        }
+    }
+    e.into_bytes()
+}
+
+pub(crate) fn definitions(
+    bytes: &[u8],
+    out: &mut BTreeSet<(String, Vec<u8>)>,
+) -> std::result::Result<bool, Error> {
+    let mut d = Decoder::new(bytes);
+    d.bytes()?;
+    let complete = d.bool()?;
+    if complete {
+        for _ in 0..d.count()? {
+            out.insert((d.str()?.to_owned(), d.bytes()?.to_vec()));
+        }
+    }
+    d.finish()?;
+    Ok(complete)
+}
+
 fn decode_record(d: &mut Decoder<'_>) -> std::result::Result<CoverRecord, Error> {
     let id = d.digest()?;
     let at = d.offset();
@@ -164,7 +197,8 @@ pub(crate) fn kept(
             .read_blob(&graph)
             .map_err(|e| input(e.to_string()))?
             .ok_or_else(|| input(format!("cover records blob {graph} is missing")))?;
-        pre.add(&contents, stayers).map_err(|e| input(e.to_string()))?;
+        let records = Decoder::new(&contents).bytes().map_err(|e| input(e.to_string()))?;
+        pre.add(records, stayers).map_err(|e| input(e.to_string()))?;
     }
     pre.kept(stayers, rules)
 }

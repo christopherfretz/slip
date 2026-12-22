@@ -680,6 +680,7 @@ fn wp391_every_outer_and_holder_must_prove() {
     ];
     let c = run_nested((5, 5), lost_chain(), vec![], &feeds, &[]);
     assert_eq!(changed(&c), [d(NESTED), d(INNER)], "{:?}", c.findings);
+    assert_eq!(c.unproven[0].1.outer, Some(d(INNER)));
     // A holder beside the outer: it must be the same too.
     let mixed = |holders: Vec<u8>| AttemptFeed {
         key: d(NESTED),
@@ -762,7 +763,11 @@ fn wp391_an_outer_attempt_on_both_sides_is_decided_as_an_attempt() {
 
 /// The reason `c` gives the key `k`, if any.
 fn why(c: &Comparison, k: u8) -> Option<&'static str> {
-    c.unproven.iter().find(|&&(key, _)| key == d(k)).map(|&(_, r)| r)
+    c.unproven.iter().find(|&&(key, _)| key == d(k)).map(|&(_, r)| r.reason)
+}
+
+fn reasons(c: &Comparison) -> Vec<(Digest, &'static str)> {
+    c.unproven.iter().map(|&(k, r)| (k, r.reason)).collect()
 }
 
 /// Every key of `unproven` is a `derived_changed` finding, every reason is
@@ -770,7 +775,10 @@ fn why(c: &Comparison, k: u8) -> Option<&'static str> {
 fn reasons_well_formed(c: &Comparison) {
     let keys: Vec<Digest> = c.unproven.iter().map(|&(k, _)| k).collect();
     assert!(keys.windows(2).all(|w| w[0] < w[1]), "{:?}", c.unproven);
-    for &(k, r) in &c.unproven {
+    for &(k, details) in &c.unproven {
+        let r = details.reason;
+        assert_eq!(details.holder.is_some(), matches!(r, HOLDER_DIFFERS | HOLDER_INDETERMINATE));
+        assert_eq!(details.outer.is_some(), r == OUTER_UNPROVEN);
         assert!(changed(c).contains(&k), "{r}: {:?}", c.findings);
         assert!(UNPROVEN_REASONS.contains(&r), "{r}");
     }
@@ -835,7 +843,7 @@ fn wp287_each_unproven_attempt_names_why() {
     for (label, pre, post, caller, relaxed, reason) in cases {
         let c = run(5, caller, &pre, &post, relaxed);
         assert!(attempt_finding(&c), "{label}: {:?}", c.findings);
-        assert_eq!(c.unproven, [(d(ATTEMPT), reason)], "{label}");
+        assert_eq!(reasons(&c), [(d(ATTEMPT), reason)], "{label}");
         reasons_well_formed(&c);
     }
     // An accepted attempt has no reason.
@@ -880,6 +888,7 @@ fn wp287_a_holder_names_why_it_is_not_the_same() {
     let indeterminate = Unit { key: d(CALLER), digest: d(5), flags: Unit::INDETERMINATE };
     let c = run_holder(indeterminate, indeterminate, &[], &[]);
     assert_eq!(why(&c, ATTEMPT), Some(HOLDER_INDETERMINATE), "{:?}", c.findings);
+    assert_eq!(c.unproven[0].1.holder, Some(d(CALLER)));
     reasons_well_formed(&c);
     let c = run_holder(
         unit(CALLER, 5),
@@ -904,7 +913,7 @@ fn wp287_an_unmatched_unit_that_is_not_an_attempt_is_named() {
         &[feed(ATTEMPT, 2, Ok(vec![CALLER]))],
         &[],
     );
-    assert_eq!(c.unproven, [(d(ATTEMPT), ATTEMPT_NOT_ATTEMPT)], "{:?}", c.findings);
+    assert_eq!(reasons(&c), [(d(ATTEMPT), ATTEMPT_NOT_ATTEMPT)], "{:?}", c.findings);
     reasons_well_formed(&c);
 }
 
@@ -921,14 +930,16 @@ fn wp287_an_attempt_below_an_unproven_outer_is_named() {
     feeds.sort_by_key(|f| (f.key, f.digest));
     let c = run_nested((5, 5), lost_chain(), vec![], &feeds, &[]);
     assert_eq!(
-        c.unproven,
+        reasons(&c),
         [(d(OUTER), "place/unswept"), (d(NESTED), OUTER_UNPROVEN), (d(INNER), OUTER_UNPROVEN)],
     );
+    assert_eq!(c.unproven[1].1.outer, Some(d(OUTER)));
+    assert_eq!(c.unproven[2].1.outer, Some(d(NESTED)));
     assert_eq!(c.unproven.len() as u64, c.relaxed_stats.attempts_unproven);
     reasons_well_formed(&c);
     let cycle = [nested(NESTED, 2, &[INNER]), nested(INNER, 3, &[NESTED])];
     let c = run_nested((5, 5), vec![attempt(NESTED, 2), attempt(INNER, 3)], vec![], &cycle, &[]);
-    assert_eq!(c.unproven, [(d(NESTED), OUTER_UNPROVEN), (d(INNER), OUTER_UNPROVEN)]);
+    assert_eq!(reasons(&c), [(d(NESTED), OUTER_UNPROVEN), (d(INNER), OUTER_UNPROVEN)]);
     // Without the context every attempt is named so, and none is counted.
     let pre_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5)]);
     let pre_v = group(GroupClass::Derived, b"a.cpp", lost_chain());
@@ -936,7 +947,7 @@ fn wp287_an_attempt_below_an_unproven_outer_is_named() {
     let c =
         compare_groups_relaxed(&[&pre_d, &pre_v], &[&pre_d, &post_v], &Exemptions::none(), None)
             .expect("comparison");
-    assert!(c.unproven.iter().all(|&(_, r)| r == ATTEMPT_NO_CONTEXT), "{:?}", c.unproven);
+    assert!(c.unproven.iter().all(|&(_, r)| r.reason == ATTEMPT_NO_CONTEXT), "{:?}", c.unproven);
     assert_eq!(c.unproven.len(), 3);
     assert_eq!(c.relaxed_stats.attempts_unproven, 0);
 }
@@ -1003,7 +1014,7 @@ fn wp287_the_pre_image_reason_comes_first() {
         &[feed(ATTEMPT, 2, Err("place/unswept"))],
         &[feed(ATTEMPT, 3, Err("place/none"))],
     );
-    assert_eq!(c.unproven, [(d(ATTEMPT), "place/unswept")], "{:?}", c.findings);
+    assert_eq!(reasons(&c), [(d(ATTEMPT), "place/unswept")], "{:?}", c.findings);
     reasons_well_formed(&c);
 }
 
@@ -1021,7 +1032,8 @@ fn wp287_the_first_holder_that_is_not_the_same_names_the_reason() {
         &[feed(ATTEMPT, 2, Ok(vec![CALLER, OTHER]))],
         &[],
     );
-    assert_eq!(c.unproven, [(d(ATTEMPT), HOLDER_DIFFERS)], "{:?}", c.findings);
+    assert_eq!(reasons(&c), [(d(ATTEMPT), HOLDER_DIFFERS)], "{:?}", c.findings);
+    assert_eq!(c.unproven[0].1.holder, Some(d(CALLER)));
     reasons_well_formed(&c);
 }
 
