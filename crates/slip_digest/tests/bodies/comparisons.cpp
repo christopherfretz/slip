@@ -1,0 +1,17 @@
+namespace std { struct strong_ordering { signed char v; static const strong_ordering less, equal, greater; friend constexpr bool operator==(strong_ordering a, int) { return a.v == 0; } friend constexpr bool operator==(strong_ordering, strong_ordering) = default; friend constexpr bool operator<(strong_ordering a, int) { return a.v < 0; } friend constexpr bool operator>(strong_ordering a, int) { return a.v > 0; } friend constexpr bool operator<=(strong_ordering a, int) { return a.v <= 0; } friend constexpr bool operator>=(strong_ordering a, int) { return a.v >= 0; } friend constexpr bool operator!=(strong_ordering a, int) { return a.v != 0; } }; inline constexpr strong_ordering strong_ordering::less{-1}; inline constexpr strong_ordering strong_ordering::equal{0}; inline constexpr strong_ordering strong_ordering::greater{1}; }
+struct S { int k = 1; constexpr bool operator==(const S& o) const { return k == o.k; } constexpr std::strong_ordering operator<=>(const S& o) const { return k < o.k ? std::strong_ordering::less : k > o.k ? std::strong_ordering::greater : std::strong_ordering::equal; } };
+int cmp_local() { struct L { S s; bool operator==(const L&) const = default; bool operator!=(const L&) const = default; std::strong_ordering operator<=>(const L&) const = default; bool operator<(const L&) const = default; bool operator>=(const L&) const = default; }; L a, b; return (a == b) + (a != b) + (a < b) + (a >= b) + (a <= b); }
+int cmp_noexcept() { struct L { S s; bool operator==(const L& o) const noexcept(noexcept(o.s == s)) = default; }; L a, b; return a == b; }
+struct M { S s; bool operator==(const M&) const = default; auto operator<=>(const M&) const = default; }; int cmp_ns() { M a, b; return (a == b) + (a < b); }
+template<class T> int cmp_tmpl() { struct L { T t; auto operator<=>(const L&) const = default; }; L a, b; return (a == b) + (a < b); } int use_tmpl() { return cmp_tmpl<S>() + cmp_tmpl<int>(); }
+int cmp_lambda() { return [](auto x) { struct L { decltype(x) t; bool operator==(const L&) const = default; }; L a, b; return a == b; }(S()); }
+inline auto ret() { struct L { S s; L() = default; L(const L&) = default; bool operator==(const L&) const = default; }; return L(); } int use_ret() { auto a = ret(); auto b = a; return a == b; }
+int unused() { struct L { S s; L() = default; bool operator==(const L&) const = default; ~L() = default; }; return sizeof(L); }
+struct Fr { S s; friend bool operator==(const Fr&, const Fr&) = default; }; int fr() { Fr a, b; return a == b; }
+template<class T> struct G { T t; G(T x, int n = S().k) : t(x) { } template<class U> G(U, T, int m = S().k + 1); }; int ctad() { G g(1); G h(2L, 3); return g.t + h.t; }
+template<class T> int req() { struct L { S s; L() requires (sizeof(T) == 4) = default; L() = default; }; L l; return l.s.k; } int use_req() { return req<int>() + req<char>(); }
+struct D { S s; D(); }; inline D::D() = default; int dd() { D d; return d.s.k; }
+template<class T> struct TD { T s; TD(); }; template<class T> TD<T>::TD() = default; int td() { TD<S> d; return d.s.k; }
+struct AG { int a = S().k; int b = [] { struct Q { S s; Q() = default; }; Q q; return q.s.k; }(); }; int ag() { AG x{}; AG y{.a = 3}; return x.b + y.b; }
+template<class T> concept C = requires(T t) { [] { struct Q { S s; Q() = default; }; Q q; return q.s.k; }(); t.k; }; static_assert(C<S>);
+int un() { union { S s; int j; } u{}; struct { S s; int j = 3; } v; return u.s.k + v.j; }

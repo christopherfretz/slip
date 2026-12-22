@@ -2128,6 +2128,21 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    its multiplicity. No exemption applies to a derived key, so `changed`
    on a key does not prevent `derived_changed`, and `removed` or
    `created` does not prevent `derived_only_pre` or `derived_only_post`.
+
+   **A body without a unit of its own** (WP-611). Every body the front end
+   holds, written, defaulted, implicit or instantiated, is compared in
+   exactly one unit (`digest.md` §2.2 "Every body is in one unit"): its
+   entity's, or that unit's `definition` or `default_argument`; and where
+   the entity has no unit, the nearest one around it. So a written member
+   of a local class or closure is compared in the unit of the function,
+   variable or template that holds the class, and a changed selection in it
+   is a `changed` (or, in an instantiation, `derived_changed`) finding
+   there. A member of a local class that the front end supplies, implicitly
+   or by `= default` on its first declaration, has a derived unit under the
+   class; the finding is `derived_changed` on its `definition`, for example
+   `g()::local(0)::L()::<definition>` when a defaulted constructor selects
+   another constructor of a member. A body in no unit makes `<order>`
+   indeterminate (`digest/body-unheld`), a cause no tier accepts.
    The mark is read on derived units only: a declared unit that carries
    it (the walk marks declared and derived units alike) changes nothing
    in steps 1, 2 and 4.

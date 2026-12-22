@@ -667,6 +667,10 @@ fn check_invariant_counters(side: Side, errors: u32, output: &Output) -> Result<
     if unheld.is_none_or(|c| c.value != 0) {
         return Err(format!("side {side:?}: digest.instantiated.unheld is {unheld:?}, not 0"));
     }
+    // `spec/digest.md` §2.2, §13: every body the front end holds is in
+    // exactly one unit, in every fixture of every runner.
+    zero(output, side, "digest.bodies.unheld")?;
+    zero(output, side, "digest.bodies.twice")?;
     // WP-156 fix round 3 (L6): every written name of the ledger is
     // decided by the unit that holds it, in every fixture of every runner.
     zero(output, side, "digest.operands.names.unclaimed")?;

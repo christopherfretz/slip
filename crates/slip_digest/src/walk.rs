@@ -566,6 +566,9 @@ pub(crate) struct Walk<'a> {
     /// instantiations against (WP-158).
     pub held_bodies: FastSet<slip_kiln::kiln::ast::StmtId>,
     pub held_exprs: FastSet<slip_kiln::kiln::ast::ExprId>,
+    /// How often each of them was written after the first time
+    /// (`bodies::count`).
+    pub held_again: FastMap<Hold, u32>,
     /// The local types a unit's stream met and could not number, so wrote
     /// as indeterminate without their members (`local::local_type`): what
     /// they enclose is in that unit, which is unequal to everything
@@ -1045,6 +1048,7 @@ impl<'a> Walk<'a> {
             hosts_hit: HashSet::new(),
             held_bodies: FastSet::default(),
             held_exprs: FastSet::default(),
+            held_again: FastMap::default(),
             held_types: FastSet::default(),
             hold_pending: None,
             dropped: 0,
@@ -1480,17 +1484,32 @@ impl<'a> Walk<'a> {
             return;
         }
         for h in p {
-            match h {
-                Hold::Body(b) => {
-                    self.held_bodies.insert(b);
-                }
-                Hold::Expr(x) => {
-                    self.held_exprs.insert(x);
-                }
-                Hold::Type(t) => {
-                    self.held_types.insert(t);
-                }
+            self.hold(h);
+        }
+    }
+
+    /// Records that a kept stream wrote `h`.
+    pub(crate) fn hold(&mut self, h: Hold) {
+        let new = match h {
+            Hold::Body(b) => self.held_bodies.insert(b),
+            Hold::Expr(x) => self.held_exprs.insert(x),
+            Hold::Type(t) => {
+                // Not a body: any number of units may meet the type.
+                self.held_types.insert(t);
+                true
             }
+        };
+        if !new {
+            *self.held_again.entry(h).or_insert(0) += 1;
+        }
+    }
+
+    /// Whether a kept unit's stream wrote `h`.
+    pub(crate) fn holds(&self, h: Hold) -> bool {
+        match h {
+            Hold::Body(b) => self.held_bodies.contains(&b),
+            Hold::Expr(x) => self.held_exprs.contains(&x),
+            Hold::Type(t) => self.held_types.contains(&t),
         }
     }
 
@@ -1725,6 +1744,10 @@ pub(crate) fn run_with_reach<R>(
 /// (`demand::unheld`; `spec/digest.md` §2.2).
 pub(crate) const UNHELD: Cause = Cause::Unaccounted("digest/instantiation-unheld");
 
+/// The cause of `<order>` when the front end holds a body no unit holds
+/// (`bodies::count`; `spec/digest.md` §2.2 "Every body is in one unit").
+pub(crate) const BODY_UNHELD: Cause = Cause::Unaccounted("digest/body-unheld");
+
 /// The cause of `<order>` when the translation unit names a library for
 /// the linker (`kiln_ast::ast::Ast` `dependent_libraries`, decided
 /// `unsupported` by `spec/digest-kinds.md` §10.9; WP-270 round 2).
@@ -1925,6 +1948,7 @@ pub(crate) fn new_ctad_undeduced(ast: &Ast) -> bool {
 }
 
 /// One thing a unit's stream holds (`Walk::hold_pending`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Hold {
     Body(slip_kiln::kiln::ast::StmtId),
     Expr(slip_kiln::kiln::ast::ExprId),
@@ -2084,6 +2108,11 @@ fn run_decided<R>(
     if unheld > 0 {
         order.add_cause(UNHELD);
     }
+    // The same for every body the front end holds, however it was made.
+    let bodies = crate::bodies::count(&mut w);
+    if bodies.unheld > 0 {
+        order.add_cause(BODY_UNHELD);
+    }
     if dependent_libraries_refused(w.ast) {
         order.add_cause(DEPENDENT_LIBRARIES);
     }
@@ -2122,7 +2151,7 @@ fn run_decided<R>(
     let nomination_witnesses = nomination_witnesses(&w, &written, &namespace_parts);
     let directive_nominees = crate::ns_refs::directive_nominees(&w, &written);
     let mut counters = crate::groups::counters(&totals, collisions, w.bytes, &causes);
-    extra_counters(&mut w, &mut counters);
+    extra_counters(&mut w, bodies, &mut counters);
     if let Some(nc) = net_counts {
         counters.push(slip_model::Counter {
             name: "digest.reach.unowned_unaccounted".to_owned(),
@@ -2332,7 +2361,11 @@ fn write_queue(w: &mut Walk<'_>, written: &mut Vec<Written>, fed: &mut Vec<(usiz
     }
 }
 
-fn extra_counters(w: &mut Walk<'_>, counters: &mut Vec<slip_model::Counter>) {
+fn extra_counters(
+    w: &mut Walk<'_>,
+    bodies: crate::bodies::Held,
+    counters: &mut Vec<slip_model::Counter>,
+) {
     // Rule 3 of the second fix round of WP-155: what neither way of the
     // mark placed, always counted (`emitted::unplaced`).
     let unplaced = crate::emitted::unplaced(w);
@@ -2346,6 +2379,14 @@ fn extra_counters(w: &mut Walk<'_>, counters: &mut Vec<slip_model::Counter>) {
         name: "digest.instantiated.unheld".to_owned(),
         value: crate::demand::unheld(w),
     });
+    // Every body the front end holds, against what the units hold.
+    for (name, value) in [
+        ("digest.bodies.unheld", bodies.unheld),
+        ("digest.bodies.unnumbered", bodies.unnumbered),
+        ("digest.bodies.twice", bodies.twice),
+    ] {
+        counters.push(slip_model::Counter { name: name.to_owned(), value });
+    }
     // Invariant of Kiln WP-3281 (`spec/digest.md` §10, §12; WP-136):
     // invalid declarations without Kiln's `subst_failed` mark. Must be 0
     // in an observer with no error diagnostic.

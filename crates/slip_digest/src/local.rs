@@ -30,7 +30,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, LetData};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, Defaulted, LetData};
 use slip_kiln::kiln::ast::expr::{ExprKind, NonOdrUse};
 use slip_kiln::kiln::ast::lambda::{LambdaCapture, LambdaData, LambdaMangling};
 use slip_kiln::kiln::ast::stmt::StmtKind;
@@ -822,9 +822,10 @@ fn find_unit(w: &mut Walk<'_>, d: DeclId) -> Option<DeclId> {
 /// `e` is an entity under a local type that is a derived unit all the
 /// same (digest §4.3): a specialisation of a member template of a local
 /// type (a generic lambda's call operator, conversion function or
-/// invoker), or an implicit member of a local class (a special member,
+/// invoker), an implicit member of a local class (a special member,
 /// a closure's conversion function or invoker), which `units::unit_class`
-/// makes a unit once defined or used. A closure's capture fields are not
+/// makes a unit once defined or used, or a member defaulted on its first
+/// declaration ([`defaulted_member`]). A closure's capture fields are not
 /// units.
 pub(crate) fn derived_under_local(w: &Walk<'_>, e: DeclId) -> bool {
     let ast = w.ast;
@@ -839,6 +840,26 @@ pub(crate) fn derived_under_local(w: &Walk<'_>, e: DeclId) -> bool {
     }
     ast.spec_info(e).is_some()
         || w.redecls(e).iter().all(|&x| ast.decls.get(x).has(DeclFlags::IMPLICIT))
+        || defaulted_member(w, e)
+}
+
+/// `e` is a member of a local class explicitly defaulted on its first
+/// declaration, in no pattern. Kiln makes its body when it is used, as an
+/// implicit member's, so the stream that holds the class writes the
+/// declaration with no body (`demand::definition_class`), and the member
+/// is a derived unit whose `definition` holds it (digest §2.2 "Every body
+/// is in one unit"). A unit used or not: what a reference to one of its
+/// parameters is ([`outer`]) must not depend on a use (digest §1 rule 5).
+/// In a pattern Kiln makes none: each instantiation's member has its own.
+pub(crate) fn defaulted_member(w: &Walk<'_>, e: DeclId) -> bool {
+    let ast = w.ast;
+    let first = w.representative(e);
+    let n = ast.decls.get(first);
+    w.is_local(e)
+        && n.ctx().is_some_and(|c| ast.decls.record(c).is_some())
+        && !n.has(DeclFlags::DEPENDENT_CTX)
+        && !n.has(DeclFlags::IMPLICIT)
+        && ast.decls.function(first).is_some_and(|f| f.spec.defaulted() == Defaulted::Explicit)
 }
 
 /// The ordinal of a local entity of the unit being written: the next
@@ -1616,6 +1637,9 @@ fn block_defaults(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     s.count(params.len());
     for p in params {
         let default = ast.decls.param(p).and_then(|x| x.default_arg);
+        if let Some(x) = default {
+            w.hold_expr(x);
+        }
         crate::expr::child_opt(w, s, default);
         // Its attributes and annotations, which are not the entity's
         // either (`spec/landed/digest-kinds/WP-100.md`).
@@ -1706,6 +1730,9 @@ pub(crate) fn lambda_data(w: &mut Walk<'_>, s: &mut Stream, l: LambdaId) {
     s.opt(inits.is_some());
     if let Some(list) = inits {
         let es: Vec<ExprId> = ast.lists.iter::<ExprId>(list).collect();
+        for &x in &es {
+            w.hold_expr(x);
+        }
         crate::expr::children(w, s, &es);
     }
     // explicit_result, mutable: one flag word.
@@ -2737,8 +2764,8 @@ mod tests {
 
     // digest §4.3: what would be a derived unit were the type not local is
     // one (a closure's implicit conversion and invoker, a generic call
-    // operator's specialisation); a capture field and a written member are
-    // not.
+    // operator's specialisation, a defaulted member); a capture field and a
+    // member with a written body are not.
     #[test]
     fn derived_units_under_a_local_type() {
         let src = "int g() { auto k = [] { return 1; }; int (*fp)() = k; struct L { int m; int h() { return m; } }; return k() + fp(); }\n\
@@ -2770,6 +2797,47 @@ mod tests {
             for d in ops {
                 assert!(!super::derived_under_local(w, d), "{}", describe(w, d));
             }
+        });
+    }
+
+    // digest §4.3: a member of a local class defaulted on its first
+    // declaration is a derived unit, used or not; in a pattern it is none,
+    // and each instantiation's is one.
+    #[test]
+    fn defaulted_members_under_a_local_type() {
+        let src = "struct M { M(); M(const M&); };\n\
+                   int used() { struct U { M m; U() = default; U(const U&) = default; }; U a, b(a); return 0; }\n\
+                   int unused() { struct N { M m; N() = default; }; return sizeof(N); }\n\
+                   int written() { struct W { M m; W(); }; return sizeof(W); }\n\
+                   template<class T> int h() { struct P { M m; P() = default; }; P p; return 0; }\n\
+                   int g() { return h<int>(); }\n";
+        with_walk(src, |w| {
+            let ast = w.ast;
+            let of = |w: &Walk<'_>, name: &str| -> Vec<DeclId> {
+                of_kind(w, DeclKind::CXXConstructor)
+                    .into_iter()
+                    .filter(|&d| !ast.decls.get(d).has(super::DeclFlags::IMPLICIT))
+                    .filter(|&d| {
+                        let class = ast.decls.get(d).ctx().expect("its class");
+                        named(w, name, DeclKind::CXXRecord).contains(&class)
+                    })
+                    .collect()
+            };
+            let units = |w: &Walk<'_>, name: &str| {
+                let all = of(w, name);
+                for &d in &all {
+                    let unit = crate::units::unit_class(w, d);
+                    assert_eq!(super::derived_under_local(w, d), unit.is_some());
+                    assert!(unit.is_none_or(|u| u == crate::units::UnitClass::Derived));
+                }
+                let n = all.iter().filter(|&&d| super::defaulted_member(w, d)).count();
+                (n, all.len())
+            };
+            assert_eq!(units(w, "U"), (2, 2));
+            assert_eq!(units(w, "N"), (1, 1));
+            assert_eq!(units(w, "W"), (0, 1));
+            // The pattern's, and `h<int>`'s.
+            assert_eq!(units(w, "P"), (1, 2));
         });
     }
 

@@ -1,0 +1,329 @@
+//! What the front end holds a body for, against what the units hold
+//! (`spec/digest.md` §2.2 "Every body is in one unit").
+//!
+//! The left side is the front end's: every declaration of its arena, in
+//! arena order, with the statement or expression it holds as a body
+//! ([`Part`]). Nothing here asks the walk which declarations it visited.
+//! The right side is what the kept streams wrote (`Walk::hold_body`,
+//! `Walk::hold_expr`).
+
+use slip_kiln::kiln::ast::{Ast, DeclId, ExprId};
+
+use crate::walk::{FastMap, Hold, Walk};
+
+/// Which body of its declaration a body is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Part {
+    /// A function's body.
+    Body,
+    /// A constructor's initialiser, written or implicit.
+    CtorInit,
+    /// A parameter's default argument.
+    DefaultArgument,
+    /// A default member initialiser.
+    MemberInit,
+    /// A variable's initialiser.
+    VarInit,
+    /// An enumerator's value.
+    Enumerator,
+    /// A lambda's capture initialiser.
+    Capture,
+}
+
+/// One body the front end holds: its declaration and which body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Body {
+    pub decl: DeclId,
+    pub part: Part,
+}
+
+/// What the units hold of the bodies the front end holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Held {
+    /// Bodies no kept stream wrote, but for `unnumbered`: 0, or `<order>`
+    /// is indeterminate (`walk::BODY_UNHELD`).
+    pub unheld: u64,
+    /// Bodies no kept stream wrote inside a local type that has no number
+    /// (digest §4.3: a lambda in a template's signature, default argument
+    /// or constraint). Every unit that names such a type is
+    /// indeterminate, so what it holds is never taken for equal.
+    pub unnumbered: u64,
+    /// Bodies more than one stream wrote.
+    pub twice: u64,
+}
+
+/// Counts what the units hold (`digest.bodies.*`, `spec/digest.md` §12).
+pub(crate) fn count(w: &mut Walk<'_>) -> Held {
+    let mut open = Vec::new();
+    // Kiln gives an instantiation its pattern's expression where nothing
+    // in it depends on the arguments: one expression can be the body of
+    // several declarations, each of which writes it.
+    let mut holders: FastMap<Hold, u32> = FastMap::default();
+    each(w.ast, |b, h| {
+        if !w.holds(h) {
+            open.push(b.decl);
+        }
+        if w.held_again.contains_key(&h) {
+            *holders.entry(h).or_insert(0) += 1;
+        }
+    });
+    let twice = w.held_again.iter().map(|(h, &again)| {
+        let holders = holders.get(h).copied().unwrap_or(1);
+        u64::from((again + 1).saturating_sub(holders))
+    });
+    let mut out = Held { twice: twice.sum(), ..Held::default() };
+    for d in open {
+        if in_unnumbered(w, d) {
+            out.unnumbered += 1;
+        } else {
+            out.unheld += 1;
+        }
+    }
+    out
+}
+
+/// A local type around `d` has no number.
+fn in_unnumbered(w: &mut Walk<'_>, d: DeclId) -> bool {
+    let ast = w.ast;
+    std::iter::successors(Some(d), |&c| ast.decls.get(c).ctx())
+        .take(CONTEXTS)
+        .any(|c| crate::local::is_local_type(w, c) && crate::local::type_number(w, c).is_err())
+}
+
+/// Contexts deeper than this are not climbed: the body counts as unheld.
+const CONTEXTS: usize = 4096;
+
+/// Every body the front end holds: its declaration, which body, and what
+/// a stream that writes it holds ([`Hold`]).
+fn each(ast: &Ast, mut f: impl FnMut(Body, Hold)) {
+    for d in ast.decls.ids() {
+        let mut expr = |part, x: ExprId| f(Body { decl: d, part }, Hold::Expr(x));
+        if let Some(x) = ast.decls.function(d) {
+            if let Some(b) = x.body {
+                for i in ast.ctor_inits(d) {
+                    expr(Part::CtorInit, i.init);
+                }
+                f(Body { decl: d, part: Part::Body }, Hold::Body(b));
+            }
+        } else if let Some(x) = ast.decls.param(d).and_then(|p| p.default_arg) {
+            expr(Part::DefaultArgument, x);
+        } else if let Some(x) = ast.decls.field(d).and_then(|p| p.init) {
+            expr(Part::MemberInit, x);
+        } else if let Some(x) = ast.decls.var(d).and_then(|p| p.init) {
+            expr(Part::VarInit, x);
+        } else if let Some(x) = ast.decls.enumerator(d).and_then(|p| p.init) {
+            expr(Part::Enumerator, x);
+        } else if let Some(l) = ast.decls.record(d).and_then(|r| r.lambda)
+            && let Some(list) = ast.exprs.lambdas.get(l).inits
+        {
+            for x in ast.lists.iter::<ExprId>(list) {
+                expr(Part::Capture, x);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, Defaulted};
+
+    use super::{Body, Held, Part, count, each};
+    use crate::walk::Walk;
+    use crate::{Input, Output};
+    use slip_model::keys::RuleTable;
+
+    /// Every place a body can be in, C++17.
+    const KINDS: &str = include_str!("../tests/bodies/kinds.cpp");
+    /// Defaulted comparisons, deduction guides, constraints, C++20.
+    const COMPARISONS: &str = include_str!("../tests/bodies/comparisons.cpp");
+
+    /// What `f` reads from `src` before the walk writes anything, and the
+    /// digest of `src`.
+    fn read<R>(src: &str, std: &str, f: impl FnOnce(&mut Walk<'_>) -> R + Send) -> (R, Output)
+    where
+        R: Send,
+    {
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &[("main.cpp", src)],
+            main: "main.cpp",
+            include: &[""],
+            std,
+        };
+        let extra = slip_kiln::snippet::Extra::default();
+        slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let paths: Vec<Vec<u8>> =
+                p.sm.file_ids()
+                    .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
+                    .collect();
+            let (ast, sm) = (p.ast, p.sm);
+            std::thread::scope(|s| {
+                std::thread::Builder::new()
+                    .stack_size(crate::STACK_SIZE)
+                    .spawn_scoped(s, || {
+                        let path = |f: slip_kiln::kiln::source::FileId| {
+                            paths.get(f.index()).cloned().unwrap_or_default()
+                        };
+                        let input = Input { ast, sm, subject_path: &path, inclusions: None };
+                        let rules = RuleTable::empty();
+                        let r = f(&mut Walk::new(&input, &rules));
+                        let options = crate::Options {
+                            rules: &rules,
+                            read_only: crate::ReadOnly::NO_FILE,
+                            existing: &[],
+                            existing_local: &[],
+                            existing_openings: &[],
+                            detail: crate::Detail::All,
+                            names: false,
+                            rule_use: false,
+                            reach_net: false,
+                            tokens: &[],
+                            owned_lists: false,
+                        };
+                        (r, crate::digest(&input, &options))
+                    })
+                    .expect("a thread")
+                    .join()
+                    .expect("the digest")
+            })
+        })
+        .expect("the program parses")
+    }
+
+    fn counter(out: &Output, name: &str) -> u64 {
+        out.counters.iter().find(|c| c.name == name).unwrap_or_else(|| panic!("no {name}")).value
+    }
+
+    fn held(out: &Output) -> Held {
+        Held {
+            unheld: counter(out, "digest.bodies.unheld"),
+            unnumbered: counter(out, "digest.bodies.unnumbered"),
+            twice: counter(out, "digest.bodies.twice"),
+        }
+    }
+
+    /// What kind of body `b` is, in the front end's words.
+    fn kind(w: &Walk<'_>, b: Body) -> String {
+        let ast = w.ast;
+        let n = ast.decls.get(b.decl);
+        let mut out = format!("{:?}", b.part);
+        let owner = if b.part == Part::DefaultArgument { n.ctx() } else { Some(b.decl) };
+        let owner = owner.expect("a parameter is of a function");
+        let default = ast.decls.function(owner).map(|f| f.spec.defaulted());
+        for (word, on) in [
+            ("pattern", n.has(DeclFlags::DEPENDENT_CTX)),
+            ("instantiated", crate::templ::made_by_instantiation(w, b.decl)),
+            ("implicit", ast.decls.get(owner).has(DeclFlags::IMPLICIT)),
+            ("defaulted", default == Some(Defaulted::Explicit)),
+            ("guide", ast.decls.get(owner).kind() == DeclKind::CXXDeductionGuide),
+            ("local", w.is_local(b.decl)),
+            ("member", ast.decls.get(owner).ctx().is_some_and(|c| ast.decls.record(c).is_some())),
+        ] {
+            if on {
+                out.push(' ');
+                out.push_str(word);
+            }
+        }
+        out
+    }
+
+    fn kinds(w: &mut Walk<'_>) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        each(w.ast, |b, _| {
+            out.insert(kind(w, b));
+        });
+        out
+    }
+
+    fn assert_has(kinds: &BTreeSet<String>, want: &[&str]) {
+        for k in want {
+            assert!(kinds.contains(*k), "no body of kind `{k}` in {kinds:#?}");
+        }
+    }
+
+    // digest §2.2 "Every body is in one unit".
+    #[test]
+    fn every_body_is_in_one_unit() {
+        let (k, out) = read(KINDS, "c++17", kinds);
+        assert_has(
+            &k,
+            &[
+                "Body local member",
+                "Body defaulted local member",
+                "Body implicit local member",
+                "Body instantiated defaulted local member",
+                "Body instantiated local member",
+                "Body defaulted member",
+                "CtorInit defaulted local member",
+                "CtorInit implicit local member",
+                "CtorInit instantiated defaulted local member",
+                "DefaultArgument local",
+                "DefaultArgument local member",
+                "DefaultArgument instantiated local member",
+                "MemberInit local member",
+                "MemberInit instantiated local member",
+                "VarInit local",
+                "VarInit local member",
+                "VarInit instantiated member",
+                "Enumerator local",
+                "Capture local",
+            ],
+        );
+        assert_eq!(held(&out), Held::default());
+    }
+
+    // The same with comparisons and deduction guides. The closure in the
+    // concept has no number, so nothing names its body or its variable: every
+    // unit that names the closure is indeterminate (digest §4.3).
+    #[test]
+    fn every_comparison_and_guide_is_in_one_unit() {
+        let (k, out) = read(COMPARISONS, "c++20", kinds);
+        assert_has(
+            &k,
+            &[
+                "Body defaulted local member",
+                "Body instantiated defaulted local member",
+                "Body defaulted member",
+                "DefaultArgument implicit guide",
+            ],
+        );
+        assert_eq!(held(&out), Held { unheld: 0, unnumbered: 2, twice: 0 });
+    }
+
+    // The left side is the front end's: with no unit written, every body
+    // is unheld, whatever the walk visited.
+    #[test]
+    fn the_count_starts_from_the_front_end() {
+        let ((all, none), _) = read(KINDS, "c++17", |w| {
+            let mut all = 0;
+            each(w.ast, |_, _| all += 1);
+            (all, count(w))
+        });
+        assert!(all > 200, "{all}");
+        assert_eq!(none, Held { unheld: all, unnumbered: 0, twice: 0 });
+    }
+
+    // A body two streams wrote is one too many; an expression that is the
+    // body of two declarations is written by both.
+    #[test]
+    fn a_body_written_again_counts() {
+        let src = "int f() { return 1; }\n\
+                   template<class T> struct S { int n = 3; };\n\
+                   int g() { return S<int>{}.n + S<long>{}.n; }\n";
+        let ((plain, again), out) = read(src, "c++20", |w| {
+            let mut hold = Vec::new();
+            each(w.ast, |_, h| hold.push(h));
+            for &h in &hold {
+                w.hold(h);
+            }
+            let plain = count(w);
+            w.hold(hold[0]);
+            (plain, count(w))
+        });
+        assert_eq!(plain, Held::default());
+        assert_eq!(again, Held { twice: 1, ..Held::default() });
+        assert_eq!(held(&out), Held::default());
+    }
+}

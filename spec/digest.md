@@ -144,7 +144,11 @@ and **derived** otherwise. Derived units are:
 
 - an implicitly declared special member function, an implicitly declared
   comparison operator or an implicitly generated deduction guide, **if it is
-  referenced or defined** in the translation unit;
+  referenced or defined** in the translation unit. An implicitly generated
+  deduction guide with a default argument is a unit in every case, for no
+  other stream holds the argument ("Every body is in one unit" below);
+- a member of a local class defaulted on its first declaration, whether it
+  is used or not (§4.3), except in a pattern;
 - an implicit instantiation: a class, function or variable template
   specialisation whose kind is `ImplicitInstantiation`, a member of one
   (a member's kind is its effective kind, `digest-kinds.md` §11.10: the
@@ -275,6 +279,50 @@ candidates the canonical candidate of a friend is chosen from (§2.2
 above). The counter reads what Kiln instantiated, so it cannot see a
 definition Kiln never made: see the limit of §2.3 "a friend definition
 not instantiated".
+
+**Every body is in one unit** (WP-611). A *body* is what the front end
+holds for a declaration beside the declaration itself: a function's body, a
+constructor's initialisers, a parameter's default argument, a default member
+initialiser, a variable's initialiser, an enumerator's value, a lambda's
+capture initialiser; written, defaulted, implicit or instantiated, used or
+not. Each is written by exactly one kept unit's own stream:
+
+- the unit of its entity, or that unit's `definition` or `default_argument`,
+  where the entity has one (this section);
+- else the nearest unit around it: a member of a local type is written in
+  place in the unit that holds the type (§4.3).
+
+A member of a local class that is defaulted on its first declaration is of
+the definition class: Kiln makes its body on use, so the stream that holds
+the class cannot write that body without depending on the use (§1 rule 5).
+It is therefore a derived unit of its own, keyed under the class, as an
+implicit member is, and its `definition` holds the body with the functions
+the body selects. Before WP-611 it was no unit and the body was in no
+stream.
+
+The rule is checked from the front end's side. `digest.bodies.unheld` (§12)
+goes over every declaration of Kiln's arena, not over the units or over
+what the walk visited, and counts each body that no kept stream wrote
+("Wrote is exact" above). It is 0 over every fixture. Where it is not 0,
+`<order>` is indeterminate for `digest/body-unheld`, and no tier accepts
+that cause: a body without a unit fails closed in production.
+`digest.bodies.twice` counts the bodies written more often than there are
+declarations that hold them (Kiln gives an instantiation its pattern's
+expression where nothing in it depends on the arguments, so one expression
+can be the body of several declarations); it is 0 over every fixture.
+
+One class of bodies has no unit and is not counted in `unheld`:
+`digest.bodies.unnumbered` counts what is inside a local type without a
+number (§4.3, "Numbering an owner": the closure of a lambda in a concept, a
+template's signature or a default template argument). No stream can name such a
+type but as indeterminate, so every unit that uses it is unequal to
+everything.
+
+An implicit deduction guide's default argument is a placeholder without a
+source expression: overload resolution reads that it is there and never its
+value, and a call evaluates the constructor's own default argument, which has
+its own `default_argument` unit. So it cannot make a program differ; it has a
+unit for the rule's sake.
 
 An implicit member that Kiln has declared but nothing references is not a
 unit: whether Kiln declared it depends on which lookups happened. What such
@@ -2030,7 +2078,13 @@ is the owner of what its own body or initialiser declares.
   writes its number alone.
 - What would be a derived unit were the type not local is a derived
   unit all the same: a specialisation of a generic lambda's call
-  operator or conversion function, an implicit member defined on use.
+  operator or conversion function, an implicit member defined on use, a
+  member defaulted on its first declaration (WP-611). The last is a unit
+  used or not, so that a reference to one of its parameters is
+  `Ref::outer` whether or not anything uses the member; its body is in its
+  `definition`, present once Kiln made it. The class's own stream writes
+  its declaration in place, with no body, as before. The pattern's member in
+  a template has no body and is no unit; each instantiation's member is one.
   Such a unit is keyed under the local type and is no part of the
   stream that holds the type, so a use never changes a declared unit
   (§1 rule 5). A specialisation is one whatever made Kiln instantiate it
@@ -3970,6 +4024,9 @@ comparison of unit sets (`verify.md`).
 | `digest.units.derived.emitted` | derived units marked emitted unreferenced (§11, WP-155) |
 | `digest.emitted.unplaced` | local functions with `constructor`, `destructor` or `used` that neither way of the mark placed (§11, "What neither way placed"); always present, 0 over every fixture |
 | `digest.instantiated.unheld` | function bodies, default arguments and default member initialisers Kiln instantiated that no unit's stream holds (§2.2 "Every instantiation has a unit", WP-158); always present, 0 over every fixture |
+| `digest.bodies.unheld` | bodies the front end holds that no unit's stream wrote (§2.2 "Every body is in one unit", WP-611), but for the next row's; always present, 0 over every fixture |
+| `digest.bodies.unnumbered` | those inside a local type that has no number, whose every user is indeterminate (§4.3); always present |
+| `digest.bodies.twice` | bodies written more often than declarations hold them; always present, 0 over every fixture |
 | `digest.invalid.unmarked` | declarations carrying `DeclFlags::INVALID` without Kiln's `subst_failed` mark (§8, §10, WP-136); always present, 0 in every observer with no error diagnostic (a non-zero count on either the post-image or the pre-image of an accepted `ok` observer — via `digest.invalid.unmarked`, `verify.invalid.unmarked.pre`, or an `unchanged` map shard — is reported as a defect line in the run's report, `verify.md` §7.1, without panicking) |
 | `digest.groups` | groups |
 | `digest.indeterminate` | indeterminate units |
@@ -4171,6 +4228,12 @@ true by mechanism, not by review alone.
    (`demand::tests::unheld_reads_what_kiln_instantiated`) shows that the
    count reads Kiln's facts: with no unit written, it counts every
    instantiated body and default argument of the four shapes of WP-158.
+   **Every body is in one unit** (WP-611): `digest.bodies.unheld` and
+   `digest.bodies.twice` (§2.2, §12) are 0 for both sides of the same
+   fixtures. The unit tests of `bodies.rs` hold two programs
+   (`crates/slip_digest/tests/bodies/`) that have a body in each kind of
+   place, and show that the count starts from the front end: with no unit
+   written it counts every body.
 8. **Operand sites** (WP-156). The operand sites are a class of their
    own (`digest-kinds.md` §11.11), listed by name: what a written type
    holds as an expression. Each holder of §2.4 and each site is a
