@@ -359,26 +359,27 @@ fn wp553_adoption_checks_the_reader_sites_and_applied_count() {
         let mut row = shard(&Reader { sites: Some(sites), ..VERIFIED }, declared().rules_id());
         row.counters.push(Counter { name: APPLIED.into(), value: 1 });
         let mut survey = blame::Survey::default();
-        survey.observe(store, &row).unwrap();
-        survey.check_pending(&row);
-        assert_eq!(survey.pending(row.observer), Some(Survey { sites, applied: 1 }));
-
-        // Compare against an independently perturbed row. In production
-        // the pending lookup is populated from the adopted row itself.
-        let rejects = |adopted: &Shard| {
-            assert!(std::panic::catch_unwind(|| survey.check_pending(adopted)).is_err());
+        assert_eq!(survey.pending(row.observer), None);
+        let mut adopt = |row: &Shard, expected| {
+            survey.observe(store, row).unwrap();
+            assert_eq!(survey.pending(row.observer), expected);
         };
+        adopt(&row, Some(Survey { sites, applied: 1 }));
+
+        // The lookup answers with the row adopted last, field by field.
         row.counters.pop();
-        rejects(&row);
+        adopt(&row, Some(Survey { sites, applied: 0 }));
         row.counters.push(Counter { name: APPLIED.into(), value: 1 });
-        row.pending_sites = Some(Digest([51; 32]));
-        rejects(&row);
+        let other = Digest([51; 32]);
+        row.pending_sites = Some(other);
+        adopt(&row, Some(Survey { sites: other, applied: 1 }));
+
+        // A second reader without groups has no record of its own and
+        // leaves the first reader's record alone.
+        let first = std::mem::replace(&mut row.observer, Digest([52; 32]));
         row.pending_sites = None;
-        rejects(&row);
-        row.observer = Digest([52; 32]);
-        rejects(&row);
-        survey.observe(store, &row).unwrap();
-        survey.check_pending(&row);
+        adopt(&row, None);
+        assert_eq!(survey.pending(first), Some(Survey { sites: other, applied: 1 }));
     });
 }
 
