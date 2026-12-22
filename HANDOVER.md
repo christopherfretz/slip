@@ -345,3 +345,38 @@ Round 4 changed tests and specification only. In `crates/slip_cli/src/migrate_ru
 
 Keep `wp511_forced_undo_marks_only_the_discarded_pass_undone` (`passes.rs:1001`) and `wp511_unpublished_round_drops_an_alias_still_in_the_last_bank` (`migrate_run.rs:4341`). The latter requires alias_count zero even with a populated bank and fails when the overlay-presence guard is forced true. Keep the two-reader, replay-discard, published-round and overload controls. Recheck every test name against both actual parents.
 
+
+## Approved PRs with conflicts against main
+
+Each row is a direct `git merge-tree --write-tree --name-only HEAD 1e23e3be7` result, exit 1. Counts include inherited conflicts. Resolve lower layers first and repeat on the next real parent. Approval does not release a dependency or authorize a push. Paths without a crate prefix start in `crates/slip_cli/`. M denotes `src/migrate_run/`, T denotes `tests/migrate_run/`.
+
+| PR · head | Files | Main intersection and review hazard |
+| --- | ---: | --- |
+| #355 · `c1c561e236` | 13 | `src/migrate_run.rs`, M/{judge,pending,sweep,sweep/publication_tests}.rs, `src/verify_job.rs`, `tests/verify_wrong_images.rs`, the four verify files below and spec/{model,verify}.md. Preserve the returned verdict and pending comparison from #412 while accounting for both sides of each cleared nomination exactly once, including uncapped totals. Depends on #412. |
+| #374 · `5802b483ee` | 1 | `src/worker.rs`. Discovery exit vs captured paste evidence. See F1. |
+| #373 · `f69a7ae42f` | 6 | `src/args.rs`, M/{repairs,sweep}.rs and T/{wp466_wraps,wp476_passes,wp489_stepback}.rs. F2 adds changes outside the direct conflicts because it merges F1. |
+| #371 · `46551f613` | 12 | Exact hunks in the WP-511 section above. |
+| #375 · `d41b6cde90` | 10 | `src/{args,migrate_run,worker}.rs`, M/{repairs,sweep}.rs, T/wp463_ladders.rs, physical.rs and the three xtask sources below. Keep unqualified route evidence and every skip reason, including already_tried, across the discovery split and repair cursor. |
+| #377 · `b8e85aed79` | 26 | Common files below. Reconcile created insertion votes, their requesting sites and retargeted directives with the current direct/follow ledger. Depends on #373 and #376. |
+| #378 · `a4a3d8ef84` | 27 | Common files plus `tests/wp463_retirement.rs`. Preserve shadow advertisement and the one-repeat limit in the newer judge loop. |
+| #379 · `0f3f0f461f` | 31 | Common files plus the five opening files below. Anchor slot translation in M/passes/creations.rs must preserve live origins and exact post-image units. |
+| #382 · `f31d8ce4cd` | 31 | Same files as #379. Preserve bounded turns for split halves and independent trials when integrating the newer sweep scheduling. |
+| #384 · `bdfc82ce73` | 31 | Same files as #379. Preserve isolation by element identity and the actual uncharged reader on rollback. |
+| #386 · `63f1b9e955` | 30 | #379 files except M/passes/creations.rs. Unnamed-anchor macro arguments must retain the recorded offer in the joined worker and fold. |
+| #389 · `4206cc94fe` | 31 | #386 files plus `Cargo.toml`. A missing birth context requires retry. It cannot cast a hard-pin vote. |
+| #395 · `a36eea5d75` | 31 | #386 files except `crates/slip_reduce/src/fold.rs` and `xtask/tests/corpus_migrate.rs`, plus M/sweep/evidence.rs, `src/verify_diagnostics.rs` and `crates/slip_digest/src/records.rs`. Combine mapped diagnostic identity and own-site progress with placement evidence. #388 is parked. |
+| #408 · `772fbaedc4` | 35 | #379 files plus the four evidence files below. Preserve reader snapshots, per-proposal files and regression suspects. Check for duplicated base-image section decoding. |
+| #411 · `80a249048a` | 35 | Same files as #408. Preserve per-expansion judgments and one name-level alias for a shared macro-body spelling. |
+| #415 · `dc1a99c65` | 35 | Same files as #408, inherited through the control branch. Recheck directive forms and lexical owner data after #413, still in review at the handover. |
+
+**Common files (26).** The repeated conflicts span parser options, the judge and sweep APIs, the nomination outcome and counters, physical facts, reorganized tests and corpus usage strings.
+
+* `src/{args,migrate_run,verify_cmd,verify_job,worker}.rs` and M/{blame,judge,repairs,sweep}.rs.
+* `tests/{migrate_run,verify_job}.rs` and T/{wp463_ladders,wp466_wraps,wp476_passes,wp489_stepback}.rs.
+* `crates/slip_reduce/src/fold/physical.rs`, `crates/slip_verify/{src,tests}/{outcome,run}.rs`, `spec/{migrate,verify}.md`.
+* `xtask/src/{corpus,corpus/migrate,corpus/targets}.rs` and `xtask/tests/corpus_migrate.rs`.
+
+**Five opening files.** M/passes/creations.rs, T/wp438_judge.rs, `crates/slip_reduce/src/fold.rs`, `crates/slip_refactor/src/relocate/wrap.rs`, `spec/landed/migrate/WP-476.md`. These joins touch translated insertions, physical declaration data, wrap boundaries and pass expectations.
+
+**Four evidence files.** `tests/wp463_retirement.rs`, `crates/slip_kiln/src/parse.rs`, `crates/slip_model/src/formats/shard.rs`, `crates/slip_refactor/src/relocate/requalify/rows.rs`. Inspect snapshot parsing, section order and friend declarator filtering together. A clean textual merge of another file does not establish agreement between its producer and consumer.
+
