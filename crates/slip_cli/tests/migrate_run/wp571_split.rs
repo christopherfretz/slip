@@ -16,7 +16,7 @@ const STRINGIZED: &str = "#define BOTH OPEN { void f(); } WRAP(namespace legacy 
 pub(super) const LADDERS: &[&str] = &["--site-ladders"];
 
 pub(super) struct Run {
-    root: case_scratch::Scratch,
+    pub(super) root: case_scratch::Scratch,
     pub(super) summary: Value,
     pub(super) patch: String,
     /// Not written by an ordinary run which publishes nothing.
