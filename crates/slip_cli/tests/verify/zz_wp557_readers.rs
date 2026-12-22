@@ -75,3 +75,35 @@ fn zz_wp557_alias_destructor_name_uses_the_import() {
     let got = verdict("dtor-alias", "Al", body, "", "legacy::D");
     assert_eq!(got, ("verified".to_owned(), 0));
 }
+
+/// Kiln answers `NotNamespaceMember` for the use of an imported scoped
+/// enumerator, so only the exact reason `DependentMemberQualifier` may take
+/// the evidence away. It passes at `4050a532a` and fails when `may_bypass`
+/// takes any error.
+#[test]
+fn zz_wp557_scoped_enumerator_import_is_used() {
+    let f = Fixture::new("zz557-enumerator");
+    let source = |ns: &str, import: &str, name: &str| {
+        format!(
+            "namespace {ns} {{ enum class EC {{ x }}; }}\n\
+             namespace legacy {{ {import} int g() {{ return int({name}); }} }}\n"
+        )
+    };
+    f.write("s/m.cpp", &source("legacy", "", "EC::x"));
+    f.write("post/m.cpp", &source("acme", "using ::acme::EC::x;", "x"));
+    f.db(&["m.cpp"]);
+    let plan = f.parse();
+    f.write(
+        "move.txt",
+        "relocate legacy => :: acme\nkept legacy::g()\n\
+         created legacy::<using ::acme::EC::x>\ncreated legacy::<shadow acme::EC::x>\n",
+    );
+    let mut dirs = Vec::new();
+    let mut args = image(&f, &mut dirs);
+    let mut options = args.clone();
+    options.extend(["--owned", "s"]);
+    let declared = declare(&f, &plan, "move.txt", &options);
+    assert_eq!(declared.code(), Some(0), "{declared:?}");
+    args.extend(["--declared", "d.decl"]);
+    assert_eq!(outcome(&f, &plan, &args), ("verified".to_owned(), 0));
+}
