@@ -11096,9 +11096,14 @@ fn ties_of(r: &Done) -> Vec<(At, Vec<At>)> {
     ties.iter().map(|t| (rel(&t.staying), t.held.iter().map(&rel).collect())).collect()
 }
 
-/// Asserts that a case ties one directive: `staying` holds the copies `held`.
+/// Asserts that a case ties one directive: `staying` holds the copies `held`, and the
+/// fold's counters give both numbers.
 fn assert_tie(r: &Done, staying: (&str, u64), held: &[(&str, u64)]) {
     let own = |&(file, at): &(&str, u64)| (file.to_owned(), at);
+    let counters = r.out.counters.iter().filter(|c| c.name.starts_with("m4.fold.directive_tie"));
+    let counters: BTreeMap<_, _> = counters.map(|c| (c.name.as_str(), c.value)).collect();
+    let want = [("m4.fold.directive_ties", 1), ("m4.fold.directive_tie_held", held.len() as u64)];
+    assert_eq!(counters, BTreeMap::from(want), "{}", r.summary());
     let held = held.iter().map(own).collect();
     assert_eq!(ties_of(r), [(own(&staying), held)], "{}", r.summary());
 }

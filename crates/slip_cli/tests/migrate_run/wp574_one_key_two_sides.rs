@@ -187,6 +187,14 @@ fn wp574_an_assert_or_asm_on_two_sides_moves_by_its_own_place() {
     }
 }
 
+/// The summary's readers without a verdict, whose total is the list's length.
+fn listed(summary: &Value) -> Vec<(String, Vec<String>)> {
+    let rows = get_field(summary, "no_verdict").unwrap().as_array().unwrap();
+    assert_eq!(get_u64(summary, "no_verdict_readers"), Some(rows.len() as u64));
+    let name = |row: &Value| get_str(row, "main").unwrap().rsplit('/').next().unwrap().into();
+    rows.iter().map(|row| (name(row), strs(row, "reasons"))).collect()
+}
+
 /// Each way a run publishes its image (the ordinary gate, a choice the judge
 /// made, the ladders, their second pass) names the reader; a run that publishes
 /// nothing has no reader to name.
@@ -195,12 +203,6 @@ fn wp574_every_way_to_publish_lists_the_reader() {
     let a = "namespace legacy { int f() { return 0; } static_assert(true); }\n";
     let b = moving("static_assert(true);");
     let additional = [("a.cpp", a), ("b.cpp", b.as_str())];
-    let list = |summary: &Value| -> Vec<(String, Vec<String>)> {
-        let rows = get_field(summary, "no_verdict").unwrap().as_array().unwrap();
-        assert_eq!(get_u64(summary, "no_verdict_readers"), Some(rows.len() as u64));
-        let name = |row: &Value| get_str(row, "main").unwrap().rsplit('/').next().unwrap().into();
-        rows.iter().map(|row| (name(row), strs(row, "reasons"))).collect()
-    };
     let routes: [(&str, &str, &[&str]); 4] = [
         ("gate", "0", &[]),
         ("judged", "4", &[]),
@@ -213,7 +215,7 @@ fn wp574_every_way_to_publish_lists_the_reader() {
         let summary =
             wp438_judge::run_with_options(&root, rounds, source, STAY_F, &additional, options);
         assert!(get_str(&summary, "overlay").is_some(), "{tag}: {summary:?}");
-        assert_eq!(list(&summary), [("b.cpp".to_owned(), vec!["stale".to_owned()])], "{tag}");
+        assert_eq!(listed(&summary), [("b.cpp".to_owned(), vec!["stale".to_owned()])], "{tag}");
         let round = rounds_of(&summary).last().unwrap();
         let judged = get_u64(round, "m4.rq.cert.post").unwrap_or(0) > 0;
         assert_eq!(judged, tag != "gate", "{tag}: {round:?}");
@@ -223,7 +225,43 @@ fn wp574_every_way_to_publish_lists_the_reader() {
     let source = "namespace legacy { int f() { return 0; } }\nint main() { return legacy::f(); }\n";
     let summary = wp438_judge::run_with_options(&root, "0", source, STAY_F, &[], &[]);
     assert_eq!(get_str(&summary, "overlay"), None, "{summary:?}");
-    assert_eq!(list(&summary), []);
+    assert_eq!(listed(&summary), []);
+}
+
+/// Two passes that each publish an image: the second reads the first's, where the assert
+/// has moved already, so only the last comparison, with the original source, names the
+/// reader. It does so whether it accepts the second image or replays the passes.
+#[test]
+fn wp574_the_last_comparison_of_two_passes_lists_the_reader() {
+    let template = "namespace legacy { template <class T> int f(T *) { return 0; } }";
+    let shared = "#define FUN ::legacy::f\nstatic int use() { return FUN(legacy::h()); }\n";
+    let includer = |shadow: &str| {
+        format!(
+            "{template}\nnamespace legacy {{ inline int *h() {{ return nullptr; }} }}\n\
+             namespace sub {{ namespace acme {{{shadow}}}\n#include \"shared.h\"\n}}\n"
+        )
+    };
+    let (gains, other) = (includer(""), includer(" int h(); "));
+    let replays = "namespace acme { using S = int; }\n\
+                   namespace legacy { struct S; int other() { return 0; } }\n\
+                   int main() { return legacy::other(); }\n";
+    let stays = "namespace legacy { int stays() { return 0; } static_assert(true); }\n";
+    let moves = moving("static_assert(true);");
+    for (tag, source, replayed) in [("gain", gains.as_str(), 0), ("replay", replays, 1)] {
+        let mut files = vec![("stays.cpp", stays), ("moves.cpp", moves.as_str())];
+        if replayed == 0 {
+            files.extend([("other.cpp", other.as_str()), ("shared.h", shared)]);
+        }
+        let root = test_root(&format!("wp574-two-passes-{tag}"));
+        let policy = "stay legacy::stays\n";
+        let options = ["--site-ladders", "--passes", "2"];
+        let summary = wp438_judge::run_with_options(&root, "5", source, policy, &files, &options);
+        let rows = |name| get_field(&summary, name).unwrap().as_array().unwrap();
+        let states: Vec<_> = rows("passes").iter().map(|pass| get_str(pass, "state")).collect();
+        assert_eq!(states, [Some("banked"); 2], "{tag}");
+        assert_eq!(rows("replays").len(), replayed, "{tag}");
+        assert_eq!(listed(&summary), [("moves.cpp".to_owned(), vec!["stale".to_owned()])], "{tag}");
+    }
 }
 
 /// The same text and key over types of two sizes: each copy keeps the types of

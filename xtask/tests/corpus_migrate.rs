@@ -2298,6 +2298,22 @@ fn corpus_residue_excludes_pre_and_post_readers_from_the_judged_tiers() {
     assert_eq!(get_u64(&latest, "judged"), Some(3));
     assert_eq!(get_u64(&latest, "judged_by_outcome"), Some(0));
 
+    // WP-574: a reader the published image has no verdict for is unverified for a
+    // reason of its own. The residue line counts the residue's readers alone, one of
+    // which is listed here too and keeps its cause.
+    list_no_verdict(&fx, &["ok_tu.cpp", "unchanged_tu.cpp"], "stale");
+    let mut out = Vec::new();
+    assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut out).unwrap());
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("residue: 1 site(s) of budget 1, 2 unverified observer(s)"), "{out}");
+    assert!(out.contains(" unverified=3 no_verdict=2 "), "{out}");
+    let doc = read_json(&result_path(&fx.repo, "mini", "legacy", "acme"));
+    for (file, cause) in [("ok_tu.cpp", "no_verdict:stale"), ("unchanged_tu.cpp", "residue")] {
+        let unit = row_named(&doc, "main", file);
+        assert_eq!(get_field(unit, "cause").and_then(Value::as_str), Some(cause), "{file}");
+    }
+    write_json(&summary_path, &summary);
+
     // A mismatch behind the residue marker explains exit 1 but remains
     // independent evidence, with the observer excluded from both tiers.
     let mut mismatch = residue(&pre);
