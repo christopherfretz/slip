@@ -166,6 +166,8 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
             accepted: 2,
             patterns: 1,
             strings: 1,
+            deferred_strings: 0,
+            unwitnessed_strings: 0,
             refused: 0,
             attempts_accepted: 0,
             attempts_unproven: 0,
@@ -2494,4 +2496,123 @@ fn step_2r_pairs_prove_a_one_sided_attempt_they_hold() {
     let c = run(vec![1, 3]);
     assert!(attempt_finding(&c), "{:?}", c.findings);
     assert_eq!(c.relaxed_stats.attempts_unproven, 1);
+}
+
+#[test]
+fn wp526_both_images_must_prove_the_same_use_and_all_claims() {
+    let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
+    let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
+    let pair = |kind, key: u8, payload: &[u8]| {
+        let mut first = string_site(payload, vec![7]);
+        first.kind = kind;
+        vec![relaxed_unit(
+            GroupClass::Declared,
+            1,
+            key,
+            b"sp",
+            vec![first, string_site(payload, vec![8])],
+        )]
+    };
+    let compare = |a, b, held| {
+        let ru_pre = pair(a, 0x10, b"before");
+        let ru_post = pair(b, 0x11, b"after");
+        let cx = RelaxedContext {
+            pre: &ru_pre,
+            post: &ru_post,
+            has_namespace_rule: true,
+            pre_alternates: &[],
+            namespace_rule_used: true,
+            closed_world: None,
+            claim_holds: &|id| id != 8 || held,
+            pre_attempts: &[],
+            post_attempts: &[],
+        };
+        compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap()
+    };
+    let never = SiteKind::UnwitnessedString;
+    let witnessed = SiteKind::DeferredString;
+    let ok = compare(never, never, true);
+    assert_eq!(ok.accepted[0].strings, 2);
+    assert_eq!(ok.relaxed_stats.deferred_strings, 1);
+    assert_eq!(ok.relaxed_stats.unwitnessed_strings, 1);
+    for cmp in [
+        compare(never, witnessed, true),
+        compare(witnessed, never, true),
+        compare(never, SiteKind::String, true),
+        compare(never, never, false),
+    ] {
+        assert_eq!(cmp.findings.len(), 1);
+        assert!(cmp.accepted.is_empty());
+        assert_eq!(cmp.relaxed_stats.deferred_strings, 0);
+        assert_eq!(cmp.relaxed_stats.unwitnessed_strings, 0);
+    }
+}
+
+#[test]
+fn wp526_unwitnessed_counts_stay_with_their_command_and_cannot_exceed_acceptances() {
+    use slip_model::formats::content_id;
+    use slip_model::overlay::{Content, Overlay, OverlayFile, OverlaySpan};
+    use slip_verify::run::{DEFERRED_STRINGS, UNWITNESSED_STRINGS};
+    let decl = make_declared(vec![ns_rule()]);
+    let overlay = Overlay {
+        edits: d(0xaa),
+        files: vec![OverlayFile {
+            path: b"/src/a.h".to_vec(),
+            pre: Content { size: 20, content: d(0x11) },
+            post: Content { size: 20, content: d(0x22) },
+            spans: vec![OverlaySpan { pre_lo: 2, pre_hi: 10, post_lo: 2, post_hi: 10 }],
+        }],
+        spellings: vec![],
+        heads: vec![],
+        spelling_roles: vec![],
+        residue: vec![],
+    };
+    let id = content_id(&overlay.to_bytes()).unwrap();
+    let (mut h, mut s, pre) = verify_shard_with_relaxed(
+        &decl,
+        vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }],
+        Some(vec![accepted_entry(vec![], 2)]),
+    );
+    h.plan_observers = 2;
+    s.binding.as_mut().unwrap().overlay = Some(id);
+    let report = |count, unwitnessed| {
+        let mut rep = Report::new(h.clone(), &decl);
+        rep.overlay(id, &overlay);
+        for (index, who, n) in [(1, 2, 0), (0, 1, unwitnessed)] {
+            let mut shard = s.clone();
+            shard.observer = d(who);
+            for (name, value) in [(DEFERRED_STRINGS, count), (UNWITNESSED_STRINGS, n)] {
+                if value > 0 {
+                    shard.counters.push(Counter { name: name.to_owned(), value });
+                }
+            }
+            shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+            shard.validate().unwrap();
+            rep.add_at(
+                index,
+                &shard.observer,
+                b"/src/m.cpp",
+                Some(&shard),
+                Some(MapShard::Read { status: Status::Ok, id: pre }),
+            );
+        }
+        rep
+    };
+    let ok = report(2, 1);
+    assert_eq!(ok.verdict(), RunVerdict::Verified);
+    let text = ok.to_text();
+    assert_eq!(text.matches("observer deferred to instantiations").count(), 2, "{text}");
+    assert_eq!(text.matches("accepted with no instantiation observed").count(), 1, "{text}");
+    let json = ok.to_json();
+    let rows = json.get("strings").unwrap().get("deferred").unwrap().as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, index, n) in [(&rows[0], 0, 1), (&rows[1], 1, 0)] {
+        assert_eq!(row.get("index").unwrap().as_u64(), Some(index));
+        assert_eq!(row.get("count").unwrap().as_u64(), Some(2));
+        assert_eq!(row.get("unwitnessed").unwrap().as_u64(), Some(n));
+    }
+    for bad in [report(1, 2), report(3, 1)] {
+        assert_eq!(bad.verdict(), RunVerdict::Incomplete);
+        assert!(bad.error_lines().contains("deferred string counts exceed accepted strings"));
+    }
 }
