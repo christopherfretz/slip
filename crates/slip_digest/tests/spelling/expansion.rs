@@ -187,3 +187,41 @@ fn wp549_a_stringised_only_expansion_cannot_hide_behind_a_resolved_call() {
         calls("void use() { CALL(1);\n#undef CHECK\n#define CHECK(v) check(#v, 0)\nCALL(1L); }");
     failure(run(&pre, &moved(&pre), INT), "missing or unresolved selection");
 }
+
+// Two deliveries of the macro argument have the same invocation,
+// definition and parent locations. Before the calls the added overload
+// wins only the first delivery. After them the anchor is still ambiguous.
+#[test]
+fn wp549_two_deliveries_with_one_anchor_cannot_hide_a_rebinding() {
+    for body in ["«»void use() { TWICE(CALL) }", "void use() { TWICE(CALL) }«»"] {
+        let pre = calls(&format!(
+            "#define TWICE(m) {{ short v = 1; m(v); }} {{ long v = 1; m(v); }}\n{body}"
+        ));
+        let post = moved(&pre).replace("«»", "«namespace moved { int f(short); }\n»");
+        failure(run(&pre, &post, INT), "ambiguous anchor");
+    }
+}
+
+#[test]
+fn wp549_a_selection_through_a_using_declaration_is_outside_the_family() {
+    let pre = format!(
+        "namespace o {{ int f(short); }}\n{}",
+        calls("void use() { CALL(1); CALL((short)1); }")
+            .replace("int g(int);", "int g(int); using o::f;")
+    );
+    failure(run(&pre, &moved(&pre), INT), "different overload family");
+}
+
+#[test]
+fn wp549_a_resolved_delivery_cannot_cover_a_dependent_one_in_the_same_expansion() {
+    let pre = calls(
+        "#undef CHECK\n#define CHECK(e) check(#e, e); [](auto v) { (void)(e); }\nvoid use() { int v = 1; CALL(v); }",
+    );
+    failure(run(&pre, &moved(&pre), INT), "incomplete or unresolved answers");
+}
+
+#[test]
+fn wp549_instantiation_does_not_resolve_the_pattern_lookup() {
+    let pre = calls("template<class T> void a(T x) { CALL(x); } void use() { a(1); a(1L); }");
+    failure(run(&pre, &moved(&pre), INT), "unresolved");
+}

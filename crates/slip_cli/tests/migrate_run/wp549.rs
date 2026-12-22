@@ -206,37 +206,7 @@ void both(){ CALL(1L); NEST(short(1)); }
 #[test]
 fn wp549_matcher_stringisations_hold_across_nested_assertions_and_lambdas() {
     let root = test_root("wp549-matchers");
-    let header = "namespace std { struct string {}; }
-namespace legacy {
-template<class T> struct Expected { T value; Expected(T x) : value(x) {} };
-namespace detail {
-template<class T> inline int TakeExpected(Expected<T>& x) {return 4;}
-template<class T> inline int TakeExpected(Expected<T>&& x) {return 8;}
-inline int TakeError(int x) {return x;}
-} }
-using namespace legacy;
-void observe(const char *);
-struct AssertionResult { operator bool() const; const char *failure_message() const; };
-struct Message {};
-struct AssertHelper { AssertHelper(int, const char*, int, const char*); void operator=(const Message&) const; };
-struct Matcher {};
-Matcher Succeeded();
-template<class M> struct PredicateFormatterFromMatcher {
-  template<class T> AssertionResult operator()(const char* value_text, const T& x) const;
-};
-template<class M> PredicateFormatterFromMatcher<M> MakePredicateFormatterFromMatcher(M matcher);
-#define FAIL_HELPER AssertHelper(1, __FILE__, __LINE__, gtest_ar.failure_message()) = Message()
-#define EVAL(expression, fail) switch(0) case 0: default: if (const AssertionResult gtest_ar = (expression)) ; else fail
-#define GTEST_IMPL(pred, v, fail) EVAL(pred(#v, v), fail)
-#define PRED(pred, v) GTEST_IMPL(pred, v, FAIL_HELPER)
-#define EXPECT_THAT(v, m) PRED(MakePredicateFormatterFromMatcher(m), v)
-#define ASSERT_THAT(v, m) GTEST_IMPL(MakePredicateFormatterFromMatcher(m), v, return FAIL_HELPER)
-#define EXPECT_THAT_EXPECTED(x, m) EXPECT_THAT(legacy::detail::TakeExpected(x), m)
-#define ASSERT_THAT_EXPECTED(x, m) ASSERT_THAT(legacy::detail::TakeExpected(x), m)
-#define EXPECT_THAT_ERROR(x, m) EXPECT_THAT(legacy::detail::TakeError(x), m)
-#define ASSERT_THAT_ERROR(x, m) ASSERT_THAT(legacy::detail::TakeError(x), m)
-#define EXPECT_NONFATAL_FAILURE(stmt, msg) do { if (true) { stmt; } observe(msg); } while (false)
-";
+    let header = matchers::HEADER;
     let nested = r#"struct Test { void body(); };
 void Test::body(){
  EXPECT_THAT_ERROR(0, Succeeded());
@@ -275,4 +245,33 @@ void Test::body(){
             "{patch}"
         );
     }
+}
+
+#[path = "../../../../tests/common/wp549.rs"]
+mod matchers;
+
+fn matcher(label: &str, reader: &str) {
+    let root = test_root(label);
+    let summary = run(&root, matchers::HEADER, [reader; 3]);
+    accepted(&root, &summary, [1; 3], "::acme::detail::TakeExpected");
+}
+
+#[test]
+fn wp549_nested_argument_preserves_the_matcher_literal() {
+    matcher("wp549-nested-argument", matchers::NESTED);
+}
+
+#[test]
+fn wp549_preceding_lambda_preserves_the_matcher_literal() {
+    matcher("wp549-before", matchers::BEFORE);
+}
+
+#[test]
+fn wp549_return_then_lambda_preserves_the_matcher_literal() {
+    matcher("wp549-after", matchers::AFTER);
+}
+
+#[test]
+fn wp549_plain_lvalue_preserves_the_matcher_literal() {
+    matcher("wp549-plain", matchers::PLAIN);
 }
