@@ -20,10 +20,13 @@ pub struct Physical {
     /// the same subjects. Used to join a primary to a body specialisation.
     pub root_names: BTreeSet<Range>,
     links: Links,
+    edge_kinds: BTreeMap<(Digest, Digest), &'static str>,
     /// Owned declarations grouped by the physical root whose name (or
     /// leading cut) moves them. A refused opening remains in this inventory.
     pub roots: BTreeMap<Vec<u8>, Vec<DeclarationRoot>>,
-    /// Units with a file-scope qualified declaration outside any root.
+    /// Classes whose text declares the friend, for the write audit only.
+    pub friend_writers: BTreeMap<Digest, BTreeSet<Digest>>,
+    /// File-scope qualified declarations and the units tied to their text.
     pub outside: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
     reaches: Vec<(Vec<u8>, HoldRow)>,
     labels: BTreeMap<Digest, String>,
@@ -31,6 +34,8 @@ pub struct Physical {
     /// Name tokens of owned, file-written tags. Only a judge diagnostic
     /// on the token can turn one into a new comparison site.
     pub tags: ByExtent<BTreeSet<Digest>>,
+    /// Each using-directive extent maps to its nomination and content key.
+    pub directives: ByExtent<BTreeSet<(u64, u64, Digest, bool)>>,
     pub anchors: ByExtent<Option<(u64, u64)>>,
     pub declarations: BTreeMap<Vec<u8>, Vec<Written>>,
     pub names: BTreeMap<Digest, (Vec<Vec<u8>>, Designator)>,
@@ -59,6 +64,61 @@ pub struct DeclarationRoot {
 }
 
 impl Physical {
+    pub(super) fn record_links(
+        &mut self,
+        entities: &BTreeMap<Digest, EntityInfo>,
+        links: &Links,
+        shared: &BTreeSet<(Digest, Digest)>,
+        friends: &std::collections::HashSet<(Digest, Digest)>,
+    ) {
+        for (&a, bs) in links {
+            for &b in bs {
+                use slip_model::designator::DesignatorHow;
+                use slip_model::keys::KeyKind;
+                self.tie(a, b);
+                let pair = super::unordered_link(a, b);
+                let how =
+                    |key| entities.get(key).and_then(|e| e.designator.as_ref()).map(|d| d.how);
+                let kind_of = |key| entities.get(key).map(|e| e.kind);
+                let kind = if friends.contains(&pair) {
+                    "friend_first"
+                } else if shared.contains(&pair) {
+                    "shared_text"
+                } else if kind_of(&b) == Some(KeyKind::DeductionGuide) {
+                    "guide"
+                } else if [how(&a), how(&b)].contains(&Some(DesignatorHow::BlockFirst)) {
+                    "block_scope"
+                } else if [how(&a), how(&b)].contains(&Some(DesignatorHow::FriendFirst)) {
+                    "friend_first"
+                } else if kind_of(&b) == Some(KeyKind::ExplicitInstantiation)
+                    || (kind_of(&a) == Some(KeyKind::PartialSpecialisation)
+                        && matches!(
+                            kind_of(&b),
+                            Some(KeyKind::ClassTemplate | KeyKind::VariableTemplate)
+                        ))
+                {
+                    // An explicit instantiation is its primary's unit. When
+                    // Kiln also records the partial it came from, that link
+                    // runs from the partial back to the primary.
+                    "explicit_instantiation"
+                } else if matches!(
+                    kind_of(&b),
+                    Some(KeyKind::Specialisation | KeyKind::PartialSpecialisation)
+                ) {
+                    "primary_specialization"
+                } else {
+                    "other"
+                };
+                // The forward specialization and reverse instantiation
+                // share a pair. Preserve the more specific cause in either
+                // digest order.
+                if self.edge_kinds.get(&pair) != Some(&"explicit_instantiation") {
+                    self.edge_kinds.insert(pair, kind);
+                }
+            }
+        }
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "borrow existing fold tables without rebuilding them"
@@ -70,7 +130,6 @@ impl Physical {
         blocks: &BTreeMap<Vec<u8>, BTreeMap<u64, BlockAcc>>,
         readings: &BTreeMap<Vec<u8>, Vec<(ReadingFact, u32)>>,
         entities: &BTreeMap<Digest, EntityInfo>,
-        links: &Links,
         holds: &[(Vec<u8>, HoldRow)],
     ) -> BTreeMap<Digest, (Vec<u8>, u64)> {
         let rule = &options.rule;
@@ -78,11 +137,6 @@ impl Physical {
             self.labels.insert(key, info.name.clone());
             if let Some(d) = &info.designator {
                 self.names.insert(key, (info.namespace_path.clone(), d.clone()));
-            }
-        }
-        for (&a, bs) in links {
-            for &b in bs {
-                self.tie(a, b);
             }
         }
         for (file, row) in holds {
@@ -196,6 +250,31 @@ impl Physical {
         self.links.entry(dependent).or_default().insert(primary);
     }
 
+    /// One shortest path to every indirect key. The graph and its
+    /// traversal are independent of the proposed repair order.
+    pub fn closure_edges(
+        &self,
+        roots: &BTreeSet<Digest>,
+    ) -> BTreeMap<Digest, (Digest, &'static str)> {
+        let mut edges = BTreeMap::new();
+        let mut todo: std::collections::VecDeque<_> = roots.iter().copied().collect();
+        let mut seen = roots.clone();
+        while let Some(from) = todo.pop_front() {
+            for &to in self.links.get(&from).into_iter().flatten() {
+                if seen.insert(to) {
+                    let kind = self
+                        .edge_kinds
+                        .get(&super::unordered_link(from, to))
+                        .copied()
+                        .unwrap_or("other");
+                    edges.insert(to, (from, kind));
+                    todo.push_back(to);
+                }
+            }
+        }
+        edges
+    }
+
     /// Close a single judge repair without consulting any other site's ties.
     pub fn close(&self, roots: impl IntoIterator<Item = Digest>) -> BTreeSet<Digest> {
         let mut todo: Vec<_> = roots.into_iter().collect();
@@ -299,6 +378,24 @@ impl Physical {
                 })
                 .or_insert(anchors);
         }
+        if d.remaining() != 0 {
+            for _ in 0..d.count()? {
+                let path = d.bytes()?.to_vec();
+                let extent = (d.uv()?, d.uv()?);
+                self.directives.entry(path).or_default().entry(extent).or_default().insert((
+                    d.uv()?,
+                    d.uv()?,
+                    d.digest()?,
+                    d.bool()?,
+                ));
+            }
+        }
+        if d.remaining() != 0 {
+            for _ in 0..d.count()? {
+                let (friend, class) = (d.digest()?, d.digest()?);
+                self.friend_writers.entry(friend).or_default().insert(class);
+            }
+        }
         d.finish()
     }
 
@@ -366,4 +463,54 @@ impl Physical {
         }
         counts
     }
+}
+
+#[test]
+fn wp501_friend_declarations_in_the_write_audit_do_not_propagate_pins() {
+    let friend = Digest([1; 32]);
+    let a = Digest([2; 32]);
+    let b = Digest([3; 32]);
+    let mut table = Physical::default();
+    for class in [a, b, a] {
+        let mut survey = slip_model::wire::Encoder::new();
+        survey.count(0).count(0).count(1).digest(&friend).digest(&class);
+        table.add_written(survey.as_bytes()).unwrap();
+    }
+    assert_eq!(table.friend_writers[&friend], BTreeSet::from([a, b]));
+    assert_eq!(table.close([friend]), BTreeSet::from([friend]));
+    assert_eq!(table.close([a]), BTreeSet::from([a]));
+    assert_eq!(table.census(&[friend, a, b], &[]), (0, 0));
+}
+
+#[test]
+fn wp500_written_empty_directives_and_no_friends_roundtrip() {
+    let mut survey = slip_model::wire::Encoder::new();
+    survey.count(0).count(0);
+    let mut table = Physical::default();
+    table.add_written(survey.as_bytes()).unwrap();
+    assert!(table.directives.is_empty());
+    assert!(table.friend_writers.is_empty());
+}
+
+#[test]
+fn wp500_written_rejects_partial_directive_and_friend_tails() {
+    let mut survey = slip_model::wire::Encoder::new();
+    survey.count(0).count(1).bytes(b"file").uv(0).uv(23).uv(16).uv(22).digest(&Digest([1; 32]));
+    assert!(Physical::default().add_written(survey.as_bytes()).is_err());
+    survey.bool(true).count(1).digest(&Digest([2; 32])).digest(&Digest([3; 32]));
+    let mut bytes = survey.into_bytes();
+    Physical::default().add_written(&bytes).unwrap();
+    bytes.pop();
+    assert!(Physical::default().add_written(&bytes).is_err());
+}
+
+#[test]
+fn wp500_written_rejects_trailing_bytes_after_friends() {
+    let mut survey = slip_model::wire::Encoder::new();
+    survey.count(0).count(0).count(1).digest(&Digest([2; 32])).digest(&Digest([3; 32]));
+    let n = survey.as_bytes().len();
+    survey.u8(0);
+    let error = Physical::default().add_written(survey.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, slip_model::wire::ErrorKind::Malformed);
+    assert_eq!(error.offset, n);
 }

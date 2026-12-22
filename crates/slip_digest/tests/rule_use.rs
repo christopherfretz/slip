@@ -62,24 +62,25 @@ use slip_model::agreement::Use;
 use slip_model::declared::Declared;
 use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
 
+fn options(rules: &RuleTable, rule_use: bool) -> Options<'_> {
+    Options {
+        rules,
+        // Every file owned (WP-110): §9.1's counts, as before ownership.
+        read_only: slip_digest::ReadOnly::NO_FILE,
+        existing: &[],
+        existing_local: &[],
+        existing_openings: &[],
+        detail: Detail::All,
+        names: true,
+        rule_use,
+        reach_net: false,
+        tokens: &[],
+        owned_lists: false,
+    }
+}
+
 fn walk(input: &Input<'_>, rules: &RuleTable, rule_use: bool) -> Output {
-    slip_digest::digest(
-        input,
-        &Options {
-            rules,
-            // Every file owned (WP-110): §9.1's counts, as before ownership.
-            read_only: slip_digest::ReadOnly::NO_FILE,
-            existing: &[],
-            existing_local: &[],
-            existing_openings: &[],
-            detail: Detail::All,
-            names: true,
-            rule_use,
-            reach_net: false,
-            tokens: &[],
-            owned_lists: false,
-        },
-    )
+    slip_digest::digest(input, &options(rules, rule_use))
 }
 
 /// What a case's `expect.txt` says.
@@ -522,6 +523,10 @@ fn a_deep_stop_counts_the_same_in_every_order() {
 }
 
 fn check_import(source: &str, resolved: bool) {
+    check_import_with(source, true, resolved);
+}
+
+fn check_import_with(source: &str, record: bool, resolved: bool) {
     use slip_model::migrate::MigrateRule;
     common::on_walk_stack(|| {
         let rules =
@@ -546,14 +551,71 @@ fn check_import(source: &str, resolved: bool) {
                     subject_path: &path,
                     inclusions: Some(p.inclusions()),
                 };
-                let on = walk(&input, &rules, true);
+                let pp = record.then(|| p.unit().pp_record().unwrap());
+                let on = slip_digest::digest_post(&input, &options(&rules, true), &[], None, pp);
                 assert_eq!(on.imports.len(), 1);
                 assert_eq!(on.imports[0].resolved, resolved, "{source}");
                 same_but_rule_use(&on, &walk(&input, &rules, false)).unwrap();
+                // The walk of a site-ladders judge has the same evidence.
+                let ladder = slip_digest::records::digest_with_creations(
+                    &input,
+                    &options(&rules, true),
+                    &[],
+                    None,
+                    pp,
+                    &mut Default::default(),
+                    (&[], &mut Default::default()),
+                );
+                assert_eq!(ladder.imports, on.imports, "{source}");
             },
         )
         .unwrap();
     });
+}
+
+/// Kiln is asked which names a dependent object's class may hold. Without the
+/// preprocessing record it cannot be, and only names that are no such qualifier
+/// are evidence.
+#[test]
+fn wp557_first_name_of_a_dependent_member_access_is_no_evidence() {
+    let source = |body: &str| {
+        format!(
+            "namespace acme {{ struct Name {{ int m(); static const int v = 1; }}; }} \
+             namespace legacy {{ using ::acme::Name; {body} }}"
+        )
+    };
+    for (body, with_record, without) in [
+        ("int g() { return Name::v; }", true, false),
+        ("Name *g();", true, false),
+        ("template <class T> struct D : T { int g() { return this->Name::m(); } };", false, false),
+        ("template <class T> int g(T *p) { return p->Name::m(); }", false, false),
+        ("template <class T> void g(T &x) { x.Name::~Name(); }", false, false),
+        ("template <class T> int g(T t) { return t.legacy::Name::m(); }", true, true),
+        ("int g() { return legacy::Name::v; }", true, true),
+    ] {
+        check_import_with(&source(body), true, with_record);
+        check_import_with(&source(body), false, without);
+    }
+    let function =
+        "namespace acme { int f(); } namespace legacy { using ::acme::f; int g() { return f(); } }";
+    check_import_with(function, false, true);
+}
+
+/// The class is looked up in at instantiation, and the import only when the
+/// class has no such name. Kiln records no lookup of the qualifier for the
+/// specialization, so the import stays without evidence.
+#[test]
+fn wp557_instantiation_gives_a_dependent_member_qualifier_no_row() {
+    for (alias, base) in
+        [("struct Name { int m(); };", "Name"), ("struct S { int m(); }; using Name = S;", "S")]
+    {
+        let source = format!(
+            "namespace acme {{ {alias} }} namespace legacy {{ using ::acme::Name; \
+             template <class T> struct D : T {{ int g() {{ return this->Name::m(); }} }}; }} \
+             struct Y : acme::{base} {{}}; int k(legacy::D<Y> d) {{ return d.g(); }}"
+        );
+        check_import(&source, false);
+    }
 }
 
 #[test]

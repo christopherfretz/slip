@@ -17,7 +17,7 @@ pub(super) mod retained;
 pub mod rows;
 mod s2_linkage;
 mod spell;
-mod udir;
+pub(super) mod udir;
 pub mod world;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -46,7 +46,7 @@ pub use judge::{
 pub use propose::Judge;
 pub use rows::{Cause, Proposal, Row, RowClass, Site, Unclassified};
 use rows::{Classifier, RowsError, RowsOut};
-pub use udir::{VISIBILITY_NOTE, VisibilityArm};
+pub use udir::{VISIBILITY_NOTE, VisibilityArm, guarded_nomination};
 pub use world::{HViolation, RefusedRoot, Side, World};
 
 use super::blocks::{MigrateClaimBuilder, plan_blocks};
@@ -139,12 +139,10 @@ pub struct SiteProposal {
 }
 
 impl SiteProposal {
-    /// The keys a decision about this name concerns. The name of a qualified
-    /// declarator belongs to the entity it declares a member of (or redeclares),
-    /// also when lookup sees a using-declaration of it. A use has what lookup sees.
+    /// The keys a decision about this name concerns: the entities it names, also
+    /// where lookup sees a using-declaration of one. Only an entity can be held.
     pub fn concerns(&self) -> impl Iterator<Item = Digest> + '_ {
-        let of = if self.declaration.is_some() { &self.entities } else { &self.found };
-        of.iter().filter_map(|&(key, _)| key)
+        self.entities.iter().filter_map(|&(key, _)| key)
     }
 }
 

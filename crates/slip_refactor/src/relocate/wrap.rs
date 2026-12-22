@@ -168,6 +168,9 @@ pub(super) struct WrapRoot<'p> {
     pub path: &'p [u8],
     /// Its `open_offset` (the basis' block key).
     pub open_offset: u64,
+    /// A single leading cut may be proposed for the ladder judge instead
+    /// of pre-certified. Never set in the ordinary planner or the census.
+    pub propose_leading: bool,
 }
 
 /// Certifies and writes the wraps of `root`'s subtree, or refuses it (module doc).
@@ -322,10 +325,20 @@ fn leading_cut(
     pins: &[Digest],
     assumptions: &mut PlacementAssumptions,
 ) -> Result<(MacroRootCut, InsertClaim), String> {
-    let evidence =
-        unit.placement_admissible_with_evidence(root.file, offset).map_err(placement_note)?;
-    let placement = evidence.placement;
-    assumptions.insert(evidence.assumptions);
+    let (placement, proposed) = match unit.placement_admissible_with_evidence(root.file, offset) {
+        Ok(evidence) => {
+            assumptions.insert(evidence.assumptions);
+            (evidence.placement, false)
+        }
+        Err(
+            reason @ PlacementRefusal::Kiln(PlacementReason::ConditionalArmChangesScope { .. }),
+        ) if root.propose_leading => {
+            let candidate = openings::proposed_cut(unit, root.file, offset)
+                .ok_or_else(|| placement_note(reason))?;
+            (candidate, true)
+        }
+        Err(reason) => return Err(placement_note(reason)),
+    };
     let ast = unit.ast();
     let sm = unit.sm();
     // The extent belongs to the live entry Kiln certified. Its file position
@@ -351,7 +364,7 @@ fn leading_cut(
     let lo = u64::from(offset);
     let half =
         insert_claim(lo, LEAD_ORDER, TokenRange { lo, hi: u64::from(end) }, &pieces, pins, false);
-    let cut = MacroRootCut { at, openings: chain.iter().map(|def| def.decl).collect() };
+    let cut = MacroRootCut { at, proposed, openings: chain.iter().map(|def| def.decl).collect() };
     Ok((cut, half))
 }
 
@@ -724,6 +737,7 @@ pub(super) fn written_declarations(
     ns: &mut super::NsCache<'_>,
     ownership: &slip_model::transform::Ownership,
     path_of: &dyn Fn(FileId) -> Vec<u8>,
+    friends: std::collections::BTreeSet<(Digest, Digest)>,
 ) -> Vec<u8> {
     let ast = unit.ast();
     let sm = unit.sm();
@@ -799,7 +813,68 @@ pub(super) fn written_declarations(
             e.digest(&key).uv(a).uv(b);
         }
     }
+    write_directives(&mut e, unit, keys, ns, ownership, path_of);
+    // The optional final list feeds the write audit only. It never
+    // creates a declaration extent or a physical same-side constraint.
+    if !friends.is_empty() {
+        e.count(friends.len());
+        for (friend, class) in friends {
+            e.digest(&friend).digest(&class);
+        }
+    }
     e.into_bytes()
+}
+
+fn write_directives(
+    e: &mut slip_model::wire::Encoder,
+    unit: &Unit<'_>,
+    keys: &mut slip_digest::query::Keys<'_>,
+    ns: &super::NsCache<'_>,
+    ownership: &slip_model::transform::Ownership,
+    path_of: &dyn Fn(FileId) -> Vec<u8>,
+) {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    // File-written directives outside --from can name a moving
+    // namespace. Keep the complete declaration and the independently
+    // writable nomination separate from the declaration-mover census.
+    let mut directives = std::collections::BTreeSet::new();
+    for (d, terminal) in super::requalify::udir::directive_targets(unit) {
+        let Some(extent) = ast.decl_extents.get(d) else { continue };
+        let Some(semi) = extent.semi() else { continue };
+        if extent.full.lo.is_macro() || semi.lo.is_macro() {
+            continue;
+        }
+        let Some((file, lo)) = sm.offset_of(extent.full.lo) else { continue };
+        let Some((last, hi)) = sm.offset_of(semi.lo) else { continue };
+        let Some(name) = super::requalify::udir::written_nomination(unit, terminal) else {
+            continue;
+        };
+        let name = name.whole;
+        if file != last || file != name.file || lo >= name.lo || name.lo >= name.hi || name.hi > hi
+        {
+            continue;
+        }
+        let path = path_of(file);
+        if !ownership.is_owned(&path) {
+            continue;
+        }
+        let Ok(key) = keys.content_key_id(d) else { continue };
+        let guard = ast
+            .using_target(d)
+            .is_some_and(|target| super::requalify::udir::guardable(unit, ns.rule, d, target));
+        directives.insert((path, lo, hi, name.lo, name.hi, key, guard));
+    }
+    e.count(directives.len());
+    for (file, lo, hi, a, b, key, guard) in directives {
+        e.bytes(&file)
+            .uv(u64::from(lo))
+            .uv(u64::from(hi) + 1)
+            .uv(u64::from(a))
+            .uv(u64::from(b))
+            .digest(&key)
+            .bool(guard);
+    }
 }
 
 #[cfg(test)]
@@ -858,6 +933,7 @@ CLOSE
                     file,
                     path: b"body.h",
                     open_offset: u64::from(open_offset),
+                    propose_leading: false,
                 };
                 let (cut, claim) = leading_cut(
                     unit,

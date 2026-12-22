@@ -2044,26 +2044,79 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   record. On a completed run without changes, replace the final record
   with the published counts.
 
-  **Ladder counts (WP-495).** A completed `--site-ladders` sweep checks
-  each provisional mover against every owned declaration, including roots
-  with no proposal. Each opening must have a selected write at its name
-  or leading macro cut. A qualified declaration outside the openings
-  needs its own write unless its proposal is `keep` and every binding in
-  a nonempty lookup moves. A binding through a using-declaration counts
-  as the entity it introduces, which a kept name follows (RQ-24). A
-  `reroot` still needs its own write even if all bindings move. A keep never establishes a move on its own. Repeated
-  declarations and readers contribute one unit to the count. Editing a
-  use alone does not move a declaration.
+  **Ladder counts (WP-495, WP-501).** For each owned unit in a published
+  image, use the declarations in the final post-image judgment. The unit
+  moved if the judgment saw it in the destination namespace and every
+  observation of the unit agrees. Its namespace is the semantic namespace
+  of its declaration, using the judge's namespace identities under the
+  migration rule. If the first declaration is a block-scope function or
+  an `extern` variable at block scope, Kiln records the enclosing function
+  as its immediate parent. Use the innermost semantic namespace that
+  Kiln reports as the target of that declaration.
+  Its key is the judge's corresponding unit key, scoped
+  by file for local entities. This includes instantiated friends. Part
+  records are not declarations. Repeated sightings in one or more
+  commands contribute one unit. The final comparison of a composed or
+  replayed image takes precedence over the intermediate counts. Its
+  placement evidence also determines the last round's `placement_missing`
+  flag. A verified identity and an abandoned pass count no movers.
 
-  Independently, match the same declaration locations against the applied
-  pre-image spans in changed overlay files. Before reporting, compare the
-  mover keys and check that movers and stayers partition the owned units.
-  On disagreement the run prints an internal error with counts and
-  differing keys and exits with status 70 before writing the round
-  record, summary or final patch. A verified identity and an abandoned
-  pass have no movers. Their ladder causes remain in `by_rule`. The
-  summary, round and printed percentage use the final partition, leaving
-  the checked plan and image unchanged.
+  Each ladder comparison takes these observations from the existing
+  digest walk. A temporary, uncapped table per observer stores the plan
+  and exact verify shard ids, a row count and one sorted key and side
+  per unit in either namespace (33 bytes per row). The coordinator
+  combines sides by conjunction. The table has the same lifetime and
+  attempt, observer, round and image checks as the diagnostic files.
+  An absent, stale or incomplete table gives no positive evidence of
+  movement. The round reports `placement_missing` and unexplained stays
+  remain visible. This evidence cannot change selection, verification
+  or publication. Ordinary runs do not collect or emit it.
+
+  Separately, audit the applied spans against each opening or leading
+  cut and each qualified declarator outside the openings. A kept
+  declarator can follow its moved binding. A binding through a
+  using-declaration counts as the entity it introduces, which a kept
+  name follows (RQ-24). A class opening writes the
+  friends declared in its text, including those defined later at
+  namespace scope. The ladder's written declaration data records these
+  friend and class keys separately from the physical definition links.
+  A qualified member definition can propagate the class's outside status
+  to a friend without declaring it again. Credit the opening only if the
+  friend and class share that opening and the class is outside in the
+  same file. A block-scope declaration ties its entity to the writer of
+  the enclosing function but grants no such exemption. Require a separate
+  write for each actual qualified declarator.
+  For a macro opening join the invocation file, offset and delivered
+  unit key to the token in the replacement list, even if the definition
+  is in a different file.
+  The round's `site_ladders.moved_without_span` lists moved keys for
+  which this audit finds incomplete coverage. A missing span neither
+  proves a stay nor identifies a refutation. The checked plan retains
+  its own `plan_movers` and `plan_stayers` counts in the ladder report.
+
+  `stayer_census.rows` lists every stayer in key order with its name,
+  key and rule. The histogram `by_rule` counts these labels. A pin has
+  its recorded evidence under its key, and a rejected reader has its
+  withdrawal record. A `-:rung_zero` row has a `finding_id` naming the
+  map round and the zero-based indices of the site and refutation in
+  that round's `site_ladders.sites[site].refutations[refutation]`.
+  Only a recorded refutation of a nonzero choice can supply this reason.
+  In the report it takes precedence over a generic unpinned base hold.
+  Specific and shared holds keep their reasons. This does not change
+  the hold, its source location, the published image or the partition.
+  A stayer without a recorded cause is `-:unexplained`. Its count
+  appears in `stayer_census.unexplained` and a nonzero count prints a
+  census defect line. The summary, round and printed percentage all
+  describe the same partition. A verified identity and an abandoned
+  pass have no movers and retain their ladder causes.
+
+  For a published nonidentity image, the reported movers are the
+  owned units outside the reconciled holds. Compare them with the
+  applied set after reconciliation against the final placement
+  observations. A missing span is audited separately as above.
+  Check that movers and stayers partition the owned units. On disagreement
+  the run prints counts and differing keys and exits with status 70
+  before writing the round record, summary or final patch.
 
   Both corpus commands require an overlay, changed files and a nonempty
   final patch to credit moves, including when reading older summaries.

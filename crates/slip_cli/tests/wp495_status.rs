@@ -98,7 +98,23 @@ fn check() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(70), "{stderr}");
     assert!(stderr.starts_with("slip: migrate run: internal error: 1 reported movers, 0 moved by image, 2 stayers, 3 owned"), "{stderr}");
-    assert!(fs::read_dir(root.join("rounds")).unwrap().next().is_none());
+    // WP-509 records each attempted judgment before the census gate.
+    // It may leave that evidence, but no completed round or final image.
+    let rounds = root.join("rounds");
+    let first = 1_u64 << 63;
+    let path = rounds.join(format!("site-ladders-{first}.json"));
+    let files: Vec<_> = fs::read_dir(rounds).unwrap().map(|entry| entry.unwrap().path()).collect();
+    assert_eq!(files, std::slice::from_ref(&path));
+    let attempt = slip_model::json::parse(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(attempt.get("map_round").unwrap().as_u64(), Some(1));
+    assert_eq!(attempt.get("verify_round").unwrap().as_u64(), Some(first));
+    let ladder = attempt.get("site_ladders").unwrap();
+    let previous = ladder.get("ledger").unwrap().get("previous").unwrap();
+    assert_eq!(previous.get("verify_round").unwrap().as_u64(), Some(first));
+    for record in [&attempt, ladder] {
+        assert!(record.get("publication").is_none());
+        assert!(record.get("stayer_census").is_none());
+    }
     for name in ["summary.json", "final.patch", "vfs.json"] {
         assert!(!root.join(name).exists(), "published {name}");
     }
