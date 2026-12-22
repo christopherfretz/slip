@@ -382,11 +382,11 @@ fn wp569_a_call_kept_in_a_lambda_is_spelled_after_verify() {
 }
 
 /// [`ran`] with the policy `text`.
-fn ran_with_policy(tag: &str, body: &str, result: i32, text: &str) -> Ran {
+fn ran_with_policy(tag: &str, body: &str, result: i32, text: &str, options: &[&str]) -> Ran {
     let root = test_root(&format!("wp569-policy-{tag}"));
     let policy = root.join("policy");
     fs::write(&policy, text).unwrap();
-    ran(tag, body, &[], result, &["--policy", policy.to_str().unwrap()])
+    ran(tag, body, &[], result, &[&["--policy", policy.to_str().unwrap()], options].concat())
 }
 
 /// The definition of a function `name`, and in an opening of its own `holder`,
@@ -468,7 +468,7 @@ fn wp569_a_friend_and_the_lambda_that_befriends_it_stay_together() {
            legacy::closure_kept() + legacy::C().v + legacy::make().v + legacy::Kept().v; }";
     let policy = "stay legacy::h1\nstay legacy::holder_kept\nstay legacy::closure_kept\n\
                   stay legacy::Kept\n";
-    let run = ran_with_policy("friends-stay", &body, 4 * 7, policy);
+    let run = ran_with_policy("friends-stay", &body, 4 * 7, policy, &[]);
     assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
     assert_eq!(run.lines, [MOVED]);
     wp343_verified("friends-stay", &run.report, &run.lines.join("\n"));
@@ -550,10 +550,225 @@ fn wp569_a_class_first_named_by_a_friend_in_a_lambda_is_no_unit_of_its_own() {
                 "namespace legacy {{ {head} {}{end} }}\nint main() {{ return legacy::holder(); }}",
                 block(result)
             );
-            let run = ran_with_policy(&format!("{tag}-{kind}"), &body, value, policy);
+            let run = ran_with_policy(&format!("{tag}-{kind}"), &body, value, policy, &[]);
             assert_eq!(run.stop(), "refusal_free", "{tag} {kind}: {:?}", run.summary);
             assert_eq!(run.lines, [MOVED], "{tag} {kind}");
             assert_eq!(run.verdict(), "not_verified", "{tag} {kind}");
+        }
+    }
+}
+
+/// A macro-written `using FE::a;` in an opening of its own, where `FE` is an
+/// enumeration local to the lambda in `source`, and a function that names `a`.
+/// `more` shares the using-declaration's line.
+fn macro_using(source: &str, more: &str) -> String {
+    format!(
+        "#define UE(x) using FE::x;\n\
+         #define PASTE(a, b) a##b\n\
+         namespace legacy {{ {source} }}\n// apart\n// apart\n\
+         namespace legacy {{ UE(a) {more} }}\n// apart\n// apart\n\
+         namespace legacy {{ inline int g() {{ return static_cast<int>(a); }} }}\n\
+         int main() {{ return legacy::g(); }}"
+    )
+}
+
+/// A lambda whose result is an enumerator of its own enumeration (4).
+const ENUMERATOR: &str = "[] { enum E { a = 4 }; return a; }";
+
+/// `spec/migrate.md` §2.2, the tie of a macro-written using-declaration: what it
+/// names is local to a lambda, so the tie ends at the declaration that holds
+/// the lambda, a variable or an alias, for a name refused beside the
+/// using-declaration and for a policy that keeps it. The closure in its place
+/// has no id and ended the run before its first round.
+#[test]
+fn wp569_a_macro_written_using_declaration_of_an_enumeration_in_a_lambda() {
+    let variable = format!("inline auto make = {ENUMERATOR}; using FE = decltype(make());");
+    let alias = format!("using FE = decltype({ENUMERATOR}());");
+    let refused = "PASTE(inl, ine) int k() { return PASTE(DE, PK)(); }";
+    for (tag, source, more, policy) in [
+        ("using-refused", &variable, refused, ""),
+        ("using-kept", &variable, "", "stay legacy::a\n"),
+        ("using-of-alias", &alias, refused, ""),
+    ] {
+        let run = ran_with_policy(tag, &macro_using(source, more), 4, policy, &[]);
+        assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+        assert_eq!(run.lines, [MOVED], "{tag}");
+        wp343_verified(tag, &run.report, &run.lines.join("\n"));
+    }
+    // The qualifying type is then the enumeration itself, not an alias of it.
+    let body = macro_using(&format!("inline auto make = {ENUMERATOR};"), "")
+        .replace("using FE::x", "using decltype(make())::x");
+    let run = ran_with_policy("using-decltype", &body, 4, "stay legacy::a\n", &[]);
+    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+    assert_eq!(run.lines, [MOVED]);
+    wp343_verified("using-decltype", &run.report, &run.lines.join("\n"));
+}
+
+/// A stated limit (`spec/landed/migrate/WP-569.md`): in the site ladders a tie
+/// says an end stays that the ladders do not keep, so verify accepts the unit,
+/// reports nothing and withholds the run (`not_verified`). The program, its image
+/// and the verdict are the same with the text in the function `make`. A lambda's
+/// tie used to name the closure, which verify looked for nowhere, and the run
+/// passed for that reason only. `body` and `lines` give the lambda; the function
+/// is derived. `run_wide` is false where the cause is `using_enum_unkept`.
+fn a_ladder_limit(tag: &str, body: &str, policy: &str, lines: &[&str], run_wide: bool) {
+    let function =
+        |text: &str| text.replace("auto make = []", "auto make()").replace("a; };", "a; }");
+    let lambda = |text: &str| text.to_owned();
+    let forms: [(&str, &dyn Fn(&str) -> String); 2] =
+        [("lambda", &lambda), ("function", &function)];
+    for (kind, form) in forms {
+        let tag = format!("{tag}-ladders-{kind}");
+        let expected: Vec<String> = lines.iter().map(|l| form(l)).collect();
+        let run = ran_with_policy(&tag, &form(body), 4, policy, &JUDGED);
+        assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+        assert_eq!(run.lines, expected, "{tag}");
+        assert_eq!(run.verdict(), "not_verified", "{tag}");
+        assert_eq!(run.causes(), BTreeSet::new(), "{tag}");
+        let failed = get_field(&run.report, "run_wide_failure");
+        assert_eq!(failed, Some(&Value::Bool(run_wide)), "{tag}");
+    }
+}
+
+/// `make` and the alias of its enumeration, and what the ladders make of them
+/// when only the alias stays.
+const MAKE: &str =
+    "inline auto make = [] { enum E { a = 4 }; return a; }; using FE = decltype(make());";
+const MAKE_MOVED: &str = "namespace acme { \
+    inline auto make = [] { enum E { a = 4 }; return a; }; } \
+    namespace legacy { using FE = decltype(::acme::make()); } namespace acme { }";
+const G: &str = "namespace legacy { inline int g() { return static_cast<int>(a); } }\n\
+    int main() { return legacy::g(); }";
+const G_MOVED: &str = "namespace acme { inline int g() { return static_cast<int>(::legacy::a); } }";
+const MAIN_MOVED: &str = "int main() { return acme::g(); }";
+
+/// The using-declaration is kept by name: `make`, which it ties, moves.
+#[test]
+fn wp569_ladder_limit_a_kept_using_declaration() {
+    let body = macro_using(MAKE, "");
+    let lines = [MAKE_MOVED, G_MOVED, MAIN_MOVED, MOVED];
+    a_ladder_limit("using", &body, "stay legacy::a\n", &lines, true);
+}
+
+/// Everything but `make` is kept by name.
+#[test]
+fn wp569_ladder_limit_everything_else_kept() {
+    let policy = "stay legacy::FE\nstay legacy::a\nstay legacy::g\n";
+    a_ladder_limit("all", &macro_using(MAKE, ""), policy, &[MAKE_MOVED, MOVED], true);
+}
+
+/// The using-declaration is kept by a wildcard.
+#[test]
+fn wp569_ladder_limit_a_using_declaration_kept_by_a_wildcard() {
+    let body = format!(
+        "#define UE using in::FE::a;\n\
+         namespace legacy {{ namespace in {{ {MAKE} }} }}\n// apart\n// apart\n\
+         namespace legacy {{ namespace in2 {{ UE }} }}\n// apart\n// apart\n{}",
+        G.replace("(a)", "(in2::a)")
+    );
+    let lines = [
+        "namespace acme { namespace in { inline auto make = [] { enum E { a = 4 }; return a; }; }} \
+         namespace legacy { namespace in { using FE = decltype(::acme::in::make()); }} \
+         namespace acme { namespace in { } }",
+        "namespace acme { inline int g() { return static_cast<int>(::legacy::in2::a); } }",
+        MAIN_MOVED,
+        MOVED,
+    ];
+    a_ladder_limit("wildcard", &body, "stay legacy::in2::*\n", &lines, true);
+}
+
+/// The using-declaration is kept by a refused name in the same macro.
+#[test]
+fn wp569_ladder_limit_a_refused_name_beside_the_using_declaration() {
+    let body = format!(
+        "#define STR(x) (#x[0] ? (x) : 0)\n\
+         #define BOTH(x, y) using FE::x; int k() {{ return STR(y); }}\n\
+         namespace legacy {{ {MAKE} }}\n// apart\n// apart\n\
+         namespace legacy {{ BOTH(a, B::k()) }}\n// apart\n// apart\n{G}"
+    );
+    let lines = [MAKE_MOVED, G_MOVED, MAIN_MOVED, MOVED];
+    a_ladder_limit("refused", &body, "", &lines, true);
+}
+
+/// `using enum FE;` beside a kept `make`: the tie keeps the declaration, whose
+/// enumerators no `kept` line can name (`spec/migrate.md` §2.2,
+/// `using_enum_unkept`), with its user on the same line and on its own.
+#[test]
+fn wp569_ladder_limit_a_using_enum_beside_a_kept_end() {
+    let make = MAKE.replace("enum E", "enum class E").replace("return a;", "return E::a;");
+    let user = "inline int g() { return static_cast<int>(a); }";
+    let one_line = format!(
+        "#define UE using enum FE;\nnamespace legacy {{ {make} }}\n// apart\n// apart\n\
+         namespace legacy {{ UE {user} }}\nint main() {{ return legacy::g(); }}"
+    );
+    a_ladder_limit("using-enum", &one_line, "stay legacy::make\n", &[MOVED], false);
+    let apart = macro_using(MAKE, "").replace("using FE::x;", "using enum FE;");
+    let kept = "namespace acme { } namespace legacy {  \
+                inline int g() { return static_cast<int>(a); } } namespace acme {  }";
+    a_ladder_limit("using-enum-apart", &apart, "stay legacy::make\n", &[kept, MOVED], false);
+}
+
+/// The same tie where no unit holds the lambda (an explicit instantiation's
+/// argument, whose type a friend function carries out to the alias): the
+/// using-declaration stays, as one of any entity with no key does, and the
+/// run goes on.
+#[test]
+fn wp569_a_macro_written_using_declaration_of_an_enumeration_no_unit_holds() {
+    let source = format!(
+        "template <auto V> struct Q {{ friend auto get() {{ return V; }} }}; \
+         template struct Q<{ENUMERATOR}()>; auto get(); using FE = decltype(get());"
+    );
+    let run = ran("using-no-unit", &macro_using(&source, ""), &[], 4, &[]);
+    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+    assert_eq!(run.refused("unkeyed_unit"), Some(2), "{:?}", run.summary);
+    let kept = source.replace(" using FE = decltype(get());", "");
+    assert_eq!(
+        run.lines,
+        [
+            format!(
+                "namespace acme {{ {kept} }} namespace legacy {{ using FE = \
+                 decltype(::acme::get()); }} namespace acme {{ }}"
+            ),
+            MOVED.to_owned()
+        ]
+    );
+}
+
+/// `spec/migrate.md` §2.2, kind 1: a policy entry that covers a method of a class local
+/// to a lambda, by its name or by a wildcard, holds the declaration that holds
+/// the lambda. The header is in no list, so the entry reaches the plan through
+/// the ownership report; the closure in its place stopped the run.
+#[test]
+fn wp569_a_policy_entry_for_a_method_in_a_lambda_of_an_unlisted_header() {
+    let lambda =
+        "inline auto make = [] { struct L { int v = 4; int m() { return v; } }; return L(); };";
+    let user = "namespace legacy { inline int g() { return make().m(); } }";
+    let main = "int main() { return legacy::g(); }";
+    let method = "stay legacy::(anonymous class)::operator()()::L::m()\n";
+    let moved = [
+        "namespace acme { inline int g() { return ::legacy::make().m(); } }",
+        "int main() { return acme::g(); }",
+        MOVED,
+    ];
+    for (tag, header, policy) in [
+        ("unlisted-method", format!("namespace legacy {{ {lambda} }}"), method),
+        (
+            "unlisted-wildcard",
+            format!("namespace legacy {{ namespace in {{ {lambda} }} using in::make; }}"),
+            "stay legacy::in::*\n",
+        ),
+    ] {
+        let root = test_root(&format!("wp569-{tag}-header"));
+        let unlisted = root.join("unlisted.h");
+        fs::write(&unlisted, format!("#pragma once\n{header}\n")).unwrap();
+        let body = format!("#include \"{}\"\n{user}\n{main}", unlisted.display());
+        for (mode, options) in [("", &[][..]), ("-judged", &JUDGED)] {
+            let tag = format!("{tag}{mode}");
+            let options = [&["--unlisted-readonly"], options].concat();
+            let run = ran_with_policy(&tag, &body, 4, policy, &options);
+            assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+            assert_eq!(run.lines, moved, "{tag}");
+            wp343_verified(&tag, &run.report, &run.lines.join("\n"));
         }
     }
 }
