@@ -139,6 +139,11 @@ fn report(unit: &Unit<'_>, requests: &Requests) -> Result<Vec<String>, String> {
                 e.range.lo.is_macro(),
                 String::from_utf8_lossy(&sm.text(f).as_bytes()[a as usize..b as usize])
             );
+            let location = format!(
+                "{location} first_path={:?} directives={:?}",
+                ast.udir_path_status(id),
+                ast.udir_path(id).iter().copied().map(&mut ident).collect::<Vec<_>>()
+            );
             let how = if e.how == RefLookup::None { e.default_how() } else { e.how };
             record!(
                 &rows,
