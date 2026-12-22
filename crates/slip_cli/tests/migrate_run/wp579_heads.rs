@@ -135,7 +135,7 @@ const HEADS: &[(&str, &str, &str, &str)] = &[
 ];
 
 /// The argument is the head, and `#` makes a string of it too.
-const NAMED: &str = "#define NAMED(x) class x { public: const char *name() { return #x; } }\n";
+const NAMED: &str = "#define NAMED(x) class x { public: const char *name = #x; }\n";
 
 /// The head is in every image exactly as the source has it.
 fn head_is_unchanged(tag: &str, run: &Run, definition: &str) {
@@ -468,9 +468,9 @@ fn wp579_a_definition_moved_alone_is_refuted() {
 
 /// Every file which reads the moved definition fails to parse, so no reader
 /// can report the declaration left behind and WP-571's rule has nothing to
-/// act on. The errors stand at no site with an edit. The run withdraws every
-/// edit: nothing is published, and `other`, which could move, stays. A later
-/// unit pins the entity in this case. Without ladders planning holds it.
+/// act on. No error leads to the entity. The run withdraws every edit: nothing
+/// is published, and `other`, which could move, stays. A later unit pins the
+/// entity in this case. Without ladders planning holds it.
 #[test]
 fn wp579_no_reader_parses_the_moved_definition() {
     let class = "namespace legacy { class S { public: int a = 3; }; }\n";
@@ -533,7 +533,11 @@ fn wp579_no_reader_parses_the_moved_definition() {
         let ladders = run("ladders", LADDERS);
         assert_eq!(ladders.stop(), "base_verified", "{name}: {:?}", ladders.summary);
         assert!(ladders.patch.is_empty(), "{name}: {}", ladders.patch);
-        assert_eq!(get_u64(&ladders.summary, "pins_added"), Some(0), "{name}");
+        // In one file the image has `class ::legacy::S *p; S *q;`: a name which
+        // finds the moved definition keeps its spelling, an elaborated one
+        // does not. One of the errors stands at the edited `p` and pins it.
+        let pins = u64::from(name == "one-file");
+        assert_eq!(get_u64(&ladders.summary, "pins_added"), Some(pins), "{name}");
         assert!(refuted(&ladders).is_empty(), "{name}: {:?}", ladders.summary);
     }
 }
