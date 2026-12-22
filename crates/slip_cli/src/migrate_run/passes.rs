@@ -555,6 +555,14 @@ pub(super) struct Frame {
     pub stayed: BTreeSet<Digest>,
 }
 
+/// The movers of the earlier passes moved too.
+pub(super) fn include_movers(reported: &mut FoldOutput, prior: &FoldOutput) {
+    reported.mover_units.extend(&prior.mover_units);
+    reported.mover_units.sort_unstable();
+    reported.mover_units.dedup();
+    reported.local_movers.extend(prior.local_movers.iter().cloned());
+}
+
 /// `reported` with the movers of the passes that made the image. Its own
 /// are the reported side, without the entities whose declarations the
 /// ladder census holds, and the image can still move those.
@@ -989,6 +997,13 @@ mod tests {
         let reported = super::super::issues::tests::fold_with_movers(&[G]);
         let image = image_movers(&reported, &[only(G), only(F)]);
         assert_eq!(image.mover_units, [F, G]);
+        // A TU-local entity is known by its key and file.
+        let mut prior = super::super::issues::tests::fold_with_movers(&[F]);
+        prior.local_movers.insert((F, b"/m.cpp".to_vec()));
+        let mut reported = reported;
+        include_movers(&mut reported, &prior);
+        assert_eq!(reported.mover_units, [F, G]);
+        assert_eq!(image_movers(&reported, &[]).local_movers, prior.local_movers);
     }
 
     #[test]

@@ -2,6 +2,44 @@
 use super::*;
 use crate::migrate_run::judge::Basis;
 
+/// WP-571. Lose the edits of `m.cpp` from the offset `WP571_LOSE` on, as a
+/// planner does which misses an opening. Every reader accepts that image.
+pub(in super::super) fn lose(set: &mut EditSet) {
+    let Ok(from) = std::env::var("WP571_LOSE") else { return };
+    let from: u64 = from.parse().unwrap();
+    let Some(file) = set.files.iter().position(|f| f.path.ends_with(b"/m.cpp")) else { return };
+    let kept: Vec<_> = set.edits.iter().map(|e| e.file as usize != file || e.lo < from).collect();
+    let mut each = kept.iter();
+    set.edits.retain(|_| *each.next().unwrap());
+    set.groups.clear();
+    if let Some(flat) = &mut set.flat {
+        let mut each = kept.iter();
+        flat.provenance.retain(|_| *each.next().unwrap());
+    }
+}
+
+pub(in super::super) fn without_lost(mut set: EditSet) -> EditSet {
+    lose(&mut set);
+    set
+}
+
+/// The same loss in the image of the last pass.
+pub(in super::super) fn lose_banked(store: &Store, bank: &mut Bank) -> Result<()> {
+    let edits = bank.flat.edits.len();
+    lose(&mut bank.flat);
+    if edits != bank.flat.edits.len() {
+        let built = slip_apply::flatten::build_flat(&bank.flat, &DiskFiles)
+            .map_err(|e| Failure::Input(format!("split image: {e:?}")))?;
+        for (id, bytes) in &built.blobs {
+            assert_eq!(*id, store.publish_blob(bytes).unwrap());
+        }
+        let mut overlay = built.overlay;
+        include_base(&mut overlay, &bank.overlay);
+        bank.overlay = Arc::new(overlay);
+    }
+    Ok(())
+}
+
 pub(in super::super) fn challenge(
     basis: &Basis<'_>,
     frames: &mut [Frame],

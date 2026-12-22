@@ -1372,10 +1372,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 sweep_pins = keys;
             }
             if let Some(prior) = &final_fold {
-                reported.mover_units.extend(&prior.mover_units);
-                reported.mover_units.sort_unstable();
-                reported.mover_units.dedup();
-                reported.local_movers.extend(prior.local_movers.iter().cloned());
+                passes::include_movers(&mut reported, prior);
                 reported.residents.clone_from(&prior.residents);
                 // The written-declaration denominator stays in T(0) coordinates.
                 reported.physical.clone_from(&prior.physical);
@@ -1678,6 +1675,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             && (edit_set.state == SetState::Accepted || original)
             && final_judged.is_none()
         {
+            #[cfg(test)]
+            passes::driver::lose(&mut edit_set);
             let basis = judge::Basis {
                 pass: None,
                 store: &store,
@@ -1960,6 +1959,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     }
 
     if frames.len() > 1 {
+        #[cfg(test)]
+        passes::driver::lose_banked(&store, bank.as_mut().expect("accepted bank"))?;
         let current = bank.as_ref().expect("accepted bank");
         let frame = frames.last().expect("last pass");
         let moved = passes::image_movers(final_fold.as_ref().expect("banked fold"), &frames);

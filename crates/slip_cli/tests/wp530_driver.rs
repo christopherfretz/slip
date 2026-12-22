@@ -26,15 +26,18 @@ use slip_model::{
     json::{self, Value},
 };
 
-const CASES: [(&str, &str); 3] = [
+const CASES: [(&str, &str); 6] = [
     ("wp530_unreconciled_pass_publishes_the_first_bank", "abandon"),
     ("wp530_second_frame_rebuild_carries_or_refuses_the_forwarder", "rebuild"),
     ("wp530_replay_drops_the_first_pass_forwarder", "drop"),
+    ("wp571_the_ordinary_gate_refutes_a_split", "ordinary"),
+    ("wp571_the_ordinary_judge_refutes_a_split", "judge"),
+    ("wp571_the_last_gate_refutes_a_split", "last"),
 ];
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    if env::var_os("WP530_CASE").is_some() {
+    if env::var_os("WP530_CASE").or(env::var_os("WP571_LOSE")).is_some() {
         let code = run(&args, &mut std::io::stdout().lock(), &mut std::io::stderr());
         return slip_exec::signals::finish(code);
     }
@@ -51,7 +54,10 @@ fn main() -> ExitCode {
             println!("{name}: test");
         } else {
             println!("running {name}");
-            check(case);
+            match case {
+                "ordinary" | "judge" | "last" => check_split(case),
+                _ => check(case),
+            }
             println!("test {name} ... ok");
         }
         count += 1;
@@ -67,6 +73,13 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Two declarations of one function. The run loses its edit of the second.
+const SPLIT: &str = "namespace legacy { void f(); }\nnamespace legacy { void f() {} }\n";
+/// The ordinary plan offers a judge the dependent call.
+const OFFER: &str = "namespace legacy { template<class T> int pick(T t) { return int(t); }\n\
+                     int pick(int t) { return t; } }\n\
+                     template<class T> int call(T t) { return legacy::pick(t); }\n\
+                     int instantiate() { return call(42); }\n";
 const WRAP: &str = "namespace acme { using S=int; }\n\
                     namespace legacy { struct S; int other(){return 0;} }\n\
                     int main(){return legacy::other();}\n";
@@ -88,13 +101,52 @@ fn id(v: &Value, k: &str) -> Digest {
 }
 
 fn run_case(case: &str) -> case_scratch::Scratch {
+    let ladders = ["--site-ladders", "--judge-rounds", "3", "--passes", "2"];
+    run_with(case, ("WP530_CASE", case), WRAP, &ladders)
+}
+
+/// The image keeps one declaration of f and moves the other. It verifies.
+/// The gate has to name f, and the run steps back its edits alone.
+fn check_split(mode: &str) {
+    let offer = if mode == "judge" { OFFER } else { "" };
+    let main = format!("{WRAP}{offer}{SPLIT}");
+    let from = main.rfind("namespace").unwrap().to_string();
+    let options: &[&str] = match mode {
+        "ordinary" => &["--judge-rounds", "0"],
+        "judge" => &["--judge-rounds", "3"],
+        _ => &["--site-ladders", "--judge-rounds", "3", "--passes", "2"],
+    };
+    let root = run_with(mode, ("WP571_LOSE", &from), &main, options);
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    let moved = |l: &str| l.starts_with('+') && l.contains("void f()");
+    assert!(!patch.lines().any(moved), "{patch}");
+    assert!(patch.contains("acme::other()"), "{patch}");
+    if mode == "last" {
+        assert_eq!(rows(&summary, "passes").len(), 2);
+        assert_eq!(rows(&summary, "replays").len(), 1);
+    } else {
+        let [split] = rows(&summary, "refutations") else { panic!("{summary:?}") };
+        assert_eq!((field(split, "cause"), field(split, "name")), ("split", "legacy::f()"));
+        assert!(split.get("pin").is_some());
+        let passes = summary.get("judge_passes").map_or(0, |p| p.as_array().unwrap().len());
+        assert_eq!(passes > 0, mode == "judge", "{summary:?}");
+    }
+}
+
+fn run_with(
+    case: &str,
+    (variable, value): (&str, &str),
+    main: &str,
+    options: &[&str],
+) -> case_scratch::Scratch {
     let root = case_scratch::Scratch::in_test_root_or_temp(&format!("wp530-{case}"))
         .unwrap()
         .canonicalized()
         .unwrap();
     let src = root.join("src");
     fs::create_dir_all(&src).unwrap();
-    fs::write(src.join("m.cpp"), WRAP).unwrap();
+    fs::write(src.join("m.cpp"), main).unwrap();
     fs::write(src.join("b.cpp"), ADL).unwrap();
     fs::write(root.join("policy"), "stay legacy::T\n").unwrap();
     let cc = oracle::oracle().as_command_word().display();
@@ -105,22 +157,9 @@ fn run_case(case: &str) -> case_scratch::Scratch {
     fs::write(root.join("compile_commands.json"), format!("[{}]", db.join(","))).unwrap();
     let output = proc::program(env::current_exe().unwrap())
         .env("SLIP_HARNESS", "1")
-        .env("WP530_CASE", case)
-        .args([
-            "migrate",
-            "run",
-            "--from",
-            "legacy",
-            "--to",
-            "acme",
-            "-j",
-            "1",
-            "--site-ladders",
-            "--judge-rounds",
-            "3",
-            "--passes",
-            "2",
-        ])
+        .env(variable, value)
+        .args(["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"])
+        .args(options)
         .arg("--db")
         .arg(root.join("compile_commands.json"))
         .arg("--policy")

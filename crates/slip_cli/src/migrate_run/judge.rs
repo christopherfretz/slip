@@ -316,6 +316,8 @@ impl Basis<'_> {
             if set.state != SetState::Accepted {
                 break;
             }
+            #[cfg(test)]
+            let set = super::passes::driver::without_lost(set);
             let kept = kept_spellings(&set, self.retained.clone())?;
             let heads = head_obligations(&set, self.heads)?;
             let mut all_kept = kept.clone();
