@@ -3429,6 +3429,16 @@ impl Report {
         self.stale_flat.get_or_init(|| self.stale.values().map(|s| s.stale).collect())
     }
 
+    /// The entities each stale pair stands for, in the order of
+    /// [`Report::stale`]: what the shard listed, and how many it did not.
+    pub fn stale_entities(
+        &self,
+    ) -> impl Iterator<Item = (&Stale, &[u8], &[slip_model::agreement::Named], u64)> {
+        self.stale
+            .values()
+            .map(|s| (&s.stale, s.main.as_slice(), s.entities.as_slice(), s.entities_more))
+    }
+
     /// The rules no `ok` shard of this run used (§9.2), ascending: indices
     /// of `Declared.rules`. Empty for a run without rules.
     pub fn unused(&self) -> Vec<u64> {

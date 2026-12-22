@@ -387,7 +387,7 @@ mod tests {
         let issue = row.issue(Digest([2; 32]), &overlay);
         assert!(matches!(issue.source, Source::Missing));
         assert_eq!(
-            super::super::issues::unplaced(issue.ownership(), false),
+            super::super::issues::unplaced(&std::collections::BTreeSet::from([issue.class()])),
             Some("unattributed_ownership")
         );
         let verdict = Verdict { checked: true, issues: vec![issue], ..Verdict::default() };

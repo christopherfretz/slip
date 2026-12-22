@@ -1451,8 +1451,7 @@ impl Projection {
                 err,
             )?;
             pending = Some(round);
-            let mut verdict =
-                publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
+            let mut verdict = basis.verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
             let mut blame = blame::Round::default();
             let live = movers.difference(applied).copied().collect();
             if !verdict.missing.is_empty() {
@@ -1676,6 +1675,8 @@ impl Projection {
                     stop = "unresolved_ownership";
                 } else if !checked.failed_spellings.is_empty() {
                     stop = "unresolved_spelling";
+                } else if !decision.issues.is_empty() {
+                    stop = "unresolved_split";
                 }
                 break;
             }

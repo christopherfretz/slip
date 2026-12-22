@@ -1064,6 +1064,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 ordinary: &first,
                 directive_fallback: &fallback,
                 tracks: &tracks,
+                fold: &fold_out,
                 retained: &retained,
                 heads: &heads,
             };
@@ -1374,6 +1375,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 reported.mover_units.extend(&prior.mover_units);
                 reported.mover_units.sort_unstable();
                 reported.mover_units.dedup();
+                reported.local_movers.extend(prior.local_movers.iter().cloned());
                 reported.residents.clone_from(&prior.residents);
                 // The written-declaration denominator stays in T(0) coordinates.
                 reported.physical.clone_from(&prior.physical);
@@ -1437,6 +1439,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 ordinary: &edit_set,
                 directive_fallback: &fallback,
                 tracks: &tracks,
+                fold: &fold_out,
                 retained: &retained,
                 heads: &heads,
             };
@@ -1690,6 +1693,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 ordinary: &edit_set,
                 directive_fallback: &fallback,
                 tracks: &tracks,
+                fold: &fold_out,
                 retained: &retained,
                 heads: &heads,
             };
@@ -1764,11 +1768,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             } else if repairs.is_empty() {
                 if !record.issues.is_empty() {
                     gate_blocked = true;
-                    let ownership =
-                        record.issues.iter().any(|i| i.ownership() && i.entity.is_none());
-                    let spelling =
-                        record.issues.iter().any(|i| !i.ownership() && i.entity.is_none());
-                    issues::unplaced(ownership, spelling)
+                    let open = record.issues.iter().filter(|i| i.entity.is_none());
+                    issues::unplaced(&open.map(issues::Issue::class).collect())
                         .unwrap_or("unresolved_refutation")
                         .clone_into(&mut stop_reason);
                 } else if stops {
@@ -1961,6 +1962,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     if frames.len() > 1 {
         let current = bank.as_ref().expect("accepted bank");
         let frame = frames.last().expect("last pass");
+        let moved = passes::image_movers(final_fold.as_ref().expect("banked fold"), &frames);
         let basis = judge::Basis {
             pass: None,
             rollback: &rollback,
@@ -1976,6 +1978,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             ordinary: &current.flat,
             directive_fallback: &fallback,
             tracks: &tracks,
+            fold: &moved,
             retained: &RetainedSpellings::default(),
             heads: &HeadObligations::default(),
         };
@@ -2273,8 +2276,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         census::report_defect(out, &census);
     }
     let (ownership_issues, failed_spellings) =
-        refutations(&rounds).fold((0u64, 0u64), |(o, s), (_, issue, _)| {
-            if issue.ownership() { (o + 1, s) } else { (o, s + 1) }
+        refutations(&rounds).fold((0u64, 0u64), |(o, s), (_, issue, _)| match issue.class() {
+            "ownership" => (o + 1, s),
+            "spelling" => (o, s + 1),
+            _ => (o, s),
         });
     let assumptions_suffix =
         placement_report.status_tag().map_or_else(String::new, |tag| format!(", {tag}"));

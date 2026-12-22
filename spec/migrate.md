@@ -2965,7 +2965,8 @@ set first verifies its image against the pre-image (`verify.md` §4). A reader
 is *rejected* when its post-image does not parse, or when it has a `changed`,
 `removed` or `added` finding outside the outcome tier. Derived and
 indeterminate findings and residue remain report evidence. The gate also
-repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md)
+repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md),
+and pins a mover that a stale row names (the image splits that entity),
 even when every reader accepts independently. A difference on a nomination (a using-directive or a namespace
 alias, by Kiln's key kind) is never waived by verify: what a nomination brings
 into lookup reaches readers the comparison does not see
