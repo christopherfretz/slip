@@ -295,3 +295,6 @@ mod tests {
         assert!(!record(protocol::Decision::Accepted));
     }
 }
+
+#[cfg(test)]
+mod trials;
