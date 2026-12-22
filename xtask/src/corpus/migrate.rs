@@ -127,9 +127,6 @@ pub struct Options {
     /// The compilation database the run reads: the corpus's own, or a
     /// filtered copy written into the run's work directory.
     pub database: Database,
-    /// Entries left out of the filtered database because Slip does not parse
-    /// their language (WP-481 interim harness filter).
-    pub db_entries_left_out: Vec<super::targets::LeftOutEntry>,
     /// Stop after the pin loop (`slip migrate run`): no judge runs, and every
     /// unit a judge would decide is `unjudged`.
     pub plan_only: bool,
@@ -624,7 +621,6 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             keep_failed: keep,
             policy: None,
             database: Database::Corpus,
-            db_entries_left_out: Vec::new(),
             closed_world: false,
             assert_flatten_i4,
             plan_only: false,
@@ -868,21 +864,18 @@ pub fn run_recorded(
         }
         None => work_dir.join("migrate-store"),
     };
-    let mut effective_opts;
-    let opts = if opts.closed_world && !opts.only.is_empty() && opts.database == Database::Corpus {
-        let db = fs::read(layout.database()).map_err(|err| e(err.to_string()))?;
-        let (filtered, left_out) =
-            super::targets::filter_database_paths_with_plan(&slip, &db, &opts.only, &work_dir)
-                .map_err(e)?;
-        super::targets::log_left_out(out, &left_out);
-        effective_opts = opts.clone();
-        effective_opts.database = Database::Filtered(filtered);
-        effective_opts.db_entries_left_out.extend(left_out);
-        &effective_opts
-    } else {
-        opts
-    };
-    let database = match &opts.database {
+    let sliced;
+    let database =
+        if opts.closed_world && !opts.only.is_empty() && opts.database == Database::Corpus {
+            let db = fs::read(layout.database()).map_err(|err| e(err.to_string()))?;
+            sliced = Database::Filtered(
+                super::targets::filter_database_paths(&db, &opts.only).map_err(e)?,
+            );
+            &sliced
+        } else {
+            &opts.database
+        };
+    let database = match database {
         Database::Corpus => layout.database(),
         Database::Filtered(bytes) => {
             let path = if opts.reuse_store.is_some() {
@@ -1851,7 +1844,6 @@ fn execute_run(
         say(out, &format!("  BROKEN {}: {detail}", u.main));
     }
     let assumptions_status = assumptions_status_text(summary.assumptions.as_ref());
-    let left_out_tag = super::targets::db_entries_left_out_text(&opts.db_entries_left_out);
     let mut outcomes_line = format!(
         "outcomes (total={}): moved={} wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
          refused={} verify_rejected={} clang_rejected={} unchanged={} indeterminate={} \
@@ -1876,10 +1868,6 @@ fn execute_run(
         outcomes_line.push(' ');
         outcomes_line.push_str(tag);
     }
-    if let Some(tag) = &left_out_tag {
-        outcomes_line.push(' ');
-        outcomes_line.push_str(tag);
-    }
     if let Some(reuse) = survey_reuse {
         let _ = write!(
             outcomes_line,
@@ -1894,6 +1882,17 @@ fn execute_run(
         );
     }
     say(out, &outcomes_line);
+    if let Some(rows) =
+        summary.assumptions.as_ref().and_then(|a| a.get("excluded")).and_then(members)
+    {
+        for row in rows {
+            if let (Some(path), Some(class)) = (get_str(row, "path"), get_str(row, "class")) {
+                let complete =
+                    if matches!(class, "clear" | "touches_run") { " (complete)" } else { "" };
+                say(out, &format!("  excluded {path}: {class}{complete}"));
+            }
+        }
+    }
     if totals.unjudged > 0 {
         say(out, &format!("unjudged={} (plan only: no judge ran)", totals.unjudged));
     }
@@ -2128,23 +2127,6 @@ fn execute_run(
         }
         fields.extend(judge_fields(opts, used).into_iter().map(|(k, v)| (k.to_owned(), v)));
         fields.extend(residue_fields.iter().map(|(key, value)| ((*key).to_owned(), value.clone())));
-        if let Some(tag) = &left_out_tag {
-            fields.push(("db_entries_left_out".to_owned(), Value::Str(tag.clone())));
-            fields.push((
-                "db_entries_left_out_entries".to_owned(),
-                Value::Array(
-                    opts.db_entries_left_out
-                        .iter()
-                        .map(|entry| {
-                            obj(vec![
-                                ("path", Value::Str(strip_prefixes(&entry.path, &prefixes))),
-                                ("language", Value::Str(entry.language.clone())),
-                            ])
-                        })
-                        .collect(),
-                ),
-            ));
-        }
         if let Some(reuse) = survey_reuse {
             fields.push((
                 "survey_reuse".to_owned(),
@@ -2220,9 +2202,6 @@ fn execute_run(
     }
     if let Some(tag) = assumptions_status {
         history.push(("assumptions_status", Value::Str(tag)));
-    }
-    if let Some(tag) = left_out_tag {
-        history.push(("db_entries_left_out", Value::Str(tag)));
     }
     if let Some(reuse) = survey_reuse {
         history.push(("survey_reused", u64_val(reuse.reused)));
@@ -2893,7 +2872,7 @@ pub(super) fn premise_text(closed: bool, selection: Option<&Value>) -> String {
     premise
 }
 
-/// Formats `assumptions=on` or `assumptions=off(<n> excluded, <n> unselected, <n> failed)`
+/// Formats the distinct file and macro counts or the disabling causes
 /// from a `summary.json` `assumptions` object when placement assumptions were
 /// requested (WP-481). Returns `None` when absent or not requested.
 pub(super) fn assumptions_status_text(assumptions: Option<&Value>) -> Option<String> {
@@ -2914,7 +2893,21 @@ pub(super) fn assumptions_status_text(assumptions: Option<&Value>) -> Option<Str
         .or_else(|| get_field(assumptions, "a5").and_then(|a5| bool_field(a5, "enabled")))
         .unwrap_or(false);
     if enabled {
-        return Some("assumptions=on".to_owned());
+        let mut files = BTreeSet::new();
+        let mut macros = BTreeSet::new();
+        for row in assumptions.get("excluded").and_then(members).unwrap_or_default() {
+            if let Some(paths) = row.get("files").and_then(members) {
+                files.extend(paths.iter().filter_map(Value::as_str));
+            }
+            if let Some(defs) = row.get("macros").and_then(members) {
+                macros.extend(defs.iter().filter_map(|d| get_str(d, "name")));
+            }
+        }
+        return Some(format!(
+            "assumptions=on(withheld {} files, {} macros)",
+            files.len(),
+            macros.len(),
+        ));
     }
     let mut excluded = 0u64;
     let mut unselected = 0u64;

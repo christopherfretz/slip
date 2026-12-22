@@ -219,12 +219,27 @@ fn controls_listed(t: &Tree, shard: &slip_model::Shard) {
             ("lib::kept(type-parameter-0-0)", 1),
         ]
     );
+    let verdict = shard.verdict.as_ref().unwrap();
+    for name in [
+        "head", "box", "sibling", "alias", "generic", "binding", "local", "fragment", "nested",
+        "twice", "kept", "member", "argument",
+    ] {
+        let prefix = format!("lib::{name}");
+        assert!(
+            verdict.findings.iter().any(|f| {
+                f.kind == slip_model::verdict::FindingKind::Changed && f.name.contains(&prefix)
+            }),
+            "{prefix}: {verdict:?}"
+        );
+        let shown = section.templates.iter().any(|x| x.name.starts_with(&prefix));
+        assert_eq!(shown, !matches!(name, "local" | "nested" | "twice"), "{prefix}: {section:?}");
+    }
     assert_eq!(t.read("src/lib.h").matches("bar(").count(), sites.len() + 1);
 }
 
 /// w8 shifts the reduction's place past the callee. A second observer
-/// widens just the generic lambda's place to its parentheses. The third
-/// keeps its valid swap and must still be accepted.
+/// widens just the generic lambda's place to its parentheses. Both other
+/// observers keep their valid swaps and must still be accepted.
 fn wrong_places(t: &Tree, s: &Stages, controls: &str) {
     let lo = controls.find("(foo(a, b)) + 0").unwrap() as u64;
     let check = check_with_places(t, s, |p| {
@@ -237,17 +252,34 @@ fn wrong_places(t: &Tree, s: &Stages, controls: &str) {
         }
     });
     assert!(check.has_line("state not_verified"), "{check:?}");
+    assert!(
+        check.has_line("tier not_accepted: strict 0, by_outcome 2, not_accepted 2"),
+        "{check:?}"
+    );
     let shards = verify_shards(t);
-    for (file, name, count) in [("src/lib.h", "generic", 24), ("src/parallel.h", "each", 0)] {
+    for (file, instance, count) in [
+        ("src/lib.h", "lib::generic<int>(int)", 24),
+        ("src/parallel.h", "lib::each<int (&)[6], (lambda)>(int (&)[6], (lambda))", 0),
+    ] {
         let shard = site_observer(&shards, t, file);
+        let name = format!("{instance}::<definition>");
+        assert!(check.has_line(&format!("finding derived_changed {name}")), "{}", check.stdout);
         assert!(
-            check.has_line(&format!("finding derived_changed lib::{name}<")),
-            "{}",
-            check.stdout
+            shard.verdict.as_ref().unwrap().findings.iter().any(|f| {
+                f.kind == slip_model::verdict::FindingKind::DerivedChanged && f.name == name
+            }),
+            "{file}: {name}"
         );
+        assert!(shard.by_outcome.is_none());
         assert_eq!(counter(shard, "verify.sites.accepted"), count);
         assert_eq!(counter(shard, "verify.sites.refused.unaligned"), 2);
     }
+    assert_observer_sites(
+        site_observer(&shards, t, "src/lambda.h"),
+        2,
+        &[("src/lambda.h:6:31", 2)],
+        "lib::each",
+    );
     assert_observer_sites(
         site_observer(&shards, t, "src/moves.h"),
         2,

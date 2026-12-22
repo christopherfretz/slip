@@ -2052,6 +2052,26 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   record. On a completed run without changes, replace the final record
   with the published counts.
 
+  **Ladder counts (WP-495).** A completed `--site-ladders` sweep checks
+  each provisional mover against every owned declaration, including roots
+  with no proposal. Each opening must have a selected write at its name
+  or leading macro cut. A qualified declaration outside the openings
+  needs its own write unless its proposal is `keep` and every binding in
+  a nonempty lookup moves. A `reroot` still needs its own write even if
+  all bindings move. A keep never establishes a move on its own. Repeated
+  declarations and readers contribute one unit to the count. Editing a
+  use alone does not move a declaration.
+
+  Independently, match the same declaration locations against the applied
+  pre-image spans in changed overlay files. Before reporting, compare the
+  mover keys and check that movers and stayers partition the owned units.
+  On disagreement the run prints an internal error with counts and
+  differing keys and exits with status 70 before writing the round
+  record, summary or final patch. A verified identity and an abandoned
+  pass have no movers. Their ladder causes remain in `by_rule`. The
+  summary, round and printed percentage use the final partition, leaving
+  the checked plan and image unchanged.
+
   Both corpus commands require an overlay, changed files and a nonempty
   final patch to credit moves, including when reading older summaries.
   The outcome line, the target's `moved_owned`, the result and the history
@@ -2489,16 +2509,14 @@ in `verified_by_outcome`.
     their `directory`, is a selected unit, byte for byte and in order, written
     as `compile_commands.json` in the run's work directory and passed as
     `--db` to `slip migrate run` and `slip parse`; no `--only` is passed.
-    Closure units with no database entry are printed and recorded. Until Kiln's
-    preprocess-only record for excluded entries lands (`docs/wp/WP-481.md`),
-    the slice and closure database filters run `slip plan` on the unfiltered
-    compilation database and leave out only the entries that `slip plan`
-    excludes with `not_a_compile` or `unsupported_language` (matched by entry
-    index), log every left-out path, and append
-    `db_entries_left_out=<n>(<reason>)` to the result line (zero entries left
-    out produces no output); every entry `slip plan` keeps (or excludes for any
-    other reason) is retained. When placement assumptions are requested, result
-    lines also carry `assumptions=on` or
+    Closure units with no database entry are printed and recorded.
+    Both slice and closure selection pass every selected command to the
+    survey. For each excluded entry the harness prints its path and class
+    from the summary. `clear` and `touches_run` indicate complete records.
+    `incomplete` and `not_preprocessable` disable placement assumptions.
+    When placement assumptions are requested, result
+    lines also carry `assumptions=on(withheld <n> files, <n> macros)`
+    with the distinct counts from `spec/migrate.md` §9.2 or
     `assumptions=off(<n> excluded, <n> unselected, <n> failed)`. Such a
     target runs its tests before and after (§6.6.3) unless `--no-tests` or
     `--plan-only` is given.

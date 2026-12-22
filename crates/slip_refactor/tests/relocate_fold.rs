@@ -8572,6 +8572,168 @@ fn wp466_a_file_cut_keeps_a_macro_opening_writable() {
     }
 }
 
+#[test]
+fn wp468_kiln_reports_each_replacement_list_fate() {
+    let header = r"#define DECL(T) namespace legacy { struct T {}; }
+#define UNUSED(T) namespace legacy { struct T {}; }
+#define PARAM(legacy) struct legacy {};
+#define PASTE legacy##_suffix
+#define STRING_I(x) #x
+#define STRING(x) STRING_I(x)
+#define MIX(T) namespace legacy { struct T {}; }
+#define DROP_I(x)
+#define DROP(x) DROP_I(x)
+#define LOSE(T) namespace legacy { struct T {}; }
+#define INDIRECT(T) namespace legacy { struct T {}; }
+#define ROOT legacy
+";
+    let a = "#include \"defs.h\"\nDECL(A)\nPARAM(B)\nint PASTE;\nMIX(C)\nLOSE(D)\nINDIRECT(E)\n";
+    let b = "#include \"defs.h\"\nnamespace shadow { DECL(F) }\nconst char *s=STRING(MIX(G));\nDROP(LOSE(H))\n#define legacy elsewhere\nINDIRECT(I)\n";
+    let fixture = Fixture::build(
+        "wp468-fates",
+        &[("defs.h", header), ("a.cpp", a), ("b.cpp", b)],
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+    );
+    let mut opts = fixture.opts();
+    opts.physical_only = true;
+    let folded = fixture.fold_with(&mut opts).unwrap();
+    let table = &folded.physical.as_ref().unwrap().bodies;
+    assert!(table.openings.is_empty(), "{table:?}");
+    for (name, why) in [
+        ("DECL", "other_namespace shadow::legacy"),
+        ("PARAM", "parameter"),
+        ("ROOT", "unused"),
+        ("UNUSED", "unused"),
+        ("PASTE", "pasted"),
+        ("MIX", "stringized"),
+        ("LOSE", "dropped"),
+        ("INDIRECT", "invoked"),
+    ] {
+        let body = table.sites.values().find(|b| b.name == name).unwrap();
+        assert_eq!(body.reason.as_deref(), Some(why), "{body:?}");
+        if name == "PARAM" {
+            let at = body.disagreement.as_ref().unwrap();
+            assert!(at.invocation.ends_with(b"a.cpp") && at.line == 3 && at.column == 1, "{at:?}");
+        }
+        if ["DECL", "MIX", "LOSE", "INDIRECT"].contains(&name) {
+            let at = body.disagreement.as_ref().unwrap();
+            assert!(at.invocation.ends_with(b"b.cpp") && at.line > 0 && at.column > 0, "{at:?}");
+        }
+    }
+}
+
+#[test]
+fn wp468_rescan_keeps_invocation_and_specialisation_identity() {
+    let header = r"namespace legacy { namespace yaml { template<class T> struct Traits {}; } }
+#define IMPL(T) namespace legacy { namespace yaml { template<> struct Traits<T> {}; } }
+#define OUT(T) IMPL(T)
+";
+    let fixture = Fixture::build(
+        "wp468-rescan",
+        &[
+            ("defs.h", header),
+            ("a.cpp", "#include \"defs.h\"\nOUT(int)\n"),
+            ("b.cpp", "#include \"defs.h\"\nOUT(long)\n"),
+        ],
+        &[("a.cpp", &[]), ("b.cpp", &["-DOTHER"])],
+    );
+    let mut opts = fixture.opts();
+    opts.physical_only = true;
+    let folded = fixture.fold_with(&mut opts).unwrap();
+    let table = folded.physical.as_ref().unwrap();
+    let body = table.bodies.sites.values().next().unwrap();
+    assert_eq!(body.name, "IMPL");
+    let root = "namespace ".len() as u64;
+    assert_eq!(table.root_names.len(), 1);
+    let opening = table.root_names.first().unwrap();
+    assert!(opening.path.ends_with(b"defs.h"));
+    assert_eq!((opening.lo, opening.hi), (root, root + 6));
+    let start = header.rfind("namespace legacy").unwrap() as u64;
+    let end = header.find("\n#define OUT").unwrap() as u64;
+    assert!(!body.observations.is_empty());
+    for row in &body.observations {
+        assert_eq!(row.replacement, (start, end));
+    }
+    assert_eq!(body.reason, None);
+    assert_eq!(body.owned_invocations.len(), 2);
+    assert_eq!(body.owned_entities.len(), 2);
+    assert_eq!(body.subjects.len(), 3);
+    let primary = *body.subjects.difference(&body.owned_entities).next().unwrap();
+    assert_eq!(table.names[&primary].1.spelling, b"Traits");
+    assert!(table.close([primary]).is_superset(&body.owned_entities));
+    assert!(body.subjects.iter().all(|k| folded.mover_units.contains(k)));
+    assert!(
+        body.observations
+            .iter()
+            .all(|r| r.line == 2 && r.column == 1 && table.bodies.writes(&r.invocation, r.offset))
+    );
+    assert!(table.close([*body.subjects.first().unwrap()]).is_superset(&body.subjects));
+}
+
+#[test]
+fn wp468_command_line_definition_has_no_file_site() {
+    let fixture = Fixture::build(
+        "wp468-command",
+        &[("a.cpp", "DECL(A)\n")],
+        &[("a.cpp", &["-DDECL(T)=namespace legacy { struct T {}; }"])],
+    );
+    let mut opts = fixture.opts();
+    opts.physical_only = true;
+    let folded = fixture.fold_with(&mut opts).unwrap();
+    let table = folded.physical.unwrap();
+    assert!(table.bodies.openings.is_empty());
+    assert!(
+        table
+            .bodies
+            .sites
+            .values()
+            .any(|b| b.name == "DECL" && b.reason.as_deref() == Some("command_line")),
+        "{:?}",
+        table.bodies
+    );
+}
+
+#[test]
+fn wp468_declarative_names_use_kiln_qualifier_links() {
+    let f = Fixture::build(
+        "wp468-declarators",
+        &[(
+            "a.cpp",
+            r"namespace legacy { template<class T> struct Trait; int f(); }
+#define DEF(T) template<> struct legacy::Trait<T> {};
+#define FUN() int legacy::f(){return 42;}
+DEF(int)
+FUN()
+",
+        )],
+        &[("a.cpp", &[])],
+    );
+    let mut opts = f.opts();
+    opts.physical_only = true;
+    let folded = f.fold_with(&mut opts).unwrap();
+    let bodies = &folded.physical.unwrap().bodies;
+    assert_eq!(bodies.sites.len(), 2, "{bodies:?}");
+    for b in bodies.sites.values() {
+        assert!(b.reason.is_none() && !b.subjects.is_empty(), "{b:?}");
+    }
+    assert!(bodies.openings.is_empty());
+}
+
+#[test]
+fn wp468_joined_opening_emits_no_per_invocation_claim() {
+    let fx = Fixture::build(
+        "wp468-no-map-claim",
+        &[("m.cpp", "#define DECL(T) namespace legacy { struct T {}; }\nDECL(Item)\n")],
+        &[("m.cpp", &[])],
+    );
+    let mut opts = fx.opts();
+    opts.physical_only = true;
+    let out = fx.fold_with(&mut opts).unwrap();
+    assert_eq!(out.physical.as_ref().unwrap().bodies.openings.len(), 1);
+    let plan = fx.plan_observer("m.cpp", &[], &out.basis, &out.parts_bytes).unwrap();
+    assert!(plan.edits.claims.is_empty(), "{:?}", plan.edits);
+}
+
 // The explicit using-declaration and both implicit shadows are separately
 // compared in each file. The class members follow their class's identity.
 #[test]

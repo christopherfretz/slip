@@ -166,6 +166,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         &selected,
         0,
         migration,
+        None,
         err,
     )?;
 
@@ -257,6 +258,7 @@ pub(crate) fn verify_pass(
     selected: &[Observer],
     pre_round: u64,
     migration: bool,
+    mut evidence: Option<&mut crate::verify_diagnostics::Evidence>,
     err: &mut dyn Write,
 ) -> Result<(pool::Summary, Report)> {
     let allowed = a.unparsed.resolve(plan)?;
@@ -273,44 +275,34 @@ pub(crate) fn verify_pass(
     if closed_world {
         worker.args.push("--closed-world".into());
     }
-    let diagnostics = diagnostic_dir(store, &mut worker.args, migration);
+    if let Some(evidence) = &mut evidence {
+        evidence.clear();
+        worker.args.push("--verify-ladders".into());
+    }
+    let diagnostics = diagnostic_dir(store, &mut worker.args, migration || evidence.is_some());
     let extra = JobExtra {
         post: Some(Post { pre: pre_round, declared: declared_id, image: image.to_post() }),
         ..JobExtra::default()
     };
 
-    let summary = match pool::run_with(
-        store,
-        &plan_id,
-        selected,
-        Phase::Verify,
-        a.round,
-        &extra,
-        &worker,
-        &options,
-        &tokens,
-        &ProcSampler,
-    ) {
-        Ok(summary) => summary,
-        Err(PoolError::Cancelled) => return Err(Failure::Interrupted),
-        Err(PoolError::Store(e)) => return Err(commands::store_failure(store.root(), &e)),
-        Err(PoolError::Io(e)) => return Err(Failure::Input(format!("verify: {e}"))),
-        Err(PoolError::Refused(what)) => {
-            unreachable!("verify gives every job a post and no transform: {what}")
-        }
-    };
+    let summary =
+        run_jobs((store, &plan_id), selected, a.round, &extra, &worker, &options, &tokens)?;
 
     // The report (§7.1), observer by observer in plan order.
-    let mut report = start_report(
+    let mut report = report_for_pass(
         a,
         (plan, plan_id),
         (declared, declared_id),
         image,
-        &summary.run_path,
+        &summary,
         pre_round,
-        migration,
         closed_world,
     );
+    if evidence.is_some() {
+        report.enable_ladder_findings();
+    } else if migration {
+        report.enable_migration_verdicts();
+    }
     let positions: HashMap<Digest, u64> =
         plan.observers.iter().enumerate().map(|(i, o)| (o.id, i as u64)).collect();
     let last = last_shards(&summary.run);
@@ -320,7 +312,13 @@ pub(crate) fn verify_pass(
     }
     let mut ownership_fold = OwnershipFolder::new(store);
     for o in selected {
-        let verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
+        let mut verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
+        if let Some(evidence) = &mut evidence {
+            let overlay = image.overlay_id();
+            let binding = slip_model::Binding { overlay, declared: declared_id, pre: pre_round };
+            let expected = (o.id, a.round, binding);
+            collect_ladder(evidence, sidecars.as_ref(), &last, expected, verify.as_mut());
+        }
         let (map, pre) = if needs_map(migration, &report, verify.as_ref()) {
             map_status_and_shard(store, &plan_id, pre_round, &o.id, None)?
         } else {
@@ -344,7 +342,7 @@ pub(crate) fn verify_pass(
         ownership_fold
             .add_observer(&mut report, position, &o.id, &o.main.path, verify.as_ref(), map)
             .map_err(input)?;
-        if let (Some(sidecars), Some(shard)) = (&sidecars, &verify)
+        if let (None, Some(sidecars), Some(shard)) = (&evidence, &sidecars, &verify)
             && let Some(diagnostics) = sidecars.read(&last, &o.id, shard)
         {
             let pre = diagnostic_pre(store, plan_id, pre_round, &o.id, map, &diagnostics)?;
@@ -364,6 +362,38 @@ pub(crate) fn verify_pass(
     Ok((summary, report))
 }
 
+/// One verify job for each selected observer.
+fn run_jobs(
+    (store, plan_id): (&Store, &Digest),
+    selected: &[Observer],
+    round: u64,
+    extra: &JobExtra,
+    worker: &pool::WorkerCommand,
+    options: &pool::Options,
+    tokens: &slip_exec::jobserver::Pool,
+) -> Result<pool::Summary> {
+    pool::run_with(
+        store,
+        plan_id,
+        selected,
+        Phase::Verify,
+        round,
+        extra,
+        worker,
+        options,
+        tokens,
+        &ProcSampler,
+    )
+    .map_err(|e| match e {
+        PoolError::Cancelled => Failure::Interrupted,
+        PoolError::Store(e) => commands::store_failure(store.root(), &e),
+        PoolError::Io(e) => Failure::Input(format!("verify: {e}")),
+        PoolError::Refused(what) => {
+            unreachable!("verify gives every job a post and no transform: {what}")
+        }
+    })
+}
+
 /// Standalone verification names every selected map gap. Migration needs
 /// the map for a comparison or for residue grading, including failed jobs.
 fn needs_map(migration: bool, report: &Report, verify: Option<&Shard>) -> bool {
@@ -374,16 +404,14 @@ fn needs_map(migration: bool, report: &Report, verify: Option<&Shard>) -> bool {
         })
 }
 
-/// Bind the report to the same inputs and effective premise as the workers.
-#[allow(clippy::too_many_arguments)]
-fn start_report(
+/// Set up common report policy before the first observer is added.
+fn report_for_pass(
     a: &VerifyArgs,
     (plan, plan_id): (&slip_model::Plan, Digest),
     (declared, declared_id): (&Declared, Digest),
     image: &Image,
-    run_path: &Path,
+    summary: &pool::Summary,
     pre_round: u64,
-    migration: bool,
     closed_world: bool,
 ) -> Report {
     let header = Header {
@@ -395,13 +423,10 @@ fn start_report(
         limit: a.findings,
         locate: a.locate,
         plan_observers: plan.observers.len() as u64,
-        run: args::os_bytes(run_path.as_os_str()).into_owned(),
+        run: args::os_bytes(summary.run_path.as_os_str()).into_owned(),
     };
     let mut report = Report::new(header, declared);
     report.pre_round(pre_round);
-    if migration {
-        report.enable_migration_verdicts();
-    }
     report.set_pattern_premise(plan.closed_world, closed_world, a.strict_patterns);
     if let Some((ov_id, ov)) = image.overlay_of() {
         report.overlay(ov_id, ov);
@@ -415,6 +440,42 @@ fn start_report(
         report.strict_strings();
     }
     report
+}
+
+/// A reader contributes only evidence bound to its exact round, shard
+/// and image. A missing, incomplete or ambiguous transport gives no verdict.
+fn collect_ladder(
+    evidence: &mut crate::verify_diagnostics::Evidence,
+    sidecars: Option<&Sidecars<'_>>,
+    last: &HashMap<Digest, Option<Digest>>,
+    (observer, round, binding): (Digest, u64, slip_model::Binding),
+    verify: Option<&mut Shard>,
+) {
+    let Some(shard) = verify else { return };
+    let bound = sidecars
+        .filter(|s| {
+            s.single.get(&observer) == Some(&true)
+                && shard.observer == observer
+                && shard.round == round
+                && shard.phase == Phase::Verify
+                && shard.binding == Some(binding)
+        })
+        .zip(last.get(&observer).copied().flatten());
+    if let Some(verdict) = &mut shard.verdict {
+        if !verdict.findings.is_empty()
+            && let Some((s, id)) = bound
+        {
+            crate::verify_diagnostics::restore_sources(s.dir, s.plan, id, verdict);
+        }
+        return;
+    }
+    if !matches!(shard.outcome.status, Status::Diagnosed | Status::Rejected) {
+        return;
+    }
+    let data = bound
+        .and_then(|(s, id)| crate::verify_diagnostics::read_ladder(s.dir, s.plan, id, shard))
+        .unwrap_or_else(|| crate::verify_diagnostics::unavailable(shard));
+    evidence.insert(observer, data);
 }
 
 // The in-process planner needs every made key for repair. Standalone
@@ -691,6 +752,7 @@ pub(crate) fn diagnostic_dir(
 /// A temporary file in the directory of `path`: `.<name>.<pid>.tmp`.
 pub(crate) fn beside(path: &Path) -> PathBuf {
     let name = path.file_name().map_or_else(|| "report".into(), |n| n.to_string_lossy());
+    // test-scratch: one case owner: the CLI test supplies a private output tree.
     let tmp = format!(".{name}.{}.tmp", std::process::id());
     match path.parent() {
         Some(dir) => dir.join(tmp),
@@ -847,6 +909,158 @@ mod tests {
         let retried = slip_model::Job { attempt: 2, ..job(observer, Some(id)) };
         assert_eq!(read(vec![retried]), None, "a second attempt");
         assert_eq!(read(vec![]), None, "no job");
+    }
+
+    #[test]
+    fn wp465_finding_points_require_one_matching_attempt_and_a_whole_sidecar() {
+        use crate::verify_diagnostics::{Evidence, UnitEvidence, write_ladder};
+        use slip_model::overlay::Content;
+        use slip_model::verdict::{
+            Finding, FindingKind, Site, SourcePoint, Verdict, VerdictKind, Where,
+        };
+        let dir = case_scratch::Scratch::in_temp("wp465-points").unwrap();
+        let plan = Digest([9; 32]);
+        let observer = Digest([1; 32]);
+        let binding = slip_model::Binding {
+            overlay: Some(Digest([2; 32])),
+            declared: Digest([3; 32]),
+            pre: 1,
+        };
+        let mut parsed = Shard::from_bytes(&shard(observer, "unused")).unwrap();
+        parsed.binding = Some(binding);
+        parsed.outcome =
+            Outcome { status: Status::Ok, errors: 0, warnings: 0, message: String::new() };
+        parsed.inputs = Some(vec![]);
+        parsed.names = Some(slip_model::names::Names::default());
+        parsed.digests = Some(slip_model::digests::Digests {
+            scheme: slip_model::digests::SCHEME,
+            tu: slip_model::digests::tu_digest(&[]),
+            groups: vec![],
+            alt: None,
+        });
+        let site = |offset, byte| Site {
+            file: b"/src/u.cpp".to_vec(),
+            line: 1,
+            column: 99,
+            source: Some(SourcePoint {
+                offset,
+                buffer: Content { size: 50, content: Digest([byte; 32]) },
+            }),
+            ..Site::default()
+        };
+        let place = Where { pre: site(3, 5), post: site(0, 6) };
+        parsed.verdict = Some(Verdict {
+            kind: VerdictKind::Mismatch,
+            pre: plan,
+            rules: plan,
+            reason: String::new(),
+            only_pre: 0,
+            only_post: 0,
+            used: vec![],
+            total: 1,
+            findings: vec![Finding {
+                kind: FindingKind::Changed,
+                key: Some(Digest([0x10; 32])),
+                file: b"/src/u.cpp".to_vec(),
+                name: String::new(),
+                pre: Some(plan),
+                post: Some(observer),
+                location: Some(place.clone()),
+            }],
+        });
+        let bytes = parsed.to_bytes();
+        let id = content_id(&bytes).unwrap();
+        let read = |jobs, expected| {
+            let run = record(jobs);
+            let mut decoded = Shard::from_bytes(&bytes).unwrap();
+            let sidecars = Sidecars::new(&dir, plan, &run);
+            collect_ladder(
+                &mut Evidence::new(),
+                Some(&sidecars),
+                &last_shards(&run),
+                (observer, 0, expected),
+                Some(&mut decoded),
+            );
+            assert_eq!(decoded.to_bytes(), bytes);
+            decoded.verdict.unwrap().findings.remove(0).location.unwrap()
+        };
+        let good = || vec![job(observer, Some(id))];
+        let empty = read(good(), binding);
+        assert!(empty.pre.source.is_none() && empty.post.source.is_none());
+        write_ladder(&dir, plan, &parsed, &UnitEvidence::default()).unwrap();
+        assert_eq!(read(good(), binding), place);
+        assert_eq!(read(good(), slip_model::Binding { pre: 2, ..binding }), empty);
+        assert_eq!(read(vec![job(observer, Some(id)), job(observer, Some(id))], binding), empty);
+        let path = dir.join(format!("{id}.points"));
+        let mut encoded = std::fs::read(&path).unwrap();
+        encoded.pop();
+        std::fs::write(&path, encoded).unwrap();
+        assert_eq!(read(good(), binding), empty);
+    }
+
+    #[test]
+    fn wp465_ladder_sidecar_binds_the_image_attempt_and_each_input() {
+        use crate::verify_diagnostics::{
+            Diagnostic, Evidence, Kind, Site, UnitEvidence, write_ladder,
+        };
+        use slip_model::{Binding, FileRef};
+
+        let dir = case_scratch::Scratch::in_temp("slip-ladder-sidecar").unwrap();
+        let plan = Digest([9; 32]);
+        let observer = Digest([1; 32]);
+        let binding = Binding { overlay: Some(Digest([2; 32])), declared: Digest([3; 32]), pre: 1 };
+        let file = FileRef { path: b"/s/a.cpp".to_vec(), size: 8, content: Digest([7; 32]) };
+        let mut diagnosed = Shard::from_bytes(&shard(observer, "first error")).unwrap();
+        diagnosed.outcome.status = Status::Diagnosed;
+        diagnosed.outcome.errors = 2;
+        diagnosed.binding = Some(binding);
+        diagnosed.inputs = Some(vec![file.clone()]);
+        let id = content_id(&diagnosed.to_bytes()).unwrap();
+        let first = Site { kind: Kind::Frame, file, lo: 4, hi: 8 };
+        let mut unit = UnitEvidence {
+            cut_short: false,
+            diagnostics: vec![
+                Diagnostic { message: "first error".into(), sites: vec![first] },
+                Diagnostic { message: "locationless".into(), sites: vec![] },
+            ],
+        };
+        let read = |jobs, expected| {
+            let run = record(jobs);
+            let sidecars = Sidecars::new(&dir, plan, &run);
+            let mut evidence = Evidence::new();
+            collect_ladder(
+                &mut evidence,
+                Some(&sidecars),
+                &last_shards(&run),
+                (observer, 0, expected),
+                Some(&mut diagnosed.clone()),
+            );
+            evidence.remove(&observer).unwrap()
+        };
+        let good = || vec![job(observer, Some(id))];
+        let lost = |data: UnitEvidence| {
+            assert!(data.cut_short);
+            assert_eq!(data.diagnostics.len(), 2);
+            assert!(data.diagnostics.iter().all(|diagnostic| diagnostic.sites.is_empty()));
+        };
+
+        lost(read(good(), binding));
+        write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
+        assert_eq!(read(good(), binding), unit);
+        lost(read(good(), Binding { overlay: None, ..binding }));
+        let evicted = slip_model::Job { end: End::KilledMemory, ..job(observer, None) };
+        lost(read(vec![evicted, job(observer, Some(id))], binding));
+        unit.cut_short = true;
+        write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
+        assert_eq!(read(good(), binding), unit);
+        unit.diagnostics[0].sites[0].hi = 9;
+        write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
+        lost(read(good(), binding));
+        unit.diagnostics[0].sites[0].file.content = Digest([8; 32]);
+        assert!(write_ladder(&dir, plan, &diagnosed, &unit).is_err());
+        unit.diagnostics.remove(0);
+        write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
+        lost(read(good(), binding));
     }
 
     // §7: a shard is this run's only if its content id is the `shard` of

@@ -78,6 +78,8 @@ fn main() -> ExitCode {
         ("only_merge_witness", "witness", &[]),
         ("only_retry", "retry", &[]),
         ("judge", "witness", &["--judge-rounds", "4"]),
+        ("ladder", "witness", &["--site-ladders", "--judge-rounds", "1"]),
+        ("ladder_terminal", "retry", &["--site-ladders", "--judge-rounds", "1"]),
         ("pending_control", "pending_control", &[]),
         ("pending_no_sites", "pending_no_sites", &[]),
         ("pending_causes_differ", "pending_causes_differ", &[]),
@@ -102,12 +104,25 @@ template<class T> int call(T t) { return legacy::pick(t); }
 int instantiate() { return call(42); }
 ";
 
+// Give the early loss a concurrent parse failure. With terminal loss
+// the initial image parses, so the observed merge pins hook instead.
+const STRINGIZED: &str = r"
+namespace legacy { int f() { return 0; } }
+#define XX(x) (#x, x)
+int main() { return XX(legacy::f()); }
+";
+
 fn check(mode: &str, flags: &[&str]) {
     let root =
         scratch::Scratch::in_test_root_or_temp("wp477-loss").unwrap().canonicalized().unwrap();
     let src = root.join("src");
     fs::create_dir_all(src.join("dep")).unwrap();
-    let offer = if flags.is_empty() { "" } else { OFFER };
+    let ladder = flags.contains(&"--site-ladders");
+    let offer = match (ladder, mode) {
+        (true, "witness") => STRINGIZED,
+        (false, _) if !flags.is_empty() => OFFER,
+        _ => "",
+    };
     fs::write(src.join("m.cpp"),format!("namespace legacy {{ int hook(int x){{return x;}} }}\nnamespace legacy {{ int spare(){{return 0;}} }}\n{offer}")).unwrap();
     fs::write(src.join("b.cpp"), "int user2(){return 2;}\n").unwrap();
     let (reader, dependency) = if mode.starts_with("pending_") {
@@ -183,18 +198,63 @@ fn check(mode: &str, flags: &[&str]) {
                 && row.get("observer").unwrap().as_str().unwrap().len() == 64)
         );
     }
-    if mode == "retry" {
+    if ladder {
+        let [round] = rounds else { panic!("a ladder has one plan round") };
+        assert!(!result.get("judge_passes").unwrap().as_array().unwrap().is_empty());
+        check_ladder(round.get("site_ladders").unwrap(), mode, gate);
+    } else if mode == "retry" {
         assert_eq!(rounds.len(), 2);
         let first = rounds[0].get("publication").unwrap();
         assert_eq!(first.get("checked"), Some(&Value::Bool(true)));
         assert_eq!(first.get("pins_added").unwrap().as_u64(), Some(1));
+    } else if !flags.is_empty() {
+        check_judge(&result, rounds, gate);
     }
-    if !flags.is_empty() {
-        // The partial comparison must not drive a fallback or another pass.
-        assert_eq!(rounds.len(), 1);
-        assert_eq!(result.get("m4.rq.judge.passes").unwrap().as_u64(), Some(1));
-        assert_eq!(result.get("judge_passes").unwrap().as_array().unwrap().len(), 1);
-        assert_eq!(result.get("m4.rq.judge.unobserved").unwrap().as_u64(), Some(0));
+}
+
+fn check_judge(result: &Value, rounds: &[Value], gate: &Value) {
+    // The partial comparison must not drive a fallback or another pass.
+    assert_eq!(rounds.len(), 1);
+    assert_eq!(result.get("m4.rq.judge.passes").unwrap().as_u64(), Some(1));
+    assert_eq!(result.get("judge_passes").unwrap().as_array().unwrap().len(), 1);
+    for counter in [
+        "pins_added",
+        "m4.rq.judge.unobserved",
+        "m4.rq.judge.pair_fallback",
+        "m4.rq.judge.pair_pins",
+    ] {
+        assert_eq!(result.get(counter).unwrap().as_u64(), Some(0), "{counter}");
+    }
+    assert_eq!(rounds[0].get("pins_added").unwrap().as_u64(), Some(0));
+    assert_eq!(rounds[0].get("fallback_added").unwrap().as_u64(), Some(0));
+    assert_eq!(gate.get("pins_added").unwrap().as_u64(), Some(0));
+}
+
+fn check_ladder(ladder: &Value, mode: &str, gate: &Value) {
+    let terminal = mode == "retry";
+    let attempts = ladder.get("blame").unwrap().as_array().unwrap();
+    let last = attempts.last().unwrap();
+    assert_eq!(attempts.len(), 1 + usize::from(terminal));
+    assert_eq!(last.get("verify_round"), gate.get("verify_round"));
+    if terminal {
+        assert_eq!(ladder.get("terminal_verify_round"), last.get("verify_round"));
+        assert_eq!(attempts[0].get("pins").unwrap().as_array().unwrap().len(), 1);
+        assert_eq!(attempts[0].get("units_refuted").unwrap().as_u64(), Some(1));
+    } else {
+        assert_eq!(ladder.get("terminal_verify_round"), Some(&Value::Null));
+        let [bad] = gate.get("rejected").unwrap().as_array().unwrap() else { panic!() };
+        assert!(bad.get("main").unwrap().as_str().unwrap().ends_with("m.cpp"));
+    }
+    let [missing_reader] = gate.get("missing").unwrap().as_array().unwrap() else { panic!() };
+    let [id] = last.get("no_verdict").unwrap().as_array().unwrap() else { panic!() };
+    assert_eq!(Some(id), missing_reader.get("observer"));
+    // Even a real diagnostic from m.cpp cannot drive a repair in a
+    // partial comparison. Do not retain votes from the preceding image.
+    for key in ["refutations", "attempts", "pins"] {
+        assert!(last.get(key).unwrap().as_array().unwrap().is_empty(), "{last:?}");
+    }
+    for site in ladder.get("sites").unwrap().as_array().unwrap() {
+        assert_eq!(site.get("comparison").unwrap().as_str(), Some("reader"));
     }
 }
 

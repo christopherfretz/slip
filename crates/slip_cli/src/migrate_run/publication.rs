@@ -210,6 +210,7 @@ impl Basis<'_> {
             self.selected,
             FIRST_JUDGE_ROUND,
             true,
+            None,
             err,
         )?;
         let checked = report
@@ -502,7 +503,7 @@ pub(super) mod tests {
 
     use super::*;
 
-    pub(in crate::migrate_run) fn golden_set() -> EditSet {
+    pub(in super::super) fn golden_set() -> EditSet {
         let json = slip_model::json::parse(include_bytes!(
             "../../../slip_model/tests/golden/editset.json"
         ))
@@ -513,7 +514,7 @@ pub(super) mod tests {
     }
 
     /// An image of `set`'s first edit: one file, one span over the edit.
-    pub(in crate::migrate_run) fn image(set: &EditSet) -> Overlay {
+    pub(in super::super) fn image(set: &EditSet) -> Overlay {
         let edit = &set.edits[0];
         let content = Content { size: edit.hi + 8, content: Digest([3; 32]) };
         Overlay {
@@ -671,6 +672,27 @@ pub(super) mod tests {
             [key]
         );
         assert!(edits_in(&set, &overlay, &BTreeSet::from([0])).flatten().any(|k| *k == key));
+    }
+
+    #[test]
+    fn wp471_a_missing_reader_blocks_both_pin_and_freeze_for_a_known_error() {
+        let set = golden_set();
+        let mut verdict = rejected(vec![(0, set.edits[0].lo + 1)]);
+        verdict.missing.insert(Digest([8; 32]));
+        // The other reader's error would normally pin the edit's subjects
+        // or, on the final round, freeze that reader instead.
+        for last in [false, true] {
+            let out = repairs(
+                &set,
+                &image(&set),
+                &verdict,
+                (&BTreeSet::new(), &StaySetPart::default(), &Trials::new()),
+                &BTreeMap::new(),
+                (&mains(), &BroughtKeeps::new()),
+                (2, last),
+            );
+            assert!(out.is_empty(), "{out:?}");
+        }
     }
 
     #[test]

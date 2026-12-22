@@ -23,9 +23,9 @@ use slip_digest::Input;
 use slip_digest::map::with_input;
 use slip_exec::store::{Object, Store};
 use slip_exec::worker::PostImage;
-use slip_kiln::{Lookups, ParseOptions, Unit, parse_with_migration_diagnostics};
+use slip_kiln::{Lookups, ParseOptions, Unit, parse_with_diagnostics};
 use slip_model::formats::content_id;
-use slip_model::{Command, Digest, MigrationDiagnostic, Observer, Overlay, Phase, Shard, Status};
+use slip_model::{Command, Digest, Observer, Overlay, Phase, Shard, Status};
 
 use crate::args::ImageArgs;
 
@@ -655,7 +655,7 @@ impl Image {
         phase: Phase,
         round: u64,
         options: ParseOptions<'_>,
-        diagnostics: Option<&mut Vec<MigrationDiagnostic>>,
+        diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
         f: impl FnOnce(&Unit<'_>, &dyn Fn(&[u8]) -> Vec<u8>) -> R + Send,
     ) -> Result<(Shard, Option<R>), String> {
         let post;
@@ -670,14 +670,7 @@ impl Image {
             Side::Pre => real.to_vec(),
             Side::Post => self.to_subject(real),
         };
-        parse_with_migration_diagnostics(
-            parsed,
-            phase,
-            round,
-            options,
-            |unit| f(unit, &subject),
-            diagnostics,
-        )
+        parse_with_diagnostics(parsed, phase, round, options, |unit| f(unit, &subject), diagnostics)
     }
 }
 

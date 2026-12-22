@@ -20,6 +20,7 @@ use slip_digest::map::{cause_word, counters, map_unit, map_unit_owned, with_inpu
 use slip_digest::{Cause, Detail, Options, ReadOnlyFiles};
 use slip_exec::store::{Access, Object, Store};
 use slip_exec::worker::{ImageIdentity, Job, Post, PostImage, ServeOptions, Task, serve};
+use slip_kiln::diagnostics::{Capture, UnitEvidence};
 use slip_kiln::openings::PlacementOptions;
 use slip_kiln::placement_checks::Policy;
 use slip_kiln::{ParseOptions, parse_observer_with};
@@ -40,6 +41,7 @@ use crate::args::WorkerArgs;
 use crate::image::Image;
 use crate::migrate_run::placement;
 use crate::verify_job::{Params, verify_caching_diagnostics};
+use crate::verify_sites::Sites;
 
 pub mod post;
 pub mod transform;
@@ -975,6 +977,9 @@ fn map_shard_survey(
     store: &Store,
     published: &mut HashSet<Digest>,
 ) -> Result<Shard, String> {
+    if let Some((dir, placement::Pass::Preprocess)) = placement {
+        return placement::excluded::job(store, dir, observer, round);
+    }
     if let Some((dir, pass @ placement::Pass::Check(..))) = placement {
         return map_placement_check(observer, round, Some(dir), pass);
     }
@@ -1018,7 +1023,10 @@ fn map_shard_survey(
                 )?;
                 let records = if cover_records {
                     let records = slip_digest::records::cover_records(input)?;
-                    Some(crate::declare::cover_records::encode(&records))
+                    Some(crate::declare::cover_records::encode_survey(
+                        &records,
+                        slip_kiln::preprocess::owned_definitions(unit, ownership),
+                    ))
                 } else {
                     None
                 };
@@ -1133,6 +1141,10 @@ pub(crate) fn encode_site_proposals(
         if let Some(key) = s.retained_spelling {
             e.digest(&key);
         }
+        e.u8(u8::from(s.declaration.is_some()));
+        if let Some(key) = s.declaration {
+            e.digest(&key);
+        }
         e.u8(u8::from(s.found_breaks_h)).u8(u8::from(s.found_refused)).count(s.found.len());
         for (key, side) in &s.found {
             match key {
@@ -1183,6 +1195,11 @@ pub(crate) fn decode_site_proposals(
             1 => Some(d.digest().map_err(|e| e.to_string())?),
             _ => return Err("invalid retained spelling tag".to_owned()),
         };
+        let declaration = match d.u8().map_err(|e| e.to_string())? {
+            0 => None,
+            1 => Some(d.digest().map_err(|e| e.to_string())?),
+            _ => return Err("invalid declarator tag".to_owned()),
+        };
         let found_breaks_h = d.u8().map_err(|e| e.to_string())? != 0;
         let found_refused = d.u8().map_err(|e| e.to_string())? != 0;
         let found_len = d.count().map_err(|e| e.to_string())?;
@@ -1215,6 +1232,7 @@ pub(crate) fn decode_site_proposals(
             hi,
             proposal,
             retained_spelling,
+            declaration,
             found_breaks_h,
             found,
             found_refused,
@@ -1400,6 +1418,7 @@ fn map_shard_migrate_plan(
                     &classify_path,
                     mp.judge_sites,
                     mp.census,
+                    mp.physical,
                 )?;
                 Ok::<_, String>((digest_out, obs_facts, plan, rq))
             })?
@@ -1477,6 +1496,7 @@ fn map_shard_migrate_plan(
                 .chain(census)
                 .chain(written.map(|rows| ("written", rows)))
             {
+                // test-scratch: one case owner: the CLI test supplies a private output tree.
                 let tmp = dir.join(format!(".{}.{kind}.{}.tmp", observer.id, std::process::id()));
                 let dst = dir.join(format!("{}.{kind}", observer.id));
                 std::fs::write(&tmp, &encoded)
@@ -1505,8 +1525,9 @@ pub struct VerifyTask {
     locate: usize,
     closed_world: bool,
     diagnostics_dir: Option<std::path::PathBuf>,
+    ladders: bool,
     /// The parameters of the last job, by its `(declared, image)`.
-    kept: Option<(Digest, PostImage, Params)>,
+    kept: Option<(Digest, PostImage, Params, Sites)>,
     /// Content ids of ownership list blobs already published to `store`
     /// by this worker (`spec/model.md` §8.9, WP-150 stage 2).
     published: HashSet<Digest>,
@@ -1522,6 +1543,7 @@ impl VerifyTask {
             locate: size(locate),
             closed_world: false,
             diagnostics_dir: None,
+            ladders: false,
             kept: None,
             published: HashSet::new(),
         }
@@ -1546,14 +1568,14 @@ pub(crate) fn make_params(
     limit: usize,
     locate: usize,
     closed_world: bool,
-    kept: Option<(Digest, PostImage, Params)>,
-) -> Result<(Digest, PostImage, Params), String> {
-    if let Some((declared, image, mut params)) = kept
+    kept: Option<(Digest, PostImage, Params, Sites)>,
+) -> Result<(Digest, PostImage, Params, Sites), String> {
+    if let Some((declared, image, mut params, sites)) = kept
         && declared == post.declared
         && image == post.image
     {
         params.pre = post.pre;
-        return Ok((declared, image, params));
+        return Ok((declared, image, params, sites));
     }
     let id = post.declared;
     let path = store.declared_path(&id);
@@ -1576,9 +1598,10 @@ pub(crate) fn make_params(
         crate::commands::entries_on_disk(files).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     let image = Image::from_post(store, &post.image)?;
+    let sites = crate::verify_sites::sites(store, &declared, image.overlay_of().map(|(_, o)| o));
     let params =
         Params { pre: post.pre, declared, declared_id: id, image, limit, locate, closed_world };
-    Ok((id, post.image.clone(), params))
+    Ok((id, post.image.clone(), params, sites))
 }
 
 impl Task for VerifyTask {
@@ -1608,24 +1631,37 @@ impl Task for VerifyTask {
         };
         if self.store.as_ref().is_some_and(|s| s.root() != job.store_path()) {
             self.published.clear();
+            self.kept = None;
         }
         let store = open_store(&mut self.store, job)?;
-        let (declared, image, params) =
+        let (declared, image, params, sites) =
             make_params(store, post, self.limit, self.locate, self.closed_world, self.kept.take())?;
-        let mut points = Vec::new();
+        let mut capture = if self.ladders {
+            Some(Capture::Ladder(UnitEvidence::default()))
+        } else {
+            self.diagnostics_dir.as_ref().map(|_| Capture::Points(Vec::new()))
+        };
         let shard = verify_caching_diagnostics(
             store,
             job,
             &params,
+            &sites,
             &mut self.published,
-            self.diagnostics_dir.as_ref().map(|_| &mut points),
+            capture.as_mut(),
         );
-        if let (Some(dir), Ok(shard)) = (&self.diagnostics_dir, &shard) {
+        if let (Some(dir), Ok(shard), Some(data)) = (&self.diagnostics_dir, &shard, capture) {
             // If the transport fails, keep the diagnosed shard and its original
             // message. A missing sidecar cannot supply attribution.
-            let _ = crate::verify_diagnostics::write(dir, job.plan, shard, &points);
+            let _ = match data {
+                Capture::Points(points) => {
+                    crate::verify_diagnostics::write(dir, job.plan, shard, &points)
+                }
+                Capture::Ladder(unit) => {
+                    crate::verify_diagnostics::write_ladder(dir, job.plan, shard, &unit)
+                }
+            };
         }
-        self.kept = Some((declared, image, params));
+        self.kept = Some((declared, image, params, sites));
         shard
     }
 }
@@ -1733,6 +1769,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     task.map.survey_placement = survey_placement;
     task.map.script_stack = options.stack_bytes;
     task.verify.closed_world = args.closed_world;
+    task.verify.ladders = args.verify_ladders;
     task.verify.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
     match serve(task, &options, std::io::stdin(), std::io::stdout()) {
         Ok(()) => ExitCode::SUCCESS,

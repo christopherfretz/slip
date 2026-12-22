@@ -67,6 +67,7 @@ use crate::transform::store::{DiskFiles, StoreBlobs, StoreShards};
 
 use census::{StayerCensus, Unpublished, check_mover_writes};
 
+mod blame;
 mod census;
 mod issues;
 mod judge;
@@ -373,6 +374,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let strict_surveys = KeyedShards::new(&store, plan_id, &plan, &sel_indices, expected);
 
     // Initialise per-observer tracking from round-0 shards.
+    let mut ladder_survey = blame::Survey::default();
+    let mut definitions = (!plan.excluded.is_empty()).then(BTreeSet::new);
     let mut tracks: Vec<UnitTrack> = Vec::with_capacity(selected.len());
     for (pos, obs) in selected.iter().enumerate() {
         let mut track = UnitTrack {
@@ -393,7 +396,22 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             && let Ok(shard) = Shard::from_bytes(&bytes)
         {
             track.round0_status = shard.outcome.status;
+            if a.site_ladders && shard.outcome.status == Status::Ok {
+                ladder_survey.observe(&store, &shard)?;
+            }
             track.pending_sites = shard.pending_sites;
+            if let Some(rows) = definitions.as_mut()
+                && !shard
+                    .made_by
+                    .as_ref()
+                    .and_then(|m| m.cover_records)
+                    .and_then(|id| store.read_blob(&id).ok().flatten())
+                    .is_some_and(|bytes| {
+                        crate::declare::cover_records::definitions(&bytes, rows).unwrap_or(false)
+                    })
+            {
+                definitions = None;
+            }
             if let Some(inputs) = &shard.inputs {
                 for f in inputs {
                     track.inputs.insert(f.path.clone());
@@ -441,9 +459,20 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     let round0_statuses: Vec<(&[u8], Status)> =
         tracks.iter().map(|track| (track.main_path.as_slice(), track.round0_status)).collect();
+    let (excluded, peaks) = placement::excluded::survey(
+        &store,
+        &key,
+        &plan,
+        &ownership,
+        definitions.as_ref(),
+        &a.run,
+        err,
+    )?;
+    survey_peaks.max = survey_peaks.max.max(peaks.max);
+    survey_peaks.sum = survey_peaks.sum.max(peaks.sum);
     let population =
-        placement::evaluate_population(&plan, selected.len(), &round0_statuses, |_| {
-            placement::ExcludedEvidence::None
+        placement::evaluate_population(&plan, selected.len(), &round0_statuses, |row| {
+            excluded.get(&placement::excluded::origin(row)).cloned().unwrap_or_default()
         });
     let mut placement_report = placement::Report::new(a.placement_assumptions, population);
     placement_report.write_disabled_notice(err);
@@ -547,6 +576,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut final_judged = None;
     let mut sweep_pins = BTreeSet::new();
     let mut sweep_created = BTreeSet::new();
+    let mut sweep_trace = sweep::Trace::default();
     let mut judge_driver = judge::Driver::default();
 
     let blob_store = StoreFactBlobs(&store);
@@ -562,9 +592,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // reader (finitely many) and does not count toward `max_rounds`.
     let mut gate_rounds = 0u64;
     let mut round = 0u64;
-    while round < a.max_rounds + growth_rounds + gate_rounds {
+    // The ladder command has one logical sweep. A change to the pinned
+    // input uses a fresh map round and the remaining judge budget.
+    let mut sweep_replans = 0u64;
+    while round - sweep_replans < a.max_rounds + growth_rounds + gate_rounds {
         round += 1;
-        let round_start = Instant::now();
+        let round_start = if a.site_ladders { plan_start } else { Instant::now() };
         for track in &mut tracks {
             track.rounds.push(UnitRound { round, ..UnitRound::default() });
         }
@@ -572,6 +605,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
         fold_opts.unlisted_readonly = a.unlisted_readonly;
         fold_opts.physical_only = a.site_ladders;
+        fold_opts.judged_pins = sweep_replans != 0;
         fold_opts.policy = policy.clone();
         fold_opts.pins = pins.adopted.iter().copied().collect();
         fold_opts.frozen.clone_from(&frozen);
@@ -759,7 +793,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut t2_sites = BTreeSet::new();
         let mut residue_proposals = (a.residue_budget.unwrap_or(0) != 0 || a.judge_rounds > 0)
             .then(ResidueProposals::default);
-        let mut sweep = a.site_ladders.then(sweep::Sweep::default);
+        let mut sweep =
+            a.site_ladders.then(|| sweep::Sweep::new(std::mem::take(&mut ladder_survey)));
         let mut judge_offers = (a.judge_rounds > 0).then(judge_sites::Offers::default);
         let mut chains = census.then(requal_chains::Census::default);
 
@@ -949,12 +984,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             .chain(rollback.readers.iter().copied())
             .collect();
         let threads = a.run.jobs.unwrap_or(1).max(1);
-        if let Some(pass) = sweep {
+        if let Some(mut pass) = sweep {
             let mut offers = judge_offers.take().unwrap_or_default();
             offers.add_readers(&tracks);
-            let mut projection = pass.finish(&offers, &tally);
             let table = fold_out.physical.as_ref().expect("ladder fold");
+            // The owned census omits dependency primaries. Consult the
+            // complete physical stay set for a shared definition.
+            pass.bodies(table, &rule.to[0], |key| fold_out.stay_set.contains(key))?;
+            let mut projection = pass.finish(&offers, &tally);
             projection.lookup_points(table);
+            projection.resume(std::mem::take(&mut sweep_trace));
             let (id, first, _) = sweep::project(
                 &store,
                 plan_id,
@@ -982,7 +1021,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 retained: &retained,
                 heads: &heads,
             };
-            let mut result = projection.run(
+            let mut result = match projection.run(
                 &basis,
                 id,
                 &mut offers,
@@ -1000,16 +1039,40 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     )
                 },
                 &mut judge_driver,
+                basis_id,
                 err,
-            )?;
+            )? {
+                sweep::Outcome::Done(result) => *result,
+                sweep::Outcome::Replan(next) => {
+                    // These are keys of current movers. Each return to fold
+                    // strictly grows its input. No planner refusal can do so.
+                    for key in next.pins {
+                        if !pins.adopted.insert(key) {
+                            return Err(Failure::Input(format!(
+                                "site ladder: re-pinned a staying unit {key}"
+                            )));
+                        }
+                        pinned_by.entry(key).or_default().insert("judge".into());
+                    }
+                    ladder_survey = next.survey;
+                    sweep_trace = next.trace;
+                    sweep_replans += 1;
+                    continue;
+                }
+            };
+            let all_movers = (result.stop == "base_verified")
+                .then(|| fold_out.mover_units.iter().copied().collect());
+            let provisional = fold_out.mover_units.len();
+            let mut reported = match sweep::record_sides(fold_out, &result, &mut pinned_by, err) {
+                Ok(checked) => checked,
+                Err(code) => return Ok(code),
+            };
             final_stop_reason = result.stop;
             sweep_pins = result.pins;
             sweep_created = result.created;
-            let count = |name: &str| {
-                fold_out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
-            };
-            let pin_count = sweep_pins.len() as u64;
-            let held = pin_count + result.withdrawn.len() as u64 + result.held.len() as u64;
+            // All earlier pins are already stayers in this fold.
+            let pin_count = (pins.adopted.len() + sweep_pins.len()) as u64;
+            let held = (provisional - reported.mover_units.len()) as u64;
             let frozen_count = result.frozen.len() as u64;
             for row in &result.frozen {
                 frozen.insert(row.observer, row.failure.clone());
@@ -1017,8 +1080,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     t.refuse(publication::FROZEN_CAUSE.into());
                 }
             }
-            let identity = final_stop_reason == "base_verified";
-            let moved = result.winner.is_some() && !identity;
             let mut rs = RoundSummary {
                 round,
                 stop_reason: final_stop_reason.clone(),
@@ -1026,15 +1087,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 unparsed,
                 basis_id: Some(basis_id.to_string()),
                 basis_verified: true,
-                movers: if moved { count("m4.fold.movers").saturating_sub(held) } else { 0 },
-                stayers: count("m4.fold.stayers")
-                    + if moved { held } else { count("m4.fold.movers") },
+                movers: reported.mover_units.len() as u64,
+                stayers: reported.stayer_units.len() as u64,
                 pins_added: pin_count,
                 pins_total: pin_count,
                 frozen_added: frozen_count,
                 frozen_total: frozen.len() as u64,
                 s8_units: result.withdrawn.len() as u64,
-                stay_set_size: fold_out.stay_set.entries.len() as u64 + held,
+                stay_set_size: reported.stay_set.entries.len() as u64 + held,
                 publication: result.gate.as_ref().map(|v| gate_record(v, &mut tracks)),
                 judge: Some(result.counts),
                 ladder_report: Some(result.report),
@@ -1047,6 +1107,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             };
             if let Some(gate) = &mut rs.publication {
                 gate.frozen_added = frozen_count;
+                gate.issues = result.refutations;
+                for issue in &gate.issues {
+                    if let Some(key) =
+                        issue.entity.filter(|k| sweep_pins.contains(k) || pins.adopted.contains(k))
+                    {
+                        gate.issue_pins.entry(key).or_default().insert(issue.cause.to_owned());
+                    }
+                }
             }
             if let Some(winner) = result.winner.take() {
                 rs.edits = winner.set.edits.len() as u64;
@@ -1062,17 +1130,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             )?;
             write_round_record(a.rounds_dir.as_deref(), &rs)?;
             rounds.push(rs);
-            let mut reported = fold_out;
-            let all_movers = identity.then(|| reported.mover_units.iter().copied().collect());
-            sweep::record_sides(
-                &mut reported,
-                &sweep_pins,
-                &result.withdrawn,
-                &result.held,
-                moved,
-                identity,
-                &mut pinned_by,
-            );
             write_store_file_atomic(
                 &store,
                 &format!("stay-explain.{round}"),
@@ -1090,6 +1147,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     explanation.to_text().as_bytes(),
                 )?;
             }
+            // Publish the same stays that the winning comparison judged.
+            sweep_pins.extend(result.held.keys().copied());
             sweep_pins.extend(result.withdrawn);
             if let Some(keys) = all_movers {
                 sweep_pins = keys;
@@ -1253,14 +1312,20 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut macro_block_new_pins = BTreeMap::new();
         let mut frozen_added = 0u64;
         let mut fallback_added = 0u64;
-        let step = next_step(
-            &refusal_pins,
-            &pins.adopted,
-            newly_failed,
-            counts.requalify_refusals.contains_key("rq_unemitted"),
-            round == a.max_rounds + growth_rounds + gate_rounds,
-            a.max_pins,
-        );
+        // A missing judge reader leaves the original refusals in the edit
+        // set. Do not adopt their pins or fallbacks on the way to the stop.
+        let step = if judged_gate.as_ref().is_some_and(|(record, _)| !record.missing.is_empty()) {
+            Step::Stop("incomplete_verification")
+        } else {
+            next_step(
+                &refusal_pins,
+                &pins.adopted,
+                newly_failed,
+                counts.requalify_refusals.contains_key("rq_unemitted"),
+                round == a.max_rounds + growth_rounds + gate_rounds,
+                a.max_pins,
+            )
+        };
         // Try a named subject before moving from a site to its readers.
         // A held reader must also see no surviving write through a shared file.
         let mut bounds = rollback::Bounds::new((pair_blocked, stringized_blocked), deferred);
@@ -1768,11 +1833,22 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
     }
 
-    let unpublished = changed_files.is_empty().then(|| {
-        Unpublished::new(&final_stop_reason, final_fold.as_ref(), survey_shards, &blob_store, &rule)
-    });
-    if let (Some(last), Some(stopped)) = (rounds.last_mut(), &unpublished) {
-        stopped.project(last, final_fold.as_ref().map(|f| stayer_census(f, &pinned_by)));
+    // A completed sweep already reconciled even its identity and abandoned
+    // images. Without a fold both drivers fall back to survey ownership.
+    let unpublished =
+        (changed_files.is_empty() && (!a.site_ladders || final_fold.is_none())).then(|| {
+            Unpublished::new(
+                &final_stop_reason,
+                final_fold.as_ref(),
+                survey_shards,
+                &blob_store,
+                &rule,
+            )
+        });
+    if let Some(last) = rounds.last_mut() {
+        if let Some(stopped) = &unpublished {
+            stopped.project(last, final_fold.as_ref().map(|f| stayer_census(f, &pinned_by)));
+        }
         write_round_record(a.rounds_dir.as_deref(), last)?;
     }
 
@@ -1830,6 +1906,17 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         write_file_atomic(summary_path, text.as_bytes())?;
     }
 
+    let mut share = String::new();
+    if a.site_ladders
+        && let Some(fold) = &final_fold
+    {
+        let (m, s) = (fold.mover_units.len(), fold.stayer_units.len());
+        share = format!(", {m} movers, {s} stayers");
+        if let Value::Float(p) = moved_pct_json(m as u64, s as u64) {
+            use std::fmt::Write as _;
+            let _ = write!(share, ", {p:.1}% moved");
+        }
+    }
     let (ownership_issues, failed_spellings) =
         refutations(&rounds).fold((0u64, 0u64), |(o, s), (_, issue, _)| {
             if issue.ownership() { (o + 1, s) } else { (o, s + 1) }
@@ -1838,7 +1925,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         placement_report.status_tag().map_or_else(String::new, |tag| format!(", {tag}"));
     let _ = writeln!(
         out,
-        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}, {ownership_issues} ownership issues, {failed_spellings} failed spellings{assumptions_suffix}",
+        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}, {ownership_issues} ownership issues, {failed_spellings} failed spellings{share}{assumptions_suffix}",
         rounds.len(),
         changed_files.len(),
         line_counts.directives,
@@ -1846,6 +1933,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
+    placement_report.write_excluded(out);
     if let Some(stopped) = unpublished {
         let _ = writeln!(out, "moved 0/{} ({final_stop_reason})", stopped.owned.len());
     }
@@ -3303,6 +3391,12 @@ fn refutations(rounds: &[RoundSummary]) -> impl Iterator<Item = (u64, &issues::I
     })
 }
 
+fn refutations_json(rounds: &[RoundSummary]) -> Value {
+    Value::Array(
+        refutations(rounds).map(|(round, issue, pinned)| issue.json(round, pinned)).collect(),
+    )
+}
+
 fn publication_json(gate: &GateRecord) -> Value {
     let readers = |rows: &BTreeMap<Digest, Vec<u8>>| {
         let rows = rows.iter().map(|(observer, main)| {
@@ -3375,6 +3469,14 @@ fn paths_json(paths: &[PathBuf]) -> Value {
     Value::Array(paths.iter().map(|p| Value::Str(p.display().to_string())).collect())
 }
 
+fn phase_val(m: &PhaseMetrics) -> Value {
+    json_obj(vec![
+        ("wall_ns", json_u64(m.wall_ns)),
+        ("peak_rss_max", json_u64(m.peaks.max)),
+        ("peak_rss_sum", json_u64(m.peaks.sum)),
+    ])
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_summary_json(
     plan_id: &Digest,
@@ -3413,18 +3515,8 @@ fn render_summary_json(
         })
         .collect();
 
-    let phase_val = |m: &PhaseMetrics| {
-        json_obj(vec![
-            ("wall_ns", json_u64(m.wall_ns)),
-            ("peak_rss_max", json_u64(m.peaks.max)),
-            ("peak_rss_sum", json_u64(m.peaks.sum)),
-        ])
-    };
-
     let budget = PinBudget::of(rounds);
     let macro_line = MacroLine::of(rounds);
-    let issues =
-        refutations(rounds).map(|(round, issue, pinned)| issue.json(round, pinned)).collect();
     let mut fields = pending::summary(rounds.last().and_then(|r| r.publication.as_ref()));
     fields.extend([
         ("plan", Value::Str(plan_id.to_string())),
@@ -3436,7 +3528,7 @@ fn render_summary_json(
         ("to", Value::Str(MigrateRule::format_path(&rule.to))),
         ("max_rounds", json_u64(max_rounds)),
         ("rounds_run", json_u64(rounds.len() as u64)),
-        ("refutations", Value::Array(issues)),
+        ("refutations", refutations_json(rounds)),
         ("stop_reason", Value::Str(stop_reason.to_owned())),
         ("plan_state", Value::Str(plan_state.to_owned())),
         ("frozen_observers", frozen_observers_json(frozen_explain)),
@@ -3832,6 +3924,7 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         .ok_or_else(|| Failure::Input(format!("{}: not a file path", path.display())))?;
     let mut tmp_name = std::ffi::OsString::from(".");
     tmp_name.push(name);
+    // test-scratch: one case owner: the CLI test supplies a private output tree.
     tmp_name.push(format!(".slip-tmp.{}", std::process::id()));
     let tmp = path.with_file_name(tmp_name);
     fs::write(&tmp, bytes).map_err(|e| Failure::Input(format!("{}: {e}", tmp.display())))?;

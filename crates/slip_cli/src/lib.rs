@@ -12,24 +12,24 @@
 
 #[cfg(test)]
 #[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;
+pub(crate) mod case_scratch;
 
 pub mod args;
 pub mod commands;
 pub mod declare;
-mod enumerate;
+pub(crate) mod enumerate;
 pub mod image;
 pub mod locate;
 pub mod migrate_run;
 pub mod migrate_survey;
 pub mod negatives;
 pub mod ownership_fold;
-mod survey_key;
+pub(crate) mod survey_key;
 pub mod transform;
 pub mod units;
 mod unparsed;
 pub mod verify_cmd;
-mod verify_diagnostics;
+pub(crate) mod verify_diagnostics;
 pub mod verify_job;
 pub mod verify_sites;
 pub mod worker;

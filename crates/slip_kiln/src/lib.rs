@@ -88,8 +88,8 @@ pub mod kiln {
 
     pub mod definition_lookup {
         pub use kiln_driver::{
-            DeclIdentityMove, DefinitionCandidates, NamespaceRename, definition_candidate_row,
-            definition_candidates, definition_candidates_after_move,
+            DeclIdentityMove, DeclIdentityMoveError, DefinitionCandidates, NamespaceRename,
+            definition_candidate_row, definition_candidates, definition_candidates_after_move,
         };
     }
 
@@ -117,7 +117,7 @@ pub mod directive_witnesses;
 pub mod observed_arms;
 pub mod openings;
 pub mod placement_checks;
-pub use parse::{PlacementDiscovery, PlacementPolicy};
+pub use parse::{PlacementDiscovery, PlacementPolicy, diagnostics, preprocess};
 pub mod readings;
 pub mod scan;
 pub mod session;
@@ -133,7 +133,8 @@ pub use check::KilnCheck;
 pub use lookups::Lookups;
 pub use parse::{
     EffectiveRecording, ParseOptions, Tokens, Unit, observer_frontend_runs, parse_observer,
-    parse_observer_with, parse_with_migration_diagnostics, with_verify_snapshot,
+    parse_observer_with, parse_with_diagnostics, parse_with_migration_diagnostics,
+    with_verify_snapshot,
 };
 pub use toolchain::{GccInstallInfo, HostToolchain, PROBE_FLAG_SETS, SearchProbe, host_toolchain};
 

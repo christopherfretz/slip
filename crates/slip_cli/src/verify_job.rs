@@ -54,9 +54,7 @@ use slip_model::verdict::{
     AttemptBlame, Blame, BlameClass, ByOutcome, Causes, Finding, FindingCause, FindingKind,
     FindingName, NotWaived, OneSidedDerivedSection, OneSidedSide, Verdict, VerdictKind,
 };
-use slip_model::{
-    Command, Counter, Digest, FileRef, MigrationDiagnostic, Observer, Phase, Shard, Status,
-};
+use slip_model::{Command, Counter, Digest, FileRef, Observer, Phase, Shard, Status};
 use slip_verify::compare::{
     AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, Unproven, at_sums,
     comparable, compare_groups_full, names_changed, unverifiable, verdict, verified,
@@ -172,7 +170,12 @@ pub fn verify_caching<S: BuildHasher>(
     params: &Params,
     published: &mut HashSet<Digest, S>,
 ) -> Result<Shard, String> {
-    verify_caching_diagnostics(store, job, params, published, None)
+    let sites = crate::verify_sites::sites(
+        store,
+        &params.declared,
+        params.image.overlay_of().map(|(_, o)| o),
+    );
+    verify_caching_diagnostics(store, job, params, &sites, published, None)
 }
 
 #[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
@@ -180,9 +183,11 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     store: &Store,
     job: &Job,
     params: &Params,
+    declared_sites: &crate::verify_sites::Sites,
     published: &mut HashSet<Digest, S>,
-    diagnostics: Option<&mut Vec<MigrationDiagnostic>>,
+    diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
 ) -> Result<Shard, String> {
+    let ladders = matches!(diagnostics, Some(slip_kiln::diagnostics::Capture::Ladder(_)));
     if job.phase != Phase::Verify {
         return Err("the verify task runs phase verify only; the job is of phase map".to_owned());
     }
@@ -215,11 +220,13 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let detail = if pre_digests.is_some() { Detail::Differing(&sums) } else { Detail::None };
     let mut work = slip_model::VerifyWork::default();
     let walk = VerifyWalk {
+        ladders,
         store,
         params,
         observer,
         pre,
         active_openings: &active_openings,
+        declared_sites,
         work: &mut work,
     };
     let before = observer_frontend_runs();
@@ -246,11 +253,13 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
 /// State kept while the front end owns the post unit. Only the final
 /// loading iteration consumes the pre shard and runs the comparison.
 struct VerifyWalk<'a> {
+    ladders: bool,
     store: &'a Store,
     params: &'a Params,
     observer: &'a Observer,
     pre: Option<Pre>,
     active_openings: &'a [ExistingOpening],
+    declared_sites: &'a crate::verify_sites::Sites,
     work: &'a mut slip_model::VerifyWork,
 }
 
@@ -291,6 +300,7 @@ fn compare_live(
     mut through: Option<Through<'_>>,
 ) -> Result<(Post, Verdict), String> {
     let (params, observer, active_openings) = (walk.params, walk.observer, walk.active_openings);
+    let declared_sites = walk.declared_sites;
     let pre = walk.pre.take();
     let pre_id = pre.as_ref().map_or(Digest([0; 32]), |p| p.id);
     let rules = params.declared.rules();
@@ -353,14 +363,8 @@ fn compare_live(
     let notes = names_changed(&pre_names.units, &post.names.units);
     post.note(&notes);
 
-    // Rule S (§4.5, WP-291): the declared sites, from the edit set the
-    // overlay names.
-    let declared_sites = crate::verify_sites::sites(
-        walk.store,
-        &params.declared,
-        through.as_ref().map(|t| t.loaded.overlay()),
-    );
-    let unmappable = params.declared.site_scoped() && declared_sites.pre.is_empty();
+    let unmappable = params.declared.site_scoped()
+        && declared_sites.unmappable(pre.shard.inputs.as_deref(), Some(post_inputs));
     if unmappable {
         post.counters
             .push(Counter { name: "verify.sites.refused.unmappable_place".to_owned(), value: 1 });
@@ -415,7 +419,7 @@ fn compare_live(
         ns_used,
         &edits,
         &post_held,
-        &declared_sites,
+        declared_sites,
     )?;
     post.reparsed += 1;
     let (comparison, pre_side, pre_image) = match parsed {
@@ -425,28 +429,17 @@ fn compare_live(
 
     // Step 5: the verdict from the comparison.
     let mut comparison = compared(comparison, observer)?;
-    // Keep a concrete mismatch for diagnosis. With no finding or only
-    // derived indeterminacy, the ordinary tier could otherwise accept
-    // an invalid declaration through an unrelated waiver.
-    if unmappable && comparison.findings.iter().all(|f| f.kind == FindingKind::DerivedIndeterminate)
-    {
-        return unverifiable_now(post, "unmappable_place");
-    }
     comparison.notes = notes;
     post.relaxed = std::mem::take(&mut comparison.accepted);
     post.relaxed_stats = comparison.relaxed_stats;
     post.indeterminate_attempts = std::mem::take(&mut comparison.indeterminate_attempts);
-    for f in &comparison.findings {
-        post.by_kind[kind_index(f.kind)] += 1;
-    }
-    post.operands_one_sided = comparison.operands_one_sided;
     // Rule S (§4.5, WP-291): the post-image's sides from a parse of its
     // own through the same entries as step 1's (G3), when the pre-image
     // gave a side.
     let post_sites = match through.as_ref() {
         Some(t) if pre_image.sites.sides.iter().any(|(_, s)| s.is_ok()) => {
             let overlay = t.loaded.overlay();
-            let (pre_sites, sites) = (&pre_image.sites, &declared_sites);
+            let (pre_sites, sites) = (&pre_image.sites, declared_sites);
             let f = |input: &slip_digest::Input<'_>, tokens: slip_kiln::Tokens<'_>| {
                 crate::verify_sites::post_sites(input, tokens, pre_sites, sites, overlay)
             };
@@ -471,6 +464,16 @@ fn compare_live(
     post.outcome = crate::verify_sites::tier_with_sites(&comparison.findings, &decided, |f| {
         tier(f, &g, &pre_image, &pre.shard.counters, &post)
     });
+    // Keep concrete mismatches for diagnosis. An invalid place also
+    // bars a verified tier or a waiver through another, valid site.
+    if unmappable && !matches!(post.outcome, Some(Err(_))) {
+        post.outcome = None;
+        return unverifiable_now(post, "unmappable_place");
+    }
+    for f in &comparison.findings {
+        post.by_kind[kind_index(f.kind)] += 1;
+    }
+    post.operands_one_sided = comparison.operands_one_sided;
     post.counters.extend(crate::verify_sites::counters(accepted, &decided));
     // WP-279: what the tier did not waive, and each indeterminate
     // finding's cause; informational, read by no verdict.
@@ -562,6 +565,12 @@ fn compare_live(
                         };
                         locate::site_difference(f, before, &post_side, why);
                     }
+                }
+            }
+            if !walk.ladders {
+                for place in v.findings.iter_mut().filter_map(|f| f.location.as_mut()) {
+                    place.pre.source = None;
+                    place.post.source = None;
                 }
             }
             locate::fill_one_sided(&mut one_sided, locate_n, pre_side.as_ref(), Some(&post_side));
@@ -904,7 +913,7 @@ fn step_1(
     walk: VerifyWalk<'_>,
     round: u64,
     detail: Detail<'_>,
-    diagnostics: Option<&mut Vec<MigrationDiagnostic>>,
+    diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
 ) -> Result<Step1, String> {
     match walk.params.image.overlay_of() {
         None => post_walk(walk, round, detail),
@@ -962,7 +971,7 @@ fn overlay_walk(
     mut loaded: Loaded<'_>,
     round: u64,
     detail: Detail<'_>,
-    mut diagnostics: Option<&mut Vec<MigrationDiagnostic>>,
+    mut diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
 ) -> Result<Step1, String> {
     let (params, observer, existing_openings) = (walk.params, walk.observer, walk.active_openings);
     // §5.1: start with the pre shard's inputs, or all overlay files
@@ -1084,7 +1093,22 @@ fn overlay_walk(
             shard.binding = Some(binding(params));
         }
         let Some((missing, walked)) = ran else {
-            // No parse happened (a command the front end rejects).
+            // A stopped parse gives input identities but never runs the
+            // walk. As in the completed case, retry only for files this
+            // parse actually reached, including aliases of replacements.
+            if let Some(slip_kiln::diagnostics::Capture::Ladder(unit)) = &mut diagnostics
+                && let Some(inputs) = &shard.inputs
+            {
+                let entries: Vec<_> = inputs
+                    .iter()
+                    .filter_map(|f| loaded.entry_of(&f.path))
+                    .filter(|&i| !loaded.is_gone(i))
+                    .collect();
+                let added = loaded.load_indices(store, &mut entries.into_iter())?;
+                if retry_stopped_overlay(unit, added != 0, stop) {
+                    continue;
+                }
+            }
             return Ok((shard, None));
         };
         if !missing.is_empty() && !stop {
@@ -1185,6 +1209,19 @@ impl PostWitness {
             }
         })
     }
+}
+
+// A stopped parse of an incomplete overlay cannot supply final locations.
+// A retry starts with a fresh capture, even if the parse limit prevents it.
+fn retry_stopped_overlay(
+    unit: &mut slip_kiln::diagnostics::UnitEvidence,
+    added: bool,
+    stop: bool,
+) -> bool {
+    if added {
+        unit.diagnostics.clear();
+    }
+    added && !stop
 }
 
 fn file_identity(path: &[u8]) -> Option<(u64, u64)> {
@@ -2128,6 +2165,7 @@ fn key_facts_of(
             debug_assert_eq!(*key, o.key, "outcome_keys follows all_causes");
             outcome::KeyFacts {
                 key: *key,
+                pending_defaults: o.pending_defaults.clone(),
                 kinds: o.kinds.clone(),
                 causes: causes.iter().map(ToString::to_string).collect(),
                 subst_kind: o.subst_kind.to_owned(),
@@ -3181,6 +3219,141 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn wp465_stopped_parse_discards_provisional_evidence_at_overlay_limit() {
+        use slip_kiln::diagnostics::{Diagnostic, UnitEvidence};
+        let mut unit = UnitEvidence {
+            cut_short: true,
+            diagnostics: vec![Diagnostic { message: "provisional".into(), sites: vec![] }],
+        };
+        assert!(!retry_stopped_overlay(&mut unit, false, true));
+        assert_eq!(unit.diagnostics.len(), 1);
+        let mut retried = unit.clone();
+        assert!(retry_stopped_overlay(&mut retried, true, false));
+        assert!(!retry_stopped_overlay(&mut unit, true, true));
+        assert!(unit.cut_short && unit.diagnostics.is_empty());
+    }
+
+    fn stopped_overlay(
+        dir: &Path,
+        store: &Store,
+    ) -> (Job, Image, slip_model::overlay::OverlayFile) {
+        use crate::worker::MapTask;
+        use slip_exec::worker::Task;
+        use slip_model::overlay::{Content, OverlayFile};
+
+        let content =
+            |bytes: &[u8]| Content { size: bytes.len() as u64, content: content_digest(bytes) };
+        let file = |name: &str, pre: &[u8], post: &[u8]| {
+            let path = dir.join(name);
+            std::fs::write(&path, pre).unwrap();
+            store.publish_blob(post).unwrap();
+            OverlayFile {
+                path: path.into_os_string().into_vec(),
+                pre: content(pre),
+                post: content(post),
+                spans: vec![],
+            }
+        };
+        let main = file("a.cpp", b"int a;\n", b"#include \"new.h\"\nint a;\n");
+        let header = file(
+            "new.h",
+            b"int x = disk_error;\n#include \"wp465_missing.h\"\n",
+            b"int x = overlay_error;\n#include \"wp465_missing.h\"\n",
+        );
+        let command = Command {
+            directory: dir.as_os_str().as_bytes().to_vec(),
+            argv: vec![b"c++".to_vec(), b"-std=c++20".to_vec(), main.path.clone()],
+            env: vec![],
+        };
+        let mut job = Job {
+            store: store.root().as_os_str().as_bytes().to_vec(),
+            plan: Digest([1; 32]),
+            phase: Phase::Map,
+            round: 1,
+            observer: Observer {
+                id: command.observer_id(),
+                command,
+                language: Language::Cxx,
+                main: FileRef {
+                    path: main.path.clone(),
+                    size: main.pre.size,
+                    content: main.pre.content,
+                },
+                cost_hint: 1,
+                origins: vec![Origin { configuration: 0, entry: 0 }],
+            },
+            transform: None,
+            post: None,
+            files: None,
+            base_image: None,
+        };
+        let pre = MapTask::new().run(&job).unwrap();
+        assert_eq!(pre.outcome.status, Status::Ok);
+        assert!(pre.inputs.as_ref().unwrap().iter().all(|f| f.path != header.path));
+        store.publish_shard(&job.plan, Phase::Map, 1, &job.observer.id, &pre.to_bytes()).unwrap();
+        job.phase = Phase::Verify;
+        let overlay = Overlay {
+            edits: Digest([2; 32]),
+            files: vec![main, header.clone()],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        };
+        overlay.validate().unwrap();
+        let id = content_id(&overlay.to_bytes()).unwrap();
+        let image = Image::overlay(id, std::sync::Arc::new(overlay));
+        (job, image, header)
+    }
+
+    // WP-465, spec/verify.md §5.1. The edit introduces an include, so the
+    // first parse sees the header on disk. Both versions stop the parser
+    // after a diagnostic with a written site, but only the overlay's sites
+    // can be used for blame.
+    #[test]
+    fn wp465_stopped_overlay_at_loading_limit_discards_only_provisional_sites() {
+        use slip_kiln::diagnostics::{Capture, UnitEvidence};
+
+        let (dir, store) = test_store("wp465-loading-limit");
+        let dir = dir.canonicalized().unwrap();
+        let (job, image, header) = stopped_overlay(&dir, &store);
+        let declared_id = store.publish_declared(&Declared::none().to_bytes()).unwrap();
+        for (limit, expected) in [(1, header.pre), (2, header.post)] {
+            let params = Params {
+                closed_world: false,
+                pre: 1,
+                declared: Declared::none(),
+                declared_id,
+                image: image.clone().with_loading_limit(limit),
+                limit: 64,
+                locate: 16,
+            };
+            let mut capture = Capture::Ladder(UnitEvidence::default());
+            let shard = verify_caching_diagnostics(
+                &store,
+                &job,
+                &params,
+                &crate::verify_sites::Sites::default(),
+                &mut HashSet::new(),
+                Some(&mut capture),
+            )
+            .unwrap();
+            assert_eq!(shard.outcome.status, Status::Diagnosed);
+            assert_eq!(shard.outcome.errors, 2);
+            let input = shard.inputs.unwrap().into_iter().find(|f| f.path == header.path).unwrap();
+            assert_eq!(input.content, expected.content);
+            let Capture::Ladder(unit) = capture else { unreachable!() };
+            assert!(unit.cut_short);
+            if limit == 1 {
+                assert!(unit.diagnostics.is_empty(), "provisional sites escaped: {unit:?}");
+            } else {
+                assert_eq!(unit.diagnostics.len(), 2);
+                assert!(unit.diagnostics[0].sites.iter().any(|s| s.file == input && s.lo == 8));
+            }
+        }
+    }
+
     fn test_target_tmp() -> PathBuf {
         let exe = std::env::current_exe().unwrap();
         exe.parent().and_then(Path::parent).and_then(Path::parent).unwrap().join("tmp")
@@ -3231,11 +3404,13 @@ mod tests {
             locate: 1,
         };
         let walk = VerifyWalk {
+            ladders: false,
             store: &store,
             params: &params,
             observer: &observer,
             pre: None,
             active_openings: &[],
+            declared_sites: &crate::verify_sites::Sites::default(),
             work: &mut slip_model::VerifyWork::default(),
         };
         let (shard, judged) = step_1(&store, walk, 0, Detail::None, None).unwrap();
@@ -3459,6 +3634,7 @@ mod tests {
             let all = (1..=n).map(|k| (d(k), causes.to_vec())).collect();
             let keys = (1..=n)
                 .map(|k| OutcomeKey {
+                    pending_defaults: vec![],
                     key: d(k),
                     kinds: vec![KeyKind::Substitution],
                     subst_kind: "default_arg",

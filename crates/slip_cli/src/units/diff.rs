@@ -109,7 +109,7 @@ fn replay(
     }
     let job =
         Post { pre: binding.pre, declared: binding.declared, image: PostImage::Overlay(overlay) };
-    let (_, _, params) = worker::make_params(store, &job, 0, 0, false, None).map_err(input)?;
+    let (_, _, params, _) = worker::make_params(store, &job, 0, 0, false, None).map_err(input)?;
     let declared = &params.declared;
     if declared.rules_id() != verdict.rules {
         return Err(input(format!(

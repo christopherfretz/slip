@@ -324,6 +324,47 @@ mod tests {
     }
 
     #[test]
+    fn wp471_a_known_post_definition_cannot_repair_an_unknown_survey() {
+        let overlay = image(16, 16, 0);
+        let after = group();
+        let mut before = after.clone();
+        assert!(before.matches(&after, &overlay));
+        before.unknown = true;
+        assert!(!before.matches(&after, &overlay));
+    }
+
+    #[test]
+    fn wp471_pending_requires_one_applied_span_across_opener_and_definition() {
+        let row = group();
+        let mut overlay = image(8, 10, 2);
+        assert!(matches!(row.source(&overlay), Source::Pending { lo: 8, hi: 10, .. }));
+        // A second write touches the opener, so neither edit alone
+        // explains the new pending row.
+        overlay.files[0].spans.push(OverlaySpan {
+            pre_lo: 26,
+            pre_hi: 28,
+            post_lo: 26,
+            post_hi: 28,
+        });
+        assert!(matches!(row.source(&overlay), Source::Missing));
+    }
+
+    #[test]
+    fn wp471_pending_requires_causes_and_coordinates_on_both_sides() {
+        let overlay = image(8, 10, 2);
+        let untouched = image(16, 16, 0);
+        let known = group();
+        let empty = Group { causes: vec![], ..group() };
+        assert!(!empty.matches(&empty, &untouched));
+        for (line, column) in [(0, 1), (3, 0)] {
+            let incomplete = Group { line, column, ..group() };
+            assert!(!known.matches(&incomplete, &untouched));
+            assert!(!incomplete.matches(&known, &untouched));
+            assert!(matches!(incomplete.source(&overlay), Source::Missing));
+        }
+    }
+
+    #[test]
     fn wp477_no_opener_cannot_carry_or_blame_an_owned_definition() {
         let overlay = image(8, 10, 2);
         let mut row = group();
