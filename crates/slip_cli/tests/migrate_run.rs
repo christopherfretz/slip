@@ -3460,3 +3460,6 @@ fn wp496_patch_failure_preserves_the_last_round() {
     assert_eq!(get_str(&last, "stop_reason"), Some("refusal_free"));
     assert_eq!(get_u64(&last, "movers"), Some(1));
 }
+
+#[path = "migrate_run/zz_review_309_r6.rs"]
+mod zz_review_309_r6;
