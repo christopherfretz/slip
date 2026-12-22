@@ -147,6 +147,21 @@ pub fn normalise(
     arguments: &[String],
     file: &str,
 ) -> Result<Normalised, Exclusion> {
+    normalise_entry(directory, arguments, file, false)
+}
+
+/// Preserve the compilation database's command and its one matching input.
+/// Only Kiln decides if the excluded command can be preprocessed.
+pub fn for_preprocessing(entry: &crate::database::Entry) -> Result<Normalised, Exclusion> {
+    normalise_entry(&entry.directory, &entry.arguments, &entry.file, true)
+}
+
+fn normalise_entry(
+    directory: &str,
+    arguments: &[String],
+    file: &str,
+    preprocess: bool,
+) -> Result<Normalised, Exclusion> {
     let arguments = rsp::expand(Path::new(directory), arguments)?;
 
     // Step 1: launchers.
@@ -182,7 +197,8 @@ pub fn normalise(
         })
         .collect();
     for item in &items {
-        if let Item::Option(option) = item
+        if !preprocess
+            && let Item::Option(option) = item
             && (is_action(option) || (*option == VERBOSE && inputs.is_empty()))
         {
             return Err(exclude(
@@ -205,7 +221,8 @@ pub fn normalise(
             ));
         }
     };
-    if let Some(extension) = Path::new(input).extension()
+    if !preprocess
+        && let Some(extension) = Path::new(input).extension()
         && extension.to_str().is_some_and(|e| NOT_SOURCE_EXTENSIONS.contains(&e))
     {
         return Err(exclude(Reason::NotACompile, format!("input `{input}` is not a source file")));

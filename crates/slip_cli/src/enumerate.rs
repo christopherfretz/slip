@@ -316,6 +316,10 @@ pub(crate) fn run(
     let map_run_id = latest_map_run_id(store, plan_id)?;
     let files_id = content_digest(&files.to_bytes());
 
+    // Ensure SIGTERM/SIGINT returns held jobserver tokens even for read-only
+    // commands (`slip declare`, `slip units`) that do not install a store lock
+    // cleanup handler (idempotent if the caller already installed one).
+    slip_exec::signals::install(Box::new(|| {}));
     let (threads, held_tokens) = acquire_tokens(jobs);
 
     // Phase 0: read round-0 map shards for EVERY observer of the plan.

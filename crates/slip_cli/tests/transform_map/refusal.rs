@@ -177,15 +177,17 @@ fn wp291_refused_sites_by_observer() {
         );
         shard
     };
+    // A direct holder may clear independently of a refused derived
+    // definition. It never consumes the 256-specialisation budget.
     for (file, finding, accepted) in [
-        ("src/query.cpp", "query<", 0),
+        ("src/query.cpp", "query<", 1),
         ("src/dep.cpp", "dep<int>(int)::<definition>", 0),
         ("src/zero.cpp", "zero<int>(int)::<definition>", 0),
         ("src/unwrap.cpp", "unwrap<int>(int)::<definition>", 0),
-        ("src/partial.cpp", "box<int *>::get()::<definition>", 1),
+        ("src/partial.cpp", "box<int *>::get()::<definition>", 2),
         ("src/operand.cpp", "operand<int>(int)::<definition>", 0),
-        ("src/default.cpp", "", 0),
-        ("src/budget.cpp", "", 256),
+        ("src/default.cpp", "", 1),
+        ("src/budget.cpp", "", 257),
     ] {
         if !finding.is_empty() {
             let verdict = observer(file).verdict.as_ref().unwrap();
@@ -200,14 +202,14 @@ fn wp291_refused_sites_by_observer() {
         }
         assert_eq!(counter(observer(file), "verify.sites.accepted"), accepted, "{file}");
     }
-    for (file, reason, consequences) in [
-        ("src/query.cpp", "pack", 1),
-        ("src/dep.cpp", "under_dependent", 1),
-        ("src/operand.cpp", "derived_differs", 0),
-        ("src/budget.cpp", "budget", 1),
+    for (file, reason, refusals, consequences) in [
+        ("src/query.cpp", "pack", 1, 1),
+        ("src/dep.cpp", "under_dependent", 2, 1),
+        ("src/operand.cpp", "derived_differs", 2, 0),
+        ("src/budget.cpp", "budget", 1, 1),
     ] {
         let shard = observer(file);
-        assert_eq!(counter(shard, &format!("verify.sites.refused.{reason}")), 1, "{file}");
+        assert_eq!(counter(shard, &format!("verify.sites.refused.{reason}")), refusals, "{file}");
         assert_eq!(counter(shard, "verify.findings.consequence"), consequences, "{file}");
     }
     assert_eq!(counter(observer("src/partial.cpp"), "verify.outcome.waived"), 0);
@@ -219,7 +221,7 @@ fn wp291_refused_sites_by_observer() {
 /// Condition 5 refuses the observer's site when that derived key appears.
 fn wp291_w4_a_specialisation_on_one_side_only_is_refused(shard: &slip_model::Shard) {
     assert!(counter(shard, "verify.derived.only_post") > 0);
-    assert_eq!(counter(shard, "verify.sites.refused.one_sided_specialisation"), 1);
+    assert_eq!(counter(shard, "verify.sites.refused.one_sided_specialisation"), 2);
     assert_eq!(counter(shard, "verify.sites.accepted"), 0);
 }
 
@@ -266,8 +268,10 @@ int ua() {{ return lib::{call}(1); }}
     assert_eq!(s.check.code(), Some(1));
     let shards = verify_shards(&t);
     assert_eq!(shards.len(), cases.len());
+    // The direct holder joins the two derived keys. It lacks a
+    // complete node across the include and otherwise sees the lambda.
     for (file, pack, missing, generic) in
-        [("src/pack.cpp", 1, 1, 0), ("src/plain.cpp", 0, 2, 0), ("src/control.cpp", 0, 0, 2)]
+        [("src/pack.cpp", 1, 2, 0), ("src/plain.cpp", 0, 3, 0), ("src/control.cpp", 0, 0, 3)]
     {
         let shard = super::site_observer(&shards, &t, file);
         assert_eq!(counter(shard, "verify.sites.accepted"), 0, "{file}");

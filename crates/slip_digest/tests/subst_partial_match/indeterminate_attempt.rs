@@ -83,6 +83,7 @@ fn key_facts(out: &Output) -> Vec<KeyFacts> {
         .zip(&out.outcome_keys)
         .map(|((key, causes), o)| KeyFacts {
             key: *key,
+            pending_defaults: o.pending_defaults.clone(),
             kinds: o.kinds.clone(),
             causes: causes.iter().map(ToString::to_string).collect(),
             subst_kind: o.subst_kind.to_owned(),
