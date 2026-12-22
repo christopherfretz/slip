@@ -1,5 +1,6 @@
 //! Build the actual image before the search looks into its judgments.
 use super::*;
+use image::Refused;
 
 pub(super) struct Prepared {
     pub id: protocol::ImageId,
@@ -14,6 +15,17 @@ pub(super) struct Prepared {
     pub frame: Frame,
     pub holds: BTreeMap<Digest, Hold>,
     pub unchanged: bool,
+}
+
+/// The edits of a selection, before any image is built.
+struct Selected {
+    set_id: Digest,
+    set: EditSet,
+    unchanged: bool,
+    holds: BTreeMap<Digest, Hold>,
+    applied: BTreeSet<Digest>,
+    /// Absent when the offers of the plan stand.
+    offers: Option<Offers>,
 }
 
 impl Engine<'_, '_> {
@@ -40,11 +52,10 @@ impl Engine<'_, '_> {
         Ok(failure.is_none().then_some(offers))
     }
 
-    /// The image of the projection's rungs. The error is a ladder stop.
-    pub(super) fn prepare(
+    fn select(
         &mut self,
         initial: Option<Digest>,
-    ) -> Result<std::result::Result<Prepared, &'static str>> {
+    ) -> Result<std::result::Result<Selected, Refused>> {
         let basis = self.basis;
         let (set_id, set, unchanged) = match self.p.edits(basis, initial)? {
             Ok(edits) => edits,
@@ -61,10 +72,32 @@ impl Engine<'_, '_> {
         let rechecked = if applied.is_empty() {
             None
         } else {
-            let Some(offers) = self.rechecked(&applied)? else { return Ok(Err("pass_abandoned")) };
+            let Some(offers) = self.rechecked(&applied)? else {
+                let why = "a definition is not the one that was planned".into();
+                return Ok(Err(Refused { stop: "pass_abandoned", why }));
+            };
             Some(offers)
         };
-        let offers = rechecked.as_ref().unwrap_or(self.offers);
+        Ok(Ok(Selected { set_id, set, unchanged, holds, applied, offers: rechecked }))
+    }
+
+    /// Why the projection's rungs have no image, if they have none.
+    pub(super) fn refused(&mut self) -> Result<Option<String>> {
+        Ok(self.select(None)?.err().map(|refused| refused.why))
+    }
+
+    /// The image of the projection's rungs.
+    pub(super) fn prepare(
+        &mut self,
+        initial: Option<Digest>,
+    ) -> Result<std::result::Result<Prepared, Refused>> {
+        let basis = self.basis;
+        let selected = match self.select(initial)? {
+            Ok(selected) => selected,
+            Err(why) => return Ok(Err(why)),
+        };
+        let Selected { set_id, set, unchanged, holds, applied, offers } = selected;
+        let offers = offers.as_ref().unwrap_or(self.offers);
         let built =
             self.p.build(basis, offers, (set_id, &set, unchanged), &applied, self.declare)?;
         let Built { overlay_id, overlay, lines, sites, choices, declared, declared_id } = built;

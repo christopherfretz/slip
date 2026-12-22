@@ -12,14 +12,41 @@ pub(super) struct Built {
     pub declared_id: Digest,
 }
 
+/// Why a selection has no usable set of edits.
+pub(super) struct Refused {
+    pub stop: &'static str,
+    /// The reducer's first refusals, by cause and place.
+    pub why: String,
+}
+
+impl From<&'static str> for Refused {
+    fn from(stop: &'static str) -> Self {
+        Self { stop, why: stop.into() }
+    }
+}
+
+impl Refused {
+    fn of(set: &EditSet) -> Self {
+        let path = |file: u64| String::from_utf8_lossy(&set.files[file as usize].path);
+        let ranges = set.refusals.iter().map(|r| match r.file {
+            Some(file) => format!("{} at {}+{}..{}", r.cause.name(), path(file), r.lo, r.hi),
+            None => r.cause.name().to_owned(),
+        });
+        let inserts = set.insertions.refusals.iter();
+        let inserts = inserts.map(|r| format!("{} at {}+{}", r.cause.name(), path(r.file), r.at));
+        let why: Vec<_> = ranges.chain(inserts).take(8).collect();
+        Self { stop: "pass_abandoned", why: why.join("; ") }
+    }
+}
+
 impl Projection {
     /// The edits of the chosen rungs, and whether they leave every file as
-    /// it was. The error is the stop of a selection with no usable set.
+    /// it was.
     pub(super) fn edits(
         &self,
         basis: &Basis<'_>,
         initial: Option<Digest>,
-    ) -> Result<std::result::Result<(Digest, EditSet, bool), &'static str>> {
+    ) -> Result<std::result::Result<(Digest, EditSet, bool), Refused>> {
         let (id, set) = if let Some(first_id) = initial {
             (first_id, basis.ordinary.clone())
         } else {
@@ -46,9 +73,9 @@ impl Projection {
                 || !set.refusals.is_empty()
                 || !set.insertions.refusals.is_empty())
         {
-            return Ok(Err("pass_abandoned"));
+            return Ok(Err(Refused::of(&set)));
         }
-        Ok(if unchanged && banked { Err("no_advance") } else { Ok((id, set, unchanged)) })
+        Ok(if unchanged && banked { Err("no_advance".into()) } else { Ok((id, set, unchanged)) })
     }
 
     pub(super) fn build(

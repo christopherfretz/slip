@@ -125,6 +125,8 @@ struct Engine<'a, 'b> {
     /// Every file that some image changed.
     written: BTreeSet<Vec<u8>>,
     inputs: BTreeMap<Digest, Rc<BTreeSet<Vec<u8>>>>,
+    /// Steps that no image can take, with the last reason.
+    unavailable: BTreeMap<Delta, String>,
     /// Rejecting readers that the search did not select.
     outside: BTreeSet<Digest>,
 }
@@ -167,7 +169,7 @@ impl protocol::Driver for Engine<'_, '_> {
     }
 
     fn propose(&mut self, c: &Control, ledger: &protocol::Ledger) -> Result<Vec<Unit>> {
-        Ok(self.next_units(&c.judgment.evidence, ledger))
+        self.next_units(&c.judgment.evidence, ledger)
     }
 
     fn project(&mut self, c: &Control, units: &[Unit]) -> Result<Option<Prepared>> {
@@ -210,18 +212,22 @@ pub(super) fn run(
         steps: BTreeMap::new(),
         written: BTreeSet::new(),
         inputs: BTreeMap::new(),
+        unavailable: BTreeMap::new(),
         outside: BTreeSet::new(),
     };
-    let first =
-        if complete { engine.prepare(Some(first_id))? } else { Err("incomplete_verification") };
+    let first = if complete {
+        engine.prepare(Some(first_id))?
+    } else {
+        Err("incomplete_verification".into())
+    };
     let searched = match first {
         Ok(first) => {
             let readers = basis.selected.iter().map(|o| o.id.0).collect();
             Ok(protocol::run(&mut engine, first, readers, basis.args.judge_rounds)?)
         }
-        Err(why) => Err(why),
+        Err(why) => Err(why.stop),
     };
-    let Engine { counts, judges, outside, .. } = engine;
+    let Engine { counts, judges, outside, unavailable, steps, .. } = engine;
     let (mut winner, mut held, mut gate) = (None, BTreeMap::new(), None);
     let mut refutations = Vec::new();
     let mut trace = Value::Null;
@@ -232,6 +238,11 @@ pub(super) fn run(
             if let Value::Object(fields) = &mut trace {
                 let outside = outside.iter().map(|id| Value::Str(id.to_string())).collect();
                 fields.push(("outside_readers".into(), Value::Array(outside)));
+                let steps = unavailable.iter().map(|(delta, why)| {
+                    let (at, _) = &steps[delta];
+                    json_obj(vec![("site", blame::location(at)), ("why", Value::Str(why.clone()))])
+                });
+                fields.push(("unavailable_steps".into(), Value::Array(steps.collect())));
             }
             let mut stop = result.stop.as_str();
             if let Some(c) = result.control.take() {

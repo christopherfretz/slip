@@ -1,5 +1,6 @@
 use super::*;
 use slip_reduce::ladder::{Piece, Proposal};
+use std::collections::VecDeque;
 
 const ENTITY: Digest = Digest([1; 32]);
 
@@ -52,4 +53,34 @@ fn wp584_a_step_id_does_not_change_with_the_choice() {
     assert!(p.ladders.retry(&at(10), &second));
     assert_eq!(p.ladders.sites[&at(10)].chosen(), &second);
     assert_eq!(proposals::site_id(&p.ladders, &at(10), &second), before);
+}
+
+/// A step that no image can take is left out with its reason. The site's
+/// next step takes its place, and the other sites' steps are all offered.
+#[test]
+fn wp584_an_unavailable_step_does_not_hold_up_the_others() {
+    let sites = [vec![10, 11], vec![20], vec![30, 31], vec![40]].map(VecDeque::from).to_vec();
+    let mut asked = 0;
+    let (taken, left) = proposals::fit(sites, |steps| {
+        asked += 1;
+        let bad = steps.iter().find(|s| [10, 40].contains(*s));
+        Ok(bad.map(|s| format!("overlap at {s}")))
+    })
+    .unwrap();
+    assert_eq!(taken, [11, 20, 30]);
+    assert_eq!(left, [(10, "overlap at 10".into()), (40, "overlap at 40".into())]);
+    assert!(asked > 1);
+}
+
+/// All steps are asked about at once, and a site without one is no error.
+#[test]
+fn wp584_steps_that_fit_take_one_question() {
+    let sites = [vec![10, 11], vec![], vec![20]].map(VecDeque::from).to_vec();
+    let mut asked = 0;
+    let fits = proposals::fit(sites, |_| {
+        asked += 1;
+        Ok(None)
+    });
+    let (taken, left) = fits.unwrap();
+    assert_eq!((taken, left.len(), asked), (vec![10, 20], 0, 1));
 }

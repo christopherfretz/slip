@@ -1308,7 +1308,7 @@ impl Projection {
             let (id, set, unchanged) = match self.edits(basis, initial.take())? {
                 Ok(edits) => edits,
                 Err(why) => {
-                    stop = why;
+                    stop = why.stop;
                     break;
                 }
             };
