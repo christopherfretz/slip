@@ -250,7 +250,8 @@ impl Roles {
         // component in another. Keep every binding, even on a fork.
         let qualifiers = self.qualifiers.get_or_insert_with(|| {
             let mut refs = Qualifiers::default();
-            for (_, r) in ast.written_refs.iter() {
+            let mut holders = super::holder::HolderCache::default();
+            for (reference, r) in ast.written_refs.iter() {
                 if r.role == RefRole::Nns && r.range.lo.is_macro() {
                     refs.bindings.entry(r.range.lo).or_default().insert(r.entity);
                 }
@@ -262,12 +263,15 @@ impl Roles {
                         if q.range.lo.is_macro() {
                             let ds = refs.declarators.entry(q.range.lo).or_default();
                             ds.extend(r.entity);
-                            ds.extend(r.enclosing.filter(|&d| {
-                                !matches!(
-                                    ast.decls.get(d).kind(),
-                                    DeclKind::Namespace | DeclKind::TranslationUnit
-                                )
-                            }));
+                            ds.extend(
+                                super::holder::lexical_writer_of(ast, reference, &mut holders)
+                                    .filter(|&d| {
+                                        !matches!(
+                                            ast.decls.get(d).kind(),
+                                            DeclKind::Namespace | DeclKind::TranslationUnit
+                                        )
+                                    }),
+                            );
                         }
                         link = q.qualifier.link();
                     }

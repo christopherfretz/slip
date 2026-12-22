@@ -211,6 +211,33 @@ fn unkeyable_rank(u: &UnkeyableStreamEntry) -> (u64, &[u8], &[u8], u64, u64, Opt
     (u.first, &u.file, &u.through, u.line, u.column, u.rule, &u.name)
 }
 
+/// Match a moving declaration with every stationary declaration of
+/// the same entity, once per key. Both streams are sorted by their
+/// selected key. A split joins on the pre-image key, including when
+/// the only available evidence comes from the applied opening writes.
+pub fn ownership_joins<'a, M, F>(
+    made: &'a [M],
+    fixed: &'a [F],
+    moving: fn(&M) -> Digest,
+    stationary: fn(&F) -> Digest,
+) -> impl Iterator<Item = (&'a [M], &'a [F])> {
+    let mut made = made.chunk_by(move |a, b| moving(a) == moving(b)).peekable();
+    let mut fixed = fixed.chunk_by(move |a, b| stationary(a) == stationary(b)).peekable();
+    std::iter::from_fn(move || {
+        loop {
+            match moving(&made.peek()?[0]).cmp(&stationary(&fixed.peek()?[0])) {
+                std::cmp::Ordering::Less => {
+                    made.next();
+                }
+                std::cmp::Ordering::Greater => {
+                    fixed.next();
+                }
+                std::cmp::Ordering::Equal => return Some((made.next()?, fixed.next()?)),
+            }
+        }
+    })
+}
+
 /// Merge-joins one sorted `made` stream with one sorted `fixed` stream.
 fn join_stream(
     kind: ConflictKind,
@@ -228,74 +255,42 @@ fn join_stream(
         "fold_part: fixed stream is not sorted by key"
     );
     let mut out = Vec::new();
-    let (mut mi, mut fi) = (0usize, 0usize);
-    while mi < made.len() && fi < fixed.len() {
-        match made[mi].join_key.cmp(&fixed[fi].key) {
-            std::cmp::Ordering::Less => {
-                let k = made[mi].join_key;
-                while mi < made.len() && made[mi].join_key == k {
-                    mi += 1;
-                }
-            }
-            std::cmp::Ordering::Greater => {
-                let k = fixed[fi].key;
-                while fi < fixed.len() && fixed[fi].key == k {
-                    fi += 1;
-                }
-            }
-            std::cmp::Ordering::Equal => {
-                let key = made[mi].join_key;
-                let m_start = mi;
-                while mi < made.len() && made[mi].join_key == key {
-                    mi += 1;
-                }
-                let f_start = fi;
-                while fi < fixed.len() && fixed[fi].key == key {
-                    fi += 1;
-                }
-                let m_run = &made[m_start..mi];
-                let f_run = &fixed[f_start..fi];
+    for (m_run, f_run) in ownership_joins(made, fixed, |v| v.join_key, |v| v.key) {
+        let key = m_run[0].join_key;
+        let best_m = m_run
+            .iter()
+            .min_by(|a, b| made_rank(a).cmp(&made_rank(b)))
+            .expect("non-empty made run");
+        let m_obs =
+            m_run.iter().fold(0u64, |acc, e| acc.saturating_add(e.observers)).min(folded_observers);
 
-                let best_m = m_run
-                    .iter()
-                    .min_by(|a, b| made_rank(a).cmp(&made_rank(b)))
-                    .expect("non-empty made run");
-                let m_obs = m_run
-                    .iter()
-                    .fold(0u64, |acc, e| acc.saturating_add(e.observers))
-                    .min(folded_observers);
+        let best_f = f_run
+            .iter()
+            .min_by(|a, b| fixed_rank(a).cmp(&fixed_rank(b)))
+            .expect("non-empty fixed run");
+        let f_obs =
+            f_run.iter().fold(0u64, |acc, e| acc.saturating_add(e.observers)).min(folded_observers);
 
-                let best_f = f_run
-                    .iter()
-                    .min_by(|a, b| fixed_rank(a).cmp(&fixed_rank(b)))
-                    .expect("non-empty fixed run");
-                let f_obs = f_run
-                    .iter()
-                    .fold(0u64, |acc, e| acc.saturating_add(e.observers))
-                    .min(folded_observers);
-
-                out.push(OwnershipConflict {
-                    made_key: best_m.made_key,
-                    kind,
-                    key,
-                    name: best_f.name.clone(),
-                    made_file: best_m.file.clone(),
-                    made_line: best_m.line,
-                    made_column: best_m.column,
-                    made_rule: best_m.rule,
-                    made_first: best_m.first,
-                    made_first_main: main_of(best_m.first),
-                    made_observers: m_obs,
-                    fixed_file: best_f.file.clone(),
-                    fixed_through: best_f.through.clone(),
-                    fixed_line: best_f.line,
-                    fixed_column: best_f.column,
-                    fixed_first: best_f.first,
-                    fixed_first_main: main_of(best_f.first),
-                    fixed_observers: f_obs,
-                });
-            }
-        }
+        out.push(OwnershipConflict {
+            made_key: best_m.made_key,
+            kind,
+            key,
+            name: best_f.name.clone(),
+            made_file: best_m.file.clone(),
+            made_line: best_m.line,
+            made_column: best_m.column,
+            made_rule: best_m.rule,
+            made_first: best_m.first,
+            made_first_main: main_of(best_m.first),
+            made_observers: m_obs,
+            fixed_file: best_f.file.clone(),
+            fixed_through: best_f.through.clone(),
+            fixed_line: best_f.line,
+            fixed_column: best_f.column,
+            fixed_first: best_f.first,
+            fixed_first_main: main_of(best_f.first),
+            fixed_observers: f_obs,
+        });
     }
     out
 }

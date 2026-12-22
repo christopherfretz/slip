@@ -68,26 +68,129 @@ template<class T> int call(T t) { return legacy::pick(t); }
     check(&summary, 1, 6, 14.3, &[("S3:policy", 5), ("-:stay_not_honoured", 1)]);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { inline int spare()"), "{patch}");
+    let stay = fs::read_to_string(root.join("store/stay-explain.1")).unwrap();
+    let opening = header.find("namespace legacy {\n#ifndef").unwrap();
+    assert!(
+        stay.lines().any(|line| {
+            line.starts_with("-\tstay_not_honoured\tlegacy::next()\t")
+                && line.ends_with(&format!("/t.h@{opening}"))
+        }),
+        "{stay}"
+    );
     assert!(patch.contains(" int use() { return legacy::next(); }"), "{patch}");
     assert!(!patch.contains("acme::next"), "{patch}");
 }
 
 #[test]
-#[ignore = "WP-502: A split declarator blocks an independent mover"]
 fn wp495_a_moved_definition_cannot_cover_a_held_declaration() {
     let root = test_root("wp495-partial");
     let source =
         "namespace legacy{extern int x,y;} namespace legacy{int y;} namespace legacy{int z;}\n";
     let summary =
         run_with_options(&root, "10", source, "stay legacy::x\n", &[], &["--site-ladders"]);
-    check(&summary, 1, 2, 33.3, &[("-:stay_not_honoured", 1)]);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    let round = &summary.get("rounds").unwrap().as_array().unwrap()[0];
+    let gate = round.get("publication").unwrap();
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+    assert!(gate.get("rejected").unwrap().as_array().unwrap().is_empty());
+    assert_eq!(
+        gate.get("verify_round"),
+        wp463_ladders::rows(wp463_ladders::report(&summary), "blame")
+            .last()
+            .unwrap()
+            .get("verify_round")
+    );
+    check(&summary, 1, 2, 33.3, &[("S3:policy", 1), ("S6:pin", 1)]);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(
         patch.contains(
-            "+namespace legacy{extern int x,y;} namespace acme{int y;} namespace acme{int z;}"
+            "+namespace legacy{extern int x,y;} namespace legacy{int y;} namespace acme{int z;}"
         ),
         "{patch}"
     );
+    assert_split_diagnosis(&summary, 1);
+}
+
+fn assert_split_diagnosis(summary: &Value, n: u64) {
+    use super::wp463_ladders::{report, rows};
+    let ladder = report(summary);
+    let [first, second, last] = rows(ladder, "blame") else { panic!("{ladder:?}") };
+    assert_eq!(get_u64(first, "units_refuted"), Some(0));
+    assert_eq!(get_u64(second, "units_refuted"), Some(n));
+    assert!(rows(last, "refutations").is_empty());
+    let pins = rows(ladder, "pins");
+    assert_eq!(pins.len() as u64, n);
+    for pin in pins {
+        assert_eq!(get_str(pin, "reason"), Some("diagnostic"));
+        assert_eq!(get_str(pin, "repair"), Some("hard_pin"));
+        assert_eq!(pin.get("target"), pin.get("key"));
+        assert!(pin.get("key").is_some());
+        assert_eq!(pin.get("verify_round"), second.get("verify_round"));
+    }
+    for round in [first, second] {
+        assert_eq!(get_u64(round, "sites_refuted"), Some(n));
+        for r in rows(round, "refutations") {
+            assert_eq!(get_str(r, "reason"), Some("diagnostic"));
+            assert_eq!(get_str(r, "blame"), Some("edited"));
+            let target = r.get("target").unwrap();
+            let history = rows(ladder, "sites")
+                .iter()
+                .find(|s| {
+                    s.get("path") == target.get("path")
+                        && s.get("lo") == target.get("lo")
+                        && s.get("hi") == target.get("hi")
+                })
+                .unwrap();
+            let [one, two] = rows(history, "refutations") else { panic!("{history:?}") };
+            assert_eq!(get_u64(one, "rung"), Some(1));
+            assert_eq!(get_u64(two, "rung"), Some(2));
+        }
+    }
+}
+
+#[test]
+fn wp502_split_declarator_holds_an_indivisible_neighbour_only() {
+    let root = test_root("wp502-tied");
+    let source = "namespace legacy{extern int x,y;} namespace legacy{int y,z;} namespace legacy{int spare;}\n";
+    let summary =
+        run_with_options(&root, "5", source, "stay legacy::x\n", &[], &["--site-ladders"]);
+    check(&summary, 1, 3, 25.0, &[("S3:policy", 1), ("S6:pin", 1), ("-:stay_not_honoured", 1)]);
+    assert_split_diagnosis(&summary, 1);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace legacy{extern int x,y;} namespace legacy{int y,z;} namespace acme{int spare;}"),"{patch}");
+}
+
+#[test]
+fn wp502_two_split_declarators_in_both_observer_orders() {
+    let mut expected = None;
+    for reverse in [false, true] {
+        let root = test_root("wp502-both");
+        let source = "#include \"api.h\"\n";
+        let header = "namespace legacy{extern int x,y,w;} namespace legacy{inline int y; inline int w;} namespace legacy{inline int z;}\n";
+        let summary = wp438_judge::run_configured(
+            &root,
+            "5",
+            source,
+            "stay legacy::x\n",
+            &[("api.h", header), ("b.cpp", source)],
+            &["--site-ladders"],
+            |db| {
+                if reverse {
+                    write_cdb(
+                        db.parent().unwrap(),
+                        oracle::oracle().as_command_word(),
+                        &["b.cpp", "m.cpp"],
+                    );
+                }
+            },
+        );
+        check(&summary, 1, 3, 25.0, &[("S3:policy", 1), ("S6:pin", 2)]);
+        assert_split_diagnosis(&summary, 2);
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert!(patch.contains("+namespace legacy{extern int x,y,w;} namespace legacy{inline int y; inline int w;} namespace acme{inline int z;}"),"{patch}");
+        let result = (patch, summary.get("sides").unwrap().clone());
+        assert_eq!(&result, expected.get_or_insert_with(|| result.clone()));
+    }
 }
 
 #[test]
@@ -131,4 +234,35 @@ fn wp495_a_kept_declarator_can_follow_its_moved_class() {
             && patch.contains("+using acme::A;\n void A::f() {}"),
         "{patch}"
     );
+}
+
+#[test]
+fn wp495_declaration_audit_requires_a_ladder_run_but_plain_audit_works_on_both() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/mover_writes.py");
+    for ladder in [false, true] {
+        let root = test_root("wp495-audit");
+        let options: &[&str] = if ladder { &["--site-ladders"] } else { &[] };
+        run_with_options(&root, "10", "namespace legacy {int x;}\n", "", &[], options);
+        for declarations in [false, true] {
+            let mut cmd = proc::tool("python3");
+            cmd.arg("-I").arg(&script).arg(root.join("summary.json")).arg("--slip").arg(slip_bin());
+            if declarations {
+                cmd.arg("--declarations");
+            }
+            let out = cmd.output().unwrap();
+            let err = String::from_utf8(out.stderr).unwrap();
+            if declarations && !ladder {
+                assert!(!out.status.success() && out.stdout.is_empty());
+                assert_eq!(err, "--declarations requires a ladder run (--site-ladders)\n");
+            } else {
+                assert!(out.status.success(), "{err}");
+                let audit = json::parse(&out.stdout).unwrap();
+                assert_eq!(get_u64(&audit, "movers"), Some(1));
+                assert_eq!(get_u64(&audit, "no_write"), Some(0));
+                if declarations {
+                    assert_eq!(get_u64(&audit, "missing_readers"), Some(0));
+                }
+            }
+        }
+    }
 }

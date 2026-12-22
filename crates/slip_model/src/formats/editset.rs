@@ -612,15 +612,12 @@ fn insertions_violation(x: &EditSet) -> Violation {
 fn instance_violation(x: &EditSet) -> Violation {
     let sites: BTreeSet<(u64, u64, u64)> =
         x.refusals.iter().filter_map(|r| Some((r.file?, r.lo, r.hi))).collect();
-    let at_edit = |p: &Place| {
-        x.edits.binary_search_by(|e| (e.file, e.lo, e.hi).cmp(&(p.file, p.lo, p.hi))).is_ok()
-    };
     for (i, s) in x.instances.iter().enumerate() {
         let p = &s.instance.place;
         if i > 0 && x.instances[i - 1].instance >= s.instance {
             return Some((Loc::Instance(i), "instances are not strictly ascending"));
         }
-        if !at_edit(p) && !sites.contains(&(p.file, p.lo, p.hi)) {
+        if !x.edited_instance(p) && !sites.contains(&(p.file, p.lo, p.hi)) {
             return Some((
                 Loc::Instance(i),
                 "an instance's place is the range of no edit and of no refusal of a site",
@@ -714,6 +711,42 @@ fn geometry_violation(
         }
         if e.lo < e.hi && copies.crossed_by(e.file, r) {
             return Some((i, "an edit crosses a range an edit copies"));
+        }
+    }
+    if is_flat {
+        return flat_geometry(edits);
+    }
+    None
+}
+
+/// The byte stage already expanded every carried edit. A flat set has
+/// exactly one root edit per overlay span (§8.7, N).
+fn flat_geometry(edits: &[Edit]) -> Option<(usize, &'static str)> {
+    for (i, pair) in edits.windows(2).enumerate() {
+        let [a, b] = pair else { unreachable!() };
+        if a.file == b.file {
+            if a.hi > b.lo {
+                return Some((i + 1, "flat edits must be roots"));
+            }
+            if a.hi == b.lo && a.pieces.is_empty() && b.pieces.is_empty() {
+                return Some((i + 1, "touching flat deletions must form one edit"));
+            }
+        }
+    }
+    for (i, edit) in edits.iter().enumerate() {
+        for piece in &edit.pieces {
+            let Piece::Copy(c) = piece else { continue };
+            // The first possible carried root must start in [lo, hi).
+            // An edit equal to or containing the source carries nothing.
+            let n = edits.partition_point(|e| (e.file, e.lo) < (c.file, c.lo));
+            if let Some(e) = edits.get(n)
+                && e.file == c.file
+                && e.lo < c.hi
+                && e.hi <= c.hi
+                && (e.lo, e.hi) != (c.lo, c.hi)
+            {
+                return Some((i, "a flat copy must not carry another edit"));
+            }
         }
     }
     None
@@ -869,7 +902,7 @@ fn place_violation(x: &EditSet) -> Violation {
         }
     }
     for (i, c) in x.changed.iter().enumerate() {
-        if !within(f, &c.place) || c.place.lo == c.place.hi {
+        if !within(f, &c.place) || (!x.is_flat() && c.place.lo == c.place.hi) {
             return Some((
                 Loc::Changed(i),
                 "a changed entry's place is empty or not within its file",
@@ -993,10 +1026,10 @@ fn in_force_violation(x: &EditSet) -> Violation {
         let hi = if e[i].lo < e[i].hi { e[i].hi } else { 0 };
         reach.push(before.max(hi));
     }
-    // Rows 7 and 11: every edit and every `changed` place has a byte.
+    // A projected point has no byte to share, even inside a wider edit.
     let touched = |p: &Place| {
         let n = e.partition_point(|t| (t.file, t.lo) < (p.file, p.hi));
-        n > 0 && e[n - 1].file == p.file && reach[n - 1] > p.lo
+        p.lo < p.hi && n > 0 && e[n - 1].file == p.file && reach[n - 1] > p.lo
     };
     x.changed.iter().position(|c| c.in_force != touched(&c.place)).map(|i| {
         (Loc::ChangedInForce(i), "in_force is not whether an edit shares a byte with the place")

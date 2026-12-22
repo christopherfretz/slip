@@ -12,7 +12,7 @@ use slip_reduce::ladder::{Insertion, Ladders, Range, Site};
 use super::{
     BTreeMap, Digest, DiskFileSource, DiskFiles, EditSet, Failure, KeyedShards, MigrateRule,
     Object, Phase, Result, Shard, Status, Store, Value, blame, commands, json_obj, json_u64,
-    map_to_json, observations, original_image, sweep,
+    map_to_json, observations, sweep,
 };
 
 pub(super) struct Base<'a> {
@@ -131,7 +131,7 @@ pub(super) fn compose(
             }))
         })
         .collect();
-    let empty = original_image(next.plan, next.transform);
+    let empty = EditSet::original_image(next.plan, next.transform);
     let prior = base.map_or(&empty, |b| &b.flat);
     let flat =
         slip_apply::flatten::flatten_with_rungs(prior, next, pass, &edits, &inserts, &DiskFiles)
