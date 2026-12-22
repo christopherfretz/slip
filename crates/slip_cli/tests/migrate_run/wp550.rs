@@ -258,3 +258,79 @@ fn wp550_a_routed_use_cannot_append_the_destination_beside_a_retarget() {
     }
     assert!(saw_retarget);
 }
+
+/// What each judgment of the first sweep compiled for this file, in order.
+/// A withdrawal can publish a clean result after a trial wrote nonsense.
+fn judged(root: &Path, summary: &Value, name: &str) -> Vec<String> {
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    rows(report(summary), "blame")
+        .iter()
+        .map(|pass| {
+            let id = Digest::from_hex(get_str(pass, "overlay").unwrap()).unwrap();
+            let image = store.read_object(Object::Overlay, &id).unwrap().unwrap();
+            let image = Overlay::from_bytes(&image).unwrap();
+            let Some(file) = image.files.iter().find(|f| f.path.ends_with(name.as_bytes())) else {
+                return fs::read_to_string(root.join("src").join(name)).unwrap();
+            };
+            String::from_utf8(store.read_blob(&file.post.content).unwrap().unwrap()).unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn wp550_a_retarget_replaces_the_companion_the_plan_already_wrote() {
+    // One reader sees an old opening before the directive and one does not.
+    // The plan writes the destination beside the directive, and the first
+    // judgment rejects the original name in the reader without the opening.
+    let root = test_root("wp550-planned-companion");
+    let summary = run_with_options(
+        &root,
+        "20",
+        "#include \"shared.h\"\nint m(Bits x) { return x.width; }\n",
+        "stay legacy::late\n",
+        &[
+            (
+                "shared.h",
+                "namespace legacy { struct Bits { unsigned width; }; }\n\
+                 using namespace legacy;\nnamespace legacy { int late(); }\n",
+            ),
+            ("dep/old.h", "namespace legacy { int spare(); }\n"),
+            (
+                "b.cpp",
+                "#include \"dep/old.h\"\n#include \"shared.h\"\n\
+                 int b(Bits x) { return x.width; }\n",
+            ),
+        ],
+        &["--judged-control"],
+    );
+    let images = judged(&root, &summary, "shared.h");
+    let lines: Vec<_> = images.iter().map(|text| text.lines().nth(1).unwrap()).collect();
+    assert_eq!(
+        lines,
+        [
+            "using namespace legacy; using namespace ::acme;",
+            "using namespace ::acme;",
+            "using namespace ::acme; namespace legacy { } using namespace ::legacy;",
+        ]
+    );
+}
+
+#[test]
+fn wp550_a_routed_pair_waits_for_the_retarget_of_its_directive() {
+    let root = test_root("wp550-routed-pair");
+    let summary = run_with_options(
+        &root,
+        "20",
+        "namespace legacy { struct Bits { unsigned width; }; }\nusing namespace legacy;\n\
+         int f(Bits b) { return b.width; }\n#include \"dep/old.h\"\nint g(){return spare();}\n",
+        "",
+        &[("dep/old.h", "namespace legacy { int spare(); }\n")],
+        &["--judged-control"],
+    );
+    let images = judged(&root, &summary, "m.cpp");
+    assert!(images.iter().any(|t| t.contains("using namespace legacy; using namespace ::acme;")
+        || t.contains("using namespace ::legacy; using namespace ::acme;")));
+    for text in &images {
+        assert!(text.matches("using namespace ::acme;").count() <= 1, "{text}");
+    }
+}
