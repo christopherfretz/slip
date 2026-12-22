@@ -2,3 +2,53 @@ Known wrong, with no row that rejects. A reference to a symbol by its
 mangled name. The order in which the static members of implicitly
 instantiated specializations are initialized, which the standard leaves open
 ([basic.start.dynamic]).
+//== pre_order c++17 16 15
+int count = 7;
+template<class T> struct A { static int r; }; template<class T> int A<T>::r = (count += 1);
+template<class T> struct B { static int r; }; template<class T> int B<T>::r = (count *= 2);
+namespace llvm { namespace msys { namespace pre_order { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&A<T>::r; return 0; } } } namespace sys { namespace pre_order { inline int f(const msys::pre_order::E&) { return 0; } } } }
+using E = llvm::msys::pre_order::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int* pb = &B<E>::r;
+int* pa = &A<E>::r;
+int g() { return count; }
+int main() { first(); return g(); }
+//== post_order c++17 15 16
+int count = 7;
+template<class T> struct A { static int r; }; template<class T> int A<T>::r = (count += 1);
+template<class T> struct B { static int r; }; template<class T> int B<T>::r = (count *= 2);
+namespace llvm { namespace msys { namespace post_order { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_order { template<class T> inline auto f(T*) { (void)&A<T>::r; return 0; } } } }
+using E = llvm::msys::post_order::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int* pb = &B<E>::r;
+int* pa = &A<E>::r;
+int g() { return count; }
+int main() { first(); return g(); }
+//== pre_mangled_weak_ref c++17 50 7
+template<class T> struct Reg { static int r() { return 50; } };
+extern "C" __attribute__((weak)) int hook() __asm__("_ZN3RegIN4llvm4msys20pre_mangled_weak_ref1EEE1rEv");
+namespace llvm { namespace msys { namespace pre_mangled_weak_ref { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&Reg<T>::r; return 0; } } } namespace sys { namespace pre_mangled_weak_ref { inline int f(const msys::pre_mangled_weak_ref::E&) { return 0; } } } }
+using E = llvm::msys::pre_mangled_weak_ref::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return hook ? hook() : 7; }
+int main() { first(); return g(); }
+//== post_mangled_weak_ref c++17 7 50
+template<class T> struct Reg { static int r() { return 50; } };
+extern "C" __attribute__((weak)) int hook() __asm__("_ZN3RegIN4llvm4msys21post_mangled_weak_ref1EEE1rEv");
+namespace llvm { namespace msys { namespace post_mangled_weak_ref { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_mangled_weak_ref { template<class T> inline auto f(T*) { (void)&Reg<T>::r; return 0; } } } }
+using E = llvm::msys::post_mangled_weak_ref::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return hook ? hook() : 7; }
+int main() { first(); return g(); }
+//== control_limits c++20 7 7
+namespace llvm::msys { namespace control_limits { struct E { int v; }; } }
+namespace llvm::sys { namespace control_limits { inline int seven(const msys::control_limits::E& e) { return e.v; } } }
+int main() { return llvm::sys::control_limits::seven(llvm::msys::control_limits::E{7}); }

@@ -1,3 +1,62 @@
 Known cost: the program means the same, but the digest does not cover a
 function of it. WP-616 is to give back `ind_right`; the others have an array
 of variable length in a template.
+//== ind_r_d_tmpl c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace ind_r_d_tmpl { struct raw { }; struct E { };
+} } namespace sys { namespace ind_r_d_tmpl {
+template<class T> tt::enable_if_t<__is_base_of(msys::ind_r_d_tmpl::raw, T), RT> f(const T&) { return RT{}; }
+} } }
+template<class T, class = decltype(f(tt::declval<const T&>()))> int k(const T&, int) { return 50; }
+template<class T> int k(const T&, long) { return 7; }
+template<class T> int h(T x) { int n = 1; int a[n]; a[0] = 0; return a[0] + k(x, 0); }
+int g() { return h(llvm::msys::ind_r_d_tmpl::E{}); }
+int main() { return g(); }
+//== ind_r_m_tmpl c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace ind_r_m_tmpl { struct raw { }; struct E { };
+} } namespace sys { namespace ind_r_m_tmpl {
+template<class T> tt::enable_if_t<__is_base_of(msys::ind_r_m_tmpl::raw, T), RT> f(const T&) { return RT{}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+template<class T> int h(T) { int n = 1; int a[n]; a[0] = 0; return a[0] + sw<T>::type::run(); }
+int g() { return h(llvm::msys::ind_r_m_tmpl::E{}); }
+int main() { return g(); }
+//== ind_right_17 c++17 7 -
+namespace llvm::msys { namespace ind_right_17 { struct E { }; template<class T> char f(const T &, ...); template<class T> int k(const T &, ...) { return 50; } } }
+namespace llvm::sys { namespace ind_right_17 { int f(const llvm::msys::ind_right_17::E &, int); inline int k(const llvm::msys::ind_right_17::E &, int) { return 7; } inline int other() { return 1; } } }
+using E = llvm::msys::ind_right_17::E;
+struct Z { int k = 0; ~Z() { } };
+int g() { struct L { Z z; ~L() = default; }; return 7; } int u() { return llvm::sys::ind_right_17::other(); }
+int main() { return g(); }
+//== ind_right_20 c++20 7 -
+namespace llvm::msys { namespace ind_right_20 { struct E { }; template<class T> char f(const T &, ...); template<class T> int k(const T &, ...) { return 50; } } }
+namespace llvm::sys { namespace ind_right_20 { int f(const llvm::msys::ind_right_20::E &, int); inline int k(const llvm::msys::ind_right_20::E &, int) { return 7; } inline int other() { return 1; } } }
+using E = llvm::msys::ind_right_20::E;
+struct Z { int k = 0; ~Z() { } };
+int g() { struct L { Z z; ~L() = default; }; return 7; } int u() { return llvm::sys::ind_right_20::other(); }
+int main() { return g(); }
+//== ind_right_23 c++23 7 -
+namespace llvm::msys { namespace ind_right_23 { struct E { }; template<class T> char f(const T &, ...); template<class T> int k(const T &, ...) { return 50; } } }
+namespace llvm::sys { namespace ind_right_23 { int f(const llvm::msys::ind_right_23::E &, int); inline int k(const llvm::msys::ind_right_23::E &, int) { return 7; } inline int other() { return 1; } } }
+using E = llvm::msys::ind_right_23::E;
+struct Z { int k = 0; ~Z() { } };
+int g() { struct L { Z z; ~L() = default; }; return 7; } int u() { return llvm::sys::ind_right_23::other(); }
+int main() { return g(); }
+//== control_indeterminate c++20 7 7
+namespace llvm::msys { namespace control_indeterminate { struct E { int v; }; } }
+namespace llvm::sys { namespace control_indeterminate { inline int seven(const msys::control_indeterminate::E& e) { return e.v; } } }
+int main() { return llvm::sys::control_indeterminate::seven(llvm::msys::control_indeterminate::E{7}); }

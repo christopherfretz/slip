@@ -1,2 +1,79 @@
 Known wrong until WP-611: the body of a member of a local class changes, and
 no row on an entity says so.
+//== expl_local c++17 7 50
+namespace llvm::msys { namespace expl_local { struct E { }; template<class T> char f(const T&, ...); } }
+template<bool C> struct en { }; template<> struct en<true> { using t = int; };
+struct M { int v; template<class U = llvm::msys::expl_local::E, typename en<sizeof(f(U{}, 0)) == 1>::t = 0> M() : v(7) { } template<class U = llvm::msys::expl_local::E, typename en<sizeof(f(U{}, 0)) != 1>::t = 0> M() : v(50) { } M(const M&) = default; };
+inline int u2() { M m; return m.v; }
+namespace llvm::msys { namespace expl_local { template<class T> int f(const T&, long); } }
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace expl_local { template<class T> char f(const T&, int); } }
+namespace llvm::sys { namespace expl_local { int f(const msys::expl_local::E&, int); inline int other() { return 1; } } }
+int u1() { struct L { M m; L() = default; }; L l; return l.m.v; }
+int g() { return u1(); }
+int main() { return g(); }
+//== expl_lambda c++17 7 50
+namespace llvm::msys { namespace expl_lambda { struct E { }; template<class T> char f(const T&, ...); } }
+template<bool C> struct en { }; template<> struct en<true> { using t = int; };
+struct M { int v; template<class U = llvm::msys::expl_lambda::E, typename en<sizeof(f(U{}, 0)) == 1>::t = 0> M() : v(7) { } template<class U = llvm::msys::expl_lambda::E, typename en<sizeof(f(U{}, 0)) != 1>::t = 0> M() : v(50) { } M(const M&) = default; };
+inline int u2() { M m; return m.v; }
+namespace llvm::msys { namespace expl_lambda { template<class T> int f(const T&, long); } }
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace expl_lambda { template<class T> char f(const T&, int); } }
+namespace llvm::sys { namespace expl_lambda { int f(const msys::expl_lambda::E&, int); inline int other() { return 1; } } }
+int u1() { return [] { struct L { M m; L() = default; }; L l; return l.m.v; }(); }
+int g() { return u1(); }
+int main() { return g(); }
+//== expl_local_bare c++17 7 50
+namespace llvm::msys { namespace expl_local_bare { struct E { }; template<class T> char f(const T&, ...); } }
+template<bool C> struct en { }; template<> struct en<true> { using t = int; };
+struct M { int v; template<class U = llvm::msys::expl_local_bare::E, typename en<sizeof(f(U{}, 0)) == 1>::t = 0> M() : v(7) { } template<class U = llvm::msys::expl_local_bare::E, typename en<sizeof(f(U{}, 0)) != 1>::t = 0> M() : v(50) { } M(const M&) = default; };
+namespace llvm::sys { namespace expl_local_bare { int f(const msys::expl_local_bare::E&, int); inline int other() { return 1; } } }
+int u1() { struct L { M m; L() = default; }; L l; return l.m.v; }
+int g() { return u1(); }
+int main() { return g(); }
+//== pure_expl_local c++17 7 50
+namespace llvm::msys { namespace pure_expl_local { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
+struct M { int v; template<class U = llvm::msys::pure_expl_local::E, class V = decltype(f(U{}, 0))> M() : v(7) { } template<class... A> M(A...) : v(50) { } M(const M&) = default; };
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace pure_expl_local { template<class T> char f(const T&, int); } }
+inline int u4() { M m; return m.v; }
+namespace llvm::sys { namespace pure_expl_local { char f(msys::pure_expl_local::E&&, long); inline int other() { return 1; } } }
+int u1() { struct L { M m; L() = default; }; L l; return l.m.v; }
+int g() { return u1(); }
+int main() { return g(); }
+//== pure_expl_lambda c++17 7 50
+namespace llvm::msys { namespace pure_expl_lambda { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
+struct M { int v; template<class U = llvm::msys::pure_expl_lambda::E, class V = decltype(f(U{}, 0))> M() : v(7) { } template<class... A> M(A...) : v(50) { } M(const M&) = default; };
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace pure_expl_lambda { template<class T> char f(const T&, int); } }
+inline int u4() { M m; return m.v; }
+namespace llvm::sys { namespace pure_expl_lambda { char f(msys::pure_expl_lambda::E&&, long); inline int other() { return 1; } } }
+int u1() { return [] { struct L { M m; L() = default; }; L l; return l.m.v; }(); }
+int g() { return u1(); }
+int main() { return g(); }
+//== gain_local c++20 7 50
+struct E { int v; };
+namespace llvm { namespace msys { namespace gain_local { template<class T> inline bool operator==(const T&, const T&) { return true; } } } namespace sys { namespace gain_local { inline bool operator==(const E&, const E&) { return false; } } } }
+int g() { using namespace llvm::msys::gain_local; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }
+int main() { return g(); }
+//== gain_lex_local c++20 7 50
+struct E { int v; };
+namespace llvm { namespace sys { namespace gain_lex_local { inline bool operator==(const E&, const E&) { return false; } } }
+namespace msys { namespace gain_lex_local { template<class T> inline bool operator==(const T&, const T&) { return true; } inline int k() { struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; } } } }
+int g() { return llvm::msys::gain_lex_local::k(); }
+int main() { return g(); }
+//== gain_adl_local c++20 7 50
+namespace llvm { namespace msys { namespace gain_adl_local { struct E { int v; }; template<class T> inline bool operator==(const T&, const T&) { return true; } } } namespace sys { namespace gain_adl_local { inline bool operator==(const msys::gain_adl_local::E&, const msys::gain_adl_local::E&) { return false; } } } }
+int g() { struct L { llvm::msys::gain_adl_local::E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }
+int main() { return g(); }
+//== gain3_local c++20 7 50
+namespace std { struct strong_ordering { int v; static const strong_ordering less, equal, greater; friend constexpr bool operator==(strong_ordering x, decltype(nullptr)) { return x.v == 0; } }; inline constexpr strong_ordering strong_ordering::less{-1}; inline constexpr strong_ordering strong_ordering::equal{0}; inline constexpr strong_ordering strong_ordering::greater{1}; }
+struct E { int v; bool operator==(const E&) const = default; };
+namespace llvm { namespace msys { namespace gain3_local { template<class T> inline std::strong_ordering operator<=>(const T&, const T&) { return std::strong_ordering::equal; } } } namespace sys { namespace gain3_local { inline std::strong_ordering operator<=>(const E&, const E&) { return std::strong_ordering::less; } } } }
+int g() { using namespace llvm::msys::gain3_local; struct L { E e; std::strong_ordering operator<=>(const L&) const = default; }; return (L{} <=> L{}) == nullptr ? 7 : 50; }
+int main() { return g(); }
+//== control_local_bodies c++20 7 7
+namespace llvm::msys { namespace control_local_bodies { struct E { int v; }; } }
+namespace llvm::sys { namespace control_local_bodies { inline int seven(const msys::control_local_bodies::E& e) { return e.v; } } }
+int main() { return llvm::sys::control_local_bodies::seven(llvm::msys::control_local_bodies::E{7}); }
