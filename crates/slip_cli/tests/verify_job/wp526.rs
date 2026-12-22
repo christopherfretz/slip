@@ -94,11 +94,18 @@ fn function(prelude: &str, body: &str, uses: &str) -> String {
     format!("{prelude}\ntemplate<class T> int check() {{ {body} }}\n{uses}")
 }
 
+/// The recorded witnesses of the changed strings that a pattern defers.
+fn deferred_rows(v: &Shard) -> Vec<u64> {
+    let sites = v.relaxed.iter().flatten().flat_map(|a| &a.changed);
+    sites.filter(|c| c.is_string()).map(|c| c.rows).collect()
+}
+
 fn verified(name: &str, source: &str) {
     let v = verify_case(name, source, "-fclang-compat=19");
     assert_eq!(kind(&v), VerdictKind::Verified, "{source}\n{:?}", v.verdict);
     assert_eq!(counter(&v, DEFERRED_STRINGS), Some(1));
     assert_eq!(counter(&v, UNWITNESSED_STRINGS), None);
+    assert_eq!(deferred_rows(&v), [1]);
     let notes: Vec<_> = v.relaxed.iter().flatten().filter(|n| n.strings > 0).collect();
     assert_eq!(notes.len(), 2, "{notes:?}");
     assert!(notes.iter().all(|n| n.strings == 1), "{notes:?}");
@@ -110,6 +117,7 @@ fn verified_unused(name: &str, source: &str) {
     assert_eq!(kind(&v), VerdictKind::Verified, "{source}\n{:?}", v.verdict);
     assert_eq!(counter(&v, DEFERRED_STRINGS), Some(1));
     assert_eq!(counter(&v, UNWITNESSED_STRINGS), Some(1));
+    assert_eq!(deferred_rows(&v), [0]);
     assert_eq!(v.relaxed.iter().flatten().filter(|n| n.strings > 0).count(), 1);
 }
 

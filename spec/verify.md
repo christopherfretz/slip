@@ -76,6 +76,28 @@ outcome tier can accept the site while listing the difference (§9.3).
 for this run. The report still states the stored declaration and reports
 the premise as ineffective.
 
+**What the premise is for, and what happens without it.** A template that
+no observer instantiates is free to move, but it is named: its site is in
+the report's list of unwitnessed patterns (§9.3). If a unit outside the
+run instantiates it, the edit can change what that unit does, with no
+error from a compiler and no finding here. Two forms are known, both
+tested (`crates/slip_cli/tests/migrate_run/wp526.rs`,
+`wp526_a_unit_outside_the_set_can_change_known_limit`):
+
+- *A stringized argument whose bound is read* (WP-526). In the outside
+  unit the template's type parameter selects an overload that deduces the
+  length of `#x`. The name in the argument is shorter after the move, and
+  the unit goes from 24 to 22. The site is listed.
+- *A lookup by the namespace of an argument's type*. The outside unit adds
+  an overload to the old namespace. The moved type no longer leads there,
+  and the unit goes from 50 to 7. No observer has a record of it, so
+  nothing is listed.
+
+With the outside unit in the run, the first form is a finding of that
+unit and the edit is refused. A unit in an owned directory that the run
+does not read stops `migrate run` (`closure_gap`), so the limit is about
+files that nobody names.
+
 ## 2. Declared changes
 
 ```
@@ -3113,8 +3135,24 @@ A single `Unknown` or `LengthObserved` holder prevents this proof.
 The pre and post images must agree on the use proof, including whether
 a concrete decay was observed. Neither image borrows a conversion,
 a holder, or a claim from the other. The comparison still checks every
-other byte and every specialization's own stream. The absence of an
-instantiation is reported, never treated as evidence of a decay.
+other byte and every specialization's own stream.
+
+The absence of an instantiation is never treated as evidence of a decay.
+An accepted pair records each changed string site its pattern defers in
+`changed`, with the `string` bit and `rows` 1 when an instantiation in
+this command decays the literal, else 0 (`model.md` §8.11). A site with
+no such row in the whole run is residue `pattern_unwitnessed`, as a set
+site is (§9.3): listed, never strict, and accepted only by outcome under
+the closed-world premise (§1.1). A literal that the pattern's own stream
+decays needs no instantiation and is not recorded there.
+
+Uses that Kiln answers `Unknown` stay strict in the pattern and in the
+instantiation, so the edit is refused. That is a lost move, not a wrong
+image. Known at this pin: any use inside a lambda with an instantiation;
+a range `for`; a `constexpr` function; a pack expansion; a variable's
+initializer, a condition variable and a `switch`; a call of a static
+member function. A default argument, a `requires` clause and a `noexcept`
+operand are no function body and have no holder at all.
 
 **Trusted base for every consumer** (WP-285). The string arm of step 2r, the
 claim checks above (`check_pre_string_claims`, `exact_name_claims` and the
@@ -4891,8 +4929,11 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   `unwitnessed` subset with no concrete decay in this command. The job
   emits the corresponding nonzero counters `verify.relaxed.deferred_strings`
   and `verify.relaxed.unwitnessed_strings` only after the whole pair
-  passes. The latter cannot exceed the former, which cannot exceed
-  the sum of accepted string counts. Text notes say `observer deferred
+  passes. They equal the number of string sites recorded in `changed`
+  and of those with no row. A shard where they do not is not believed.
+  The array is per command; the residue is per run (§9.3), so a site
+  counted here is residue only if no other command instantiates it.
+  Text notes say `observer deferred
   to instantiations` and, for a nonempty subset, `accepted with no
   instantiation observed`. Nothing is added to other reports.
   Text output prints `note: stringised argument changed <file> <name> (<n>)`
@@ -6523,7 +6564,8 @@ meanwhile. A shard that fails before its verdict (`failed`, `diagnosed`,
 **Cross-observer G-pat witness fold and residue `pattern_unwitnessed`** (WP-189).
 Over every `verified` and `mismatch` shard of this run (never `unverifiable`,
 matching `rule_use` and `spellings`), each `Accepted` entry of section 45 with
-non-empty `changed` folds its changed set sites by `(a.pattern, cs.index)`
+non-empty `changed` folds its changed sites, set sites and the string
+sites a pattern defers (§4.4, WP-526), by `(a.pattern, cs.index)`
 (per changed site, over the whole run, independent of observer order). A site
 is **witnessed** iff at least one folded shard reports `cs.rows > 0` for that
 `(pattern, index)`. Any changed site whose folded `rows == 0` across every

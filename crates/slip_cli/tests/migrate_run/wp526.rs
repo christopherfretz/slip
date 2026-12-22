@@ -51,6 +51,13 @@ fn migrated(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> (String, Value, 
     run
 }
 
+/// The names in the report's list of unwitnessed patterns.
+fn unwitnessed_names(report: &Value) -> Vec<&str> {
+    let Some(patterns) = report.get("patterns") else { return Vec::new() };
+    let list = patterns.get("unwitnessed").unwrap().as_array().unwrap();
+    list.iter().map(|item| get_str(item, "name").unwrap()).collect()
+}
+
 /// The source moves, and the image is accepted with one changed string for
 /// each name of `names`. `deferred` is the number of those accepted on the
 /// front end's answer for a pattern, and of these without an instantiation.
@@ -67,6 +74,10 @@ fn moves(tag: &str, source: &str, names: &[&str], deferred: Option<(u64, u64)>) 
     let mut listed: Vec<_> = listed.iter().map(|item| get_str(item, "name").unwrap()).collect();
     listed.sort_unstable();
     assert_eq!(listed, names, "{strings:?}");
+    // A pattern with no instantiation is listed with the other unwitnessed
+    // patterns; one with a proved decay is not.
+    let never = deferred.is_some_and(|(_, unwitnessed)| unwitnessed > 0);
+    assert_eq!(unwitnessed_names(&report), if never { &names[..1] } else { &[] });
     let Some((count, unwitnessed)) = deferred else {
         assert!(strings.get("deferred").is_none(), "{strings:?}");
         return;
@@ -228,5 +239,141 @@ fn wp526_two_readers_of_one_expansion() {
         let stop = if moved { "refusal_free" } else { "base_verified" };
         assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}\n{patch}");
         assert_eq!(patch.contains("acme::S(\"123\")"), moved, "{tag}\n{patch}");
+    }
+}
+
+/// Two patterns of one unit, one instantiated: the residue names the other.
+#[test]
+fn wp526_only_the_pattern_without_an_instantiation_is_residue() {
+    let text = source("return @;", USE).replace(
+        "int use()",
+        &format!("template <class T> struct N {{ int run() {{ return {CALL}; }} }};\nint use()"),
+    );
+    let (patch, report, _) =
+        migrated("wp526-two-patterns", &[("a.h", HEADER), ("a.cpp", &text)], &["a.cpp"]);
+    let edited = |l: &&str| l.starts_with('+') && l.contains("acme::S(\"123\")");
+    assert_eq!(patch.lines().filter(edited).count(), 2, "{patch}");
+    assert_eq!(unwitnessed_names(&report), ["N::run()"]);
+}
+
+/// The report of the image published under `root`, verified on a plan that
+/// declares the closed world.
+fn closed_world_report(root: &Path) -> Value {
+    let path = |name: &str| root.join(name);
+    let slip = |args: &[&dyn AsRef<std::ffi::OsStr>], codes: &[i32]| {
+        let args: Vec<OsString> = args.iter().map(|a| a.as_ref().to_owned()).collect();
+        let (code, out, err) = run_slip_env(&args, Some("1"));
+        assert!(codes.contains(&code), "{args:?}: {code}\n{out}\n{err}");
+        out
+    };
+    let store = path("closed-store");
+    let src = path("src");
+    let cdb = src.join("compile_commands.json");
+    let out = slip(&[&"plan", &"--db", &cdb, &"--store", &store, &"--closed-world"], &[0]);
+    let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim().to_owned();
+    let owned: [&dyn AsRef<std::ffi::OsStr>; 4] = [&"--owned", &src, &"-j", &"1"];
+    slip(
+        &[&[&"parse" as &dyn AsRef<_>, &"--plan", &plan, &"--store", &store], &owned[..]].concat(),
+        &[0],
+    );
+    let summary = json::parse(&fs::read(path("summary.json")).unwrap()).unwrap();
+    let overlay = get_str(&summary, "overlay").unwrap();
+    let id = Digest::from_hex(overlay).unwrap();
+    wp343_publish_overlay(&path("migrate-store"), &store, &id);
+    let (declared, report) = (path("declared.decl"), path("closed-report.json"));
+    slip(
+        &[
+            &"verify",
+            &"--round",
+            &"1",
+            &"-j",
+            &"1",
+            &"--plan",
+            &plan,
+            &"--store",
+            &store,
+            &"--overlay",
+            &overlay,
+            &"--declared",
+            &declared,
+            &"--report",
+            &report,
+        ],
+        &[0, 1],
+    );
+    json::parse(&fs::read(report).unwrap()).unwrap()
+}
+
+/// A known limit, pinned: the closed-world premise (`spec/verify.md` §1.1).
+/// A header has a template that a.cpp includes and does not instantiate.
+/// b.cpp instantiates it with `long`, and there the edit changes what the
+/// program does. With both units in the set b.cpp refuses and nothing is
+/// published. With b.cpp outside the set nobody sees that instantiation:
+/// the image is published and b.cpp prints another number.
+///
+/// - `string`: the call reads the bound of the stringized argument, so
+///   b.cpp goes from 24 to 22 (`legacy` is two characters longer than
+///   `acme`). The report names the pattern, and accepts the unit only by
+///   outcome and only under the closed-world premise.
+/// - `lookup`: the same family with no stringized argument, and older than
+///   it: b.cpp adds an overload that the lookup by the argument's namespace
+///   finds before the move and not after, so it goes from 50 to 7. No
+///   record of a.cpp shows it.
+///
+/// A file in an owned directory that no unit reads is no such case: the run
+/// stops with `closure_gap`. So b.cpp lies outside of every owned path.
+#[test]
+fn wp526_a_unit_outside_the_set_can_change_known_limit() {
+    let string = r##"#pragma once
+#include "a.h"
+inline int rep(const char *, int) { return 7; }
+template <unsigned long N> int rep(const char (&)[N], long) { return int(N); }
+#define ONE(x) rep(#x, x)
+template <class T> T hw(legacy::S s) { return T(s.p[0]); }
+template <class T> struct P { int run() { return ONE(hw<T>(legacy::S("123"))); } };
+"##;
+    let lookup = r#"#pragma once
+#include "a.h"
+template <class X, class U> int pick(X, U) { return 7; }
+template <class T> struct P { int run() { return pick(legacy::S("123"), T(1)); } };
+"#;
+    let overload = "namespace legacy { template <class X> int pick(X, long) { return 50; } }\n";
+    let a = "#include \"t.h\"\nint a() { return 0; }\n";
+    for (tag, header, extra, before, after, listed) in [
+        ("wp526-outside-string", string, "", "24\n", "22\n", &["P::run()"][..]),
+        ("wp526-outside-lookup", lookup, overload, "50\n", "7\n", &[]),
+    ] {
+        let b = format!(
+            "#include \"t.h\"\nextern \"C\" int printf(const char *, ...);\n{extra}\
+             int main() {{ printf(\"%d\\n\", P<long>().run()); }}\n"
+        );
+        let files = [("a.h", HEADER), ("t.h", header), ("a.cpp", a)];
+        // b.cpp is outside: the set has a.cpp alone.
+        let root = test_root(tag);
+        fs::create_dir_all(root.join("ext")).unwrap();
+        fs::write(root.join("ext/b.cpp"), &b).unwrap();
+        let (patch, report, summary) = wp343_run_at(&root, tag, &files, &["a.cpp"], false, None);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}\n{patch}");
+        let tus = ["a.cpp", "../ext/b.cpp"];
+        assert_eq!(output(&root, &tus, None), before, "{tag}");
+        assert_eq!(output(&root, &tus, Some(&root.join("vfs.json"))), after, "{tag}\n{patch}");
+        assert_eq!(unwitnessed_names(&report), listed, "{tag}");
+        let closed = closed_world_report(&root);
+        let tier = if listed.is_empty() { "verified" } else { "verified_by_outcome" };
+        assert_eq!(get_str(&closed, "outcome_verdict"), Some(tier), "{tag}: {closed:?}");
+        assert_eq!(unwitnessed_names(&closed), listed, "{tag}");
+        if listed.is_empty() {
+            continue;
+        }
+        // Both in the set: nothing is published.
+        let files = [("a.h", HEADER), ("t.h", header), ("a.cpp", a), ("b.cpp", b.as_str())];
+        let tus = ["a.cpp", "b.cpp"];
+        let tag = &format!("{tag}-in");
+        let root = test_root(tag);
+        let (patch, _, summary) = wp343_run_at(&root, tag, &files, &tus, false, None);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{tag}\n{patch}");
+        assert!(!patch.contains("acme::S"), "{tag}\n{patch}");
+        assert_eq!(output(&root, &tus, None), before, "{tag}");
+        assert_eq!(output(&root, &tus, Some(&root.join("vfs.json"))), before, "{tag}\n{patch}");
     }
 }

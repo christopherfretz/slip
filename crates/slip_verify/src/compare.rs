@@ -17,9 +17,9 @@ use slip_model::digests::{
 use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
-    Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, ChangedSite,
-    RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE,
-    SCOPED_STAYER, SiteKind, pattern_digest, set_payload_digest_checked,
+    Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING,
+    ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING,
+    SCOPED_RULE, SCOPED_STAYER, SiteKind, pattern_digest, set_payload_digest_checked,
 };
 use slip_model::transform::Ownership;
 use slip_model::verdict::{
@@ -1144,7 +1144,10 @@ fn site_passes(
             if !pre_s.marks.iter().all(|&c| (cx.claim_holds)(c)) {
                 return None;
             }
-            Some(SitePass::Changed(0))
+            if pre_s.kind == SiteKind::String {
+                return Some(SitePass::Changed(0));
+            }
+            Some(SitePass::Changed(CHANGED_STRING | if owned { CHANGED_OWNED } else { 0 }))
         }
     }
 }
@@ -1204,10 +1207,17 @@ fn try_step_2r(
             if let SitePass::Changed(flags) = differs {
                 changed.push(ChangedSite { index: idx as u64, rows: post_s.rows, flags });
             }
-        } else if matches!(differs, SitePass::Changed(_)) {
+        } else if let SitePass::Changed(flags) = differs {
             strings += 1;
-            deferred += u64::from(pre_s.kind != SiteKind::String);
-            unwitnessed += u64::from(pre_s.kind == SiteKind::UnwitnessedString);
+            // A literal its own stream decays needs no instantiation. One a
+            // pattern defers does: it is residue until some observer of the
+            // run shows a decay (§9.3).
+            if flags & CHANGED_STRING != 0 {
+                let rows = u64::from(pre_s.kind == SiteKind::DeferredString);
+                deferred += 1;
+                unwitnessed += 1 - rows;
+                changed.push(ChangedSite { index: idx as u64, rows, flags });
+            }
         }
     }
     let file = first_file(pk, |o| o.differs)
@@ -1221,7 +1231,7 @@ fn try_step_2r(
     let raw_name = if pre_u.name.is_empty() { &post_u.name } else { &pre_u.name };
     let name = clip_name(raw_name);
     stats.accepted += 1;
-    if !changed.is_empty() {
+    if changed.iter().any(|c| !c.is_string()) {
         stats.patterns += 1;
     }
     if strings > 0 {

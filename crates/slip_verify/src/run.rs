@@ -1219,7 +1219,8 @@ pub struct PatternsReport {
     pub observers: u64,
     /// Total accepted pattern-pair records across folded observers.
     pub pairs: u64,
-    /// Total changed set sites across those records.
+    /// Total changed sites across those records: set sites, and string sites
+    /// that a pattern defers to its instantiations (WP-526).
     pub sites: u64,
     /// Per-key `pattern_accepted` notes for every distinct accepted pattern key
     /// with an exposed changed site (`CHANGED_EXPOSED`; WP-189 FR2 N-d: not for a
@@ -1227,7 +1228,7 @@ pub struct PatternsReport {
     /// since WP-189's interims were retired at Kiln pin `fba458ceb`),
     /// strictly ascending by `(file, name, key)` (WP-189 SF4).
     pub notes: Vec<AcceptedPatternNote>,
-    /// Changed set sites with `rows == 0` in every observer that accepted that
+    /// Changed sites with `rows == 0` in every observer that accepted that
     /// `(pattern, index)` (`pattern_unwitnessed` residue), strictly ascending
     /// by `(key, index, file, name)`.
     pub unwitnessed: Vec<UnwitnessedPattern>,
@@ -2002,7 +2003,7 @@ impl Report {
         }
     }
 
-    /// Unwitnessed changed set sites across the run (`pattern_unwitnessed`
+    /// Unwitnessed changed sites across the run (`pattern_unwitnessed`
     /// residue, `m4-trusted-base-gaps.md` §3.3; WP-189), strictly ascending by
     /// `(key, index, file, name)`.
     pub fn unwitnessed_patterns(&self) -> Vec<UnwitnessedPattern> {
@@ -2029,7 +2030,7 @@ impl Report {
         out
     }
 
-    /// Whether any accepted changed set site has no witnessing observer
+    /// Whether any accepted changed site has no witnessing observer
     /// (`rows == 0` in every observer that accepted that `(pattern, index)`).
     pub fn has_unwitnessed_patterns(&self) -> bool {
         self.patterns.by_site.values().any(|s| !s.witnessed)
@@ -2324,12 +2325,16 @@ impl Report {
             if let Some(relaxed) = &s.relaxed {
                 self.check_relaxed(s, relaxed)?;
             }
-            let deferred = counter(s, DEFERRED_STRINGS).unwrap_or(0);
-            if counter(s, UNWITNESSED_STRINGS).unwrap_or(0) > deferred
-                || deferred
-                    > s.relaxed.iter().flatten().fold(0u64, |n, a| n.saturating_add(a.strings))
+            // The counts and the sites say the same, so a note of a pattern
+            // without an instantiation never lacks its residue (§9.3).
+            let sites = s.relaxed.iter().flatten().flat_map(|a| &a.changed);
+            let (deferred, unwitnessed) = sites
+                .filter(|c| c.is_string())
+                .fold((0u64, 0u64), |(n, u), c| (n + 1, u + u64::from(c.rows == 0)));
+            if counter(s, DEFERRED_STRINGS).unwrap_or(0) != deferred
+                || counter(s, UNWITNESSED_STRINGS).unwrap_or(0) != unwitnessed
             {
-                return Err("deferred string counts exceed accepted strings".to_owned());
+                return Err("deferred string counts differ from the recorded sites".to_owned());
             }
         }
         Ok(())
@@ -2345,7 +2350,7 @@ impl Report {
                  strings is 0"
                 .to_owned());
         }
-        let any_changed = relaxed.iter().any(|a| !a.changed.is_empty());
+        let any_changed = relaxed.iter().any(|a| a.changed.iter().any(|c| !c.is_string()));
         let any_strings = relaxed.iter().any(|a| a.strings > 0);
         // G-str needs no namespace rule (WP-285); G-pat's changed set sites
         // do, and a used one.

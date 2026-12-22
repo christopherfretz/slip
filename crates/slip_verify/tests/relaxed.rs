@@ -12,10 +12,10 @@ use slip_model::digests::{
 use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::names::Names;
 use slip_model::relaxed::{
-    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, ChangedSite, RelaxedSite,
-    RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE, SCOPED_STAYER,
-    SCOPED_UNRELATED, SetElem, SiteKind, frame_digest, pattern_digest, payload_digest,
-    relaxed_digest, set_payload_digest,
+    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING, ChangedSite,
+    RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE,
+    SCOPED_STAYER, SCOPED_UNRELATED, SetElem, SiteKind, frame_digest, pattern_digest,
+    payload_digest, relaxed_digest, set_payload_digest,
 };
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
@@ -2513,7 +2513,12 @@ fn wp526_both_images_must_prove_the_same_use_and_all_claims() {
             vec![first, string_site(payload, vec![8])],
         )]
     };
-    let compare = |a, b, held| {
+    let files = slip_model::transform::Ownership {
+        owned: vec![b"/a.h".to_vec()],
+        readonly: vec![],
+        rebuilt: vec![],
+    };
+    let compare_in = |closed_world, a, b, held| {
         let ru_pre = pair(a, 0x10, b"before");
         let ru_post = pair(b, 0x11, b"after");
         let cx = RelaxedContext {
@@ -2522,7 +2527,7 @@ fn wp526_both_images_must_prove_the_same_use_and_all_claims() {
             has_namespace_rule: true,
             pre_alternates: &[],
             namespace_rule_used: true,
-            closed_world: None,
+            closed_world,
             claim_holds: &|id| id != 8 || held,
             pre_attempts: &[],
             post_attempts: &[],
@@ -2531,10 +2536,25 @@ fn wp526_both_images_must_prove_the_same_use_and_all_claims() {
     };
     let never = SiteKind::UnwitnessedString;
     let witnessed = SiteKind::DeferredString;
-    let ok = compare(never, never, true);
-    assert_eq!(ok.accepted[0].strings, 2);
-    assert_eq!(ok.relaxed_stats.deferred_strings, 1);
-    assert_eq!(ok.relaxed_stats.unwitnessed_strings, 1);
+    let compare = |a, b, held| compare_in(None, a, b, held);
+    // The deferred site is recorded for the run's witness fold (§9.3), the
+    // site beside it, which its own stream decays, only counted.
+    for (premise, owned) in [(None, 0), (Some(&files), CHANGED_OWNED)] {
+        for (kind, rows) in [(never, 0), (witnessed, 1)] {
+            let ok = compare_in(premise, kind, kind, true);
+            assert_eq!(ok.accepted[0].strings, 2);
+            assert_eq!(
+                ok.accepted[0].changed,
+                [ChangedSite { index: 0, rows, flags: CHANGED_STRING | owned }]
+            );
+            assert_eq!(ok.relaxed_stats.patterns, 0);
+            assert_eq!(ok.relaxed_stats.deferred_strings, 1);
+            assert_eq!(ok.relaxed_stats.unwitnessed_strings, 1 - rows);
+        }
+        let known = compare_in(premise, SiteKind::String, SiteKind::String, true);
+        assert_eq!(known.accepted[0].strings, 2);
+        assert!(known.accepted[0].changed.is_empty());
+    }
     for cmp in [
         compare(never, witnessed, true),
         compare(witnessed, never, true),
@@ -2549,7 +2569,7 @@ fn wp526_both_images_must_prove_the_same_use_and_all_claims() {
 }
 
 #[test]
-fn wp526_unwitnessed_counts_stay_with_their_command_and_cannot_exceed_acceptances() {
+fn wp526_unwitnessed_counts_stay_with_their_command_and_match_the_sites() {
     use slip_model::formats::content_id;
     use slip_model::overlay::{Content, Overlay, OverlayFile, OverlaySpan};
     use slip_verify::run::{DEFERRED_STRINGS, UNWITNESSED_STRINGS};
@@ -2571,16 +2591,35 @@ fn wp526_unwitnessed_counts_stay_with_their_command_and_cannot_exceed_acceptance
     let (mut h, mut s, pre) = verify_shard_with_relaxed(
         &decl,
         vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }],
-        Some(vec![accepted_entry(vec![], 2)]),
+        None,
     );
     h.plan_observers = 2;
     s.binding.as_mut().unwrap().overlay = Some(id);
-    let report = |count, unwitnessed| {
+    // Two patterns, `f` and `g`, with one deferred string each. The command
+    // at 1 instantiates both, the one at 0 those of `rows`.
+    let entries = |rows: [u64; 2]| {
+        let mut out = Vec::new();
+        for (key, rows) in [(0x90, rows[0]), (0x91, rows[1])] {
+            let site = ChangedSite { index: 0, rows, flags: CHANGED_STRING };
+            let mut e = accepted_entry(vec![site], 1);
+            e.key = d(key);
+            e.pattern =
+                pattern_digest(GroupClass::Declared, &d(key), &frame_digest(b"sp", b""), &[]);
+            e.name = if key == 0x90 { "f<T>" } else { "g<T>" }.to_owned();
+            out.push(e);
+        }
+        out
+    };
+    let report_of = |others: [u64; 2], rows: [u64; 2], count, unwitnessed| {
         let mut rep = Report::new(h.clone(), &decl);
         rep.overlay(id, &overlay);
-        for (index, who, n) in [(1, 2, 0), (0, 1, unwitnessed)] {
+        let not_seen = others.iter().filter(|&&r| r == 0).count() as u64;
+        for (index, who, rows, count, n) in
+            [(1, 2, others, 2, not_seen), (0, 1, rows, count, unwitnessed)]
+        {
             let mut shard = s.clone();
             shard.observer = d(who);
+            shard.relaxed = Some(entries(rows));
             for (name, value) in [(DEFERRED_STRINGS, count), (UNWITNESSED_STRINGS, n)] {
                 if value > 0 {
                     shard.counters.push(Counter { name: name.to_owned(), value });
@@ -2598,8 +2637,18 @@ fn wp526_unwitnessed_counts_stay_with_their_command_and_cannot_exceed_acceptance
         }
         rep
     };
-    let ok = report(2, 1);
+    let ok = report_of([1, 1], [1, 0], 2, 1);
     assert_eq!(ok.verdict(), RunVerdict::Verified);
+    // The witness is one of the run, as for a set site: the other command
+    // instantiates `g`, so nothing is left.
+    assert!(ok.patterns().unwitnessed.is_empty());
+    // No command instantiates `g`: residue for it alone.
+    let left = report_of([1, 0], [1, 0], 2, 1);
+    let names: Vec<_> = left.unwitnessed_patterns().into_iter().map(|u| u.name).collect();
+    assert_eq!(names, ["g<T>"]);
+    assert_eq!(left.patterns().sites, 4);
+    assert!(left.patterns().notes.is_empty(), "a string site is no lookup set");
+    assert!(left.to_text().contains("  unwitnessed pattern: g<T> #0 @ /src/a.h"));
     let text = ok.to_text();
     assert_eq!(text.matches("observer deferred to instantiations").count(), 2, "{text}");
     assert_eq!(text.matches("accepted with no instantiation observed").count(), 1, "{text}");
@@ -2611,8 +2660,14 @@ fn wp526_unwitnessed_counts_stay_with_their_command_and_cannot_exceed_acceptance
         assert_eq!(row.get("count").unwrap().as_u64(), Some(2));
         assert_eq!(row.get("unwitnessed").unwrap().as_u64(), Some(n));
     }
-    for bad in [report(1, 2), report(3, 1)] {
+    // A count that says something else than the sites is not believed.
+    for (count, unwitnessed) in [(1, 1), (3, 1), (2, 0), (2, 2), (0, 0)] {
+        let bad = report_of([1, 1], [1, 0], count, unwitnessed);
         assert_eq!(bad.verdict(), RunVerdict::Incomplete);
-        assert!(bad.error_lines().contains("deferred string counts exceed accepted strings"));
+        assert!(
+            bad.error_lines().contains("deferred string counts differ from the recorded sites"),
+            "{}",
+            bad.error_lines()
+        );
     }
 }
