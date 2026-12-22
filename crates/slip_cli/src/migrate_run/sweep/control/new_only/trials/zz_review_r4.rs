@@ -90,3 +90,41 @@ fn zz_wp558_r4_a_staying_member_of_a_moving_unit_blocks() {
     member.units.insert(KEY);
     namespace_trial(vec![member], None, false);
 }
+
+// A site whose rejection is not a miss of the old name gets no retry,
+// and an offered retry carries the readers that asked for it.
+#[test]
+fn zz_wp558_r4_only_a_missing_root_is_retried_for_its_requesters() {
+    exercise(pair(), |e, at| {
+        let (mut c, unit) = propose(e, at);
+        assert_eq!(unit.requesters, c.judgment.evidence.requests[at]);
+        Rc::get_mut(&mut c.judgment).unwrap().evidence.missing_roots.clear();
+        let units = e.next_units(&c, &protocol::Ledger::default());
+        assert!(units.iter().all(|u| u.deltas.is_disjoint(&unit.deltas)));
+    });
+}
+
+#[test]
+fn zz_wp558_r4_a_blocked_site_records_its_reason() {
+    exercise(pair(), |e, at| {
+        observe(e, READER, true, known(vec![], false));
+        let c = control(e, at, true);
+        let units = e.next_units(&c, &protocol::Ledger::default());
+        assert!(units.is_empty());
+        assert_eq!(e.directive_forms.blocked[at], "old_directive_view_in_use");
+    });
+}
+
+// A friend redeclared at namespace scope is a unit itself. The class that
+// also wrote it cannot answer for it.
+#[test]
+fn zz_wp558_r4_a_unit_answers_for_itself_beside_a_recorded_owner() {
+    let mut friend = entity(READER, "legacy::detail");
+    friend.units.insert(KEY);
+    with_table(pair(), namespace_table(vec![friend], None), |e, at| {
+        observe(e, OTHER, false, exact(vec![witness_path("detail")], false));
+        blocked(e, at);
+        e.movers.insert(READER);
+        assert!(matches!(e.directive_form(at), Some(Form::NewOnly(_, None))));
+    });
+}
