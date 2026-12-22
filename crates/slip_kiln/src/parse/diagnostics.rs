@@ -45,6 +45,9 @@ pub struct UnitEvidence {
     /// Written lookups through a changed import or directive (WP-517).
     pub routes: Vec<Route>,
     pub diagnostics: Vec<Diagnostic>,
+    /// Diagnostic indices for Kiln's failed namespace-name lookup.
+    /// The consumer also checks the caret against the exact proposed name.
+    pub namespace_misses: std::collections::BTreeSet<usize>,
     /// On a completed ladder parse with errors, the first opening of each
     /// named namespace in the image. A stopped parse has no such evidence.
     pub openings: std::collections::BTreeMap<String, (Vec<u8>, u64)>,
@@ -95,6 +98,9 @@ impl UnitEvidence {
                 continue;
             }
             let sites = source.map_or_else(Vec::new, |source| source.sites(record, inputs));
+            if record.id == Some(kiln_diag::DiagId::parse_expected_namespace_name) {
+                self.namespace_misses.insert(self.diagnostics.len());
+            }
             self.diagnostics.push(Diagnostic { message: record.message.clone(), sites });
         }
     }

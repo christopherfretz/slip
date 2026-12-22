@@ -1965,6 +1965,19 @@ mod tests {
     }
 
     #[test]
+    fn wp558_namespace_lookup_miss_is_typed_and_point_specific() {
+        use super::diagnostics::Kind;
+        let source = "int x = missing;\nusing namespace ::gone;\nnamespace gone {}\n";
+        let (data, walked) = ladder_parse(source, "wp558-later");
+        assert!(walked && !data.cut_short);
+        assert_eq!(data.namespace_misses, [1].into());
+        assert!(
+            data.diagnostics[1].sites.iter().any(|point| point.kind == Kind::Caret
+                && point.lo as usize == source.find("gone;").unwrap())
+        );
+    }
+
+    #[test]
     fn wp465_records_all_errors_despite_the_command_limit() {
         use super::diagnostics::Kind;
         use std::fmt::Write;
