@@ -274,3 +274,18 @@ Preserve the pass distinction from round 6. Intermediate comparison reads the ad
 * `passes.rs:493` creates one named `verify_diagnostics::Evidence` for placement. Pass `Some(&mut placement)` alongside the sites and `super::pending::survey(basis.tracks)` for T(0). Use the returned verdict.
 * `sweep.rs:1446–1450` uses `self.survey.pending(id)` in the pass. Preserve `pending = Some(round)` for the checkpoint flush. Omit the second `publication::verdict_of` classification.
 
+
+## Alias trials and reopened namespaces · diagnosis only
+
+**Hold implementation until experiments 57 and 59 are evaluated.** This issue is separate from WP-550’s doubled destination. The failure here needs the old nomination restored when an alias makes the old namespace visible again.
+
+* Experiment 56, `29051dc8a`, generated outputs owned. J4 had 397 clean readers out of 398. HashBuilderTest.cpp:274 had a Changed string at 9647..9662. A trial adding `namespace llvm { using ::mason::StringRef; }` in StringRef.h at line 924 cleared that reader but increased the rejected count from 1 to 253. J2 and J5 each had 254 Removed and 254 Added directive observations. The 2,795-entity family exceeded the pin cap of 76. Withdrawing 56 file writes also failed to improve the result. Six judgments, no publication.
+* FSUniqueIDTest.cpp:12 originally nominated llvm. The trial left only `using namespace ::mason;` while StringRef.h reopened llvm. The digest observed a real missing nomination. In `crates/slip_digest/src/ns_refs.rs:1382–1419`, `directive_occurrence` requires the staying view for a partial target. `id != staying` returns None. The one-sided `no_pair` label alone does not identify the failed predicate. PR #376’s logic is already present. No separate #355 change was added for control 2.
+* Experiment 54, `5a815b9eb`, generated outputs read-only. J2 installed StringRef and StringLiteral at StringRef.h:34227 in After/2 and After/3. J3 retained only StringRef. J4 retained neither and the slot disappeared. Fifteen other readers with Removed/Added observations cleared, HashBuilder failed again and Function.cpp had 32 rows. A trial checkpoint showing both aliases does not establish that both were committed to the final image.
+
+**Where to change if authorized.** Paths on `29051dc8a` under `crates/slip_cli/src/migrate_run/`.
+
+1. `sweep/control/proposals.rs:355–489` forms ordinary soft units and predicted aliases. `site_offers:493–535` builds the retreat’s measured alias offer separately. Both use `sweep.rs:855` for cuts. A legal cut proves placement only.
+2. At proposal construction, before committing to `Unit::one(d)`, identify every affected observer of the reopened file, including clean readers. Re-evaluate the directive form against the proposed projection. A reader retaining both views needs the original nomination and a destination companion. Use the recorded route and ownership checks at `proposals.rs:191` and `blame/directives.rs:82` and the WP-558/560 form rules. Decline when evidence or a free slot is missing.
+3. Carry all required deltas together through installation (`proposals.rs:63–100`) and exact reapplication (`apply_units:173`). Judge, isolate and undo the entire group. Ensure a bisected trial cannot keep only the alias or only its companions. Preserve the clean-reader regression check and the digest rule. Controls should cover an unaffected observer, a reader gaining a second root, a conflicting slot, and an actual binding change under both nominations.
+
