@@ -235,12 +235,26 @@ inline int useIt() { return XX(legacy::myfunc()); }
 }
 
 #[test]
-fn wp507_cut_short_without_ladders_stops_at_pin_none() {
+fn wp507_cut_short_without_ladders_verifies_the_restored_base() {
     for (tag, flags) in
         [("cut-short-plain", &[][..]), ("cut-short-judge", &["--judge-rounds", "4"])]
     {
         let (patch, summary) = cut_short(tag, flags, true);
-        assert_eq!(get_str(&summary, "stop_reason"), Some("pin_none"));
+        let [trial, restored] = rounds_of(&summary) else { panic!("{summary:?}") };
+        assert_eq!(get_str(trial, "stop_reason"), Some("continue"));
+        let trial_gate = trial.get("publication").unwrap();
+        assert_eq!(trial_gate.get("checked"), Some(&Value::Bool(true)));
+        assert_eq!(rows(trial_gate, "rejected").len(), 3);
+        let gate = restored.get("publication").unwrap();
+        assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+        assert!(rows(gate, "missing").is_empty());
+        assert!(rows(gate, "rejected").is_empty());
+        assert_ne!(gate.get("verify_round"), trial_gate.get("verify_round"));
+        assert_eq!(get_str(restored, "stop_reason"), Some("base_verified"));
+        assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+        assert!(get_str(&summary, "overlay").is_some());
+        assert!(rows(&summary, "changed_files").is_empty());
+        assert!(patch.is_empty(), "{patch}");
         let sides = summary.get("sides").unwrap();
         assert!(rows(sides, "movers").is_empty());
         assert_eq!(rows(sides, "stayers").len(), 4);
