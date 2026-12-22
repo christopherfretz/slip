@@ -21,8 +21,8 @@ use slip_script::fake::{
     FakeCall, FakeDeclaration, FakeEntity, FakeExpression, FakeReference, FakeSubject,
 };
 use slip_script::subject::{
-    Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Type, Unqualified,
-    Value,
+    Context, Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Type,
+    Unqualified, Value,
 };
 use slip_script::wire::Errc;
 
@@ -359,8 +359,8 @@ impl Subject for Liar<'_> {
     fn has_side_effects(&self, x: Expression) -> bool {
         self.0.has_side_effects(x)
     }
-    fn is_declarative(&self, r: Reference) -> bool {
-        self.0.is_declarative(r)
+    fn declarative_context(&self, r: Reference) -> Option<Context> {
+        self.0.declarative_context(r)
     }
 }
 

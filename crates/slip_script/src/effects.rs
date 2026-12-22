@@ -937,14 +937,28 @@ impl Host<'_> {
                 return Err(self.refusal_at(
                     v,
                     Errc::Unsupported,
-                    "the extent is null, so the declaration would have no place (§7.5 rule 2)"
-                        .to_owned(),
+                    format!(
+                        "the extent is null, so the declaration would have no place (§7.5 rule \
+                         2){}",
+                        self.way_out(v)
+                    ),
                 ));
             }
             Err(errc) => return Err(self.subject_status("extent", v, errc, ALLOWED_EXTENT)),
         };
         let keys = match self.subject.unit_keys(v) {
             Ok(k) => k,
+            Err(Errc::Unsupported) => {
+                return Err(self.refusal_at(
+                    v,
+                    Errc::Unsupported,
+                    format!(
+                        "the host knows no one unit with a key that holds {} (§7.5 rule 2){}",
+                        v.sort_name(),
+                        self.way_out(v)
+                    ),
+                ));
+            }
             Err(errc) => return Err(self.subject_status("unit_keys", v, errc, ALLOWED_UNIT_KEYS)),
         };
         if keys.is_empty() {
@@ -967,6 +981,19 @@ impl Host<'_> {
         }
         self.text_fits((reason.len() as u64).saturating_mul(new.len() as u64))?;
         Ok(Effect::Changed(new))
+    }
+
+    /// For a refusal of `expect_changed` at a declarative reference (§6.5
+    /// rule 4): what it is, and how a transform tells such references apart.
+    fn way_out(&self, v: Value) -> String {
+        let Value::Reference(r) = v else { return String::new() };
+        self.subject.declarative_context(r).map_or_else(String::new, |c| {
+            format!(
+                "; it is {}, a declarative reference: is_declarative(r) tells these from the uses \
+                 (§6.5 rule 4)",
+                c.describe()
+            )
+        })
     }
 
     fn expect_renamed(&self, h: u64, name: &[u8]) -> Step<Effect> {

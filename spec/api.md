@@ -1610,6 +1610,19 @@ consteval void expect_renamed(info entity, std::string_view new_identifier);
    extent), a name written once in a file entered in two units, a name
    whose holder the front end does not record. The host never guesses a
    unit.
+   So it throws at these declarative references (§6.5 rule 4):
+
+   | The name in | Why no unit can be declared |
+   |---|---|
+   | a using-directive or a using-enum-declaration outside a body, a friend declaration that names a member (`friend void [Z]::m();`), a `static_assert` | the unit is keyed by content: its key is its digest, which the change replaces |
+   | an explicit instantiation | it is no unit, but a fact of the specialisation it instantiates (`spec/digest.md` §2.1) |
+   | a friend declaration that names a class | the front end records the class around it, not the friend declaration |
+   | a class or an enumeration declared again without a body, `template <> struct S<int>;` too | the host takes a class for the holder of a name only when a body follows it, and an enumeration never |
+
+   A transform that declares every reference it is given, `for (info r :
+   references_to(e)) expect_changed(r, why);`, is stopped there. The
+   message of the error says which of these the reference is;
+   `is_declarative(r)` tells such references from the uses.
 3. `expect_renamed(e, n)` declares that entity `e` is intended to be
    declared with identifier `n` and to be otherwise unchanged, in the same
    scope. The host records the rule of `spec/verify.md` §2.1 that undoes

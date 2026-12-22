@@ -19,7 +19,8 @@ use slip_script::fake::{
 use slip_script::host::{Host, KEYWORDS, Limits, check_identifier, parse_qualified_name};
 use slip_script::output::{Changed, Edit, Piece, Place, Report, RunOutput, Severity, Tiers};
 use slip_script::subject::{
-    Declaration, Entity, Expression, File, Range, Reference, Subject, Type, Unqualified, Value,
+    Context, Declaration, Entity, Expression, File, Range, Reference, Subject, Type, Unqualified,
+    Value,
 };
 use slip_script::wire::{self, Arity, Convention, Errc};
 
@@ -271,7 +272,7 @@ fn s3_2_table_equals_the_specification() {
         .collect();
     assert_eq!(rows, ours);
     for o in wire::OPERATIONS {
-        assert_eq!(o.effect, o.op >= 64, "{}", o.name);
+        assert_eq!(o.effect, (64..96).contains(&o.op), "{}", o.name);
     }
 }
 
@@ -1534,7 +1535,7 @@ fn s6_9_rule4_has_side_effects_and_s6_5_rule4_is_declarative() {
     let mut w = world();
     w.fake.expressions[1].side_effects = false;
     let last = w.fake.references.len() - 1;
-    w.fake.references[last].declarative = true;
+    w.fake.references[last].declarative = Some(Context::UsingDeclaration);
     let mut h = host(&w.fake);
     let foo = one(&mut h, "lib::foo");
     let c = ints(&mut h, wire::OP_CALLS_TO, &[foo], &[])[0];
@@ -1770,8 +1771,8 @@ impl Subject for Liar<'_> {
     fn has_side_effects(&self, x: Expression) -> bool {
         self.fake.has_side_effects(x)
     }
-    fn is_declarative(&self, r: Reference) -> bool {
-        self.fake.is_declarative(r)
+    fn declarative_context(&self, r: Reference) -> Option<Context> {
+        self.fake.declarative_context(r)
     }
 }
 

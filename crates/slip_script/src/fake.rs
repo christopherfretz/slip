@@ -14,8 +14,8 @@ use slip_model::{Digest, FileRef};
 
 use crate::host::Out;
 use crate::subject::{
-    Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Type, Unqualified,
-    Value,
+    Context, Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Type,
+    Unqualified, Value,
 };
 use crate::wire::{self, Errc};
 
@@ -129,8 +129,8 @@ pub struct FakeReference {
     pub extent: Option<Range>,
     /// §7.2 rule 1, third condition. Default `true`.
     pub direct: bool,
-    /// §6.5 rule 4. Default `false`.
-    pub declarative: bool,
+    /// §6.5 rule 4. Default `None`, a use.
+    pub declarative: Option<Context>,
     /// `Subject::unit_keys`. Default `Err(Unsupported)`.
     pub unit_keys: Result<Vec<Digest>, Errc>,
 }
@@ -144,7 +144,7 @@ impl FakeReference {
             name: None,
             extent: None,
             direct: true,
-            declarative: false,
+            declarative: None,
             unit_keys: Err(Errc::Unsupported),
         }
     }
@@ -738,7 +738,7 @@ impl Subject for FakeSubject {
         self.expressions[x.0 as usize].side_effects
     }
 
-    fn is_declarative(&self, r: Reference) -> bool {
+    fn declarative_context(&self, r: Reference) -> Option<Context> {
         self.references[r.0 as usize].declarative
     }
 }

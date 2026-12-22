@@ -28,7 +28,7 @@
 //!
 //! **Declarative references** (§6.5 rule 4; `docs/wp/WP-597.md`). A name
 //! written in a declarative context is a reference of its own kind
-//! (`Ref::declarative`): the entry's role says so, or its qualifier chain
+//! (`Ref::context`): the entry's role says so, or its qualifier chain
 //! ([`Declarative`]). It is never joined with a use of the same name, so
 //! the references that are not declarative are what they were before the
 //! declarative ones were returned.
@@ -44,7 +44,7 @@ use slip_kiln::ranges::{self, FileRange, Tier};
 use slip_kiln::written::{self, DeclNameKind, Role, WrittenRef};
 
 use super::KilnSubject;
-use crate::subject::{Entity, PlaceOf, Range, Reference};
+use crate::subject::{Context, Entity, PlaceOf, Range, Reference};
 
 /// A range given out (by `name_range` or `extent`), with its tier.
 type Given = (Range, Tier);
@@ -135,8 +135,8 @@ struct Ref {
     nearest: Option<Range>,
     /// Lookup did not go through a using-declaration (§7.2 rule 1).
     direct: bool,
-    /// Written in a declarative context (§6.5 rule 4).
-    declarative: bool,
+    /// The declarative context it is written in (§6.5 rule 4).
+    context: Option<Context>,
     /// The first entry joined into this reference: its index in
     /// `KilnSubject::refs` (the same list, in the same order, as
     /// `written::written_refs` gives [`Names::add_references`]).
@@ -166,11 +166,16 @@ struct Key {
     declarative: bool,
 }
 
-/// What a name of role `role` is by its role alone: `Some(false)`, a use
-/// (§6.5 rule 3); `Some(true)`, a declarative reference (rule 4);
-/// `None`, no reference: an operator or a literal's suffix (left out of
-/// the list already) and a label, which is no entity of the subject.
-fn declarative_role(role: Role) -> Option<bool> {
+/// Whether a name of role `role` is a reference at all: an operator and a
+/// literal's suffix (left out of the list already) are not, nor is a label,
+/// which is no entity of the subject.
+fn is_reference(role: Role) -> bool {
+    !matches!(role, Role::Operator | Role::UdSuffix | Role::Label)
+}
+
+/// The declarative context a name of role `role` is in by its role alone
+/// (§6.5 rule 4); `None`, a use (rule 3) or no reference.
+fn context_of_role(role: Role) -> Option<Context> {
     match role {
         Role::Expr
         | Role::Member
@@ -178,27 +183,28 @@ fn declarative_role(role: Role) -> Option<bool> {
         | Role::Type
         | Role::Template
         | Role::Base
-        | Role::MemInit => Some(false),
-        Role::UsingDecl
-        | Role::UsingDirective
-        | Role::NamespaceAlias
-        | Role::Elaborated
-        | Role::SpecTarget
-        | Role::Concept
-        | Role::Designator
-        | Role::Redecl => Some(true),
-        Role::Operator | Role::UdSuffix | Role::Label => None,
+        | Role::MemInit
+        | Role::Operator
+        | Role::UdSuffix
+        | Role::Label => None,
+        Role::UsingDecl => Some(Context::UsingDeclaration),
+        Role::UsingDirective => Some(Context::UsingDirective),
+        Role::NamespaceAlias => Some(Context::NamespaceAlias),
+        Role::Elaborated => Some(Context::DeclaredAgain),
+        Role::SpecTarget | Role::Redecl => Some(Context::Specialisation),
+        Role::Concept => Some(Context::ConceptName),
+        Role::Designator => Some(Context::Designator),
     }
 }
 
-/// The using-declarations by where the name in them starts, for what each
-/// names: one entry of the table names one function of an overload set, the
-/// using-declaration names them all.
+/// The using-declarations and using-enum-declarations by where the name in
+/// them starts: the table gives both one role, and one entry of it names one
+/// function of an overload set, where the using-declaration names them all.
 fn using_declarations(unit: &Unit<'_>) -> HashMap<u32, DeclId> {
     let ast = unit.ast();
     ast.decl_extents
         .iter()
-        .filter(|&(d, _)| ast.decls.get(d).kind() == DeclKind::Using)
+        .filter(|&(d, _)| matches!(ast.decls.get(d).kind(), DeclKind::Using | DeclKind::UsingEnum))
         .map(|(d, row)| (row.name.lo.to_raw(), d))
         .collect()
 }
@@ -244,18 +250,26 @@ impl Names {
         let mut keys: HashMap<Key, u32> = HashMap::new();
         for (j, r) in refs.into_iter().enumerate() {
             let j = j as u32;
-            let Some(by_role) = declarative_role(r.role) else { continue };
-            let is_declarative = by_role || declarative.holds(&r);
+            if !is_reference(r.role) {
+                continue;
+            }
+            let mut context = context_of_role(r.role)
+                .or_else(|| declarative.holds(&r).then_some(Context::Qualifier));
             let mut referents = vec![s.entity(r.referent)];
-            if r.role == Role::UsingDecl
-                && let Some(&u) = usings.get(&r.name.lo.to_raw())
-            {
-                for named in unit.ast().using_named(u) {
-                    let e = s.entity(named.target);
-                    if !referents.contains(&e) {
-                        referents.push(e);
+            match usings.get(&r.name.lo.to_raw()) {
+                Some(&u) if r.role == Role::UsingDecl => {
+                    if unit.ast().decls.get(u).kind() == DeclKind::UsingEnum {
+                        context = Some(Context::UsingEnumDeclaration);
+                    } else {
+                        for named in unit.ast().using_named(u) {
+                            let e = s.entity(named.target);
+                            if !referents.contains(&e) {
+                                referents.push(e);
+                            }
+                        }
                     }
                 }
+                _ => {}
             }
             for referent in referents {
                 if !s.is_entity(referent) {
@@ -263,7 +277,7 @@ impl Names {
                 }
                 let mut x = s.make_ref(unit, &r, referent);
                 x.entry = j;
-                x.declarative = is_declarative;
+                x.context = context;
                 x.origin = origin_of(s, unit, referent);
                 // The name of an out-of-line declaration is the
                 // declaration's own name (§5.1), unless it names a member
@@ -279,7 +293,7 @@ impl Names {
                     name: x.name.map(|g| g.0),
                     extent: x.extent.map(|g| g.0),
                     direct: x.direct,
-                    declarative: is_declarative,
+                    declarative: context.is_some(),
                 };
                 // A later entry of one written name keeps the first entry's
                 // first token: Kiln records the entries of one written name
@@ -297,7 +311,7 @@ impl Names {
                     i
                 };
                 // The callee of a call is a use.
-                if !is_declarative {
+                if context.is_none() {
                     self.at_loc.entry(r.name.lo.to_raw()).or_insert(at);
                 }
             }
@@ -420,7 +434,7 @@ fn identifier_at(unit: &Unit<'_>, at: Loc) -> Option<Vec<u8>> {
 /// token as its `first` (`slip_kiln::written`), so a context is that first
 /// token: the row's `qual` (a using-enum-declaration's `name` when it has
 /// none). The names of rule 4 have entries of rule 4's roles
-/// ([`declarative_role`]); their qualifiers are of rule 3's roles, so a row
+/// ([`context_of_role`]); their qualifiers are of rule 3's roles, so a row
 /// gives each chain's first token, and an `Elaborated` entry gives a
 /// friend's elaborated specifier's. A name inside the chain that is not a
 /// component of it (a template argument, `n::W<n::A>::k`'s `n::A`) has a
@@ -602,7 +616,7 @@ impl KilnSubject<'_> {
             extent,
             nearest,
             direct: !r.via_using,
-            declarative: false,
+            context: None,
             entry: 0,
         }
     }
@@ -689,8 +703,8 @@ impl KilnSubject<'_> {
     }
 
     /// §6.5 rule 4.
-    pub(super) fn reference_is_declarative(&self, r: Reference) -> bool {
-        self.reference(r).is_some_and(|x| x.declarative)
+    pub(super) fn reference_context(&self, r: Reference) -> Option<Context> {
+        self.reference(r).and_then(|x| x.context)
     }
 
     /// §6.6 rule 1 of a reference.

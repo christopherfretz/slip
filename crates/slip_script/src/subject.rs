@@ -310,6 +310,50 @@ pub trait Subject {
     fn overriders(&self, e: Entity) -> Result<Vec<Entity>, Errc>;
     /// §6.9 rule 4.
     fn has_side_effects(&self, x: Expression) -> bool;
+    /// §6.5 rule 4: the context `r` is written in, `None` for a use.
+    fn declarative_context(&self, r: Reference) -> Option<Context>;
     /// §6.5 rule 4.
-    fn is_declarative(&self, r: Reference) -> bool;
+    fn is_declarative(&self, r: Reference) -> bool {
+        self.declarative_context(r).is_some()
+    }
+}
+
+/// The context a declarative reference is written in (§6.5 rule 4), as far as
+/// the front end tells it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Context {
+    UsingDeclaration,
+    UsingEnumDeclaration,
+    UsingDirective,
+    NamespaceAlias,
+    /// A qualifier in any of the others, or of a name declared out of its
+    /// scope.
+    Qualifier,
+    /// A class or an enumeration declared again, or by a friend declaration.
+    DeclaredAgain,
+    /// The target of an explicit specialisation or instantiation.
+    Specialisation,
+    ConceptName,
+    Designator,
+}
+
+impl Context {
+    /// What a reference in this context is, for a person.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Context::UsingDeclaration => "the name in a using-declaration",
+            Context::UsingEnumDeclaration => "the name in a using-enum-declaration",
+            Context::UsingDirective => "the name in a using-directive",
+            Context::NamespaceAlias => "the target of a namespace alias",
+            Context::Qualifier => "a qualifier of the name a declaration declares or names",
+            Context::DeclaredAgain => {
+                "the name of a class or an enumeration declared again or by a friend declaration"
+            }
+            Context::Specialisation => {
+                "the target of an explicit specialisation or an explicit instantiation"
+            }
+            Context::ConceptName => "a concept name",
+            Context::Designator => "a designator",
+        }
+    }
 }

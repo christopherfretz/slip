@@ -30,8 +30,8 @@ use slip_model::FileRef;
 use slip_model::keys::Rule;
 
 use crate::subject::{
-    Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Type, Unqualified,
-    Value,
+    Context, Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Type,
+    Unqualified, Value,
 };
 use crate::wire::{self, Errc};
 
@@ -533,7 +533,7 @@ impl Subject for KilnSubject<'_> {
         self.may_have_side_effects(x)
     }
 
-    fn is_declarative(&self, r: Reference) -> bool {
-        self.reference_is_declarative(r)
+    fn declarative_context(&self, r: Reference) -> Option<Context> {
+        self.reference_context(r)
     }
 }

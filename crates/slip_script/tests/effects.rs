@@ -18,8 +18,8 @@ use slip_script::fake::{
 use slip_script::host::{Host, Limits};
 use slip_script::output::{Changed, Edit, Piece, Place, Report, RunOutput, Severity, Tiers};
 use slip_script::subject::{
-    Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Type, Unqualified,
-    Value,
+    Context, Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Type,
+    Unqualified, Value,
 };
 use slip_script::wire::{self, Errc};
 
@@ -1385,6 +1385,37 @@ fn s7_5_expect_changed() {
     assert_eq!(out.changed, expected);
 }
 
+/// §7.5 rule 2 at a declarative reference (§6.5 rule 4): the message of the
+/// refusal, of a null extent as of a unit that cannot be told, says what the
+/// reference is and that `is_declarative` tells it from a use; at a use, and
+/// at an expression, neither.
+#[test]
+fn s7_5_rule2_the_message_at_a_declarative_reference() {
+    let message = |w: &World, at: fn(&World, &mut Run<'_, '_>) -> u64| {
+        let mut run = Run::new(w, &w.fake);
+        let v = at(w, &mut run);
+        assert_eq!(changed(&mut run, v, "x"), errc(Errc::Unsupported));
+        run.h.last_failure().expect("a refusal").message.clone()
+    };
+    let content = |w: &World, run: &mut Run<'_, '_>| run.reference(w.r_content);
+    let noextent = |w: &World, run: &mut Run<'_, '_>| run.reference(w.r_noextent);
+    let mut w = world();
+    for m in [
+        message(&w, content),
+        message(&w, noextent),
+        message(&w, |w, run| run.expression(w.x_null)),
+    ] {
+        assert!(!m.contains("declarative"), "{m}");
+    }
+    for r in [w.r_content, w.r_noextent] {
+        w.fake.references[r.0 as usize].declarative = Some(Context::UsingDirective);
+    }
+    for m in [message(&w, content), message(&w, noextent)] {
+        assert!(m.contains("the name in a using-directive"), "{m}");
+        assert!(m.contains("is_declarative(r)"), "{m}");
+    }
+}
+
 /// §7.5 rules 3 and 4: `expect_renamed` records the rule that undoes the
 /// rename; twice with one name is once; with two names the second is
 /// `invalid_argument`; each other refusal.
@@ -1602,8 +1633,8 @@ impl Subject for Liar<'_> {
     fn has_side_effects(&self, x: Expression) -> bool {
         self.fake.has_side_effects(x)
     }
-    fn is_declarative(&self, r: Reference) -> bool {
-        self.fake.is_declarative(r)
+    fn declarative_context(&self, r: Reference) -> Option<Context> {
+        self.fake.declarative_context(r)
     }
 }
 
