@@ -236,6 +236,19 @@ pub(super) fn text_unit(
     }
 }
 
+/// The unit a tie or an ownership entry names for declaration `d` (WP-569): the one
+/// whose text holds it ([`text_unit`]). Where none does (a lambda in a `static_assert`),
+/// the closure itself: it has no key, so a tie to it keeps the other end where it is
+/// (`FriendTies::by_keyless_unit`) and an ownership entry names no unit.
+pub(super) fn unit_or_closure(
+    ast: &Ast,
+    keys: &Keys<'_>,
+    cache: &mut HolderCache,
+    d: DeclId,
+) -> DeclId {
+    text_unit(ast, keys, cache, d).unwrap_or_else(|| namespace_scope_unit(ast, keys, d))
+}
+
 /// Maps a single raw holder (from `enclosing`, `holders`, or `TokenLess`) to a
 /// [`Holder`] via [`resolve`] and [`unit_holding`].
 fn of_raw(
