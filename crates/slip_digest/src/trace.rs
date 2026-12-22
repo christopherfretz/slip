@@ -647,8 +647,6 @@ fn kind_name(k: &dyn std::fmt::Debug) -> &'static str {
 mod tests {
     use std::cell::Cell;
 
-    use slip_kiln::kiln::ast::expr::ExprKind;
-    use slip_kiln::kiln::ast::ids::ExprId;
     use slip_model::keys::RuleTable;
 
     use super::*;
@@ -786,6 +784,9 @@ int v = h(1);
     // in the buffer of the expansion: the offset is read against that one.
     #[test]
     fn wp603_a_point_holds_the_written_place_only_in_its_own_buffer() {
+        use slip_kiln::kiln::ast::expr::ExprKind;
+        use slip_kiln::kiln::ast::ids::ExprId;
+
         let main = "#include \"h.h\"\nint value;\n#define ID(x) x\n#define PASTE(a, b) a##b\n\
                     #define TEXT(x) #x\n#define NEAR value\nint plain = value;\n\
                     int argument = ID(ID(value));\nint body = NEAR;\nint other = FAR;\n\
