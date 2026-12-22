@@ -12,10 +12,12 @@ use slip_reduce::ladder::{Insertion, Ladders, Range, Site};
 use super::{
     BTreeMap, Digest, DiskFileSource, DiskFiles, EditSet, Failure, KeyedShards, MigrateRule,
     Object, Phase, Result, Shard, Status, Store, Value, blame, commands, json_obj, json_u64,
-    map_to_json, observations, original_image, sweep,
+    map_to_json, observations, sweep,
 };
 
 pub(super) struct Base<'a> {
+    // Replanning advances the map round within one logical pass.
+    pub pass: u64,
     pub rule: &'a MigrateRule,
     pub bank: Option<&'a Bank>,
 }
@@ -129,7 +131,7 @@ pub(super) fn compose(
             }))
         })
         .collect();
-    let empty = original_image(next.plan, next.transform);
+    let empty = EditSet::original_image(next.plan, next.transform);
     let prior = base.map_or(&empty, |b| &b.flat);
     let flat =
         slip_apply::flatten::flatten_with_rungs(prior, next, pass, &edits, &inserts, &DiskFiles)
@@ -506,6 +508,7 @@ pub(super) struct Gate {
 /// The inputs needed to project a different choice without rerunning a map.
 /// In particular none of these offers or coordinates belongs to a later pass.
 pub(super) struct Frame {
+    pub map_round: u64,
     pub base: Option<Bank>,
     pub trials: super::repairs::Trials,
     pub prior_created: BTreeSet<Digest>,
@@ -701,7 +704,7 @@ impl Frame {
             store,
             basis.plan_id,
             basis.plan,
-            pass,
+            self.map_round,
             basis.selection,
             basis.request,
             basis.args.run.jobs.unwrap_or(1).max(1),
@@ -731,7 +734,7 @@ impl Frame {
         let mut all = kept.clone();
         judge_sites::kept_spellings(&set, &choices, &mut all);
         let heads = super::head_obligations(&set, &self.heads)?;
-        let base = Base { rule, bank: self.base.as_ref() };
+        let base = Base { rule, bank: self.base.as_ref(), pass };
         let blobs = super::StoreBlobs(store);
         let (mut image, mut lines) = if identity {
             (sweep::original(&set, id, &all, &blobs)?, slip_apply::LineCounts::default())
@@ -873,6 +876,7 @@ mod tests {
             });
         }
         Frame {
+            map_round: 1,
             ladders: proposals.reduce(|_, _| Start { rank: u32::MAX, start: false }),
             offers: super::super::judge_sites::Offers::default(),
             trials: super::super::repairs::Trials::default(),

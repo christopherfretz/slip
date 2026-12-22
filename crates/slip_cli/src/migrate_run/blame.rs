@@ -30,6 +30,7 @@ pub(super) struct Survey {
     pub pending_sites: BTreeMap<Digest, Option<Digest>>,
     pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
     seen: BTreeSet<Digest>,
+    pub(super) openings: BTreeSet<Site>,
     files: BTreeMap<Vec<u8>, Content>,
     members: BTreeMap<Vec<u8>, BTreeSet<MemberUnit>>,
     units: BTreeMap<Digest, BTreeSet<Digest>>,
@@ -51,6 +52,9 @@ impl Survey {
             if let Some(row) = blob.row(FACT_KIND_MEMBERS) {
                 let members = self.members.entry(blob.file.clone()).or_default();
                 for opening in MembersFact::from_bytes(row).map_err(malformed)?.openings {
+                    if let Some((lo, hi)) = opening.name {
+                        self.openings.insert(super::sweep::site(&blob.file, lo, hi));
+                    }
                     members.extend(opening.members);
                 }
             }
@@ -396,6 +400,8 @@ fn run_wide(
 pub(super) struct Round {
     pub failures: BTreeMap<Site, &'static str>,
     pub units: BTreeMap<Digest, &'static str>,
+    pub tags: BTreeMap<(Digest, usize), BTreeSet<(Digest, Site)>>,
+    unit_tags: BTreeMap<Digest, BTreeSet<Site>>,
     pub unattributed: BTreeSet<Digest>,
     pub(super) no_verdict: BTreeSet<Digest>,
     unplaced: BTreeSet<&'static str>,
@@ -461,7 +467,7 @@ impl Round {
         for &id in rejected.rejected.keys() {
             let before = self.rows.len();
             if let Some(unit) = evidence.get(&id) {
-                self.diagnostics(id, unit, &index);
+                self.diagnostics(id, unit, &index, ladders);
             }
             for f in report.ladder_findings(&id) {
                 self.add(Some(id), "finding", index.finding(f), finding_detail(f));
@@ -477,11 +483,12 @@ impl Round {
         id: Digest,
         unit: &crate::verify_diagnostics::UnitEvidence,
         index: &Index<'_>,
+        ladders: &Ladders,
     ) {
         // The engine may deliver independent errors in a different order.
         // Keep the frame chain inside each error intact and retain repeats.
-        let mut diagnostics: Vec<_> = unit.diagnostics.iter().collect();
-        diagnostics.sort_unstable_by(|a, b| {
+        let mut diagnostics: Vec<_> = unit.diagnostics.iter().enumerate().collect();
+        diagnostics.sort_unstable_by(|(_, a), (_, b)| {
             let site = |s: &crate::verify_diagnostics::Site| (s.lo, s.hi, s.kind as u8);
             a.message.cmp(&b.message).then_with(|| {
                 a.sites
@@ -490,8 +497,31 @@ impl Round {
                     .cmp(b.sites.iter().map(|s| (&s.file, site(s))))
             })
         });
-        for d in diagnostics {
-            self.add(Some(id), "diagnostic", index.diagnostic(d), diagnostic_detail(d));
+        for (n, d) in diagnostics {
+            let target = index.diagnostic(d);
+            if let Target::Unit(key) = target
+                && let Some(tags) = self.tags.remove(&(id, n))
+            {
+                for (writer, at) in tags {
+                    if writer == key && ladders.sites[&at].subjects == BTreeSet::from([key]) {
+                        self.unit_tags.entry(key).or_default().insert(at);
+                    }
+                }
+            }
+            self.add(Some(id), "diagnostic", target, diagnostic_detail(d));
+        }
+    }
+
+    // Keep unit attribution in the report. For the repair only, a
+    // diagnostic pointing at that unit's own unchanged declaring tag
+    // permits the same guarded cut as a direct site refutation.
+    pub fn place_tag_repairs(&mut self) {
+        for (key, tags) in &self.unit_tags {
+            if tags.len() == 1
+                && let Some(reason) = self.units.remove(key)
+            {
+                self.failures.entry(tags.first().unwrap().clone()).or_insert(reason);
+            }
         }
     }
 
@@ -861,7 +891,7 @@ mod tests {
             let unit = UnitEvidence { cut_short: true, diagnostics: errors };
             let mut round = Round::default();
             round.coverage(&Evidence::from([(READER, unit.clone())]));
-            round.diagnostics(READER, &unit, &index);
+            round.diagnostics(READER, &unit, &index, &ladders);
             assert_eq!(round.failures.keys().cloned().collect::<Vec<_>>(), [range(0), range(4)]);
             assert_eq!(round.counts["unattributed"], 1);
             assert_eq!(round.counts["edited"], 3);
@@ -870,7 +900,6 @@ mod tests {
             assert!(!round.can_accept());
             let report = round.json_with_evidence(1, &KEY, Value::Null);
             assert!(!round.can_accept());
-            assert!(round.retry(false));
             report
         };
         let forward = run(errors.clone());
@@ -920,6 +949,22 @@ mod tests {
     }
 
     #[test]
+    fn wp471_pending_uses_the_applied_span_without_a_key_fallback() {
+        use crate::migrate_run::issues::{Issue, Source};
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let pending = |lo, hi| Source::Pending { file: 0, lo, hi };
+        assert_eq!(index.issue(&pending(7, 9)), Target::Edited(range(4)));
+        // The declaration at pre-image offset 6 now starts at 10.
+        // A nearby declaration does not identify the write to a directive.
+        let mut blame = Round::default();
+        let issue = Issue::new("ownership_pending", pending(10, 11), vec![]);
+        blame.issues(&index, &[issue], 3);
+        assert_eq!(blame.issue_stop(), Some("unattributed_ownership"));
+        assert!(blame.units.is_empty() && blame.failures.is_empty());
+    }
+
+    #[test]
     fn wp471_spelling_uses_the_post_slot_before_its_expected_unit() {
         use crate::migrate_run::issues::Source;
         let (survey, image, ladders, movers) = fixture();
@@ -929,5 +974,109 @@ mod tests {
         assert_eq!(target(5, 6, KEY), Target::Unedited(range(2)));
         assert_eq!(target(10, 11, KEY), Target::Unit(KEY));
         assert_eq!(target(10, 11, READER), Target::Unattributed);
+    }
+
+    #[test]
+    fn wp465_only_the_units_unique_own_tag_can_request_a_cut() {
+        use slip_model::declared::Declared;
+        use slip_verify::run::{Header, Report};
+        let (survey, image, mut ladders, movers) = fixture();
+        let mut report = Report::new(
+            Header {
+                plan: KEY,
+                round: 1,
+                declared: KEY,
+                rules: KEY,
+                image: vec![],
+                limit: 8,
+                locate: 8,
+                plan_observers: 1,
+                run: vec![],
+            },
+            &Declared::none(),
+        );
+        report.enable_ladder_findings();
+        let mut rejected = publication::Verdict::default();
+        rejected.rejected.insert(READER, publication::Rejection::default());
+
+        let evidence = Evidence::from([(
+            READER,
+            UnitEvidence {
+                cut_short: false,
+                diagnostics: vec![diag(&[(Kind::Caret, 5), (Kind::Declaration, 10)])],
+            },
+        )]);
+        for (reader, ordinal, writer, shared, multiple, permit) in [
+            (READER, 0, KEY, false, false, true),
+            (KEY, 0, KEY, false, false, false),
+            (READER, 1, KEY, false, false, false),
+            (READER, 0, READER, false, false, false),
+            (READER, 0, KEY, true, false, false),
+            (READER, 0, KEY, false, true, false),
+        ] {
+            let mut round = Round::default();
+            let mut tags = BTreeSet::from([(writer, range(2))]);
+            if multiple {
+                tags.insert((writer, range(4)));
+            }
+            let subjects = &mut ladders.sites.get_mut(&range(2)).unwrap().subjects;
+            *subjects = BTreeSet::from([KEY]);
+            if shared {
+                subjects.insert(READER);
+            }
+            round.tags.insert((reader, ordinal), tags);
+            round.attribute(&survey, &image, &ladders, &movers, &rejected, &report, &evidence);
+            assert!(round.units.contains_key(&KEY));
+            round.place_tag_repairs();
+            assert_eq!(round.units.contains_key(&KEY), !permit);
+            assert_eq!(round.failures.contains_key(&range(2)), permit);
+        }
+    }
+
+    #[test]
+    fn wp465_tag_cut_requires_matching_diagnostic_ordinal() {
+        use slip_model::declared::Declared;
+        use slip_verify::run::{Header, Report};
+        let (survey, image, mut ladders, movers) = fixture();
+        let mut report = Report::new(
+            Header {
+                plan: KEY,
+                round: 1,
+                declared: KEY,
+                rules: KEY,
+                image: vec![],
+                limit: 8,
+                locate: 8,
+                plan_observers: 1,
+                run: vec![],
+            },
+            &Declared::none(),
+        );
+        report.enable_ladder_findings();
+        let mut rejected = publication::Verdict::default();
+        rejected.rejected.insert(READER, publication::Rejection::default());
+        ladders.sites.get_mut(&range(2)).unwrap().subjects = BTreeSet::from([KEY]);
+
+        // Diagnostic 0 does not target a unit; diagnostic 1 names KEY's unit.
+        // A tag hit recorded on diagnostic 0 must not be credited to diagnostic 1.
+        let evidence = Evidence::from([(
+            READER,
+            UnitEvidence {
+                cut_short: false,
+                diagnostics: vec![
+                    diag(&[(Kind::Caret, 9)]),
+                    diag(&[(Kind::Caret, 5), (Kind::Declaration, 10)]),
+                ],
+            },
+        )]);
+        for (tag_ordinal, permit) in [(0, false), (1, true)] {
+            let mut round = Round::default();
+            round.tags.insert((READER, tag_ordinal), BTreeSet::from([(KEY, range(2))]));
+            round.attribute(&survey, &image, &ladders, &movers, &rejected, &report, &evidence);
+            assert!(round.units.contains_key(&KEY));
+            round.place_tag_repairs();
+            assert_eq!(round.units.contains_key(&KEY), !permit, "ordinal {tag_ordinal}");
+            assert_eq!(round.failures.contains_key(&range(2)), permit, "ordinal {tag_ordinal}");
+        }
     }
 }

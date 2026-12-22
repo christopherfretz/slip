@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::digests::{Group, Unit};
-use slip_model::keys::KeyKind;
+use slip_model::keys::{Key, KeyKind};
 use slip_model::verdict::{ByOutcome, Finding, FindingKind, NotWaived, Waived, WaivedTemplate};
 use slip_model::{Counter, Digest};
 
@@ -69,16 +69,20 @@ pub const PRECONDITIONS: [&str; 2] =
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyFacts {
     pub key: Digest,
+    /// Positions of still-deferred default arguments, only for a
+    /// declared function with that indeterminate cause alone.
+    pub pending_defaults: Vec<u16>,
     /// The key kind of every unit of the key, ascending, each once.
     pub kinds: Vec<KeyKind>,
     /// Every cause of the key, as the walk prints them, first cause first.
     pub causes: Vec<String>,
-    /// For a substitution: Kiln's key kind word, or `sentinel`; for the
+    /// For pending defaults, `default_argument`. For a substitution,
+    /// Kiln's key kind word or `sentinel`. For the
     /// key of an entity's operand unit, [`OPERANDS`]; else (`<order>`'s
     /// operand unit included) empty.
     pub subst_kind: String,
     /// For a substitution: the template substituted into; for an operand
-    /// unit's key, its entity; else empty.
+    /// unit's key or matched defaults, the entity. Otherwise empty.
     pub template: String,
 }
 
@@ -293,10 +297,14 @@ pub fn by_outcome(
             }
         }
     }
-    // R1: every finding is `derived_indeterminate`, with a key.
+    // R1: derived indeterminacies and matched pending defaults only.
     let mut keys: Vec<Digest> = Vec::with_capacity(findings.len());
     for f in findings {
-        if f.kind != FindingKind::DerivedIndeterminate {
+        if !admitted_kind(
+            f.kind,
+            f.key.as_ref().and_then(|k| facts_of(pre.keys, k)),
+            f.key.as_ref().and_then(|k| facts_of(post.keys, k)),
+        ) {
             return Err(Refused::Finding(f.kind));
         }
         keys.push(f.key.ok_or(Refused::NoKey)?);
@@ -313,18 +321,19 @@ pub fn by_outcome(
             return Err(Refused::Inconsistent { key: k.key });
         }
     }
-    let facts = |image: &Image<'_>, key: &Digest| -> Option<usize> {
-        image.keys.binary_search_by(|k| k.key.cmp(key)).ok()
-    };
+    let inherited = pending_operands(findings, pre, post);
     let mut census: BTreeMap<(String, String), u64> = BTreeMap::new();
     let mut templates: BTreeMap<String, u64> = BTreeMap::new();
     for key in &keys {
-        let p = facts(pre, key).map(|i| &pre.keys[i]);
-        let q = facts(post, key).map(|i| &post.keys[i]);
+        let p = facts_of(pre.keys, key);
+        let q = facts_of(post.keys, key);
         if p.is_none() && q.is_none() {
             return Err(Refused::Inconsistent { key: *key });
         }
-        key_rules(key, p, q, pre, post, relaxed, attempts)?;
+        let owner = inherited.get(key);
+        if owner.is_none() {
+            key_rules(key, p, q, pre, post, relaxed, attempts)?;
+        }
         let shown = q.or(p).unwrap_or_else(|| unreachable!("one of the two is present"));
         let mut causes: Vec<&str> = Vec::new();
         for k in p.iter().chain(q.iter()) {
@@ -338,7 +347,7 @@ pub fn by_outcome(
         for c in causes {
             *census.entry((c.to_owned(), shown.subst_kind.clone())).or_insert(0) += 1;
         }
-        *templates.entry(clip(&shown.template)).or_insert(0) += 1;
+        *templates.entry(clip(owner.copied().unwrap_or(&shown.template))).or_insert(0) += 1;
     }
     let waived = census.into_iter().map(|((cause, kind), keys)| Waived { cause, kind, keys });
     let mut top: Vec<WaivedTemplate> =
@@ -354,6 +363,67 @@ pub fn by_outcome(
     })
 }
 
+/// The census word for matching parameters without instantiated defaults.
+pub const DEFAULT_PENDING: &str = "ParamData/flags-default-arg-pending";
+
+fn only_pending(k: &KeyFacts) -> bool {
+    matches!(k.causes.as_slice(), [c] if c.strip_prefix("unaccounted ") == Some(DEFAULT_PENDING))
+}
+
+/// The sole direct indeterminacy that can have no outcome. An absent
+/// expression is not part of the digest's flag word, so compare the
+/// actual parameter positions as well as all the ordinary units in R4.
+fn paired_defaults(p: Option<&KeyFacts>, q: Option<&KeyFacts>) -> bool {
+    let (Some(p), Some(q)) = (p, q) else { return false };
+    let eligible = |k: &KeyFacts| {
+        matches!(k.kinds.as_slice(), [KeyKind::Specialisation | KeyKind::Function])
+            && k.subst_kind == "default_argument"
+            && only_pending(k)
+            && !k.pending_defaults.is_empty()
+    };
+    eligible(p) && eligible(q) && p.kinds == q.kinds && p.pending_defaults == q.pending_defaults
+}
+
+/// WP-508. The walk always passes the parent's causes to its operand
+/// unit, whose key no rule maps independently. Start at a matched direct
+/// finding and follow exactly that edge. The name is only for the census.
+/// Check both R4 multisets here, so a failed condition falls through to
+/// the existing rules (including the original R2 refusal and its count).
+fn pending_operands<'a>(
+    findings: &[Finding],
+    pre: &Image<'_>,
+    post: &Image<'a>,
+) -> BTreeMap<Digest, &'a str> {
+    let mut inherited = BTreeMap::new();
+    for f in findings.iter().filter(|f| f.kind == FindingKind::Indeterminate) {
+        let Some(owner) = f.key else { continue };
+        let Some(q) = facts_of(post.keys, &owner) else { continue };
+        if !paired_defaults(facts_of(pre.keys, &owner), Some(q)) {
+            continue;
+        }
+        let key = Key::operands_of(owner).id();
+        let operand = |k: &KeyFacts| {
+            k.kinds == [KeyKind::Operands] && k.subst_kind == OPERANDS && only_pending(k)
+        };
+        if facts_of(pre.keys, &key).is_some_and(operand)
+            && facts_of(post.keys, &key).is_some_and(operand)
+            && same_units(&owner, pre.groups, post.groups)
+            && same_units(&key, pre.groups, post.groups)
+        {
+            inherited.insert(key, q.template.as_str());
+        }
+    }
+    inherited
+}
+
+fn admitted_kind(kind: FindingKind, p: Option<&KeyFacts>, q: Option<&KeyFacts>) -> bool {
+    if paired_defaults(p, q) {
+        kind == FindingKind::Indeterminate
+    } else {
+        kind == FindingKind::DerivedIndeterminate
+    }
+}
+
 /// R2, R3 and R4 on one key whose facts are `p` in the pre-image and `q`
 /// in the post-image (at least one present), in that order: the first
 /// that fails. `attempts` as [`by_outcome`] takes it.
@@ -366,6 +436,15 @@ fn key_rules(
     relaxed: usize,
     attempts: &[Digest],
 ) -> Result<(), Refused> {
+    if paired_defaults(p, q) {
+        // No one-sided attempt exception. The complete, error-free
+        // parses and matching deferred slots excuse only this cause.
+        return if same_units(key, pre.groups, post.groups) {
+            Ok(())
+        } else {
+            Err(Refused::Units { key: *key })
+        };
+    }
     // R2: kind 34 alone, or (stage 2) an operand unit alone that owes
     // a waivable spec-row miss, in each image that has the key
     // indeterminate.
@@ -496,6 +575,7 @@ pub fn not_waived(
             add("r5", c, side, total);
         }
     }
+    let inherited = pending_operands(findings, pre, post);
     let mut keys: BTreeSet<Digest> = BTreeSet::new();
     for f in findings {
         let kind = crate::run::kind_name(f.kind);
@@ -505,13 +585,15 @@ pub fn not_waived(
         };
         let fresh = keys.insert(key);
         let (p, q) = (facts_of(pre.keys, &key), facts_of(post.keys, &key));
-        if f.kind != FindingKind::DerivedIndeterminate {
+        if !admitted_kind(f.kind, p, q) {
             add("r1", finding_cause(&key, pre.keys, post.keys).unwrap_or(kind), kind, 1);
         } else if !fresh {
             add("inputs", DUPLICATE_KEY, kind, 1);
         } else if p.is_none() && q.is_none() {
             add("inputs", NO_WALK, kind, 1);
-        } else if let Err(r) = key_rules(&key, p, q, pre, post, relaxed, attempts) {
+        } else if !inherited.contains_key(&key)
+            && let Err(r) = key_rules(&key, p, q, pre, post, relaxed, attempts)
+        {
             let first = |k: &KeyFacts| k.causes.first().cloned().unwrap_or_default();
             let shown = q.or(p).unwrap_or_else(|| unreachable!("one of the two is present"));
             if let Refused::Cause { .. } = r {

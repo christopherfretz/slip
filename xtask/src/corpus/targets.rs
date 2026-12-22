@@ -19,7 +19,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{ExitCode, Stdio};
+use std::process::ExitCode;
 use std::time::Duration;
 
 use slip_model::json::{self, Value};
@@ -42,8 +42,9 @@ pub const HISTORY_DIR: &str = "bench/history/targets";
 
 pub const USAGE: &str = "\
 usage: cargo xtask corpus target list
-       cargo xtask corpus target run <target> [--site-ladders] [--judge-rounds <n>] [--passes <n>] [--plan-only] [--no-tests] [--keep] [-j <n>]
-               [--slip <path>] [--verify-timeout <seconds>] [--history-dir <dir>]
+       cargo xtask corpus target run <target> [--site-ladders] [--judge-rounds <n>] [--passes <n>] [--plan-only]
+               [--no-tests] [--iteration] [--reuse-store <dir>] [--keep] [-j <n>] [--slip <path>]
+               [--verify-timeout <seconds>] [--history-dir <dir>]
                [--test-timeout <seconds>] [--fresh-baseline] [--assert-flatten-i4]
        cargo xtask corpus target sweep --tier <tier> [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--history-dir <dir>] [--test-timeout <seconds>]
@@ -128,7 +129,7 @@ pub struct Target {
     pub why: Option<String>,
     pub until: Option<String>,
     pub max_rounds: u64,
-    pub residue_budget: u64,
+    pub residue_budget: Option<u64>,
     pub jobs: Option<u64>,
     /// A policy file, relative to the repository root.
     pub policy: Option<String>,
@@ -397,7 +398,7 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
     };
     let (max_rounds, jobs, budget_minutes, budget_rss_gb) =
         (count("max_rounds"), count("jobs"), count("budget_minutes"), count("budget_rss_gb"));
-    let residue_budget = count("residue_budget").unwrap_or(0);
+    let residue_budget = count("residue_budget");
     let line_of = |key: &str| m.keys.get(key).map_or(m.line, |e| e.line);
     if !tier.is_empty() && !TIERS.contains(&tier.as_str()) {
         problems.push(Problem::new(
@@ -865,11 +866,13 @@ pub fn render_list(targets: &[Target]) -> String {
 pub struct RunOptions {
     pub target: String,
     pub plan_only: bool,
+    pub assert_flatten_i4: bool,
     pub site_ladders: bool,
     pub passes: Option<u64>,
     pub judge_rounds: Option<u64>,
-    pub assert_flatten_i4: bool,
     pub no_tests: bool,
+    pub iteration: bool,
+    pub reuse_store: Option<PathBuf>,
     pub keep: bool,
     pub jobs: Option<usize>,
     pub slip: Option<PathBuf>,
@@ -903,6 +906,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
         let bare_passes = it.as_slice().first().is_none_or(|v| v == "-j" || v.starts_with("--"));
         let mut value = || it.next().cloned().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
+            "--assert-flatten-i4" if !o.assert_flatten_i4 => o.assert_flatten_i4 = true,
             "--site-ladders" if !o.site_ladders => o.site_ladders = true,
             "--passes" if o.passes.is_none() => {
                 o.passes =
@@ -911,9 +915,16 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             "--judge-rounds" if o.judge_rounds.is_none() => {
                 o.judge_rounds = Some(migrate::parse_limit(arg, &value()?, 0)?);
             }
-            "--assert-flatten-i4" if !o.assert_flatten_i4 => o.assert_flatten_i4 = true,
             "--plan-only" if !o.plan_only => o.plan_only = true,
             "--no-tests" if !o.no_tests => o.no_tests = true,
+            "--iteration" if !o.iteration => o.iteration = true,
+            "--reuse-store" if o.reuse_store.is_none() => {
+                let v = value()?;
+                if v.is_empty() {
+                    return Err("--reuse-store must not be empty".to_owned());
+                }
+                o.reuse_store = Some(PathBuf::from(v));
+            }
             "--keep" if !o.keep => o.keep = true,
             "-j" if o.jobs.is_none() => {
                 let n = positive(arg, &value()?)?;
@@ -935,6 +946,8 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             | "--judge-rounds"
             | "--plan-only"
             | "--no-tests"
+            | "--iteration"
+            | "--reuse-store"
             | "--keep"
             | "-j"
             | "--slip"
@@ -1025,21 +1038,10 @@ pub(crate) fn closure_selection(
     let args = corpus::cmake_args(c, &configure, &cc, &cxx);
     let log = scratch.join("configure.log");
     say(out, &format!("closure: configuring {} (log {})", t.name, log.display()));
-    let file =
-        fs::File::create(&log).map_err(|e| format!("cannot create {}: {e}", log.display()))?;
-    let err = file.try_clone().map_err(|e| format!("cannot open {}: {e}", log.display()))?;
-    let status = BuildEnv::new(&path, &tmp, &jobs)?
-        .command(&cmake)
-        .args(&args)
-        .current_dir(&build)
-        .stdin(Stdio::null())
-        .stdout(file)
-        .stderr(err)
-        .status()
-        .map_err(|e| format!("cannot run cmake: {e}"))?;
-    if !status.success() {
-        return Err(format!("cmake failed ({status}); the log is {}", log.display()));
-    }
+    let mut cmd = BuildEnv::new(&path, &tmp, &jobs)?.command(&cmake);
+    cmd.args(&args).current_dir(&build);
+    let status = super::support_tests::run_to_log(&mut cmd, "cmake", &log)?;
+    super::support_tests::checked(status, "cmake", &log)?;
     let model = closure::read_codemodel(&build)?;
     let db = fs::read(layout.database())
         .map_err(|e| format!("cannot read {}: {e}", layout.database().display()))?;
@@ -1109,6 +1111,8 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         policy: t.policy.as_ref().map(|p| repo.join(p)),
         database: Database::Corpus,
         plan_only: o.plan_only,
+        iteration: o.iteration,
+        reuse_store: o.reuse_store.clone(),
     }
 }
 
@@ -1379,12 +1383,52 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     if matches!(point.get("plan_only"), Some(Value::Bool(true))) {
         put("plan_only", Some("true".to_owned()));
     }
+    append_iteration_and_reuse_fields(point, &mut fields);
     let mut line = fields.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ");
+    append_premise_and_wp481_fields(&mut line, point, result);
+    line
+}
+
+fn append_premise_and_wp481_fields(line: &mut String, point: &Value, result: Option<&Value>) {
     if let Some(Value::Bool(closed)) = point.get("closed_world") {
         line.push(' ');
         line.push_str(&migrate::premise_text(*closed, point.get("selection")));
     }
-    line
+    if let Some(status) = point
+        .get("assumptions_status")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| migrate::assumptions_status_text(result.and_then(|r| r.get("assumptions"))))
+    {
+        line.push(' ');
+        line.push_str(&status);
+    }
+}
+
+fn append_iteration_and_reuse_fields(point: &Value, fields: &mut Vec<(&'static str, String)>) {
+    if let Some(reused) = point.get("survey_reused").and_then(Value::as_u64) {
+        fields.push(("survey_reused", reused.to_string()));
+    }
+    if let Some(recomputed) = point.get("survey_recomputed").and_then(Value::as_u64) {
+        fields.push(("survey_recomputed", recomputed.to_string()));
+    }
+    if point
+        .get("audit")
+        .and_then(Value::as_str)
+        .is_some_and(|a| a == super::iteration::AUDIT_SKIPPED)
+    {
+        let source = point
+            .get("verify_source")
+            .and_then(Value::as_str)
+            .unwrap_or(super::iteration::VERIFY_SOURCE_TOOL_JUDGE);
+        fields.push(("verify_source", source.to_owned()));
+        fields.push(("audit", super::iteration::AUDIT_SKIPPED.to_owned()));
+        if let Some((_, value)) = fields.iter_mut().find(|(k, _)| *k == "met") {
+            "false".clone_into(value);
+        } else {
+            fields.push(("met", "false".to_owned()));
+        }
+    }
 }
 
 fn judge_fields(
@@ -1906,9 +1950,9 @@ mod tests {
         let options = |name| {
             migrate_options(Path::new("/repo"), target(&targets, name), &RunOptions::default())
         };
-        assert_eq!(options("root").residue_budget, 0);
-        assert_eq!(options("root.inherit").residue_budget, 2);
-        assert_eq!(options("root.strict").residue_budget, 0);
+        assert_eq!(options("root").residue_budget, None);
+        assert_eq!(options("root.inherit").residue_budget, Some(2));
+        assert_eq!(options("root.strict").residue_budget, Some(0));
         assert!(parse(&text.replace("residue_budget = 2", "residue_budget = -2")).is_err());
     }
 
@@ -2822,5 +2866,45 @@ state = \"planned\"
         let err = read_histories(&dir).unwrap_err();
         assert!(err.contains("a line of target `b` in the file of `c`"), "{err}");
         assert!(read_histories(&scratch.path().join("none")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn wp499_target_line_counts_distinct_withheld_files_and_names() {
+        let result = json::parse(
+            br#"{"assumptions":{"requested":true,"enabled":true,"excluded":[
+                {"path":"one.S","class":"touches_run","files":["one.S","config.h"],
+                 "macros":[{"name":"OWNED","file":"config.h"}]},
+                {"path":"two.S","class":"touches_run","files":["config.h"],
+                 "macros":[{"name":"OWNED","file":"config.h"}]}
+            ]}}"#,
+        )
+        .unwrap();
+        let text = line(&Value::Null, Some(&result));
+        assert!(text.contains("assumptions=on(withheld 2 files, 1 macros)"), "{text}");
+    }
+
+    #[test]
+    fn wp481_target_line_prints_assumptions() {
+        let on_point = json::parse(
+            br#"{"target":"slice","commit":"c","kiln_pin":"k","status":"ok","stop_reason":"refusal_free",
+                 "rounds":1,"closed_world":true,
+                 "assumptions_status":"assumptions=on",
+                 "totals":{"total":10,"verified":10,"verified_by_outcome":0,"unchanged":0,"indeterminate":0,
+                           "verify_rejected":0,"refused":0,"frozen":0,"broken":0,"wrong":0}}"#,
+        )
+        .unwrap();
+        let l_on = line(&on_point, None);
+        assert!(l_on.contains("assumptions=on"), "{l_on}");
+
+        let off_point = json::parse(
+            br#"{"target":"slice","commit":"c","kiln_pin":"k","status":"ok","stop_reason":"refusal_free",
+                 "rounds":1,"closed_world":true,
+                 "assumptions_status":"assumptions=off(1 excluded, 0 unselected, 0 failed)",
+                 "totals":{"total":10,"verified":1,"verified_by_outcome":0,"unchanged":0,"indeterminate":0,
+                           "verify_rejected":0,"refused":9,"frozen":0,"broken":0,"wrong":0}}"#,
+        )
+        .unwrap();
+        let l_off = line(&off_point, None);
+        assert!(l_off.contains("assumptions=off(1 excluded, 0 unselected, 0 failed)"), "{l_off}");
     }
 }

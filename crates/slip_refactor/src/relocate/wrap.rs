@@ -732,11 +732,24 @@ pub(super) fn written_declarations(
         if is_synthetic_or_invalid(ast, d)
             || !ns.under_from(ast, d)
             || ast.decls.get(d).kind() == DeclKind::Namespace
-            || super::namespace_scope_unit(ast, keys, d) != keys.entity(d)
         {
             continue;
         }
-        let Ok(key) = keys.unit_id(d) else { continue };
+        // A member defined out of line has a block row owned by its class.
+        // Keep the member's token guards without giving it a second vote
+        // in the independent census, or manufacturing a tag site for it.
+        let key = if super::namespace_scope_unit(ast, keys, d) == keys.entity(d) {
+            let Ok(key) = keys.unit_id(d) else { continue };
+            Some(key)
+        } else if ast
+            .decls
+            .lexical_ctx(d)
+            .is_some_and(|p| ast.decls.get(p).kind() == DeclKind::Namespace)
+        {
+            None
+        } else {
+            continue;
+        };
         for e in ast.decl_extents.rows_of(d) {
             let begin = e.full.lo;
             let end = e.full.hi;
@@ -781,7 +794,10 @@ pub(super) fn written_declarations(
     let mut e = slip_model::wire::Encoder::new();
     e.count(rows.len());
     for (file, lo, hi, key, (after, before), (a, b)) in rows {
-        e.bytes(&file).uv(lo).uv(hi).digest(&key).uv(after).uv(before).uv(a).uv(b);
+        e.bytes(&file).uv(lo).uv(hi).uv(after).uv(before).bool(key.is_some());
+        if let Some(key) = key {
+            e.digest(&key).uv(a).uv(b);
+        }
     }
     e.into_bytes()
 }

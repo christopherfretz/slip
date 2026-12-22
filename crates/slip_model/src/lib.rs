@@ -58,7 +58,7 @@ pub use plan::{
     Command, Configuration, EnvVar, Excluded, FileRef, Language, Observer, Origin, Plan, Reason,
 };
 pub use result::TransformResult;
-pub use run::{End, Job, Run, RunRecord};
+pub use run::{End, Job, Run, RunRecord, VerifyWork};
 pub use shard::{
     Counter, DiagnosticPoint, Found, FoundPlace, MadeBy, MigrationDiagnostic, Outcome, Phase,
     Shard, Status,

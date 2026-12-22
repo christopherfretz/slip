@@ -3,7 +3,7 @@
 //! offsets and paths are `spec/landed/edits/WP-060.md` §5, the JSON form
 //! its §2.
 
-use crate::agreement::{Binding, How, KeptUse, Named, RuleUse, Surplus, Use};
+use crate::agreement::{Binding, CreatedImport, How, KeptUse, Named, RuleUse, Surplus, Use};
 use crate::json::Value;
 use crate::wire::{Decoder, Encoder};
 use crate::{Phase, Status};
@@ -101,6 +101,12 @@ pub(super) fn rule_use_violation(
     if let Some(i) = r.kept.iter().position(|k| k.held == 0 && k.via == 0 && k.unfit == 0) {
         return Some((Loc::Kept(i), "a kept use has held, via and unfit all 0"));
     }
+    if r.created.windows(2).any(|w| w[0] >= w[1]) {
+        return Some((Loc::RuleUse, "created imports are not strictly ascending"));
+    }
+    if r.created.iter().any(|row| row.declaration == row.shadow) {
+        return Some((Loc::RuleUse, "a created import repeats a key"));
+    }
     named_violation(r)
 }
 
@@ -187,6 +193,13 @@ pub(super) fn encode_rule_use(e: &mut Encoder, r: &RuleUse) {
     for m in r.named_more {
         e.uv(m);
     }
+    // Leave a section with no created imports byte-identical.
+    if !r.created.is_empty() {
+        e.count(r.created.len());
+        for x in &r.created {
+            e.uv(x.rule).digest(&x.declaration).digest(&x.shadow).bool(x.resolved);
+        }
+    }
 }
 
 /// The payload and the offset of its first byte.
@@ -267,7 +280,28 @@ pub(super) fn decode_rule_use(d: &mut Decoder<'_>) -> Result<(RuleUse, Offsets)>
         })
     })?;
     let named_more = [d.uv()?, d.uv()?, d.uv()?];
-    Ok((RuleUse { rules, uses, kept, named, named_more }, o))
+    let created = if d.remaining() == 0 {
+        Vec::new()
+    } else {
+        let pos = d.offset();
+        let rows = dec_list(d, None, |d| {
+            Ok(CreatedImport {
+                rule: d.uv()?,
+                declaration: d.digest()?,
+                shadow: d.digest()?,
+                resolved: d.bool()?,
+            })
+        })?;
+        if rows.is_empty() {
+            return Err(crate::wire::Error::new(
+                crate::wire::ErrorKind::Malformed,
+                pos,
+                "empty created import list",
+            ));
+        }
+        rows
+    };
+    Ok((RuleUse { rules, uses, kept, named, named_more, created }, o))
 }
 
 // ---------------------------------------------------------------------------
@@ -320,13 +354,32 @@ pub(super) fn render_rule_use(r: &RuleUse) -> Value {
         })
         .collect();
     let more = How::ALL.iter().map(|h| (h.word(), json_uv(r.named_more[h.index()]))).collect();
-    object(vec![
+    let mut fields = vec![
         ("rules", json_digest(&r.rules)),
         ("uses", Value::Array(uses)),
         ("kept", Value::Array(kept)),
         ("named", Value::Array(named)),
         ("named_more", object(more)),
-    ])
+    ];
+    if !r.created.is_empty() {
+        fields.push((
+            "created",
+            Value::Array(
+                r.created
+                    .iter()
+                    .map(|x| {
+                        object(vec![
+                            ("rule", json_uv(x.rule)),
+                            ("declaration", json_digest(&x.declaration)),
+                            ("shadow", json_digest(&x.shadow)),
+                            ("resolved", Value::Bool(x.resolved)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ));
+    }
+    object(fields)
 }
 
 pub(super) fn read_binding(v: &Value, at: &At<'_>) -> JResult<Binding> {
@@ -339,12 +392,31 @@ pub(super) fn read_binding(v: &Value, at: &At<'_>) -> JResult<Binding> {
 }
 
 pub(super) fn read_rule_use(v: &Value, at: &At<'_>) -> JResult<RuleUse> {
-    let [rules, uses, kept, named, named_more] =
-        read_record(v, at, ["rules", "uses", "kept", "named", "named_more"])?;
+    let ([rules, uses, kept, named, named_more], created) = if v.get("created").is_some() {
+        let [rules, uses, kept, named, more, rows] =
+            read_record(v, at, ["rules", "uses", "kept", "named", "named_more", "created"])?;
+        let created = read_list(rows, &at.key("created"), |v, at| {
+            let [rule, declaration, shadow, resolved] =
+                read_record(v, at, ["rule", "declaration", "shadow", "resolved"])?;
+            Ok(CreatedImport {
+                rule: read_uv(rule, &at.key("rule"))?,
+                declaration: read_digest(declaration, &at.key("declaration"))?,
+                shadow: read_digest(shadow, &at.key("shadow"))?,
+                resolved: read_bool(resolved, &at.key("resolved"))?,
+            })
+        })?;
+        if created.is_empty() {
+            return Err(at.key("created").error("empty created import list"));
+        }
+        ([rules, uses, kept, named, more], created)
+    } else {
+        (read_record(v, at, ["rules", "uses", "kept", "named", "named_more"])?, Vec::new())
+    };
     let more_at = at.key("named_more");
     let [direct, kept_via, kept_unfit] =
         read_record(named_more, &more_at, ["direct", "kept_via", "kept_unfit"])?;
     Ok(RuleUse {
+        created,
         rules: read_digest(rules, &at.key("rules"))?,
         uses: read_list(uses, &at.key("uses"), |v, at| {
             let [rule, via, direct, kept_via] =

@@ -88,7 +88,7 @@ impl Issue {
                 let path = &overlay.files[*file].path;
                 let points = [(*file, *lo), (*file, *hi - 1)];
                 let mut units = super::publication::edits_at(set, overlay, &points)
-                    .flat_map(|e| &e.subjects)
+                    .flatten()
                     .filter_map(|s| mover(*s, path));
                 units.next().filter(|first| units.all(|unit| unit == *first))
             }
@@ -100,7 +100,7 @@ impl Issue {
                 // instead have a single moving subject.
                 let points = [(*file, *lo), (*file, *hi - 1)];
                 let mut subjects = super::publication::edits_at(set, overlay, &points)
-                    .flat_map(|e| &e.subjects)
+                    .flatten()
                     .filter_map(|s| mover(*s, path));
                 expected.or_else(|| {
                     let first = subjects.next()?;
@@ -243,7 +243,7 @@ pub(super) fn collect(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use slip_model::ownership::{FixedAs, FixedEntry, MadeEntry, OwnershipList};
     use slip_verify::ownership::fold_lists;
@@ -309,7 +309,7 @@ mod tests {
 
     // Only the mover and member tables are used by attribution. Start
     // with an empty real fold so the other tables cannot supply an owner.
-    fn fold_with_movers(movers: &[Digest]) -> FoldOutput {
+    pub(in super::super) fn fold_with_movers(movers: &[Digest]) -> FoldOutput {
         use slip_model::migrate::MigrateRule;
         use slip_model::transform::Ownership;
         use slip_reduce::fold::{Derived, FoldOptions, NoFiles, Wraps, fold};
@@ -334,6 +334,26 @@ mod tests {
         out.mover_units = movers.to_vec();
         out.mover_units.sort_unstable();
         out
+    }
+
+    #[test]
+    fn wp477_pending_span_with_two_movers_is_unattributed() {
+        use super::super::publication::tests::{golden_set, image};
+        let mut set = golden_set();
+        let overlay = image(&set);
+        let span = &overlay.files[0].spans[0];
+        let (lo, hi) = (span.post_lo, span.post_hi);
+        let [one, two] = [1, 2].map(|n| Digest([n; 32]));
+        let fold = fold_with_movers(&[one, two]);
+        let mut attribute = |subjects: &[Digest]| {
+            set.edits[0].subjects = subjects.to_vec();
+            let mut issue =
+                Issue::new("ownership_pending", Source::Pending { file: 0, lo, hi }, vec![]);
+            issue.attribute(&fold, &overlay, &set);
+            issue.entity
+        };
+        assert_eq!(attribute(&[one]), Some(one));
+        assert_eq!(attribute(&[one, two]), None, "two movers at one new pending span");
     }
 
     #[test]
@@ -387,7 +407,7 @@ mod tests {
                 &set,
                 &overlay,
                 v,
-                (&BTreeSet::new(), &fold.stay_set),
+                (&BTreeSet::new(), &fold.stay_set, &publication::Trials::new()),
                 &BTreeMap::new(),
                 (&BTreeMap::new(), &BTreeMap::new()),
                 (1, false),

@@ -232,7 +232,7 @@ pub(crate) fn run_survey_map(
 }
 
 /// Runs the survey map pool over all selected observers.
-fn run_survey_pool(
+pub(crate) fn run_survey_pool(
     store: &Store,
     key: &Key,
     selected: &[Observer],
@@ -242,7 +242,8 @@ fn run_survey_pool(
     err: &mut dyn Write,
 ) -> Result<pool::Summary> {
     let tokens = commands::token_pool(run_args.jobs);
-    let options = commands::pool_options(run_args, tokens.jobs(), err);
+    let mut options = commands::pool_options(run_args, tokens.jobs(), err);
+    options.image_identity = survey_key::coordinator_image_identity();
     let mut worker = commands::worker_command(run_args)?;
     worker.args.push("--survey-from".into());
     worker.args.push(MigrateRule::format_path(&key.rule.from).into());
@@ -333,6 +334,7 @@ pub(crate) fn write_store_file_atomic(store: &Store, name: &str, bytes: &[u8]) -
         fs::create_dir_all(&tmp_dir)
             .map_err(|e| Failure::Input(format!("{}: {e}", tmp_dir.display())))?;
     }
+    // test-scratch: one case owner: the CLI test supplies a private output tree.
     let tmp_path = tmp_dir.join(format!("{}.{name}", std::process::id()));
     let final_path = store.root().join(name);
     fs::write(&tmp_path, bytes)
@@ -356,6 +358,7 @@ pub(crate) fn write_store_file_streamed(
         fs::create_dir_all(&tmp_dir)
             .map_err(|e| Failure::Input(format!("{}: {e}", tmp_dir.display())))?;
     }
+    // test-scratch: one case owner: the CLI test supplies a private output tree.
     let tmp_path = tmp_dir.join(format!("{}.{name}", std::process::id()));
     let final_path = store.root().join(name);
     let written = (|| {
@@ -516,6 +519,7 @@ mod tests {
                     cpu_ns: 1,
                     peak_rss,
                     estimate: 0,
+                    verify: None,
                 })
                 .collect(),
         };
