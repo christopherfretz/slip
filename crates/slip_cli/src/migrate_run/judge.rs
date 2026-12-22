@@ -239,6 +239,7 @@ pub(super) struct Basis<'a> {
     pub request: (Digest, &'a Transform),
     pub round: u64,
     pub args: &'a MigrateRunArgs,
+    pub pass: Option<&'a super::passes::Base<'a>>,
     pub ordinary: &'a EditSet,
     pub directive_fallback: &'a BTreeSet<(Vec<u8>, u64)>,
     pub tracks: &'a [UnitTrack],
@@ -543,9 +544,10 @@ impl Basis<'_> {
             (declared, declared_id),
             image,
             self.selected,
-            FIRST_JUDGE_ROUND,
+            self.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(self.round)),
             true,
             evidence,
+            self.pass.filter(|p| p.pass < self.args.passes).map(|p| p.rule),
             err,
         )?;
         let checked = report
@@ -606,7 +608,7 @@ impl Basis<'_> {
     ) -> Result<BTreeSet<Digest>> {
         // The survey has the forward namespace rule. Verify compares the
         // post-image under its inverse rule against an ordinary unruled map.
-        if driver.pre_unpublished.is_none() {
+        if self.pass.is_none() && driver.pre_unpublished.is_none() {
             let run = &self.args.run;
             let tokens = commands::token_pool(run.jobs);
             let mut options = commands::pool_options(run, tokens.jobs(), err);
@@ -649,7 +651,11 @@ impl Basis<'_> {
                     .transpose()
                     .map_err(|e| Failure::Input(format!("migration judge pre-image: {e}")))
             };
-            if !usable_pre_image(read(FIRST_JUDGE_ROUND)?.as_ref(), read(self.round)?.as_ref()) {
+            if !usable_pre_image(
+                read(self.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(self.round)))?
+                    .as_ref(),
+                read(self.round)?.as_ref(),
+            ) {
                 gaps.insert(observer.id);
             }
         }
@@ -785,7 +791,10 @@ fn defer_surviving_sites<'a>(
 fn usable_pre_image(pre: Option<&Shard>, basis: Option<&Shard>) -> bool {
     match (pre, basis) {
         (Some(pre), Some(basis)) => {
-            pre.outcome.status == Status::Ok && pre.inputs.is_some() && pre.inputs == basis.inputs
+            pre.outcome.status == Status::Ok
+                && pre.inputs.is_some()
+                && pre.inputs == basis.inputs
+                && pre.base_image == basis.base_image
         }
         _ => false,
     }
@@ -1064,6 +1073,7 @@ mod tests {
             crate::case_scratch::Scratch::in_test_root_or_temp("wp438-no-offers").unwrap();
         let store = Store::open(scratch.as_ref(), Access::Exclusive).unwrap();
         let basis = Basis {
+            pass: None,
             store: &store,
             plan: &plan,
             plan_id: ordinary.plan,

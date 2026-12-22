@@ -180,16 +180,29 @@ pub(super) fn classify(
     image: &Overlay,
     verdict: &mut Verdict,
 ) -> Result<()> {
+    classify_with(
+        store,
+        |id| tracks.iter().find(|t| t.observer == id).and_then(|t| t.pending_sites),
+        report,
+        image,
+        verdict,
+    )
+}
+
+pub(super) fn classify_with(
+    store: &Store,
+    survey: impl Fn(Digest) -> Option<Digest>,
+    report: &Report,
+    image: &Overlay,
+    verdict: &mut Verdict,
+) -> Result<()> {
     if !verdict.issues.iter().any(|i| i.cause == "ownership_pending") {
         return Ok(());
     }
     let mut issues = Vec::new();
     let mut carried = Vec::new();
     for p in report.ownership_pending() {
-        let pre = read(
-            store,
-            tracks.iter().find(|t| t.observer == p.observer).and_then(|t| t.pending_sites),
-        )?;
+        let pre = read(store, survey(p.observer))?;
         let post = read(store, p.sites)?;
         // Older shards carry just the first opener. They cannot certify
         // that every group was already present.

@@ -233,7 +233,11 @@ mod tests {
                 })
                 .unwrap();
             assert_eq!(shard.outcome.status, Status::Ok);
-            let pre = Pre { id: content_id(&shard.to_bytes()).unwrap(), shard };
+            let pre = Pre {
+                buffers: std::collections::BTreeMap::new(),
+                id: content_id(&shard.to_bytes()).unwrap(),
+                shard,
+            };
             let declared = Declared::none();
             let params = Params {
                 closed_world: false,
@@ -368,7 +372,8 @@ mod tests {
         let f = Fixture::new("pre-inputs");
         let id = f.id(options());
         let changed = |edit: fn(&mut Shard)| {
-            let mut pre = Pre { id: f.pre.id, shard: f.pre.shard.clone() };
+            let mut pre =
+                Pre { buffers: f.pre.buffers.clone(), id: f.pre.id, shard: f.pre.shard.clone() };
             edit(&mut pre.shard);
             key(
                 &f.observer,
@@ -418,7 +423,11 @@ mod tests {
             slip_kiln::parse_observer_with(&f.observer, Phase::Map, 0, options(), |unit| {
                 assert!(capture(unit, &f.observer, &f.pre).is_some());
                 let reject = |edit: fn(&mut Shard)| {
-                    let mut pre = Pre { id: f.pre.id, shard: f.pre.shard.clone() };
+                    let mut pre = Pre {
+                        buffers: f.pre.buffers.clone(),
+                        id: f.pre.id,
+                        shard: f.pre.shard.clone(),
+                    };
                     edit(&mut pre.shard);
                     assert!(capture(unit, &f.observer, &pre).is_none());
                 };
