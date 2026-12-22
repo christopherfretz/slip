@@ -2664,6 +2664,20 @@ fn wp343_run_rebuilt(
     every_edited: bool,
     rebuilt: Option<&str>,
 ) -> (String, Value, Value) {
+    wp343_run_image(tag, files, tus, every_edited, rebuilt, &[], &|_, _| ())
+}
+
+/// [`wp343_run_rebuilt`] with further `migrate run` options, and `on_image`
+/// called with the sources and the overlay of the compiled post image.
+fn wp343_run_image(
+    tag: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+    every_edited: bool,
+    rebuilt: Option<&str>,
+    options: &[&str],
+    on_image: &dyn Fn(&Path, &Path),
+) -> (String, Value, Value) {
     let root = test_root(&format!("wp343-{tag}"));
     let src = root.join("src");
     let dep = src.join("dep");
@@ -2701,10 +2715,12 @@ fn wp343_run_rebuilt(
     if let Some(r) = rebuilt {
         args.extend([OsString::from("--rebuilt"), src.join(r).into()]);
     }
+    args.extend(os(options));
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag}: migrate run: {out}\n{err}");
     let patch_text = fs::read_to_string(&patch).unwrap_or_default();
     wp343_compile_image(tag, &src, &vfs, tus, &patch_text);
+    on_image(&src, &vfs);
     let mut args = os(&["parse", "-j", "1"]);
     for (flag, path) in [
         ("--db", cdb.as_path()),
@@ -3282,6 +3298,9 @@ mod wp547_stringized_unknown;
 
 #[path = "migrate_run/wp532.rs"]
 mod wp532;
+
+#[path = "migrate_run/wp580_using_enum.rs"]
+mod wp580_using_enum;
 
 #[path = "migrate_run/wp474_rollback.rs"]
 mod wp474_rollback;

@@ -149,7 +149,7 @@ carried(s), for a using-shadow s found on a route:
 - **Why an edit counts here and not for an alias.** `reroot` and `spell` of a using-declarator keep its entity (T1 at the declarator's own site), and the shadow's place and π do not change, so the walk of a name through it is the same walk. A respelled alias or directive target can change the **view** it denotes, and every name through it would need a new walk; that stays "alive as written only" (253r2 decision 3).
 - **`false` cases.** `split` (`s1`: the declarator's overloads are on two sides, so the image's using-declaration brings only one side's); `view_split`; `none`; `unseen` of any cause; a declarator that needs an edit and cannot be written (a macro's, a read-only file's).
 - **Volume.** `using llvm::StringRef;` inside `namespace clang` and every name through it: the declarator is `reroot` with a site, so `carried` is true and nothing changes for them. `shadow_dead` should be near 0; it is a census cause like the others.
-- **`using enum`.** Its shadows have no row of role `using-decl` that I can confirm from Kiln's spec, so `carried` is false and the enumerator through it is `unseen (shadow_dead)`. Fail closed; K-l asks.
+- **`using enum`.** Its shadows have no row of role `using-decl` that I can confirm from Kiln's spec, so `carried` is false and the enumerator through it is `unseen (shadow_dead)`. Fail closed; K-l asks. (Superseded by WP-580: Kiln records the row, and the shadows are carried.)
 - **Block-scope and class-scope shadows** are class L (found in a local scope) and are not walked. That is sound without `carried`: the using-declarator is held by the same function or class, so a refusal of the declarator refuses the unit that holds the dependent name.
 - **A-applied (new assumption, K2's to keep).** `carried` with an edit assumes the edit is written. When WP-249 declines a using-declarator's claim (a contest, a refusal), it must refuse every name whose route holds that declaration's shadows in the same round. K1 writes no claim, so nothing is unsound today. Carried to WP-249 (§7 item 9).
 
@@ -271,7 +271,7 @@ and its `Alive{cur}` line's comment with `→ cur      (Out, S or M)`. After "Th
 >   otherwise                                               → false
 >   ```
 >
->   An edit counts because it keeps the declarator's entity and leaves the shadow's place and π as they were; it assumes the edit is written (A-applied: K2 refuses the names through a shadow whose declarator's claim it declines). A `using enum` declaration's shadows have no such name and are not carried. Block-scope and class-scope shadows are class L and are not asked.
+>   An edit counts because it keeps the declarator's entity and leaves the shadow's place and π as they were; it assumes the edit is written (A-applied: K2 refuses the names through a shadow whose declarator's claim it declines). A `using enum` declaration's shadows have no such name and are not carried (superseded by WP-580). Block-scope and class-scope shadows are class L and are not asked.
 
 **§11.2:** after "π is read from the plan's claims, never from the stay set (RQ-1)." add:
 
