@@ -2277,11 +2277,89 @@ mod tests {
     // evidence and transitive skipped-include closure), WP-5417 (346,
     // recorded using-directive call and operator candidates),
     // WP-5437 (347..349, compiler-run operator lookup rows and named gaps),
-    // WP-5447 (350, written-site diagnostics), and WP-5450 (351, formed type
-    // of class/alias template-id rows).
+    // WP-5447 (350, written-site diagnostics), WP-5450 (351, formed type of
+    // class/alias template-id rows), and WP-5479 (352, substitution-account
+    // delegation roles and attempt-evidence policy "6").
+    fn pch_load_note(base: &std::path::Path, pch_path: &std::path::Path) -> String {
+        use std::io;
+        use std::sync::{Arc, Mutex};
+
+        use kiln_driver::{Io, SharedWriter};
+
+        struct Capture(Arc<Mutex<Vec<u8>>>);
+        impl io::Write for Capture {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        let user = base.join("u.cpp");
+        std::fs::write(&user, "int f(P p) { return p.member; }\n").unwrap();
+        let args: Vec<String> = [
+            "-v",
+            "-std=c++20",
+            "-fkiln-reproducible-time",
+            "-fsyntax-only",
+            "-fkiln-pch-snapshot=load",
+            "-include-pch",
+            pch_path.to_str().unwrap(),
+            user.to_str().unwrap(),
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let io = Io {
+            stdout: Box::new(io::sink()),
+            stderr: SharedWriter::new(Capture(Arc::clone(&buf))),
+            stdin: Box::new(io::empty()),
+        };
+        let code = kiln_driver::run_as("kiln++", &args, io);
+        let out = String::from_utf8_lossy(&buf.lock().unwrap()).into_owned();
+        assert_eq!(code, 0, "kiln load failed: {out}");
+        out
+    }
+
+    fn rewrite_pch_snapshot_section(pch: &[u8], edit: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+        use std::fmt::Write as _;
+
+        let at = pch.windows(5).position(|w| w == b"\nend ").expect("end line");
+        let text_end = at + 1 + pch[at + 1..].iter().position(|&b| b == b'\n').unwrap() + 1;
+        let text = std::str::from_utf8(&pch[..=at]).unwrap();
+        let mut sections = kiln_pp::bmi::read_sections(&pch[text_end..]).unwrap();
+        let snap = sections
+            .iter_mut()
+            .find(|s| s.tag == kiln_pp::bmi::SECTION_SNAPSHOT)
+            .expect("snapshot section");
+        edit(&mut snap.bytes);
+        let block = kiln_pp::bmi::write_sections(&sections);
+        let mut out = String::new();
+        for line in text.lines() {
+            if line.starts_with("image ") {
+                let _ = writeln!(
+                    out,
+                    "image {}\t{:016x}",
+                    block.len(),
+                    kiln_pp::bmi::block_checksum(&block)
+                );
+            } else {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        let sum = kiln_pp::bmi::checksum(out.as_bytes());
+        let _ = writeln!(out, "end {sum:016x}");
+        let mut rewritten = out.into_bytes();
+        rewritten.extend_from_slice(&block);
+        rewritten
+    }
+
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-351");
+        let base = test_dir("pch-352");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -2295,15 +2373,62 @@ mod tests {
             output.to_str().unwrap(),
         ])
         .expect("write PCH");
-        let bytes = std::fs::read(output).unwrap();
+        let bytes = std::fs::read(&output).unwrap();
         let marker = b"KILNSNAP";
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &351u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0xa9c4_aa2c_81f0_5596u64.to_le_bytes());
+        assert_eq!(&header[..4], &352u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0xb6b6_d244_3a87_d1e1u64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
+        // WP-548: attempt-evidence policy moved "5" -> "6" alongside format 352;
+        // verify the current PCH is loaded while stale format 351 and policy "5"
+        // snapshots are not reused.
+        let attempt_policy = b"written-reference attempt evidence";
+        assert!(
+            header.windows(attempt_policy.len()).any(|window| window == attempt_policy),
+            "attempt-evidence policy component"
+        );
+
+        let fresh_note = pch_load_note(&base, &output);
+        assert!(
+            fresh_note.contains("snapshot matches; restoring it"),
+            "expected current format 352 PCH to be used, got:\n{fresh_note}"
+        );
+
+        let old_pch = base.join("p_old_351.pch");
+        let stale_ver = rewrite_pch_snapshot_section(&bytes, |sec| {
+            sec[8..12].copy_from_slice(&351u32.to_le_bytes());
+        });
+        std::fs::write(&old_pch, &stale_ver).unwrap();
+        let old_ver_note = pch_load_note(&base, &old_pch);
+        assert!(
+            old_ver_note.contains("not used: its section has format version 351, expected 352")
+                && !old_ver_note.contains("snapshot matches; restoring it"),
+            "expected stale format 351 PCH not to be reused, got:\n{old_ver_note}"
+        );
+
+        let old_pol_pch = base.join("p_old_pol5.pch");
+        let stale_pol = rewrite_pch_snapshot_section(&bytes, |sec| {
+            let pos = sec
+                .windows(attempt_policy.len())
+                .position(|window| window == attempt_policy)
+                .expect("attempt-evidence policy component");
+            // Policy value follows varint len (`1`) + b"6".
+            let len_idx = pos + attempt_policy.len();
+            assert_eq!(sec[len_idx], 1, "expected 1-byte attempt-evidence policy value");
+            let val_idx = len_idx + 1;
+            assert_eq!(sec[val_idx], b'6', "expected attempt-evidence policy \"6\"");
+            sec[val_idx] = b'5';
+        });
+        std::fs::write(&old_pol_pch, &stale_pol).unwrap();
+        let old_pol_note = pch_load_note(&base, &old_pol_pch);
+        assert!(
+            old_pol_note.contains("snapshot not used: written-reference attempt evidence differs")
+                && !old_pol_note.contains("snapshot matches; restoring it"),
+            "expected stale policy \"5\" PCH not to be reused, got:\n{old_pol_note}"
+        );
     }
 
     // spec/model.md §8.4 (WP-173 item 4): a module declaration image at the
@@ -2350,7 +2475,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &224u32.to_le_bytes(), "expected current image format 224");
+        assert_eq!(&img.bytes[..4], &225u32.to_le_bytes(), "expected current image format 225");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -2363,12 +2488,12 @@ mod tests {
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // Kiln image format advanced through WP-5450 to 224. Since Kiln
+        // Kiln image format advanced through WP-5479 to 225. Since Kiln
         // WP-5111, a source capsule with an incompatible declaration image
         // replays its source instead of diagnosing, while a truncated image
         // section that bypasses the header gate still fails in sema with
         // `unsupported version`.
-        img.bytes[..4].copy_from_slice(&223u32.to_le_bytes());
+        img.bytes[..4].copy_from_slice(&224u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let replayed = parse_with_pcm(&old_pcm);
         assert_eq!(replayed.outcome.status, Status::Ok, "{:?}", replayed.outcome);
@@ -2379,7 +2504,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        img.bytes = 223u32.to_le_bytes().to_vec();
+        img.bytes = 224u32.to_le_bytes().to_vec();
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);
