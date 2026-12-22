@@ -8,7 +8,7 @@ pub(super) struct Saved {
     projected: Ladders,
     trials: Trials,
     local: BTreeSet<Digest>,
-    shared: BTreeSet<Digest>,
+    held: BTreeMap<Digest, Hold>,
     failures: Vec<Site>,
     exhausted: Vec<TerminalPin>,
     resets: Vec<(TerminalPin, Vec<ledger::Choice>)>,
@@ -96,7 +96,7 @@ impl Projection {
             projected: self.ladders.clone(),
             trials: self.trials.clone(),
             local: self.pins.clone(),
-            shared: self.shared_writes.clone(),
+            held: self.held.clone(),
             failures: blame
                 .failures
                 .keys()
@@ -277,7 +277,7 @@ impl Projection {
         let Some(saved) = self.trace.saved.take() else { return };
         self.ladders = saved.projected;
         self.pins = saved.local;
-        self.shared_writes = saved.shared;
+        self.held = saved.held;
         self.guards = saved.guards;
         self.trace.cursor.skipped = saved.skipped;
         let log = std::mem::take(&mut self.trials.records);

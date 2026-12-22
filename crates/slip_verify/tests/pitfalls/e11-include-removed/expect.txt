@@ -39,6 +39,6 @@ bad-2:  mismatch changed convert() @ main.cpp:10
 bad-3:  mismatch changed pick<int>() @ pick_int.h:1
 good-4: none drop deletes through the pointer: every forward declaration makes Widget incomplete there
 bad-4:  mismatch changed drop(Widget *) @ main.cpp:3
-good-5: verified
+good-5: verified_by_outcome
 good-6: verified
 bad-6:  mismatch derived_changed box<Mine>::found @ traits.h:7

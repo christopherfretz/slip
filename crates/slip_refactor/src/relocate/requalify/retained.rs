@@ -423,7 +423,7 @@ fn single_nested_guarded_pair<'a>(
         let (row, wr) = ast
             .written_refs
             .iter()
-            .find(|&(_, row)| row.role == RefRole::UsingDirective && row.enclosing == Some(decl))?;
+            .find(|&(id, _)| super::super::holder::using_directive_of(ast, id) == Some(decl))?;
         let site = plain_nomination_site(unit, wr)?;
         if site.0 != *file {
             return None;
@@ -727,7 +727,7 @@ pub(super) fn session<'u>(
             segment: None,
             opening: None,
             boundary: None,
-            decl: ast.written_refs.get(directive).enclosing,
+            decl: super::super::holder::using_directive_of(ast, directive),
             reason: RequalReason::DirectiveNomination,
         }));
     }
@@ -749,6 +749,22 @@ fn certify_session(
     segments: &[OpeningWrapSegment],
     additions: &[AddedUsingDirective<'_>],
 ) -> bool {
+    if (!session.split_cut_assumed_external_macros().is_none()
+        || !session.split_cut_assumed_observed_arms().is_none())
+        && segments
+            .iter()
+            .flat_map(|s| [s.start, s.end])
+            .flatten()
+            .any(|at| unit.placement_withheld(at))
+    {
+        return false;
+    }
+    if (!session.directive_assumed_external_macros().is_none()
+        || !session.directive_assumed_observed_arms().is_none())
+        && additions.iter().any(|d| unit.placement_withheld(d.at))
+    {
+        return false;
+    }
     let split_closed = unit.certify_placement(
         || {
             segments
@@ -840,7 +856,7 @@ pub(super) fn required_nomination(
     }
     let ast = unit.ast();
     let row = ast.written_refs.get(id);
-    let decl = row.enclosing?;
+    let decl = super::super::holder::using_directive_of(ast, id)?;
     let target = ast.using_target(decl)?;
     match image.get(&decl).map(|a| &a.edit) {
         Some(UdirEdit::Pair { file: pair_file, rooted: true, old_site: None, .. })
@@ -886,11 +902,9 @@ pub(super) fn moved_nomination(
     id: WrittenRefId,
 ) -> Option<(Site, Vec<Symbol>)> {
     let ast = unit.ast();
-    let row = ast.written_refs.get(id);
-    let decl = row.enclosing?;
+    let decl = super::super::holder::using_directive_of(ast, id)?;
     let nominee = ast.using_target(decl)?;
-    if row.role != RefRole::UsingDirective
-        || image.contains_key(&decl)
+    if image.contains_key(&decl)
         || rooted_follower(session, kept_rooted, decl, nominee)
         || !matches!(session.split_retained_emptiness(nominee), Ok(SplitNomineeEmptiness::Empty))
     {
@@ -935,6 +949,127 @@ pub(super) mod tests {
     use crate::relocate::blocks::{MigrateClaimBuilder, build_root_segments};
     use crate::relocate::requalify::udir::Applied;
     use crate::relocate::wrap::WrapRun;
+
+    #[test]
+    fn wp499_withheld_file_refuses_a5_split_and_directive_sessions() {
+        check_withheld_sessions(
+            "#ifndef PATH_MAX\n#define PATH_MAX 4096\n#endif\nconstexpr int size = PATH_MAX;\n",
+            &PlacementOptions::with_a5_allowlist(["PATH_MAX"]),
+            false,
+        );
+    }
+
+    #[test]
+    fn wp499_withheld_file_refuses_a6_split_and_directive_sessions() {
+        check_withheld_sessions(
+            "#include \"before.h\"\n",
+            &PlacementOptions::default().with_a6_observed_configurations(true),
+            true,
+        );
+    }
+
+    fn check_withheld_sessions(prefix: &str, placement: &PlacementOptions, a6: bool) {
+        use slip_kiln::placement_checks::{Closed, Policy};
+
+        let source = format!("{prefix}namespace legacy {{\nint move();\nint stay();\n}}\n");
+        let header = b"#ifdef A6_SCOPE\n#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n\
+            #define WRAP }\nWRAP\n#undef WRAP\n#endif\n";
+        let scratch = Scratch::in_test_root_or_temp("wp499-session").unwrap();
+        let tree =
+            Tree::new(&scratch, "case", &[("main.cpp", source.as_bytes()), ("before.h", header)])
+                .unwrap();
+        let observer = tree.observer("main.cpp", "c++20", &[]);
+        let query = |policy: Policy<'_>, expected: bool| {
+            let mut opts = ParseOptions::default();
+            opts.written = true;
+            opts.pp_record = true;
+            opts.placement = Some(placement);
+            opts.placement_checks = Some(&policy);
+            let (_, result) = tree
+                .parse(&observer, &opts, |unit| {
+                    let ast = unit.ast();
+                    let sm = unit.sm();
+                    let pp = unit.pp_record().unwrap();
+                    let opening = ast.namespace_defs().next().unwrap().decl;
+                    let acme = ast.symbols().intern("acme");
+                    let at = |decl| {
+                        sm.loc(
+                            unit.main_file().unwrap(),
+                            u32::try_from(source.find(decl).unwrap()).unwrap(),
+                        )
+                    };
+                    let cut = at("int stay");
+                    let segments = [
+                        OpeningWrapSegment {
+                            opening,
+                            start: None,
+                            end: Some(cut),
+                            side: SplitSide::Moved,
+                        },
+                        OpeningWrapSegment {
+                            opening,
+                            start: Some(cut),
+                            end: None,
+                            side: SplitSide::Retained,
+                        },
+                    ];
+                    let split = RequalSession::with_split_segments_options(
+                        ast,
+                        sm,
+                        pp,
+                        &[opening],
+                        &segments,
+                        acme,
+                        &[],
+                        placement,
+                    )
+                    .unwrap();
+                    assert_eq!(split.split_cut_assumed_external_macros().is_none(), a6);
+                    assert_eq!(split.split_cut_assumed_observed_arms().is_none(), !a6);
+                    assert_eq!(certify_session(unit, &split, &segments, &[]), expected);
+
+                    // No split here, so the directive must independently check its file.
+                    let additions = [AddedUsingDirective {
+                        at: at("int move"),
+                        written: &[acme],
+                        rooted: true,
+                        target: &[acme],
+                        at_boundary: None,
+                    }];
+                    let directive = RequalSession::with_retained_openings_options(
+                        ast,
+                        sm,
+                        pp,
+                        &[opening],
+                        acme,
+                        &additions,
+                        placement,
+                    )
+                    .unwrap();
+                    assert_eq!(directive.directive_assumed_external_macros().is_none(), a6);
+                    assert_eq!(directive.directive_assumed_observed_arms().is_none(), !a6);
+                    assert_eq!(certify_session(unit, &directive, &[], &additions), expected);
+                    unit.take_placement_discovery().checks
+                })
+                .unwrap();
+            result.unwrap()
+        };
+        let mut closed = Closed::default();
+        if a6 {
+            // Close only arms from the earlier header. The excluded reader
+            // ties the cut's own file, leaving all these waivers available.
+            let checks = query(Policy::Discover, true);
+            assert!(!checks.is_empty());
+            for (key, check) in checks {
+                assert!(check.names.is_empty() && !check.arms.is_empty());
+                assert!(check.arms.iter().all(|arm| arm.file.ends_with("/before.h")));
+                closed.arms.insert(key, check.arms);
+            }
+        }
+        query(Policy::Checked(&closed), true);
+        closed.withheld_files.insert(observer.main.path.clone());
+        query(Policy::Checked(&closed), false);
+    }
 
     #[test]
     fn wp426_rule_m_projects_an_empty_retained_header() {

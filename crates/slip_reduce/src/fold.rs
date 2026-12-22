@@ -3320,7 +3320,7 @@ fn fold_from_summary(
                         BTreeSet::from([(at, at)])
                     } else {
                         let mut names = BTreeSet::new();
-                        for (rf, _) in file_readings.get(file).into_iter().flatten() {
+                        for (rf, _) in readings {
                             for reading in &rf.instances {
                                 for role in reading.roles_at(open) {
                                     if rf.path_of(role) == options.rule.from

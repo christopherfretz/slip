@@ -525,8 +525,9 @@ inline int use() {
 /// written template-id (an alias's place names where it was substituted,
 /// not a selection), at a key Kiln flags `unswept:spec-replay` (a static
 /// data member's or a variable template's initialiser), or at a base
-/// clause flagged `class-definition`. The top of the chain proves nothing,
-/// so the comparison proves nothing below it.
+/// clause (placed at class completion since Kiln WP-5479 / WP-548, and
+/// still refused as `place/not-selection`). The top of the chain proves
+/// nothing, so the comparison proves nothing below it.
 #[test]
 fn a_chain_that_ends_at_no_proving_place_proves_nothing() {
     let pre = "
@@ -559,7 +560,7 @@ template <class T> using Det = typename detector<void, HasF, T>::value_t;
         (
             "template <class T> struct S : Det<T> {};\nint use() { return S<int>::value; }",
             "bindings in the base-clause of S<int>",
-            "place/incomplete",
+            "place/not-selection",
         ),
     ] {
         let (o, _) =

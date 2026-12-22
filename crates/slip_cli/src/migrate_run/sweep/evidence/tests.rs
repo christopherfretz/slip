@@ -87,6 +87,95 @@ fn wp510_useless_pin_releases_its_closure_and_reports_the_unrepaired_origin() {
     assert_eq!(trials.exhausted, BTreeSet::from([at(1)]));
 }
 
+// The same binding vote can persist after a pin. Its new participant
+// sides belong to the new choice, even at the same base spelling. The
+// judge still rejects it and the exhausted hard pin cannot run again.
+#[test]
+fn wp510_a_repeated_binding_after_a_context_change_remains_rejected() {
+    let (table, ladders) = fixture();
+    let mut p = Projection { ladders, ..Projection::default() };
+    let observe = |p: &mut Projection, round, pins: &[Digest], live: &[Digest]| {
+        let mut blame = blame::Round::default();
+        blame.binding(at(1), false);
+        p.observe_judgment(
+            round,
+            &table,
+            pins,
+            &live.iter().copied().collect(),
+            &publication_tests::checked(),
+            &publication::Verdict {
+                verify_round: round,
+                checked: true,
+                ..publication::Verdict::default()
+            },
+            &BTreeSet::new(),
+            &mut blame,
+            FIRST,
+        );
+        blame
+    };
+    let before = observe(&mut p, 1, &[HELD], &[A, PEER, B]);
+    let id = propose(&mut p.trace.ledger.audit, &table, &p.ladders, 1, at(1), A);
+    let pins = BTreeSet::from([HELD, A, PEER]);
+    let after = observe(&mut p, 2, &[HELD, A, PEER], &[B]);
+    let initial = before.sites[&at(1)].choice.as_ref().unwrap();
+    let current = after.sites[&at(1)].choice.as_ref().unwrap();
+    assert_eq!(initial.site, current.site);
+    assert_eq!(initial.write, current.write);
+    assert_ne!(initial.ctx, current.ctx);
+    assert_eq!(before.failures, after.failures);
+    assert!(!after.can_accept());
+    let audit = &mut p.trace.ledger.audit;
+    let mut decisions = Decisions::default();
+    assert_eq!(audit.decide(&mut decisions, &pins, &after, &p.ladders), None);
+    assert_eq!(audit.elements[id].state, "accepted");
+    assert_eq!(decisions.removed, 0);
+    let mut trials = Trials::default();
+    Audit::restore_decisions(&decisions, &p.ladders, &mut trials, &mut BTreeSet::new());
+    assert!(trials.exhausted.contains(&at(1)));
+    assert_eq!(audit.next_batch(&mut decisions, &pins), None);
+}
+
+#[test]
+fn wp510_a_direct_vote_must_match_the_evidence_round_choice() {
+    let (table, ladders) = fixture();
+    let live = BTreeSet::from([A, PEER, B]);
+    let choice =
+        ledger::Identities::new(&ladders, &table, &live).choice(&ladders, &at(1), &Rung::Base);
+    let mut changed_write = choice.clone();
+    changed_write.write = ledger::WriteId::Write(FIRST);
+    let mut changed_unit = choice.clone();
+    changed_unit.unit = Some(SECOND);
+    for (before, after, revert) in [
+        (Some(&choice), Some(&choice), true),
+        (Some(&choice), Some(&changed_write), false),
+        (Some(&choice), Some(&changed_unit), false),
+        (Some(&choice), None, false),
+        (None, Some(&choice), false),
+    ] {
+        let mut audit = Audit::default();
+        let mut decisions = Decisions::default();
+        let old = image(1, &[]);
+        let new = image(3, &[A, PEER]);
+        let vote = |identity: Option<&ledger::Choice>| {
+            let mut blame = blame::Round::default();
+            blame.binding(at(1), false);
+            blame.sites.get_mut(&at(1)).unwrap().choice = identity.cloned();
+            blame
+        };
+        audit.measure(None, &old, &mut vote(before), &ladders, &table);
+        // Round two saw another choice. The replay refers back to one.
+        audit.measure(None, &image(2, &[]), &mut vote(Some(&changed_unit)), &ladders, &table);
+        audit.replay = Some(1);
+        let id = propose(&mut audit, &table, &ladders, 2, at(1), A);
+        let mut blame = vote(after);
+        audit.measure(Some(&old), &new, &mut blame, &ladders, &table);
+        let replacement = audit.decide(&mut decisions, &new.pins, &blame, &ladders);
+        assert_eq!(replacement, revert.then(BTreeSet::new));
+        assert_eq!(audit.elements[id].state, if revert { "reverted" } else { "accepted" });
+    }
+}
+
 #[test]
 fn wp510_only_a_vote_or_root_disproves_the_pin_at_its_origin() {
     let (table, ladders) = fixture();

@@ -340,6 +340,9 @@ impl Projection {
                     Quality::Follow
                 };
                 Self::remember_base(&mut self.trace.cursor, at, &choice);
+                if let Some(signals) = blame.sites.get_mut(at) {
+                    signals.choice = Some(choice.clone());
+                }
                 learned.push((choice, quality));
             } else if self.checked_slots.get(at) == Some(&SiteAnswer::Confirmed) {
                 ledger.confirmed.insert(choice, round);

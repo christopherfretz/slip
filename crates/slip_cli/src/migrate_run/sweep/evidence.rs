@@ -323,10 +323,12 @@ impl Audit {
             let direct = match &e.origin {
                 Origin::Site(site) => blame.failures.keys().any(|at| {
                     SiteId::new(ladders, at, ladders.sites[at].chosen()) == *site
-                        && blame
-                            .sites
-                            .get(at)
-                            .is_some_and(|s| s.quality() != ledger::Quality::Follow)
+                        // A pin can change which declaration a name denotes even
+                        // at an unchanged spelling. Only the observed choice from
+                        // the evidence round can disprove that trial directly.
+                        && blame.sites.get(at).is_some_and(|s| {
+                            s.quality() != ledger::Quality::Follow && s.choice == e.signals.choice
+                        })
                 }),
                 Origin::Unit(key) => {
                     blame.units.contains_key(key)

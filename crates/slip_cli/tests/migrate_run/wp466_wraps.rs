@@ -25,7 +25,7 @@ int main(){return legacy::other();}
     assert!(words.contains("namespace acme { int other()"), "{words}");
 }
 
-fn wrapped(tag: &str, src: &str, runs: usize) -> String {
+fn wrapped(tag: &str, src: &str, runs: usize, nkeys: usize) -> String {
     let root = test_root(tag);
     let summary = run_with_options(&root, "3", src, "", &[], &["--site-ladders"]);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
@@ -34,6 +34,9 @@ fn wrapped(tag: &str, src: &str, runs: usize) -> String {
     let [wrap, diagnostic] = repairs else { panic!("{repairs:?} {patch}") };
     assert_eq!(get_str(diagnostic, "kind"), Some("no_subject"));
     assert!(rows(diagnostic, "keys").is_empty());
+    let [skip] = rows(diagnostic, "skipped") else { panic!("{diagnostic:?}") };
+    assert_eq!(get_str(skip, "kind"), Some("wrap"));
+    assert_eq!(get_str(skip, "reason"), Some("covered_by_same_round_wrap"));
     assert_eq!(get_str(wrap, "kind"), Some("wrap"), "{repairs:?} {patch}");
     assert_eq!(
         patch
@@ -44,7 +47,7 @@ fn wrapped(tag: &str, src: &str, runs: usize) -> String {
         runs,
         "{patch}"
     );
-    assert_eq!(rows(wrap, "keys").len(), 1);
+    assert_eq!(rows(wrap, "keys").len(), nkeys);
     assert!(patch.contains("return acme::other()"), "{patch}");
     wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
     patch.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -56,7 +59,7 @@ fn wp466_contiguous_definition_shares_the_class_cut() {
 namespace legacy { struct S { int get() const; }; int S::get() const { return 0; } int other(){return 0;} }
 int main(){return legacy::other();}
 ";
-    let words = wrapped("wp466-outofline", src, 1);
+    let words = wrapped("wp466-outofline", src, 1, 1);
     assert!(words.contains("namespace legacy { struct S { int get() const; }; int S::get() const { return 0; } } namespace acme { int other()"), "{words}");
 }
 
@@ -66,7 +69,7 @@ fn wp466_separated_definition_keeps_the_intervening_mover() {
 namespace legacy { struct S { int get() const; }; int other(){return 0;} int S::get() const { return 0; } }
 int main(){return legacy::other();}
 ";
-    let words = wrapped("wp466-separated", src, 2);
+    let words = wrapped("wp466-separated", src, 2, 1);
     assert!(
         words.contains("namespace acme { int other(){return 0;} } namespace legacy { int S::get()"),
         "{words}"
@@ -75,20 +78,47 @@ int main(){return legacy::other();}
 
 #[test]
 fn wp466_specialisation_shares_the_primary_cut() {
-    let src = "namespace acme { int B; }
+    specialisation("wp466-spec", "template<class T>", "");
+}
+
+// The primary's first token comes from a macro, preventing a free wrap cut.
+#[test]
+fn wp466_specialisation_shares_the_primary_hard_pin() {
+    specialisation("wp466-spec-pin", "HEADER", "#define HEADER template<class T>\n");
+}
+
+fn specialisation(tag: &str, prefix: &str, macros: &str) {
+    let program = "namespace acme { int B; }
 namespace legacy { template<class T> struct B { int v; }; template<> struct B<int> { int w; }; int other(){return 0;} }
 namespace legacy { int third(){return 0;} }
 int main(){ legacy::B<int> b{1}; return legacy::other() + legacy::third() + b.w - 1; }
 ";
-    let root = test_root("wp466-spec");
-    let summary = run_with_options(&root, "3", src, "", &[], &["--site-ladders"]);
+    let src = format!("{macros}{}", program.replace("template<class T>", prefix));
+    let root = test_root(tag);
+    let summary = run_with_options(&root, "3", &src, "", &[], &["--site-ladders"]);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     let result = report(&summary);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-    // The primary's first diagnostic pins the family. The specialization
-    // is a follow in this reader, not a second independent pin element.
-    let [unit] = rows(result, "repairs") else { panic!("{result:?}") };
-    assert_eq!(get_str(unit, "kind"), Some("hard_pin"));
+    assert_eq!(get_u64(summary.get("stayer_census").unwrap(), "movers"), Some(2));
+    let unit = if macros.is_empty() {
+        let [wrap, diagnostic] = rows(result, "repairs") else { panic!("{result:?}") };
+        assert_eq!(get_str(wrap, "kind"), Some("wrap"));
+        assert_eq!(get_str(diagnostic, "kind"), Some("no_subject"));
+        assert!(rows(diagnostic, "keys").is_empty());
+        let [skip] = rows(diagnostic, "skipped") else { panic!("{diagnostic:?}") };
+        assert_eq!(get_str(skip, "kind"), Some("wrap"));
+        assert_eq!(get_str(skip, "reason"), Some("covered_by_same_round_wrap"));
+        assert!(rows(result, "replans").is_empty());
+        wrap
+    } else {
+        let [pin] = rows(result, "repairs") else { panic!("{result:?}") };
+        assert_eq!(get_str(pin, "kind"), Some("hard_pin"));
+        assert!(rows(pin, "keys").contains(pin.get("target").unwrap()));
+        let [step] = rows(result, "replans") else { panic!("{result:?}") };
+        assert_eq!(rows(step, "pins"), rows(pin, "keys"));
+        assert_eq!(step.get("verify_round"), pin.get("verify_round"));
+        pin
+    };
     let lo = src.find("B<int>").unwrap() as u64;
     let site = rows(result.get("ledger").unwrap(), "refuted")
         .iter()
@@ -101,24 +131,15 @@ int main(){ legacy::B<int> b{1}; return legacy::other() + legacy::third() + b.w 
     assert_eq!(pins[0].get("element"), pins[1].get("element"));
     assert!(pins.iter().any(|p| get_str(p, "edge") == Some("primary_specialization")));
     assert!(pins.iter().all(|p| rows(unit, "keys").contains(p.get("key").unwrap())));
-    assert!(rows(unit, "keys").contains(unit.get("target").unwrap()));
-    let [step] = rows(result, "replans") else { panic!("{result:?}") };
-    assert_eq!(rows(step, "pins"), rows(unit, "keys"));
-    assert_eq!(step.get("verify_round"), unit.get("verify_round"));
     assert_eq!(site.get("verify_round"), unit.get("verify_round"));
     assert_eq!(rows(result, "blame").len(), 2);
     assert!(rows(&rows(result, "blame")[1], "refutations").is_empty());
     let words = patch.split_whitespace().collect::<Vec<_>>().join(" ");
     assert_eq!(words.matches("} namespace legacy {").count(), 1);
     assert!(patch.contains("return acme::other() + acme::third()"), "{patch}");
-    wp343_compile_image(
-        "wp466-spec",
-        &root.join("src"),
-        &root.join("vfs.json"),
-        &["m.cpp"],
-        &patch,
-    );
-    assert!(words.contains("namespace legacy { template<class T> struct B { int v; }; template<> struct B<int> { int w; }; } namespace acme { int other()"), "{words}");
+    wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
+    let cut = "namespace legacy { template<class T> struct B { int v; }; template<> struct B<int> { int w; }; } namespace acme { int other()";
+    assert!(words.contains(&cut.replace("template<class T>", prefix)), "{words}");
 }
 
 /// With the unrelated declaration in a separate opening, it moves whether
@@ -169,6 +190,11 @@ int main(){return legacy::third();}
     assert_eq!(get_u64(pin, "lo"), get_u64(wrap, "lo"));
     assert_eq!(rows(pin, "keys"), rows(wrap, "keys"));
     assert_eq!(get_u64(pin, "verify_round"), get_u64(wrap, "verify_round").map(|n| n + 1));
+    // The fresh map separates S from other. Both other and third move.
+    let census = summary.get("stayer_census").unwrap();
+    assert_eq!(get_u64(census, "movers"), Some(2));
+    assert_eq!(get_u64(census, "stayers"), Some(1));
+    assert_eq!(get_u64(census.get("by_rule").unwrap(), "S6:pin"), Some(1));
     assert!(patch.contains("+namespace acme { int third()"));
     let [step] = rows(report(&summary), "replans") else { panic!("{summary:?}") };
     assert_eq!(step.get("verify_round"), pin.get("verify_round"));
@@ -183,4 +209,5 @@ int main(){return legacy::third();}
     let [_, _, last] = rows(report(&summary), "blame") else { panic!("{summary:?}") };
     assert!(rows(last, "refutations").is_empty());
     wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
+    wp489_stepback::pre_pinned_maps(&root, "3", src, &[], "", &summary, (2, 2));
 }
