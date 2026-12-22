@@ -3049,11 +3049,11 @@ accepted by Rule S when all five hold:
    the site from that pair. An implicit node with no written tokens
    supplies no such pair.
 
-   For each instantiated definition `e`, require **`pack_free(e)`** on
-   each image. Kiln marks a pack by the pack flag of a template parameter
-   or by a declared type that is a pack expansion. Compute the following
-   set of holders once per image. Positions, extents and include chains
-   play no part in this computation.
+   For each direct holder and each instantiated definition `e`, require
+   **`pack_free(e)`** on each image. Kiln marks a pack by the pack flag
+   of a template parameter or by a declared type that is a pack expansion.
+   Compute the following set of holders once per image. Positions, extents
+   and include chains play no part in this computation.
 
    The owners of a declaration `d` are Kiln's `text_owner(d)` if distinct
    from `d`, its `closure_owner(d)` if present and its `lexical_ctx(d)`
@@ -3091,8 +3091,14 @@ accepted by Rule S when all five hold:
    substitution is a pack or appears in a pattern that names one.
    Thus, without these operations, substitution cannot multiply a node
    through a pack or give several pack elements one written place.
-   A definition holed as a written tree without instantiation needs no
-   pack condition.
+   The same ownership test applies to a direct entity tree. For example,
+   a variadic lambda beside a declared call in a plain function makes
+   the function a holder and refuses the site. An uninstantiated pattern
+   can pass when a pack query or fold beside the site does not put the
+   direct entity in the holder set. The occurrence of a query or fold
+   in the written tree alone is not a refusal. The site must still be
+   listed by outcome, and an undeclared change beside it still fails
+   the holed comparison.
 
    This argument relies on five facts about Kiln.
 
@@ -3132,8 +3138,9 @@ accepted by Rule S when all five hold:
    program is made of; no hole excuses it, so while one exists the rule
    accepts nothing in the observer (`one_sided_specialisation`).
 
-Direct holders do not consume the specialisation budget. At most 256 specialisations are accepted per
-observer (`08` §9.2 "A budget per site"); past it, `budget`. Anything
+Direct holders do not consume the specialisation budget and remain
+eligible after it is exhausted. At most 256 specialisations are accepted
+per observer (`08` §9.2 "A budget per site"); past it, `budget`. Anything
 else keeps the finding. The pre-image's answer comes from step
 4's parse; the post-image's from a parse of its own through the same
 entries as step 1's, whose inputs must equal step 1's (G3); a parse

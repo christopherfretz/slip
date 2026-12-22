@@ -11,6 +11,8 @@
 #![cfg(target_os = "linux")]
 
 mod common;
+#[path = "transform_map/direct.rs"]
+mod direct;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
 #[path = "transform_map/pack.rs"]
@@ -1510,16 +1512,20 @@ fn check_with_set(t: &Tree, set: &EditSet) -> Out {
 /// holds `a`. One unit, compiled as `std` (`-std=c++17` or later).
 fn site_tree(name: &str, std: &str, lib: &str, a: &str) -> Tree {
     let t = Tree::new(name);
+    t.write("src/lib.h", &site_header(lib));
+    t.write("src/a.cpp", &format!("#include \"lib.h\"\n{a}"));
+    let extra = format!("-std={std}");
+    t.db(&[("src/a.cpp", extra.as_str())]);
+    t
+}
+
+fn site_header(lib: &str) -> String {
     let decls = if lib.contains(" foo(int") || lib.contains("Error foo(Error") {
         String::new()
     } else {
         "int foo(int a, int b);\nint bar(int a, int b);\n".to_owned()
     };
-    t.write("src/lib.h", &format!("#pragma once\nnamespace lib {{\n{decls}{lib}}}\n"));
-    t.write("src/a.cpp", &format!("#include \"lib.h\"\n{a}"));
-    let extra = format!("-std={std}");
-    t.db(&[("src/a.cpp", extra.as_str())]);
-    t
+    format!("#pragma once\nnamespace lib {{\n{decls}{lib}}}\n")
 }
 
 /// `t`'s run was accepted by outcome through Rule S: `n` findings
@@ -1633,52 +1639,6 @@ fn wp470_undeclared_overload_change_in_the_same_expression() {
 }
 
 #[test]
-fn wp470_undeclared_neighbours() {
-    for (name, lib, user) in [
-        ("body", "int k() { int x = foo(1, 2); return x + h(1); }", "lib::k()"),
-        ("between", "int k() { return foo(1, 2) + h(1) + foo(3, 4); }", "lib::k()"),
-        (
-            "member",
-            "struct C { int k() { return foo(1, 2); } int n() { return h(1); } };",
-            "lib::C().k() + lib::C().n()",
-        ),
-        ("default", "int k(int x = foo(1, 2)) { return h(1) + x; }", "lib::k()"),
-        ("init", "struct C { int x = foo(1, 2); int y = h(1); };", "lib::C().x"),
-        ("lambda", "int k() { return [] { return foo(1, 2) + h(1); }(); }", "lib::k()"),
-    ] {
-        let t = site_tree(
-            &format!("wp470-{name}"),
-            "c++17",
-            &format!("int h(int); int h(long);\n{lib}\n"),
-            &format!("int ua() {{ return {user}; }}\n"),
-        );
-        let s = site_run(&t, &change_h(&t));
-        assert!(
-            !s.set.changed.is_empty()
-                && s.check.has_line("state not_verified")
-                && s.check.has_line("finding "),
-            "{name} {}",
-            s.check.stdout
-        );
-    }
-}
-
-#[test]
-fn wp470_conversion_and_enclosing_callee_are_outside_the_site() {
-    for expr in ["foo(1, 2)", "h(foo(1, 2))"] {
-        let lib = format!(
-            "int foo(int, int); long bar(int, int); int h(int); int h(long);\nint k() {{ return {expr}; }}\n"
-        );
-        let t = site_tree("wp470-edge", "c++17", &lib, "int ua() { return lib::k(); }\n");
-        let s = site_run(&t, &example("swap_arguments.cpp"));
-        assert_site_refused(&t, &s, "finding changed lib::k");
-        assert_eq!(site_refused(&t, "holed_differs"), 1);
-    }
-}
-
-const CONSTEXPR_FUNCS: &str = "constexpr int foo(int a, int b) { return a + 2*b; }\nconstexpr int bar(int a, int b) { return a + 2*b; }\n";
-
-#[test]
 fn wp470_a_place_declared_for_another_key_opens_no_hole() {
     let t = site_tree(
         "wp470-rekey",
@@ -1703,104 +1663,65 @@ fn wp470_a_place_declared_for_another_key_opens_no_hole() {
     assert!(check.has_line("finding changed lib::k()"), "{}", check.stdout);
 }
 
+struct Unmappable {
+    check: Out,
+    plain: slip_model::Shard,
+    equal: slip_model::Shard,
+}
+
+/// Both controls change the same place in the same plain function.
+/// Retain the two readers' own results so neither can supply the other's refusal.
+fn unmappable_observers() -> &'static Unmappable {
+    static RUN: std::sync::OnceLock<Unmappable> = std::sync::OnceLock::new();
+    RUN.get_or_init(|| {
+        let t = site_tree(
+            "wp470-equal",
+            "c++17",
+            "int k() { return foo(1, 2); }\n",
+            "int ua() { return lib::k(); }\n",
+        );
+        // A whitespace edit makes b read the overlay (avoiding Rule U)
+        // while leaving its group sums equal. It never includes lib.h.
+        let b = "namespace lib { int h(long); int ub() { return h( 1L ); } }\n";
+        t.write("src/b.cpp", b);
+        t.db(&[("src/a.cpp", ""), ("src/b.cpp", "")]);
+        let pre = t.read("src/lib.h");
+        let s = site_run(&t, &change_h(&t));
+        assert!(s.check.has_line("state verified_by_outcome"), "{}", s.check.stdout);
+        assert!(t.read("src/b.cpp").contains("return h(1L);"));
+        assert_eq!(s.check.code(), Some(0));
+        let before = verify_shards(&t);
+        assert_observer_sites(
+            site_observer(&before, &t, "src/lib.h"),
+            1,
+            &[("src/lib.h:5:18", 1)],
+            "lib::k",
+        );
+        t.write("src/lib.h", &pre);
+        t.write("src/b.cpp", b);
+        // Starts inside the callee replacement. There is no post-image
+        // boundary for this byte, even though the edit shares the place.
+        let check = check_with_places(&t, &s, |p| p.lo += 1);
+        assert!(check.has_line("state not_verified"), "{}", check.stdout);
+        assert_eq!(check.code(), Some(1));
+        let shards = verify_shards(&t);
+        assert_eq!(shards.len(), 2);
+        Unmappable {
+            check,
+            plain: site_observer(&shards, &t, "src/lib.h").clone(),
+            equal: site_observer(&shards, &t, "src/b.cpp").clone(),
+        }
+    })
+}
+
 #[test]
 fn wp470_equal_observer_cannot_clear_an_unmappable_place() {
-    let t = site_tree(
-        "wp470-equal",
-        "c++17",
-        "int k() { return foo(1, 2); }\n",
-        "int ua() { return lib::k(); }\n",
-    );
-    // A whitespace edit makes b read the overlay (avoiding Rule U)
-    // while leaving its group sums equal. It never includes lib.h.
-    let b = "namespace lib { int h(long); int ub() { return h( 1L ); } }\n";
-    t.write("src/b.cpp", b);
-    t.db(&[("src/a.cpp", ""), ("src/b.cpp", "")]);
-    let pre = t.read("src/lib.h");
-    let s = site_run(&t, &change_h(&t));
-    assert!(s.check.has_line("state verified_by_outcome"), "{}", s.check.stdout);
-    assert!(t.read("src/b.cpp").contains("return h(1L);"));
-    t.write("src/lib.h", &pre);
-    t.write("src/b.cpp", b);
-    let check = check_with_places(&t, &s, |p| p.lo += 1);
-    assert!(check.has_line("state not_verified"), "{}", check.stdout);
-    assert!(check.stdout.contains("unverifiable 1"), "{}", check.stdout);
-    let shard = verify_shards(&t)
-        .into_iter()
-        .find(|s| s.inputs.iter().flatten().any(|i| i.path.ends_with(b"/b.cpp")))
-        .unwrap();
-    let v = shard.verdict.unwrap();
+    let run = unmappable_observers();
+    assert!(run.check.stdout.contains("unverifiable 1"), "{}", run.check.stdout);
+    let v = run.equal.verdict.as_ref().unwrap();
     assert_eq!(v.kind, slip_model::verdict::VerdictKind::Unverifiable);
     assert_eq!(v.reason, "unmappable_place");
-}
-
-#[test]
-fn wp470_undeclared_change_in_the_same_member_initialiser() {
-    let t = site_tree(
-        "wp470-init-same",
-        "c++17",
-        "int h(int); int h(long);\nstruct C { int x = foo(1, 2) + h(1); };\n",
-        "int ua() { return lib::C().x; }\n",
-    );
-    let s = site_run(&t, &change_h(&t));
-    assert!(!s.set.changed.is_empty());
-    assert_site_refused(&t, &s, "finding changed lib::C::x");
-}
-
-#[test]
-fn wp470_hole_type_under_sizeof() {
-    hole_type("sizeof", "unsigned long k() { return sizeof(foo(1, 2)); }");
-}
-
-#[test]
-fn wp470_hole_type_under_void_cast() {
-    hole_type("void-cast", "int k() { (void)foo(1, 2); return 0; }");
-}
-
-fn hole_type(name: &str, body: &str) {
-    let lib = format!("int foo(int, int); long bar(int, int);\ninline {body}\n");
-    let t = site_tree(&format!("wp470-{name}"), "c++17", &lib, "auto ua() { return lib::k(); }\n");
-    let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_refused(&t, &s, "finding changed lib::k()");
-    assert_eq!(site_refused(&t, "holed_differs"), 1);
-}
-
-#[test]
-fn wp470_constexpr_readers_outside_the_site() {
-    for (name, body) in [
-        ("bound", "unsigned long k() { int a[foo(1, 2)] = {}; return sizeof(a); }"),
-        (
-            "local",
-            "unsigned long k() { constexpr int v = foo(1, 2); int a[v] = {}; return sizeof(a); }",
-        ),
-        (
-            "argument",
-            "template<int N> int get() { return N; } int k() { return get<foo(1, 2)>(); }",
-        ),
-        ("branch", "int k() { if constexpr (foo(1, 2) > 4) return 1; else return 0; }"),
-    ] {
-        let lib = format!("{CONSTEXPR_FUNCS}{body}\n");
-        let t =
-            site_tree(&format!("wp470-{name}"), "c++17", &lib, "auto ua() { return lib::k(); }\n");
-        let s = site_run(&t, &example("swap_arguments.cpp"));
-        assert!(!s.set.changed.is_empty());
-        assert!(s.check.has_line("state not_verified"), "{name} {}", s.check.stdout);
-        assert!(s.check.has_line("finding changed lib::k()"), "{name} {}", s.check.stdout);
-    }
-}
-
-#[test]
-fn wp470_constexpr_template_argument_in_the_reader() {
-    let t = site_tree(
-        "wp470-template-reader",
-        "c++17",
-        &format!("{CONSTEXPR_FUNCS}constexpr int k() {{ return foo(1, 2); }}\n"),
-        "template<int N> struct A { static int v() { return N; } };\nint ua() { return A<lib::k()>::v(); }\n",
-    );
-    let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert!(s.check.has_line("state not_verified"), "{}", s.check.stdout);
-    assert!(s.check.has_line("finding changed lib::k()"), "{}", s.check.stdout);
-    assert!(s.check.has_line("finding changed ua()"), "{}", s.check.stdout);
+    assert_eq!(counter(&run.equal, "verify.sites.accepted"), 0);
 }
 
 #[test]
@@ -1827,66 +1748,16 @@ fn wp470_the_enclosing_overload_is_not_a_site() {
 }
 
 #[test]
-fn wp470_controls_and_constexpr_reader() {
-    let funcs = CONSTEXPR_FUNCS;
-    for (name, lib, user, sites) in [
-        ("two", "int k() { return foo(1, 2) + foo(3, 4); }", "lib::k()", 2),
-        ("class", "struct C { int k() { return foo(1, 2); } };", "lib::C().k()", 1),
-        ("constexpr", "constexpr int k() { return foo(1, 2); }", "lib::k()", 1),
-        ("lambda", "int k() { return [] { return foo(1, 2); }(); }", "lib::k()", 1),
-    ] {
-        let t = site_tree(
-            &format!("wp470-{name}"),
-            "c++17",
-            &format!("{funcs}{lib}\n"),
-            &format!("int ua() {{ return {user}; }}\n"),
-        );
-        let s = site_run(&t, &example("swap_arguments.cpp"));
-        assert!(s.check.has_line("state verified_by_outcome"), "{name} {}", s.check.stdout);
-        let section = by_outcome(&t);
-        assert_eq!(
-            section
-                .waived
-                .iter()
-                .filter(|w| w.cause == "declared_site" && w.kind.contains("/src/lib.h:"))
-                .count(),
-            sites,
-            "{name} {section:?}"
-        );
-    }
-    let t = site_tree(
-        "wp470-reader",
-        "c++17",
-        &format!("{funcs}constexpr int k() {{ return foo(1, 2); }}\n"),
-        "int arr[lib::k()];\n",
-    );
-    let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert!(
-        s.check.has_line("state not_verified") && s.check.stdout.contains("arr"),
-        "{}",
-        s.check.stdout
-    );
-}
-
-#[test]
 fn wp470_an_unmappable_place_cannot_exempt_a_plain_function() {
-    let t = site_tree(
-        "wp470-invalid",
-        "c++17",
-        "int k() { return foo(1, 2); }\n",
-        "int ua() { return lib::k(); }\n",
+    let run = unmappable_observers();
+    assert!(run.check.stdout.contains("unmappable_place"), "{}", run.check.stdout);
+    assert_eq!(
+        run.plain.verdict.as_ref().unwrap().kind,
+        slip_model::verdict::VerdictKind::Mismatch
     );
-    let pre = t.read("src/lib.h");
-    let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert!(s.check.has_line("state verified_by_outcome"), "{}", s.check.stdout);
-    t.write("src/lib.h", &pre);
-    // Starts inside the callee replacement. There is no post-image
-    // boundary for this byte, even though the edit shares the place.
-    let check = check_with_places(&t, &s, |p| p.lo += 1);
-    assert!(check.has_line("state not_verified"), "{}", check.stdout);
-    assert!(check.stdout.contains("unmappable_place"), "{}", check.stdout);
-    assert_eq!(site_refused(&t, "unmappable_place"), 1);
-    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0]);
+    assert!(run.plain.by_outcome.is_none());
+    assert_eq!(counter(&run.plain, "verify.sites.refused.unmappable_place"), 1);
+    assert_eq!(counter(&run.plain, "verify.sites.accepted"), 0);
 }
 
 #[test]
