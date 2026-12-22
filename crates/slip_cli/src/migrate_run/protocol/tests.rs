@@ -1093,24 +1093,26 @@ fn wp583_an_extra_repair_that_repeats_the_refuted_unit_is_not_offered() {
 }
 
 /// The control has moved since the unit was refuted. The compound is offered
-/// only if the unit's projection on the new control gives the harmed and the
-/// helped reader the bytes they were judged on.
+/// only if the unit's projection on the new control gives the harmed reader
+/// and each helped one the bytes they were judged on.
 #[test]
-fn wp583_a_compound_needs_the_bytes_of_the_harmed_and_the_helped_reader() {
-    // Unit 0 writes files 0 and 1, which the harmed and the helped reader
-    // open. Units 2 and 3 then pass together and write the file `moved`.
-    for (moved, offered) in [(2, true), (0, false), (1, false)] {
+fn wp583_a_compound_needs_the_bytes_of_the_harmed_and_of_every_helped_reader() {
+    // Unit 0 writes file 0, which the harmed reader opens, and files 1 and 3,
+    // which the two helped readers open. Units 2 and 3 then pass together and
+    // write the file `moved`.
+    for (moved, offered) in [(2, true), (0, false), (1, false), (3, false)] {
         let mut lab = Lab::new(
             |bits| {
                 BTreeMap::from([
                     (digest(0), reader(bits & 1 != 0, 1, bits)),
                     (digest(1), reader(bits & 1 == 0, 0, bits)),
+                    (digest(2), reader(bits & 1 != 0, 3, bits)),
                 ])
             },
             vec![(0..4).map(unit).collect()],
         );
         let both = |extra: Vec<(u8, u32)>| {
-            let files = BTreeMap::from([(0, 5), (1, 5)]).into_iter().chain(extra);
+            let files = BTreeMap::from([(0, 5), (1, 5), (3, 5)]).into_iter().chain(extra);
             Odd::Bytes(files.collect::<BTreeMap<_, _>>().into_iter().collect())
         };
         lab.odd = BTreeMap::from([
@@ -1127,7 +1129,9 @@ fn wp583_a_compound_needs_the_bytes_of_the_harmed_and_the_helped_reader() {
         ]);
         lab.compounds = vec![unit(4)];
         let out = lab.go();
-        assert_eq!(out.generations[0].trials[2].exact[&digest(1)], unit(0).deltas);
+        let alone = &out.generations[0].trials[2];
+        assert_eq!(alone.exact[&digest(1)], unit(0).deltas);
+        assert_eq!(alone.improved, Readers::from([digest(0), digest(2)]));
         assert_eq!(out.control.as_ref().unwrap().image.bits, 12);
         let compound = Unit::new([insert(0), insert(4)]);
         assert_eq!(!story(&out, &compound).is_empty(), offered, "file {moved} moved");
@@ -1289,6 +1293,174 @@ fn wp583_an_insert_is_withdrawn_only_if_all_its_rows_stay() {
         let withdraw = Unit::one(Delta::Withdraw { target: Box::new(insert(0)) });
         assert_eq!(!story(&out, &withdraw).is_empty(), withdrawn, "{name}");
     }
+}
+
+fn withdraw(bit: u8) -> Delta {
+    Delta::Withdraw { target: Box::new(insert(bit)) }
+}
+/// Asked for by row 7 of reader 0.
+fn asked(deltas: impl IntoIterator<Item = Delta>) -> Unit {
+    let mut unit = Unit::new(deltas);
+    unit.requesters.insert(digest(0), Readers::from([digest(7)]));
+    unit
+}
+/// Reader 0 keeps row 7 in every image. Reader 1 accepts those with any of
+/// the parts `needed`, or every image if there are none.
+fn row_stays(needed: u32, offers: Vec<Vec<Unit>>) -> Lab {
+    Lab::new(
+        move |bits| {
+            BTreeMap::from([
+                (digest(0), reader(false, 0, 7)),
+                (digest(1), reader(needed == 0 || bits & needed != 0, 0, 0)),
+            ])
+        },
+        offers,
+    )
+}
+
+/// The row that asked for a unit of a step and two inserts is still there.
+/// Both inserts are offered for withdrawal, each on its own and once, and the
+/// step is not. If both go, the step is what is left of the unit.
+#[test]
+fn wp583_every_ineffective_insert_of_a_unit_is_offered_for_withdrawal() {
+    let step = Delta::Step { site: [2; 32], write: digest(9) };
+    let unit = asked([insert(0), insert(1), step.clone()]);
+    let mut lab = row_stays(0, vec![vec![unit.clone()]]);
+    let out = lab.go();
+    let offered = vec![Unit::one(withdraw(0)), Unit::one(withdraw(1))];
+    assert_eq!(out.generations.len(), 2);
+    assert_eq!(out.generations[1].proposed, offered);
+    assert_eq!(out.judgments, 3, "both together, in one judgment");
+    assert_eq!(story(&out, &unit).last(), Some(&&Decision::Withdrawn));
+    assert_eq!(story(&out, &Unit::one(step.clone())), [&Decision::Accepted]);
+    let control = out.control.as_ref().unwrap();
+    assert_eq!(control.image.bits, 4);
+    assert_eq!(control.accepted, BTreeSet::from([BTreeSet::from([step])]));
+    // Nothing is said of a unit that no image ever held.
+    let between = [BTreeSet::from([insert(0)]), BTreeSet::from([insert(1)])];
+    assert!(out.ledger.history.iter().all(|(deltas, _)| !between.contains(deltas)));
+}
+
+/// Reader 1 needs one of the two inserts. The two withdrawals fail together
+/// and are tried apart. The second then gives an image judged before, so the
+/// offer costs two judgments in all. A unit all of whose inserts are needed
+/// keeps them, and none is offered a second time.
+#[test]
+fn wp583_two_withdrawals_that_fail_together_are_tried_apart_once() {
+    let mut lab = row_stays(3, vec![vec![asked([insert(0), insert(1)])]]);
+    let out = lab.go();
+    assert_eq!(out.generations.len(), 2);
+    let trials = &out.generations[1].trials;
+    assert_eq!(trials.len(), 3);
+    assert_eq!(trials.iter().map(|t| t.reused).collect::<Vec<_>>(), [true, false, true]);
+    assert_eq!(out.judgments, 3);
+    assert_eq!(out.control.as_ref().unwrap().image.bits, 2);
+    let refuted = |bit| story(&out, &Unit::one(withdraw(bit))).last().copied().cloned();
+    assert_eq!(refuted(0), Some(Decision::Accepted));
+    assert!(matches!(refuted(1), Some(Decision::Refuted { .. })));
+}
+
+/// The withdrawal of one insert of a unit leaves the other in the image. It
+/// stays in the accepted set and in the report, and a later unit is offered
+/// without it. The insert that was withdrawn does not come back.
+#[test]
+fn wp583_a_withdrawal_takes_only_its_target_out_of_the_accepted_unit() {
+    let mut lab = row_stays(
+        2,
+        vec![
+            vec![asked([insert(0), insert(1)])],
+            vec![],
+            vec![Unit::new([insert(1), insert(2)]), Unit::new([insert(0), insert(3)])],
+        ],
+    );
+    let out = lab.go();
+    let rest = unit(1).deltas;
+    assert_eq!(out.generations[1].accepted, BTreeSet::from([rest.clone()]));
+    assert_eq!(lab.seen[2].2, BTreeSet::from([rest.clone()]), "as the driver sees it");
+    assert_eq!(out.generations[2].proposed, vec![unit(2)]);
+    let control = out.control.as_ref().unwrap();
+    assert_eq!(control.image.bits, 6);
+    assert_eq!(control.accepted, BTreeSet::from([rest, unit(2).deltas]));
+    let trace = report(&out);
+    let units = array(&trace, "units");
+    let state = |id: &slip_model::json::Value| {
+        let entry = units.iter().find(|u| u.get("id") == Some(id)).expect("listed");
+        entry.get("state").unwrap().as_str().unwrap().to_owned()
+    };
+    let accepted = array(&trace, "forward_accepted");
+    assert_eq!(accepted.iter().map(state).collect::<Vec<_>>(), ["accepted"; 2]);
+    assert_eq!(state(&unit_id(&asked([insert(0), insert(1)]).deltas)), "withdrawn");
+}
+
+/// The same rule for a step: the new one takes the place of the old one, and
+/// the insert that came with the old one stays.
+#[test]
+fn wp583_a_step_replaces_only_the_step_of_an_accepted_unit() {
+    let at = |write| Delta::Step { site: [0; 32], write: digest(write) };
+    let old = Unit::new([at(9), insert(1)]);
+    let mut lab = Lab::new(
+        |bits| one(reader(true, 0, bits)),
+        vec![
+            vec![old.clone()],
+            vec![Unit::one(at(0))],
+            vec![Unit::new([insert(1), insert(2)]), Unit::new([at(9), insert(3)])],
+        ],
+    );
+    let out = lab.go();
+    assert_eq!(out.generations[2].proposed, vec![unit(2)]);
+    assert_eq!(story(&out, &old).last(), Some(&&Decision::Withdrawn));
+    let control = out.control.unwrap();
+    assert_eq!(control.image.bits, 6);
+    let left = [Unit::one(at(0)), unit(1), unit(2)].map(|u| u.deltas);
+    assert_eq!(control.accepted, BTreeSet::from(left));
+}
+
+/// Two units write one site and pass together. The second takes the place of
+/// the first, whose last entry in the ledger says so.
+#[test]
+fn wp583_of_two_steps_at_one_site_in_a_batch_the_last_is_accepted() {
+    let at = |write| Unit::one(Delta::Step { site: [0; 32], write: digest(write) });
+    let mut lab = Lab::new(|bits| one(reader(true, 0, bits)), vec![vec![at(8), at(9)]]);
+    let out = lab.go();
+    assert_eq!(out.judgments, 2);
+    assert_eq!(story(&out, &at(8)).last(), Some(&&Decision::Withdrawn));
+    assert_eq!(story(&out, &at(9)).last(), Some(&&Decision::Accepted));
+    assert_eq!(out.control.unwrap().accepted, BTreeSet::from([at(9).deltas]));
+}
+
+/// Two units with a common insert are tried as one, also if they write one
+/// site differently. The image has the last write, and so has the control. The
+/// other write is not taken for a part that the control has.
+#[test]
+fn wp583_a_joined_unit_that_writes_a_site_twice_keeps_the_last_write() {
+    let at = |write| Delta::Step { site: [0; 32], write: digest(write) };
+    let mut lab = Lab::new(
+        |bits| one(reader(true, 0, bits)),
+        vec![
+            vec![Unit::new([at(8), insert(1)]), Unit::new([at(9), insert(1)])],
+            vec![Unit::new([at(8), insert(2)])],
+        ],
+    );
+    let out = lab.go();
+    assert_eq!(out.generations.len(), 1);
+    assert_eq!(out.generations[0].proposed, vec![Unit::new([at(8), at(9), insert(1)])]);
+    let kept = Unit::new([at(9), insert(1)]);
+    assert_eq!(story(&out, &kept).last(), Some(&&Decision::Accepted));
+    assert_eq!(out.control.unwrap().accepted, BTreeSet::from([kept.deltas]));
+}
+
+/// A withdrawal has no part of its own in the image. If it was accepted with
+/// an insert and that insert goes too, nothing is left of the unit.
+#[test]
+fn wp583_a_unit_with_only_withdrawals_left_is_not_in_the_accepted_set() {
+    let swap = asked([withdraw(0), insert(1)]);
+    let mut lab = row_stays(0, vec![vec![unit(0)], vec![swap.clone()]]);
+    let out = lab.go();
+    assert_eq!(out.generations[1].accepted, BTreeSet::from([swap.deltas.clone()]));
+    assert_eq!(out.generations[2].proposed, vec![Unit::one(withdraw(1))]);
+    assert_eq!(story(&out, &swap).last(), Some(&&Decision::Withdrawn));
+    let control = out.control.unwrap();
+    assert_eq!((control.image.bits, control.accepted), (0, BTreeSet::new()));
 }
 
 /// Without a budget nothing is judged, and no reader is accepted.

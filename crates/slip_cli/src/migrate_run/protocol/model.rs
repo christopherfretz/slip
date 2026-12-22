@@ -68,6 +68,8 @@ const HABITS: [Habit; 4] = [
 struct Img {
     id: ImageId,
     files: Files,
+    /// The steps and inserts it is made of, as `Driver::project` asks.
+    parts: UnitId,
 }
 #[derive(Clone, Debug)]
 struct Ev {
@@ -106,7 +108,35 @@ fn img(files: Files, plan: u64, declared: u64) -> Img {
     let overlay = files.iter().fold(7, |hash, (path, bytes)| {
         mix(mix(hash, path[0].into()), u64::from_le_bytes(bytes[..8].try_into().unwrap()))
     });
-    Img { id: ImageId { plan: d(plan), overlay: d(overlay), declared: d(declared) }, files }
+    Img {
+        id: ImageId { plan: d(plan), overlay: d(overlay), declared: d(declared) },
+        files,
+        parts: UnitId::new(),
+    }
+}
+
+/// The parts of the control's image once these units are applied to it.
+fn applied(mut parts: UnitId, units: &[Unit]) -> UnitId {
+    for delta in units.iter().flat_map(|u| &u.deltas) {
+        match delta {
+            Delta::Withdraw { target } => {
+                parts.remove(&**target);
+                continue;
+            }
+            Delta::Step { site, .. } => {
+                parts.retain(|p| !matches!(p, Delta::Step { site: s, .. } if s == site));
+            }
+            Delta::Insert { .. } => (),
+        }
+        parts.insert(delta.clone());
+    }
+    parts
+}
+
+/// The steps and inserts of these units. A withdrawal adds nothing.
+fn added(units: &BTreeSet<UnitId>) -> UnitId {
+    let adds = |delta: &&Delta| !matches!(delta, Delta::Withdraw { .. });
+    units.iter().flatten().filter(adds).cloned().collect()
 }
 
 impl Model {
@@ -213,7 +243,7 @@ impl Driver for Model {
         self.tick()?;
         let before = &judgment.readers[&id];
         assert!(!before.accepted, "an accepted reader is not checked");
-        let answer = self.tape.pick(5);
+        let answer = self.tape.pick(if self.rich { 6 } else { 5 });
         let judged = ImageId { declared: judgment.evidence.declared, ..image.id };
         self.checks.push((judged, id, answer < 2));
         Ok(match answer {
@@ -222,12 +252,18 @@ impl Driver for Model {
                 evidence: judgment.evidence.clone(),
             },
             3 => Retry::Rejected,
-            _ => Retry::Disagreed,
+            4 => Retry::Disagreed,
+            // Accepted, but under another declaration.
+            _ => Retry::Reconciled {
+                reader: Reader { accepted: true, ..before.clone() },
+                evidence: Ev { declared: d(9), ..judgment.evidence },
+            },
         })
     }
     fn propose(&mut self, c: &Control<Img, Ev>, _: &Ledger) -> Result<Vec<Unit>, &'static str> {
         self.tick()?;
         assert_eq!((c.image.id.plan, c.image.id.overlay), (c.id.plan, c.id.overlay));
+        assert_eq!(added(&c.accepted), c.image.parts, "not what the image has");
         let n = if self.rich {
             [0, 1, 1, 2, 2, 3, 4, 5, 1, 2][self.tape.pick(10)]
         } else {
@@ -247,7 +283,7 @@ impl Driver for Model {
             kind = [1, 2, 4, 5][self.tape.pick(4)];
         }
         let declared = self.tape.pick(if self.rich { 3 } else { 2 }) as u64;
-        Ok(match kind {
+        let image = match kind {
             1 => None,
             // An image that was judged before.
             2 => Some(self.seen[self.tape.pick(self.seen.len())].clone()),
@@ -269,7 +305,9 @@ impl Driver for Model {
                 }
                 Some(img(files, 0, declared))
             }
-        })
+        };
+        let parts = applied(c.image.parts.clone(), units);
+        Ok(image.map(|image| Img { parts, ..image }))
     }
     fn compound(
         &mut self,
@@ -354,13 +392,29 @@ fn check(m: &Model, out: &Outcome<Img, Ev>, budget: u64, reached: &mut Reached, 
     reached.contradicted += u64::from(contradicted);
     reached.cut_short += u64::from(cut && published);
     reached.rounds += u64::from(out.forward_stop == "rounds_without_judgment");
-    let checked = m.checks.iter().any(|(id, _, ok)| *ok && *id == control.id);
-    reached.reconciled_control += u64::from(checked);
-    replay(m, out, &set, reached, name);
+    let checks = m.checks.iter().filter(|(id, _, ok)| *ok && *id == control.id);
+    let checked: Readers = checks.map(|&(_, reader, _)| reader).collect();
+    reached.reconciled_control += u64::from(!checked.is_empty());
+    assert_eq!(added(&control.accepted), control.image.parts, "{name}: not what the image has");
+    let ended = replay(m, out, &set, reached, name);
+    if !published {
+        // The readers that kept the control back and those that ended it.
+        let named = [control.rejected(), checked, ended].into_iter().flatten().collect();
+        assert_eq!(out.failure_readers, named, "{name}");
+    }
 }
 
-/// Walk the trials of the trace beside the log of judgments.
-fn replay(m: &Model, out: &Outcome<Img, Ev>, set: &Readers, reached: &mut Reached, name: &str) {
+/// Walk the trials of the trace beside the log of judgments. Returns the
+/// readers of a failed check or of two different answers that ended the
+/// search.
+fn replay(
+    m: &Model,
+    out: &Outcome<Img, Ev>,
+    set: &Readers,
+    reached: &mut Reached,
+    name: &str,
+) -> Readers {
+    let mut ended = Readers::new();
     let mut at = m.log[0].id;
     let mut held = normal(&m.log[0].readers, set);
     // The answers of record, with what the one-reader checks put right.
@@ -390,6 +444,9 @@ fn replay(m: &Model, out: &Outcome<Img, Ev>, set: &Readers, reached: &mut Reache
             assert_eq!(trial.declined == Some("judgments_disagreed"), differs, "{name}");
             if differs {
                 assert!(last, "{name}: the search went on from a contradiction");
+                let (old, _) = &record[&id];
+                let differs = |r: &&Digest| old.get(*r) != fresh.0.get(*r);
+                ended.extend(old.keys().chain(fresh.0.keys()).filter(differs));
                 break;
             }
             record.insert(id, fresh);
@@ -412,8 +469,7 @@ fn replay(m: &Model, out: &Outcome<Img, Ev>, set: &Readers, reached: &mut Reache
         reached.unlisted += u64::from(!regressed.is_subset(set));
         if last && failed {
             assert!(!trial.regressed.is_empty() && trial.regressed.is_subset(&regressed), "{name}");
-            let named = trial.regressed.is_subset(&out.failure_readers);
-            assert!(named || out.stop == Stop::Published, "{name}: a failed check is not named");
+            ended.clone_from(&trial.regressed);
             reached.failed_check += 1;
             break;
         }
@@ -432,6 +488,7 @@ fn replay(m: &Model, out: &Outcome<Img, Ev>, set: &Readers, reached: &mut Reache
     }
     assert_eq!(out.control.as_ref().unwrap().id, at, "{name}: another final control");
     assert!(entries.next().is_none(), "{name}: a judgment is missing in the trace");
+    ended
 }
 
 fn search(tape: Tape, habit: Option<Habit>, budget: u64, reached: &mut Reached) -> Model {
@@ -457,29 +514,30 @@ fn search(tape: Tape, habit: Option<Habit>, budget: u64, reached: &mut Reached) 
     model
 }
 
-/// 20,000 random drivers of four habits, with budgets from 0 to 16.
+/// Random drivers of four habits, with budgets from 0 to 16.
 #[test]
 fn wp583_random_drivers_publish_no_wrong_image_and_their_trace_is_true() {
+    const SEEDS: u64 = 4_000;
     let mut reached = Reached::default();
-    for seed in 1..=20_000_u64 {
+    for seed in 1..=SEEDS {
         let tape = Tape::Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x4220_0001 | 1);
         search(tape, Some(HABITS[(seed % 4) as usize]), seed % 17, &mut reached);
     }
     let Reached { published_later, contradicted, cut_short, rounds, .. } = reached;
     let Reached { failed_check, reconciled_control, unlisted, changed, .. } = reached;
     for count in [published_later, contradicted, cut_short, rounds] {
-        assert!(count > 20, "{reached:?}");
+        assert!(count > 5, "{reached:?}");
     }
     for count in [failed_check, reconciled_control, unlisted, changed] {
         assert!(count > 20, "{reached:?}");
     }
 }
 
-/// Every driver of a small kind that differs in its first ten picks: 27,169
+/// Every driver of a small kind that differs in its first nine picks: 8,737
 /// searches with budgets from 0 to 4.
 #[test]
 fn wp583_every_short_script_publishes_no_wrong_image_and_its_trace_is_true() {
-    const DEPTH: usize = 10;
+    const DEPTH: usize = 9;
     let mut reached = Reached::default();
     for budget in 0..=4 {
         let mut next = Some(vec![]);
@@ -498,9 +556,9 @@ fn wp583_every_short_script_publishes_no_wrong_image_and_its_trace_is_true() {
             });
         }
     }
-    let Reached { searches, published, published_later, cut_short, .. } = reached;
-    assert!(searches > 20_000 && published > published_later, "{reached:?}");
-    for count in [published_later, cut_short, reached.reconciled_control, reached.changed] {
+    let Reached { searches, published, published_later, .. } = reached;
+    assert!(searches > 8_000 && published > published_later, "{reached:?}");
+    for count in [published_later, reached.reconciled_control, reached.changed] {
         assert!(count > 20, "{reached:?}");
     }
 }

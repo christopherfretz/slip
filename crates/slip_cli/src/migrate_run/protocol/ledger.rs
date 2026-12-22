@@ -2,6 +2,7 @@
 use super::{
     BTreeMap, BTreeSet, Control, Delta, Digest, Files, ImageId, Judgment, Readers, Unit, UnitId,
 };
+use std::ops::Bound;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Decision {
@@ -129,23 +130,17 @@ impl Ledger {
             memory.retry = memory.attempts == 1
                 && memory.inputs.iter().any(|(path, old)| files.get(path) != old.as_ref());
         }
+        let mut whole = control.accepted.clone();
         for unit in units {
-            control.accepted.retain(|prior| {
-                if prior.iter().any(|old| unit.deltas.iter().any(|d| replaces(d, old))) {
-                    for old in prior {
-                        self.live.remove(old);
-                    }
-                    self.history.push((prior.clone(), Decision::Withdrawn));
-                    return false;
-                }
-                true
-            });
+            self.replace(&mut control.accepted, unit);
             self.settled.extend(unit.deltas.iter().cloned());
-            if unit.deltas.iter().all(|d| matches!(d, Delta::Withdraw { .. })) {
+            // Two units joined over a common part can write one site twice.
+            let kept = last_writes(&unit.deltas);
+            if only_withdraws(&kept) {
                 continue;
             }
-            self.live.extend(unit.deltas.iter().cloned());
-            control.accepted.insert(unit.deltas.clone());
+            whole.insert(unit.deltas.clone());
+            self.live.extend(kept.iter().cloned());
             // Only rows present on entry count as requests. One that is gone
             // is positive evidence for keeping the insert, as is a requester
             // that is now accepted.
@@ -165,14 +160,51 @@ impl Ledger {
                 && requested.iter().all(|(id, row)| {
                     next.readers.get(id).is_some_and(|r| !r.accepted && r.rows.contains(*row))
                 })
-                && let Some(insert) = unit.deltas.iter().find(|d| matches!(d, Delta::Insert { .. }))
             {
-                self.withdrawals
-                    .push(Unit::one(Delta::Withdraw { target: Box::new(insert.clone()) }));
+                // Each on its own: one may be of use to another reader.
+                let inserts = kept.iter().filter(|d| matches!(d, Delta::Insert { .. }));
+                self.withdrawals.extend(
+                    inserts.map(|d| Unit::one(Delta::Withdraw { target: Box::new(d.clone()) })),
+                );
             }
+            control.accepted.insert(kept);
         }
         self.record(units, &Decision::Accepted);
+        // Only the result counts: no entry for what two units of this batch
+        // made of a third in between.
+        for gone in whole.difference(&control.accepted) {
+            self.history.push((gone.clone(), Decision::Withdrawn));
+        }
+        for rest in control.accepted.difference(&whole) {
+            self.history.push((rest.clone(), Decision::Accepted));
+        }
     }
+
+    /// Take the deltas that `unit` replaces out of the accepted units. The
+    /// other parts of such a unit are still in the image, so they stay.
+    fn replace(&mut self, accepted: &mut BTreeSet<UnitId>, unit: &Unit) {
+        let gone = |old: &Delta| unit.deltas.iter().any(|d| replaces(d, old));
+        for prior in accepted.extract_if(.., |p| p.iter().any(gone)).collect::<Vec<_>>() {
+            let (old, rest): (UnitId, UnitId) = prior.into_iter().partition(gone);
+            for delta in &old {
+                self.live.remove(delta);
+            }
+            if !only_withdraws(&rest) {
+                accepted.insert(rest);
+            }
+        }
+    }
+}
+
+/// Such a unit leaves nothing of its own in the image. True of an empty set.
+fn only_withdraws(deltas: &UnitId) -> bool {
+    deltas.iter().all(|d| matches!(d, Delta::Withdraw { .. }))
+}
+
+/// The deltas of a unit without those that a later one of them replaces.
+fn last_writes(deltas: &UnitId) -> UnitId {
+    let later = |d| deltas.range((Bound::Excluded(d), Bound::Unbounded));
+    deltas.iter().filter(|old| !later(*old).any(|new| replaces(new, old))).cloned().collect()
 }
 
 fn replaces(new: &Delta, old: &Delta) -> bool {
