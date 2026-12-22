@@ -366,7 +366,10 @@ fn selections(
                         .as_ref()
                         .is_some_and(|(f, _)| k.parent != f.parent || k.name != f.name)
                 {
-                    return Err(at.failure("different overload family", Some(key)));
+                    let name = check.name(Some(&key), origin);
+                    return Err(
+                        at.failure(&format!("different overload family: {name}"), Some(key))
+                    );
                 }
                 family.get_or_insert((k, origin));
                 sampled |= key == m.key;
