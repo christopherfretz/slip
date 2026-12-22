@@ -223,3 +223,28 @@ cargo test -p xtask --test corpus_migrate -- wp550_harness wp463_harness
 - `credit-withdrawal` → `wp550_trace_generations_keep_their_own_accepted_set_and_row_count`
 - `all-withdrawn` → `wp551_accepted_pair_in_another_file_stays_in_the_published_count`
 - `curve` → `wp550_harness_keeps_the_generation_trace_on_both_paths`
+
+## WP-552 · narrow pins and replay
+
+`handover/wp552` · `2e7a4e7f6e1598e70ffcd9cc25afd214c604c4b2` is the standalone port, above `45cc0df2a` and `3fd584c2c`. Build the review branch on the integrated WP-551 first. Preserve the final-state accounting added separately in WP-551. Re-run `cargo test --no-fail-fast -p slip_cli --lib --test migrate_run -- wp550 wp551 wp552 protocol::` before strict Clippy, lint, preflight, default-mode comparisons and hosted checks. Do not submit an experimental join.
+
+**Decision rules**
+
+- A rejected reader of the current control seeds a request through a recorded site, declaration, tie, uneditable definition or namespace opening. A qualified use alone does not prove an opening. Close the moving subjects under ties, indivisible writes and threatened lookup routes that worked before. Sharing a cut alone does not bind all declarations together.
+- Combine equal closed families and their requesters. Close the union again with retained pins. Two separately safe choices can jointly remove the last lookup route. List new dependencies in `trial_additions`. Split a failed batch between whole families only. A single regressing family can grow once from the newly rejected subjects. Never retry the same closed set.
+- `crates/slip_cli/src/migrate_run/sweep/control/pins.rs:257–258` defaults the cap to floor(owned / 100). For 7,698 this is 76. An over-cap singleton gets `closure_over_cap` and no verify round. The forward stage never hard-pins. Spend a pin judgment only with another available for file withdrawal. A trial map is not a committed pin.
+- `pins.rs:317` restores a prior nomination over a missing or base-only entry only after validating the original reader, directive owner, position and write. Preserve a fresh offer, claimed slot, joined site or dropped site. The old early return for any existing site caused a late proposal after the trial had already been judged.
+- `pins/replay.rs:30,50,65`. A pair requested through a file-scope directive can lack any nominee spelling ladder. Check the physical directive, path and free slot. Replay the exact accepted deltas as a unit. Restore its prior frame on failure. Distinguish a unit retired by the trial's own subjects from a lost unit. A single lost element forbids judging. `trial_declined: lost_element` must identify it, without spending a comparison.
+- `pins.rs:368–471`, `resume_pins`. Fill omitted reader verdicts conservatively. A new rejected reader is a regression. With equal rejected sets, new rows also count against the trial. Only a strict improvement with no regressed reader can advance the control. Check the plan and publication gate. Record the attempt in tier2 and tried even after decline. Restore the retained map before file withdrawal. A file reset can help if the old bindings are still available. It can also create many diagnostics when dependencies have moved. Judge it in either case.
+
+**Measurements that distinguish the two replay failures**
+
+| Experiment | Observed result |
+| --- | --- |
+| 45 · `dabd17498` | Families alone. J24 withdrew 4,543 entities and went from 5 to 370 rejected readers. Forward and withdrawal images alternated through J28. Stopped externally, no final result |
+| 46 · `f24548e08` | With WP-560, KnownBits cleared from J12. The MicrosoftDemangleNodes.cpp retarget at 682..693 went from 1/1 confirmed to 0/1 blinded on map 2. Maps 2–7 were trial plans. J26 withdrew 4,543, 4 to 370 rejected. No publication |
+| 49 · `0f15443d3` | Base-only replay fixed the 682 site across map 2. Function.cpp line 75 lost its file-scope pair between J19 and J20 although three Intrinsic pairs survived. 6 to 538 Function diagnostics. The first fix did not cover absent nominee ladders |
+| 53 · `66ab55769` | Pair replay without a nominee ladder. At J4 line 75 retained both roots. Function had 29 rows including 20 qualified old-root failures. AArch64 had 60. Stopped at J19 to release capacity. This is not evidence of publication |
+| 54 · `5a815b9eb` | Added requester-aware placement. HashBuilder cleared and Function fell to 9 at J2. The aliases were then removed, detailed below |
+
+**Controls.** Keep `wp552_type_and_operator_stay_in_one_trial`, `wp552_hidden_friend_never_splits`, the unchanged old driver, closure-over-cap, growth-once, generated definition and opening twins. The old base-only guard was killed by `wp552_pin_replan_recovers_the_accepted_follower_over_a_base_only_site`. Owner, reader, ambiguity, fresh offer, joined, claimed and dropped mutations were killed by `wp552_replay_requires_the_same_directive_owner_and_nominating_reader`. The later checks are `wp552_pin_trial_keeps_the_file_scope_pair_requested_by_rebuilt_uses`, `wp552_pair_replay_uses_the_directive_record_and_requires_a_free_slot` and `wp552_lost_and_retired_elements_are_distinct_at_the_trial_gate`. Mutate back to requiring a spelling ladder for every pair and check that the real trial fails. Keep occupied-slot, vanished-directive and genuinely retired-nominee controls.
