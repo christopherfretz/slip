@@ -104,6 +104,37 @@ fn wp545_tree_control_unchanged() {
     }
 }
 
+/// Coverage under `spec/verify.md` §7.4 when only the post-image of the
+/// mapped reader includes the changed gap header.
+fn post_only_read(name: &str, reader: &str) -> (Value, String) {
+    let f = setup(name, 1);
+    let plan = f.parse();
+    f.write("post/only.h", EDIT);
+    f.write("post/u0.cpp", reader);
+    let (_, report) = verify(&f, &plan, 1, None);
+    (report, Fixture::text(&f.path("s/only.h")))
+}
+
+/// The reader parses and covers the edit of `only.h`.
+#[test]
+fn wp545_tree_parsed_post_read_discharges() {
+    let post = "#include \"a.h\"\n#include \"only.h\"\nint f0() { return h(1); }\n";
+    let (report, _) = post_only_read("wp545-tree-post-ok", post);
+    assert!(get(&report, "acceptance").get("unverified_by_unparsed").is_none());
+}
+
+/// The same include in a diagnosed reader leaves `only.h` unverified.
+#[test]
+fn wp545_tree_failed_post_read_does_not_discharge() {
+    let post =
+        "#include \"a.h\"\n#include \"only.h\"\nint f0() { return h(1); }\nmissing_type2 oops;\n";
+    let (report, only) = post_only_read("wp545-tree-post-fail", post);
+    assert_eq!(
+        get(&report, "acceptance").get("unverified_by_unparsed"),
+        Some(&Value::Array(vec![Value::Str(only)]))
+    );
+}
+
 #[test]
 fn wp545_tree_edit_read_only_by_allowed_unparsed_is_reported() {
     let f = setup("wp545-only", 1);
