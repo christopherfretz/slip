@@ -23,6 +23,7 @@ use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 use slip_verify::run::migration::{MigrationReport, MigrationTier, SiteAnswer};
 
 mod census;
+pub(super) mod control;
 mod directives;
 mod evidence;
 mod gate;
@@ -1253,6 +1254,11 @@ impl Projection {
         basis_id: Digest,
         err: &mut dyn Write,
     ) -> Result<Outcome> {
+        if basis.args.judged_control {
+            let pass =
+                control::run(self, basis, first_id, offers, plan, context, &declare, driver, err)?;
+            return Ok(Outcome::Done(pass));
+        }
         let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
         let mut previous_stays = BTreeSet::new();
         let mut counts = std::mem::take(&mut self.trace.counts);
