@@ -121,9 +121,9 @@ fn keyless_record(target: &str) -> String {
     files.retain(|f| !f.starts_with("<work>/migrate-store/") && !f.contains("/verify-store/"));
     section("files", &files.join("\n"));
     for name in [format!("{target}.json"), format!("{target}.tests.json")] {
-        let path = fx.repo.join("bench/results/targets").join(&name);
-        if path.is_file() {
-            let mut doc = read_json(&path);
+        let result = fx.repo.join("bench/results/targets").join(&name);
+        if result.is_file() {
+            let mut doc = read_json(&result);
             mask_measured(&mut doc);
             section(&name, &json::write_pretty(&doc).unwrap());
         }
@@ -166,7 +166,7 @@ fn a_target_without_the_key_runs_and_reports_as_before_the_key() {
                 .zip(actual.lines())
                 .filter(|(e, a)| e != a)
                 .take(20)
-                .map(|(e, a)| format!("- {e}\n+ {a}\n"))
+                .flat_map(|(e, a)| ["- ", e, "\n+ ", a, "\n"])
                 .collect::<String>()
         );
     }

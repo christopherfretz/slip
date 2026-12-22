@@ -16,11 +16,12 @@ use slip_exec::store::{Object, Store};
 use slip_model::hash::content_digest;
 use slip_model::json::Value;
 use slip_model::migrate::{
-    DefinedFact, FACT_KIND_DEFINED, FACT_KIND_OWNERSHIP, FactBlob, OwnershipFact, local_unit_key,
+    DefinedFact, FACT_KIND_DEFINED, FACT_KIND_OWNERSHIP, FactBlob, Facts, OwnershipFact,
+    local_unit_key,
 };
 use slip_model::migrate_survey::{FACT_KIND_ROOT_ENTITIES, RootEntitiesFact};
 use slip_model::overlay::Overlay;
-use slip_model::{Digest, Observer, Phase, Shard, Status};
+use slip_model::{Digest, FileRef, Found, Observer, Phase, Shard, Status};
 
 use crate::corpus::asked::Sides;
 use crate::corpus::migrate::moved_pct;
@@ -284,23 +285,7 @@ impl Owned {
         for o in observers {
             let main = Path::new(OsStr::from_bytes(&o.main.path));
             let unit = main.strip_prefix(&self.root).unwrap_or(main).display();
-            let shard = store
-                .read_shard(plan, Phase::Map, 0, &o.id)
-                .map_err(|e| format!("the round-0 map of {unit}: {e}"))?
-                .ok_or_else(|| format!("{unit} has no round-0 map: what it reads is unknown"))?;
-            let shard =
-                Shard::from_bytes(&shard).map_err(|e| format!("the round-0 map of {unit}: {e}"))?;
-            if shard.observer != o.id || shard.phase != Phase::Map || shard.round != 0 {
-                return Err(format!("the round-0 map of {unit} is another unit's or round's"));
-            }
-            let (Status::Ok | Status::Diagnosed, Some(inputs), Some(found), Some(facts)) =
-                (shard.outcome.status, shard.inputs, shard.found, shard.facts)
-            else {
-                return Err(format!("the round-0 map of {unit} does not say what it reads"));
-            };
-            if !facts.pp_complete {
-                return Err(format!("the round-0 map of {unit} stopped before the unit's end"));
-            }
+            let (inputs, found, facts) = read_map(store, plan, o, &unit)?;
             blobs.extend(facts.blobs);
             for input in &inputs {
                 if !names.contains_key(&input.path) {
@@ -311,18 +296,15 @@ impl Owned {
                 if self.readonly.iter().any(|r| Path::new(&name).starts_with(r)) {
                     continue;
                 }
-                let problem = if !self.covers(&name) {
-                    "it is neither in `generated` nor read-only"
-                } else {
-                    match self.before.get(&name) {
-                        None => "it appeared during the run",
-                        Some(digest) if *digest != input.content => {
-                            "the unit read other bytes than the run started with"
-                        }
-                        Some(digest) => {
-                            read.insert(name, *digest);
-                            continue;
-                        }
+                let problem = match self.before.get(&name) {
+                    _ if !self.covers(&name) => "it is neither in `generated` nor read-only",
+                    None => "it appeared during the run",
+                    Some(digest) if *digest != input.content => {
+                        "the unit read other bytes than the run started with"
+                    }
+                    Some(digest) => {
+                        read.insert(name, *digest);
+                        continue;
                     }
                 };
                 problems.entry((name, problem)).or_insert_with(|| unit.to_string());
@@ -394,6 +376,32 @@ impl Owned {
         rewritten.sort();
         Ok(GeneratedRun { root: self.root.clone(), inputs: read, overlay, rewritten, blobs })
     }
+}
+
+/// What the round-0 map of `o` says the unit reads, all of it or an error.
+fn read_map(
+    store: &Store,
+    plan: &Digest,
+    o: &Observer,
+    unit: &dyn std::fmt::Display,
+) -> Result<(Vec<FileRef>, Found, Facts), String> {
+    let shard = store
+        .read_shard(plan, Phase::Map, 0, &o.id)
+        .map_err(|e| format!("the round-0 map of {unit}: {e}"))?
+        .ok_or_else(|| format!("{unit} has no round-0 map: what it reads is unknown"))?;
+    let shard = Shard::from_bytes(&shard).map_err(|e| format!("the round-0 map of {unit}: {e}"))?;
+    if shard.observer != o.id || shard.phase != Phase::Map || shard.round != 0 {
+        return Err(format!("the round-0 map of {unit} is another unit's or round's"));
+    }
+    let (Status::Ok | Status::Diagnosed, Some(inputs), Some(found), Some(facts)) =
+        (shard.outcome.status, shard.inputs, shard.found, shard.facts)
+    else {
+        return Err(format!("the round-0 map of {unit} does not say what it reads"));
+    };
+    if !facts.pp_complete {
+        return Err(format!("the round-0 map of {unit} stopped before the unit's end"));
+    }
+    Ok((inputs, found, facts))
 }
 
 fn read_overlay(store: &Store, id: Digest) -> Result<Overlay, String> {

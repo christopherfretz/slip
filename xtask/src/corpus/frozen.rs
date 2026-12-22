@@ -196,23 +196,23 @@ impl Frozen {
         apply_exactly(run, side, &stage, patch, 1, what)?;
         let mut sealed = generated.inputs.clone();
         for (name, (_, post)) in &changed {
-            let path = stage.join(name);
-            check(&path, post.content)?;
+            let copy = stage.join(name);
+            check(&copy, post.content)?;
             if let Some(digest) = sealed.get_mut(*name) {
                 *digest = post.content;
             } else {
-                fs::rename(&path, side.file(name))
+                fs::rename(&copy, side.file(name))
                     .map_err(|e| format!("cannot install {name}: {e}"))?;
             }
         }
         let mut files = BTreeMap::new();
         let mut mappings = Vec::new();
         for (name, digest) in sealed {
-            let path = stage.join(&name);
-            check(&path, digest)?;
-            seal(&path)?;
-            mappings.push((side.file(&name).as_os_str().as_bytes().to_vec(), path.clone()));
-            files.insert(path, digest);
+            let copy = stage.join(&name);
+            check(&copy, digest)?;
+            seal(&copy)?;
+            mappings.push((side.file(&name).as_os_str().as_bytes().to_vec(), copy.clone()));
+            files.insert(copy, digest);
         }
         let vfs = stage.join("overlay.json");
         let bytes = vfs_overlay(&mappings)?;
