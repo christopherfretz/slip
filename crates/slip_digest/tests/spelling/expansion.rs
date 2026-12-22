@@ -238,3 +238,6 @@ void use() { CALL(1); CALL(1L); }
 "#;
     failure(run(pre, &moved(pre), INT), "different overload family");
 }
+
+#[path = "zz_family_arms.rs"]
+mod zz_family_arms;
