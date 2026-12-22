@@ -2,13 +2,31 @@
 //! the scheduler consumes it, including after a failed isolation probe.
 use super::*;
 use crate::verify_diagnostics::{
-    self,
+    self, Diagnostic, UnitEvidence,
     inputs::{Readers, Reading},
 };
 use slip_model::{Binding, Command, Counter, FileRef, Language, Observer};
 use slip_verify::run::{MapShard, Report};
 
 fn observe(p: &mut Projection, round: u64, post: Digest, rejected: bool, report: &Report) -> Value {
+    observe_case(p, round, post, rejected, report, ReadingCase::Ordinary)
+}
+
+#[derive(Clone, Copy)]
+enum ReadingCase<'a> {
+    Ordinary,
+    Diagnostic(&'a str),
+    OnlySecond { post: Option<Digest> },
+}
+
+fn observe_case(
+    p: &mut Projection,
+    round: u64,
+    post: Digest,
+    rejected: bool,
+    report: &Report,
+    case: ReadingCase<'_>,
+) -> Value {
     let reader = Observer {
         id: THIRD,
         command: Command { directory: b"/".to_vec(), argv: vec![b"clang++".to_vec()], env: vec![] },
@@ -17,7 +35,7 @@ fn observe(p: &mut Projection, round: u64, post: Digest, rejected: bool, report:
         cost_hint: 0,
         origins: vec![],
     };
-    let overlay = Overlay {
+    let mut overlay = Overlay {
         edits: post,
         files: vec![OverlayFile {
             path: reader.main.path.clone(),
@@ -30,13 +48,33 @@ fn observe(p: &mut Projection, round: u64, post: Digest, rejected: bool, report:
         spelling_roles: vec![],
         residue: vec![],
     };
-    let reading = Reading { inputs: Some(vec![0]), missed: Some(vec![]), verdict: true };
-    let inputs = Readers {
-        paths: BTreeMap::from([(reader.main.path.clone(), 0)]),
-        records: BTreeMap::from([(THIRD, reading)]),
+    let mut paths = BTreeMap::from([(reader.main.path.clone(), 0)]);
+    let input = if let ReadingCase::OnlySecond { post } = case {
+        let path = b"/second".to_vec();
+        if let Some(content) = post {
+            overlay.files.push(OverlayFile {
+                path: path.clone(),
+                pre: Content { size: 40, content: KEY },
+                post: Content { size: 40, content },
+                spans: vec![],
+            });
+        }
+        paths.insert(path, 1);
+        1
+    } else {
+        0
     };
-    let evidence =
+    let reading = Reading { inputs: Some(vec![input]), missed: Some(vec![]), verdict: true };
+    let inputs = Readers { paths, records: BTreeMap::from([(THIRD, reading)]) };
+    let mut evidence =
         verify_diagnostics::Evidence { inputs: Some(Arc::new(inputs)), ..Default::default() };
+    if let ReadingCase::Diagnostic(message) = case {
+        let unit = UnitEvidence {
+            diagnostics: vec![Diagnostic { message: message.into(), sites: vec![] }],
+            ..UnitEvidence::default()
+        };
+        evidence.diagnosed.insert(THIRD, unit);
+    }
     let mut verdict =
         publication::Verdict { checked: true, verify_round: round, ..Default::default() };
     if rejected {
@@ -213,6 +251,46 @@ fn wp544_finding_alone_distinguishes_changed_and_same_rejections() {
         let p = &mut run.p;
         observe(p, 1, KEY, true, &finding(KEY));
         let doc = observe(p, 2, OTHER, true, &finding(post));
+        assert_eq!(doc.get("control_round"), Some(&Value::Int(1)));
+        let rejected = reader(&doc, change);
+        assert_eq!(rejected.get("accepted"), Some(&Value::Bool(false)));
+        assert!(rejected.get("suspects").is_none());
+        assert_eq!(doc.get("regressions"), Some(&Value::Int(0)));
+    }
+}
+
+#[test]
+fn wp544_step_trial_lists_only_its_own_file() {
+    let (mut run, _) = pairs(0, false);
+    let p = &mut run.p;
+    let report = publication_tests::report();
+    observe_case(p, 1, KEY, false, &report, ReadingCase::OnlySecond { post: None });
+    // Both files change. The immediate step writes /reader, but the
+    // regressed reader only opened /second, changed by another write.
+    let at = site(b"/reader", 0, 1);
+    p.trace.ledger.audit.stepping.insert(at, Rung::Base);
+    let doc =
+        observe_case(p, 2, OTHER, true, &report, ReadingCase::OnlySecond { post: Some(OTHER) });
+    assert_eq!(doc.get("control_round"), Some(&Value::Int(1)));
+    assert_eq!(rows(&doc, "paths"), [Value::Str("/reader".into()), Value::Str("/second".into())]);
+    let [trial] = rows(&doc, "trials") else { panic!("{doc:?}") };
+    assert_eq!(trial.get("kind").unwrap().as_str(), Some("spelling_step"));
+    assert_eq!(rows(trial, "files"), [Value::Int(0)], "{doc:?}");
+    let one = reader(&doc, "regressed");
+    assert_eq!(rows(one, "inputs"), [Value::Int(1)]);
+    assert!(rows(one, "suspects").is_empty(), "{doc:?}");
+    assert_eq!(doc.get("regression_without_difference"), Some(&Value::Int(1)));
+    assert_eq!(doc.get("single_suspect"), Some(&Value::Int(0)));
+}
+
+#[test]
+fn wp544_diagnostic_alone_distinguishes_changed_and_same_rejections() {
+    let report = publication_tests::report();
+    for (message, change) in [("unknown name 'b'", "changed"), ("unknown name 'a'", "same")] {
+        let (mut run, _) = pairs(0, false);
+        let p = &mut run.p;
+        observe_case(p, 1, KEY, true, &report, ReadingCase::Diagnostic("unknown name 'a'"));
+        let doc = observe_case(p, 2, OTHER, true, &report, ReadingCase::Diagnostic(message));
         assert_eq!(doc.get("control_round"), Some(&Value::Int(1)));
         let rejected = reader(&doc, change);
         assert_eq!(rejected.get("accepted"), Some(&Value::Bool(false)));
