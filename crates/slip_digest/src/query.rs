@@ -341,10 +341,25 @@ impl<'a> Keys<'a> {
         Ok(Some(KeepableUnitKey { id: raw, kind, local_file }))
     }
 
+    /// The key and kind that can match an individual destination resident
+    /// (verify §2.1). Use the same candidate test as the owned lists and
+    /// the comparison. A content unit has a key for this exact image even
+    /// though it cannot be named across a change by [`Keys::key`].
+    pub fn resident_key(&mut self, d: DeclId) -> Option<(Digest, KeyKind)> {
+        self.w.count_work(1);
+        let e = self.w.entity(d);
+        self.w.candidate_namespace(e)?;
+        self.key_and_kind(e).ok()
+    }
+
     fn key_id_raw(&mut self, e: DeclId) -> Result<Digest, NoKey> {
+        self.key_and_kind(e).map(|(id, _)| id)
+    }
+
+    fn key_and_kind(&mut self, e: DeclId) -> Result<(Digest, KeyKind), NoKey> {
         self.w.ensure_ns_table();
         match self.w.key(e) {
-            KeyRes::Key { id, cause: None, .. } => Ok(id),
+            KeyRes::Key { id, kind, cause: None } => Ok((id, kind)),
             KeyRes::None(None) => Err(NoKey::NotAUnit),
             KeyRes::None(Some(c)) if c == LOCAL_ENTITY => Err(NoKey::NotAUnit),
             KeyRes::Key { cause: Some(c), .. } | KeyRes::None(Some(c)) => {

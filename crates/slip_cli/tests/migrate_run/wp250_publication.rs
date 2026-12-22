@@ -330,8 +330,13 @@ template<class T> int call(T t) { return legacy::pick(t); }
     assert_eq!(frozen.len(), 1, "{summary:?}");
     assert!(get_str(&frozen[0], "main_path").unwrap().ends_with("reader.cpp"), "{summary:?}");
     assert_eq!(get_str(&frozen[0], "cause"), Some("verify_rejected"), "{summary:?}");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    // The move would change the frozen reader's own `acme`: nothing moves.
+    // The frozen reader's own `acme` still fails the final verify even
+    // with no writes. Keep the failure and publish no overlay.
+    assert_eq!(get_str(&summary, "stop_reason"), Some("verify_rejected"), "{summary:?}");
+    assert_eq!(get_field(&summary, "overlay"), Some(&Value::Null));
+    let last = get_field(rounds.last().unwrap(), "publication").unwrap();
+    assert_eq!(get_field(last, "checked"), Some(&Value::Bool(true)));
+    assert!(rejected_mains(last).iter().any(|m| m.ends_with("reader.cpp")));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.is_empty(), "{patch}");
 }

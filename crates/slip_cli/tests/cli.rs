@@ -1013,5 +1013,79 @@ fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
     );
 }
 
+/// WP-482: image hashing is demand-driven — standalone `parse` and standalone
+/// `verify` perform zero binary image hashes and never send `ToWorker::Image`.
+#[test]
+fn wp482_standalone_parse_and_verify_perform_zero_image_hashes() {
+    use std::ffi::OsString;
+
+    let f = Fixture::new("wp482-zero-hash");
+    f.db("cdb.json", &[]);
+    let store = f.path("store");
+    let db = f.path("cdb.json");
+    let before = slip_cli::image_hash_count();
+    assert_eq!(before, 0, "no test in cli binary should have hashed the binary");
+
+    // 1. Standalone `slip parse` over an empty database exercises the full
+    //    coordinator setup (`pool_options`, `worker_command`, `pool::run`) with
+    //    zero binary hashes.
+    let parse_args: Vec<OsString> =
+        ["parse", "--db", db.to_str().unwrap(), "--store", store.to_str().unwrap(), "-j", "1"]
+            .iter()
+            .map(OsString::from)
+            .collect();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let inv = slip_cli::args::parse(&parse_args).expect("parse args");
+    let code = slip_cli::commands::dispatch(inv, &mut out, &mut err);
+    assert_eq!(code, std::process::ExitCode::SUCCESS, "{}", String::from_utf8_lossy(&err));
+    assert_eq!(
+        slip_cli::image_hash_count(),
+        0,
+        "standalone parse must perform zero binary image hashes"
+    );
+
+    let plan_id = String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("plan "))
+        .expect("plan line")
+        .to_owned();
+
+    // 2. Standalone `slip verify` over that plan exercises `verify_cmd`
+    //    (`pool_options`, `cached_coordinator_image_identity`, `pool::run_with`)
+    //    with zero binary hashes.
+    let verify_args: Vec<OsString> = [
+        "verify",
+        "--plan",
+        &plan_id,
+        "--store",
+        store.to_str().unwrap(),
+        "--round",
+        "1",
+        "-j",
+        "1",
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let inv = slip_cli::args::parse(&verify_args).expect("verify args");
+    let code = slip_cli::commands::dispatch(inv, &mut out, &mut err);
+    assert_eq!(
+        code,
+        std::process::ExitCode::from(slip_cli::status::INCOMPLETE),
+        "out={}\nerr={}",
+        String::from_utf8_lossy(&out),
+        String::from_utf8_lossy(&err)
+    );
+    assert_eq!(
+        slip_cli::image_hash_count(),
+        0,
+        "standalone verify must perform zero binary image hashes"
+    );
+}
+
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;

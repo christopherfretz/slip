@@ -67,7 +67,7 @@ impl Tree {
             write(&subject.join(rel), text);
             write(&post.join(rel), text);
         }
-        let store = Store::open(&base.join("store"), Access::Shared).unwrap();
+        let store = Store::open(&base.join("store"), Access::Exclusive).unwrap();
         Tree { base, subject, post, store }
     }
 
@@ -105,6 +105,7 @@ impl Tree {
             transform: None,
             post: None,
             files: None,
+            base_image: None,
         }
     }
 
@@ -340,8 +341,8 @@ fn s5_2_verified_at_the_sums() {
 }
 
 // §5.2 steps 4 to 6: a call that now resolves to another overload is a
-// mismatch, found by the comparison, named from the pre-image; three
-// parses (step 4 and step 6).
+// mismatch, found by the comparison, named from the pre-image. Step 6
+// traces the post unit of step 1. Only step 4 needs another parse.
 #[test]
 fn s5_2_mismatch_on_a_changed_callee() {
     let tree = Tree::new("callee", &[("a.cpp", OVERLOAD_PRE)]);
@@ -354,7 +355,7 @@ fn s5_2_mismatch_on_a_changed_callee() {
     assert_eq!(verdict.kind, VerdictKind::Mismatch);
     assert_eq!(verdict.pre, pre_id);
     assert!(verdict.total >= 1);
-    assert_eq!(counter(&v, "verify.reparsed"), Some(2));
+    assert_eq!(counter(&v, "verify.reparsed"), Some(1));
     assert!(counter(&v, "verify.groups.differing").unwrap() >= 1);
     assert!(counter(&v, "verify.findings.changed").unwrap() >= 1);
     check_post_shard(&v);
@@ -445,9 +446,8 @@ fn names_no_note_beside_unverifiable() {
     assert!(names.notes.is_empty(), "{:?}", names.notes);
 }
 
-// §5.2 step 6 and §6.1: with `locate` 0 no finding is named and the
-// post-image is parsed once more only for step 4; with `locate` 1 only
-// the first finding is.
+// §5.2 step 6 and §6.1: `locate` controls which findings are named.
+// Neither limit incurs another post-image parse.
 #[test]
 fn s6_1_locate() {
     let pre = "int a = 1;\nint b = 1;\nint c = 1;\n";
@@ -463,13 +463,34 @@ fn s6_1_locate() {
     assert!(verdict.findings.iter().all(|f| f.name.is_empty()));
     let v = tree.verify_with(&o, &tree.params_with(64, 1)).unwrap();
     let verdict = v.verdict.as_ref().unwrap();
-    assert_eq!(counter(&v, "verify.reparsed"), Some(2));
+    assert_eq!(counter(&v, "verify.reparsed"), Some(1));
     let named: Vec<&str> = verdict.findings.iter().map(|f| f.name.as_str()).collect();
     assert!(!named[0].is_empty() && named[1..].iter().all(|n| n.is_empty()), "{named:?}");
     let v = tree.verify_with(&o, &tree.params_with(64, 16)).unwrap();
     let mut named: Vec<String> = v.verdict.unwrap().findings.into_iter().map(|f| f.name).collect();
     named.sort();
     assert_eq!(named, ["a", "b", "c"]);
+}
+
+// WP-483: this name and its site exist only in the post unit. The
+// comment shifts its location without changing the original declaration.
+#[test]
+fn added_named_and_localised_on_the_retained_post_unit() {
+    let tree = Tree::new("added", &[("a.cpp", "int kept = 1;\n")]);
+    write(&tree.post.join("a.cpp"), "int kept = 1;\n// spacing\nint added = 2;\n");
+    let o = tree.observer();
+    tree.map(&o);
+    let before = slip_kiln::observer_frontend_runs();
+    let v = tree.verify(&o);
+    assert_eq!(slip_kiln::observer_frontend_runs() - before, 1, "one post parse");
+    assert_eq!(kind(&v), VerdictKind::Mismatch);
+    assert_eq!(counter(&v, "verify.reparsed"), Some(1));
+    let findings = &v.verdict.as_ref().unwrap().findings;
+    let f = findings.iter().find(|f| f.kind == FindingKind::Added).unwrap();
+    assert_eq!(f.name, "added");
+    let site = &f.location.as_ref().unwrap().post;
+    assert_eq!(site.file, bytes(&tree.subject.join("a.cpp")));
+    assert_eq!(site.line, 3);
 }
 
 // §6.1: a finding of a unit the post-image no longer has is named from
@@ -831,6 +852,119 @@ fn g2_not_reached_at_the_sums() {
     assert_eq!(kind(&v), VerdictKind::Verified);
 }
 
+// WP-483. Require a real populated entry before changing a single input.
+// A guard that always misses cannot establish the positive control alone,
+// so the unit tests also observe the cached walk and the front-end count.
+fn pre_entries(tree: &Tree) -> usize {
+    std::fs::read_dir(tree.store.enable_verify_pre().unwrap()).map_or(0, Iterator::count)
+}
+
+fn warm_pre(tree: &Tree, o: &Observer, params: &Params) -> Shard {
+    // Supply the same checked hint as a migration pool. The executable
+    // remains the running test program for the lifetime of these jobs.
+    #[cfg(target_os = "linux")]
+    {
+        use slip_exec::worker::ImageIdentity;
+        use std::os::unix::fs::MetadataExt;
+        use std::sync::OnceLock;
+        static HINT: OnceLock<ImageIdentity> = OnceLock::new();
+        let hint = HINT.get_or_init(|| {
+            let meta = std::fs::metadata("/proc/self/exe").unwrap();
+            let digest =
+                slip_model::hash::content_digest(&std::fs::read("/proc/self/exe").unwrap());
+            ImageIdentity { dev: meta.dev(), ino: meta.ino(), digest }
+        });
+        PhaseTask::new(64, 16).coordinator_image(*hint);
+    }
+    tree.store.enable_verify_pre().unwrap();
+    tree.map(o);
+    let cold = tree.verify_with(o, params).unwrap();
+    assert_eq!(kind(&cold), VerdictKind::Mismatch, "{}", reason(&cold));
+    assert_eq!(counter(&cold, "verify.reparsed"), Some(1));
+    assert_eq!(pre_entries(tree), usize::from(cfg!(target_os = "linux")));
+    assert_eq!(tree.verify_with(o, params).unwrap().to_bytes(), cold.to_bytes());
+    cold
+}
+
+#[test]
+fn wp483_same_size_pre_edit_invalidates_the_warm_unit() {
+    let tree = Tree::new("warm-edit", &[("a.cpp", "#include \"h.h\"\n"), ("h.h", "int a = 1;\n")]);
+    write(&tree.post.join("h.h"), "int a = 2;\n");
+    let o = tree.observer();
+    warm_pre(&tree, &o, &tree.params(Declared::none()));
+    write(&tree.subject.join("h.h"), "int a = 2;\n");
+    let v = tree.verify(&o);
+    assert_eq!(kind(&v), VerdictKind::Unverifiable);
+    assert_eq!(reason(&v), changed(&tree.subject.join("h.h")));
+}
+
+// An identity image skips the ordinary post guards N1 and N2. The
+// namespace rule forces comparison even before any lookup changes.
+fn wp483_identity(tree: &Tree) -> Params {
+    Params {
+        image: Image::identity(),
+        ..tree.params(declared_of(tree, rename_ns("fresh", "old"), &[]))
+    }
+}
+
+#[test]
+fn wp483_missed_include_now_present_invalidates_the_warm_unit() {
+    let source = "#if __has_include(\"late.h\")\n#include \"late.h\"\n#endif\nnamespace fresh { int a = 1; }\n";
+    let tree = Tree::new("warm-miss", &[("a.cpp", source)]);
+    let o = tree.observer();
+    let params = wp483_identity(&tree);
+    warm_pre(&tree, &o, &params);
+    write(&tree.subject.join("late.h"), "int newly_here;\n");
+    let v = tree.verify_with(&o, &params).unwrap();
+    assert_eq!(kind(&v), VerdictKind::Unverifiable);
+    assert_eq!(reason(&v), changed(&tree.subject.join("late.h")));
+}
+
+#[test]
+fn wp483_redirected_lookup_to_identical_bytes_invalidates_the_warm_unit() {
+    let source = "#include \"which.h\"\nnamespace fresh { int a = 1; }\n";
+    let tree =
+        Tree::new("warm-hit", &[("a.cpp", source), ("b.h", "int b;\n"), ("c.h", "int b;\n")]);
+    let alias = tree.subject.join("which.h");
+    std::os::unix::fs::symlink("b.h", &alias).unwrap();
+    let o = tree.observer();
+    let params = wp483_identity(&tree);
+    warm_pre(&tree, &o, &params);
+    std::fs::remove_file(&alias).unwrap();
+    std::os::unix::fs::symlink("c.h", &alias).unwrap();
+    let v = tree.verify_with(&o, &params).unwrap();
+    assert_eq!(kind(&v), VerdictKind::Unverifiable);
+    assert_eq!(reason(&v), changed(&tree.subject.join("b.h")));
+}
+
+#[test]
+fn wp483_changed_command_uses_its_own_pre_unit() {
+    let tree = Tree::new("warm-command", &[("a.cpp", "int a = VALUE;\n")]);
+    write(&tree.post.join("a.cpp"), "int a = 2;\n");
+    let first = tree.observer_of("a.cpp", &["-DVALUE=1"]);
+    let second = tree.observer_of("a.cpp", &["-DVALUE=3"]);
+    let a = warm_pre(&tree, &first, &tree.params(Declared::none()));
+    tree.map(&second);
+    let b = tree.verify(&second);
+    assert_eq!(kind(&b), VerdictKind::Mismatch, "{}", reason(&b));
+    assert_eq!(pre_entries(&tree), if cfg!(target_os = "linux") { 2 } else { 0 });
+    let pre = |v: &Shard| v.verdict.as_ref().unwrap().findings[0].pre.unwrap();
+    assert_ne!(pre(&a), pre(&b));
+}
+
+#[test]
+fn wp483_changed_rules_use_their_own_pre_unit() {
+    let tree = Tree::new("warm-rule", &[("a.cpp", RELOCATE_PRE)]);
+    write(&tree.post.join("a.cpp"), &RELOCATE_POST.replace("return 1", "return 2"));
+    let o = tree.observer();
+    let params = |to| tree.params(declared_of(&tree, rename_ns("fresh", to), &[]));
+    let a = warm_pre(&tree, &o, &params("old"));
+    let b = tree.verify_with(&o, &params("other")).unwrap();
+    assert_eq!(kind(&b), VerdictKind::Mismatch, "{}", reason(&b));
+    assert_eq!(pre_entries(&tree), if cfg!(target_os = "linux") { 2 } else { 0 });
+    assert_ne!(a.verdict.unwrap().findings, b.verdict.unwrap().findings);
+}
+
 // §5.3 R2, by editing the store: a stored group sum (and so `tu`) that a
 // parse of the same inputs does not give. A front end that is a function
 // of its inputs never gives this from real parses alone.
@@ -851,7 +985,7 @@ fn r2_digests_not_those_of_the_map_shard() {
 
 // §5.3 G3, from real parses: a header of the post tree replaced, again
 // and again, by a writer outside the job. Each attempt is a mismatch
-// (the same post-image at both parses) or G3 (another one at step 6);
+// (the same post-image at both checks) or G3 (another one at step 6);
 // never `verified`. G3 has to be seen within the attempts. In the second
 // case the two contents differ in a space only: the `tu` digest is the
 // same and the `inputs` are not, which G3 refuses too (WP-052's reading,
@@ -907,7 +1041,7 @@ fn g3_case(case: &str, one: &'static str, two: &'static str, under_rules: bool) 
             if under_rules {
                 check_sections_under_rules(&v, &params);
             }
-            assert_eq!(counter(&v, "verify.reparsed"), Some(2));
+            assert_eq!(counter(&v, "verify.reparsed"), Some(1));
             check_post_shard(&v);
             seen = Some(attempt);
             break;
@@ -5014,11 +5148,14 @@ fn wp187_step4_parse_options_and_production_invariance() {
             false,
         );
         assert!(
-            !p.written && !p.pp_record,
+            !p.written && !p.written_refs && !p.decl_extents_only && !p.pp_record,
             "job_parse_options_for(false) leaves recording off (B6)"
         );
         let s4 = slip_cli::verify_job::step4_parse_options_for(decl, false);
-        assert!(!s4.written && !s4.pp_record, "with no site kind on, step4 leaves recording off");
+        assert!(
+            !s4.written && !s4.written_refs && !s4.decl_extents_only && !s4.pp_record,
+            "with no site kind on, step4 leaves recording off"
+        );
     }
 
     // With a site kind enabled (`sites_enabled == true`): on iff namespace rule present.
@@ -5030,28 +5167,33 @@ fn wp187_step4_parse_options_and_production_invariance() {
         slip_kiln::ParseOptions::default(),
         true,
     );
-    assert!(!e_none.written && !e_none.pp_record);
+    assert!(
+        !e_none.written && !e_none.written_refs && !e_none.decl_extents_only && !e_none.pp_record
+    );
     let e_ns = slip_cli::verify_job::job_parse_options_for(
         &ns_decl,
         slip_kiln::ParseOptions::default(),
         true,
     );
-    assert!(e_ns.written && e_ns.pp_record);
+    assert!(!e_ns.written && !e_ns.decl_extents_only && e_ns.written_refs && e_ns.pp_record);
     let e_cls = slip_cli::verify_job::job_parse_options_for(
         &cls_decl,
         slip_kiln::ParseOptions::default(),
         true,
     );
-    assert!(!e_cls.written && !e_cls.pp_record);
+    assert!(!e_cls.written && !e_cls.written_refs && !e_cls.decl_extents_only && !e_cls.pp_record);
 
-    // Production (`set_sites_enabled() == true`, WP-189): step 4 records iff a
+    // Production (`set_sites_enabled() == true`, WP-189; WP-482 drops unused
+    // `decl_extents`): step 4 records `written_refs` and `pp_record` iff a
     // namespace rule is present.
     let p_none = slip_cli::verify_job::step4_parse_options(&empty);
-    assert!(!p_none.written && !p_none.pp_record);
+    assert!(
+        !p_none.written && !p_none.written_refs && !p_none.decl_extents_only && !p_none.pp_record
+    );
     let p_ns = slip_cli::verify_job::step4_parse_options(&ns_decl);
-    assert!(p_ns.written && p_ns.pp_record);
+    assert!(!p_ns.written && !p_ns.decl_extents_only && p_ns.written_refs && p_ns.pp_record);
     let p_cls = slip_cli::verify_job::step4_parse_options(&cls_decl);
-    assert!(!p_cls.written && !p_cls.pp_record);
+    assert!(!p_cls.written && !p_cls.written_refs && !p_cls.decl_extents_only && !p_cls.pp_record);
 
     // End-to-end verify job with a namespace rule, a StringLiteral (so B7's
     // forced `relax_on = true` in `post_walk` with `pp_record = false` emits

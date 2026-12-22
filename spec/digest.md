@@ -46,8 +46,10 @@ make them fail (§14).
    their position inside a unit (§4.3).
 4. **End of translation unit only.** Kiln rewrites declarations in place
    until the unit ends (deduced types, resolved specifications, pending
-   instantiations). The walk runs once, after the front end has finished the
-   translation unit.
+   instantiations). The digest walk runs once, after the front end has
+   finished the translation unit with no error diagnostics. Recovery can
+   leave incomplete records even on valid-looking declarations (§9.5 of
+   `digest-kinds.md`).
 5. **Demand-driven state is kept apart.** What Kiln creates only when the
    translation unit uses it (implicit special members, implicit
    instantiations, lazily resolved specifications) is digested as *derived*

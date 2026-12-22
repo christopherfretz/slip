@@ -27,6 +27,7 @@ use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule, StayReason}
 use super::super::blocks::{MigrateClaimBuilder, opening_anchor, opening_file_span, opening_start};
 use super::super::chains::{Link, Step};
 use super::super::defined;
+use super::super::holder;
 use super::super::{FileCache, is_synthetic_or_invalid, namespace_scope_unit};
 use super::spell;
 use super::world::{Side, World};
@@ -305,10 +306,11 @@ fn find_culprits_individually(
 
 fn moving_written_targets(ast: &Ast, world: &mut World<'_>, first: DeclId) -> Vec<DeclId> {
     let redecls: HashSet<DeclId> = ast.redecls_of(first).collect();
+    let mut holders = holder::HolderCache::default();
     let mut out = Vec::new();
-    for (_, row) in ast.written_refs.iter() {
-        let Some(enclosing) = row.enclosing else { continue };
-        if !redecls.contains(&enclosing) {
+    for (id, row) in ast.written_refs.iter() {
+        let Some(writer) = holder::writer_of(ast, id, &mut holders) else { continue };
+        if !redecls.contains(&writer) {
             continue;
         }
         let Some(target) = row.found.or(row.entity) else { continue };
@@ -348,4 +350,141 @@ fn anchor_of_decl(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::case_scratch::Scratch;
+    use slip_kiln::{ParseOptions, tree::Tree};
+    use slip_model::{edits::Piece, transform::Ownership};
+
+    #[test]
+    fn wp484_linkage_fallback_reads_a_prototype_in_a_redeclaration() {
+        // Only the second declaration of take spells Tag directly. A callback
+        // under a different declaration must not leak into the fallback.
+        let source = "namespace legacy {
+            struct Tag {}; struct Other {};
+            using Callback = void (*)(Tag);
+            void take(Callback);
+            void take(void (*)(Tag));
+            void unrelated(void (*)(Other));
+        }";
+        let scratch = Scratch::in_test_root_or_temp("wp484-linkage").unwrap();
+        let tree = Tree::new(&scratch, "roots", &[("a.cpp", source.as_bytes())]).unwrap();
+        let observer = tree.observer("a.cpp", "c++17", &[]);
+        let mut options = ParseOptions::default();
+        options.written = true;
+        options.pp_record = true;
+        let (_, ran) = tree
+            .parse(&observer, &options, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let file = unit.main_file().unwrap();
+                let input = &unit.inputs()[0];
+                let own = Ownership {
+                    owned: vec![input.path.clone()],
+                    readonly: vec![],
+                    rebuilt: vec![],
+                };
+                let rule = MigrateRule::parse("legacy", "acme").unwrap();
+                let mut builder = MigrateClaimBuilder::new();
+                let lo = source.find("legacy").unwrap() as u64;
+                builder
+                    .push_replace(
+                        file,
+                        lo,
+                        lo + 6,
+                        vec![Piece::Literal(b"acme".to_vec())],
+                        Vec::new(),
+                        tiers::T0,
+                        None,
+                        &|id| (id == file).then(|| input.clone()),
+                    )
+                    .unwrap();
+                let mut world = World::build(unit, &rule, &own, &builder).unwrap();
+                let first = ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        ast.decls.get(d).kind().is_function()
+                            && display_name(ast, d).starts_with("legacy::take(")
+                    })
+                    .map(|d| ast.first(d))
+                    .unwrap();
+                assert_eq!(ast.redecls_of(first).count(), 2);
+                let moving = moving_written_targets(ast, &mut world, first);
+                let names: Vec<_> = moving.into_iter().map(|d| display_name(ast, d)).collect();
+                assert!(names.iter().any(|name| name == "legacy::Tag"), "{names:?}");
+                assert!(!names.iter().any(|name| name == "legacy::Other"), "{names:?}");
+            })
+            .unwrap();
+        ran.unwrap();
+    }
+
+    #[test]
+    fn wp484_linkage_fallback_reads_direct_and_nested_parameter_types() {
+        let cases = [
+            ("direct_val", "namespace legacy { struct Tag {}; void take(Tag); }"),
+            ("direct_ref", "namespace legacy { struct Tag {}; void take(const Tag &); }"),
+            ("nested_proto", "namespace legacy { struct Tag {}; void take(void (*)(Tag)); }"),
+            ("return_type", "namespace legacy { struct Tag {}; Tag take(int); }"),
+        ];
+        for (label, source) in cases {
+            let scratch = Scratch::in_test_root_or_temp(&format!("wp484-f2-{label}")).unwrap();
+            let tree = Tree::new(&scratch, "roots", &[("a.cpp", source.as_bytes())]).unwrap();
+            let observer = tree.observer("a.cpp", "c++17", &[]);
+            let mut options = ParseOptions::default();
+            options.written = true;
+            options.pp_record = true;
+            let mut names = Vec::new();
+            let (_, ran) = tree
+                .parse(&observer, &options, |unit| {
+                    assert_eq!(unit.errors(), 0, "{label}");
+                    let ast = unit.ast();
+                    let file = unit.main_file().unwrap();
+                    let input = &unit.inputs()[0];
+                    let own = Ownership {
+                        owned: vec![input.path.clone()],
+                        readonly: vec![],
+                        rebuilt: vec![],
+                    };
+                    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+                    let mut builder = MigrateClaimBuilder::new();
+                    let lo = source.find("legacy").unwrap() as u64;
+                    builder
+                        .push_replace(
+                            file,
+                            lo,
+                            lo + 6,
+                            vec![Piece::Literal(b"acme".to_vec())],
+                            Vec::new(),
+                            tiers::T0,
+                            None,
+                            &|id| (id == file).then(|| input.clone()),
+                        )
+                        .unwrap();
+                    let mut world = World::build(unit, &rule, &own, &builder).unwrap();
+                    let first = ast
+                        .decls
+                        .ids()
+                        .find(|&d| {
+                            ast.decls.get(d).kind().is_function()
+                                && display_name(ast, d).starts_with("legacy::take(")
+                        })
+                        .map(|d| ast.first(d))
+                        .unwrap();
+                    names = moving_written_targets(ast, &mut world, first)
+                        .into_iter()
+                        .map(|d| display_name(ast, d))
+                        .collect();
+                })
+                .unwrap();
+            ran.unwrap();
+            assert!(
+                names.iter().any(|n| n == "legacy::Tag"),
+                "{label}: expected legacy::Tag in moving_written_targets, got {names:?}"
+            );
+        }
+    }
 }
