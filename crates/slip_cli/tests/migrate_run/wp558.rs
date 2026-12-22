@@ -76,6 +76,30 @@ fn wp558_anonymous_header_loses_the_old_root_before_the_directive() {
 }
 
 #[test]
+fn wp558_a_later_directive_in_the_reader_cannot_repair_the_header() {
+    // The template and its instantiation share the unnamed namespace,
+    // but the later directive is at file scope in the reader.
+    let source = format!(
+        "{AFTER}using namespace legacy;\n\
+         namespace {{\nunsigned w() {{ unsigned n = 0; each(1u, [&](Bits b) {{ n = b.width; }}); return n; }}\n}}\n\
+         unsigned call() {{ return w(); }}\n"
+    );
+    let (summary, patch) = run("wp558-reader-directive", HEADER, &source, OLD, None);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+    assert!(patch.is_empty(), "{patch}");
+    let control = report(&summary).get("judged_control").unwrap();
+    assert!(
+        rows(control, "directive_skips").iter().any(|skip| {
+            let site = skip.get("site").unwrap();
+            get_str(skip, "reason") == Some("no_common_directive_form")
+                && get_str(site, "path").unwrap().ends_with("/shared.h")
+                && get_u64(site, "lo") == Some(HEADER.find("legacy;").unwrap() as u64)
+        }),
+        "{control:?}"
+    );
+}
+
+#[test]
 fn wp558_bare_late_opening_rejects_the_new_only_nomination() {
     // Parsing now succeeds, but the new directive omits the later
     // dependency from its whole-namespace reading. Verify still decides.
@@ -163,14 +187,18 @@ fn wp558_shared_header_retires_the_extra_insertion_with_the_new_name() {
 fn conflict(label: &str, old: &str, use_old: &str) {
     let source = format!("{BEFORE}{use_old}\n");
     let (summary, patch) = run(label, HEADER, AFTER, old, Some(&source));
-    let control = report(&summary).get("judged_control").unwrap();
+    old_view_in_use(&summary, &patch);
+}
+
+fn old_view_in_use(summary: &Value, patch: &str) {
+    let control = report(summary).get("judged_control").unwrap();
     let [skip] = rows(control, "directive_skips") else { panic!("{control:?}") };
     assert_eq!(get_str(skip, "reason"), Some("old_directive_view_in_use"));
     let site = skip.get("site").unwrap();
     assert!(get_str(site, "path").unwrap().ends_with("/shared.h"));
     assert_eq!(get_u64(site, "lo"), Some(HEADER.find("legacy;").unwrap() as u64));
     assert_eq!(rows(control, "units").len(), 1, "no new-only trial");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+    assert_eq!(get_str(summary, "stop_reason"), Some("base_verified"));
     assert!(patch.is_empty(), "{patch}");
 }
 
@@ -190,6 +218,81 @@ fn wp558_template_selection_and_adl_competitor_keep_the_old_view() {
         "wp558-adl",
         "namespace args { struct T {}; int spare(T,...); }\nnamespace legacy { int spare(args::T,int); }\n",
         "template<class T> int f(T x){return spare(x,1);}\nint g(){return f(args::T{});}",
+    );
+}
+
+// The first directive supplies the old overload between the include
+// and the second directive. The second cannot participate in that lookup.
+fn overload_between_directives(label: &str, lookup: &str, call: &str) {
+    let header = format!(
+        "{HEADER}long spare(long);\n#include \"dep/old.h\"\n{lookup}\n\
+         namespace {{ using namespace legacy; }}\n"
+    );
+    let old = "namespace legacy { int spare(int); }\n";
+    let source = format!("{INCLUDE}long q() {{ return {call}; }}\n");
+    let (summary, patch) = run(label, &header, &source, old, None);
+    old_view_in_use(&summary, &patch);
+}
+
+#[test]
+fn wp558_a_selected_old_overload_keeps_the_first_directive() {
+    // Removing the view would silently select the global spare(long).
+    overload_between_directives(
+        "wp558-old-selected",
+        "inline long pick() { return spare(1); }",
+        "pick()",
+    );
+}
+
+#[test]
+fn wp558_an_old_overload_found_but_not_selected_keeps_the_first_directive() {
+    // The long argument selects the global overload. Lookup still found
+    // the old candidate through this directive.
+    overload_between_directives(
+        "wp558-old-found",
+        "inline long pick() { return spare(1L); }",
+        "pick()",
+    );
+}
+
+#[test]
+fn wp558_template_definition_lookup_keeps_the_first_directive() {
+    overload_between_directives(
+        "wp558-template-lookup",
+        "template<class T> long tpick(T t) { return spare(t); }",
+        "tpick(1)",
+    );
+}
+
+#[test]
+fn wp558_an_enumerator_keeps_the_old_view() {
+    conflict(
+        "wp558-enum",
+        "namespace legacy { enum { kSpare = 3 }; }\n",
+        "int f() { return kSpare; }",
+    );
+}
+
+#[test]
+fn wp558_a_macro_declared_function_keeps_the_old_view() {
+    conflict(
+        "wp558-macro",
+        "#define DECL int spare();\nnamespace legacy { DECL }\n",
+        "int f() { return spare(); }",
+    );
+}
+
+#[test]
+fn wp558_a_typedef_keeps_the_old_view() {
+    conflict("wp558-typedef", "namespace legacy { typedef int Spare; }\n", "Spare f();");
+}
+
+#[test]
+fn wp558_a_nested_namespace_qualifier_keeps_the_old_view() {
+    conflict(
+        "wp558-nested",
+        "namespace legacy { namespace detail { int spare(); } }\n",
+        "int f() { return detail::spare(); }",
     );
 }
 
