@@ -26,12 +26,18 @@ fn mains<'a>(files: &[(&'a str, &str)]) -> Vec<&'a str> {
     files.iter().map(|f| f.0).filter(main).collect()
 }
 
+/// Where a program's file lies. `dep.h` is a dependency's: it is outside
+/// `src`, which alone is owned.
+fn place(root: &Path, name: &str) -> PathBuf {
+    root.join(if name == "dep.h" { "dep" } else { "src" }).join(name)
+}
+
 /// Clang's value of the program, on disk or in the run's image.
 fn value(root: &Path, files: &[(&str, &str)], image: bool) -> i32 {
     let src = root.join("src");
     let program = root.join(if image { "post" } else { "pre" });
     let mut clang = oracle::oracle().link();
-    clang.arg("-std=c++20").arg("-I").arg(&src);
+    clang.arg("-std=c++20").arg("-I").arg(&src).arg("-I").arg(root.join("dep"));
     if image {
         clang.arg("-ivfsoverlay").arg(root.join("vfs.json"));
     }
@@ -66,10 +72,14 @@ fn run_to(
     let root = test_root(&format!("block-names-{tag}-{mode}"));
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
+    fs::create_dir(root.join("dep")).unwrap();
     for (name, text) in files {
-        fs::write(src.join(name), text).unwrap();
+        fs::write(place(&root, name), text).unwrap();
     }
     let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &mains(files));
+    let include = format!("\"-I{}\", \"-c\"", root.join("dep").display());
+    let commands = fs::read_to_string(&cdb).unwrap().replace("\"-c\"", &include);
+    fs::write(&cdb, commands).unwrap();
     assert_eq!(value(&root, files, false), 7, "{tag}");
     let mut args = os(&["migrate", "run", "--from", from, "--to", to, "-j", "1"]);
     if ladders {
@@ -120,7 +130,7 @@ impl Ran {
     fn image(&self, name: &str) -> String {
         let store = Store::open(&self.root.join("store"), Access::Shared).unwrap();
         let overlay = Overlay::from_bytes(&self.overlay().1).unwrap();
-        let path = self.root.join("src").join(name);
+        let path = place(&self.root, name);
         overlay.find(path.as_os_str().as_bytes()).map_or_else(
             || fs::read_to_string(&path).unwrap(),
             |i| {
@@ -372,4 +382,123 @@ fn known_wrong_a_split_namespace_rebinds_a_defaulted_comparison() {
     assert!(ran.published());
     assert_eq!(ran.movers(), (1, 1));
     assert_eq!(ran.verified(), 0);
+}
+
+/// Read-only, and it opens the destination: `mason` has two keys in an image.
+const DEP: (&str, &str) = (
+    "dep.h",
+    "#pragma once\nnamespace mason { struct Dep { int v; }; inline int d() { return 0; } }\n",
+);
+/// The same dependency when it does not open the destination.
+const ELSEWHERE: (&str, &str) = (
+    "dep.h",
+    "#pragma once\nnamespace other { struct Dep { int v; }; inline int d() { return 0; } }\n",
+);
+const DIRECTIVE: &str = "int g() { using namespace llvm; return f(); }";
+const OTHER: (&str, &str) =
+    ("o.cpp", "namespace llvm { int h() { return 3; } }\nint o() { return llvm::h(); }\n");
+
+/// `llvm::f` with `rest`, which defines `g`, and a `main` that returns `g()`.
+fn beside_dependency(rest: &str) -> String {
+    format!(
+        "#include \"dep.h\"\nnamespace llvm {{ inline int f() {{ return 7; }} }}\n{rest}\n\
+         int main() {{ return g(); }}\n"
+    )
+}
+
+/// In both modes `moved` units move, `stayed` stay, and `frozen` commands
+/// freeze because verify rejected the image.
+fn moves(tag: &str, files: &[(&str, &str)], (moved, stayed): (u64, u64), frozen: usize) {
+    for ladders in MODES {
+        let ran = run(tag, ["llvm", "mason"], files, None, ladders);
+        assert_eq!(ran.movers(), (moved, stayed), "{tag} ladders={ladders}");
+        assert_eq!(ran.frozen(), vec!["verify_rejected"; frozen], "{tag} ladders={ladders}");
+        if moved == 0 {
+            ran.assert_unmoved(files, tag);
+        }
+    }
+}
+
+/// A LOST MOVE, not wanted behaviour (`spec/verify.md` §8 "A block-scope
+/// directive into a namespace that a dependency also opens", WP-602). The
+/// image that redirects the directive is right, and its function is `changed`
+/// because the directive writes the destination's own key.
+#[test]
+fn lost_move_of_a_directive_into_a_dependency_s_namespace() {
+    for (tag, rest) in [
+        ("lost-one", DIRECTIVE),
+        ("lost-both", "int g() { using namespace llvm; using namespace mason; return f() + d(); }"),
+        (
+            "lost-two-functions",
+            "int k() { using namespace mason; return d(); }\n\
+             int g() { using namespace llvm; return f() + k(); }",
+        ),
+        (
+            "lost-pattern",
+            "template<class T> int p(T) { using namespace llvm; return f(); }\n\
+             int g() { return p(1); }",
+        ),
+        ("lost-unused", "int g() { using namespace llvm; return llvm::f(); }"),
+    ] {
+        let source = beside_dependency(rest);
+        moves(tag, &[DEP, ("m.cpp", &source)], (0, 1), 1);
+    }
+}
+
+/// An alias is lost beside the dependency too. It is lost without one as
+/// well, for another reason: a run does not retarget an alias of the
+/// namespace that moves
+/// (`wp394_known_fail_closed_shapes_alias_to_moved_and_directive_beside_destination`).
+#[test]
+fn lost_move_of_an_alias_of_a_dependency_s_namespace() {
+    for (tag, rest) in [
+        ("lost-alias", "int g() { namespace A = llvm; return A::f(); }"),
+        (
+            "lost-three",
+            "int g() { using namespace llvm; using llvm::f; namespace A = llvm; \
+             return f() + A::f() - 7; }",
+        ),
+    ] {
+        let source = beside_dependency(rest);
+        moves(tag, &[DEP, ("m.cpp", &source)], (0, 1), 1);
+    }
+}
+
+/// The same LOST MOVE takes with it what else its compile command would have
+/// moved. A command that does not see the function still moves.
+#[test]
+fn lost_move_of_every_mover_in_the_command() {
+    let one = beside_dependency(DIRECTIVE);
+    moves("lost-other-file", &[DEP, ("m.cpp", &one), OTHER], (1, 1), 1);
+
+    let same = beside_dependency(&format!(
+        "namespace llvm {{ inline int h() {{ return 3; }} }}\nint u() {{ return llvm::h(); }}\n\
+         {DIRECTIVE}"
+    ));
+    moves("lost-same-file", &[DEP, ("m.cpp", &same)], (0, 2), 1);
+
+    let header = format!(
+        "#pragma once\n#include \"dep.h\"\nnamespace llvm {{ inline int f() {{ return 7; }} }}\n\
+         inline {DIRECTIVE}\n"
+    );
+    let main = "#include \"c.h\"\nnamespace llvm { int a() { return 3; } }\n\
+                int main() { return g() + llvm::a() - 3; }\n";
+    let second = "#include \"c.h\"\nnamespace llvm { int b() { return 3; } }\n\
+                  int u() { return llvm::b(); }\n";
+    let files = [DEP, ("c.h", header.as_str()), ("m.cpp", main), ("n.cpp", second), OTHER];
+    moves("lost-header", &files, (1, 3), 2);
+}
+
+/// The controls: with a dependency elsewhere the directive moves, and beside
+/// one that opens the destination a using-declaration and a qualified name do.
+#[test]
+fn a_block_scope_name_beside_a_dependency_is_published() {
+    for (tag, dep, rest) in [
+        ("kept-elsewhere", ELSEWHERE, DIRECTIVE),
+        ("kept-using", DEP, "int g() { using llvm::f; return f(); }"),
+        ("kept-qualified", DEP, "int g() { return llvm::f(); }"),
+    ] {
+        let source = beside_dependency(rest);
+        moves(tag, &[dep, ("m.cpp", &source), OTHER], (2, 0), 0);
+    }
 }

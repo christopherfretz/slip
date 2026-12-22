@@ -5310,8 +5310,9 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   have moved. When it is defined in a header, that is every command that
   includes the header and the dependency's. A run whose loop has no such
   fallback, as the judged search has none, publishes nothing at all because
-  of one such function.
-  (`lost_move_*`, `rules/views/b1-block-scope`.)
+  of one such function. WP-613 is to cure this.
+  (`lost_move_*` in `migrate_run/block_scope_names.rs`,
+  `rules/views/b1-block-scope`.)
 
 - **An array bound that is no constant expression** (WP-602). Its type is
   unsupported (`VariableArray`), so its function is indeterminate, and
