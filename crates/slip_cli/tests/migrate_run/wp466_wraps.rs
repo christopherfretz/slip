@@ -135,10 +135,11 @@ int main(){return legacy::third();}
     assert_eq!(get_u64(pin, "lo"), get_u64(wrap, "lo"));
     assert_eq!(rows(pin, "keys"), rows(wrap, "keys"));
     assert_eq!(get_u64(pin, "verify_round"), get_u64(wrap, "verify_round").map(|n| n + 1));
-    // Restoring the shared opening keeps both S and other. Only third moves.
+    // The fresh map separates S from other. Both other and third move.
     let census = summary.get("stayer_census").unwrap();
-    assert_eq!(get_u64(census, "movers"), Some(1));
-    assert_eq!(get_u64(census, "stayers"), Some(2));
+    assert_eq!(get_u64(census, "movers"), Some(2));
+    assert_eq!(get_u64(census, "stayers"), Some(1));
+    assert_eq!(get_u64(census.get("by_rule").unwrap(), "S6:pin"), Some(1));
     assert!(patch.contains("+namespace acme { int third()"));
     let [step] = rows(report(&summary), "replans") else { panic!("{summary:?}") };
     assert_eq!(step.get("verify_round"), pin.get("verify_round"));
@@ -153,4 +154,5 @@ int main(){return legacy::third();}
     let [_, _, last] = rows(report(&summary), "blame") else { panic!("{summary:?}") };
     assert!(rows(last, "refutations").is_empty());
     wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
+    wp489_stepback::pre_pinned_maps(&root, "3", src, &[], "", &summary, (2, 2));
 }

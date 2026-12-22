@@ -1152,14 +1152,36 @@ fn wp468_unit_pin_alone_counts_as_a_step_back_round() {
     assert_eq!(unit_pin.get("unit"), Some(&Value::Bool(true)));
     assert_eq!(unit_pin.get("key"), unit.get("target"));
     assert_eq!(get_u64(result, "step_back_rounds"), Some(2));
+    assert_eq!(
+        get_str(unit.get("evidence").unwrap(), "message"),
+        Some("no matching function for call to 'h'")
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+    let [g] = rows(result.get("withdrawal").unwrap(), "entities") else { panic!("{result:?}") };
+    let stay = fs::read_to_string(root.join("store/stay-explain.3")).unwrap();
+    assert!(stay.contains(&format!("S8\tverify_rejected\tlegacy::g()\t{}\t", g.as_str().unwrap())));
+    assert!(
+        stay.contains(&format!("S6\tpin\tlegacy::h(int)\t{}\t", get_str(unit_pin, "key").unwrap()))
+    );
+    wp489_stepback::pre_pinned_maps(&root, "2", UNIT_AFTER_SITE_PIN, &[], "", &summary, (3, 0));
+    // WP-561 known loss. The diagnostic at h was real while g moved.
+    // With g withdrawn the monotone pin on h is no longer needed.
+    wp489_stepback::alternate_hold(
+        &root,
+        "2",
+        UNIT_AFTER_SITE_PIN,
+        g.as_str().unwrap(),
+        site_pin.get("key").unwrap(),
+        unit_pin.get("key").unwrap(),
+    );
 }
 
 #[test]
 fn wp468_withdrawing_a_wrap_alone_is_not_a_step_back_round() {
     let root = test_root("wp468-withdraw-wrap");
     // A conflict with acme::S requests a wrap. A separate reader already
-    // needs S pinned for its stringized use. With S wrapped, other() sees
-    // int instead of the class, so the wrap fails without adding a pin.
+    // needs S pinned for its stringized use. Replanning discards the
+    // tentative wrap in the same step that settles the stringized pin.
     let header = "namespace legacy {
 struct S { int get() const; };
 inline int other(){return S{}.get();}
@@ -1184,22 +1206,37 @@ int use() { return XX(sizeof(legacy::S)); }
         &["--site-ladders"],
     );
     let result = report(&summary);
-    let [first, retry, last] = rows(result, "blame") else { panic!("{result:?}") };
+    let [first, last] = rows(result, "blame") else { panic!("{result:?}") };
     let [pin] = rows(result, "pins") else { panic!("{result:?}") };
-    assert_eq!(pin.get("verify_round"), first.get("verify_round"));
-    let repairs = rows(result, "repairs");
-    let wrap = repairs.iter().find(|r| get_str(r, "kind") == Some("wrap")).unwrap();
-    assert_eq!(wrap.get("verify_round"), first.get("verify_round"));
+    let [wrap, covered, hard] = rows(result, "repairs") else { panic!("{result:?}") };
+    assert_eq!(get_str(wrap, "kind"), Some("wrap"));
+    assert_eq!(get_str(covered, "kind"), Some("no_subject"));
+    assert_eq!(get_str(&rows(covered, "skipped")[0], "reason"), Some("covered_by_same_round_wrap"));
+    assert_eq!(get_str(hard, "kind"), Some("hard_pin"));
+    for item in [wrap, covered, hard, pin] {
+        assert_eq!(item.get("verify_round"), first.get("verify_round"));
+    }
+    assert!(get_str(wrap, "path").unwrap().ends_with("class.h"));
+    assert!(get_str(hard, "path").unwrap().ends_with("use.cpp"));
+    assert_eq!(hard.get("lo"), pin.get("lo"));
+    assert_eq!(rows(pin, "classes"), [Value::Str("stringized".into())]);
     assert_eq!(rows(wrap, "keys"), std::slice::from_ref(pin.get("key").unwrap()));
-    assert!(repairs.iter().any(|r| {
-        get_str(r, "kind") == Some("hard_pin")
-            && r.get("verify_round") == retry.get("verify_round")
-            && r.get("lo") == wrap.get("lo")
-            && r.get("keys") == wrap.get("keys")
-    }));
-    assert_ne!(retry.get("overlay"), last.get("overlay"));
+    assert_eq!(rows(hard, "keys"), rows(wrap, "keys"));
+    assert_ne!(first.get("overlay"), last.get("overlay"));
     assert!(rows(last, "refutations").is_empty());
     assert_eq!(get_u64(result, "step_back_rounds"), Some(1));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+inline int other(){return ::legacy::S{}.get();}"), "{patch}");
+    assert!(patch.contains("+namespace acme { int third()"), "{patch}");
+    wp489_stepback::pre_pinned_maps(
+        &root,
+        "3",
+        src,
+        &[("class.h", header), ("use.cpp", use_site)],
+        "",
+        &summary,
+        (2, 2),
+    );
 }
 
 #[test]
@@ -1702,13 +1739,9 @@ mod wp466_wraps;
 
 #[test]
 fn wp465_shared_reset_matches_the_published_sides_and_declared_keys() {
-    // k's pasted use pins it directly. The only reason kv stays is that
-    // both move through the same write. The spare changes only whether
-    // the final judgment sees a nonempty patch.
-    for (tag, spare, stop) in [
-        ("identity", "", "base_verified"),
-        ("moving", "namespace legacy { int spare; }\n", "refusal_free"),
-    ] {
+    // Replanning after k's pin separates kv from k. Its pasted use
+    // then fails in this reader, whose writes are withdrawn together.
+    for (tag, spare) in [("identity", ""), ("moving", "namespace legacy { int spare; }\n")] {
         let root = test_root(&format!("wp465-shared-record-{tag}"));
         let source = format!(
             "#define PV(e) ((e) + e##v)\nnamespace legacy {{ inline int k = 1; inline int kv = 2; }}\nint main() {{ return PV(legacy::k) - 3; }}\n{spare}"
@@ -1723,42 +1756,74 @@ fn wp465_shared_reset_matches_the_published_sides_and_declared_keys() {
             &["--site-ladders", "--declared", declared.to_str().unwrap()],
         );
         let ladder = report(&summary);
-        assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}");
+        assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{tag}");
         let [pin] = rows(ladder, "pins") else { panic!("{ladder:?}") };
-        let [shared] = rows(ladder, "shared_writes") else { panic!("{ladder:?}") };
+        assert_eq!(rows(pin, "classes"), [Value::Str("pasted".into())]);
+        assert!(rows(ladder, "shared_writes").is_empty());
         assert_eq!(get_u64(&summary, "pins_added"), Some(1));
-        let k = get_str(pin, "key").unwrap();
-        let kv = shared.as_str().unwrap();
-        assert_ne!(k, kv);
-        let mut keys = [Digest::from_hex(k).unwrap(), Digest::from_hex(kv).unwrap()];
+        let [initial, reject, last] = rows(ladder, "blame") else { panic!("{ladder:?}") };
+        assert_eq!(pin.get("verify_round"), initial.get("verify_round"));
+        let [failure] = rows(reject, "refutations") else { panic!("{reject:?}") };
+        assert_eq!(get_str(failure, "blame"), Some("unattributed"));
+        assert_eq!(get_str(failure, "reason"), Some("diagnostic"));
+        assert_eq!(
+            get_str(failure.get("evidence").unwrap(), "message"),
+            Some("no member named 'kv' in namespace 'legacy'")
+        );
+        let withdrawal = ladder.get("withdrawal").unwrap();
+        let [event] = rows(withdrawal, "events") else { panic!("{withdrawal:?}") };
+        assert_eq!(event.get("verify_round"), reject.get("verify_round"));
+        assert_eq!(
+            rows(event, "rejected_readers"),
+            std::slice::from_ref(failure.get("reader").unwrap())
+        );
+        assert!(rows(last, "refutations").is_empty());
+        let stay = fs::read_to_string(root.join("store/stay-explain.2")).unwrap();
+        let key = |prefix: &str| {
+            let row = stay.lines().find_map(|line| line.strip_prefix(prefix)).unwrap();
+            Digest::from_hex(row.split_once('\t').unwrap().0).unwrap()
+        };
+        let k = key("S6\tpin\tlegacy::k\t");
+        assert_eq!(pin.get("key"), Some(&Value::Str(k.to_string())));
+        let kv = key("S8\tverify_rejected\tlegacy::kv\t");
+        let extra = (!spare.is_empty()).then(|| key("S8\tverify_rejected\tlegacy::spare\t"));
+        let mut keys = vec![kv];
+        keys.extend(extra);
+        keys.sort_unstable();
+        let encoded = |keys: &[Digest]| {
+            keys.iter().map(|key| Value::Str(key.to_string())).collect::<Vec<_>>()
+        };
+        assert_eq!(rows(withdrawal, "entities"), encoded(&keys));
+        keys.push(k);
         keys.sort_unstable();
         let decl = Declared::from_bytes(&fs::read(declared).unwrap()).unwrap();
         assert_eq!(decl.kept(), keys, "{tag}");
         let sides = summary.get("sides").unwrap();
-        assert_eq!(rows(sides, "stayers"), keys.map(|key| Value::Str(key.to_string())));
-        assert_eq!(rows(sides, "movers").len(), usize::from(!spare.is_empty()));
+        assert_eq!(rows(sides, "stayers"), encoded(&keys));
+        assert!(rows(sides, "movers").is_empty());
         let census = summary.get("stayer_census").unwrap();
-        assert_eq!(get_u64(census, "stayers"), Some(2));
-        assert_eq!(get_u64(census, "movers"), Some(u64::from(!spare.is_empty())));
+        let rules = census.get("by_rule").unwrap();
+        assert_eq!(get_u64(rules, "S6:pin"), Some(1));
+        assert_eq!(get_u64(rules, "S8:verify_rejected"), Some(keys.len() as u64 - 1));
+        assert!(rules.get("-:shared_write").is_none());
         let round = &rows(&summary, "rounds")[0];
-        assert_eq!(get_u64(round, "stayers"), Some(2));
-        assert_eq!(get_u64(round, "movers"), get_u64(census, "movers"));
+        for tally in [round, census, census.get("written_declarations").unwrap()] {
+            assert_eq!(get_u64(tally, "stayers"), Some(keys.len() as u64));
+            assert_eq!(get_u64(tally, "movers"), Some(0));
+        }
         assert_eq!(round.get("publication").unwrap().get("checked"), Some(&Value::Bool(true)));
-        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-        if spare.is_empty() {
-            assert!(patch.is_empty());
-        } else {
-            assert!(patch.contains("+namespace acme { int spare; }"), "{patch}");
-            let rules = census.get("by_rule").unwrap();
-            assert_eq!(get_u64(rules, "-:shared_write"), Some(1));
-            assert_eq!(get_u64(rules, "S6:pin"), Some(1));
-            let stay = fs::read_to_string(root.join("store/stay-explain.1")).unwrap();
-            let lo = source.find("legacy").unwrap();
-            let via = format!("-\tshared_write\tlegacy::kv\t{kv}\tvia=1:legacy::k={k}\t");
-            assert!(
-                stay.lines()
-                    .any(|line| line.starts_with(&via) && line.ends_with(&format!("m.cpp@{lo}"))),
-                "{stay}"
+        assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+        wp489_stepback::pre_pinned_maps(&root, "3", &source, &[], "", &summary, (2, 0));
+        // WP-561 known loss. Holding kv in advance avoids the reader
+        // withdrawal, so spare can move. The original k pin is still needed.
+        if let Some(extra) = extra {
+            wp489_stepback::alternate_hold(
+                &root,
+                "3",
+                &source,
+                &kv.to_string(),
+                pin.get("key").unwrap(),
+                &Value::Str(extra.to_string()),
             );
         }
     }

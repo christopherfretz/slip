@@ -150,27 +150,71 @@ pub(crate) fn pre_pinned_twin(
     initial: &str,
     result: &Value,
 ) {
+    let movers = usize::from(get_str(result, "stop_reason") == Some("refusal_free"));
+    pre_pinned_maps(root, limit, source, files, initial, result, (2, movers));
+}
+
+/// Compare the entire final image even when a later map adds another pin
+/// or the policy still allows multiple movers and readers.
+pub(crate) fn pre_pinned_maps(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    files: &[(&str, &str)],
+    initial: &str,
+    result: &Value,
+    (final_map, movers): (u64, usize),
+) {
     use std::fmt::Write;
     let stop = get_str(result, "stop_reason").unwrap();
     assert!(matches!(stop, "base_verified" | "refusal_free"));
     let ladder = report(result);
-    let [replan] = rows(ladder, "replans") else { panic!("{ladder:?}") };
     let mut keys: Vec<_> = rows(ladder, "pins").iter().map(|pin| id(pin, "key")).collect();
     keys.sort_unstable();
     assert!(!keys.is_empty());
-    assert_eq!(
-        rows(replan, "pins"),
-        keys.iter().map(|k| Value::Str(k.to_string())).collect::<Vec<_>>()
-    );
+    let history = rows(ladder, "replans");
+    assert_eq!(history.len() as u64 + 1, final_map);
+    let mut recorded = Vec::new();
+    for (index, step) in history.iter().enumerate() {
+        assert_eq!(get_u64(step, "map_round"), Some(index as u64 + 1));
+        let mut pins = rows(ladder, "pins")
+            .iter()
+            .filter(|pin| pin.get("verify_round") == step.get("verify_round"))
+            .map(|pin| id(pin, "key"))
+            .collect::<Vec<_>>();
+        pins.sort_unstable();
+        assert!(!pins.is_empty());
+        assert_eq!(
+            rows(step, "pins"),
+            pins.iter().map(|k| Value::Str(k.to_string())).collect::<Vec<_>>()
+        );
+        recorded.extend(pins);
+    }
+    recorded.sort_unstable();
+    assert_eq!(recorded, keys);
     let mut policy = initial.to_owned();
     for key in &keys {
         writeln!(policy, "stay @{key}").unwrap();
     }
     let after = published(root, result.clone(), &[]);
-    assert_eq!(after.edits.round, 2);
+    assert_eq!(after.edits.round, final_map);
     fs::rename(root.join("store"), root.join("after")).unwrap();
     fs::rename(root.join("final.patch"), root.join("after.patch")).unwrap();
-    let summary = run_with_options(root, limit, source, &policy, files, &["--site-ladders"]);
+    let declared = root.join("published.decl");
+    let twin = root.join("upfront.decl");
+    let rounds = root.join("upfront-rounds");
+    let mut options = vec!["--site-ladders"];
+    if declared.is_file() {
+        options.extend(["--declared", twin.to_str().unwrap()]);
+    }
+    if root.join("rounds").is_dir() {
+        options.extend(["--rounds-dir", rounds.to_str().unwrap()]);
+    }
+    let summary = run_with_options(root, limit, source, &policy, files, &options);
+    if declared.is_file() {
+        let kept = |p| Declared::from_bytes(&fs::read(p).unwrap()).unwrap().kept().to_vec();
+        assert_eq!(kept(declared), kept(twin));
+    }
     assert_eq!(get_str(&summary, "stop_reason"), Some(stop));
     assert!(rows(report(&summary), "pins").is_empty());
     assert!(rows(report(&summary), "replans").is_empty());
@@ -182,15 +226,51 @@ pub(crate) fn pre_pinned_twin(
         assert!(rows(sides, "stayers").contains(&Value::Str(key.to_string())));
     }
     assert_eq!(after.patch.is_empty(), stop == "base_verified");
-    assert_eq!(rows(sides, "movers").len(), usize::from(stop == "refusal_free"));
+    assert_eq!(rows(sides, "movers").len(), movers);
+    let units = 1 + files
+        .iter()
+        .filter(|(name, _)| {
+            Path::new(name).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("cpp"))
+        })
+        .count();
     assert_eq!(
         before.tiers.values().copied().collect::<Vec<_>>(),
-        [(VerdictKind::Verified, false)]
+        vec![(VerdictKind::Verified, false); units]
     );
+    let written = |image: &Image| {
+        image.summary.get("stayer_census").unwrap().get("written_declarations").cloned()
+    };
+    assert_eq!(written(&after), written(&before));
     eprintln!(
         "pre-pinned twin stop={stop} pins={keys:?} bytes={} sides={sides:?}",
         before.patch.len()
     );
+}
+
+/// WP-561 known losses. A separately chosen hold can save one more
+/// mover. This is a different policy from the exact pre-pinned twin.
+pub(super) fn alternate_hold(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    alternative: &str,
+    retained: &Value,
+    recovered: &Value,
+) {
+    fs::rename(root.join("store"), root.join("upfront")).unwrap();
+    fs::rename(root.join("final.patch"), root.join("upfront.patch")).unwrap();
+    let policy = format!("stay @{alternative}\n");
+    let summary = run_with_options(root, limit, source, &policy, &[], &["--site-ladders"]);
+    let image = capture(root, summary, &[]);
+    let ladder = report(&image.summary);
+    let [pin] = rows(ladder, "pins") else { panic!("{ladder:?}") };
+    assert_eq!(pin.get("key"), Some(retained));
+    assert!(rows(ladder.get("withdrawal").unwrap(), "entities").is_empty());
+    let sides = image.summary.get("sides").unwrap();
+    assert_eq!(rows(sides, "movers"), std::slice::from_ref(recovered));
+    assert!(rows(sides, "stayers").contains(retained));
+    assert!(rows(sides, "stayers").contains(&Value::Str(alternative.into())));
+    assert_eq!(image.tiers.values().copied().collect::<Vec<_>>(), [(VerdictKind::Verified, false)]);
 }
 
 fn pair(

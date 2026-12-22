@@ -22,6 +22,17 @@ fn repair(tag: &str, source: &str, policy: &str, name: &str, kinds: &[&str]) -> 
         assert_eq!(rows(pin, "classes"), [Value::Str("spell_rejected".into())]);
         assert_eq!(rows(site, "classes"), [Value::Str("unedited".into())]);
         assert_eq!(get_u64(site, "candidates"), Some(0));
+        // The original lookup failed too. It works only after the family
+        // is held. An unedited site on the new map is not a retraction.
+        let [failure] = rows(&rows(result, "blame")[2], "refutations") else {
+            panic!("{result:?}")
+        };
+        assert_eq!(get_str(failure, "reason"), Some("diagnostic"));
+        assert_eq!(get_str(failure, "blame"), Some("unedited"));
+        for field in ["path", "lo", "hi", "slot"] {
+            assert_eq!(pin.get(field), site.get(field));
+            assert_eq!(failure.get("target").unwrap().get(field), site.get(field));
+        }
     } else {
         assert_eq!(rows(site, "classes"), [Value::Str("spell_rejected".into())]);
         assert_eq!(get_u64(site, "candidates"), Some(2));
@@ -45,7 +56,9 @@ fn repair(tag: &str, source: &str, policy: &str, name: &str, kinds: &[&str]) -> 
     }
     let [pin] = rows(result, "pins") else { panic!("{result:?}") };
     let last = repairs.last().unwrap();
-    assert_eq!(pin.get("classes"), site.get("classes"));
+    if kinds.last() != Some(&"co_location") {
+        assert_eq!(pin.get("classes"), site.get("classes"));
+    }
     assert_eq!(pin.get("repair"), last.get("kind"));
     assert_eq!(pin.get("verify_round"), last.get("verify_round"));
     assert_eq!(rows(last, "keys"), std::slice::from_ref(pin.get("key").unwrap()));
