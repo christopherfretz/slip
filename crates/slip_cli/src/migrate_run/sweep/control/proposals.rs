@@ -2,6 +2,8 @@
 use super::*;
 use slip_model::hash::tagged_digest;
 use slip_model::wire::Encoder;
+use slip_reduce::ladder::Insertion;
+use slip_refactor::relocate::requalify::PAIR_ORDER;
 use std::collections::VecDeque;
 
 pub(super) fn site_id(ladders: &Ladders, at: &Site, rung: &Rung) -> Digest {
@@ -21,6 +23,18 @@ impl Engine<'_, '_> {
         units.iter().flat_map(|u| &u.deltas).all(|delta| {
             let Some((at, rung)) = self.steps.get(delta) else { return false };
             self.p.ladders.retry(at, rung) && step(&self.p.ladders, at, rung) == *delta
+        })
+    }
+
+    /// Whether `at` is the target of a written using-directive, or the slot
+    /// after its semicolon where a pair writes the companion directive.
+    fn directive(&self, at: &Site) -> bool {
+        let (Site::Range(Range { path, .. }) | Site::Insert(Insertion { path, .. })) = at;
+        self.context.table.directives.get(path).is_some_and(|rows| match at {
+            Site::Range(r) => rows.values().flatten().any(|d| (d.0, d.1) == (r.lo, r.hi)),
+            Site::Insert(i) => {
+                (i.side, i.rank) == PAIR_ORDER && rows.keys().any(|&(_, end)| end == i.at)
+            }
         })
     }
 
@@ -44,6 +58,11 @@ impl Engine<'_, '_> {
             }
             // The original spelling is no answer while the entity moves.
             let moves = !l.subjects.is_disjoint(&self.movers);
+            // A directive names a scope, not the entity. Its original text
+            // is right where part of the namespace stays behind, and it needs
+            // no companion where the other part is not in this image.
+            let last = (moves && self.directive(at) && *l.chosen() != Rung::Base)
+                .then_some(&Rung::Base);
             let next: VecDeque<_> = l
                 .rungs()
                 .iter()
@@ -51,6 +70,7 @@ impl Engine<'_, '_> {
                 .skip_while(|rung| *rung != l.chosen())
                 .skip(1)
                 .filter(|rung| !moves || **rung != Rung::Base)
+                .chain(last)
                 .map(|rung| (step(ladders, at, rung), at.clone(), rung.clone()))
                 .filter(|(delta, ..)| ledger.available(delta))
                 .collect();

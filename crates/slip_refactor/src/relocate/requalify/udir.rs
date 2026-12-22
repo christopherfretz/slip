@@ -67,7 +67,7 @@ use crate::relocate::{FileCache, NsCache, is_synthetic_or_invalid};
 const MAX_CHAIN: usize = 256;
 
 /// Pairs bind after the original directive's semicolon at rank 2.
-pub(super) const PAIR_ORDER: (InsertSide, u32) = (InsertSide::After, 2);
+pub const PAIR_ORDER: (InsertSide, u32) = (InsertSide::After, 2);
 
 /// The prefix of the note a `directive_visibility_unknown` refusal carries at its
 /// site, followed by its [`VisibilityArm::name`] (diagnostic only: the run's pin
