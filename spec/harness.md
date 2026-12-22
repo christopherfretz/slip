@@ -2049,8 +2049,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   with no proposal. Each opening must have a selected write at its name
   or leading macro cut. A qualified declaration outside the openings
   needs its own write unless its proposal is `keep` and every binding in
-  a nonempty lookup moves. A `reroot` still needs its own write even if
-  all bindings move. A keep never establishes a move on its own. Repeated
+  a nonempty lookup moves. A binding through a using-declaration counts
+  as the entity it introduces, which a kept name follows (RQ-24). A
+  `reroot` still needs its own write even if all bindings move. A keep never establishes a move on its own. Repeated
   declarations and readers contribute one unit to the count. Editing a
   use alone does not move a declaration.
 

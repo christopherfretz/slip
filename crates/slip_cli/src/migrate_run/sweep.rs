@@ -97,7 +97,7 @@ impl Sweep {
         let subjects = if let Some(key) = s.retained_spelling {
             self.survey.unit(key).into_iter().collect::<Vec<_>>()
         } else {
-            s.found.iter().filter_map(|(key, _)| key.and_then(|k| self.survey.unit(k))).collect()
+            s.concerns().filter_map(|key| self.survey.unit(key)).collect()
         };
         self.proposals.observe(site(&s.path, s.lo.into(), s.hi.into()), &subjects, Reason::None);
     }
@@ -2098,6 +2098,7 @@ mod tests {
             retained_spelling: Some(selected),
             declaration: None,
             found: vec![(Some(selected), Side::S), (Some(other), Side::M)],
+            entities: vec![(Some(selected), Side::S), (Some(other), Side::M)],
             found_breaks_h: false,
             found_refused: false,
             demanded: vec![Side::S],
@@ -2128,6 +2129,27 @@ mod tests {
             assert_eq!(changed, !expected.is_empty());
             assert_eq!(projection.evidence.len(), expected.len());
             assert_eq!(projection.pins, expected.into_iter().collect());
+        }
+    }
+
+    /// `using legacy::A; void A::f() {}`: lookup of the second A sees the
+    /// using-declaration. The class is what a refutation there can hold.
+    #[test]
+    fn wp557_refuted_declarator_holds_its_class_not_the_using_declaration() {
+        use slip_refactor::relocate::requalify::Side;
+        let [class, shadow] = [1, 2].map(|n| Digest([n; 32]));
+        let at = site(b"/x.h", 1, 2);
+        let mut row = retained_name(class, shadow);
+        row.retained_spelling = None;
+        row.found = vec![(Some(shadow), Side::Out)];
+        row.entities = vec![(Some(class), Side::M)];
+        // A use of the same name keeps what lookup sees.
+        for (declaration, subject) in [(Some(class), class), (None, shadow)] {
+            row.declaration = declaration;
+            let mut pass = Sweep::default();
+            pass.observe_name(&row);
+            let projection = pass.finish(&Offers::default(), &ContestTally::default());
+            assert_eq!(projection.ladders.sites[&at].subjects, BTreeSet::from([subject]));
         }
     }
 
