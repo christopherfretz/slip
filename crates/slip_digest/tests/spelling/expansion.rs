@@ -11,6 +11,10 @@ use super::{Digest, ReadOnly, RuleTable, pre_keys, unmark, with_unit};
 const INT: &str = "n::f(int)";
 
 fn run(pre: &str, post: &str, witness: &str) -> Option<Spelling> {
+    run_site(pre, post, witness, "n::f")
+}
+
+fn run_site(pre: &str, post: &str, witness: &str, site: &str) -> Option<Spelling> {
     let (a, old) = unmark(pre);
     let (b, new) = unmark(post);
     assert_eq!(old.len(), new.len());
@@ -24,7 +28,7 @@ fn run(pre: &str, post: &str, witness: &str) -> Option<Spelling> {
             post_hi: y.into(),
         })
         .collect();
-    let at = spans.iter().find(|s| &a[s.pre_lo as usize..s.pre_hi as usize] == "n::f").unwrap();
+    let at = spans.iter().find(|s| &a[s.pre_lo as usize..s.pre_hi as usize] == site).unwrap();
     let files = [("main.cpp", a.as_str()), ("calls.inc", "CALL(ARG);\n")];
     let (keys, rules) = pre_keys(&files, "c++20", &[witness], &[("n", "moved")]);
     let edit = MarkableEdit {
@@ -237,4 +241,26 @@ void check(const char*, int);
 void use() { CALL(1); CALL(1L); }
 "#;
     failure(run(pre, &moved(pre), INT), "different overload family");
+}
+
+// Both selections are functions in n, but their name is an operator.
+#[test]
+fn wp549_an_operator_selection_is_outside_the_family() {
+    let pre = r"namespace «n» { struct S {}; int operator+(S, int); int operator+(S, long); }
+void check(const char*, int);
+#define CHECK(v) check(#v, v)
+#define CALL(v) CHECK(«n::operator+»(«n::S»(), v))
+void use() { CALL(1); CALL(1L); }
+";
+    let post = pre
+        .replace("«n»", "«moved»")
+        .replace("«n::operator+»", "«::moved::operator+»")
+        .replace("«n::S»", "«::moved::S»");
+    let first = unmark(&post).0.find("CALL(1)").unwrap();
+    failure(
+        run_site(pre, &post, "n::operator+(n::S, int)", "n::operator+"),
+        &format!(
+            "expansion at main.cpp:{first}: different overload family: n::operator+(n::S, int)"
+        ),
+    );
 }
