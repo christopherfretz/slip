@@ -502,6 +502,87 @@ mod tests {
     }
 
     #[test]
+    fn wp553_two_openers_reading_one_edited_definition_keep_separate_charges() {
+        let reader = Digest([2; 32]);
+        let sibling = Group { directive: (b"/a.h".to_vec(), 44, 52), line: 5, ..group() };
+        let pre = [group(), sibling.clone()];
+        let overlay = image(8, 10, 2);
+        let mut out = Comparison::default();
+        out.observe(reader, &overlay, &pre, 2, std::slice::from_ref(&sibling), true);
+        assert!(out.carried.is_empty() && out.restored.is_empty());
+        assert_eq!(out.issues.len(), 2);
+        for row in &pre {
+            let evidence = row.issue(reader, &overlay).evidence;
+            assert_eq!(out.issues.iter().filter(|i| i.evidence == evidence).count(), 1);
+        }
+        assert!(
+            out.issues
+                .iter()
+                .all(|i| matches!(i.source, Source::Pending { file: 0, lo: 8, hi: 10 }))
+        );
+    }
+
+    #[test]
+    fn wp553_a_vanished_group_charges_the_shifted_edit_of_its_definition() {
+        let vanished = Group {
+            directive: (b"/a.h".to_vec(), 60, 70),
+            definitions: vec![(b"/a.h".to_vec(), 40, 50)],
+            ..group()
+        };
+        let mut overlay = image(2, 4, 38);
+        overlay.files[0].spans.push(OverlaySpan {
+            pre_lo: 44,
+            pre_hi: 46,
+            post_lo: 80,
+            post_hi: 82,
+        });
+        let mut out = Comparison::default();
+        out.observe(Digest([2; 32]), &overlay, &[vanished], 1, &[], false);
+        assert!(out.carried.is_empty() && out.restored.is_empty());
+        assert_eq!(out.issues.len(), 1);
+        assert!(matches!(out.issues[0].source, Source::Pending { file: 0, lo: 80, hi: 82 }));
+    }
+
+    #[test]
+    fn wp553_a_rewritten_opener_is_accounted_for_only_by_its_own_edit() {
+        // The opener no longer projects. A post group charged to the same
+        // edit accounts for it once. Another edit in the file cannot.
+        let mut overlay = image(26, 28, 2);
+        overlay.files[0].spans.push(OverlaySpan {
+            pre_lo: 46,
+            pre_hi: 48,
+            post_lo: 46,
+            post_hi: 48,
+        });
+        for (directive, count) in [((20, 32), 1), ((44, 52), 2)] {
+            let post = Group { directive: (b"/a.h".to_vec(), directive.0, directive.1), ..group() };
+            let mut out = Comparison::default();
+            out.observe(Digest([2; 32]), &overlay, &[group()], 1, &[post], true);
+            assert!(out.carried.is_empty() && out.restored.is_empty());
+            assert_eq!(out.issues.len(), count);
+            assert_eq!(
+                out.issues
+                    .iter()
+                    .filter(|i| matches!(i.source, Source::Pending { file: 0, lo: 26, hi: 28 }))
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn wp553_deleting_an_opener_does_not_pair_two_missing_sources() {
+        // Neither the deletion nor the unrelated post group has a usable
+        // edit span. Equality of the two Missing values proves nothing.
+        let post = Group { directive: (b"/a.h".to_vec(), 42, 50), line: 5, ..group() };
+        let mut out = Comparison::default();
+        out.observe(Digest([2; 32]), &image(26, 28, 0), &[group()], 1, &[post], true);
+        assert!(out.carried.is_empty() && out.restored.is_empty());
+        assert_eq!(out.issues.len(), 2);
+        assert!(out.issues.iter().all(|i| matches!(i.source, Source::Missing)));
+    }
+
+    #[test]
     fn wp553_a_later_rollback_reintroducing_the_edit_must_refute_again() {
         let reader = Digest([2; 32]);
         let row = group();
