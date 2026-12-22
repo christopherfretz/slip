@@ -1,0 +1,19 @@
+--- json.cpp
++++ json.cpp
+@@ -1,13 +1,13 @@
+ #include "dep/value.h"
+-namespace llvm {
++namespace mason {
+ namespace json {
+ int moving_anchor() { return 1; }
+-static void quote(raw_ostream &OS, const char *S) {
++static void quote(::llvm::raw_ostream &OS, const char *S) {
+   for (; *S; ++S) {
+     unsigned char C = *S;
+     OS << C;
+   }
+ }
+-void print(raw_ostream &OS) { quote(OS, "x"); }
++void print(::llvm::raw_ostream &OS) { quote(OS, "x"); }
+ } // namespace json
+ } // namespace llvm
