@@ -485,3 +485,112 @@ fn zz_a_run_verdict_against_its_rows_is_refused() {
     .collect();
     assert!(accepted.is_empty(), "read: {accepted:?}");
 }
+
+/// Each list of a report names a selected unit once, and the counts and the
+/// scoped grades agree with the lists. Every row here breaks one of these.
+#[test]
+fn zz_a_report_that_contradicts_its_lists_is_refused() {
+    let failure = |id: &str, state: &str, indeterminate| {
+        object(&[
+            ("observer", Value::Str(id.into())),
+            ("state", Value::Str(state.into())),
+            ("message", Value::Str("m".into())),
+            ("findings", Value::Int(1)),
+            ("indeterminate", Value::Int(indeterminate)),
+        ])
+    };
+    let scoped = |id: &str, verdict: &str, reasons: &[&str]| {
+        object(&[
+            ("observer", Value::Str(id.into())),
+            ("verdict", Value::Str(verdict.into())),
+            ("reasons", Value::Array(reasons.iter().map(|r| Value::Str((*r).into())).collect())),
+            ("sites", Value::Array(vec![])),
+        ])
+    };
+    let base = |state: &str, indeterminate| {
+        let rows = vec![failure("a", state, indeterminate)];
+        verify_report(&["a", "b"], 2, 1, "not_verified", false, rows)
+    };
+    let list = |rows: Vec<Value>| Value::Array(rows);
+    let sites =
+        |id: &str, n| object(&[("observer", Value::Str(id.into())), ("sites", Value::Int(n))]);
+    let with = |name: &str, value: Value| {
+        let mut report = base("mismatch", 0);
+        *edit_field(&mut report, name) = value;
+        report
+    };
+    let residue = |rows| with("patterns", object(&[("residue_observers", list(rows))]));
+    let count = |name: &str, n| {
+        let mut report = base("mismatch", 0);
+        *edit_field(edit_field(&mut report, "observers"), name) = Value::Int(n);
+        report
+    };
+    let strs = |ids: &[&str]| list(ids.iter().map(|s| Value::Str((*s).into())).collect());
+    let mut unearned = base("mismatch", 1);
+    *edit_field(&mut unearned, "migration_verdicts") =
+        list(vec![scoped("a", "verified_by_outcome", &[]), scoped("b", "verified", &[])]);
+    let mut no_reason = base("mismatch", 0);
+    *edit_field(&mut no_reason, "migration_verdicts") =
+        list(vec![scoped("a", "unverified", &[""]), scoped("b", "verified", &[])]);
+    let mut both = count("verified", 2);
+    *edit_field(&mut both, "accepting_observers") = strs(&["a", "b"]);
+    let read = |report: &Value| {
+        parse_fixture_verdicts(report, &[&summary_unit("a"), &summary_unit("b")]).is_some()
+    };
+    assert!(read(&base("mismatch", 0)) && read(&base("mismatch", 1)), "control");
+    let z = object(&[("observer", Value::Str("z".into()))]);
+    let accepted: Vec<_> = [
+        ("an outcome grade the tier list does not give", unearned),
+        ("a unit accepted and rejected", both),
+        ("a wrong verified count", count("verified", 2)),
+        ("a wrong unchanged count", count("unchanged", 1)),
+        ("a wrong selected count", count("selected", 3)),
+        ("a unit selected twice", with("selected_observers", strs(&["a", "b", "b"]))),
+        ("a selected unit nobody asked for", with("selected_observers", strs(&["a", "b", "z"]))),
+        ("an unknown state", {
+            let rows = vec![failure("a", "mismatch", 0)];
+            let mut report = verify_report(&["a", "b"], 2, 1, "not_verified", false, rows);
+            *edit_field(&mut report, "not_verified") = list(vec![failure("a", "new_state", 0)]);
+            *edit_field(&mut report, "run_wide_failure") = Value::Bool(true);
+            report
+        }),
+        ("agreement not an object", with("agreement", list(vec![]))),
+        ("a stale unit not selected", with("agreement", object(&[("stale", list(vec![z]))]))),
+        ("patterns not an object", with("patterns", list(vec![]))),
+        ("residue without a site", residue(vec![sites("b", 0)])),
+        ("residue listed twice", residue(vec![sites("b", 1), sites("b", 1)])),
+        ("an empty reason", no_reason),
+    ]
+    .into_iter()
+    .filter(|(_, report)| read(report))
+    .map(|(name, _)| name)
+    .collect();
+    assert!(accepted.is_empty(), "read: {accepted:?}");
+}
+
+/// `--iteration` keeps the scoped grades of the rebuilt report. Without them
+/// the harness would grade the units by the plain lists.
+#[test]
+fn zz_iteration_keeps_the_scoped_grades() {
+    let it = Iteration::planted();
+    let store = Store::open(&it.store, Access::Shared).unwrap();
+    let plan = Plan::from_bytes(&store.read_plan(&it.plan).unwrap().unwrap()).unwrap();
+    drop(store);
+    let summary = read_json(&it.fx.stage.join("summary.json"));
+    let overlay =
+        Digest::from_hex(get_field(&summary, "overlay").unwrap().as_str().unwrap()).unwrap();
+    let report = xtask::corpus::iteration::read_tool_judge_report(
+        &it.store,
+        &plan,
+        it.plan,
+        overlay,
+        &it.fx.stage.join("declared.decl"),
+        it.round,
+        &plan.observers.iter().collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let Some(Value::Array(rows)) = get_field(&report, "migration_verdicts") else {
+        panic!("the report has no `migration_verdicts`");
+    };
+    assert_eq!(rows.len(), plan.observers.len());
+}
