@@ -1092,6 +1092,67 @@ namespace legacy {int unrelated(){return 3;}}
 }
 
 #[test]
+fn wp476_first_repair_uses_strict_cover_records_with_qualified_placement() {
+    // The conditional member envelope needs placement discovery. The stringized
+    // call then pins f, so the next comparison must cover a real stayer.
+    let source = r"#ifdef A6_SCOPE
+#define WRAP namespace hidden {
+WRAP
+#undef WRAP
+#define WRAP }
+WRAP
+#endif
+namespace legacy {
+#if 1
+int a() { return 1; }
+int b() { return 2; }
+#endif
+int c() { return 3; }
+}
+namespace legacy { int f() { return 0; } }
+#define XX(x) (#x, x)
+int main() { return XX(legacy::f()); }
+";
+    let root = test_root("wp476-qualified-repair");
+    let summary = run_with_options(
+        &root,
+        "3",
+        source,
+        "",
+        &[],
+        &["--closed-world", "--placement-assumptions", "--site-ladders"],
+    );
+    let result = report(&summary);
+    let [pin] = rows(result, "pins") else { panic!("{result:?}") };
+    let [first, repaired] = rows(result, "blame") else { panic!("{result:?}") };
+    assert_eq!(pin.get("verify_round"), first.get("verify_round"));
+    assert_eq!(get_u64(pin, "lo"), Some(source.find("legacy::f").unwrap() as u64));
+    assert!(rows(repaired, "refutations").is_empty());
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(
+        patch.contains("+namespace acme {") && !patch.contains("+namespace acme { int f"),
+        "{patch}"
+    );
+
+    // Prove we used the placement lane. Only the strict survey carries
+    // the cover records attesting the original input.
+    let store_path = root.join("store");
+    let plan = Digest::from_hex(get_str(&summary, "plan").unwrap()).unwrap();
+    let basis = BasisRoot::from_bytes(&fs::read(store_path.join("basis.1")).unwrap()).unwrap();
+    let [observer] = basis.observers.as_slice() else { panic!("expected one reader") };
+    let store = Store::open(&store_path, Access::Shared).unwrap();
+    let shard = |round| {
+        let bytes = store.read_shard(&plan, Phase::Map, round, observer).unwrap().unwrap();
+        slip_model::Shard::from_bytes(&bytes).unwrap()
+    };
+    let qualified = shard(1 << 61);
+    assert_eq!(qualified.facts, shard(1).facts);
+    assert!(qualified.made_by.unwrap().cover_records.is_none());
+    assert!(shard(0).made_by.unwrap().cover_records.is_some());
+}
+
+#[test]
 fn wp465_cut_reader_retries_the_same_image_once_before_withdrawal() {
     let root = test_root("wp465-cut-reader");
     let src = root.join("src");
