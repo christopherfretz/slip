@@ -383,7 +383,7 @@ fn wp562_an_unreadable_report_fails_the_run_and_names_the_units() {
 
 /// A verify shard whose verdict Rule S and the pairs waive in full, as
 /// `slip verify` writes one: one substitution, `sites` and `pairs`.
-fn waived_shard(
+pub(super) fn waived_shard(
     mut shard: slip_model::Shard,
     pre: Digest,
     rules: Digest,
