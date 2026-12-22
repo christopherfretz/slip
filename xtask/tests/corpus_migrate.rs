@@ -9288,3 +9288,6 @@ fn wp480_iteration_rejected_verify_shard_with_errors_is_not_refused() {
         "a Rejected verify shard must not hit the Diagnosed refusal: {msg}"
     );
 }
+
+#[path = "zz_wp492r5_harness.rs"]
+mod zz_wp492r5_harness;
