@@ -3518,458 +3518,80 @@ fn wp283_judge_refuses_kiln_selecting_another_llvm() {
     );
 }
 
-fn wp481_db_json(build: &Path, entries: &[(&[&str], &Path)]) -> Vec<u8> {
+/// Selection is by path alone. Preserve the former language-filter cases
+/// through both routes, including duplicate commands and malformed arguments.
+#[test]
+fn wp499_closure_and_slice_preserve_selected_commands_in_order() {
     use std::fmt::Write as _;
-    let mut out = String::from("[\n");
-    for (i, (args, file)) in entries.iter().enumerate() {
-        if i > 0 {
-            out.push_str(",\n");
+    use xtask::corpus::targets::{filter_database, filter_database_paths};
+
+    let f = Fixture::empty("wp499-selection");
+    let src = f.path("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let mut units = std::collections::BTreeSet::new();
+    let mut input = String::from("[\n");
+    let mut add = |name: &str, argv: &[&str]| {
+        if !units.is_empty() {
+            input.push_str(",\n");
         }
-        let argv =
-            args.iter().map(|a| format!("\"{}\"", json_escape(a))).collect::<Vec<_>>().join(",");
-        let _ = write!(
-            out,
-            "  {{\"directory\":\"{}\",\"arguments\":[{argv}],\"file\":\"{}\"}}",
-            json_escape(&build.display().to_string()),
-            json_escape(&file.display().to_string()),
-        );
-    }
-    out.push_str("\n]\n");
-    out.into_bytes()
-}
-
-/// WP-481 r3 (Probe 1): `-x none` resets the explicit language so the extension
-/// decides. `slip plan` accepts `c++ -x none -c a.cpp` as C++, so both the
-/// closure and slice filters must retain it.
-#[test]
-fn wp481_plan_filter_keeps_x_none_cxx_entry() {
-    let f = Fixture::empty("wp481-plan-x-none");
-    let src = f.path("src");
-    let build = f.path("build");
-    let work = f.path("work");
-    std::fs::create_dir_all(&src).unwrap();
-    std::fs::create_dir_all(&build).unwrap();
-    let a = src.join("a.cpp");
-    std::fs::write(&a, "int a = 1;\n").unwrap();
-    let a_str = a.display().to_string();
-    let db = wp481_db_json(&build, &[(&["c++", "-x", "none", "-c", &a_str], &a)]);
-
-    let units = std::collections::BTreeSet::from(["a.cpp".to_owned()]);
-    let res = xtask::corpus::targets::filter_database_with_plan(
-        host_slip_exe(),
-        &db,
-        &src,
-        &units,
-        &work,
-    )
-    .unwrap();
-    let text = String::from_utf8(res.database).unwrap();
-    assert!(text.contains("a.cpp"), "closure filter must keep -x none C++:\n{text}");
-    assert!(res.left_out.is_empty(), "expected no left_out: {:?}", res.left_out);
-    assert!(res.missing.is_empty(), "expected no missing: {:?}", res.missing);
-
-    let (sliced, slice_left_out) = xtask::corpus::targets::filter_database_paths_with_plan(
-        host_slip_exe(),
-        &db,
-        &[src.display().to_string()],
-        &work,
-    )
-    .unwrap();
-    assert!(String::from_utf8(sliced).unwrap().contains("a.cpp"));
-    assert!(slice_left_out.is_empty(), "expected no slice left_out: {slice_left_out:?}");
-}
-
-/// WP-481 r3 (Probe 2): Kiln compiles header extensions (`.h`, `.hh`, `.hpp`,
-/// `.hxx`, `.H`, `.inc`, `.i`) as C/C++. `slip plan` keeps all of them, so the
-/// harness filter must retain every one.
-#[test]
-fn wp481_plan_filter_keeps_kiln_header_extensions() {
-    let f = Fixture::empty("wp481-plan-headers");
-    let src = f.path("src");
-    let build = f.path("build");
-    let work = f.path("work");
-    std::fs::create_dir_all(&src).unwrap();
-    std::fs::create_dir_all(&build).unwrap();
-
-    let mut files = Vec::new();
-    let mut units = std::collections::BTreeSet::new();
-    for ext in ["h", "hh", "hpp", "hxx", "H", "inc", "i"] {
-        let name = format!("hdr_{ext}.{ext}");
-        let path = src.join(&name);
-        std::fs::write(&path, "int x = 0;\n").unwrap();
-        files.push((name.clone(), path));
-        units.insert(name);
-    }
-    let storage: Vec<(Vec<String>, &Path)> = files
-        .iter()
-        .map(|(_, p)| (vec!["c++".into(), "-c".into(), p.display().to_string()], p.as_path()))
-        .collect();
-    let refs: Vec<(Vec<&str>, &Path)> =
-        storage.iter().map(|(args, p)| (args.iter().map(String::as_str).collect(), *p)).collect();
-    let entries: Vec<(&[&str], &Path)> = refs.iter().map(|(a, p)| (a.as_slice(), *p)).collect();
-    let db = wp481_db_json(&build, &entries);
-
-    let filtered = xtask::corpus::targets::filter_database_with_plan(
-        host_slip_exe(),
-        &db,
-        &src,
-        &units,
-        &work,
-    )
-    .unwrap();
-    let text = String::from_utf8(filtered.database).unwrap();
-    for (name, _) in &files {
-        assert!(text.contains(name), "must keep header extension {name}:\n{text}");
-    }
-    assert!(filtered.left_out.is_empty(), "expected no left_out: {:?}", filtered.left_out);
-    assert!(filtered.missing.is_empty(), "expected no missing: {:?}", filtered.missing);
-}
-
-/// WP-481 r3 (Probe 3): Kiln accepts C++ module and header-unit `-x` values
-/// (`c++-module`, `c++-user-header`, `c++-system-header`,
-/// `c++-header-unit-header`). `slip plan` keeps all four, so the harness
-/// filter must retain every one.
-#[test]
-fn wp481_plan_filter_keeps_kiln_cxx_module_and_header_unit_x_values() {
-    let f = Fixture::empty("wp481-plan-cxx-modules");
-    let src = f.path("src");
-    let build = f.path("build");
-    let work = f.path("work");
-    std::fs::create_dir_all(&src).unwrap();
-    std::fs::create_dir_all(&build).unwrap();
-
-    let mut files = Vec::new();
-    let mut units = std::collections::BTreeSet::new();
-    for (idx, xval) in
-        ["c++-module", "c++-user-header", "c++-system-header", "c++-header-unit-header"]
-            .into_iter()
-            .enumerate()
-    {
-        let name = format!("mod_{idx}.cpp");
-        let path = src.join(&name);
-        std::fs::write(&path, "int m = 0;\n").unwrap();
-        files.push((name.clone(), xval, path));
-        units.insert(name);
-    }
-    let storage: Vec<(Vec<String>, &Path)> = files
-        .iter()
-        .map(|(_, xval, p)| {
-            (
-                vec![
-                    "c++".into(),
-                    "-x".into(),
-                    (*xval).into(),
-                    "-c".into(),
-                    p.display().to_string(),
-                ],
-                p.as_path(),
-            )
-        })
-        .collect();
-    let refs: Vec<(Vec<&str>, &Path)> =
-        storage.iter().map(|(args, p)| (args.iter().map(String::as_str).collect(), *p)).collect();
-    let entries: Vec<(&[&str], &Path)> = refs.iter().map(|(a, p)| (a.as_slice(), *p)).collect();
-    let db = wp481_db_json(&build, &entries);
-
-    let filtered = xtask::corpus::targets::filter_database_with_plan(
-        host_slip_exe(),
-        &db,
-        &src,
-        &units,
-        &work,
-    )
-    .unwrap();
-    let text = String::from_utf8(filtered.database).unwrap();
-    for (name, xval, _) in &files {
-        assert!(text.contains(name), "must keep -x {xval} ({name}):\n{text}");
-    }
-    assert!(filtered.left_out.is_empty(), "expected no left_out: {:?}", filtered.left_out);
-    assert!(filtered.missing.is_empty(), "expected no missing: {:?}", filtered.missing);
-}
-
-/// WP-481 r3 (Probe 4): closure filter keeps `b.cpp` compiled with `-x none`
-/// alongside `a.cpp`, rather than marking it found while dropping it from the
-/// filtered database.
-#[test]
-fn wp481_plan_filter_closure_keeps_x_none_unit_without_false_found() {
-    let f = Fixture::empty("wp481-plan-closure-x-none");
-    let src = f.path("src");
-    let build = f.path("build");
-    let work = f.path("work");
-    std::fs::create_dir_all(&src).unwrap();
-    std::fs::create_dir_all(&build).unwrap();
-    let a = src.join("a.cpp");
-    let b = src.join("b.cpp");
-    std::fs::write(&a, "int a = 1;\n").unwrap();
-    std::fs::write(&b, "int b = 2;\n").unwrap();
-    let a_str = a.display().to_string();
-    let b_str = b.display().to_string();
-    let db = wp481_db_json(
-        &build,
-        &[(&["c++", "-c", &a_str], &a), (&["c++", "-x", "none", "-c", &b_str], &b)],
-    );
-    let units = std::collections::BTreeSet::from(["a.cpp".to_owned(), "b.cpp".to_owned()]);
-    let res = xtask::corpus::targets::filter_database_with_plan(
-        host_slip_exe(),
-        &db,
-        &src,
-        &units,
-        &work,
-    )
-    .unwrap();
-    let text = String::from_utf8(res.database).unwrap();
-    assert!(text.contains("a.cpp") && text.contains("b.cpp"), "both units kept:\n{text}");
-    assert!(res.left_out.is_empty(), "expected no left_out: {:?}", res.left_out);
-    assert!(res.missing.is_empty(), "expected no missing: {:?}", res.missing);
-}
-
-/// WP-481 r3: real `slip plan` decides every exclusion. Entries excluded by
-/// `slip plan` as `not_a_compile` or `unsupported_language` are left out and
-/// reported; every entry `slip plan` keeps (including `-x c++` on `.S`,
-/// trailing `-x`, `-Xclang -x`) and every entry excluded for another reason
-/// (`unsupported_compiler`, `missing_file`, `malformed_entry`) is retained.
-#[test]
-#[allow(clippy::too_many_lines, reason = "end-to-end table of all plan exclusion reasons")]
-fn wp481_plan_filter_leaves_out_only_not_a_compile_and_unsupported_language() {
-    let f = Fixture::empty("wp481-plan-reasons");
-    let src = f.path("src");
-    let build = f.path("build");
-    let work = f.path("work");
-    std::fs::create_dir_all(&src).unwrap();
-    std::fs::create_dir_all(&build).unwrap();
-
-    let mk = |name: &str, body: &str| {
-        let p = src.join(name);
-        std::fs::write(&p, body).unwrap();
-        p
+        units.insert(name.to_owned());
+        if name != "missing.cpp" {
+            std::fs::write(src.join(name), "").unwrap();
+        }
+        let args =
+            argv.iter().map(|a| format!("\"{}\"", json_escape(a))).collect::<Vec<_>>().join(",");
+        write!(
+            input,
+            r#"{{"directory":"{}","arguments":[{args}],"file":"{name}"}}"#,
+            json_escape(&src.display().to_string())
+        )
+        .unwrap();
     };
-    let a_c = mk("a.c", "int a = 1;\n");
-    let b_cpp = mk("b.cpp", "int b = 2;\n");
-    let override_txt = mk("override.txt", "int o = 3;\n");
-    let trailing_x = mk("trailing.cpp", "int t = 4;\n");
-    let xclang_x = mk("xclang.cpp", "int x = 5;\n");
-    let cl_tu = mk("cl_tu.cpp", "int c = 6;\n");
-    let missing_cpp = src.join("missing.cpp"); // intentionally absent -> MissingFile
-    let mismatch_a = mk("mismatch_a.cpp", "int ma = 7;\n");
-    let mismatch_b = mk("mismatch_b.cpp", "int mb = 8;\n");
-    let asm_s = mk("blake3_sse2_x86-64_unix.S", ".text\n");
-    let explicit_c = mk("explicit.c", ".text\n");
-    let preproc_cpp = mk("preproc.cpp", "int p = 9;\n");
-    let obj_o = mk("precompiled.o", "");
-
-    let s = |p: &Path| p.display().to_string();
-    let (
-        a_c_s,
-        b_cpp_s,
-        override_txt_s,
-        trailing_s,
-        xclang_s,
-        cl_s,
-        missing_s,
-        mismatch_a_s,
-        asm_s_s,
-        explicit_s,
-        preproc_s,
-        obj_s,
-    ) = (
-        s(&a_c),
-        s(&b_cpp),
-        s(&override_txt),
-        s(&trailing_x),
-        s(&xclang_x),
-        s(&cl_tu),
-        s(&missing_cpp),
-        s(&mismatch_a),
-        s(&asm_s),
-        s(&explicit_c),
-        s(&preproc_cpp),
-        s(&obj_o),
-    );
-    let db = wp481_db_json(
-        &build,
-        &[
-            (&["cc", "-c", &a_c_s], &a_c),
-            (&["c++", "-c", &b_cpp_s], &b_cpp),
-            (&["c++", "-x", "c++", "-c", &override_txt_s], &override_txt),
-            (&["c++", "-c", &trailing_s, "-x", "assembler-with-cpp"], &trailing_x),
-            (&["c++", "-Xclang", "-x", "-Xclang", "c++", "-c", &xclang_s], &xclang_x),
-            (&["cl", "/c", &cl_s], &cl_tu),
-            (&["c++", "-c", &missing_s], &missing_cpp),
-            (&["c++", "-c", &mismatch_a_s], &mismatch_b),
-            (&["cc", "-c", &asm_s_s], &asm_s),
-            (&["cc", "-x", "assembler-with-cpp", "-c", &explicit_s], &explicit_c),
-            (&["c++", "-E", &preproc_s], &preproc_cpp),
-            (&["cc", "-c", &obj_s], &obj_o),
-        ],
-    );
-
-    let units: std::collections::BTreeSet<String> = [
-        "a.c",
-        "b.cpp",
-        "override.txt",
-        "trailing.cpp",
-        "xclang.cpp",
-        "cl_tu.cpp",
-        "missing.cpp",
-        "mismatch_b.cpp",
-        "blake3_sse2_x86-64_unix.S",
-        "explicit.c",
-        "preproc.cpp",
-        "precompiled.o",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
-
-    let res = xtask::corpus::targets::filter_database_with_plan(
-        host_slip_exe(),
-        &db,
-        &src,
-        &units,
-        &work,
-    )
-    .unwrap();
-    assert!(
-        res.missing.is_empty(),
-        "left-out entries must not count as missing: {:?}",
-        res.missing
-    );
-    let text = String::from_utf8(res.database).unwrap();
-    for kept in [
-        "a.c",
-        "b.cpp",
-        "override.txt",
-        "trailing.cpp",
-        "xclang.cpp",
-        "cl_tu.cpp",
-        "missing.cpp",
-        "mismatch_b.cpp",
-    ] {
-        assert!(text.contains(kept), "must retain {kept}:\n{text}");
+    add("a.cpp", &["c++", "-c", "a.cpp"]);
+    add("b.cpp", &["c++", "-x", "none", "-c", "b.cpp"]);
+    for ext in ["h", "hh", "hpp", "hxx", "H", "inc", "i"] {
+        let file = format!("header.{ext}");
+        add(&file, &["c++", "-c", &file]);
     }
-    for dropped in ["blake3_sse2_x86-64_unix.S", "explicit.c", "preproc.cpp", "precompiled.o"] {
-        assert!(!text.contains(dropped), "must leave out {dropped}:\n{text}");
+    for x in ["c++-module", "c++-user-header", "c++-system-header", "c++-header-unit-header"] {
+        add("a.cpp", &["c++", "-x", x, "-c", "a.cpp"]);
     }
-    assert_eq!(
-        res.left_out,
-        vec![
-            xtask::corpus::targets::LeftOutEntry {
-                path: "blake3_sse2_x86-64_unix.S".to_owned(),
-                language: "not_a_compile".to_owned(),
-            },
-            xtask::corpus::targets::LeftOutEntry {
-                path: "explicit.c".to_owned(),
-                language: "assembler-with-cpp".to_owned(),
-            },
-            xtask::corpus::targets::LeftOutEntry {
-                path: "preproc.cpp".to_owned(),
-                language: "not_a_compile".to_owned(),
-            },
-            xtask::corpus::targets::LeftOutEntry {
-                path: "precompiled.o".to_owned(),
-                language: "not_a_compile".to_owned(),
-            },
-        ]
-    );
-    assert_eq!(
-        xtask::corpus::targets::db_entries_left_out_text(&res.left_out).as_deref(),
-        Some("db_entries_left_out=4(assembler-with-cpp:1,not_a_compile:3)")
-    );
-
-    // Slice filter (`filter_database_paths_with_plan`) leaves out the exact same entries.
-    let (sliced, slice_left_out) = xtask::corpus::targets::filter_database_paths_with_plan(
-        host_slip_exe(),
-        &db,
-        &[src.display().to_string()],
-        &work,
-    )
-    .unwrap();
-    assert_eq!(slice_left_out.len(), 4, "{slice_left_out:?}");
-    let sliced_text = String::from_utf8(sliced).unwrap();
-    assert!(sliced_text.contains("cl_tu.cpp") && sliced_text.contains("missing.cpp"));
-    assert!(!sliced_text.contains("blake3_sse2_x86-64_unix.S"));
-    assert!(!sliced_text.contains("preproc.cpp"));
-
-    // Scratch dir created under `work` is cleaned up automatically.
-    assert!(
-        std::fs::read_dir(&work).unwrap().next().is_none(),
-        "plan-filter scratch dir was not removed"
-    );
+    add("a.c", &["cc", "-c", "a.c"]);
+    add("override.txt", &["c++", "-x", "c++", "-c", "override.txt"]);
+    add("trailing.cpp", &["c++", "-c", "trailing.cpp", "-x", "assembler-with-cpp"]);
+    add("xclang.cpp", &["c++", "-Xclang", "-x", "-Xclang", "c++", "-c", "xclang.cpp"]);
+    add("cl_tu.cpp", &["cl", "/c", "cl_tu.cpp"]);
+    add("missing.cpp", &["c++", "-c", "missing.cpp"]);
+    add("mismatch.cpp", &["c++", "-c", "a.cpp"]);
+    add("b.S", &["cc", "-c", "b.S"]);
+    add("b.S", &["c++", "-x", "c++", "-c", "b.S"]);
+    add("explicit.c", &["cc", "-x", "assembler-with-cpp", "-c", "explicit.c"]);
+    add("preproc.cpp", &["c++", "-E", "preproc.cpp"]);
+    add("precompiled.o", &["cc", "-c", "precompiled.o"]);
+    add("a.cpp", &["c++", "-x", "unsupported", "-c", "a.cpp"]);
+    add("a.cpp", &["c++", "-x", "", "-c", "a.cpp"]);
+    input.push_str("\n]\n");
+    let db = input.as_bytes();
+    units.insert("no-command.cpp".to_owned());
+    let (closure, missing) = filter_database(db, &src, &units).unwrap();
+    assert_eq!(missing, ["no-command.cpp"]);
+    assert_eq!(closure, db);
+    assert_eq!(filter_database_paths(db, &[src.display().to_string()]).unwrap(), db);
 }
 
-/// WP-481 r3 F5 (kills mutant D: dropping `ex.detail.is_empty() ||` in
-/// `left_out_label`): `slip plan` excludes `c++ -x "" -c a.cpp` as
-/// `unsupported_language` with an empty detail; the left-out label must fall
-/// back to `unsupported_language`, never an empty `()`.
+/// The selectors now parse each entry themselves. A malformed entry must
+/// still explain why the database could not be read, even outside a slice.
 #[test]
-fn wp481_plan_filter_empty_x_value_is_labelled_unsupported_language() {
-    let f = Fixture::empty("wp481-r3-empty-x");
-    let src = f.path("src");
-    let build = f.path("build");
-    let work = f.path("work");
-    std::fs::create_dir_all(&src).unwrap();
-    std::fs::create_dir_all(&build).unwrap();
-    let a = src.join("a.cpp");
-    std::fs::write(&a, "int a = 1;\n").unwrap();
-    let a_s = json_escape(&a.display().to_string());
-    let db = format!(
-        "[\n  {{\"directory\":\"{}\",\"arguments\":[\"c++\",\"-x\",\"\",\"-c\",\"{a_s}\"],\"file\":\"{a_s}\"}}\n]\n",
-        json_escape(&build.display().to_string()),
-    );
-    let units = std::collections::BTreeSet::from(["a.cpp".to_owned()]);
-    let res = xtask::corpus::targets::filter_database_with_plan(
-        host_slip_exe(),
-        db.as_bytes(),
-        &src,
-        &units,
-        &work,
-    )
-    .unwrap();
-    assert_eq!(
-        res.left_out,
-        vec![xtask::corpus::targets::LeftOutEntry {
-            path: "a.cpp".to_owned(),
-            language: "unsupported_language".to_owned(),
-        }]
-    );
-    assert_eq!(
-        xtask::corpus::targets::db_entries_left_out_text(&res.left_out).as_deref(),
-        Some("db_entries_left_out=1(unsupported_language)")
-    );
-    let (_, sliced) = xtask::corpus::targets::filter_database_paths_with_plan(
-        host_slip_exe(),
-        db.as_bytes(),
-        &[src.display().to_string()],
-        &work,
-    )
-    .unwrap();
-    assert_eq!(sliced.len(), 1, "{sliced:?}");
-    assert_eq!(sliced[0].language, "unsupported_language");
-}
+fn wp499_closure_and_slice_report_malformed_database_entries() {
+    use xtask::corpus::targets::{filter_database, filter_database_paths};
 
-/// WP-481 r3 F5 (kills mutant G: removing the `!matches!(ran.status, 0 | 1)`
-/// error check in `plan_excluded_entries`): when `slip plan` fails on an
-/// unreadable database (exit 3, `not JSON`), the filter must report `slip plan`
-/// failed with its exit status and stderr rather than only missing a plan line.
-#[test]
-fn wp481_plan_filter_failure_reports_exit_status_and_stderr() {
-    let f = Fixture::empty("wp481-r3-plan-fails");
-    let work = f.path("work");
-    let src = f.path("src");
-    std::fs::create_dir_all(&src).unwrap();
     let db = br#"[{"directory":"/c/build" "file":"/c/src/a.cpp"}]"#;
     let units = std::collections::BTreeSet::from(["a.cpp".to_owned()]);
-    let err =
-        xtask::corpus::targets::filter_database_with_plan(host_slip_exe(), db, &src, &units, &work)
-            .unwrap_err();
-    assert!(err.contains("`slip plan` failed (exit 3)"), "{err}");
-    assert!(err.contains("not JSON"), "{err}");
-    let err = xtask::corpus::targets::filter_database_paths_with_plan(
-        host_slip_exe(),
-        db,
-        &[String::new()],
-        &work,
-    )
-    .unwrap_err();
-    assert!(err.contains("`slip plan` failed (exit 3)") && err.contains("not JSON"), "{err}");
+    for err in [
+        filter_database(db, Path::new("/c/src"), &units).unwrap_err(),
+        filter_database_paths(db, &["other.cpp".to_owned()]).unwrap_err(),
+    ] {
+        assert!(err.starts_with("compilation database: "), "{err}");
+        assert!(err.contains("expected ',' or '}'"), "{err}");
+    }
 }

@@ -1659,12 +1659,12 @@ directory exists (so generated files in the build tree are marked rebuilt).
 `--dependent` forwards to `slip rename` (whose default is `offer`). It then
 checks, in order:
 
-1. **coverage**: every database entry excluded by the plan matches the
-   corpus's **expected excluded entries** (§8.1, empty for `llvm`), and
-   every observer of the plan has map outcome `ok`, except the corpus's
-   **expected unparsed observers** (§8.1, §8.7), which must have their
-   listed non-`ok` outcomes (read from the store's map phase run record
-   and its shards);
+1. **coverage**: the plan matches the corpus's **expected excluded
+   entries** (§8.1, empty for `llvm`) and may also exclude entries for
+   `not_a_compile` (`spec/cdb.md` §5). Every plan observer has map outcome
+   `ok`, except the corpus's **expected unparsed observers** (§8.1, §8.7),
+   which must have their listed non-`ok` outcomes (read from the store's
+   map phase run record and its shards).
 2. **state**: the state is `--expect` (default `verified_with_residue` or
    `verified`);
 3. **determinism**: `slip reduce` run again over the same shards gives the
@@ -1804,9 +1804,15 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
   `plan.excluded` against the corpus's `expected_excluded` list (§8.1,
   paths relative to `src/`), and verifies each plan observer's map shard
   against the run record (`invariants::side`) and `expected_unparsed`
-  (§8.1, paths relative to `src/`). `ok` when the excluded entries match
-  `expected_excluded` with their exact reasons and the non-`ok` plan
-  observers match `expected_unparsed` with their exact outcomes
+  (§8.1, paths relative to `src/`). Each listed path must be excluded for
+  its exact reason. Additional exclusions are allowed only for the plan's
+  `not_a_compile` reason. The check prints `excluded <path>: not_a_compile`
+  for every such entry in plan order, including listed entries and repeated
+  paths. This inventory does not use the failure limit. The check appends
+  `, <n> not_a_compile` to its detail on success and failure, including
+  zero, both on the check line and in the result file's `checks` array.
+  With those exclusions accounted for, the check is `ok` when the non-`ok`
+  plan observers match `expected_unparsed` with their exact outcomes
   (`<ok> of <total> observer|observers ok`, with `(<u> expected unparsed)`
   and/or `(<x> expected excluded)` when those lists are non-empty).
   `FAIL` otherwise, printing up to 10 failing entries (with a trailing
@@ -2475,16 +2481,14 @@ in `verified_by_outcome`.
     their `directory`, is a selected unit, byte for byte and in order, written
     as `compile_commands.json` in the run's work directory and passed as
     `--db` to `slip migrate run` and `slip parse`; no `--only` is passed.
-    Closure units with no database entry are printed and recorded. Until Kiln's
-    preprocess-only record for excluded entries lands (`docs/wp/WP-481.md`),
-    the slice and closure database filters run `slip plan` on the unfiltered
-    compilation database and leave out only the entries that `slip plan`
-    excludes with `not_a_compile` or `unsupported_language` (matched by entry
-    index), log every left-out path, and append
-    `db_entries_left_out=<n>(<reason>)` to the result line (zero entries left
-    out produces no output); every entry `slip plan` keeps (or excludes for any
-    other reason) is retained. When placement assumptions are requested, result
-    lines also carry `assumptions=on` or
+    Closure units with no database entry are printed and recorded.
+    Both slice and closure selection pass every selected command to the
+    survey. For each excluded entry the harness prints its path and class
+    from the summary. `clear` and `touches_run` indicate complete records.
+    `incomplete` and `not_preprocessable` disable placement assumptions.
+    When placement assumptions are requested, result
+    lines also carry `assumptions=on(withheld <n> files, <n> macros)`
+    with the distinct counts from `spec/migrate.md` §9.2 or
     `assumptions=off(<n> excluded, <n> unselected, <n> failed)`. Such a
     target runs its tests before and after (§6.6.3) unless `--no-tests` or
     `--plan-only` is given.

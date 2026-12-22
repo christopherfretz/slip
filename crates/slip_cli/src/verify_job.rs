@@ -172,7 +172,12 @@ pub fn verify_caching<S: BuildHasher>(
     params: &Params,
     published: &mut HashSet<Digest, S>,
 ) -> Result<Shard, String> {
-    verify_caching_diagnostics(store, job, params, published, None)
+    let sites = crate::verify_sites::sites(
+        store,
+        &params.declared,
+        params.image.overlay_of().map(|(_, o)| o),
+    );
+    verify_caching_diagnostics(store, job, params, &sites, published, None)
 }
 
 #[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
@@ -180,6 +185,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     store: &Store,
     job: &Job,
     params: &Params,
+    declared_sites: &crate::verify_sites::Sites,
     published: &mut HashSet<Digest, S>,
     diagnostics: Option<&mut Vec<MigrationDiagnostic>>,
 ) -> Result<Shard, String> {
@@ -220,6 +226,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         observer,
         pre,
         active_openings: &active_openings,
+        declared_sites,
         work: &mut work,
     };
     let before = observer_frontend_runs();
@@ -253,6 +260,7 @@ struct VerifyWalk<'a> {
     observer: &'a Observer,
     pre: Option<Pre>,
     active_openings: &'a [ExistingOpening],
+    declared_sites: &'a crate::verify_sites::Sites,
     work: &'a mut slip_model::VerifyWork,
 }
 
@@ -293,6 +301,7 @@ fn compare_live(
     mut through: Option<Through<'_>>,
 ) -> Result<(Post, Verdict), String> {
     let (params, observer, active_openings) = (walk.params, walk.observer, walk.active_openings);
+    let declared_sites = walk.declared_sites;
     let pre = walk.pre.take();
     let pre_id = pre.as_ref().map_or(Digest([0; 32]), |p| p.id);
     let rules = params.declared.rules();
@@ -301,6 +310,11 @@ fn compare_live(
     // WP-118: what the walk says of the rebuilt files: section 33 from it
     // (R6.4, R1.3), and guard RB below.
     let walked_rebuilt = std::mem::take(&mut output.rebuilt);
+    let created = params.declared.created();
+    output.imports.retain(|row| {
+        created.binary_search(&row.declaration).is_ok()
+            && created.binary_search(&row.shadow).is_ok()
+    });
     let mut post = Post::new(output, rules_id, !rules.is_empty());
     post.rebuilt_use = rebuilt_section(&walked_rebuilt, files, &observer.command.directory);
     post.read_only_cuts = read_only_cuts_section(&walked_rebuilt.cut_details);
@@ -350,8 +364,15 @@ fn compare_live(
     let notes = names_changed(&pre_names.units, &post.names.units);
     post.note(&notes);
 
+    let unmappable = params.declared.site_scoped()
+        && declared_sites.unmappable(pre.shard.inputs.as_deref(), Some(post_inputs));
+    if unmappable {
+        post.counters
+            .push(Counter { name: "verify.sites.refused.unmappable_place".to_owned(), value: 1 });
+    }
     // Step 3: the sums.
     let g = match at_sums(pre_digests, &post.digests) {
+        AtSums::Equal if unmappable => return unverifiable_now(post, "unmappable_place"),
         AtSums::Equal => return Ok((post, verified(pre.id, rules_id))),
         AtSums::Differing(g) => g,
     };
@@ -385,13 +406,6 @@ fn compare_live(
     if let Some(exact) = through.as_ref().and_then(|t| t.exact.as_ref()) {
         post_held.retain(|idx| exact.contains(idx));
     }
-    // Rule S (§4.5, WP-291): the declared sites, from the edit set the
-    // overlay names.
-    let declared_sites = crate::verify_sites::sites(
-        walk.store,
-        &params.declared,
-        through.as_ref().map(|t| t.loaded.overlay()),
-    );
     let parsed = pre_image(
         walk.store,
         walk.work,
@@ -406,7 +420,7 @@ fn compare_live(
         ns_used,
         &edits,
         &post_held,
-        &declared_sites.pre,
+        declared_sites,
     )?;
     post.reparsed += 1;
     let (comparison, pre_side, pre_image) = match parsed {
@@ -420,17 +434,13 @@ fn compare_live(
     post.relaxed = std::mem::take(&mut comparison.accepted);
     post.relaxed_stats = comparison.relaxed_stats;
     post.indeterminate_attempts = std::mem::take(&mut comparison.indeterminate_attempts);
-    for f in &comparison.findings {
-        post.by_kind[kind_index(f.kind)] += 1;
-    }
-    post.operands_one_sided = comparison.operands_one_sided;
     // Rule S (§4.5, WP-291): the post-image's sides from a parse of its
     // own through the same entries as step 1's (G3), when the pre-image
     // gave a side.
     let post_sites = match through.as_ref() {
         Some(t) if pre_image.sites.sides.iter().any(|(_, s)| s.is_ok()) => {
             let overlay = t.loaded.overlay();
-            let (pre_sites, sites) = (&pre_image.sites, &declared_sites);
+            let (pre_sites, sites) = (&pre_image.sites, declared_sites);
             let f = |input: &slip_digest::Input<'_>, tokens: slip_kiln::Tokens<'_>| {
                 crate::verify_sites::post_sites(input, tokens, pre_sites, sites, overlay)
             };
@@ -455,6 +465,16 @@ fn compare_live(
     post.outcome = crate::verify_sites::tier_with_sites(&comparison.findings, &decided, |f| {
         tier(f, &g, &pre_image, &pre.shard.counters, &post)
     });
+    // Keep concrete mismatches for diagnosis. An invalid place also
+    // bars a verified tier or a waiver through another, valid site.
+    if unmappable && !matches!(post.outcome, Some(Err(_))) {
+        post.outcome = None;
+        return unverifiable_now(post, "unmappable_place");
+    }
+    for f in &comparison.findings {
+        post.by_kind[kind_index(f.kind)] += 1;
+    }
+    post.operands_one_sided = comparison.operands_one_sided;
     post.counters.extend(crate::verify_sites::counters(accepted, &decided));
     // WP-279: what the tier did not waive, and each indeterminate
     // finding's cause; informational, read by no verdict.
@@ -530,6 +550,24 @@ fn compare_live(
     if v.total > 0 && locate_n > 0 {
         if let Some(post_side) = trace(&keys) {
             locate::fill(&mut v.findings, locate_n, pre_side.as_ref(), &post_side);
+            if params.declared.site_scoped()
+                && let Some(before) = &pre_side
+            {
+                for f in v.findings.iter_mut().take(locate_n) {
+                    if let Some(key) = f.key
+                        && f.kind == FindingKind::Changed
+                        && params.declared.changed().binary_search(&key).is_ok()
+                        && !decided.accepted.contains_key(&key)
+                    {
+                        let why = if declared_sites.owners.contains_key(&key) {
+                            "unaligned or changed outside hole"
+                        } else {
+                            "unmappable_place"
+                        };
+                        locate::site_difference(f, before, &post_side, why);
+                    }
+                }
+            }
             locate::fill_one_sided(&mut one_sided, locate_n, pre_side.as_ref(), Some(&post_side));
             (post.unstable, post.panicked) = locate::unplaced(pre_side.as_ref(), &post_side);
             sides = (pre_side, Some(post_side));
@@ -1292,7 +1330,7 @@ fn pre_image(
     namespace_rule_used: bool,
     edits: &[MarkableEdit],
     post_held: &HashSet<u64>,
-    declared_sites: &[slip_digest::tree::DeclaredSite],
+    declared_sites: &crate::verify_sites::Sites,
 ) -> Result<Result<Compared, String>, String> {
     let in_g = |grp: &&Group| {
         g.binary_search_by(|(c, f)| (*c, f.as_slice()).cmp(&(grp.class, &grp.file))).is_ok()
@@ -1317,7 +1355,7 @@ fn pre_image(
     let relax_on = relaxed_active_with_edits(&params.declared, edits);
     let has_ns_rule = has_namespace_rule(&params.declared);
     let mut parse_opts = pre_image_parse_options(&params.declared, edits);
-    parse_opts.decl_extents_only |= !declared_sites.is_empty();
+    parse_opts.decl_extents_only |= !declared_sites.pre.is_empty();
     let parsed =
         pre_cache::run(store, observer, params, pre, parse_opts, work, |unit, subject| {
             (unit.errors() == 0).then(|| {
@@ -1424,12 +1462,16 @@ fn pre_image(
                     };
                     // Rule S (§4.5, WP-291) on the pre-image.
                     let sites = match &comparison {
-                        Ok(c) => crate::verify_sites::pre_sites(
-                            input,
-                            unit.tokens(),
-                            &crate::verify_sites::candidates(&c.findings),
-                            declared_sites,
-                        ),
+                        Ok(c) => {
+                            let mut sides = crate::verify_sites::pre_sites(
+                                input,
+                                unit.tokens(),
+                                &crate::verify_sites::candidates(&c.findings, declared_sites),
+                                &declared_sites.pre,
+                            );
+                            crate::verify_sites::restrict_direct(&mut sides.sides, declared_sites);
+                            sides
+                        }
                         Err(_) => crate::verify_sites::PreSites::default(),
                     };
                     let keys = (
@@ -1701,6 +1743,7 @@ impl Post {
                 kept: output.kept,
                 named: output.named,
                 named_more: output.named_more,
+                created: output.imports,
             }),
             digests: output.digests,
             differing: 0,
@@ -2084,6 +2127,7 @@ fn key_facts_of(
             debug_assert_eq!(*key, o.key, "outcome_keys follows all_causes");
             outcome::KeyFacts {
                 key: *key,
+                pending_defaults: o.pending_defaults.clone(),
                 kinds: o.kinds.clone(),
                 causes: causes.iter().map(ToString::to_string).collect(),
                 subst_kind: o.subst_kind.to_owned(),
@@ -3192,6 +3236,7 @@ mod tests {
             observer: &observer,
             pre: None,
             active_openings: &[],
+            declared_sites: &crate::verify_sites::Sites::default(),
             work: &mut slip_model::VerifyWork::default(),
         };
         let (shard, judged) = step_1(&store, walk, 0, Detail::None, None).unwrap();
@@ -3415,6 +3460,7 @@ mod tests {
             let all = (1..=n).map(|k| (d(k), causes.to_vec())).collect();
             let keys = (1..=n)
                 .map(|k| OutcomeKey {
+                    pending_defaults: vec![],
                     key: d(k),
                     kinds: vec![KeyKind::Substitution],
                     subst_kind: "default_arg",
