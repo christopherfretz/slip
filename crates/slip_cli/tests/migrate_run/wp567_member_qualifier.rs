@@ -117,6 +117,12 @@ fn keyword_on_own() -> String {
 }
 
 const TEMPLATE_KEYWORD: &str = "p->template X<typename T::Arg>::k()";
+/// The template of [`keyword_on_own`] kept in its own opening of `legacy`. The
+/// site ladders reach this wrap through the old-spelling aliases (WP-511): the
+/// alias serves the call in `main`, so the error is next charged to the name in
+/// `f`, where a wrap is the repair. Without aliases `f` is held whole.
+const WRAPPED_KEYWORD: &str = "namespace acme { } namespace legacy {  template <class T> int f(T *p) \
+     { return p->template X<typename T::Arg>::k(); } } namespace acme {  }";
 
 /// The four forms first found: `p->X<ns::Y>::k()` (the namespace is found in the
 /// template's arguments), the same in a template never instantiated,
@@ -233,7 +239,11 @@ fn wp567_member_qualifier_is_no_judged_candidate() {
             // before they hold the whole one. The name stays as written.
             let wrapped = "namespace acme { } namespace legacy {  template <class T> int f(T *p) \
                  { return p->X<legacy::Y>::k(); } } namespace acme {  }";
-            let expected: &[&str] = if tag == "ladders-template-id" { &[wrapped] } else { &[] };
+            let expected: &[&str] = match tag.as_str() {
+                "ladders-template-id" => &[wrapped],
+                "ladders-keyword" => &[WRAPPED_KEYWORD],
+                _ => &[],
+            };
             assert_eq!(lines, expected, "{tag}");
         }
     }
@@ -248,6 +258,9 @@ fn wp567_template_name_unseen_at_the_definition_is_held_until_kiln_accepts_it() 
     let body = keyword_on_own();
     let ladders = ["--site-ladders", "--judge-rounds", "10"];
     let (lines, _) = migrated("ladders-unseen-name", &body, 1, &ladders);
+    assert_eq!(lines, [WRAPPED_KEYWORD]);
+    let no_aliases = [&ladders[..], &["--no-old-spelling-aliases"]].concat();
+    let (lines, _) = migrated("ladders-unseen-name-no-aliases", &body, 1, &no_aliases);
     assert_eq!(lines, [] as [&str; 0]);
 
     // The image with `f` moved is a valid program with the same result.
@@ -364,6 +377,34 @@ fn wp567_names_of_a_set_of_two_namespaces_are_still_respelled() {
     }
 }
 
+/// A dependent call of the set of [`part_by_policy`] and [`part_by_header`].
+const PART_CALL: &str = "namespace app { template <class T> int f(T t) { return legacy::h(t); } }\n\
+     int main() { return app::f(1) * 10 + app::f(1.0); }";
+
+/// `uses` of a set `legacy::h` whose `h(long)` the policy keeps.
+fn part_by_policy(uses: &str) -> String {
+    format!(
+        "{OTHER}\nnamespace legacy {{ inline int h(int) {{ return 1; }} }}\n// apart\n\
+         namespace legacy {{ inline int h(long) {{ return 3; }} using other::h; }}\n\
+         // apart\n{uses}"
+    )
+}
+
+/// `uses` of a set `legacy::h` with a part in the read-only [`part_in_header`].
+fn part_by_header(uses: &str) -> String {
+    format!(
+        "{OTHER}\nnamespace legacy {{ inline int h(int) {{ return 1; }} using other::h; }}\n\
+         // apart\n{uses}"
+    )
+}
+
+fn part_in_header() -> String {
+    format!(
+        "{DEP}namespace legacy {{ inline int h(char) {{ return 7; }} \
+         inline int h(double *) {{ return 8; }} }}\n"
+    )
+}
+
 /// A dependent call and a using-declaration name the whole set. When a part of
 /// it stays, by the policy or in a read-only header, no spelling finds it, and
 /// P0 refuses the name (`found_split`) before Kiln is asked for its owner.
@@ -371,6 +412,12 @@ fn wp567_names_of_a_set_of_two_namespaces_are_still_respelled() {
 /// the rest of the file would not move either. A name given as an argument is
 /// not refused there:
 /// [`wp567_known_limit_argument_of_a_set_moved_in_part_stops_its_file`].
+///
+/// The ladder cases run without the old-spelling aliases (WP-511). An alias
+/// serves the dependent call as written, whatever this rule does with its name,
+/// so with aliases the case no longer shows the rule. What aliases make of these
+/// programs is in
+/// [`wp567_known_limit_dependent_call_of_a_set_moved_in_part_with_aliases`].
 #[test]
 fn wp567_dependent_call_or_using_of_a_set_moved_in_part_is_not_respelled() {
     let root = test_root("wp567-split-policy");
@@ -378,33 +425,17 @@ fn wp567_dependent_call_or_using_of_a_set_moved_in_part_is_not_respelled() {
     let policy = root.join("policy");
     fs::write(&policy, "stay legacy::h(long)\n").unwrap();
     let policy = ["--policy", policy.to_str().unwrap()];
-    let ladders = ["--site-ladders", "--judge-rounds", "10"];
-    let header = format!(
-        "{DEP}namespace legacy {{ inline int h(char) {{ return 7; }} \
-         inline int h(double *) {{ return 8; }} }}\n"
-    );
+    let ladders = ["--site-ladders", "--judge-rounds", "10", "--no-old-spelling-aliases"];
+    let header = part_in_header();
     for (form, uses, result) in [
-        (
-            "dependent-call",
-            "namespace app { template <class T> int f(T t) { return legacy::h(t); } }\n\
-             int main() { return app::f(1) * 10 + app::f(1.0); }",
-            12,
-        ),
+        ("dependent-call", PART_CALL, 12),
         (
             "using",
             "namespace app { using legacy::h; }\nint main() { return app::h(1) * 10 + app::h(1.0); }",
             12,
         ),
     ] {
-        let by_policy = format!(
-            "{OTHER}\nnamespace legacy {{ inline int h(int) {{ return 1; }} }}\n// apart\n\
-             namespace legacy {{ inline int h(long) {{ return 3; }} using other::h; }}\n\
-             // apart\n{uses}"
-        );
-        let by_header = format!(
-            "{OTHER}\nnamespace legacy {{ inline int h(int) {{ return 1; }} using other::h; }}\n\
-             // apart\n{uses}"
-        );
+        let (by_policy, by_header) = (part_by_policy(uses), part_by_header(uses));
         for (part, dep, body, options) in
             [("policy", DEP, &by_policy, &policy[..]), ("read-only", &header, &by_header, &[])]
         {
@@ -468,8 +499,8 @@ struct End {
     results: (i32, i32),
     /// The changed lines after the edit.
     lines: Vec<String>,
-    /// The report of a separate `slip verify` of the published image; `Null`
-    /// when no unit is edited.
+    /// The report of a separate `slip verify` of the image, over every unit,
+    /// edited or not; `Null` when the run wrote no image.
     report: Value,
     summary: Value,
 }
@@ -478,13 +509,62 @@ impl End {
     fn publication(&self) -> &Value {
         get_field(rounds_of(&self.summary).last().unwrap(), "publication").unwrap()
     }
+
+    /// The names verify says the declared set moves and the image still has.
+    fn stale(&self) -> Vec<&str> {
+        array(get_field(&self.report, "agreement").unwrap(), "stale")
+            .iter()
+            .flat_map(|s| array(s, "entities"))
+            .map(|e| get_str(e, "name").unwrap())
+            .collect()
+    }
+}
+
+fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+    let Some(Value::Array(items)) = get_field(value, key) else { panic!("{key}: {value:?}") };
+    items
+}
+
+/// `slip verify` of the image the run in `root` wrote, over every unit, edited or
+/// not, with the declared set of the run. It reads the run's own store, which has
+/// the blob of an image equal to the text as written too.
+fn verify_whole_image(root: &Path) -> Value {
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    let Some(overlay) = get_str(&summary, "overlay") else { return Value::Null };
+    let (src, store) = (root.join("src"), root.join("migrate-store"));
+    let mut args = os(&["parse", "-j", "1"]);
+    for (flag, path) in [
+        ("--db", src.join("compile_commands.json")),
+        ("--store", store.clone()),
+        ("--owned", src.clone()),
+        ("--readonly", src.join("dep")),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, None);
+    assert_eq!(code, 0, "parse: {out}\n{err}");
+    let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim().to_owned();
+    let report = root.join("whole-report.json");
+    let mut args = os(&["verify", "--round", "1", "-j", "1", "--plan", &plan]);
+    for (flag, value) in [
+        ("--overlay", overlay.into()),
+        ("--store", store.into_os_string()),
+        ("--declared", root.join("declared.decl").into()),
+        ("--report", report.clone().into()),
+    ] {
+        args.extend([flag.into(), value]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert!(matches!(code, 0 | 1), "verify: {out}\n{err}");
+    json::parse(&fs::read(&report).unwrap()).unwrap()
 }
 
 /// Runs the migration of `source` with the read-only header `dep`, whatever the
 /// program returns after it. Clang accepts both images.
 fn end_state(tag: &str, dep: &str, source: &str, options: &[&str]) -> End {
     let results = std::cell::Cell::new((0, 0));
-    let (patch, report, summary) = wp343_run_image(
+    let report = std::cell::RefCell::new(Value::Null);
+    let (patch, _, summary) = wp343_run_image(
         &format!("wp567-{tag}"),
         &[("a.cpp", source), ("dep/dep.h", dep)],
         &["a.cpp"],
@@ -493,6 +573,7 @@ fn end_state(tag: &str, dep: &str, source: &str, options: &[&str]) -> End {
         options,
         &|src, vfs| {
             let (main, program) = (src.join("a.cpp"), src.join("program"));
+            report.replace(verify_whole_image(src.parent().unwrap()));
             results.set((
                 clang_runs_fixture(&main, &program, None),
                 clang_runs_fixture(&main, &program, Some(vfs)),
@@ -504,7 +585,7 @@ fn end_state(tag: &str, dep: &str, source: &str, options: &[&str]) -> End {
         .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
         .map(|l| l[1..].to_owned())
         .collect();
-    End { results: results.get(), lines, report, summary }
+    End { results: results.get(), lines, report: report.into_inner(), summary }
 }
 
 /// A KNOWN LIMIT, not a wanted result: the published image is wrong. `cf` is one
@@ -543,10 +624,8 @@ fn wp567_known_limit_c_linkage_redeclared_in_the_target_is_published() {
         assert_eq!(get_field(publication, "rejected"), Some(&Value::Array(vec![])), "{mode}");
 
         assert_eq!(get_str(&end.report, "verdict"), Some("not_verified"), "{mode}");
-        let Some(Value::Array(classes)) = get_field(&end.report, "classes") else {
-            panic!("{mode}: {:?}", end.report)
-        };
-        let classes: Vec<_> = classes.iter().map(|c| get_str(c, "class").unwrap()).collect();
+        let classes: Vec<_> =
+            array(&end.report, "classes").iter().map(|c| get_str(c, "class").unwrap()).collect();
         assert_eq!(classes, ["derived_changed RequiresExpr"], "{mode}");
     }
 }
@@ -574,17 +653,20 @@ fn wp567_known_limit_argument_of_a_set_moved_in_part_stops_its_file() {
         assert_eq!(end.results, (8, 8), "{mode}: before and after");
         assert_eq!(end.lines, [] as [&str; 0], "{mode}");
         assert_eq!(get_str(&end.summary, "stop_reason"), Some("base_verified"), "{mode}");
-        let Some(Value::Array(units)) = get_field(&end.summary, "units") else {
-            panic!("{mode}: {:?}", end.summary)
-        };
-        let [unit] = &units[..] else { panic!("{mode}: {units:?}") };
+        let [unit] = array(&end.summary, "units") else { panic!("{mode}: {:?}", end.summary) };
         assert_eq!(
             get_field(unit, "refusal_reasons"),
             Some(&Value::Array(vec![Value::Str("verify_rejected".into())])),
             "{mode}: {unit:?}"
         );
-        // Nothing is published, so there is no image for a separate verify.
-        assert_eq!(end.report, Value::Null, "{mode}");
+        // The image is the text as written. With site ladders the declared set
+        // still says that `legacy::h` moves, and verify rejects that alone.
+        let (verdict, stale) = match mode {
+            "ordinary" => ("verified", &[][..]),
+            _ => ("not_verified", &["legacy::h"][..]),
+        };
+        assert_eq!(get_str(&end.report, "verdict"), Some(verdict), "{mode}: {:?}", end.report);
+        assert_eq!(end.stale(), stale, "{mode}: {:?}", end.report);
     }
 }
 
@@ -627,4 +709,75 @@ fn wp567_known_limit_qualifier_in_a_class_with_a_dependent_base_is_held() {
     let main = root.join("a.cpp");
     fs::write(&main, moved).unwrap();
     assert_eq!(clang_runs_fixture(&main, &root.join("program"), None), 3);
+}
+
+/// KNOWN LIMITS, not wanted results. This rule does not cause them: main ends
+/// both programs the same way without it. The dependent call of
+/// [`wp567_dependent_call_or_using_of_a_set_moved_in_part_is_not_respelled`]
+/// keeps its spelling; the site ladders serve it by an alias of the old one
+/// (WP-511).
+///
+/// - With `h(long)` kept by the policy the alias brings back `h(int)` but not
+///   `other::h(double)`, so the call with a `double` is ambiguous. No repair is
+///   left and the file is withdrawn: the move of `unrelated`, which the run
+///   without aliases makes, is lost.
+/// - With the part in a read-only header the published image is right, but
+///   verify does not accept it.
+///
+/// In both, verify finds nothing changed in the unit and rejects the declared
+/// set alone: it says that `legacy::h` moves, and the unit still has it (a stale
+/// agreement).
+#[test]
+fn wp567_known_limit_dependent_call_of_a_set_moved_in_part_with_aliases() {
+    let scratch = test_root("wp567-alias-policy");
+    fs::create_dir_all(&scratch).unwrap();
+    let policy = scratch.join("policy");
+    fs::write(&policy, "stay legacy::h(long)\n").unwrap();
+    let ladders = MODES[1].1;
+    let by_policy = [ladders, &["--policy", policy.to_str().unwrap()]].concat();
+    let served = "namespace acme { inline int h(int) { return 1; } using other::h; }  \
+                  namespace legacy { using ::acme::h; } ";
+    for (part, dep, body, options, lines, stop, refusals) in [
+        (
+            "policy",
+            DEP,
+            part_by_policy(PART_CALL),
+            &by_policy[..],
+            &[][..],
+            "base_verified",
+            &["found_split", "verify_rejected"][..],
+        ),
+        (
+            "read-only",
+            &part_in_header(),
+            part_by_header(PART_CALL),
+            ladders,
+            &[served, MOVED][..],
+            "refusal_free",
+            &["found_split"][..],
+        ),
+    ] {
+        let source = format!("#include \"dep/dep.h\"\n{body}\n// apart\n// apart\n{MOVER}\n");
+        let end = end_state(&format!("limit-alias-{part}"), dep, &source, options);
+        assert_eq!(end.results, (12, 12), "{part}: before and after");
+        assert_eq!(end.lines, lines, "{part}");
+        assert_eq!(get_str(&end.summary, "stop_reason"), Some(stop), "{part}");
+        let publication = end.publication();
+        assert_eq!(get_u64(publication, "unverified"), Some(1), "{part}: {publication:?}");
+        assert_eq!(get_field(publication, "rejected"), Some(&Value::Array(vec![])), "{part}");
+        let unit = &array(&end.summary, "units")[0];
+        let reasons: Vec<_> = refusals.iter().map(|&r| Value::Str(r.into())).collect();
+        assert_eq!(array(unit, "refusal_reasons"), reasons, "{part}");
+
+        let report = &end.report;
+        assert_eq!(get_str(report, "verdict"), Some("not_verified"), "{part}: {report:?}");
+        let observers = get_field(report, "observers").unwrap();
+        assert_eq!(get_u64(observers, "verified"), Some(1), "{part}: {report:?}");
+        assert_eq!(
+            get_u64(get_field(report, "findings").unwrap(), "total"),
+            Some(0),
+            "{part}: {report:?}"
+        );
+        assert_eq!(end.stale(), ["legacy::h"], "{part}: {report:?}");
+    }
 }
