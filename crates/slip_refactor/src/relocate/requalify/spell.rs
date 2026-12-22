@@ -556,7 +556,6 @@ pub(super) fn refused_spellings(
     let refs = &ask.unit.ast().written_refs;
     if ask.tier != Tier::File
         || ask.head
-        || declares_unqualified(ask.unit.ast(), ask.terminal)
         || [ask.anchor, ask.terminal]
             .iter()
             .any(|&id| refs.get(id).flags & (REF_INEXACT | REF_UNRESOLVED) != 0)
@@ -655,10 +654,20 @@ fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
     Some(ExpectedBinding { key, requirement: Requirement::DefinitionCandidates })
 }
 
+/// Every spelling planned for a reference or offered to the judge passes
+/// here. A name that declares its entity unqualified has no replacement
+/// (WP-579). Kiln's verdict can still keep it as written.
 fn checked(ask: &Ask<'_>, candidate: JudgeSpelling) -> Result<JudgeSpelling, Why> {
-    if let Spelled::Replace(r) = &candidate.spelling
-        && !spliced(ask, r)
-    {
+    let Spelled::Replace(r) = &candidate.spelling else { return Ok(candidate) };
+    let ast = ask.unit.ast();
+    if declares_unqualified(ast, ask.terminal) {
+        return Err(if function_or_variable_declarator(ast, ask.terminal) {
+            Reason::DeclaratorPlacementUnknown.into()
+        } else {
+            Reason::TagDeclares.into()
+        });
+    }
+    if !spliced(ask, r) {
         return Err(R::SpliceJoinsTokens.into());
     }
     Ok(candidate)
@@ -720,33 +729,8 @@ fn macro_split_spelling(
     ))
 }
 
-/// [`spell`] before its pieces are checked where they stand. A name that
-/// declares its entity unqualified has no replacement (WP-579): Kiln's
-/// verdict can still keep it as written.
+/// [`spell`] before its pieces are checked where they stand.
 fn pieces_of(
-    ask: &Ask<'_>,
-    keys: &mut Keys<'_>,
-    form: Form,
-    side: Side,
-    view: DeclId,
-    expected: Option<ExpectedBinding>,
-) -> Result<BuiltSpelling, Why> {
-    let ast = ask.unit.ast();
-    let built = written_form(ask, keys, form, side, view, expected)?;
-    if matches!(built.candidate.spelling, Spelled::Replace(_))
-        && declares_unqualified(ast, ask.terminal)
-    {
-        return Err(if function_or_variable_declarator(ast, ask.terminal) {
-            Reason::DeclaratorPlacementUnknown.into()
-        } else {
-            Reason::TagDeclares.into()
-        });
-    }
-    Ok(built)
-}
-
-/// The form asked for, whatever the name declares.
-fn written_form(
     ask: &Ask<'_>,
     keys: &mut Keys<'_>,
     form: Form,

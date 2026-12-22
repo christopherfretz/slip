@@ -131,7 +131,11 @@ const HEADS: &[(&str, &str, &str, &str)] = &[
     ),
     ("macro-body", "class S;", "HEAD_S { };", "acme::S"),
     ("macro-argument", "class S;", "HEAD(@S) { };", "acme::S"),
+    ("stringized", "class S;", "NAMED(@S);", "acme::S"),
 ];
+
+/// The argument is the head, and `#` makes a string of it too.
+const NAMED: &str = "#define NAMED(x) class x { public: const char *name() { return #x; } }\n";
 
 /// The head is in every image exactly as the source has it.
 fn head_is_unchanged(tag: &str, run: &Run, definition: &str) {
@@ -153,8 +157,10 @@ fn head_is_unchanged(tag: &str, run: &Run, definition: &str) {
 #[test]
 fn wp579_a_declaring_head_stays_unqualified() {
     for &(name, declaration, definition, entity) in HEADS {
-        let header =
-            format!("#define HEAD_S class S\n#define HEAD(x) class x\n{}", forward(declaration));
+        let header = format!(
+            "#define HEAD_S class S\n#define HEAD(x) class x\n{NAMED}{}",
+            forward(declaration)
+        );
         let written = definition.replace('@', "");
         let main = format!("#include \"fwd.h\"\nnamespace legacy {{ {written} }}\n{OTHER}{MAIN}");
         for (mode, options) in MODES {
@@ -179,6 +185,38 @@ fn wp579_a_declaring_head_stays_unqualified() {
             }
         }
     }
+}
+
+/// WP-513 offers a qualified form for a stringized argument when the name it
+/// finds moves and the site stays: here `keep` and the definition are in one
+/// argument. A use gets it. A head never reaches that offer, because a name
+/// which declares inside an argument is refused before it is spelled.
+#[test]
+fn wp579_a_stringized_argument_offers_a_use_and_no_head() {
+    let program = |argument: &str| {
+        format!(
+            "#include \"fwd.h\"\n{NAMED}#define USE(x) const char *n = #x; class x *p\n\
+             #define ALL(...) __VA_ARGS__\n\
+             namespace legacy {{ ALL(void keep(); {argument};) }}\n{OTHER}{MAIN}"
+        )
+    };
+    let extra = [("fwd.h", "namespace legacy { class S; }\n")];
+    let tag = "wp579-stringized-head";
+    let run = migrate(tag, &program("NAMED(S)"), &extra, POLICY, LADDERS, None);
+    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+    head_is_unchanged(tag, &run, "NAMED(@S)");
+    assert!(added(&run).is_empty(), "{}", run.patch);
+    assert_eq!(refuted(&run), ["acme::S"]);
+    run.sides_agree();
+    verified(tag, &run);
+    let tag = "wp579-stringized-use";
+    let run = migrate(tag, &program("USE(S)"), &extra, POLICY, LADDERS, None);
+    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+    assert!(
+        run.patch.contains("+namespace legacy { ALL(void keep(); USE(::acme::S);) }"),
+        "{}",
+        run.patch
+    );
 }
 
 /// A specialization written unqualified in its template's namespace. The
