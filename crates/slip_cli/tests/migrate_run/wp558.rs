@@ -391,8 +391,12 @@ fn wp558_a_keyed_reopening_keeps_the_old_directive_without_an_extra_lookup() {
     old_view_in_use(&summary, &patch);
 }
 
+// The lookup record holds these forms before any new-only trial. The
+// judge would refuse the trial too, so the outcome alone proves nothing.
+// The typedef is an entity with a key, so it also counts as a stayer
+// without the lookup. The other four declare nothing with a key.
 #[test]
-fn wp558_lookups_in_a_reopened_namespace_keep_the_old_directive() {
+fn wp558_the_lookup_record_itself_withholds_the_trial() {
     let prefix = "namespace other { int q(int); }\nnamespace alt { struct W {}; }\n";
     for (label, inner, lookup) in [
         ("wp558-used-using", "using other::q;", "inline int use() { return detail::q(1); }"),
@@ -421,5 +425,44 @@ fn wp558_lookups_in_a_reopened_namespace_keep_the_old_directive() {
         let (summary, patch) = reopening(label, prefix, &old, lookup);
         assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{label}");
         assert!(patch.is_empty(), "{label}: {patch}");
+        let control = report(&summary).get("judged_control").unwrap();
+        let skips = rows(control, "directive_skips");
+        let reasons: Vec<_> = skips.iter().map(|s| get_str(s, "reason").unwrap()).collect();
+        assert_eq!(reasons, ["old_directive_view_in_use"], "{label}");
+        assert_eq!(rows(control, "units").len(), 1, "{label}: no new-only trial");
     }
+}
+
+// The directive stands at file scope here. An empty opening of the old
+// root can come before it, which no unnamed namespace allows.
+const FILE_SCOPE: &str = "#include \"bits.h\"\nusing namespace legacy;\ntemplate<class F> void each(unsigned n, F f) { f(Bits{n}); }\n";
+
+fn file_scope(label: &str, other: &str) -> Value {
+    let root = test_root(label);
+    let files = [("bits.h", BITS), ("shared.h", FILE_SCOPE), ("dep/old.h", OLD), ("b.cpp", other)];
+    run_with_options(&root, "20", AFTER, "", &files, &["--judged-control"])
+}
+
+fn anchored(unit: &&Value) -> bool {
+    rows(unit, "deltas").iter().any(|d| get_str(d, "repair") == Some("namespace_anchor"))
+}
+
+#[test]
+fn wp558_a_refuted_trial_leaves_the_site_its_ordinary_repair() {
+    let summary = file_scope("wp558-refuted-anchor", BEFORE);
+    let units = rows(report(&summary).get("judged_control").unwrap(), "units");
+    assert!(units.iter().any(|u| get_str(u, "state") == Some("refuted") && !anchored(&u)));
+    assert!(units.iter().any(|u| anchored(&u)), "{units:?}");
+}
+
+#[test]
+fn wp558_a_withheld_trial_leaves_the_site_its_ordinary_repair() {
+    let other = format!("{BEFORE}int f(){{return spare();}}\n");
+    let summary = file_scope("wp558-withheld-anchor", &other);
+    let control = report(&summary).get("judged_control").unwrap();
+    let skips = rows(control, "directive_skips");
+    let reasons: Vec<_> = skips.iter().map(|s| get_str(s, "reason").unwrap()).collect();
+    assert_eq!(reasons, ["old_directive_view_in_use"]);
+    let units = rows(control, "units");
+    assert!(units.iter().any(|u| anchored(&u)), "{units:?}");
 }

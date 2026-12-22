@@ -253,19 +253,86 @@ mod tests {
         unit.cut_short = true;
         assert!(hits(&verdict, &unit).is_empty());
         unit.cut_short = false;
-        for (kind, offset, content) in [
-            (Kind::Frame, 18, post.content),
-            (Kind::Caret, 44, post.content),
-            (Kind::Caret, 18, Digest([9; 32])),
+        for (kind, offset, content, size) in [
+            (Kind::Frame, 18, post.content, post.size),
+            (Kind::Caret, 44, post.content, post.size),
+            (Kind::Caret, 18, Digest([9; 32]), post.size),
+            (Kind::Caret, 18, post.content, post.size + 1),
         ] {
             let point = &mut unit.diagnostics[0].sites[0];
             point.kind = kind;
             point.lo = offset;
             point.hi = offset;
             point.file.content = content;
+            point.file.size = size;
             assert!(hits(&verdict, &unit).is_empty());
         }
     }
+
+    // Every miss of every rejected reader counts, wherever it stands in
+    // the lists. A caret can follow the frames that lead to it.
+    #[test]
+    fn wp558_every_miss_of_every_rejected_reader_counts() {
+        let post = Content { size: 256, content: Digest([2; 32]) };
+        let starts = [16_u64, 80, 144, 208];
+        let path = b"/src/shared.h".to_vec();
+        let image = Overlay {
+            edits: Digest([3; 32]),
+            files: vec![OverlayFile {
+                path: path.clone(),
+                pre: Content { size: 200, content: Digest([4; 32]) },
+                post,
+                spans: starts
+                    .iter()
+                    .map(|&at| OverlaySpan {
+                        pre_lo: at,
+                        pre_hi: at + 6,
+                        post_lo: at,
+                        post_hi: at + 32,
+                    })
+                    .collect(),
+            }],
+            spellings: vec![],
+            spelling_roles: vec![],
+            heads: vec![],
+            residue: vec![],
+        };
+        let point = |kind, lo: u64| Point {
+            file: FileRef { path: path.clone(), size: post.size, content: post.content },
+            lo: u32::try_from(lo).unwrap(),
+            hi: u32::try_from(lo).unwrap(),
+            kind,
+        };
+        let miss = |at: u64| Diagnostic {
+            message: String::new(),
+            sites: vec![point(Kind::Frame, 0), point(Kind::Caret, at + 2), point(Kind::Frame, 1)],
+        };
+        let unit = |a, b| UnitEvidence {
+            diagnostics: vec![
+                Diagnostic { message: String::new(), sites: vec![] },
+                miss(a),
+                miss(b),
+            ],
+            namespace_misses: [1, 2].into(),
+            ..UnitEvidence::default()
+        };
+        let readers = [Digest([1; 32]), Digest([5; 32])];
+        let mut verdict = publication::Verdict::default();
+        for id in readers {
+            verdict.rejected.entry(id).or_default();
+        }
+        // An unreadable record of one reader does not end the search.
+        verdict.rejected.entry(Digest([0; 32])).or_default();
+        let evidence = BTreeMap::from([
+            (readers[0], unit(starts[0], starts[1])),
+            (readers[1], unit(starts[2], starts[3])),
+        ]);
+        assert_eq!(
+            refuted(&verdict, &image, &evidence),
+            starts.iter().map(|&at| site(&path, at, at + 6)).collect()
+        );
+    }
+
     #[test]
     fn wp558_only_the_exact_separate_insertion_at_this_semicolon_can_retire() {
         use slip_model::edits::TokenRange;
@@ -282,6 +349,17 @@ mod tests {
         assert!(!duplicate(&inserted(52, None), 54, "acme"));
         assert!(!duplicate(&inserted(51, None), 53, "acme"));
         assert!(!duplicate(&inserted(52, Some(Digest([8; 32]))), 53, "acme"));
+        let keyed = Piece::Identifier { text: vec![], key: Some(Digest([8; 32])) };
+        for extra in [Piece::Literal(b" ".to_vec()), keyed] {
+            for at in [0, 3] {
+                let mut longer = inserted(52, None);
+                let Rung::Write { pieces, .. } = &mut longer else { unreachable!() };
+                pieces.insert(at, extra.clone());
+                assert!(!duplicate(&longer, 53, "acme"));
+            }
+        }
+        let Rung::Write { pieces, .. } = inserted(52, None) else { unreachable!() };
+        assert!(!duplicate(&Rung::replace(pieces), 53, "acme"));
     }
 
     #[test]
@@ -303,7 +381,45 @@ mod tests {
             control: protocol::ImageId { plan: [1; 32], overlay: [2; 32], declared: [3; 32] },
             readers: BTreeSet::from([[4; 32]]),
         }));
+        // A later offer that was never judged leaves the refutation.
+        assert!(record(protocol::Decision::Proposed));
+        assert!(record(protocol::Decision::Declined("reserve")));
         assert!(!record(protocol::Decision::Accepted));
+    }
+
+    #[test]
+    fn wp558_a_report_names_each_refused_site_with_its_own_reason() {
+        let at = |lo| site(b"/src/shared.h", lo, lo + 6);
+        let step = |n| Delta::Step { site: [n; 32], write: [n; 32] };
+        let mut ledger = protocol::Ledger::default();
+        let refuted = || protocol::Decision::Refuted {
+            control: protocol::ImageId { plan: [1; 32], overlay: [2; 32], declared: [3; 32] },
+            readers: BTreeSet::from([[4; 32]]),
+        };
+        // The unit of the first site also carries another delta. The
+        // second site was only offered.
+        ledger.history.push((BTreeSet::from([step(1), step(9)]), refuted()));
+        ledger.history.push((BTreeSet::from([step(2)]), protocol::Decision::Proposed));
+        let forms = Forms {
+            blocked: BTreeMap::from([
+                (at(16), "old_directive_view_in_use"),
+                (at(80), "incompatible_directive_insertion"),
+            ]),
+            tried: BTreeMap::from([(step(1), at(16)), (step(2), at(48))]),
+        };
+        let mut report = json_obj(vec![]);
+        forms.report(&mut report, &ledger);
+        let Some(Value::Array(rows)) = report.get("directive_skips") else { panic!() };
+        let row = |lo, reason: &str| {
+            json_obj(vec![
+                ("site", blame::location(&at(lo))),
+                ("reason", Value::Str(reason.into())),
+            ])
+        };
+        assert_eq!(
+            rows,
+            &[row(16, "no_common_directive_form"), row(80, "incompatible_directive_insertion")]
+        );
     }
 }
 

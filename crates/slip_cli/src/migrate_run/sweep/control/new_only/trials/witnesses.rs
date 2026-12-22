@@ -17,9 +17,20 @@ fn observe_reached(
     reached_unkeyed: bool,
     witnesses: Witness,
 ) {
+    observe_at(e, 0, reader, reached, reached_unkeyed, witnesses);
+}
+
+fn observe_at(
+    e: &mut Engine<'_, '_>,
+    file_offset: u64,
+    reader: Digest,
+    reached: Vec<Digest>,
+    reached_unkeyed: bool,
+    witnesses: Witness,
+) {
     let row = DirectivesFact {
         entries: vec![DirectiveEntry {
-            file_offset: 0,
+            file_offset,
             unit_pos: 0,
             scope: DirectiveScope::Namespace(vec![]),
             nominated: e.context.rule.from.clone(),
@@ -130,8 +141,13 @@ fn entity(key: Digest, path: &str) -> EntityInfo {
 }
 
 fn namespace_table(entities: Vec<EntityInfo>, local: Option<EntityInfo>) -> Physical {
-    let rule = MigrateRule::parse("legacy", "acme").unwrap();
     let mut table = Physical::default();
+    record_namespaces(&mut table, entities, local);
+    table
+}
+
+fn record_namespaces(table: &mut Physical, entities: Vec<EntityInfo>, local: Option<EntityInfo>) {
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
     let scoped = local_unit_key(&READER, HEADER);
     let pin = BTreeSet::from([StayReason::S6Pin]);
     table.record_namespace_units(&FoldContext {
@@ -143,7 +159,6 @@ fn namespace_table(entities: Vec<EntityInfo>, local: Option<EntityInfo>) -> Phys
         residents: &BTreeMap::new(),
         local_residents: &BTreeMap::new(),
     });
-    table
 }
 
 fn namespace_trial(entities: Vec<EntityInfo>, local: Option<EntityInfo>, allowed: bool) {
@@ -351,4 +366,179 @@ fn wp558_a_member_with_two_units_needs_both_to_move() {
     member.ever_unit = false;
     member.units.extend([KEY, Digest([99; 32])]);
     namespace_trial(vec![member], None, false);
+}
+
+// Both positions of the unit that stays.
+#[test]
+fn wp558_every_unit_of_a_member_must_move_in_both_positions() {
+    for stays in [[1; 32], [99; 32]] {
+        let mut member = entity(READER, "legacy::detail");
+        member.ever_unit = false;
+        member.units.extend([KEY, Digest(stays)]);
+        namespace_trial(vec![member], None, false);
+    }
+}
+
+// The stayer is met first, then the mover of the same path. Every other
+// test of a mixed path has the mover first in key order.
+#[test]
+fn wp558_a_later_mover_does_not_replace_an_earlier_stayer() {
+    let mut dependency = entity(Digest([1; 32]), "legacy::detail");
+    dependency.ever_dependency = true;
+    namespace_trial(vec![dependency, entity(KEY, "legacy::detail")], None, false);
+}
+
+// A member the fold keeps in its own right stays, whatever its unit does.
+#[test]
+fn wp558_a_staying_member_of_a_moving_unit_blocks() {
+    let mut member = entity(OTHER, "legacy::detail");
+    member.ever_unit = false;
+    member.units.insert(KEY);
+    namespace_trial(vec![member], None, false);
+}
+
+// The same for a declaration of a dependency, owned elsewhere or not.
+#[test]
+fn wp558_a_dependency_blocks_whatever_unit_it_records() {
+    for ever_owned in [true, false] {
+        for ever_unit in [true, false] {
+            let mut dependency = entity(KEY, "legacy::detail");
+            dependency.ever_dependency = true;
+            dependency.ever_owned = ever_owned;
+            dependency.ever_unit = ever_unit;
+            dependency.units.insert(KEY);
+            namespace_trial(vec![dependency], None, false);
+        }
+    }
+}
+
+// A friend redeclared at namespace scope is a unit itself. The class that
+// also wrote it cannot answer for it.
+#[test]
+fn wp558_a_unit_answers_for_itself_beside_a_recorded_owner() {
+    for owner in [KEY, Digest([99; 32])] {
+        let mut friend = entity(READER, "legacy::detail");
+        friend.units.insert(owner);
+        with_table(pair(), namespace_table(vec![friend], None), |e, at| {
+            observe(e, OTHER, false, exact(vec![witness_path("detail")], false));
+            blocked(e, at);
+            e.movers.insert(READER);
+            assert!(matches!(e.directive_form(at), Some(Form::NewOnly(_, None))));
+        });
+    }
+}
+
+#[test]
+fn wp558_a_new_inventory_forgets_the_earlier_one() {
+    let mut table = namespace_table(vec![entity(OTHER, "legacy::detail")], None);
+    record_namespaces(&mut table, vec![entity(KEY, "legacy::detail")], None);
+    with_table(pair(), table, |e, at| {
+        observe(e, READER, false, exact(vec![witness_path("detail")], false));
+        assert!(matches!(e.directive_form(at), Some(Form::NewOnly(_, None))));
+    });
+}
+
+fn known(keys: Vec<Digest>, unkeyed: bool) -> Witness {
+    Witness::Exact { keys, namespaces: vec![], unkeyed }
+}
+
+// A keyless declaration found by one reader blocks whatever the other
+// readers record, in either order and whichever source reports it.
+#[test]
+fn wp558_no_reader_clears_an_unkeyed_lookup_of_another() {
+    for (reached, witnessed) in [(true, false), (false, true)] {
+        for unkeyed_first in [true, false] {
+            exercise(pair(), |e, at| {
+                for (reader, here) in [(READER, unkeyed_first), (OTHER, !unkeyed_first)] {
+                    observe(e, reader, reached && here, known(vec![], witnessed && here));
+                }
+                blocked(e, at);
+            });
+            exercise(pair(), |e, at| {
+                for (reader, here) in [(READER, unkeyed_first), (OTHER, !unkeyed_first)] {
+                    observe(e, reader, reached && here, known(vec![KEY], witnessed && here));
+                }
+                blocked(e, at);
+            });
+        }
+    }
+}
+
+// A moving key in the same record does not hide the keyless lookup.
+#[test]
+fn wp558_an_unkeyed_lookup_beside_a_moving_key_blocks() {
+    for (reached, witnessed) in [(true, false), (false, true)] {
+        exercise(pair(), |e, at| {
+            observe(e, READER, reached, known(vec![KEY], witnessed));
+            blocked(e, at);
+        });
+    }
+}
+
+// Reached keys of every reader count, not those of the first one only.
+#[test]
+fn wp558_a_staying_reached_key_blocks_beside_a_moving_one() {
+    for (first, second) in [(KEY, OTHER), (OTHER, KEY)] {
+        exercise(pair(), |e, at| {
+            observe_reached(e, READER, vec![first], false, known(vec![], false));
+            observe_reached(e, OTHER, vec![second], false, known(vec![], false));
+            blocked(e, at);
+        });
+    }
+}
+
+// A moving and a staying key at every pair of places: either reader,
+// reached or witnessed, in one list or in two. The stayer sorts on either
+// side of the mover.
+#[test]
+fn wp558_a_staying_key_blocks_from_any_record_and_source() {
+    let trial = |keys: [Digest; 2], places: [usize; 2], allowed: bool| {
+        exercise(pair(), |e, at| {
+            let mut lists = vec![BTreeSet::new(); 4];
+            for (key, place) in keys.into_iter().zip(places) {
+                lists[place].insert(key);
+            }
+            let mut lists = lists.into_iter().map(|keys| keys.into_iter().collect::<Vec<_>>());
+            for reader in [READER, OTHER] {
+                let reached = lists.next().unwrap();
+                observe_reached(e, reader, reached, false, known(lists.next().unwrap(), false));
+            }
+            if allowed {
+                assert!(matches!(e.directive_form(at), Some(Form::NewOnly(_, None))));
+            } else {
+                blocked(e, at);
+            }
+        });
+    };
+    for mover in 0..4 {
+        for stayer in 0..4 {
+            trial([KEY, KEY], [mover, stayer], true);
+            for stays in [[1; 32], [99; 32]] {
+                trial([KEY, Digest(stays)], [mover, stayer], false);
+            }
+        }
+    }
+}
+
+// The lookups of another directive in the file are not this one's.
+#[test]
+fn wp558_lookups_of_another_directive_do_not_withhold_the_trial() {
+    exercise(pair(), |e, at| {
+        observe_at(e, 30, READER, vec![OTHER], true, known(vec![OTHER], true));
+        assert!(matches!(e.directive_form(at), Some(Form::NewOnly(_, None))));
+        observe_at(e, 0, OTHER, vec![OTHER], false, known(vec![], false));
+        blocked(e, at);
+    });
+}
+
+#[test]
+fn wp558_a_blocked_site_records_its_latest_reason() {
+    exercise(Case { companion: Some(Companion::Different), ..pair() }, |e, at| {
+        let c = control(e, at, true);
+        assert!(e.next_units(&c, &protocol::Ledger::default()).is_empty());
+        assert_eq!(e.directive_forms.blocked[at], "incompatible_directive_insertion");
+        observe(e, READER, true, known(vec![], false));
+        assert!(e.next_units(&c, &protocol::Ledger::default()).is_empty());
+        assert_eq!(e.directive_forms.blocked[at], "old_directive_view_in_use");
+    });
 }
