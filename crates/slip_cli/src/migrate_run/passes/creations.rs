@@ -321,6 +321,39 @@ mod tests {
     }
 
     #[test]
+    fn wp518_anchor_slots_rejects_non_insertion_and_mixed_origins() {
+        let (mut created, mut flat, prior, _) = import();
+        created.0.get_mut(&KEY).unwrap().repair = "namespace_anchor";
+        let overlay_with = |file: OverlayFile| slip_model::Overlay {
+            edits: KEY,
+            files: vec![file],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        };
+        let overlay = overlay_with(prior.clone());
+        // Control: single-origin pure insertion (`lo == hi`) projects one live anchor slot.
+        assert_eq!(created.anchor_slots(&flat, &overlay).len(), 1);
+
+        // Non-empty range with an insertion origin (`edit.lo != edit.hi`) proves no opening
+        // (kills dropping `edit.lo != edit.hi ||` in `Creations::anchor_slots`).
+        let mut non_insert = flat.clone();
+        non_insert.edits[0].lo = 4;
+        non_insert.edits[0].hi = 5;
+        let mut non_insert_file = prior.clone();
+        non_insert_file.spans[0].pre_lo = 4;
+        non_insert_file.spans[0].pre_hi = 5;
+        assert!(created.anchor_slots(&non_insert, &overlay_with(non_insert_file)).is_empty());
+
+        // Mixed origins (`origins.len() > 1`, even with a valid insertion origin first)
+        // prove no opening (kills replacing `let [origin] = ...` with `origins.first()`).
+        let extra = flat.flat.as_ref().unwrap().provenance[0].origins[0];
+        flat.flat.as_mut().unwrap().provenance[0].origins.push(extra);
+        assert!(created.anchor_slots(&flat, &overlay).is_empty());
+    }
+
+    #[test]
     fn wp530_changed_insertion_cannot_keep_a_local_reading() {
         let (created, flat, prior, mut next) = import();
         let kept =
