@@ -745,6 +745,40 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
         };
 
+        // Measurement only. Select from the same unpinned survey as family-cost.
+        // Re-fold with ordinary judged pins before issuing any map jobs.
+        if round == 1
+            && let Some(family) = std::env::var_os("SLIP_PROBE_FAMILY")
+        {
+            if !a.judged_control || a.passes != 1 {
+                return Err(Failure::Input(
+                    "family probe requires one judged-control sweep".into(),
+                ));
+            }
+            let families = family.to_str().unwrap_or_default();
+            let table = fold_out.physical.as_ref().expect("physical survey");
+            let movers: BTreeSet<_> = fold_out.mover_units.iter().copied().collect();
+            for key in probe_units(table, &movers, families, err)? {
+                pins.adopted.insert(key);
+                pinned_by.entry(key).or_default().insert("judge".into());
+            }
+            fold_opts.pins = pins.adopted.iter().copied().collect();
+            fold_opts.judged_pins = true;
+            drop(fold_out);
+            fold_out = fold(survey_shards, &blob_store, &file_source, &mut fold_opts)
+                .map_err(|e| Failure::Input(format!("seeded fold: {e:?}")))?;
+            if fold_out.mover_units.iter().any(|k| pins.adopted.contains(k)) {
+                return Err(Failure::Input("a selected key still moves".into()));
+            }
+            let _ = writeln!(
+                err,
+                "family probe: movers {} -> {}, seeds {}",
+                movers.len(),
+                fold_out.mover_units.len(),
+                pins.adopted.len()
+            );
+        }
+
         // Publish basis parts and basis root.
         for (id, bytes) in &fold_out.parts_bytes {
             if !store.blob_path(id).is_file() {
@@ -4808,4 +4842,43 @@ mod tests {
         assert_eq!(line, MacroLine { held: 12, pin_none, edited_t1: 4, edited_t2: 6 });
         assert_eq!(MacroLine::of(&[]), MacroLine::default());
     }
+}
+
+fn probe_units(
+    table: &slip_reduce::fold::Physical,
+    movers: &BTreeSet<Digest>,
+    families: &str,
+    err: &mut dyn std::io::Write,
+) -> Result<BTreeSet<Digest>> {
+    let mut all = BTreeSet::new();
+    for family in families.split(',') {
+        if !matches!(family, "AArch64" | "Intrinsic") {
+            return Err(Failure::Input(
+                "SLIP_PROBE_FAMILY expects AArch64, Intrinsic or both separated by a comma".into(),
+            ));
+        }
+        let mut count = 0;
+        for (key, (ns, d)) in &table.names {
+            let path: Vec<_> = ns.iter().map(Vec::as_slice).collect();
+            let hit = if family == "AArch64" {
+                path == [b"llvm".as_slice(), b"AArch64"]
+                    && matches!(d.spelling.as_slice(), b"CPUFeatures" | b"FMVInfo" | b"getFMVInfo")
+            } else {
+                path.starts_with(&[b"llvm".as_slice(), b"Intrinsic"])
+            };
+            if hit && movers.contains(key) {
+                count += 1;
+                all.insert(*key);
+                let _ = writeln!(
+                    err,
+                    "family probe {family}: {key} {}",
+                    table.label(key).unwrap_or("?")
+                );
+            }
+        }
+        if count == 0 {
+            return Err(Failure::Input(format!("no moving seeds for {family}")));
+        }
+    }
+    Ok(all)
 }
