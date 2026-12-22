@@ -365,6 +365,7 @@ impl Run {
                 keys: 1,
             }],
             templates_more: 0,
+            nominations: Vec::new(),
         });
         s.counters.push(Counter { name: "verify.outcome.waived".to_owned(), value: 1 });
         s.counters.sort_by(|a, b| a.name.cmp(&b.name));

@@ -360,6 +360,7 @@ fn causes_invariants() {
         }],
         templates: vec![WaivedTemplate { name: "std::vector".into(), keys: 3 }],
         templates_more: 0,
+        nominations: Vec::new(),
     });
     let err = s.validate().unwrap_err();
     assert!(err.contains("not_waived beside a by_outcome section"), "{err}");
@@ -377,6 +378,7 @@ fn causes_findings_without_not_waived_sit_beside_by_outcome() {
         }],
         templates: vec![WaivedTemplate { name: "std::vector".into(), keys: 3 }],
         templates_more: 0,
+        nominations: Vec::new(),
     });
     s.validate().unwrap();
     assert_eq!(Shard::from_bytes(&s.to_bytes()).unwrap(), s);

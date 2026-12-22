@@ -1,6 +1,9 @@
 //! WP-463. Withdrawal closes physical ties and escalates to shared inputs.
 use super::wp438_judge::run_with_options;
+use super::wp474_gate::wp492_judged::clear_pair;
 use super::*;
+use slip_model::Shard;
+use slip_model::verdict::VerdictKind;
 
 fn rows<'a>(object: &'a Value, name: &str) -> &'a [Value] {
     object.get(name).and_then(Value::as_array).unwrap()
@@ -469,19 +472,41 @@ fn check_competing_result(root: &Path, ty: &str) {
     }
 }
 
-fn check_competing_publication(summary: &Value, movers: usize, nominations: u64) {
+// The readers in `cleared` keep the old directive of shared.h. Kiln clears
+// that nomination, so the outcome tier accepts them (WP-492). The gate
+// counts no unverified reader, and every other reader is verified.
+fn check_competing_publication(root: &Path, summary: &Value, movers: usize, cleared: &[&str]) {
     let round = &rows(summary, "rounds")[0];
     let last = rows(round.get("site_ladders").unwrap(), "blame").last().unwrap();
     let gate = round.get("publication").unwrap();
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"));
     assert_eq!(rows(summary.get("sides").unwrap(), "movers").len(), movers);
     assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
-    assert_eq!(get_u64(gate, "nomination_only"), Some(nominations));
-    assert_eq!(get_u64(gate, "unverified"), Some(nominations));
+    assert_eq!(get_u64(gate, "nomination_only"), Some(0));
+    assert_eq!(get_u64(gate, "unverified"), Some(0));
     assert!(rows(gate, "rejected").is_empty() && rows(gate, "missing").is_empty());
     assert_eq!(gate.get("verify_round"), last.get("verify_round"));
     assert_eq!(summary.get("overlay"), last.get("overlay"));
     assert!(rows(last, "refutations").is_empty());
+    let id = |row: &Value, key: &str| Digest::from_hex(get_str(row, key).unwrap()).unwrap();
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let verify_round = get_u64(gate, "verify_round").unwrap();
+    let mut accepted = Vec::new();
+    assert_eq!(rows(summary, "units").len(), 3);
+    for reader in rows(summary, "units") {
+        let observer = id(reader, "observer");
+        let raw = store.read_shard(&id(summary, "plan"), Phase::Verify, verify_round, &observer);
+        let shard = Shard::from_bytes(&raw.unwrap().unwrap()).unwrap();
+        assert_eq!(shard.binding.as_ref().unwrap().overlay, Some(id(summary, "overlay")));
+        if shard.verdict.as_ref().unwrap().kind == VerdictKind::Verified {
+            assert!(shard.by_outcome.is_none());
+            continue;
+        }
+        clear_pair(shard, &root.join("src/shared.h"));
+        accepted.push(Path::new(get_str(reader, "main_path").unwrap()).file_name().unwrap());
+    }
+    accepted.sort_unstable();
+    assert_eq!(accepted, cleared);
 }
 
 fn qualified_nomination(ty: &str) {
@@ -491,7 +516,7 @@ fn qualified_nomination(ty: &str) {
     let ladder = rows(&summary, "rounds")[0].get("site_ladders").unwrap();
     assert_eq!(rows(ladder, "blame").len(), 1);
     assert!(rows(ladder, "pins").is_empty());
-    check_competing_publication(&summary, 2, 2);
+    check_competing_publication(&root, &summary, 2, &["b.cpp", "m.cpp"]);
     assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), QUALIFIED_PATCH);
     check_competing_result(&root, ty);
 }
@@ -562,7 +587,7 @@ fn rejected_nomination(ty: &str) {
     assert_eq!(get_str(stay, "name"), Some("legacy::inner::moving()"));
     assert_eq!(get_str(stay, "rule"), Some("S6:pin"));
     assert_eq!(stay.get("key"), rows(ladder, "pins")[0].get("key"));
-    check_competing_publication(&summary, 1, 0);
+    check_competing_publication(&root, &summary, 1, &[]);
     assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), SPARE_PATCH);
     check_competing_result(&root, ty);
 }
@@ -596,6 +621,6 @@ fn wp500_qualification_selecting_a_different_callee_is_not_published() {
     }));
     assert_ne!(first.get("overlay"), summary.get("overlay"));
     assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), SPARE_PATCH);
-    check_competing_publication(&summary, 1, 0);
+    check_competing_publication(&root, &summary, 1, &[]);
     check_competing_result(&root, "int");
 }
