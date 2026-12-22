@@ -76,6 +76,7 @@ pub(crate) mod judge_sites;
 mod passes;
 pub(crate) mod pending;
 pub(crate) mod placement;
+pub mod protocol;
 mod publication;
 
 pub(crate) fn pre_lane(pass: u64) -> u64 {

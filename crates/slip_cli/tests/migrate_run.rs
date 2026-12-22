@@ -3152,6 +3152,9 @@ mod wp256_observed_unit;
 #[path = "migrate_run/split_moving_declarators.rs"]
 mod split_moving_declarators;
 
+#[path = "migrate_run/unwritten_roots.rs"]
+mod unwritten_roots;
+
 #[path = "migrate_run/closure_gap.rs"]
 mod closure_gap;
 
