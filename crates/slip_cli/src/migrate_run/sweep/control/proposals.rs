@@ -4,11 +4,15 @@ use super::*;
 use blame::directives::Split;
 use slip_model::hash::tagged_digest;
 use slip_model::wire::Encoder;
+
+mod nomination;
+use nomination::Retirement;
 type Requests = BTreeMap<protocol::Digest, BTreeSet<protocol::Digest>>;
 
 #[derive(Clone)]
 pub(super) enum Change {
     Step(Site, Rung, Rung),
+    Retire(Retirement),
     Pair(Site, Split),
     Anchor(Site, BTreeSet<Digest>),
     Soft { at: Site, kind: &'static str, cuts: Rc<AliasCuts>, predicted: bool },
@@ -97,6 +101,9 @@ impl Engine<'_, '_> {
             Change::Step(at, rung, _) => {
                 return p.ladders.retry(at, rung).then(|| step(&p.ladders, at, rung));
             }
+            Change::Retire(r) => {
+                return p.ladders.retry(&r.slot, &Rung::Base).then(|| r.delta(&p.ladders));
+            }
         };
         insert(&p.ladders, &slots, kind)
     }
@@ -109,6 +116,11 @@ impl Engine<'_, '_> {
             match self.changes.get(d) {
                 Some(Change::Step(at, _, before)) => {
                     if !p.ladders.retry(at, before) {
+                        return false;
+                    }
+                }
+                Some(Change::Retire(r)) => {
+                    if !p.ladders.retry(&r.slot, &r.write) {
                         return false;
                     }
                 }
@@ -193,12 +205,8 @@ impl Engine<'_, '_> {
         None
     }
 
-    fn remember_step(&mut self, at: &Site, rung: Rung) -> Delta {
-        let l = &self.p.ladders;
-        let d = step(l, at, &rung);
-        self.changes
-            .insert(d.clone(), Change::Step(at.clone(), rung, l.sites[at].chosen().clone()));
-        d
+    fn original(&mut self, at: &Site) -> BTreeSet<Delta> {
+        nomination::original(&self.p.ladders, &mut self.changes, at)
     }
 
     pub(super) fn next_units(&mut self, c: &Control, ledger: &protocol::Ledger) -> Vec<Unit> {
@@ -209,28 +217,48 @@ impl Engine<'_, '_> {
         self.changes.retain(|d, _| c.accepted.iter().any(|u| u.contains(d)));
         let mut units = Vec::new();
         let mut repairs = BTreeSet::new();
+        let mut retargets = BTreeSet::new();
+        let mut retired = BTreeMap::<Site, usize>::new();
         for at in m.failures.keys() {
             let Some(l) = self.p.ladders.sites.get(at) else { continue };
             if l.unit.is_some() || self.p.ladders.dropped.contains_key(at) {
+                continue;
+            }
+            let requesters = m.requests.get(at).cloned().unwrap_or_default();
+            // Ranges come first, so a directive has already emptied its
+            // companion's slot here. One write per slot and generation.
+            if let Some(&owner) = retired.get(at) {
+                let unit: &mut Unit = &mut units[owner];
+                for (reader, rows) in requesters {
+                    unit.requesters.entry(reader).or_default().extend(rows);
+                }
                 continue;
             }
             // A moving subject must keep its write until a repair replaces
             // it in the same unit. Other sites can try the original spelling
             // at its ordinary position in the ladder.
             let next =
-                l.rungs().iter().skip_while(|(_, r)| r != l.chosen()).skip(1).find(|(_, r)| {
-                    (r != &Rung::Base || self.p.repair_subjects(at, &self.movers).is_empty())
-                        && ledger.available(&step(&self.p.ladders, at, r))
+                l.rungs().iter().skip_while(|(_, r)| r != l.chosen()).skip(1).find_map(|(_, r)| {
+                    if r == &Rung::Base && !self.p.repair_subjects(at, &self.movers).is_empty()
+                        || !ledger.available(&step(&self.p.ladders, at, r))
+                    {
+                        return None;
+                    }
+                    nomination::step_unit(self.p, self.context, &mut self.changes, at, r)
                 });
-            if let Some((_, rung)) = next {
-                let mut unit = Unit::one(self.remember_step(at, rung.clone()));
-                unit.requesters = m.requests.get(at).cloned().unwrap_or_default();
-                units.push(unit);
+            if let Some(next) = next {
+                if next.names_destination {
+                    retargets.insert(at.clone());
+                }
+                if let Some(slot) = next.retired {
+                    retired.insert(slot, units.len());
+                }
+                units.push(Unit { requesters, ..next.unit });
             } else if matches!(at, Site::Range(_)) {
                 repairs.insert(at.clone());
             }
         }
-        self.soft_units(m, ledger, &repairs, &mut units);
+        self.soft_units(m, ledger, &repairs, &retargets, &mut units);
         units
     }
 
@@ -239,6 +267,7 @@ impl Engine<'_, '_> {
         m: &Measured,
         ledger: &protocol::Ledger,
         repairs: &BTreeSet<Site>,
+        retargets: &BTreeSet<Site>,
         units: &mut Vec<Unit>,
     ) {
         let round = m.verdict.verify_round;
@@ -256,7 +285,12 @@ impl Engine<'_, '_> {
                 .filter(|v| v.len() == 1)
                 .map(|s| (at.clone(), s.first().unwrap().clone()))
                 .or_else(|| if base { self.routed(at, &requests) } else { None });
-            if let Some((directive, split)) = pair {
+            // A routed use can ask for a second directive in the generation
+            // that gives the first one the same name. Judge the step first.
+            // A later generation asks again if the original name is back.
+            if let Some((directive, split)) = pair
+                && !retargets.contains(&directive)
+            {
                 let change = Change::Pair(directive.clone(), split);
                 let key = pairs.get(&directive).cloned().or_else(|| self.install(&change, round));
                 if let Some(d) = key.filter(|d| ledger.available(d)) {
@@ -264,7 +298,7 @@ impl Engine<'_, '_> {
                     self.changes.insert(d.clone(), change);
                     let mut unit = Unit::one(d);
                     if !base && directive == *at {
-                        unit.deltas.insert(self.remember_step(at, Rung::Base));
+                        unit.deltas.extend(self.original(at));
                     }
                     unit.requesters = requests;
                     units.push(unit);
@@ -283,7 +317,7 @@ impl Engine<'_, '_> {
                     self.changes.insert(d.clone(), change);
                     let mut unit = Unit::one(d);
                     if !base {
-                        unit.deltas.insert(self.remember_step(at, Rung::Base));
+                        unit.deltas.extend(self.original(at));
                     }
                     unit.requesters = requests;
                     units.push(unit);
@@ -300,7 +334,7 @@ impl Engine<'_, '_> {
                 let mut unit = Unit::one(d);
                 if kind == "old_spelling_alias" {
                     if !base {
-                        unit.deltas.insert(self.remember_step(at, Rung::Base));
+                        unit.deltas.extend(self.original(at));
                     }
                     if let Site::Range(r) = at
                         && let Some(known) = self

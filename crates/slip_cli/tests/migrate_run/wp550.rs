@@ -223,3 +223,38 @@ fn wp550_follower_without_a_moving_subject_gets_its_original_spelling_judged() {
     assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
     assert_eq!(get_u64(&summary, "pins_added"), Some(0));
 }
+
+#[test]
+fn wp550_a_routed_use_cannot_append_the_destination_beside_a_retarget() {
+    // A late old opening leaves the first directive unresolved. The use
+    // of spare also asks for a pair on this directive in the same round.
+    // Inspect the actual trials: withdrawal can hide the duplicate at exit.
+    let root = test_root("wp550-retarget-pair");
+    let summary = run_with_options(
+        &root,
+        "20",
+        "namespace legacy { struct Bits { unsigned width; }; }\n\
+         using namespace legacy;\n\
+         int f(Bits b) { return b.width; }\n\
+         namespace legacy { int spare(){return 2;} }\n\
+         int g(){return spare();}\n",
+        "stay legacy::spare\n",
+        &[],
+        &["--judged-control"],
+    );
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let mut saw_retarget = false;
+    for pass in rows(report(&summary), "blame") {
+        let id = Digest::from_hex(get_str(pass, "overlay").unwrap()).unwrap();
+        let image = Overlay::from_bytes(&store.read_object(Object::Overlay, &id).unwrap().unwrap())
+            .unwrap();
+        let Some(file) = image.files.iter().find(|f| f.path.ends_with(b"/m.cpp")) else {
+            continue;
+        };
+        let bytes = store.read_blob(&file.post.content).unwrap().unwrap();
+        let post = String::from_utf8(bytes).unwrap();
+        assert!(post.matches("using namespace ::acme;").count() <= 1, "{post}");
+        saw_retarget |= post.lines().any(|line| line == "using namespace ::acme;");
+    }
+    assert!(saw_retarget);
+}
