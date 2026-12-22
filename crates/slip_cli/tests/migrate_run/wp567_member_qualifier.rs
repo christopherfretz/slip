@@ -413,10 +413,10 @@ fn part_in_header() -> String {
 /// not refused there:
 /// [`wp567_known_limit_argument_of_a_set_moved_in_part_stops_its_file`].
 ///
-/// The ladder cases run without the old-spelling aliases (WP-511). An alias
-/// serves the dependent call as written, whatever this rule does with its name,
-/// so with aliases the case no longer shows the rule. What aliases make of these
-/// programs is in
+/// The ladder case of the dependent call runs without the old-spelling aliases
+/// (WP-511). An alias serves that call as written, whatever this rule does with
+/// its name, so with aliases the case no longer shows the rule. What aliases
+/// make of these programs is in
 /// [`wp567_known_limit_dependent_call_of_a_set_moved_in_part_with_aliases`].
 #[test]
 fn wp567_dependent_call_or_using_of_a_set_moved_in_part_is_not_respelled() {
@@ -425,14 +425,15 @@ fn wp567_dependent_call_or_using_of_a_set_moved_in_part_is_not_respelled() {
     let policy = root.join("policy");
     fs::write(&policy, "stay legacy::h(long)\n").unwrap();
     let policy = ["--policy", policy.to_str().unwrap()];
-    let ladders = ["--site-ladders", "--judge-rounds", "10", "--no-old-spelling-aliases"];
+    let ladders = MODES[1].1;
+    let no_aliases = [ladders, &["--no-old-spelling-aliases"]].concat();
     let header = part_in_header();
-    for (form, uses, result) in [
-        ("dependent-call", PART_CALL, 12),
+    for (form, uses, ladders) in [
+        ("dependent-call", PART_CALL, &no_aliases[..]),
         (
             "using",
             "namespace app { using legacy::h; }\nint main() { return app::h(1) * 10 + app::h(1.0); }",
-            12,
+            ladders,
         ),
     ] {
         let (by_policy, by_header) = (part_by_policy(uses), part_by_header(uses));
@@ -441,8 +442,8 @@ fn wp567_dependent_call_or_using_of_a_set_moved_in_part_is_not_respelled() {
         {
             for with_ladders in [false, true] {
                 let tag = format!("part-{form}-{part}-{with_ladders}");
-                let options = [options, if with_ladders { &ladders[..] } else { &[] }].concat();
-                let (lines, sites, report) = judged_beside(dep, &tag, body, result, &options);
+                let options = [options, if with_ladders { ladders } else { &[] }].concat();
+                let (lines, sites, report) = judged_beside(dep, &tag, body, 12, &options);
                 assert_eq!(lines, [] as [&str; 0], "{tag}");
                 wp343_verified(&tag, &report, "");
                 if !with_ladders {
@@ -671,27 +672,87 @@ fn wp567_known_limit_argument_of_a_set_moved_in_part_stops_its_file() {
 }
 
 /// A KNOWN LIMIT, not a wanted result: a move lost against the behaviour before
-/// this rule. The `B` of `B::m()` is written after no `.` or `->`; it is looked
-/// up from the definition, so `::legacy::B::m()` is right. Kiln answers
+/// this rule. `B::m` is a non-static member (implicit `this`), a function or a
+/// data member, named after no `.` or `->`; the `B` is looked up from the
+/// definition, so `::legacy::B::m()` is right. Kiln answers
 /// `DependentMemberQualifier` all the same, because `D` has a dependent base,
-/// and the name is held. `D` stays, in its own opening with site ladders. When
-/// Kiln tells the two apart `D` moves and this expectation changes.
-/// (`this->B::m()` is held on purpose:
+/// and the name is held.
+///
+/// - `B` stays and `D` would move: `D` stays, in its own opening with site
+///   ladders.
+/// - The class named, `M`, would move: `M` stays. Site ladders serve the name by
+///   an alias (WP-511), and `M` moves; without aliases it stays there too.
+///
+/// A static member has no implicit `this` and is respelled. When Kiln tells the
+/// non-static member from a name after `.` or `->`, `D` and `M` move and these
+/// expectations change. (`this->B::m()` is held on purpose:
 /// [`wp567_member_qualifier_is_held_in_every_kind_of_template`].)
 #[test]
 fn wp567_known_limit_qualifier_in_a_class_with_a_dependent_base_is_held() {
-    let body = "namespace legacy { template <class T> struct D : T \
-                { int g() { return B::m(); } }; }\n\
-                int main() { legacy::D<legacy::B> d; return d.g(); }";
-    held("limit-base", body, 3, 1);
-    let (lines, _) = migrated("limit-base-ladders", body, 3, MODES[1].1);
-    assert_eq!(
-        lines,
-        ["namespace acme { } namespace legacy {  template <class T> struct D : T \
-          { int g() { return B::m(); } }; } namespace acme {  }"]
+    let user = |member: &str| {
+        format!(
+            "namespace legacy {{ template <class T> struct D : T \
+             {{ int g() {{ return {member}; }} }}; }}\n\
+             int main() {{ legacy::D<legacy::B> d; return d.g(); }}"
+        )
+    };
+    for (tag, member, result) in [("function", "B::m()", 3), ("data", "B::d", 9)] {
+        let body = user(member);
+        held(&format!("limit-base-{tag}"), &body, result, 1);
+        let ladders = format!("limit-base-{tag}-ladders");
+        let (lines, _) = migrated(&ladders, &body, result, MODES[1].1);
+        let wrapped = format!(
+            "namespace acme {{ }} namespace legacy {{  template <class T> struct D : T \
+             {{ int g() {{ return {member}; }} }}; }} namespace acme {{  }}"
+        );
+        assert_eq!(lines, [wrapped], "{tag}");
+    }
+    respelled(
+        "limit-base-static",
+        &user("B::k()"),
+        4,
+        &[
+            "namespace acme { template <class T> struct D : T \
+             { int g() { return ::legacy::B::k(); } }; }",
+            "int main() { acme::D<legacy::B> d; return d.g(); }",
+        ],
+    );
+
+    // The class named is the one that would move.
+    let class = "{ struct M { static int k() { return 8; } int m() { return 3; } int d = 9; }; }";
+    let user_of_mover = |member: &str| {
+        format!(
+            "namespace legacy {class}\n// apart\n// apart\n\
+             namespace app {{ template <class T> struct D : T \
+             {{ int g() {{ return legacy::M::{member}; }} }}; }}\n\
+             int main() {{ app::D<legacy::M> d; return d.g(); }}"
+        )
+    };
+    let main_after = "int main() { app::D<acme::M> d; return d.g(); }";
+    let no_aliases = [MODES[1].1, &["--no-old-spelling-aliases"]].concat();
+    for (tag, member, result) in [("function", "m()", 3), ("data", "d", 9)] {
+        let (tag, body) = (format!("limit-base-mover-{tag}"), user_of_mover(member));
+        held(&tag, &body, result, 1);
+        let (lines, _) = migrated(&format!("{tag}-ladders"), &body, result, MODES[1].1);
+        let served = format!("namespace acme {class}  namespace legacy {{ using ::acme::M; }} ");
+        assert_eq!(lines, [&served, main_after], "{tag}");
+        let (lines, _) = migrated(&format!("{tag}-no-aliases"), &body, result, &no_aliases);
+        assert_eq!(lines, [] as [&str; 0], "{tag}");
+    }
+    respelled(
+        "limit-base-mover-static",
+        &user_of_mover("k()"),
+        8,
+        &[
+            &format!("namespace acme {class}"),
+            "namespace app { template <class T> struct D : T \
+             { int g() { return acme::M::k(); } }; }",
+            main_after,
+        ],
     );
 
     // With nothing else to move the ordinary mode publishes nothing.
+    let body = user("B::m()");
     let source = format!("#include \"dep/dep.h\"\n{body}\n");
     let end = end_state("limit-base-alone", DEP, &source, &[]);
     assert_eq!(end.results, (3, 3));
