@@ -2202,7 +2202,7 @@ mod tests {
     /// `using legacy::A; void A::f() {}`: lookup of the second A sees the
     /// using-declaration. The class is what a refutation there can hold.
     #[test]
-    fn wp557_refuted_declarator_holds_its_class_not_the_using_declaration() {
+    fn wp557_refuted_name_holds_its_class_not_the_using_declaration() {
         use slip_refactor::relocate::requalify::Side;
         let [class, shadow] = [1, 2].map(|n| Digest([n; 32]));
         let at = site(b"/x.h", 1, 2);
@@ -2210,13 +2210,13 @@ mod tests {
         row.retained_spelling = None;
         row.found = vec![(Some(shadow), Side::Out)];
         row.entities = vec![(Some(class), Side::M)];
-        // A use of the same name keeps what lookup sees.
-        for (declaration, subject) in [(Some(class), class), (None, shadow)] {
+        // A declarator and a use alike.
+        for declaration in [Some(class), None] {
             row.declaration = declaration;
             let mut pass = Sweep::default();
             pass.observe_name(&row);
             let projection = pass.finish(&Offers::default(), &ContestTally::default());
-            assert_eq!(projection.ladders.sites[&at].subjects, BTreeSet::from([subject]));
+            assert_eq!(projection.ladders.sites[&at].subjects, BTreeSet::from([class]));
         }
     }
 
