@@ -1,6 +1,7 @@
 Only lookup records change: the program means the same and still moves.
 `w_independent` has a second file, which moves without the rejected one. In the
-`constraint_` programs a constrained template moves and its concept stays.
+`constraint_` programs a constrained template moves and its concept stays; the
+`satisfied_` programs are the right twins of those in `entity.txt`.
 //== r_sfinae c++17 7 7
 namespace llvm { namespace msys { namespace r_sfinae { struct E { int v; };  } } namespace sys { namespace r_sfinae { inline int f(const msys::r_sfinae::E&, int) { return 50; } } } }
 template<class...> using V = void;
@@ -13,10 +14,9 @@ int main() { return g(); }
 //stay llvm::sys::r_a_match::operator<<
 //stay llvm::sys::r_a_match::raw
 #include <type_traits>
-#include <utility>
 namespace ext { struct os { int v = 0; }; struct any { template<class T> any(const T&) {} }; inline os& operator<<(os& o, any) { o.v = 7; return o; } }
 namespace llvm { namespace sys { namespace r_a_match { struct raw { }; struct X { };
-template<class O, class T> std::enable_if_t<!std::is_reference_v<O> && std::is_base_of_v<raw, O>, O&&> operator<<(O&& o, const T&) { return std::move(o); }
+template<class O, class T> std::enable_if_t<!std::is_reference_v<O> && std::is_base_of_v<raw, O>, O&&> operator<<(O&& o, const T&) { return static_cast<O&&>(o); }
 } } }
 template<class T, class = void> struct sw { static int p(const T&) { return 3; } };
 template<class T> struct sw<T, decltype((void)(std::declval<ext::os&>() << std::declval<const T&>()))> { static int p(const T& t) { ext::os o; o << t; return o.v; } };
@@ -26,10 +26,9 @@ int main() { return g(); }
 //stay llvm::sys::r_a_match_size::operator<<
 //stay llvm::sys::r_a_match_size::raw
 #include <type_traits>
-#include <utility>
 namespace ext { struct os { int v = 0; }; struct any { template<class T> any(const T&) {} }; inline os& operator<<(os& o, any) { o.v = 7; return o; } }
 namespace llvm { namespace sys { namespace r_a_match_size { struct raw { }; struct X { };
-template<class O, class T> std::enable_if_t<!std::is_reference_v<O> && std::is_base_of_v<raw, O>, O&&> operator<<(O&& o, const T&) { return std::move(o); }
+template<class O, class T> std::enable_if_t<!std::is_reference_v<O> && std::is_base_of_v<raw, O>, O&&> operator<<(O&& o, const T&) { return static_cast<O&&>(o); }
 } } }
 template<class T, class = void> struct sw { static constexpr int v = 3; };
 namespace ext { struct big { char c[50]; }; }
@@ -40,10 +39,9 @@ int main() { return g(); }
 //stay llvm::sys::r_a_local_class::operator<<
 //stay llvm::sys::r_a_local_class::raw
 #include <type_traits>
-#include <utility>
 namespace ext { struct os { int v = 0; }; struct any { template<class T> any(const T&) {} }; inline os& operator<<(os& o, any) { o.v = 7; return o; } }
 namespace llvm { namespace sys { namespace r_a_local_class { struct raw { }; struct X { };
-template<class O, class T> std::enable_if_t<!std::is_reference_v<O> && std::is_base_of_v<raw, O>, O&&> operator<<(O&& o, const T&) { return std::move(o); }
+template<class O, class T> std::enable_if_t<!std::is_reference_v<O> && std::is_base_of_v<raw, O>, O&&> operator<<(O&& o, const T&) { return static_cast<O&&>(o); }
 } } }
 template<class T> int h(const T& t) { struct L { static int run(const T& u) { ext::os o; o << u; return o.v; } }; return L::run(t); }
 int g() { return h(llvm::sys::r_a_local_class::X{}); }
@@ -336,9 +334,6 @@ int g() { return h(llvm::msys::wa_d_addr::E{}); }
 int main() { return g(); }
 //== r_or c++17 7 7
 #include <type_traits>
-#include <vector>
-#include <string>
-#include <tuple>
 namespace llvm { namespace msys { namespace r_or { struct E { operator int() const { return 1; } }; } } namespace sys { namespace r_or {
 template<class T, class = std::enable_if_t<!std::__or_<std::is_integral<T>, std::is_class<T>>::value>> int f(const T&, int = 0) { return 1; }
 } } }
@@ -348,44 +343,35 @@ int g() { return sw<llvm::msys::r_or::E>::v; }
 int main() { return g(); }
 //== r_and c++17 7 7
 #include <type_traits>
-#include <vector>
-#include <string>
-#include <tuple>
+namespace ext { template<class T> struct it { T* p; }; }
 namespace llvm { namespace msys { namespace r_and { struct E { operator int() const { return 1; } }; } } namespace sys { namespace r_and {
 template<class T, class = std::enable_if_t<std::__and_<std::is_arithmetic<T>, std::is_class<T>>::value>> int f(const T&, int = 0) { return 1; }
 } } }
 template<class T, class = void> struct sw { static constexpr int v = 7; };
 template<class T> struct sw<T, decltype((void)f(std::declval<const T&>()))> { static constexpr int v = 50; };
-int g() { return sw<std::vector<llvm::msys::r_and::E>::iterator>::v; }
+int g() { return sw<ext::it<llvm::msys::r_and::E>>::v; }
 int main() { return g(); }
 //== r_and_call c++17 7 7
 #include <type_traits>
-#include <vector>
-#include <string>
-#include <tuple>
+namespace ext { template<class T> struct it { T* p; }; }
 namespace llvm { namespace msys { namespace r_and_call { struct E { operator int() const { return 1; } }; } } namespace sys { namespace r_and_call {
 template<class T, class = std::enable_if_t<std::__and_<std::is_arithmetic<T>, std::is_class<T>>::value>> int f(const T&, int = 0) { return 1; }
 } } }
 struct any { template<class T> any(const T&) {} }; inline int f(any) { return 7; }
 template<class T> int h(const T& t) { return f(t); }
-int g() { std::vector<llvm::msys::r_and_call::E> x(1); return h(x.begin()); }
+int g() { ext::it<llvm::msys::r_and_call::E> x{}; return h(x); }
 int main() { return g(); }
 //== r_and_plain c++17 7 7
 #include <type_traits>
-#include <vector>
-#include <string>
-#include <tuple>
+namespace ext { template<class T> struct it { T* p; }; }
 namespace llvm { namespace msys { namespace r_and_plain { struct E { operator int() const { return 1; } }; } } namespace sys { namespace r_and_plain {
 template<class T, class = std::enable_if_t<std::__and_<std::is_arithmetic<T>, std::is_class<T>>::value>> int f(const T&, int = 0) { return 1; }
 } } }
 struct any { template<class T> any(const T&) {} }; inline int f(any) { return 7; }
-int g() { std::vector<llvm::msys::r_and_plain::E> x(1); return f(x.begin()); }
+int g() { ext::it<llvm::msys::r_and_plain::E> x{}; return f(x); }
 int main() { return g(); }
 //== r_rmcv c++17 7 7
 #include <type_traits>
-#include <vector>
-#include <string>
-#include <tuple>
 namespace llvm { namespace msys { namespace r_rmcv { struct E { operator int() const { return 1; } }; } } namespace sys { namespace r_rmcv {
 template<class T, class = std::enable_if_t<std::is_same_v<std::__remove_cv_t<T>, int>>> int f(const T&, int = 0) { return 1; }
 } } }
@@ -395,9 +381,6 @@ int g() { return h(llvm::msys::r_rmcv::E{}); }
 int main() { return g(); }
 //== r_rmcv_sw c++17 7 7
 #include <type_traits>
-#include <vector>
-#include <string>
-#include <tuple>
 namespace llvm { namespace msys { namespace r_rmcv_sw { struct E { operator int() const { return 1; } }; } } namespace sys { namespace r_rmcv_sw {
 template<class T, class = std::enable_if_t<std::is_same_v<std::__remove_cv_t<T>, int>>> int f(const T&, int = 0) { return 1; }
 } } }
@@ -551,6 +534,214 @@ BOTH
 namespace llvm::sys { namespace constraint_klass_23 { template<C T> struct S { static int g() { return 7; } }; int f(int) { return S<int>::g(); } } }
 void llvm::sys::constraint_klass_23::keep() { }
 int main() { return llvm::sys::constraint_klass_23::f(1); }
+//== satisfied_param_same_20 c++20 7 7
+//stay llvm::sys::satisfied_param_same_20::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_param_same_20 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_param_same_20 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_param_same_20_fwd.h"
+namespace llvm::sys { namespace satisfied_param_same_20 { int probe(const msys::satisfied_param_same_20::E&); template<class T> int f(T) { return 7; } template<C T> int f(T) { return 50; } int g() { return f(msys::satisfied_param_same_20::E{}); } } }
+void llvm::sys::satisfied_param_same_20::keep() { }
+int main() { return llvm::sys::satisfied_param_same_20::g(); }
+//== satisfied_param_same_23 c++23 7 7
+//stay llvm::sys::satisfied_param_same_23::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_param_same_23 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_param_same_23 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_param_same_23_fwd.h"
+namespace llvm::sys { namespace satisfied_param_same_23 { int probe(const msys::satisfied_param_same_23::E&); template<class T> int f(T) { return 7; } template<C T> int f(T) { return 50; } int g() { return f(msys::satisfied_param_same_23::E{}); } } }
+void llvm::sys::satisfied_param_same_23::keep() { }
+int main() { return llvm::sys::satisfied_param_same_23::g(); }
+//== satisfied_abbrev_same_20 c++20 7 7
+//stay llvm::sys::satisfied_abbrev_same_20::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_abbrev_same_20 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_abbrev_same_20 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_abbrev_same_20_fwd.h"
+namespace llvm::sys { namespace satisfied_abbrev_same_20 { int probe(const msys::satisfied_abbrev_same_20::E&); int f(auto) { return 7; } int f(C auto) { return 50; } int g() { return f(msys::satisfied_abbrev_same_20::E{}); } } }
+void llvm::sys::satisfied_abbrev_same_20::keep() { }
+int main() { return llvm::sys::satisfied_abbrev_same_20::g(); }
+//== satisfied_abbrev_same_23 c++23 7 7
+//stay llvm::sys::satisfied_abbrev_same_23::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_abbrev_same_23 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_abbrev_same_23 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_abbrev_same_23_fwd.h"
+namespace llvm::sys { namespace satisfied_abbrev_same_23 { int probe(const msys::satisfied_abbrev_same_23::E&); int f(auto) { return 7; } int f(C auto) { return 50; } int g() { return f(msys::satisfied_abbrev_same_23::E{}); } } }
+void llvm::sys::satisfied_abbrev_same_23::keep() { }
+int main() { return llvm::sys::satisfied_abbrev_same_23::g(); }
+//== satisfied_klass_same_20 c++20 7 7
+//stay llvm::sys::satisfied_klass_same_20::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_klass_same_20 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_klass_same_20 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_klass_same_20_fwd.h"
+namespace llvm::sys { namespace satisfied_klass_same_20 { int probe(const msys::satisfied_klass_same_20::E&); template<class T> struct S { static int v() { return 7; } }; template<C T> struct S<T> { static int v() { return 50; } }; int g() { return S<msys::satisfied_klass_same_20::E>::v(); } } }
+void llvm::sys::satisfied_klass_same_20::keep() { }
+int main() { return llvm::sys::satisfied_klass_same_20::g(); }
+//== satisfied_klass_same_23 c++23 7 7
+//stay llvm::sys::satisfied_klass_same_23::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_klass_same_23 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_klass_same_23 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_klass_same_23_fwd.h"
+namespace llvm::sys { namespace satisfied_klass_same_23 { int probe(const msys::satisfied_klass_same_23::E&); template<class T> struct S { static int v() { return 7; } }; template<C T> struct S<T> { static int v() { return 50; } }; int g() { return S<msys::satisfied_klass_same_23::E>::v(); } } }
+void llvm::sys::satisfied_klass_same_23::keep() { }
+int main() { return llvm::sys::satisfied_klass_same_23::g(); }
+//== satisfied_value_tmpl_same_20 c++20 7 7
+//stay llvm::sys::satisfied_value_tmpl_same_20::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_value_tmpl_same_20 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_value_tmpl_same_20 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_value_tmpl_same_20_fwd.h"
+namespace llvm::sys { namespace satisfied_value_tmpl_same_20 { int probe(const msys::satisfied_value_tmpl_same_20::E&); template<class T> int h() { return C<T> ? 50 : 7; } int g() { return h<msys::satisfied_value_tmpl_same_20::E>(); } } }
+void llvm::sys::satisfied_value_tmpl_same_20::keep() { }
+int main() { return llvm::sys::satisfied_value_tmpl_same_20::g(); }
+//== satisfied_value_tmpl_same_23 c++23 7 7
+//stay llvm::sys::satisfied_value_tmpl_same_23::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_value_tmpl_same_23 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_value_tmpl_same_23 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_value_tmpl_same_23_fwd.h"
+namespace llvm::sys { namespace satisfied_value_tmpl_same_23 { int probe(const msys::satisfied_value_tmpl_same_23::E&); template<class T> int h() { return C<T> ? 50 : 7; } int g() { return h<msys::satisfied_value_tmpl_same_23::E>(); } } }
+void llvm::sys::satisfied_value_tmpl_same_23::keep() { }
+int main() { return llvm::sys::satisfied_value_tmpl_same_23::g(); }
+//== satisfied_if_same_20 c++20 7 7
+//stay llvm::sys::satisfied_if_same_20::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_if_same_20 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_if_same_20 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_if_same_20_fwd.h"
+namespace llvm::sys { namespace satisfied_if_same_20 { int probe(const msys::satisfied_if_same_20::E&); template<class T> int h() { if constexpr (C<T>) return 50; else return 7; } int g() { return h<msys::satisfied_if_same_20::E>(); } } }
+void llvm::sys::satisfied_if_same_20::keep() { }
+int main() { return llvm::sys::satisfied_if_same_20::g(); }
+//== satisfied_if_same_23 c++23 7 7
+//stay llvm::sys::satisfied_if_same_23::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_if_same_23 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_if_same_23 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_if_same_23_fwd.h"
+namespace llvm::sys { namespace satisfied_if_same_23 { int probe(const msys::satisfied_if_same_23::E&); template<class T> int h() { if constexpr (C<T>) return 50; else return 7; } int g() { return h<msys::satisfied_if_same_23::E>(); } } }
+void llvm::sys::satisfied_if_same_23::keep() { }
+int main() { return llvm::sys::satisfied_if_same_23::g(); }
+//== satisfied_variable_same_20 c++20 7 7
+//stay llvm::sys::satisfied_variable_same_20::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_variable_same_20 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_variable_same_20 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_variable_same_20_fwd.h"
+namespace llvm::sys { namespace satisfied_variable_same_20 { int probe(const msys::satisfied_variable_same_20::E&); template<class T> constexpr int v = C<T> ? 50 : 7; int g() { return v<msys::satisfied_variable_same_20::E>; } } }
+void llvm::sys::satisfied_variable_same_20::keep() { }
+int main() { return llvm::sys::satisfied_variable_same_20::g(); }
+//== satisfied_variable_same_23 c++23 7 7
+//stay llvm::sys::satisfied_variable_same_23::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_variable_same_23 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_variable_same_23 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_variable_same_23_fwd.h"
+namespace llvm::sys { namespace satisfied_variable_same_23 { int probe(const msys::satisfied_variable_same_23::E&); template<class T> constexpr int v = C<T> ? 50 : 7; int g() { return v<msys::satisfied_variable_same_23::E>; } } }
+void llvm::sys::satisfied_variable_same_23::keep() { }
+int main() { return llvm::sys::satisfied_variable_same_23::g(); }
+//== satisfied_nested_same_20 c++20 7 7
+//stay llvm::sys::satisfied_nested_same_20::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_nested_same_20 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_nested_same_20 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_nested_same_20_fwd.h"
+namespace llvm::sys { namespace satisfied_nested_same_20 { int probe(const msys::satisfied_nested_same_20::E&); template<class T> int h() { return requires { requires C<T>; } ? 50 : 7; } int g() { return h<msys::satisfied_nested_same_20::E>(); } } }
+void llvm::sys::satisfied_nested_same_20::keep() { }
+int main() { return llvm::sys::satisfied_nested_same_20::g(); }
+//== satisfied_nested_same_23 c++23 7 7
+//stay llvm::sys::satisfied_nested_same_23::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_nested_same_23 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_nested_same_23 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_nested_same_23_fwd.h"
+namespace llvm::sys { namespace satisfied_nested_same_23 { int probe(const msys::satisfied_nested_same_23::E&); template<class T> int h() { return requires { requires C<T>; } ? 50 : 7; } int g() { return h<msys::satisfied_nested_same_23::E>(); } } }
+void llvm::sys::satisfied_nested_same_23::keep() { }
+int main() { return llvm::sys::satisfied_nested_same_23::g(); }
+//== satisfied_auto_param_same_20 c++20 7 7
+//stay llvm::sys::satisfied_auto_param_same_20::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_auto_param_same_20 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_auto_param_same_20 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_auto_param_same_20_fwd.h"
+namespace llvm::sys { namespace satisfied_auto_param_same_20 { int probe(const msys::satisfied_auto_param_same_20::E&); int h(auto x) { return requires { { x } -> C; } ? 50 : 7; } int g() { return h(msys::satisfied_auto_param_same_20::E{}); } } }
+void llvm::sys::satisfied_auto_param_same_20::keep() { }
+int main() { return llvm::sys::satisfied_auto_param_same_20::g(); }
+//== satisfied_auto_param_same_23 c++23 7 7
+//stay llvm::sys::satisfied_auto_param_same_23::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_auto_param_same_23 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_auto_param_same_23 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_auto_param_same_23_fwd.h"
+namespace llvm::sys { namespace satisfied_auto_param_same_23 { int probe(const msys::satisfied_auto_param_same_23::E&); int h(auto x) { return requires { { x } -> C; } ? 50 : 7; } int g() { return h(msys::satisfied_auto_param_same_23::E{}); } } }
+void llvm::sys::satisfied_auto_param_same_23::keep() { }
+int main() { return llvm::sys::satisfied_auto_param_same_23::g(); }
 //== control_lookup_records c++20 7 7
 namespace llvm::msys { namespace control_lookup_records { struct E { int v; }; } }
 namespace llvm::sys { namespace control_lookup_records { inline int seven(const msys::control_lookup_records::E& e) { return e.v; } } }

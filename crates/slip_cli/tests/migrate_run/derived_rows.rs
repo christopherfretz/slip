@@ -10,7 +10,8 @@
 //! `//== <name> <standard> <before> <after>`: its exit value before the move
 //! and after, `-` for an after where nothing is published, `unlinked` for a
 //! program that does not link. `//stay` lines are its lines of the policy,
-//! and `//-- <file>` begins each file of a program that has several.
+//! `//cause` lines say why the digest does not cover it, and `//-- <file>`
+//! begins each file of a program that has several.
 //!
 //! All programs of one text file are the readers of one migration of
 //! `llvm::sys` to `llvm::msys`, which costs a fraction of one migration
@@ -33,6 +34,8 @@ struct Program<'a> {
     /// `None` when nothing of the program is published.
     after: Option<Exit>,
     stay: Vec<&'a str>,
+    /// The causes of its `indeterminate` rows, sorted.
+    causes: Vec<&'a str>,
     /// By name in the tree: `<program>.cpp`, or `<program>_<file>`.
     files: Vec<(String, String)>,
 }
@@ -50,6 +53,7 @@ fn programs(fixture: &str) -> Vec<Program<'_>> {
                 before: exit(before),
                 after: (after != "-").then(|| exit(after)),
                 stay: Vec::new(),
+                causes: Vec::new(),
                 files: Vec::new(),
             });
             continue;
@@ -58,6 +62,8 @@ fn programs(fixture: &str) -> Vec<Program<'_>> {
         let Some(program) = out.last_mut() else { continue };
         if line.starts_with("//stay ") {
             program.stay.push(&line[2..]);
+        } else if let Some(cause) = line.strip_prefix("//cause ") {
+            program.causes.push(cause);
         } else if let Some(file) = line.strip_prefix("//-- ") {
             program.files.push((format!("{}_{file}", program.name), String::new()));
         } else {
@@ -214,6 +220,46 @@ fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
     assert!(wrong.is_empty(), "{tag}: {} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// The causes of the `indeterminate` rows that verify gives a program of one
+/// file when nothing in it changes.
+fn causes(root: &Path, program: &Program<'_>) -> Vec<String> {
+    let root = root.join(format!("cause-{}", program.name));
+    let [(file, text)] = &program.files[..] else { panic!("{}: several files", program.name) };
+    let (pre, post) = (root.join("pre"), root.join("post"));
+    for tree in [&pre, &post] {
+        fs::create_dir_all(tree).unwrap();
+        fs::write(tree.join(file), text).unwrap();
+    }
+    let db =
+        write_cdb_standard(&pre, oracle::oracle().as_command_word(), &[file], program.standard);
+    let slip = |command: &[&str], paths: &[(&str, &Path)]| {
+        let mut args = os(command);
+        args.extend(paths.iter().flat_map(|(flag, path)| [flag.into(), path.into()]));
+        run_slip_env(&args, None)
+    };
+    let store = root.join("store");
+    let (code, out, err) =
+        slip(&["parse", "-j", "1"], &[("--db", &db), ("--owned", &pre), ("--store", &store)]);
+    assert_eq!(code, 0, "{}: {out}\n{err}", program.name);
+    let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).expect("a plan");
+    let report = root.join("report.json");
+    slip(
+        &["verify", "-j", "1", "--findings", "1000", "--plan", plan],
+        &[("--root", &pre), ("--post", &post), ("--store", &store), ("--report", &report)],
+    );
+    let report = json::parse(&fs::read(report).unwrap()).unwrap();
+    let groups = get_field(get_field(&report, "findings").unwrap(), "groups").unwrap();
+    let Value::Array(groups) = groups else { panic!("the groups are a list") };
+    let mut causes: Vec<_> = groups
+        .iter()
+        .filter(|g| get_str(g, "kind") == Some("indeterminate"))
+        .map(|g| get_str(g, "cause").expect("a cause").to_owned())
+        .collect();
+    causes.sort();
+    causes.dedup();
+    causes
+}
+
 /// Nothing of the program is published.
 fn kept(p: &Program<'_>) -> bool {
     p.after.is_none()
@@ -259,7 +305,22 @@ fn programs_of_the_standard_library_keep_their_meaning_and_move() {
 #[test]
 fn known_lost_moves() {
     check("lost", include_str!("derived_rows/lost_moves.txt"), kept);
-    check("lost-wp616", include_str!("derived_rows/lost_indeterminate.txt"), kept);
+}
+
+/// The part of that cost that WP-616 is to give back. When a cause is gone, its
+/// programs move: they then belong to `lookup_records.txt`.
+#[test]
+fn known_lost_moves_of_uncovered_entities() {
+    let fixture = include_str!("derived_rows/lost_indeterminate.txt");
+    check("lost-wp616", fixture, kept);
+    let root = test_root("wp609-causes");
+    let programs = programs(fixture);
+    for p in programs.iter().filter(|p| !p.name.starts_with("control_")) {
+        assert!(!p.causes.is_empty(), "{}: no cause", p.name);
+        let causes = causes(&root, p);
+        println!("{}: {}: WP-616", p.name, causes.join(", "));
+        assert_eq!(causes, p.causes, "{}: WP-616 cures these", p.name);
+    }
 }
 
 /// Images that no row on an entity stops. A package that cures one moves its
