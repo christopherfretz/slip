@@ -121,7 +121,10 @@ impl Run {
         assert!(rows(ladders, "aliases").is_empty(), "{tag}: {ladders:?}");
         let refused = Value::Str("edit_set_refused:verify_rejected".into());
         let units = rows(&self.summary, "units");
-        let told = units.iter().any(|u| rows(u, "final_refusal_reasons").contains(&refused));
+        // A unit refused for a reason of its own keeps that reason only.
+        let reasons = |u: &Value| rows(u, "final_refusal_reasons").to_vec();
+        let told = units.iter().any(|u| reasons(u).contains(&refused))
+            || units.iter().all(|u| !reasons(u).is_empty());
         assert!(told, "{tag}: {units:?}");
     }
 
