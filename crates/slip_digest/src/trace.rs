@@ -601,7 +601,8 @@ fn source_point(
         let bytes = sm.text(file).as_bytes();
         Content { size: bytes.len() as u64, content: slip_model::hash::content_digest(bytes) }
     });
-    let spelled = (loc.is_macro())
+    let spelled = loc
+        .is_macro()
         .then(|| sm.offset_of(sm.spelling_loc(loc)))
         .flatten()
         .filter(|&(written, _)| written == file)
@@ -646,6 +647,8 @@ fn kind_name(k: &dyn std::fmt::Debug) -> &'static str {
 mod tests {
     use std::cell::Cell;
 
+    use slip_kiln::kiln::ast::expr::ExprKind;
+    use slip_kiln::kiln::ast::ids::ExprId;
     use slip_model::keys::RuleTable;
 
     use super::*;
@@ -777,6 +780,50 @@ int v = h(1);
             point.buffer.content,
             slip_model::hash::content_digest(sm.text(file).as_bytes())
         );
+    }
+
+    // The front end's record of where a macro's token was written counts only
+    // in the buffer of the expansion: the offset is read against that one.
+    #[test]
+    fn wp603_a_point_holds_the_written_place_only_in_its_own_buffer() {
+        let main = "#include \"h.h\"\nint value;\n#define ID(x) x\n#define PASTE(a, b) a##b\n\
+                    #define TEXT(x) #x\n#define NEAR value\nint plain = value;\n\
+                    int argument = ID(ID(value));\nint body = NEAR;\nint other = FAR;\n\
+                    int pasted = PASTE(val, ue);\nconst char *string = TEXT(value);\n";
+        // The header's offset lies inside the main file too, at another token.
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &[("main.cpp", main), ("h.h", "#define FAR value\n")],
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let at = |text: &str, inner: &str| {
+            let start = main.find(text).unwrap();
+            u64::try_from(start + main[start..].find(inner).unwrap()).unwrap()
+        };
+        let extra = slip_kiln::snippet::Extra::default();
+        let points = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let mut points = std::collections::BTreeSet::new();
+            for i in 1..=p.ast.exprs.len() {
+                let id = ExprId::try_new(u32::try_from(i).unwrap()).unwrap();
+                let node = p.ast.exprs.get(id);
+                if matches!(node.kind(), ExprKind::DeclRefExpr | ExprKind::StringLiteral) {
+                    let (_, point) = source_point(p.sm, node.loc(), &mut HashMap::new()).unwrap();
+                    points.insert((point.offset, point.spelled));
+                }
+            }
+            points
+        });
+        let expected = [
+            (at("plain = ", "value"), None),
+            (at("argument = ", "ID"), Some(at("argument = ", "value"))),
+            (at("body = ", "NEAR"), Some(at("NEAR value", "value"))),
+            (at("other = ", "FAR"), None),
+            (at("pasted = ", "PASTE"), None),
+            (at("string = ", "TEXT"), None),
+        ];
+        assert_eq!(points.unwrap(), expected.into());
     }
 
     // The field logger starts only after the strict walk, and a

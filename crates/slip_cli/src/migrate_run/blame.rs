@@ -1098,6 +1098,34 @@ mod tests {
     }
 
     #[test]
+    fn wp603_a_finding_is_placed_where_its_token_was_written_in_the_judged_search_only() {
+        let (mut survey, image, ladders, movers) = fixture();
+        let at = |offset: u64, spelled| {
+            let mut f = finding(0, offset + 1);
+            f.location.as_mut().unwrap().post.source.as_mut().unwrap().spelled = spelled;
+            f
+        };
+        // The expansion starts in the first write, the token is in the second.
+        let nearer = at(1, Some(7));
+        // The expansion starts in no write.
+        let outside = at(5, Some(7));
+        // The token is in no write, so the start of the expansion places it.
+        let unwritten = at(1, Some(6));
+        let old = Index::new(&survey, &image, &ladders, &movers);
+        let targets = [&nearer, &outside, &unwritten].map(|f| old.finding(f));
+        assert_eq!(
+            targets,
+            [Target::Edited(range(0)), Target::Unit(KEY), Target::Edited(range(0))]
+        );
+        survey.place_spelled = true;
+        let judged = Index::new(&survey, &image, &ladders, &movers);
+        let targets = [&nearer, &outside, &unwritten].map(|f| judged.finding(f));
+        assert_eq!(targets, [4, 4, 0].map(|site| Target::Edited(range(site))));
+        // A place that names no byte of its buffer names no site.
+        assert_eq!(judged.finding(&at(5, None)), Target::Unit(KEY));
+    }
+
+    #[test]
     fn wp465_conflicting_finding_sites_are_listed_unattributed_and_never_accepted() {
         let (survey, image, ladders, movers) = fixture();
         let index = Index::new(&survey, &image, &ladders, &movers);

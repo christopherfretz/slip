@@ -16,7 +16,7 @@ const STRINGIZED: &str = "#define BOTH OPEN { void f(); } WRAP(namespace legacy 
 pub(super) const LADDERS: &[&str] = &["--site-ladders"];
 
 pub(super) struct Run {
-    root: case_scratch::Scratch,
+    pub(super) root: case_scratch::Scratch,
     pub(super) summary: Value,
     pub(super) patch: String,
     /// Not written by an ordinary run which publishes nothing.
@@ -24,7 +24,8 @@ pub(super) struct Run {
 }
 
 /// Migrate `main` and `extra` (`define` is `-D` for every unit), then
-/// build a program from the sources and one from the published image.
+/// build a program from the sources and one from the published image. Both
+/// must return the same value.
 pub(super) fn migrate(
     tag: &str,
     main: &str,
@@ -33,6 +34,20 @@ pub(super) fn migrate(
     options: &[&str],
     define: Option<&str>,
 ) -> Run {
+    let (run, [before, after]) = migrate_values(tag, main, extra, policy, options, define);
+    assert_eq!(before.0, after.0, "{tag}: {}", run.patch);
+    run
+}
+
+/// As [`migrate`], returning what each program returned and wrote.
+pub(super) fn migrate_values(
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    options: &[&str],
+    define: Option<&str>,
+) -> (Run, [(i32, String); 2]) {
     let root = test_root(tag);
     let declared = root.join("declared.decl");
     let options: Vec<_> =
@@ -60,15 +75,15 @@ pub(super) fn migrate(
     // Not written when nothing is published.
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     let published = (!patch.is_empty()).then(|| root.join("vfs.json"));
-    let codes = [("sources", None), ("image", published)].map(|(image, vfs)| {
+    let values = [("sources", None), ("image", published)].map(|(image, vfs)| {
         let out = build(vfs);
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{tag} {image}: {err}\n{patch}\n{summary:?}");
-        proc::program(root.join("prog")).status().unwrap().code().unwrap()
+        let out = proc::program(root.join("prog")).output().unwrap();
+        (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap())
     });
-    assert_eq!(codes[0], codes[1], "{tag}: {patch}");
     let declared = fs::read(declared).ok().map(|raw| Declared::from_bytes(&raw).unwrap());
-    Run { root, summary, patch, declared }
+    (Run { root, summary, patch, declared }, values)
 }
 
 impl Run {
