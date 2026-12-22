@@ -1094,6 +1094,8 @@ fn wp524_corpus_target_run_normal_run_outputs_unchanged_and_pool_whole() {
             "verify_rejected": 0,
             "clang_rejected": 0,
             "unchanged": 0,
+            "unchanged_ownership": 0,
+            "unchanged_not_checked": 0,
             "indeterminate": 0
           },
           "judged": 2,

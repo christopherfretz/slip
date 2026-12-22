@@ -2362,14 +2362,19 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     neither was due to run. A unit held unedited by a pin that resolved a
     prior refusal reports that refusal.
   - `verify_rejected`: `clang` accepts and `verify` rejects (with verify's
-    cause).
+    cause), or verify rejects an unedited unit (WP-562).
   - `clang_rejected`: `verify` did not accept and `clang` rejects an image
     whose plan claimed completeness.
-  - `unchanged`: unedited with no refusal and clean round-0 parse.
+  - `unchanged`: unedited, with no refusal and a clean round-0 parse, and
+    verify accepted the unit (WP-562). With the cause `ownership`, verify
+    could not check it. `unchanged_ownership` counts those.
+  - `unchanged_not_checked`: like `unchanged`, but verify was not asked
+    about the unit (WP-562).
   - `unverified`: an observer of an admitted residue site. Its cause is
     `residue`. Clang and verify can report independent evidence for it.
   - `indeterminate`: an unmapped TU needed judging and a verdict is missing
-    or indeterminate, or a mapped TU has an indeterminate verdict. Causes
+    or indeterminate, or a mapped TU has an indeterminate verdict, or verify
+    was asked about an unedited unit and has no verdict on it (WP-562). Causes
     include `clang_report`, `verify_report` and verify's own indeterminate
     cause. Digest `unaccounted` and `unsupported` stay as diagnostic counts.
 
@@ -2468,7 +2473,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     retains the individual process maximum for existing plots. Failed runs
     record `status: "error"` and exit nonzero. History also records
     `plan_state`, `clang_failed`, and `s8_units` from the final fold. The plot
-    validates the sum of all ten totals. Older entries have zero `broken`,
+    validates the sum of all totals but `unchanged_ownership`, which is part
+    of `unchanged`. Older entries have zero `unchanged_ownership` and
+    `unchanged_not_checked` before WP-562, and zero `broken`,
     `frozen`, `clang_failed` and `s8_units` with no `plan_state`, and zero
     `verified_by_outcome` before WP-342. Its table prints `vbo%` beside
     `ver%`. It omits
@@ -2634,7 +2641,8 @@ in `verified_by_outcome`.
     `bench/history/targets` (`merge=union`). `corpus migrate`'s result and
     history are not written.
   - Last, it prints the run's line, `key=value` pairs: `target`, `commit`,
-    `kiln_pin`, `units`, `verified`, `vbo`, `unchanged`, `indet`,
+    `kiln_pin`, `units`, `verified`, `vbo`, `unchanged`,
+    `unchanged_ownership`, `unchanged_not_checked`, `indet`,
     `verify_rejected`, `refused`, `frozen`, `broken`, `unjudged` (when
     present), `wrong`, `status`, `stop_reason`, `rounds`, `movers` (round 1
     `->` final), `moved` (`movers_final / movers_round1`, a percentage with
@@ -2788,8 +2796,8 @@ migration and compares them test by test (WP-399, generalising WP-364's
   out. A test whose outcome differs, or that one side lacks, is:
   `declared` when `expected_diff` names `<binary>:<test>`; otherwise
   `wrong` when every closure unit of the binary is `verified`,
-  `verified_by_outcome` or `unchanged` (a unit kept out of the migration,
-  excluded or without a database entry, excuses nothing); otherwise a
+  `verified_by_outcome`, `unchanged` or `unchanged_not_checked` (a unit kept
+  out of the migration, excluded or without a database entry, excuses nothing); otherwise a
   plain difference. A migrated binary that fails to build makes each of
   its tests a plain difference, never `wrong`, never `same`; one that
   builds and writes no report is a difference on each test, `wrong` on

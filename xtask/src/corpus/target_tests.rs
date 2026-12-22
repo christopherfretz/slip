@@ -43,7 +43,8 @@ pub const CACHE_VERSION: &str = "slip-baseline-cache 3";
 /// The outcomes of a unit that verify accepted or that the migration did not
 /// edit: a test difference in a binary made only of such units (and of
 /// units the migration did not select) is `wrong` (design §2, class T1).
-pub const ACCEPTED: [&str; 3] = ["verified", "verified_by_outcome", "unchanged"];
+pub const ACCEPTED: [&str; 4] =
+    ["verified", "verified_by_outcome", "unchanged", "unchanged_not_checked"];
 
 /// One test binary's link closure.
 #[derive(Debug, Clone, PartialEq, Eq)]

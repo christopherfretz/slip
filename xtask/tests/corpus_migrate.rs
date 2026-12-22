@@ -14,6 +14,8 @@ mod accepted_sites;
 #[path = "common/ci_support.rs"]
 mod ci_support;
 mod common;
+#[path = "corpus_migrate/unedited.rs"]
+mod unedited;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -1125,7 +1127,9 @@ fn corpus_migrate_all_six_outcomes_readonly_source_and_append_only_history() {
     assert_eq!(get_u64(totals, "refused"), Some(1));
     assert_eq!(get_u64(totals, "verify_rejected"), Some(1));
     assert_eq!(get_u64(totals, "clang_rejected"), Some(1));
-    assert_eq!(get_u64(totals, "unchanged"), Some(1));
+    // Without the closed world verify is asked about the edited units only.
+    assert_eq!(get_u64(totals, "unchanged"), Some(0));
+    assert_eq!(get_u64(totals, "unchanged_not_checked"), Some(1));
     assert_eq!(get_u64(totals, "indeterminate"), Some(1));
 
     // Verify no absolute corpus path leaks into result JSON `selection` or `units`.
@@ -1697,7 +1701,7 @@ fn classify_unit_covers_mapped_observer_outcomes() {
             verify: None,
         })
         .0,
-        UnitOutcome::Unchanged
+        UnitOutcome::UnchangedNotChecked
     );
     assert_eq!(
         classify_unit(&UnitEvidence {
@@ -1860,6 +1864,8 @@ fn history_parser_handles_blank_lines_and_rejects_corrupt_jsonl() {
             verify_rejected: 0,
             clang_rejected: 1,
             unchanged: 0,
+            unchanged_ownership: 0,
+            unchanged_not_checked: 0,
             indeterminate: 0,
             unjudged: 0,
             unverified: 0,
@@ -4374,7 +4380,10 @@ fn unedited_pin_preserves_the_resolved_refusal_cause() {
     assert_eq!(get_field(held, "outcome").and_then(Value::as_str), Some("refused"));
     assert_eq!(get_field(held, "cause").and_then(Value::as_str), Some("stay_not_honoured"));
     let untouched = row_named(&result, "main", "unchanged_tu.cpp");
-    assert_eq!(get_field(untouched, "outcome").and_then(Value::as_str), Some("unchanged"));
+    assert_eq!(
+        get_field(untouched, "outcome").and_then(Value::as_str),
+        Some("unchanged_not_checked")
+    );
 }
 
 #[test]
@@ -5603,7 +5612,8 @@ fn target_run_plan_only_runs_no_judge() {
     assert_eq!(get_u64(totals, "total"), Some(6));
     assert_eq!(get_u64(totals, "unjudged"), Some(4));
     assert_eq!(get_u64(totals, "refused"), Some(1));
-    assert_eq!(get_u64(totals, "unchanged"), Some(1));
+    assert_eq!(get_u64(totals, "unchanged"), Some(0));
+    assert_eq!(get_u64(totals, "unchanged_not_checked"), Some(1), "no judge ran");
     assert_eq!(get_u64(totals, "verified"), Some(0));
     assert_eq!(get_field(&doc, "plan_only"), Some(&Value::Bool(true)));
     let history = fs::read_to_string(fx.repo.join("curves/mini-all.jsonl")).unwrap();

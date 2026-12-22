@@ -138,6 +138,9 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
             verify_rejected: required("verify_rejected")?,
             clang_rejected: required("clang_rejected")?,
             unchanged: required("unchanged")?,
+            // WP-562: before it `unchanged` held these too.
+            unchanged_ownership: added_total("unchanged_ownership")?,
+            unchanged_not_checked: added_total("unchanged_not_checked")?,
             indeterminate: required("indeterminate")?,
             // A `--plan-only` target run (`spec/harness.md` §6.6.1).
             unjudged: added_total("unjudged")?,
@@ -153,6 +156,7 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
             totals.verify_rejected,
             totals.clang_rejected,
             totals.unchanged,
+            totals.unchanged_not_checked,
             totals.indeterminate,
             totals.unjudged,
             totals.unverified,
@@ -244,7 +248,7 @@ pub fn render_table(corpus: &str, points: &[HistoryPoint]) -> String {
             p.pct(p.totals.refused),
             p.pct(p.totals.verify_rejected),
             p.pct(p.totals.clang_rejected),
-            p.totals.unchanged,
+            p.totals.unchanged + p.totals.unchanged_not_checked,
             p.totals.indeterminate,
             p.wall_secs(),
             p.peak_rss_mib(),

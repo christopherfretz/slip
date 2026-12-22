@@ -1300,6 +1300,10 @@ fn ladder_fields(point: &Value, put: &mut impl FnMut(&'static str, Option<String
     }
 }
 
+/// The totals that a point can lack. The line leaves them out then.
+const ADDED_TOTALS: [&str; 4] =
+    ["unjudged", "unverified", "unchanged_ownership", "unchanged_not_checked"];
+
 /// The text line of a run (`spec/harness.md` §6.6.1), from its history
 /// point and its result file.
 pub fn line(point: &Value, result: Option<&Value>) -> String {
@@ -1318,6 +1322,8 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
         ("verified", "verified"),
         ("vbo", "verified_by_outcome"),
         ("unchanged", "unchanged"),
+        ("unchanged_ownership", "unchanged_ownership"),
+        ("unchanged_not_checked", "unchanged_not_checked"),
         ("indet", "indeterminate"),
         ("verify_rejected", "verify_rejected"),
         ("refused", "refused"),
@@ -1328,7 +1334,7 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
         ("wrong", "wrong"),
     ] {
         let n = num(&totals, key);
-        if matches!(key, "unjudged" | "unverified") && n.is_none() {
+        if n.is_none() && ADDED_TOTALS.contains(&key) {
             continue;
         }
         // A target's tests add the differences on accepted code to `wrong`

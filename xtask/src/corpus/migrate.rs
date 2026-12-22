@@ -219,6 +219,8 @@ pub enum UnitOutcome {
     VerifyRejected,
     ClangRejected,
     Unchanged,
+    /// Unedited, and verify was not asked about it.
+    UnchangedNotChecked,
     Indeterminate,
     /// The migration admitted residue observed by this unit.
     Unverified,
@@ -239,6 +241,7 @@ impl UnitOutcome {
             UnitOutcome::VerifyRejected => "verify_rejected",
             UnitOutcome::ClangRejected => "clang_rejected",
             UnitOutcome::Unchanged => "unchanged",
+            UnitOutcome::UnchangedNotChecked => "unchanged_not_checked",
             UnitOutcome::Indeterminate => "indeterminate",
             UnitOutcome::Unverified => "unverified",
             UnitOutcome::Unjudged => "unjudged",
@@ -259,6 +262,9 @@ pub struct OutcomeTotals {
     pub verify_rejected: u64,
     pub clang_rejected: u64,
     pub unchanged: u64,
+    pub unchanged_not_checked: u64,
+    /// The part of `unchanged` that verify could not check: not in [`Self::sum`].
+    pub unchanged_ownership: u64,
     pub indeterminate: u64,
     pub unverified: u64,
     /// Only a `--plan-only` run has any; written only when not zero.
@@ -277,6 +283,7 @@ impl OutcomeTotals {
             + self.verify_rejected
             + self.clang_rejected
             + self.unchanged
+            + self.unchanged_not_checked
             + self.indeterminate
             + self.unverified
             + self.unjudged
@@ -312,6 +319,10 @@ pub enum VerifyVerdict {
     Rejected {
         cause: String,
     },
+    /// The comparison is clean, and all that is against the observer is a
+    /// skipped group that could hide owned content (`agreement.ownership_pending`,
+    /// `spec/verify.md` §9.3).
+    OwnershipPending,
     Indeterminate {
         cause: String,
     },
@@ -369,24 +380,29 @@ pub fn classify_unit(ev: &UnitEvidence<'_>) -> (UnitOutcome, Option<String>) {
         _ => {}
     }
     let needs_judges = needs_judges(ev.edited, ev.round0_status);
+    let pending = VerifyVerdict::Rejected { cause: OWNERSHIP_PENDING.to_owned() };
+    let verify = match ev.verify {
+        Some(VerifyVerdict::OwnershipPending) if needs_judges => Some(&pending),
+        verify => verify,
+    };
     if ev.final_map_failed || ev.frozen || ev.round0_status != "ok" {
         if let Some(ClangVerdict::Rejected { detail }) = ev.clang {
             return (UnitOutcome::Broken, Some(format!("clang:{}", clang_detail(detail))));
         }
-        if let Some(VerifyVerdict::Rejected { cause }) = ev.verify {
+        if let Some(VerifyVerdict::Rejected { cause }) = verify {
             return (UnitOutcome::Broken, Some(format!("verify:{cause}")));
         }
         if ev.frozen
-            && ((!needs_judges && ev.clang.is_none() && ev.verify.is_none())
+            && (!needs_judges
                 || matches!(
-                    (ev.clang, ev.verify),
+                    (ev.clang, verify),
                     (Some(ClangVerdict::Accepted), Some(VerifyVerdict::Accepted))
                 ))
         {
             return (UnitOutcome::Frozen, ev.frozen_map_cause.map(str::to_owned));
         }
         if needs_judges {
-            let cause = match (ev.clang, ev.verify) {
+            let cause = match (ev.clang, verify) {
                 (_, None) => Some("verify_report"),
                 (None, _) => Some("clang_report"),
                 (
@@ -407,16 +423,10 @@ pub fn classify_unit(ev: &UnitEvidence<'_>) -> (UnitOutcome, Option<String>) {
         return (UnitOutcome::Refused, Some("map_incomplete".to_owned()));
     }
     if !ev.edited {
-        if let Some(reason) = ev.refusal_reasons.first() {
-            return (UnitOutcome::Refused, Some(reason.clone()));
-        }
-        if ev.round0_status != "ok" {
-            return (UnitOutcome::Refused, Some(format!("unparsed:{}", ev.round0_status)));
-        }
-        return (UnitOutcome::Unchanged, None);
+        return classify_unedited(ev, verify);
     }
 
-    match (ev.clang, ev.verify) {
+    match (ev.clang, verify) {
         (_, None) => (UnitOutcome::Indeterminate, Some("verify_report".to_owned())),
         (Some(ClangVerdict::Accepted), Some(VerifyVerdict::Accepted)) => {
             (UnitOutcome::Verified, None)
@@ -437,9 +447,37 @@ pub fn classify_unit(ev: &UnitEvidence<'_>) -> (UnitOutcome, Option<String>) {
         (Some(ClangVerdict::Accepted), Some(VerifyVerdict::Indeterminate { cause })) => {
             (UnitOutcome::Indeterminate, Some(cause.clone()))
         }
-        (_, Some(VerifyVerdict::UnverifiedResidue { .. })) => {
-            unreachable!("residue was classified first")
+        (_, Some(VerifyVerdict::UnverifiedResidue { .. } | VerifyVerdict::OwnershipPending)) => {
+            unreachable!("classified or replaced first")
         }
+    }
+}
+
+/// A mapped unit that reads what it read before the migration. Verify can
+/// still reject it for what the rest of the image does, and a refusal of an
+/// earlier round does not explain that.
+fn classify_unedited(
+    ev: &UnitEvidence<'_>,
+    verify: Option<&VerifyVerdict>,
+) -> (UnitOutcome, Option<String>) {
+    if let Some(VerifyVerdict::Rejected { cause }) = verify {
+        return (UnitOutcome::VerifyRejected, Some(cause.clone()));
+    }
+    if let Some(reason) = ev.refusal_reasons.first() {
+        return (UnitOutcome::Refused, Some(reason.clone()));
+    }
+    if ev.round0_status != "ok" {
+        return (UnitOutcome::Refused, Some(format!("unparsed:{}", ev.round0_status)));
+    }
+    match verify {
+        Some(VerifyVerdict::Indeterminate { cause }) => {
+            (UnitOutcome::Indeterminate, Some(cause.clone()))
+        }
+        Some(VerifyVerdict::OwnershipPending) => {
+            (UnitOutcome::Unchanged, Some(UNCHANGED_OWNERSHIP.to_owned()))
+        }
+        Some(_) => (UnitOutcome::Unchanged, None),
+        None => (UnitOutcome::UnchangedNotChecked, None),
     }
 }
 
@@ -452,6 +490,11 @@ pub fn wrong_by_outcome(units: &[UnitResult]) -> u64 {
         .filter(|u| u.cause.as_deref().is_some_and(|c| c.starts_with(WRONG_BY_OUTCOME)))
         .count() as u64
 }
+
+const OWNERSHIP_PENDING: &str = "ownership_pending";
+
+/// The cause of an `unchanged` unit that verify could not check.
+pub const UNCHANGED_OWNERSHIP: &str = "ownership";
 
 /// The cause prefix of a `wrong` unit that verify accepted only by outcome.
 pub const WRONG_BY_OUTCOME: &str = "verified_by_outcome:";
@@ -486,7 +529,12 @@ pub fn tally_outcomes(units: &[UnitResult]) -> Result<OutcomeTotals, String> {
             UnitOutcome::Refused => totals.refused += 1,
             UnitOutcome::VerifyRejected => totals.verify_rejected += 1,
             UnitOutcome::ClangRejected => totals.clang_rejected += 1,
-            UnitOutcome::Unchanged => totals.unchanged += 1,
+            UnitOutcome::Unchanged => {
+                totals.unchanged += 1;
+                totals.unchanged_ownership +=
+                    u64::from(u.cause.as_deref() == Some(UNCHANGED_OWNERSHIP));
+            }
+            UnitOutcome::UnchangedNotChecked => totals.unchanged_not_checked += 1,
             UnitOutcome::Indeterminate => totals.indeterminate += 1,
             UnitOutcome::Unverified => totals.unverified += 1,
             UnitOutcome::Unjudged => totals.unjudged += 1,
@@ -1530,6 +1578,8 @@ fn execute_run(
     // ----- Step 2b: verify judge (`slip verify` on pre-image vs overlay) -----
     let verify_start = Instant::now();
     let mut verify_verdicts: BTreeMap<String, VerifyVerdict> = BTreeMap::new();
+    // Whether verify was asked about every unit, not only the judged ones.
+    let mut asked_all = false;
     let mut verify_rss = RssPeaks::default();
     let mut kept: Option<KeptCounts> = None;
     let mut verify_cause_totals: Option<VerifyCauses> = None;
@@ -1583,9 +1633,7 @@ fn execute_run(
             .inspect_err(|_| say(out, &no_verdict_line(&all_units)))
             .map_err(ExecuteFailure::UnlistedFiles)?;
             verify_verdicts = verdicts;
-            let judged: BTreeSet<_> = judged_units.iter().map(|u| u.observer.as_str()).collect();
-            verify_verdicts
-                .retain(|id, verdict| judged.contains(id.as_str()) || verdict.is_residue());
+            asked_all = true;
             kept = Some(asked::kept_counts(&report)?);
             verify_cause_totals = Some(verify_causes(&report)?);
             verify_blame_totals = Some(verify_blame(&report)?);
@@ -1626,11 +1674,9 @@ fn execute_run(
             Digest::from_hex(ov_hex).ok_or_else(|| format!("invalid overlay digest: {ov_hex}"))?;
         // Post-image readers can be affected even if the pre-image did not
         // mark them edited. Verify the whole selection for an admitted site.
-        let verify_units = if plan.closed_world || has_residue || has_judge_sites {
-            summary.units.iter().collect::<Vec<_>>()
-        } else {
-            judged_units.clone()
-        };
+        asked_all = plan.closed_world || has_residue || has_judge_sites;
+        let verify_units =
+            if asked_all { summary.units.iter().collect::<Vec<_>>() } else { judged_units.clone() };
         say(out, &format!("step verify: started ({} unit(s))", verify_units.len()));
 
         // Run `slip parse` into a clean verify-store (RuleTable::empty pre-image).
@@ -1797,9 +1843,6 @@ fn execute_run(
                 verify_verdicts.clear();
                 continue;
             }
-            let judged: BTreeSet<_> = judged_units.iter().map(|u| u.observer.as_str()).collect();
-            verify_verdicts
-                .retain(|id, verdict| judged.contains(id.as_str()) || verdict.is_residue());
             kept = Some(asked::kept_counts(&report)?);
             verify_cause_totals = Some(verify_causes(&report)?);
             verify_blame_totals = Some(verify_blame(&report)?);
@@ -1842,9 +1885,15 @@ fn execute_run(
     // The ordinary sound-plan checks still apply to all other observers.
     let sound_plan = matches!(summary.plan_state.as_str(), "complete" | "partial" | "residue");
     let summary_residue = VerifyVerdict::UnverifiedResidue { independent: None };
+    // The report withholds every acceptance when the run as a whole failed.
+    let withheld = VerifyVerdict::Indeterminate { cause: "verify_report".to_owned() };
     for u in &summary.units {
         let verify = verify_verdicts.get(&u.observer).or_else(|| {
-            summary.residue.observers.contains(&u.observer).then_some(&summary_residue)
+            if summary.residue.observers.contains(&u.observer) {
+                Some(&summary_residue)
+            } else {
+                (asked_all && !needs_judges(u.edited, &u.round0_status)).then_some(&withheld)
+            }
         });
         let ev = UnitEvidence {
             edited: u.edited,
@@ -1858,7 +1907,14 @@ fn execute_run(
             verify,
         };
         if ev.clang.is_some()
-            && matches!(ev.verify, Some(VerifyVerdict::Accepted | VerifyVerdict::Rejected { .. }))
+            && matches!(
+                ev.verify,
+                Some(
+                    VerifyVerdict::Accepted
+                        | VerifyVerdict::Rejected { .. }
+                        | VerifyVerdict::OwnershipPending
+                )
+            )
         {
             judged += 1;
         }
@@ -1922,7 +1978,8 @@ fn execute_run(
     let assumptions_status = assumptions_status_text(summary.assumptions.as_ref());
     let mut outcomes_line = format!(
         "outcomes (total={}): moved={} wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
-         refused={} verify_rejected={} clang_rejected={} unchanged={} indeterminate={} \
+         refused={} verify_rejected={} clang_rejected={} unchanged={} unchanged_ownership={} \
+         unchanged_not_checked={} indeterminate={} \
          clang_failed={clang_failed} wrong_by_outcome={wrong_by_outcome} unobserved={} unread_headers={} {}{judge_label}",
         totals.total,
         summary.pins.moved_text(),
@@ -1935,6 +1992,8 @@ fn execute_run(
         totals.verify_rejected,
         totals.clang_rejected,
         totals.unchanged,
+        totals.unchanged_ownership,
+        totals.unchanged_not_checked,
         totals.indeterminate,
         summary.unobserved_files.len(),
         summary.unread_owned_headers.len(),
@@ -3273,16 +3332,22 @@ fn parse_report_outcomes(
         ensure(matches!(agreement, Value::Object(_)), || {
             "`agreement` is not an object".to_owned()
         })?;
-        for name in ["stale", "ownership_pending"] {
+        for name in ["stale", OWNERSHIP_PENDING] {
             let Some(entries) = get_field(agreement, name) else { continue };
             units.rows(&format!("agreement.{name}"), entries, |observer, _| {
                 ensure(units.has(observer), || "it was not selected".to_owned())?;
                 has_rejection = true;
-                if !verdicts.get(observer).is_some_and(VerifyVerdict::is_residue) {
-                    verdicts.insert(
-                        observer.to_owned(),
-                        VerifyVerdict::Rejected { cause: name.to_owned() },
-                    );
+                let prior = verdicts.get(observer);
+                if !prior.is_some_and(VerifyVerdict::is_residue) {
+                    let verdict = if name == OWNERSHIP_PENDING
+                        && prior.is_none()
+                        && ownership_is_settled(report, counts)
+                    {
+                        VerifyVerdict::OwnershipPending
+                    } else {
+                        VerifyVerdict::Rejected { cause: name.to_owned() }
+                    };
+                    verdicts.insert(observer.to_owned(), verdict);
                 }
                 Ok(())
             })?;
@@ -3311,6 +3376,21 @@ fn parse_report_outcomes(
         }
     }
     Ok(verdicts)
+}
+
+/// Whether the run's ownership fold has no finding of its own: a conflict, an
+/// unkeyable entry or a compared observer it lacks puts `ownership` on every
+/// observer (`spec/verify.md` §9.6).
+fn ownership_is_settled(report: &Value, counts: &Value) -> bool {
+    let Some(ownership) = get_field(report, "ownership") else { return false };
+    let none = |list| get_field(ownership, list).and_then(|l| get_u64(l, "total")) == Some(0);
+    let compared = ["verified", "unchanged", "mismatch"]
+        .into_iter()
+        .try_fold(0u64, |sum, state| sum.checked_add(get_u64(counts, state)?));
+    none("conflicts")
+        && none("unkeyable")
+        && compared.is_some()
+        && get_u64(ownership, "observers") == compared
 }
 
 /// The run's own verdict has to follow from its rows.
@@ -3425,6 +3505,13 @@ fn migration_verdict(
         }
         ("unverified", Some(v @ VerifyVerdict::UnverifiedResidue { .. })) if residue => v,
         ("unverified", Some(v @ VerifyVerdict::Rejected { .. })) if explained => v,
+        ("unverified", Some(VerifyVerdict::OwnershipPending)) if explained => {
+            if reasons == ["ownership"] {
+                VerifyVerdict::OwnershipPending
+            } else {
+                VerifyVerdict::Rejected { cause: OWNERSHIP_PENDING.to_owned() }
+            }
+        }
         ("unverified", _) if explained => {
             let cause = reasons.join(",");
             if reasons.contains(&"site_refuted") {
@@ -4333,6 +4420,8 @@ fn totals_json(t: &OutcomeTotals) -> Value {
         ("verify_rejected", u64_val(t.verify_rejected)),
         ("clang_rejected", u64_val(t.clang_rejected)),
         ("unchanged", u64_val(t.unchanged)),
+        ("unchanged_ownership", u64_val(t.unchanged_ownership)),
+        ("unchanged_not_checked", u64_val(t.unchanged_not_checked)),
         ("indeterminate", u64_val(t.indeterminate)),
     ];
     // The curve never has one, and its lines stay as they were.
