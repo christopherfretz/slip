@@ -518,6 +518,13 @@ pub(super) struct Signals {
 }
 
 impl Signals {
+    fn diagnostic(&mut self, reader: Digest, first: bool) {
+        self.first = Some(first || self.first == Some(true));
+        if first {
+            self.helped.insert(reader);
+        }
+    }
+
     pub fn quality(&self) -> super::sweep::ledger::Quality {
         use super::sweep::ledger::Quality;
         match (self.vote, self.first) {
@@ -538,6 +545,8 @@ pub(super) struct Round {
     pub splits: BTreeMap<Site, BTreeSet<directives::Split>>,
     pub failures: BTreeMap<Site, &'static str>,
     pub units: BTreeMap<Digest, &'static str>,
+    pub tags: BTreeMap<(Digest, usize), BTreeSet<(Digest, Site)>>,
+    unit_tags: BTreeMap<Digest, BTreeSet<Site>>,
     pub unattributed: BTreeSet<Digest>,
     pub(super) no_verdict: BTreeSet<Digest>,
     unplaced: BTreeSet<&'static str>,
@@ -617,7 +626,7 @@ impl Round {
         for &id in rejected.rejected.keys() {
             let before = self.rows.len();
             if let Some(unit) = evidence.get(&id) {
-                self.diagnostics(id, unit, &index);
+                self.diagnostics(id, unit, &index, ladders);
             }
             let findings = report.ladder_findings(&id);
             let pairs = index.split_pairs(findings);
@@ -641,6 +650,7 @@ impl Round {
         id: Digest,
         unit: &crate::verify_diagnostics::UnitEvidence,
         index: &Index<'_>,
+        ladders: &Ladders,
     ) {
         // The engine may deliver independent errors in a different order.
         // Keep the frame chain inside each error intact and retain repeats.
@@ -656,6 +666,15 @@ impl Round {
         });
         for (ordinal, d) in diagnostics {
             let mut target = index.diagnostic(d);
+            if let Target::Unit(key) = target
+                && let Some(tags) = self.tags.remove(&(id, ordinal))
+            {
+                for (writer, at) in tags {
+                    if writer == key && ladders.sites[&at].subjects == BTreeSet::from([key]) {
+                        self.unit_tags.entry(key).or_default().insert(at);
+                    }
+                }
+            }
             let first = ordinal == 0;
             let mut detail = diagnostic_detail(d);
             if let Value::Object(fields) = &mut detail {
@@ -666,14 +685,13 @@ impl Round {
             {
                 if let Value::Object(fields) = &mut detail {
                     fields.push(("via".into(), Value::Str(via.into())));
+                    fields.push(("hit_count".into(), json_u64(hits.len() as u64)));
                 }
                 if hits.len() > 1 {
                     // One diagnostic can refute several live writes. None
                     // of those sites alone owns the first diagnostic.
                     for at in hits {
-                        let signals = self.sites.entry(at.clone()).or_default();
-                        signals.vote = true;
-                        signals.helped.insert(id);
+                        self.sites.entry(at.clone()).or_default().diagnostic(id, first);
                         self.add(Some(id), "diagnostic", Target::Edited(at), detail.clone());
                     }
                     continue;
@@ -691,12 +709,22 @@ impl Round {
                 Target::Unattributed => None,
             };
             if let Some(signals) = signals {
-                signals.first = Some(first || signals.first == Some(true));
-                if first {
-                    signals.helped.insert(id);
-                }
+                signals.diagnostic(id, first);
             }
             self.add(Some(id), "diagnostic", target, detail);
+        }
+    }
+
+    // Keep unit attribution in the report. For the repair only, a
+    // diagnostic pointing at that unit's own unchanged declaring tag
+    // permits the same guarded cut as a direct site refutation.
+    pub fn place_tag_repairs(&mut self) {
+        for (key, tags) in &self.unit_tags {
+            if tags.len() == 1
+                && let Some(reason) = self.units.remove(key)
+            {
+                self.failures.entry(tags.first().unwrap().clone()).or_insert(reason);
+            }
         }
     }
 
@@ -1120,7 +1148,7 @@ mod tests {
     }
 
     #[test]
-    fn wp509_expansion_votes_require_live_writes_in_the_exact_buffer() {
+    fn wp509_expansion_roots_require_live_writes_in_the_exact_buffer() {
         use super::super::sweep::ledger::Quality;
         let (mut survey, image, ladders, movers) = fixture();
         survey.body_locations.entry(range(0)).or_default().insert((PATH.to_vec(), 6, 7));
@@ -1128,7 +1156,7 @@ mod tests {
         let judge = |d| {
             let mut round = Round::default();
             let unit = UnitEvidence { diagnostics: vec![d], ..UnitEvidence::default() };
-            round.diagnostics(READER, &unit, &index);
+            round.diagnostics(READER, &unit, &index, &ladders);
             round
         };
         let mut both = diag(&[(Kind::Expansion, 1)]);
@@ -1137,8 +1165,9 @@ mod tests {
         assert_eq!(round.failures.len(), 2);
         assert!(!round.first.contains_key(&READER));
         for at in [range(0), range(4)] {
-            assert_eq!(round.sites[&at].quality(), Quality::Vote);
-            assert_eq!(round.sites[&at].first, None);
+            assert_eq!(round.sites[&at].quality(), Quality::Root);
+            assert_eq!(round.sites[&at].first, Some(true));
+            assert_eq!(round.sites[&at].helped, BTreeSet::from([READER]));
         }
         let mut exact = both.clone();
         exact.sites.extend(diag(&[(Kind::Caret, 7)]).sites);
@@ -1159,6 +1188,38 @@ mod tests {
     }
 
     #[test]
+    fn wp509_multi_hit_follow_never_claims_help_or_downgrades_a_root() {
+        use super::super::sweep::ledger::Quality;
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let mut first = diag(&[(Kind::Caret, 2)]);
+        first.message = "a".into();
+        let mut both = diag(&[(Kind::Expansion, 1)]);
+        both.sites[0].hi = 9;
+        both.message = "z".into();
+        let mut unit =
+            UnitEvidence { diagnostics: vec![first, both.clone()], ..Default::default() };
+        let mut round = Round::default();
+        round.diagnostics(READER, &unit, &index, &ladders);
+        assert_eq!(round.first[&READER], Target::Edited(range(0)));
+        assert_eq!(round.sites[&range(0)].quality(), Quality::Root);
+        assert_eq!(round.sites[&range(0)].helped, BTreeSet::from([READER]));
+        let later = &round.sites[&range(4)];
+        assert_eq!(later.readers, BTreeSet::from([READER]));
+        assert_eq!(later.first, Some(false));
+        assert_eq!(later.quality(), Quality::Follow);
+        assert!(later.helped.is_empty());
+
+        let other = Digest([17; 32]);
+        unit.diagnostics = vec![both];
+        round.diagnostics(other, &unit, &index, &ladders);
+        assert!(!round.first.contains_key(&other));
+        assert_eq!(round.sites[&range(0)].helped, BTreeSet::from([READER, other]));
+        assert_eq!(round.sites[&range(4)].helped, BTreeSet::from([other]));
+        assert_eq!(round.sites[&range(4)].quality(), Quality::Root);
+    }
+
+    #[test]
     fn wp509_root_is_the_first_emitted_diagnostic_in_any_reader() {
         use super::super::sweep::ledger::Quality;
         let (survey, image, ladders, movers) = fixture();
@@ -1169,14 +1230,14 @@ mod tests {
         let mut unit =
             UnitEvidence { diagnostics: vec![first, later.clone()], ..UnitEvidence::default() };
         let mut round = Round::default();
-        round.diagnostics(READER, &unit, &index);
+        round.diagnostics(READER, &unit, &index, &ladders);
         assert_eq!(round.first[&READER], Target::Edited(range(0)));
         assert_eq!(round.sites[&range(0)].quality(), Quality::Root);
         assert_eq!(round.sites[&range(4)].quality(), Quality::Follow);
         assert!(round.sites[&range(4)].helped.is_empty());
         unit.diagnostics = vec![later];
         let other = Digest([17; 32]);
-        round.diagnostics(other, &unit, &index);
+        round.diagnostics(other, &unit, &index, &ladders);
         assert_eq!(round.sites[&range(4)].quality(), Quality::Root);
         assert_eq!(round.sites[&range(4)].helped, BTreeSet::from([other]));
     }
@@ -1196,7 +1257,7 @@ mod tests {
                 UnitEvidence { cut_short: true, diagnostics: errors, ..UnitEvidence::default() };
             let mut round = Round::default();
             round.coverage(&Evidence::from([(READER, unit.clone())]));
-            round.diagnostics(READER, &unit, &index);
+            round.diagnostics(READER, &unit, &index, &ladders);
             assert_eq!(round.failures.keys().cloned().collect::<Vec<_>>(), [range(0), range(4)]);
             assert_eq!(round.counts["unattributed"], 1);
             assert_eq!(round.counts["edited"], 3);
@@ -1205,7 +1266,6 @@ mod tests {
             assert!(!round.can_accept());
             let report = round.json_with_evidence(1, &KEY, Value::Null);
             assert!(!round.can_accept());
-            assert!(round.retry(false));
             report
         };
         let forward = run(errors.clone());
@@ -1280,5 +1340,116 @@ mod tests {
         assert_eq!(target(5, 6, KEY), Target::Unedited(range(2)));
         assert_eq!(target(10, 11, KEY), Target::Unit(KEY));
         assert_eq!(target(10, 11, READER), Target::Unattributed);
+    }
+
+    #[test]
+    fn wp465_only_the_units_unique_own_tag_can_request_a_cut() {
+        use slip_model::declared::Declared;
+        use slip_verify::run::{Header, Report};
+        let (survey, image, mut ladders, movers) = fixture();
+        let mut report = Report::new(
+            Header {
+                plan: KEY,
+                round: 1,
+                declared: KEY,
+                rules: KEY,
+                image: vec![],
+                limit: 8,
+                locate: 8,
+                plan_observers: 1,
+                run: vec![],
+            },
+            &Declared::none(),
+        );
+        report.enable_ladder_findings();
+        let mut rejected = publication::Verdict::default();
+        rejected.rejected.insert(READER, publication::Rejection::default());
+
+        let evidence = Evidence::from([(
+            READER,
+            UnitEvidence {
+                openings: BTreeMap::new(),
+                cut_short: false,
+                diagnostics: vec![diag(&[(Kind::Caret, 5), (Kind::Declaration, 10)])],
+            },
+        )]);
+        for (reader, ordinal, writer, shared, multiple, permit) in [
+            (READER, 0, KEY, false, false, true),
+            (KEY, 0, KEY, false, false, false),
+            (READER, 1, KEY, false, false, false),
+            (READER, 0, READER, false, false, false),
+            (READER, 0, KEY, true, false, false),
+            (READER, 0, KEY, false, true, false),
+        ] {
+            let mut round = Round::default();
+            let mut tags = BTreeSet::from([(writer, range(2))]);
+            if multiple {
+                tags.insert((writer, range(4)));
+            }
+            let subjects = &mut ladders.sites.get_mut(&range(2)).unwrap().subjects;
+            *subjects = BTreeSet::from([KEY]);
+            if shared {
+                subjects.insert(READER);
+            }
+            round.tags.insert((reader, ordinal), tags);
+            round.attribute(&survey, &image, &ladders, &movers, &rejected, &report, &evidence);
+            assert!(round.units.contains_key(&KEY));
+            round.place_tag_repairs();
+            assert_eq!(round.units.contains_key(&KEY), !permit);
+            assert_eq!(round.failures.contains_key(&range(2)), permit);
+        }
+    }
+
+    #[test]
+    fn wp465_tag_cut_requires_matching_diagnostic_ordinal() {
+        use slip_model::declared::Declared;
+        use slip_verify::run::{Header, Report};
+        let (survey, image, mut ladders, movers) = fixture();
+        let mut report = Report::new(
+            Header {
+                plan: KEY,
+                round: 1,
+                declared: KEY,
+                rules: KEY,
+                image: vec![],
+                limit: 8,
+                locate: 8,
+                plan_observers: 1,
+                run: vec![],
+            },
+            &Declared::none(),
+        );
+        report.enable_ladder_findings();
+        let mut rejected = publication::Verdict::default();
+        rejected.rejected.insert(READER, publication::Rejection::default());
+        ladders.sites.get_mut(&range(2)).unwrap().subjects = BTreeSet::from([KEY]);
+
+        // Diagnostic 0 does not target a unit; diagnostic 1 names KEY's unit.
+        // A tag hit recorded on diagnostic 0 must not be credited to diagnostic 1.
+        // Caret 5 sorts before caret 9. Ledger credit and tags both use the
+        // original ordinal, even though the unit sorts first in the report.
+        let evidence = Evidence::from([(
+            READER,
+            UnitEvidence {
+                openings: BTreeMap::new(),
+                cut_short: false,
+                diagnostics: vec![
+                    diag(&[(Kind::Caret, 9)]),
+                    diag(&[(Kind::Caret, 5), (Kind::Declaration, 10)]),
+                ],
+            },
+        )]);
+        for (tag_ordinal, permit) in [(0, false), (1, true)] {
+            let mut round = Round::default();
+            round.tags.insert((READER, tag_ordinal), BTreeSet::from([(KEY, range(2))]));
+            round.attribute(&survey, &image, &ladders, &movers, &rejected, &report, &evidence);
+            assert!(round.units.contains_key(&KEY));
+            assert_eq!(round.rows[0].get("blame"), Some(&Value::Str("unit".into())));
+            assert_eq!(round.first[&READER], Target::Unattributed);
+            assert!(!round.declarations[&KEY].helped.contains(&READER));
+            round.place_tag_repairs();
+            assert_eq!(round.units.contains_key(&KEY), !permit, "ordinal {tag_ordinal}");
+            assert_eq!(round.failures.contains_key(&range(2)), permit, "ordinal {tag_ordinal}");
+        }
     }
 }

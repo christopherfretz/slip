@@ -415,7 +415,8 @@ fn collect_excluded(
     src: &Path,
     expected_excluded: &[ExpectedExcluded],
     issues: &mut CoverageIssues,
-) {
+) -> Vec<String> {
+    let mut non_compiles = Vec::new();
     let expected_map: BTreeMap<&str, PlanReason> =
         expected_excluded.iter().map(|e| (e.path.as_str(), e.reason)).collect();
     let mut seen: BTreeSet<&str> = BTreeSet::new();
@@ -431,6 +432,13 @@ fn collect_excluded(
         } else {
             rel.map_or_else(|| perf::render::text(&ex.file), str::to_owned)
         };
+        // List every such entry, including explicit expectations. This
+        // inventory is independent of the cap on failure diagnostics.
+        let non_compile = ex.reason == PlanReason::NotACompile;
+        if non_compile {
+            non_compiles
+                .push(format!("  excluded {display_path}: {}", perf::reason_name(ex.reason)));
+        }
         let first_detail = ex.detail.lines().next().unwrap_or("").to_owned();
         if let Some(r) = rel
             && let Some(&want) = expected_map.get(r)
@@ -444,7 +452,7 @@ fn collect_excluded(
                     first_detail,
                 ));
             }
-        } else {
+        } else if !non_compile {
             issues.unexpected_excl.push((display_path, ex.reason, first_detail));
         }
     }
@@ -458,6 +466,7 @@ fn collect_excluded(
             ));
         }
     }
+    non_compiles
 }
 
 fn collect_observers(
@@ -520,7 +529,7 @@ fn format_coverage_failure(
     issues: &CoverageIssues,
     expected_unparsed: usize,
     expected_excluded: usize,
-) -> (Outcome, Vec<String>) {
+) -> (String, Vec<String>) {
     let total_issues = issues.unexpected_excl.len()
         + issues.mismatched_excl.len()
         + issues.unexpected.len()
@@ -588,15 +597,13 @@ fn format_coverage_failure(
             )
         }
     };
-    (Outcome::Fail(detail), lines)
+    (detail, lines)
 }
 
-/// Check 1 (`coverage`, `spec/harness.md` §6.5): every entry excluded by the
-/// plan matches `expected_excluded` (paths relative to `src`) with its exact
-/// reason, and every observer of the plan has map outcome `ok` in `loaded`,
-/// except `expected_unparsed`, which must have their listed non-`ok` outcomes.
-/// Returns the outcome and up to [`COVERAGE_LISTED`] detail lines (plus a
-/// trailing `  (+<n> more)` line when more fail) to print when failing.
+/// Check 1 (`coverage`, `spec/harness.md` §6.5): require the listed exclusions
+/// and non-`ok` observers with their exact reasons and outcomes. Additional
+/// `not_a_compile` entries are allowed. Return their full inventory, followed
+/// by at most [`COVERAGE_LISTED`] failures and a count of any further failures.
 pub fn check_coverage(
     loaded: &perf::Loaded,
     src: &Path,
@@ -609,7 +616,8 @@ pub fn check_coverage(
         unexpected: Vec::new(),
         mismatched: Vec::new(),
     };
-    collect_excluded(&loaded.plan, src, expected_excluded, &mut issues);
+    let mut lines = collect_excluded(&loaded.plan, src, expected_excluded, &mut issues);
+    let count = lines.len();
     let ok_count = collect_observers(loaded, src, expected_unparsed, &mut issues);
     if issues.unexpected_excl.is_empty()
         && issues.mismatched_excl.is_empty()
@@ -630,9 +638,12 @@ pub fn check_coverage(
         } else {
             format!("{ok_count} of {total} {obs_noun} ok ({})", notes.join(", "))
         };
-        return (Outcome::Ok(detail), Vec::new());
+        return (Outcome::Ok(format!("{detail}, {count} not_a_compile")), lines);
     }
-    format_coverage_failure(&issues, expected_unparsed.len(), expected_excluded.len())
+    let (detail, failures) =
+        format_coverage_failure(&issues, expected_unparsed.len(), expected_excluded.len());
+    lines.extend(failures);
+    (Outcome::Fail(format!("{detail}, {count} not_a_compile")), lines)
 }
 
 /// A state that permits a patch: verified, with residue, or by outcome.
@@ -1553,17 +1564,19 @@ fn run_streamed(
     prefix: &str,
     out: &mut dyn Write,
 ) -> Result<Ran, String> {
+    use slip_exec::process::{Child, Io, Limits};
     use std::os::unix::process::ExitStatusExt;
     let shown = slip.display();
-    let mut child = Command::new(slip)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .map_err(|e| format!("cannot run {shown}: {e}"))?;
+    let mut cmd = Command::new(slip);
+    cmd.args(args);
+    let mut child = Child::spawn(
+        &cmd,
+        Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::inherit() },
+        &Limits::default(),
+    )
+    .map_err(|e| format!("cannot run {shown}: {e}"))?;
     let mut text = Vec::new();
-    if let Some(pipe) = child.stdout.take() {
+    if let Some(pipe) = child.take_stdout() {
         let mut r = std::io::BufReader::new(pipe);
         loop {
             let mut line = Vec::new();
