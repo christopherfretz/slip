@@ -90,7 +90,7 @@ fn wp465_held_slot_does_not_withdraw_an_independent_write() {
     table.tie(OTHER, HELD);
     p.pins.insert(MOVING);
     p.undo_pinned(1, &BTreeMap::new(), BTreeMap::new(), None, &movers);
-    p.release_selected();
+    p.base_only(&movers, &BTreeMap::new());
     assert_eq!(p.held[&OTHER].pin, Some(MOVING));
     let verdict = publication::Verdict { verify_round: 2, ..Default::default() };
     assert!(!p.withdraw(&[], &verdict, &table, &movers, 1, refuted(OTHER)));
@@ -106,11 +106,11 @@ fn wp465_withdrawn_key_cannot_reappear_in_the_winning_holds() {
     p.pins.insert(MOVING);
     p.survey.openings.insert(opening());
     p.hold_ties(&Physical::default(), &movers, 1);
-    assert_eq!(p.base_only(&movers)[&OTHER].pin, Some(MOVING));
+    assert_eq!(p.base_only(&movers, &BTreeMap::new())[&OTHER].pin, Some(MOVING));
     // Exercise the final filter with a withdrawal recorded after the
     // reset. It must exclude both the saved cause and the base site.
     p.withdrawal.entities.insert(OTHER);
-    assert!(p.base_only(&movers).is_empty());
+    assert!(p.base_only(&movers, &BTreeMap::new()).is_empty());
 }
 
 #[test]
@@ -175,4 +175,41 @@ fn wp465_a_file_root_reached_again_by_a_pin_keeps_its_withdrawal() {
     assert_eq!(affected, BTreeSet::from([FILE]));
     assert_eq!(keys, BTreeSet::from([OTHER]));
     assert!(p.held.is_empty());
+}
+
+#[test]
+fn wp465_unwritten_root_without_a_ladder_keeps_only_live_unaccounted_keys() {
+    use slip_reduce::fold::DeclarationRoot;
+    let mut p = Projection::default();
+    let absent = Digest([8; 32]);
+    let movers = BTreeSet::from([MOVING, OTHER, HELD]);
+    p.pins.insert(MOVING);
+    p.withdrawal.entities.insert(HELD);
+    // No proposal was emitted for this opening. An edit at the same
+    // offsets in another file cannot supply its missing root write.
+    let json = slip_model::json::parse(include_bytes!(
+        "../../../../../slip_model/tests/golden/editset.json"
+    ))
+    .unwrap();
+    let mut set = EditSet::from_json(&json).unwrap();
+    set.edits.truncate(1);
+    let write = &set.edits[0];
+    let path = set.files[write.file as usize].path.clone();
+    assert_ne!(path, FILE);
+    let at = (write.lo, write.hi);
+    let root = DeclarationRoot {
+        open: 0,
+        sites: BTreeSet::from([at]),
+        units: BTreeSet::from([MOVING, OTHER, HELD, absent]),
+    };
+    let mut table = Physical::default();
+    table.roots.insert(path, vec![root.clone()]);
+    assert!(Projection::unchanged_declarations(&table, &set).is_empty());
+    table.roots.insert(FILE.to_vec(), vec![root]);
+    let unchanged = Projection::unchanged_declarations(&table, &set);
+    let kept = p.base_only(&movers, &unchanged);
+    assert_eq!(kept.keys().copied().collect::<Vec<_>>(), [OTHER]);
+    assert_eq!(kept[&OTHER].site, site(FILE, at.0, at.1));
+    assert_eq!(kept[&OTHER].pin, None);
+    assert_eq!(kept[&OTHER].reason, "base");
 }
