@@ -2420,6 +2420,69 @@ fn wp545_ambiguous_subject_is_not_discharged_by_a_parsed_reader() {
     assert!(!c.rows[&0].allowed, "{c:?}");
 }
 
+#[test]
+fn wp545_a_failed_post_keeps_its_valid_map_reads_but_adds_no_coverage() {
+    use slip_verify::run::coverage::{ImageReads, MapCoverage};
+    let run = Run::new(vec![], None);
+    let image = overlay();
+    let main = b"/s/bad.cpp".to_vec();
+    let allowed = [main.clone()].into();
+    let mut gap = run.unparsed(1, Status::Diagnosed, "bad.cpp:1:1: unknown type");
+    gap.inputs = Some(vec![file("/s/bad.cpp", 1, 0x99)]);
+    // The gap discovers both edits only in its failed post parse. A valid
+    // map already read a.h, but the other reader reached b.h only on error.
+    let mut after = gap.clone();
+    after.inputs =
+        Some(vec![file("/s/a.h", 12, 0x61), file("/s/b.h", 21, 0x62), file("/s/bad.cpp", 1, 0x99)]);
+    let mut ok = run.verified(2);
+    ok.inputs = Some(vec![file("/s/a.h", 10, 0x51), file("/s/good.cpp", 1, 0x98)]);
+    let mut failed = run.unparsed(2, Status::Diagnosed, "good.cpp:2:1: unknown type");
+    failed.inputs = Some(vec![file("/s/b.h", 21, 0x62), file("/s/good.cpp", 1, 0x98)]);
+    for reverse in [false, true] {
+        let mut map = MapCoverage::default();
+        let mut readers = [(0, main.as_slice(), &gap, &after), (1, b"/s/good.cpp", &ok, &failed)];
+        if reverse {
+            readers.reverse();
+        }
+        for (i, path, pre, post) in readers {
+            map.observe(
+                i,
+                path,
+                pre,
+                &allowed,
+                ImageReads::Overlay { overlay: &image, post: Some(post) },
+            );
+        }
+        let result = map.finish();
+        assert!(!result.rows[&0].allowed);
+        assert_eq!(result.unverified, [b"/s/b.h".to_vec()].into());
+    }
+}
+
+#[test]
+fn wp545_a_later_success_can_cover_the_read_a_failed_post_could_not() {
+    use slip_verify::run::coverage::{ImageReads, MapCoverage};
+    let run = Run::new(vec![], None);
+    let main = b"/s/bad.cpp".to_vec();
+    let allowed = [main.clone()].into();
+    let mut gap = run.unparsed(1, Status::Diagnosed, "bad.cpp:1:1: unknown type");
+    gap.inputs = Some(vec![file("/s/bad.cpp", 1, 0x99)]);
+    let mut gap_post = gap.clone();
+    gap_post.inputs.as_mut().unwrap().push(file("/s/only.h", 2, 0x55));
+    let mut map = MapCoverage::default();
+    let tree = |post| ImageReads::Tree { post: Some(post), to_subject: &<[u8]>::to_vec };
+    map.observe(0, &main, &gap, &allowed, tree(&gap_post));
+    let mut failed = run.unparsed(2, Status::Diagnosed, "bad.h:2:1: error");
+    failed.inputs = Some(vec![file("/s/only.h", 2, 0x55)]);
+    let mut success = run.verified(3);
+    success.inputs = failed.inputs.clone();
+    map.observe(1, b"/s/first.cpp", &run.verified(2), &allowed, tree(&failed));
+    assert_eq!(map.finish().unverified, [b"/s/only.h".to_vec()].into());
+    map.observe(2, b"/s/second.cpp", &run.verified(3), &allowed, tree(&success));
+    assert!(map.finish().covers(true));
+    assert!(map.finish().unverified.is_empty());
+}
+
 /// WP-545 (F5, kills `Mpoststatus`): `parsed_post` requires
 /// `post.outcome.status == Status::Ok`. A reader whose post parse failed
 /// never discharges a gap's changed input.

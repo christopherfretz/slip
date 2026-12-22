@@ -51,9 +51,15 @@ pub struct MapCoverage {
     unproven: BTreeSet<u64>,
 }
 
+// Failed parses still expose a gap's own input changes. Only successful
+// parses can supply coverage for another observer's changed input.
+fn parsed(shard: &Shard) -> bool {
+    shard.outcome.status == Status::Ok
+}
+
 impl MapCoverage {
     pub fn gap_post(&mut self, position: u64, post: Option<&Shard>) {
-        if post.is_some_and(|s| s.outcome.status == Status::Ok) {
+        if post.is_some_and(parsed) {
             self.result.parsed_posts.insert(position);
         }
     }
@@ -66,7 +72,7 @@ impl MapCoverage {
         allowed: &BTreeSet<Vec<u8>>,
         image: ImageReads<'_>,
     ) {
-        let ok = map.outcome.status == Status::Ok;
+        let ok = parsed(map);
         let named = allowed.contains(main);
         let mut proven = true;
         match image {
@@ -77,6 +83,7 @@ impl MapCoverage {
                 if map.inputs.is_none() || post.is_some_and(|s| s.inputs.is_none()) {
                     proven = overlay.files.iter().all(|file| file.pre == file.post);
                 }
+                let post = post.filter(|s| !ok || parsed(s));
                 for path in map
                     .inputs
                     .iter()
@@ -100,7 +107,7 @@ impl MapCoverage {
             ImageReads::Tree { post, to_subject } => {
                 if ok {
                     self.parsed.extend(map.inputs.iter().flatten().map(|f| f.path.clone()));
-                    if let Some(shard) = post {
+                    if let Some(shard) = post.filter(|s| parsed(s)) {
                         self.parsed
                             .extend(shard.inputs.iter().flatten().map(|f| to_subject(&f.path)));
                     }
@@ -167,7 +174,7 @@ impl MapCoverage {
     /// A parsed observer may first read an overlaid file in the post-image.
     /// Only paths already at issue need to be checked when the map fold is complete.
     pub fn parsed_post(&mut self, post: &Shard) {
-        if !self.gaps.is_empty() && post.outcome.status == Status::Ok {
+        if !self.gaps.is_empty() && parsed(post) {
             for input in post.inputs.iter().flatten() {
                 if self.gaps.contains_key(&input.path) {
                     self.parsed.insert(input.path.clone());

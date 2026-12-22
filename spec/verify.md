@@ -4967,6 +4967,10 @@ acceptance. Listing its edits preserves the existing `incomplete`
 verdict in the absence of another failure.
 
 Use the recorded reads of the selected observers in both images.
+A successful map covers its recorded inputs. Its post-image reads
+can cover another observer's changed input only if the post parse
+also succeeded. A gap's own reads still identify changed inputs even
+when its post parse failed.
 A transform schedules no post job for a gap, so only its map reads
 and main are available. An overlay names the changed paths directly
 by unequal pre and post content. When there are edits, a missing
