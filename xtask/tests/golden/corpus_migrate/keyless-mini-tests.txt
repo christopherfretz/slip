@@ -421,7 +421,7 @@ make -k --output-sync=target T2
   },
   "baseline": {
     "source": "built",
-    "cache": "a98f8e6e1d460780-03610585684be6df"
+    "cache": "*"
   },
   "closure": {
     "units": 6,

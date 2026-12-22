@@ -24,7 +24,9 @@ fn mask_ids(text: &str) -> String {
 /// `value` with what a clock, a memory reading or the checkout decides
 /// replaced by `*`.
 fn mask_measured(value: &mut Value) {
-    const MEASURED: [&str; 11] = [
+    // `cache`: the baseline's key names the stub tools by their place in this
+    // run's scratch directory.
+    const MEASURED: [&str; 12] = [
         "wall_ns",
         "wall_s",
         "peak_rss",
@@ -36,6 +38,7 @@ fn mask_measured(value: &mut Value) {
         "commit",
         "kiln_pin",
         "slip_digest",
+        "cache",
     ];
     match value {
         Value::Object(fields) => {
@@ -53,8 +56,7 @@ fn mask_measured(value: &mut Value) {
 }
 
 fn files_under(dir: &Path, prefix: &str, out: &mut Vec<String>) {
-    let mut entries: Vec<_> =
-        fs::read_dir(dir).unwrap().map(|e| e.unwrap()).collect::<Vec<_>>();
+    let mut entries: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap()).collect::<Vec<_>>();
     entries.sort_by_key(fs::DirEntry::file_name);
     for e in entries {
         let name = format!("{prefix}/{}", e.file_name().to_string_lossy());
