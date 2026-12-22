@@ -204,7 +204,9 @@ fn wp545_reader_of_one_side_does_not_cover() {
         (&[HEADER, READ], "/*inc*/", "#include \"only.h\"\nmissing_type2 oops;", 0),
     ] {
         let mut pair = prepared.clone();
-        headers.iter().for_each(|header| pair.other(header, "/*ok!*/"));
+        for header in headers {
+            pair.other(header, "/*ok!*/");
+        }
         pair.prefix(before, after);
         let uncovered = [&[GOOD], headers].concat();
         let (report, _) = pair.check(Some("uncovered_edit"), &uncovered);
@@ -245,10 +247,12 @@ fn wp545_uncovered_edit_withdraws_every_gap_however_it_is_read() {
     inputs(&t, "", GAP);
     fs::hard_link(t.path(HEADER), t.path("src/hard.h")).unwrap();
     std::os::unix::fs::symlink("only.h", t.path("src/soft.h")).unwrap();
+    fs::create_dir(t.path("src/sub")).unwrap();
     let mut gaps = vec![BAD.to_owned()];
     for (name, text) in [
         ("hard", GAP.replace("only.h", "hard.h")),
         ("soft", GAP.replace("only.h", "soft.h")),
+        ("parent", GAP.replace("only.h", "sub/../only.h")),
         ("unreached", format!("#include \"missing.h\"\n{GAP}")),
         ("unread", "missing_type broken;\n".to_owned()),
     ] {
