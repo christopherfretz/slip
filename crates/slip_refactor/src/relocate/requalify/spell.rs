@@ -520,6 +520,31 @@ fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> 
     })
 }
 
+/// A refused argument has no mapped write. Ask for P0's physical form
+/// without its lookup prediction. The judge checks the anchor at every
+/// delivery of the resulting range, including the stringized copy.
+pub(super) fn argument_offer(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    rung: Rung,
+    view: DeclId,
+    why: Why,
+) -> Option<super::judge::Offer> {
+    let expected = exact_binding(ask, keys)?;
+    let (components, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
+    let anchor = anchor_piece(ask, keys, false).ok()?;
+    let form = Form::from(rung);
+    let image = image_path(ask, Side::M, view).ok()?;
+    let (lead, path) =
+        image_spelling(ask, form, !global && components.len() > 1, &image.components).ok()?;
+    let spelling = JudgeSpelling {
+        spelling: Spelled::Replace(spelled(lead, path, anchor, if lead { 3 } else { 1 })),
+        check: SpellingCheck::Post { expected, reason: PostReason::LookupRefused(why) },
+    };
+    let rank = if lead { JudgeRung::Rooted } else { form.rung() };
+    super::judge::Offer::from_edit(vec![(rank, checked(ask, spelling))], expected)
+}
+
 /// WP-471. A refused lookup or placement is evidence about the order
 /// of proposals. It says nothing about the post-parse binding. Keep the
 /// same token, key, role and splice requirements as the ordinary offers.
