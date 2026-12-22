@@ -19,6 +19,7 @@ pub mod edits;
 pub mod editset;
 pub mod formats;
 pub mod hash;
+pub mod image;
 pub mod json;
 pub mod keys;
 pub mod landings;
@@ -48,6 +49,7 @@ pub use agreement::{Binding, ExistingUse, RebuiltUse, RuleUse};
 pub use digest::Digest;
 pub use edits::{Claim, Edits, Piece, Place};
 pub use editset::EditSet;
+pub use image::ImageObject;
 pub use migrate::{BasisRoot, Consulted, Facts};
 pub use overlay::Overlay;
 pub use owned_lists::{OwnedList, OwnedLists};
@@ -56,7 +58,7 @@ pub use plan::{
     Command, Configuration, EnvVar, Excluded, FileRef, Language, Observer, Origin, Plan, Reason,
 };
 pub use result::TransformResult;
-pub use run::{End, Job, Run, RunRecord};
+pub use run::{End, Job, Run, RunRecord, VerifyWork};
 pub use shard::{
     Counter, DiagnosticPoint, Found, FoundPlace, MadeBy, MigrationDiagnostic, Outcome, Phase,
     Shard, Status,

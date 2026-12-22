@@ -296,6 +296,7 @@ fn job(dir: &Dir, observer: &Observer) -> Job {
         transform: None,
         post: None,
         files: None,
+        base_image: None,
     }
 }
 

@@ -356,6 +356,73 @@ fn wp291_checks_the_pack_guard_on_each_image() {
 
 #[path = "verify_sites/pack_routes.rs"]
 mod pack_routes;
+
+#[path = "verify_sites/enclosing.rs"]
+mod enclosing;
+
+/// Use both real sides of the same swap. Give the aligned specialisations
+/// distinct ordered keys so that a direct holder *must* follow the last
+/// budget slot. Its relative order in a particular program is incidental.
+#[test]
+fn wp470_direct_holder_after_the_last_specialisation_slot_still_clears() {
+    use slip_cli::verify_sites::SPECIALISATION_BUDGET;
+
+    assert_eq!(SPECIALISATION_BUDGET, 256);
+
+    let post = LAMBDA.replace("foo(a, b)", "bar(b, a)");
+    let sites = Sites {
+        pre: vec![site(LAMBDA, "foo(a, b)")],
+        post: vec![site(&post, "bar(b, a)")],
+        ..Sites::default()
+    };
+    let mut p = parsed(LAMBDA, |input, tokens| {
+        let units = slip_digest::query::walk_units(
+            input,
+            &slip_model::keys::RuleTable::empty(),
+            slip_digest::ReadOnly::EVERY_FILE,
+            &[],
+            &[],
+            &[],
+        );
+        let mut keys: Vec<_> = units.iter().map(|u| u.key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        pre_sites(input, tokens, &keys, &sites.pre)
+    });
+    let mut q = parsed(&post, |input, tokens| post_sides(input, tokens, &p, &sites));
+    let pair = |direct| {
+        let (key, pre) = p
+            .sides
+            .iter()
+            .find(|(_, side)| side.as_ref().is_ok_and(|side| side.definition.is_none() == direct))
+            .unwrap();
+        let (_, post) = q.0.iter().find(|(k, _)| k == key).unwrap();
+        (pre.clone(), post.clone())
+    };
+    let direct = pair(true);
+    let derived = pair(false);
+    p.sides.clear();
+    q.0.clear();
+    let key = |i: usize| {
+        let mut bytes = [0; 32];
+        bytes[..8].copy_from_slice(&(i as u64).to_be_bytes());
+        Digest(bytes)
+    };
+    for i in 0..SPECIALISATION_BUDGET + 2 {
+        let (pre, post) = if i == SPECIALISATION_BUDGET { &direct } else { &derived };
+        p.sides.push((key(i), pre.clone()));
+        q.0.push((key(i), post.clone()));
+    }
+    let d = decide(&p, Some(&q), 0);
+    assert_eq!(
+        d.accepted.get(&key(SPECIALISATION_BUDGET)).map(Vec::as_slice),
+        Some([0].as_slice())
+    );
+    assert_eq!(d.accepted.len(), SPECIALISATION_BUDGET + 1);
+    assert_eq!(d.refused, BTreeMap::from([("budget".to_owned(), 1)]));
+    assert_eq!(d.consequences, [key(SPECIALISATION_BUDGET + 1)]);
+}
+
 /// A live recovery in an unrelated body still poisons every site's tree.
 /// Exercise the judge directly since the map rejects this diagnosed unit.
 #[test]

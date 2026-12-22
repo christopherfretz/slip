@@ -173,6 +173,8 @@ fn wp291_wp288_pack_free_sites_are_accepted_and_listed() {
 }
 
 fn controls_listed(t: &Tree, shard: &slip_model::Shard) {
+    // Each of the thirteen direct holders also has a specialisation.
+    // The two sites in twice share that pair of keys.
     let sites = [
         ("src/lib.h:5:48", 2),
         ("src/lib.h:6:61", 2),
@@ -189,15 +191,34 @@ fn controls_listed(t: &Tree, shard: &slip_model::Shard) {
         ("src/lib.h:51:55", 2),
         ("src/lib.h:54:43", 2),
     ];
-    // Each holder has a direct tree and an instantiated definition.
-    // Both calls in twice share a single holder on each side.
     assert_observer_sites(shard, 26, &sites, "lib::head");
     let section = shard.by_outcome.as_ref().unwrap();
-    // The direct holders add nine display names. Six fall beyond the
-    // template report's 16-name limit. Check every holder in the verdict
-    // and the exact boundary of the shorter report separately.
-    assert_eq!(section.templates.len(), 16);
+    // The four member names each combine two keys. The other nine
+    // direct names and their specialisations occupy separate rows.
+    // The sixteen-row limit omits both rows of local, nested and twice.
+    // All their site locations and counts are checked above.
     assert_eq!(section.templates_more, 6);
+    assert_eq!(
+        section.templates.iter().map(|r| (r.name.as_str(), r.keys)).collect::<Vec<_>>(),
+        [
+            ("lib::alias::each(int)", 2),
+            ("lib::box::each(int)", 2),
+            ("lib::member::get()", 2),
+            ("lib::sibling::each(int)", 2),
+            ("lib::argument", 1),
+            ("lib::argument(type-parameter-0-0)", 1),
+            ("lib::binding", 1),
+            ("lib::binding(type-parameter-0-0)", 1),
+            ("lib::fragment", 1),
+            ("lib::fragment(int)", 1),
+            ("lib::generic", 1),
+            ("lib::generic(type-parameter-0-0)", 1),
+            ("lib::head", 1),
+            ("lib::head(int)", 1),
+            ("lib::kept", 1),
+            ("lib::kept(type-parameter-0-0)", 1),
+        ]
+    );
     let verdict = shard.verdict.as_ref().unwrap();
     for name in [
         "head", "box", "sibling", "alias", "generic", "binding", "local", "fragment", "nested",

@@ -39,6 +39,7 @@ fn verify_shard(read_only_cuts: Option<ReadOnlyCuts>) -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         facts: None,
         consulted: None,
         cmdline_skipped: None,
@@ -50,6 +51,7 @@ fn verify_shard(read_only_cuts: Option<ReadOnlyCuts>) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 

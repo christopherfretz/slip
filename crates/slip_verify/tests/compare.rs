@@ -180,6 +180,7 @@ fn check_valid(v: &Verdict) {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -189,6 +190,7 @@ fn check_valid(v: &Verdict) {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     };
     if let Err(e) = shard.validate() {
         panic!("verdict rejected by slip_model: {e}\n{v:?}");

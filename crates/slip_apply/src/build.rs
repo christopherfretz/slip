@@ -153,15 +153,7 @@ pub fn build_counted(
     heads: &[PreHead],
     sink: &mut dyn FnMut(&OverlayFile, &[u8]) -> std::io::Result<()>,
 ) -> Result<(Overlay, LineCounts), ApplyError> {
-    let lay = layout(set)?;
-    match formats::content_id(&set.to_bytes()) {
-        Ok(id) if id == set_id => {}
-        _ => {
-            return Err(ApplyError::Invalid(
-                "the edit set id is not the content id of the edit set".to_string(),
-            ));
-        }
-    }
+    let lay = overlay_layout(set, set_id)?;
     one_name_per_file(set, files)?;
     let kept_by_file = group_kept_spellings(set, kept_spellings)?;
     let heads_by_file = merge_heads(set, heads)?;
@@ -255,6 +247,22 @@ pub fn build_counted(
     Ok((overlay, line_counts))
 }
 
+fn overlay_layout(set: &EditSet, set_id: Digest) -> Result<Layout<'_>, ApplyError> {
+    let lay = layout(set)?;
+    if set.is_flat() && !set.has_edits() && set.residue.is_empty() {
+        return Err(ApplyError::Invalid("an empty flat image needs no overlay".to_owned()));
+    }
+    match formats::content_id(&set.to_bytes()) {
+        Ok(id) if id == set_id => {}
+        _ => {
+            return Err(ApplyError::Invalid(
+                "the edit set id is not the content id of the edit set".to_string(),
+            ));
+        }
+    }
+    Ok(lay)
+}
+
 type KeptSpellings = BTreeMap<u64, BTreeSet<(Place, Digest)>>;
 
 fn group_kept_spellings(
@@ -326,7 +334,13 @@ pub(crate) fn read_checked(
     f: usize,
     files: &dyn Files,
 ) -> Result<Vec<u8>, ApplyError> {
-    let file = &set.files[f];
+    read_file_checked(&set.files[f], files)
+}
+
+pub(crate) fn read_file_checked(
+    file: &slip_model::FileRef,
+    files: &dyn Files,
+) -> Result<Vec<u8>, ApplyError> {
     match files.read(&file.path) {
         Ok(bytes) if bytes.len() as u64 == file.size && content_digest(&bytes) == file.content => {
             Ok(bytes)

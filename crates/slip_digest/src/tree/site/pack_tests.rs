@@ -517,3 +517,38 @@ fn wp291_pack_walk_ending_below_unit_is_unplaced() {
     assert!(packs.holders.contains(&orphan));
     assert!(packs.unplaced);
 }
+
+/// Kiln request for an instantiated closure and call operator link to the
+/// written pattern. Until that link exists the outer function is a holder
+/// but the rebuilt operator template is distinct from the written one.
+/// Rule S must still refuse the site independently in `site_place`.
+#[test]
+fn wp291_generic_call_operator_naming_the_enclosing_pack() {
+    for lambda in [
+        "[](auto v) { return int(sizeof...(T)) + v; }(1)",
+        "[]<int N = int(sizeof...(T))>() { return N; }()",
+    ] {
+        let source = format!(
+            "template<class... T> int each() {{ return {lambda}; }}
+             int use() {{ return each<int, long>(); }}"
+        );
+        let files = [("main.cpp", source.as_str())];
+        let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+        parse_with_tables(&snippet, &Extra::default(), |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let packs = PackHolders::of(p.ast);
+            assert!(!packs.unplaced);
+            for (name, free) in [("each", false), ("operator()", true)] {
+                let answers: Vec<_> = p
+                    .ast
+                    .decls
+                    .ids()
+                    .filter(|&d| row(p.ast, d) == Some(name))
+                    .map(|d| packs.pack_free(p.ast, d))
+                    .collect();
+                assert_eq!(answers, [free], "{lambda}: {name}");
+            }
+        })
+        .expect("parse");
+    }
+}

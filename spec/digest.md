@@ -46,8 +46,10 @@ make them fail (§14).
    their position inside a unit (§4.3).
 4. **End of translation unit only.** Kiln rewrites declarations in place
    until the unit ends (deduced types, resolved specifications, pending
-   instantiations). The walk runs once, after the front end has finished the
-   translation unit.
+   instantiations). The digest walk runs once, after the front end has
+   finished the translation unit with no error diagnostics. Recovery can
+   leave incomplete records even on valid-looking declarations (§9.5 of
+   `digest-kinds.md`).
 5. **Demand-driven state is kept apart.** What Kiln creates only when the
    translation unit uses it (implicit special members, implicit
    instantiations, lazily resolved specifications) is digested as *derived*
@@ -1959,7 +1961,7 @@ Wherever a node refers to an entity:
 ```
 Ref := none = 0
      | unit = 1,  id: KeyId                       an entity with a key (mapped, §3.4)
-     | local = 2, ordinal: uv                     a local variable, parameter, binding or label of this unit (§4.3)
+     | local = 2, ordinal: uv                     a local object or alias of this unit (§4.3)
      | template_param = 3, depth: uv, index: uv
      | param = 4, level: uv, index: uv            a function parameter named inside a signature
      | outer = 5, owner: KeyId, index: uv         a local variable, parameter or binding of another unit (§4.3)
@@ -2043,8 +2045,11 @@ is the owner of what its own body or initialiser declares.
   place, writes the parameter's default as absent, as for every
   instantiated declaration; without the unit the expression would be in
   no stream.
-- A local alias or typedef is not digested: the types it names appear
-  canonically wherever it is used.
+- A local alias or typedef is written in place with its ordinal and
+  aliased type. A reference to the alias itself that has no key because
+  the entity is local writes `Ref::local` only for an ordinal already
+  assigned in this unit. Otherwise it remains indeterminate. See
+  [WP-540](landed/digest/WP-540.md) for operand and alignment references.
 
 The walk order is fixed by `digest-kinds.md` (each node lists its children
 in order), so numbering is a function of the program and not of the parse.

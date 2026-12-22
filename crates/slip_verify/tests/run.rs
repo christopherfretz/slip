@@ -134,6 +134,7 @@ fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; 8]>) -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -143,6 +144,7 @@ fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; 8]>) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -182,6 +184,7 @@ fn unparsed_shard(obs: u8, status: Status, message: &str) -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -191,6 +194,7 @@ fn unparsed_shard(obs: u8, status: Status, message: &str) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -1544,6 +1548,7 @@ fn wp144_existing_use_out_of_range_fails_shard() {
         let mut s = ok_shard(obs, v, None);
         if has_rules {
             s.rule_use = Some(RuleUse {
+                created: Vec::new(),
                 rules,
                 uses: Vec::new(),
                 kept: Vec::new(),
@@ -1804,8 +1809,14 @@ fn existing_shard(
         findings: vec![],
     };
     let mut s = ok_shard(obs, verdict, None);
-    s.rule_use =
-        Some(RuleUse { rules, uses: vec![], kept: vec![], named: Vec::new(), named_more: [0; 3] });
+    s.rule_use = Some(RuleUse {
+        created: Vec::new(),
+        rules,
+        uses: vec![],
+        kept: vec![],
+        named: Vec::new(),
+        named_more: [0; 3],
+    });
     // WP-150: a shard with a rule-use section carries its ownership section.
     s.ownership = Some(Vec::new());
     if !existing.is_empty() || !local.is_empty() {
@@ -2447,6 +2458,7 @@ fn wp287_blame(
     all.dedup();
     let at = |n: &str| all.iter().position(|m| m == n).unwrap() as u64;
     Blame {
+        attempts: Vec::new(),
         fields: fields
             .iter()
             .map(|&(finding, name)| FindingName { finding, name: at(names[name as usize]) })
@@ -2492,6 +2504,35 @@ fn wp287_a_group_carries_the_field_and_reason_of_the_finding_it_shows() {
     assert_eq!(groups[0].get("field"), Some(&Value::Str("A".into())));
     assert_eq!(groups[0].get("reason"), Some(&Value::Str("X".into())));
     assert!(r.to_text().contains("\n  field A\n  reason X\n"), "{}", r.to_text());
+}
+
+/// A blocker belongs to the displayed finding, including when a later
+/// shard replaces an unnamed finding. No key survives that replacement.
+#[test]
+fn wp493_attempt_keys_follow_the_shown_finding_in_json_and_text() {
+    use slip_model::verdict::AttemptBlame;
+    for (word, reason, holder, outer) in [
+        ("holder", "holder/differs", Some(d(7)), None),
+        ("outer", "outer/unproven", None, Some(d(7))),
+    ] {
+        let mut r = Report::new(header(vec![], 2), &Declared::none());
+        let mut one = mismatch(1, vec![finding(FindingKind::DerivedChanged, 1, "/a.h", "")]);
+        let mut b = wp287_blame(&["A"], &[(0, 0)], &[(0, reason)], &[("derived_changed X", 1)]);
+        b.attempts.push(AttemptBlame { finding: 0, holder, outer });
+        one.blame = Some(b);
+        let one = Shard::from_bytes(&one.to_bytes()).unwrap();
+        r.add(&d(1), b"/1.cpp", Some(&one), MAP_OK);
+        let j = r.to_json();
+        let g = &j.get("findings").unwrap().get("groups").unwrap().as_array().unwrap()[0];
+        assert_eq!(g.get(word), Some(&Value::Str(d(7).to_string())));
+        assert!(r.to_text().contains(&format!("  reason {reason}\n  {word} {}\n", d(7))));
+        let two = mismatch(2, vec![finding(FindingKind::DerivedChanged, 1, "/a.h", "replacement")]);
+        r.add(&d(2), b"/2.cpp", Some(&two), MAP_OK);
+        let j = r.to_json();
+        let g = &j.get("findings").unwrap().get("groups").unwrap().as_array().unwrap()[0];
+        assert_eq!(g.get(word), None);
+        assert!(!r.to_text().contains(&format!("  {word} ")));
+    }
 }
 
 /// §7.1 `classes`: per class, the observers whose section has it and the
@@ -2632,4 +2673,184 @@ fn wp287_overlay_read_by_path_and_identity_per_state() {
     r.add(&d(1), b"/1.cpp", Some(&verified(1)), MAP_OK);
     assert_eq!(r.to_json().get("overlay_read"), None);
     assert!(!r.to_text().contains("overlay_read"), "{}", r.to_text());
+}
+
+#[test]
+fn wp486_a_declared_indeterminacy_needs_its_own_waiver_count() {
+    let mut s = tier_shard(1, 1, true);
+    s.verdict.as_mut().unwrap().findings[0].kind = FindingKind::Indeterminate;
+    for c in &mut s.counters {
+        match c.name.as_str() {
+            "verify.findings.indeterminate" => c.value = 1,
+            "verify.findings.derived_indeterminate" => c.value = 0,
+            _ => {}
+        }
+    }
+    assert_eq!(state(Some(&s), MAP_OK), State::Failed);
+    let waived = &mut s.by_outcome.as_mut().unwrap().waived[0];
+    waived.cause = "ParamData/flags-default-arg-pending".into();
+    waived.kind = "default_argument".into();
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    r.add(&s.observer, b"/a.cpp", Some(&s), MAP_OK);
+    assert_eq!(r.verified_by_outcome(), [s.observer]);
+    assert!(r.to_text().contains("waived ParamData/flags-default-arg-pending default_argument 1"));
+    s.by_outcome.as_mut().unwrap().waived[0].kind = "class".into();
+    assert_eq!(state(Some(&s), MAP_OK), State::Failed);
+}
+
+#[test]
+fn wp486_a_default_waiver_cannot_account_for_a_changed_unit() {
+    let mut s = tier_shard(1, 1, true);
+    for c in &mut s.counters {
+        match c.name.as_str() {
+            "verify.findings.derived_indeterminate" | "verify.findings.indeterminate" => {
+                c.value = 0;
+            }
+            "verify.findings.changed" => c.value = 1,
+            _ => {}
+        }
+    }
+    s.verdict.as_mut().unwrap().findings[0].kind = FindingKind::Changed;
+    let waived = &mut s.by_outcome.as_mut().unwrap().waived[0];
+    waived.cause = "ParamData/flags-default-arg-pending".into();
+    waived.kind = "default_argument".into();
+    assert_eq!(state(Some(&s), MAP_OK), State::Failed);
+}
+
+/// Give the report both kinds of waiver in one validated section 49.
+/// The first listed finding need not reveal the other waived kinds.
+fn wp486_tier(defaults: u64, sites: u64, derived: u64, limit: usize) -> Shard {
+    mixed_tier(defaults, 0, sites, derived, limit)
+}
+
+fn mixed_tier(defaults: u64, direct: u64, indirect: u64, derived: u64, limit: usize) -> Shard {
+    use slip_model::verdict::Waived;
+    let sites = direct + indirect;
+    let mut findings = Vec::new();
+    for (kind, count) in [
+        (FindingKind::Changed, direct),
+        (FindingKind::DerivedChanged, indirect),
+        (FindingKind::Indeterminate, defaults),
+        (FindingKind::DerivedIndeterminate, derived),
+    ] {
+        for _ in 0..count {
+            findings.push(finding(kind, findings.len() as u8, "/a.h", ""));
+        }
+    }
+    let total = findings.len() as u64;
+    findings.truncate(limit);
+    let v = mismatch_verdict(total, findings, &[]);
+    let mut shard = ok_shard(1, v, Some([direct, 0, 0, defaults, indirect, derived]));
+    let mut tier = by_outcome_section(total);
+    tier.waived.clear();
+    for (cause, kind, keys) in [
+        (slip_verify::outcome::DEFAULT_PENDING, "default_argument", defaults),
+        ("declared_site", "site", sites),
+        ("substitution/unaccounted", "class", derived),
+    ] {
+        if keys != 0 {
+            tier.waived.push(Waived { cause: cause.into(), kind: kind.into(), keys });
+        }
+    }
+    shard.by_outcome = Some(tier);
+    shard.counters.push(Counter { name: "verify.outcome.waived".into(), value: total });
+    if sites != 0 {
+        shard.counters.push(Counter { name: "verify.sites.accepted".into(), value: sites });
+    }
+    shard.counters.sort();
+    shard.validate().unwrap();
+    shard
+}
+
+#[test]
+fn wp486_mixed_and_each_parent_alone_enter_the_outcome_tier() {
+    for (defaults, sites, derived) in [(2, 3, 4), (2, 3, 0), (2, 0, 0), (0, 3, 0), (0, 0, 4)] {
+        for limit in [1, usize::MAX] {
+            let shard = wp486_tier(defaults, sites, derived, limit);
+            let mut report = Report::new(header(vec![], 1), &Declared::none());
+            report.add(&shard.observer, b"/a.cpp", Some(&shard), MAP_OK);
+            assert_eq!(report.states()[at(State::Mismatch)], 1);
+            assert_eq!(report.verified_by_outcome(), [shard.observer]);
+        }
+    }
+}
+
+#[test]
+fn wp486_mixed_truncated_report_still_checks_both_waivers_and_the_total() {
+    for (defaults, sites) in [(1, 3), (3, 3), (2, 2), (2, 4)] {
+        let mut shard = wp486_tier(2, 3, 4, 1);
+        let tier = shard.by_outcome.as_mut().unwrap();
+        tier.waived[0].keys = defaults;
+        let accepted = shard.counters.iter_mut().find(|c| c.name == "verify.sites.accepted");
+        accepted.unwrap().value = sites;
+        shard.validate().unwrap();
+        assert_eq!(state(Some(&shard), MAP_OK), State::Failed);
+    }
+    // Disguise one unlisted strict change as part of the tier. The
+    // complete kind counters still sum to nine, but R1 accounts for eight.
+    let mut shard = wp486_tier(2, 3, 4, 1);
+    shard.verdict.as_mut().unwrap().findings.clear();
+    for c in &mut shard.counters {
+        match c.name.as_str() {
+            "verify.findings.changed" => c.value = 1,
+            "verify.findings.derived_indeterminate" => c.value = 3,
+            _ => {}
+        }
+    }
+    shard.validate().unwrap();
+    assert_eq!(state(Some(&shard), MAP_OK), State::Failed);
+}
+
+#[test]
+fn wp486_direct_changes_require_site_scope_even_when_the_counts_agree() {
+    for (defaults, direct, indirect, derived) in [(0, 1, 0, 0), (2, 1, 2, 4)] {
+        for limit in [1, usize::MAX] {
+            let shard = mixed_tier(defaults, direct, indirect, derived, limit);
+            let whole = declared(&[0], &[], &[]);
+            let scoped = whole.clone().at_edit_sites();
+            let mut report = Report::new(header(vec![], 1), &scoped);
+            report.add(&shard.observer, b"/a.cpp", Some(&shard), MAP_OK);
+            assert_eq!(report.states()[at(State::Mismatch)], 1);
+            assert_eq!(report.verified_by_outcome(), [shard.observer]);
+            let mut report = Report::new(header(vec![], 1), &whole);
+            report.add(&shard.observer, b"/a.cpp", Some(&shard), MAP_OK);
+            assert_eq!(report.states()[at(State::Failed)], 1);
+            assert!(report.verified_by_outcome().is_empty());
+        }
+    }
+}
+
+#[test]
+fn wp508_report_separates_the_owner_and_its_operand_under_the_same_cause() {
+    use slip_model::verdict::Waived;
+    let mut s = tier_shard(1, 2, true);
+    s.verdict.as_mut().unwrap().findings[0].kind = FindingKind::Indeterminate;
+    for c in &mut s.counters {
+        if matches!(
+            c.name.as_str(),
+            "verify.findings.indeterminate" | "verify.findings.derived_indeterminate"
+        ) {
+            c.value = 1;
+        }
+    }
+    let section = s.by_outcome.as_mut().unwrap();
+    let cause = "ParamData/flags-default-arg-pending";
+    section.waived = ["default_argument", "operands"]
+        .map(|kind| Waived { cause: cause.into(), kind: kind.into(), keys: 1 })
+        .into();
+    section.templates[0].name = "f<int>".into();
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    r.add(&s.observer, b"/a.cpp", Some(&s), MAP_OK);
+    assert_eq!(r.verified_by_outcome(), [s.observer]);
+    let text = r.to_text();
+    assert!(text.contains(&format!("  waived {cause} default_argument 1\n  waived {cause} operands 1\n  template 2 f<int>\n")), "{text}");
+    let j = r.to_json();
+    let t = &j.get("verified_by_outcome").unwrap().as_array().unwrap()[0];
+    let rows = t.get("waived").unwrap().as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, kind) in rows.iter().zip(["default_argument", "operands"]) {
+        assert_eq!(row.get("cause").unwrap().as_str(), Some(cause));
+        assert_eq!(row.get("kind").unwrap().as_str(), Some(kind));
+        assert_eq!(row.get("keys").unwrap().as_u64(), Some(1));
+    }
 }

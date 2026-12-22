@@ -3,6 +3,10 @@
 //! (`spec/model.md` §8, §8.4, `spec/exec.md` §5.1). Work packages WP-010,
 //! WP-025; the preprocessing record on request, WP-101; an overlay, WP-066.
 
+pub mod preprocess;
+mod verify_snapshot;
+pub use verify_snapshot::with_verify_snapshot;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -68,6 +72,21 @@ pub struct ParseOptions<'a> {
     /// without its declaration-extent table (§19). Plain `slip parse` and
     /// `slip_digest::digest` read `written_refs` only, never `decl_extents`.
     pub written_refs: bool,
+    /// Record Kiln's declaration-extent table (`FrontEndOptions::decl_extents`)
+    /// without turning on `written_refs` or `written_ref_keys` (WP-482).
+    pub decl_extents_only: bool,
+    /// Suppress Kiln's substitution-key recording (`FrontEndOptions::written_ref_keys`)
+    /// even when `written` or `written_refs` is enabled (WP-482). Use only on passes
+    /// that read `written_refs` but never read `subst_keys` / `subst_rows`.
+    pub no_written_ref_keys: bool,
+    /// Record Kiln's discarded-only marks on substitution keys (Kiln
+    /// `FrontEndOptions::discard_marks`, Kiln `spec/ast.md` §18.14.14,
+    /// WP-5473). Always forwarded to Kiln as `Some(self.discard_marks)` —
+    /// never `None` — so a `-fkiln-discard-marks=` flag on the migrated
+    /// codebase's command line cannot decide. Off by default: passes that
+    /// read no discard marks leave this `false` (`Some(false)`); a pass
+    /// that reads them sets `true` (`Some(true)`).
+    pub discard_marks: bool,
     /// Record Kiln's lookup log (Kiln `FrontEndOptions::record_lookups`,
     /// Kiln `spec/pp.md` "Lookup log"), which the closure reads as
     /// [`Unit::lookups`] (`spec/verify.md` §5.3, guard L1).
@@ -742,6 +761,14 @@ impl<'r> Unit<'r> {
         self.placement_at(file, offset, options, checks)
     }
 
+    /// A session supplies one combined proof for its cuts. A cut in an
+    /// excluded reader's file must be valid without placement assumptions.
+    pub fn placement_withheld(&self, at: Loc) -> bool {
+        matches!(self.placement_checks, Some(crate::placement_checks::Policy::Checked(closed)) if
+            !closed.withheld_files.is_empty() && self.sm.offset_of(at).and_then(|(file,_)|self.real_path(file))
+                .is_none_or(|p|closed.withheld_files.contains(p)))
+    }
+
     fn placement_at(
         &self,
         file: FileId,
@@ -750,6 +777,15 @@ impl<'r> Unit<'r> {
         checks: Option<&crate::placement_checks::Policy<'_>>,
     ) -> Result<kiln_driver::PlacementEvidence, PlacementRefusal> {
         let Some(pp) = self.pp_record else { return Err(PlacementReason::NoRecord.into()) };
+        let off;
+        let (options, checks) = if matches!(checks, Some(crate::placement_checks::Policy::Checked(closed)) if
+            !closed.withheld_files.is_empty() && self.real_path(file).is_none_or(|p|closed.withheld_files.contains(p)))
+        {
+            off = PlacementOptions::off();
+            (&off, None)
+        } else {
+            (options, checks)
+        };
         let fleet = kiln_driver::placement_admissible_with_options(
             self.ast, self.sm, pp, file, offset, options,
         )
@@ -1121,6 +1157,7 @@ fn new_shard(
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -1130,6 +1167,7 @@ fn new_shard(
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 
@@ -1196,7 +1234,8 @@ pub fn parse_with_migration_diagnostics<R: Send>(
 /// declaration (`crate::main_file::exposed_by`); a path not known is refused.
 fn main_exposure_of(
     given: &Result<Vec<u8>, &'static str>,
-    fe: &FrontEnd<'_, '_>,
+    main_file: Option<FileId>,
+    ast: &Ast,
     buffers: &[(FileId, usize)],
     inputs: &[FileRef],
 ) -> Option<&'static str> {
@@ -1204,12 +1243,24 @@ fn main_exposure_of(
         Ok(given) => given.as_slice(),
         Err(why) => return Some(why),
     };
-    let real = fe.main_file.and_then(|m| {
+    let real = main_file.and_then(|m| {
         let at = buffers.binary_search_by_key(&m, |&(f, _)| f).ok()?;
         Some(inputs[buffers[at].1].path.as_slice())
     });
     let paths: Vec<&[u8]> = real.map_or_else(Vec::new, |real| vec![given, real]);
-    crate::main_file::exposed_by(&paths, crate::main_file::main_kind(fe.ast))
+    crate::main_file::exposed_by(&paths, crate::main_file::main_kind(ast))
+}
+
+thread_local! {
+    static FRONTEND_RUNS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Observer front-end invocations made by this thread. A delta includes
+/// loading retries and withheld reports, but no command rejected before
+/// entering Kiln. Kiln runs the callback on a separate thread, so nested
+/// parses are counted on that thread. Never used to decide a verdict.
+pub fn observer_frontend_runs() -> u64 {
+    FRONTEND_RUNS.get()
 }
 
 /// [`parse_observer_with`] with a hook run on the finished front end
@@ -1268,7 +1319,7 @@ fn parse_observer_hooked<R: Send>(
         let inclusions = fe.pp.record().map(|rec| {
             crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file)
         });
-        let main_exposure = main_exposure_of(&main_given, fe, &buffers, &inputs);
+        let main_exposure = main_exposure_of(&main_given, fe.main_file, fe.ast, &buffers, &inputs);
         let unit = Unit {
             ast: fe.ast,
             sm: fe.sm,
@@ -1293,6 +1344,7 @@ fn parse_observer_hooked<R: Send>(
         let diagnostic_inputs = capture.then(|| DiagnosticInputs::collect(fe, buffers)).flatten();
         Ok(Seen { inputs, tally: Tally { tokens: fe.tokens, respelled }, value, diagnostic_inputs })
     };
+    FRONTEND_RUNS.set(observer_frontend_runs() + 1);
     let report = match run_front_end(
         &program,
         &line,
@@ -1472,6 +1524,37 @@ fn resolve_work_dir(directory: &[u8]) -> Result<PathBuf, String> {
     Ok(work_dir.dir().unwrap_or(&dir).to_path_buf())
 }
 
+/// The effective Kiln front-end recording switches derived from [`ParseOptions`]
+/// (WP-482). Used both by [`fe_options`] and by recording-table tests so the
+/// two cannot drift.
+#[allow(clippy::struct_excessive_bools, reason = "mirrors Kiln FrontEndOptions recording switches")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EffectiveRecording {
+    pub written_refs: bool,
+    pub written_ref_keys: bool,
+    pub decl_extents: bool,
+    pub pp_record: bool,
+    pub resolve_skipped_includes: bool,
+    pub odr_uses: bool,
+    pub lookups: bool,
+}
+
+impl ParseOptions<'_> {
+    /// Returns the exact Kiln recording flags [`fe_options`] sets for `self`.
+    pub const fn effective_recording(&self) -> EffectiveRecording {
+        let written_refs = self.written || self.written_refs;
+        EffectiveRecording {
+            written_refs,
+            written_ref_keys: written_refs && !self.no_written_ref_keys,
+            decl_extents: self.written || self.decl_extents_only,
+            pp_record: self.pp_record,
+            resolve_skipped_includes: self.resolve_skipped_includes,
+            odr_uses: self.odr_uses,
+            lookups: self.lookups,
+        }
+    }
+}
+
 /// Kiln's options for `options`, with `overlay` (that of
 /// `options.overlay`) and the run's `working_directory`.
 ///
@@ -1484,23 +1567,23 @@ fn fe_options(
     overlay: Option<Arc<Overlay>>,
     working_directory: PathBuf,
 ) -> FrontEndOptions {
+    let rec = options.effective_recording();
     let mut fe = FrontEndOptions::default();
     fe.response_files = false;
-    fe.pp_record = options.pp_record;
-    fe.pp_record_resolve_skipped = options.resolve_skipped_includes;
+    fe.pp_record = rec.pp_record;
+    fe.pp_record_resolve_skipped = rec.resolve_skipped_includes;
     // WP-180's `macro_walk` requires macro definitions, `#undef`s, push/pop
     // events, and condition reads, which `PpRecordScope::Structure` omits
     // (Kiln #976 / WP-3729). Request `-fkiln-pp-record=full` explicitly.
     fe.pp_record_scope = kiln_pp::PpRecordScope::Full;
-    fe.written_refs = options.written || options.written_refs;
-    // The substitution keys and roots (Kiln spec/ast.md §18.14, WP-3540)
-    // ride on every written-reference table Slip asks for (WP-267): the
-    // digest writes a unit per committed partial-match key from them
-    // (`spec/digest.md` §2.3).
-    fe.written_ref_keys = fe.written_refs;
-    fe.decl_extents = options.written;
-    fe.odr_uses = options.odr_uses;
-    fe.record_lookups = options.lookups;
+    fe.written_refs = rec.written_refs;
+    fe.written_ref_keys = rec.written_ref_keys;
+    // Always explicit `Some(...)`, never `None` (WP-525 / Kiln WP-5473), so
+    // the migrated codebase's command line cannot flip discard marks.
+    fe.discard_marks = Some(options.discard_marks);
+    fe.decl_extents = rec.decl_extents;
+    fe.odr_uses = rec.odr_uses;
+    fe.record_lookups = rec.lookups;
     fe.working_directory = Some(working_directory);
     fe.overlay = overlay;
     fe.own_thread = !options.on_calling_thread;
@@ -1599,7 +1682,16 @@ fn collect_inputs(
     overlay: Option<&Overlay>,
     overlaid_real: &[(Vec<u8>, Arc<[u8]>)],
 ) -> Result<(Vec<FileRef>, Buffers, u64), String> {
-    let sm = fe.sm;
+    collect_record_inputs(fe.sm, fe.consulted, directory, overlay, overlaid_real)
+}
+
+fn collect_record_inputs(
+    sm: &SourceManager,
+    consulted: &[kiln_driver::front_end::Consulted],
+    directory: &Path,
+    overlay: Option<&Overlay>,
+    overlaid_real: &[(Vec<u8>, Arc<[u8]>)],
+) -> Result<(Vec<FileRef>, Buffers, u64), String> {
     let mut found: Vec<Candidate> = Vec::new();
     let mut respelled_paths = BTreeSet::<Vec<u8>>::new();
     for file in sm.file_ids() {
@@ -1622,7 +1714,7 @@ fn collect_inputs(
         found.push((real, bytes.len() as u64, content_digest(&bytes), Some(file)));
     }
     let buffers_end = found.len();
-    for c in fe.consulted {
+    for c in consulted {
         let (real, respelled) = real_path(directory, &c.path)?;
         if respelled {
             respelled_paths.insert(real.clone());
@@ -1801,6 +1893,19 @@ mod tests {
 
     use super::{ParseOptions, merge_inputs, parse_observer_hooked, path_bytes, read_consulted};
 
+    // The outcome tier reads only Ok images. Kiln withholds an
+    // incomplete result even if its error count happens to be zero.
+    #[test]
+    fn wp486_incomplete_without_errors_is_not_an_ok_image() {
+        assert!(super::parse_outcome(0, 0, None, false).is_err());
+    }
+
+    #[test]
+    fn wp486_complete_with_errors_is_not_an_ok_image() {
+        let report = super::parse_outcome(1, 0, None, true).unwrap();
+        assert_ne!(report.status, Status::Ok);
+    }
+
     fn test_dir(name: &str) -> super::case_scratch::Scratch {
         super::case_scratch::Scratch::in_test_root_or_temp(&format!("slip-kiln-parse-unit-{name}"))
             .unwrap()
@@ -1821,6 +1926,58 @@ mod tests {
             cost_hint: 1,
             origins: vec![Origin { configuration: 0, entry: 0 }],
         }
+    }
+
+    #[test]
+    fn verify_snapshot_keeps_miss_frames_and_preprocessing() {
+        let root = test_dir("completed");
+        let src = r"
+            template<class T> struct Pick { using type = T; };
+            template<class T> using pick_t = typename Pick<T>::type;
+            template<class T> void pick(T, pick_t<T> *) {}
+            void pick(...) {}
+            #define ARG 1
+            void use() { pick(0, ARG); }
+            template<class...> using Void = void;
+            template<class T> T &&dv();
+            struct Agg { using X = Agg; };
+            template<class T, class = void> struct P {};
+            template<class T> struct P<T, Void<decltype(dv<T *>()->~X())>> {};
+            P<int> probe;
+        ";
+        std::fs::write(root.join("main.cpp"), src).unwrap();
+        let o = test_observer(&root, &["clang++", "-std=c++20", "main.cpp"]);
+        let options = ParseOptions {
+            pp_record: true,
+            written: true,
+            discard_marks: true,
+            ..Default::default()
+        };
+        let (shard, value) = super::parse_observer_with(&o, Phase::Map, 0, options, |unit| {
+            let refs = &unit.ast().written_refs;
+            assert!(refs.subst_discard_marked_len() > 0);
+            assert!(
+                refs.spec_misses()
+                    .iter()
+                    .any(|m| m.frame == kiln_ast::written_refs::SpecMissFrame::DiscardedNoKey)
+            );
+            (unit.verify_snapshot().unwrap(), refs.spec_misses().to_vec(), unit.private_main_file())
+        })
+        .unwrap();
+        let (bytes, misses, main) = value.unwrap();
+        let inputs = shard.inputs.unwrap();
+        let loaded = super::with_verify_snapshot(&o, &inputs, &bytes, |unit| {
+            assert_eq!(unit.ast().written_refs.spec_misses(), misses);
+            assert_eq!(unit.private_main_file(), main);
+            assert_eq!(unit.real_path(main.unwrap()), Some(inputs[0].path.as_slice()));
+            assert!(unit.pp_record().is_some());
+            // No comparison reads the independent discarded-only marks (§18.14.14).
+        });
+
+        assert!(loaded.is_some());
+        assert!(
+            super::with_verify_snapshot(&o, &inputs, &bytes[..bytes.len() - 1], |_| ()).is_none()
+        );
     }
 
     #[test]
@@ -2388,5 +2545,72 @@ mod tests {
         }
         println!("{table}");
         assert!(bad.is_empty(), "{bad:#?}\n{table}");
+    }
+
+    /// WP-525: `fe_options` always forwards `FrontEndOptions::discard_marks` as
+    /// explicit `Some(options.discard_marks)` — never `None` — so the migrated
+    /// codebase's command line cannot decide. Kills all three mapping mutants:
+    /// every pass off, every pass on, and `None` passed.
+    #[test]
+    fn wp525_fe_options_maps_discard_marks_explicitly_per_pass() {
+        use std::path::PathBuf;
+        let cwd = PathBuf::from("/workspace");
+        let off_passes: [(&str, ParseOptions<'_>); 6] = [
+            ("default", ParseOptions::default()),
+            ("toolchain_probe", ParseOptions { lookups: true, ..ParseOptions::default() }),
+            (
+                "digest_and_verify_plain",
+                ParseOptions { written_refs: true, ..ParseOptions::default() },
+            ),
+            (
+                "survey_and_discover",
+                ParseOptions {
+                    written: true,
+                    pp_record: true,
+                    lookups: true,
+                    ..ParseOptions::default()
+                },
+            ),
+            (
+                "plan_round_and_judge",
+                ParseOptions {
+                    written: true,
+                    pp_record: true,
+                    odr_uses: true,
+                    ..ParseOptions::default()
+                },
+            ),
+            (
+                "verify_relaxed",
+                ParseOptions { written: true, pp_record: true, ..ParseOptions::default() },
+            ),
+        ];
+        for (name, opts) in off_passes {
+            let fe = super::fe_options(opts, None, cwd.clone());
+            assert_eq!(
+                fe.discard_marks,
+                Some(false),
+                "pass {name} reads no discard marks and must pass Some(false), never None"
+            );
+        }
+
+        let on_passes: [(&str, ParseOptions<'_>); 2] = [
+            (
+                "opt_in_written",
+                ParseOptions { written: true, discard_marks: true, ..ParseOptions::default() },
+            ),
+            (
+                "opt_in_written_refs",
+                ParseOptions { written_refs: true, discard_marks: true, ..ParseOptions::default() },
+            ),
+        ];
+        for (name, opts) in on_passes {
+            let fe = super::fe_options(opts, None, cwd.clone());
+            assert_eq!(
+                fe.discard_marks,
+                Some(true),
+                "pass {name} opted into discard marks and must pass Some(true), never None"
+            );
+        }
     }
 }

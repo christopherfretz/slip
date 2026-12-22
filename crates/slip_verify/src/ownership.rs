@@ -69,6 +69,8 @@ impl UnkeyableKind {
 /// One `made` record in a sorted stream fed to [`fold_part`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MadeStreamEntry {
+    /// The original ownership list's pre-image key, also for the M join.
+    pub made_key: Digest,
     /// Join key: `made.key` for split, `made.post.unwrap()` for merge.
     pub join_key: Digest,
     /// Subject path of the made entity's file.
@@ -125,6 +127,8 @@ pub struct UnkeyableStreamEntry {
 /// One deduplicated cross-observer ownership conflict (`spec/verify.md` §9.6).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnershipConflict {
+    /// The moving declaration identified by the winning made entry.
+    pub made_key: Digest,
     pub kind: ConflictKind,
     pub key: Digest,
     /// Display name from the winning fixed entry (display-only).
@@ -271,6 +275,7 @@ fn join_stream(
                     .min(folded_observers);
 
                 out.push(OwnershipConflict {
+                    made_key: best_m.made_key,
                     kind,
                     key,
                     name: best_f.name.clone(),
@@ -389,6 +394,7 @@ fn push_list_entries(streams: &mut Streams, list: &OwnershipList, first: u64, ob
     for m in &list.made {
         if seen_made_key.insert(m.key) {
             streams.made_by_key.push(MadeStreamEntry {
+                made_key: m.key,
                 join_key: m.key,
                 file: list.file.clone(),
                 rule: m.rule,
@@ -401,6 +407,7 @@ fn push_list_entries(streams: &mut Streams, list: &OwnershipList, first: u64, ob
         match m.post {
             Some(post) if seen_made_post.insert(post) => {
                 streams.made_by_post.push(MadeStreamEntry {
+                    made_key: m.key,
                     join_key: post,
                     file: list.file.clone(),
                     rule: m.rule,

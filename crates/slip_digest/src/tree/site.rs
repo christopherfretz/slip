@@ -19,7 +19,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use slip_kiln::Tokens;
 use slip_kiln::kiln::ast::Ast;
+use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
 use slip_kiln::kiln::ast::expr::ExprKind;
+use slip_kiln::kiln::ast::expr_extent::WrittenExtents;
 use slip_kiln::kiln::ast::ids::{DeclId, ExprId, LambdaId};
 use slip_kiln::kiln::ast::types::TypeView;
 use slip_kiln::kiln::parse::{ExprExtents, StmtExtents};
@@ -104,9 +106,8 @@ impl NoSide {
 /// Why a site's place refuses condition 4 on one image (`unaligned`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PlaceRefusal {
-    /// No expression has the site's exact written extent: Kiln gives the
-    /// site no expression node (a statement, a list of them, a written
-    /// type, part of a token run), or its file is not in the image.
+    /// No exact expression node at the site, a missing file, or no
+    /// single-file written range for a possible enclosing expression.
     NoNode,
     /// The site holds an instantiation-dependent expression.
     Dependent,
@@ -172,6 +173,7 @@ pub fn site_place(
     let se = StmtExtents::new(ast, input.sm, tokens.interner(), tokens.lex_options());
     let (lo, hi) = (site.lo, site.hi);
     let mut exact = false;
+    let mut written = None;
     // Enclosing expressions: (lo, hi, id).
     let mut around: Vec<(u32, u32, ExprId)> = Vec::new();
     for i in 1..=ast.exprs.len() {
@@ -179,6 +181,18 @@ pub fn site_place(
             continue;
         };
         let Some((in_file, start, end)) = ee.written_range(e) else {
+            // Implicit nodes can have no written tokens. A written expression
+            // can instead straddle files. Only skip that pair if Kiln puts
+            // it strictly to one side of the site in translation-unit order.
+            if let Some((first, last)) =
+                written.get_or_insert_with(|| WrittenExtents::new(ast)).get(e)
+                && input.sm.unique_file_loc(file, lo).is_none_or(|at| {
+                    !is_before_in_tu(input.sm, at, first)
+                        && !is_before_in_tu(input.sm, input.sm.expansion_span(last).hi, at)
+                })
+            {
+                return Err(PlaceRefusal::NoNode);
+            }
             continue;
         };
         if in_file != file {
@@ -442,9 +456,7 @@ pub fn site_sides(
                     return Err(NoSide::CarriedPlace);
                 }
                 let template = crate::display_name(input.ast, pattern_origin(input.ast, e));
-                let body = (w.direct || packs.pack_free(input.ast, e))
-                    .then_some(())
-                    .ok_or(PlaceRefusal::Pack);
+                let body = packs.pack_free(input.ast, e).then_some(()).ok_or(PlaceRefusal::Pack);
                 let flat = flat.entity(w.owner);
                 let minimal =
                     held.iter().all(|&(i, place)| minimal_place(tree, place, sites[i].write));
@@ -456,7 +468,7 @@ pub fn site_sides(
                     minimal,
                     template,
                     body,
-                    pack_unplaced: !w.direct && packs.unplaced,
+                    pack_unplaced: packs.unplaced,
                 })
             })();
             (key, side)
