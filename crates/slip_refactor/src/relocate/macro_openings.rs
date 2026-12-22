@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use slip_kiln::Unit;
+use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::lex::TokKind;
 use slip_kiln::kiln::pp::{DefSource, Fate, PpRecordScope};
 use slip_kiln::kiln::source::Loc;
@@ -16,6 +17,7 @@ use super::{FileCache, NsCache};
 pub(super) fn collect(
     unit: &Unit<'_>,
     root_name: &[u8],
+    opens: &HashMap<DeclId, u64>,
     namespaces: &mut NsCache<'_>,
     files: &mut FileCache<'_>,
 ) -> BTreeMap<Vec<u8>, BTreeSet<MacroOpeningUse>> {
@@ -51,6 +53,7 @@ pub(super) fn collect(
             && files.is_owned(file)
             && let Some(path) = files.path(file)
         {
+            let lo = opens.get(&def.decl).copied().unwrap_or(lo);
             by_file.entry(path.to_vec()).or_default().insert(MacroOpeningUse { lo, hi, fate });
         }
     }

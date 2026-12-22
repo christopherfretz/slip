@@ -279,6 +279,8 @@ pub fn extract_with_declarations(
     );
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
     let dest_rows = destination::collect(unit, rule, &mut file_cache)?;
+    // Where each opening's block is keyed, for the rows that join on it.
+    let opens = role_rows.iter().map(|r| (r.decl, r.open)).collect();
     let read_rows = readings::collect(unit, &rd, role_rows, &mut file_cache);
 
     // Group rows by canonical file path.
@@ -321,10 +323,14 @@ pub fn extract_with_declarations(
     }
 
     let root_name = rule.from.last().expect("validated migration root");
-    for (file, uses) in body::collect(unit, root_name, &mut keys, &mut ns_cache, &mut file_cache) {
+    let body_rows =
+        body::collect(unit, root_name, &opens, &mut keys, &mut ns_cache, &mut file_cache);
+    for (file, uses) in body_rows {
         by_file.entry(file).or_default().push(slip_model::migrate::body::BodyUse::row(&uses));
     }
-    for (file, uses) in macro_openings::collect(unit, root_name, &mut ns_cache, &mut file_cache) {
+    let opening_rows =
+        macro_openings::collect(unit, root_name, &opens, &mut ns_cache, &mut file_cache);
+    for (file, uses) in opening_rows {
         let row = slip_model::migrate::MacroOpeningUse::fact_row(&uses);
         by_file.entry(file).or_default().push(row);
     }

@@ -3355,11 +3355,12 @@ impl BringerHolders {
 // Fact kind 33: ReadingFact (WP-193 K2, the reading guard of WA-K1; role rows
 // from WP-193 K3, the design revisit of 2026-12-01 §3.1)
 
-/// The payload version of kind 33 written from WP-193 K3 (role rows). A K2
-/// payload (version 1, offsets only) starts with its instance count, never 0,
-/// so this payload starts with a 0 byte and then the version: the reader
-/// rejects the old payload rather than misread it.
-pub const READING_PAYLOAD_VERSION: u64 = 2;
+/// The payload version of kind 33. A K2 payload (version 1, offsets only)
+/// starts with its instance count, never 0, so this payload starts with a 0
+/// byte and then the version: the reader rejects an old payload rather than
+/// misread it. Version 2 (WP-193 K3, role rows) had a gap code 8 for an
+/// opening whose offset another one used. WP-594 removed it.
+pub const READING_PAYLOAD_VERSION: u64 = 3;
 
 /// Why a reading's role row did not write its block row (`MembersFact`):
 /// [`OpeningRole::complete`] (WP-193 K3, design revisit §3.1). Each is one
@@ -3384,9 +3385,6 @@ pub enum RoleGap {
     Bounds = 6,
     /// No namespace path.
     NoPath = 7,
-    /// Another opening of this reading at the same offset (not a component
-    /// of a nested-name definition) wrote the block row.
-    OffsetShared = 8,
 }
 
 impl RoleGap {
@@ -3405,7 +3403,6 @@ impl RoleGap {
             5 => RoleGap::WholeMacroNested,
             6 => RoleGap::Bounds,
             7 => RoleGap::NoPath,
-            8 => RoleGap::OffsetShared,
             _ => return None,
         })
     }
@@ -3420,7 +3417,6 @@ impl RoleGap {
             RoleGap::WholeMacroNested => "whole_macro_nested",
             RoleGap::Bounds => "bounds",
             RoleGap::NoPath => "no_path",
-            RoleGap::OffsetShared => "offset_shared",
         }
     }
 }
@@ -3618,7 +3614,7 @@ impl ReadingFact {
     pub fn from_bytes(bytes: &[u8]) -> Result<ReadingFact, Error> {
         let mut d = Decoder::new(bytes);
         if d.u8()? != 0 || d.uv()? != READING_PAYLOAD_VERSION {
-            return Err(malformed(0, "ReadingFact payload version is not 2 (role rows)"));
+            return Err(malformed(0, "ReadingFact payload version is not 3"));
         }
         let np = d.count()?;
         let mut paths = Vec::with_capacity(np.min(1024));

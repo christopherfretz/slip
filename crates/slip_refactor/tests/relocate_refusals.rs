@@ -6096,28 +6096,17 @@ const K3_LINKAGE_BLESSED: &[&str] = &[];
 /// Design revisit §3.4's tripwires for 193-G2: one written expansion, two
 /// copies of the body token. `TWICE(M)` parses `legacy` twice (`::legacy` and
 /// `other::legacy`); `N` = `DUP(legacy)` parses one copy as the namespace name
-/// and stringizes the other. Both fail closed under K3, and G2 must keep them
-/// so: `DUP` refuses `macro_body` (I-b) and cures; `TWICE` stops the fold with
-/// `unit_unknown`, since both openings, and so both copies of `g`, sit at the
-/// one invocation offset (the members writer declines the shared offset), and
-/// nothing is written.
+/// and stringizes the other. Each refuses `macro_body` at the invocation, and the
+/// pinned run writes nothing, so the two copies cannot come to differ. The
+/// `wp594_openings` tests of `slip_cli` run `TWICE` in both modes.
 #[test]
-fn wa_k2_one_expansion_two_copies_refuses() {
+fn wa_k2_one_expansion_two_copies_keeps_both() {
     let twice_m = "#define M namespace legacy { inline int g() { return 1; } }\n#define TWICE(x) x namespace other { x }\n";
     let twice_a = "#include \"m.h\"\nTWICE(M)\nint x = legacy::g() + other::legacy::g();\n";
     let files = [("m.h", twice_m), ("a.cpp", twice_a)];
-    let pre: BTreeMap<String, Vec<u8>> =
-        files.iter().map(|(p, t)| ((*p).to_owned(), t.as_bytes().to_vec())).collect();
-    let (_compile_scratch, _compile_tree, compiled) =
-        compile_with("wa-k2-twice-pre", &pre, None, &[]);
-    compiled.unwrap();
     let lp = pin_loop("wa-k2-twice", &rule(), "", &files, None);
-    assert!(
-        matches!(&lp.end, End::FoldError(e) if e.contains("unit_unknown")),
-        "wa-k2-twice: {:?} {:?}",
-        lp.end,
-        lp.refusals
-    );
+    let refused = ["refuse(macro_body) a.cpp:2:1 pin legacy::g()"];
+    assert_refused_then_kept("wa-k2-twice", &lp, &refused, &files, None);
 
     let dup_m = "#define DUP(x) namespace x { inline int h() { return 2; } } constexpr char s[] = #x;\n#define N DUP(legacy)\n";
     let dup_a = "#include \"m.h\"\nN\nstatic_assert(sizeof(s) == 7);\nint y = legacy::h();\n";
