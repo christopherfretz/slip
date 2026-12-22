@@ -186,3 +186,53 @@ fn wp552_generated_opening_keeps_both_parts_of_the_namespace() {
         "uneditable_namespace_opening",
     );
 }
+
+#[test]
+fn wp552_pin_replan_replays_the_judged_directive_and_its_file_anchor() {
+    use super::wp558::{AFTER, BITS, HEADER};
+    let root = test_root("wp552-file-anchor");
+    let src = root.join("src");
+    let rebuilt = src.join("gen.inc");
+    let s = run_with_options(
+        &root,
+        "20",
+        AFTER,
+        "",
+        &[
+            ("bits.h", BITS),
+            ("shared.h", HEADER),
+            ("dep/old.h", "namespace legacy { int old(); }\n"),
+            (
+                "def.h",
+                "namespace legacy::cpu { enum Features { AES }; struct Info { int n; }; Info get(); }\nnamespace legacy { int spare; }\n",
+            ),
+            ("gen.inc", "legacy::cpu::Info legacy::cpu::get() { return {AES}; }\n"),
+            ("b.cpp", "#include \"def.h\"\n#include \"gen.inc\"\n"),
+        ],
+        &[
+            "--judged-control",
+            "--no-old-spelling-aliases",
+            "--retreat-pin-cap",
+            "8",
+            "--rebuilt",
+            rebuilt.to_str().unwrap(),
+        ],
+    );
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert_eq!(get_str(&s, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(&s, "namespace_anchor_count"), Some(1));
+    assert!(rows(&s, "frozen_observers").is_empty());
+    let trials = rows(tier(&s), "tier2");
+    assert!(!trials.is_empty());
+    for trial in trials {
+        assert!(rows(trial, "not_reapplied").is_empty(), "{trial:?}");
+        assert!(rows(trial, "regressed").is_empty(), "{trial:?}");
+    }
+    assert!(patch.contains("+namespace legacy {} namespace {"), "{patch}");
+    assert!(patch.contains("+using namespace legacy; using namespace ::acme;"), "{patch}");
+    assert!(
+        patch.contains("+namespace acme { int spare; }") && !patch.contains("+++ gen.inc"),
+        "{patch}"
+    );
+    wp343_compile_image("wp552", &src, &root.join("vfs.json"), &["m.cpp", "b.cpp"], &patch);
+}

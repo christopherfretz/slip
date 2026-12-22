@@ -210,7 +210,16 @@ impl Forms {
         failed
     }
 
-    pub(super) fn report(self, out: &mut Value, ledger: &protocol::Ledger) {
+    pub(super) fn finish(mut self, result: &protocol::Outcome<Prepared, Measured>) -> Value {
+        let mut report = protocol::report(result);
+        if let Some(c) = &result.control {
+            self.observe(c);
+        }
+        self.report(&mut report, &result.ledger);
+        report
+    }
+
+    fn report(self, out: &mut Value, ledger: &protocol::Ledger) {
         let failed = self.rejected(ledger);
         let mut skips = self.blocked;
         for site in failed.difference(&self.served) {

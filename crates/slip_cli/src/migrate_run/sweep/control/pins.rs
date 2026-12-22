@@ -336,12 +336,67 @@ impl Engine<'_, '_> {
         }))
     }
 
+    // Diagnostic nominations do not exist in the planner's fresh map.
+    // Recover just the offer for this step from the judged control. The
+    // insertion slots must still be built and matched on the new map.
+    fn restore_nomination(&mut self, c: &Control, delta: &Delta) {
+        let Some(change) = self.changes.get(delta) else { return };
+        let at = match change {
+            Change::Step(at, ..) => at,
+            Change::NewOnly(write) => &write.at,
+            _ => return,
+        };
+        let Site::Range(r) = at else { return };
+        let current = &mut self.p.ladders;
+        if current.sites.contains_key(at) || current.dropped.contains_key(at) {
+            return;
+        }
+        let frame = &c.image.frame;
+        let Some(&reader) = frame.ladders.nominations.get(r) else { return };
+        let Some(saved) = frame.ladders.sites.get(at) else { return };
+        let Some(rows) = self.context.table.directives.get(&r.path) else { return };
+        let Some((&extent, owners)) = rows.range(..=(r.lo, u64::MAX)).next_back() else {
+            return;
+        };
+        let Some(&(lo, hi, key, _)) = owners.first() else { return };
+        if owners.len() != 1
+            || (lo, hi) != (r.lo, r.hi)
+            || saved.unit.is_some()
+            || saved.subjects != Keys::from([key])
+            || !self
+                .context
+                .table
+                .nominees
+                .get(&r.path)
+                .and_then(|rows| rows.get(&extent))
+                .is_some_and(|rows| rows.contains_key(&reader))
+        {
+            return;
+        }
+        let offer = match change {
+            Change::NewOnly(write) if saved == &write.after => write.before.clone(),
+            Change::Step(..) => saved.clone(),
+            _ => return,
+        };
+        current.sites.insert(at.clone(), offer);
+        if matches!(change, Change::Step(..)) {
+            current.undo(at);
+        }
+        current.nominations.insert(r.clone(), reader);
+        if let Some(guard) = frame.guards.get(at) {
+            self.p.guards.insert(at.clone(), guard.clone());
+        }
+    }
+
     // Apply every accepted unit atomically by content on the new map.
     // A disappeared placement may not leave the first half of a repair.
     fn reapply(&mut self, c: &Control) -> BTreeSet<protocol::UnitId> {
         let mut lost = BTreeSet::new();
         for id in &c.accepted {
             let before = Frame::cached(self.p, &self.initial);
+            for delta in id {
+                self.restore_nomination(c, delta);
+            }
             let present = id.iter().all(|d| match self.changes.get(d) {
                 Some(
                     Change::Step(at, ..)

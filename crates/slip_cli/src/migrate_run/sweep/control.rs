@@ -329,11 +329,7 @@ pub(super) fn run(
         }
         result
     };
-    let mut report = protocol::report(&result);
-    if let Some(c) = &result.control {
-        engine.directive_forms.observe(c);
-    }
-    engine.directive_forms.report(&mut report, &result.ledger);
+    let mut report = engine.directive_forms.finish(&result);
     let Engine { counts, judges, mut retreat_report, .. } = engine;
     if let Some(c) = &result.control {
         retreat_report.begin(c, &owned);
