@@ -298,3 +298,10 @@ After the typed lookup miss on the old root, require a known moving view for eve
 
 Round 4 changed tests and specification only. In `crates/slip_cli/src/migrate_run/sweep/control/new_only/trials/witnesses.rs:300–349`, keep F9’s mixed witnesses in wire order with the stayer in either position, and F10’s missing-unit and two-unit cases. F11 distinguishes keyed and keyless reopenings, including five lookup-dependent cases. All seven mutants failed their tests. F12 was accepted unchanged. Preserve the exact companion check when joining the doubled-directive fix.
 
+
+## WP-560 · #415 · opening before the directive
+
+`handover/wp560` **dc1a99c65c1c7b31f2825b9789b15d33fcc69f61** · `work/560-review` · round 3 submitted. The tested merge is tests-only `576a4947f` plus #413 at **10fd15e1a**, one round behind aa2f95c32. Recheck that ancestry at landing. The third trial requires a common lexical owner and a recorded opening token after both earlier forms failed. Preserve the `--no-namespace-anchors` control.
+
+`crates/slip_cli/tests/migrate_run/wp560.rs:369–388,452` covers the qualified late reopening with the switch on and off, plus reader disagreement in both source orders. Keep `wp560_readers_must_agree_on_the_file_anchor_in_either_order`, the wrong companion write and the exact skip until the opening is live. F2/F11–13 mutants all died, F2 in both CLI and engine. 758 tests passed, none ignored. F14–16 unchanged.
+
