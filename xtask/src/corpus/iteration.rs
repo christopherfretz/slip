@@ -24,6 +24,8 @@ use slip_model::overlay::Overlay;
 use slip_model::{Digest, Observer, Phase, Plan, RunRecord, Shard, Status};
 use slip_verify::run::{Header, MapShard, Report};
 
+use crate::corpus::accepted_sites::last_shards;
+
 /// Fixed field value written on every iteration run line and record.
 pub const AUDIT_SKIPPED: &str = "skipped";
 
@@ -234,26 +236,8 @@ pub fn read_tool_judge_report(
 ) -> Result<Value, String> {
     let store = Store::open(store_dir, Access::Shared)
         .map_err(|e| format!("--iteration: cannot open migrate store: {e}"))?;
-    let run_path = latest_verify_run_record(store_dir, plan_id, verify_round)?;
-    let run_bytes = fs::read(&run_path)
-        .map_err(|e| format!("--iteration: cannot read {}: {e}", run_path.display()))?;
-    let run_record = RunRecord::from_bytes(&run_bytes).map_err(|e| {
-        format!("--iteration: invalid verify run record {}: {e}", run_path.display())
-    })?;
-    if run_record.run.plan != plan_id
-        || run_record.run.phase != Phase::Verify
-        || run_record.run.round != verify_round
-    {
-        return Err(format!(
-            "--iteration: verify run record {} does not match plan {plan_id} round {verify_round}",
-            run_path.display()
-        ));
-    }
-
-    let mut last_shards: BTreeMap<Digest, Option<Digest>> = BTreeMap::new();
-    for job in &run_record.jobs {
-        last_shards.insert(job.observer, job.shard);
-    }
+    let (run_path, run_record) = tool_judge_run(store_dir, plan_id, verify_round)?;
+    let last_shards = last_shards(&run_record);
 
     let decl_bytes = fs::read(decl_path)
         .map_err(|e| format!("--iteration: cannot read {}: {e}", decl_path.display()))?;
@@ -337,8 +321,33 @@ pub fn read_tool_judge_report(
         declared_id,
         verify_round,
         ov_id,
-    );
+    )?;
     Ok(doc)
+}
+
+/// The run record of the tool's own judge verify pass at `verify_round`, and
+/// its path.
+pub(super) fn tool_judge_run(
+    store_dir: &Path,
+    plan_id: Digest,
+    verify_round: u64,
+) -> Result<(PathBuf, RunRecord), String> {
+    let run_path = latest_verify_run_record(store_dir, plan_id, verify_round)?;
+    let run_bytes = fs::read(&run_path)
+        .map_err(|e| format!("--iteration: cannot read {}: {e}", run_path.display()))?;
+    let run_record = RunRecord::from_bytes(&run_bytes).map_err(|e| {
+        format!("--iteration: invalid verify run record {}: {e}", run_path.display())
+    })?;
+    if run_record.run.plan != plan_id
+        || run_record.run.phase != Phase::Verify
+        || run_record.run.round != verify_round
+    {
+        return Err(format!(
+            "--iteration: verify run record {} does not match plan {plan_id} round {verify_round}",
+            run_path.display()
+        ));
+    }
+    Ok((run_path, run_record))
 }
 
 fn reject_diagnosed_shard(obs: &Observer, verify_shard: Option<&Shard>) -> Result<(), String> {
@@ -389,9 +398,9 @@ fn attach_harness_selection_fields(
     declared_id: Digest,
     verify_round: u64,
     ov_id: Digest,
-) {
+) -> Result<(), String> {
     let Value::Object(fields) = doc else {
-        return;
+        return Err("--iteration: the rebuilt verify report is not an object".to_owned());
     };
     fields.push((
         "selected_observers".to_owned(),
@@ -403,17 +412,20 @@ fn attach_harness_selection_fields(
         Value::Array(accepted.iter().map(|id| Value::Str(id.to_string())).collect()),
     ));
     fields.push(("run_wide_failure".to_owned(), Value::Bool(report.run_wide_failure())));
-    if let Some(sites) = slip_verify::run::migration::final_sites(overlay)
-        && let Some(scoped) = report.migration_verdicts(slip_verify::run::migration::JudgeInput {
+    // As `slip verify`: the scoped grades are never left out silently.
+    let sites = slip_verify::run::migration::final_sites(overlay)
+        .ok_or("--iteration: the overlay has an invalid migration spelling scope")?;
+    let scoped = report
+        .migration_verdicts(slip_verify::run::migration::JudgeInput {
             plan: plan_id,
             declared: declared_id,
             round: verify_round,
             overlay: ov_id,
             sites: &sites,
         })
-    {
-        fields.push(("migration_verdicts".to_owned(), scoped.verdicts_json()));
-    }
+        .ok_or("--iteration: the rebuilt report has no migration verification scope")?;
+    fields.push(("migration_verdicts".to_owned(), scoped.verdicts_json()));
+    Ok(())
 }
 
 fn read_verified_shard(
@@ -547,11 +559,10 @@ fn latest_verify_run_record(
             dir.display()
         )
     })?;
-    let mut matches: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| has_name_parts(p, &prefix, "run"))
-        .collect();
+    let paths = entries.map(|entry| entry.map(|e| e.path())).collect::<Result<Vec<_>, _>>();
+    let mut matches =
+        paths.map_err(|e| format!("--iteration: cannot list {}: {e}", dir.display()))?;
+    matches.retain(|p| has_name_parts(p, &prefix, "run"));
     matches.sort();
     matches.pop().ok_or_else(|| {
         format!(

@@ -378,7 +378,12 @@ pub fn kept_counts(report: &Value) -> Result<KeptCounts, String> {
         c.via += u64::from(via > 0);
         c.unfit += u64::from(unfit > 0);
         if held == 0 {
-            c.held_0.push((key, row.get("name").and_then(Value::as_str).map(str::to_owned)));
+            let name = match row.get("name") {
+                None | Some(Value::Null) => None,
+                Some(Value::Str(name)) => Some(name.clone()),
+                Some(_) => return Err("verify report kept row whose `name` is not text".to_owned()),
+            };
+            c.held_0.push((key, name));
         }
     }
     Ok(c)
@@ -560,6 +565,9 @@ mod tests {
         assert_eq!(kept_counts(&json::parse(b"{}").unwrap()).unwrap(), KeptCounts::default());
         let bad = json::parse(br#"{"agreement":{"kept":[{"key":"k"}]}}"#).unwrap();
         assert!(kept_counts(&bad).is_err());
+        // A name of another type is not a key without one (WP-562).
+        let bad = br#"{"agreement":{"kept":[{"key":"k","name":3,"held":0,"via":0,"unfit":0}]}}"#;
+        assert!(kept_counts(&json::parse(bad).unwrap()).unwrap_err().contains("`name`"));
     }
 
     /// The summary's policy: an entry is honoured when no unit was held; the
