@@ -766,3 +766,23 @@ fn wp476_header_only_second_pass_reads_both_banked_sources() {
         &patch,
     );
 }
+
+#[test]
+fn zz_probe_changed_context() {
+    let out = std::env::var("ZZ_OUT").unwrap();
+    let before = "#include \"dep/f.h\"\nnamespace legacy { template<class T> int f(T*){return 0;} }";
+    for limit in ["3", "4", "5", "6", "7", "9"] {
+        for ro in [false, true] {
+            let root = test_root(&format!("zz-changed-{limit}-{ro}"));
+            fs::create_dir_all(root.join("src/dep")).unwrap();
+            fs::write(root.join("src/dep/f.h"), "namespace legacy { template<class T> int f(T**); }\n").unwrap();
+            let first = if ro { before } else { TEMPLATE };
+            let command = |shadow: &str| format!(
+                "{first}\nnamespace legacy {{ inline int* h(){{return nullptr;}} }}\nnamespace sub {{ namespace acme {{{shadow}}}\n#include \"shared.h\"\n}}\n");
+            let result = run_with_options(&root, limit, &command(""), "", &[("b.cpp", &command(" int h(); ")), ("shared.h", SHARED)], &["--site-ladders"]);
+            let _ = result;
+            fs::copy(root.join("summary.json"), format!("{out}/{limit}-{ro}.json")).unwrap();
+            fs::copy(root.join("final.patch"), format!("{out}/{limit}-{ro}.patch")).unwrap();
+        }
+    }
+}
