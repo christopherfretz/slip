@@ -3606,16 +3606,17 @@ fn rq_refused_nested_stayer_refuses_root() {
     }
 }
 
-/// WP-253 item 6, inv-A1 `repro/r` (§11.3 `contested_refused`; design 195-Ka
-/// §3.3): `s.h`'s root is `Mixed` (`only` is declared only, so it stays) and
-/// refused; `w.h`'s is renamed. `W` in `use(W &w)` finds the forward declaration
-/// in the refused root in one observer (π `S`: keep) and the definition in the
-/// renamed one in the other (π `M`: `reroot`). One entity on two sides, but the
-/// contest is the refused round's: `contested_refused`, not `contested_side`
-/// (clang rejects the round-1 image read as a plan). The round is labelled: both
-/// observers refuse, one root.
+/// WP-557 (formerly `rq_contested_refused_round_redeclaration`, inv-A1
+/// `repro/r`): `s.h`'s root is `Mixed` (`only` stays by policy) and refused
+/// (`Unwired`), while `w.h`'s is renamed. Because `use(W &w)` sits in `s.h` two
+/// lines below `class W;`, Kiln WP-5497's complete route for unqualified
+/// non-function names reports the lookup-table declaration in `s.h` (`s.h:3`,
+/// refused root, π `S`) in BOTH observers regardless of whether `w.h` was
+/// included before or after `s.h`. Both observers therefore propose `keep` and
+/// the site is uncontested (`m4.rq.contested == 0`), while the refused-round
+/// counters still report both TUs and the one refused root.
 #[test]
-fn rq_contested_refused_round_redeclaration() {
+fn rq_same_header_forward_decl_uncontested_on_refused_round() {
     let files = [
         (
             "s.h",
@@ -3634,16 +3635,87 @@ fn rq_contested_refused_round_redeclaration() {
             "#include \"s.h\"\n#include \"w.h\"\nint g() { legacy::W w; legacy::use(w); return w.x; }\n",
         ),
     ];
-    let seen = unwired("rq-contested-refused", &files, &["a.cpp", "b.cpp"]);
+    let seen = unwired("rq-same-header-fwd-uncontested", &files, &["a.cpp", "b.cpp"]);
     let d = dumps(&seen);
-    let at = |s: &Seen| -> String {
+    let at = |s: &Seen| -> RowView {
         let r: Vec<&RowView> =
             s.rows.iter().filter(|r| r.file == "s.h" && r.line == 5 && r.text == "W").collect();
         assert_eq!(r.len(), 1, "{d}");
-        r[0].proposal_text.clone()
+        r[0].clone()
     };
-    assert_eq!(at(&seen[0]), "spell_m legacy", "{d}");
-    assert_eq!(at(&seen[1]), "keep", "{d}");
+    let r0 = at(&seen[0]);
+    let r1 = at(&seen[1]);
+    assert_eq!(r0.proposal_text, "keep", "{d}");
+    assert_eq!(r1.proposal_text, "keep", "{d}");
+    assert!(r0.facts.contains("s.h:3"), "a.cpp must find s.h:3: {}\n{d}", r0.facts);
+    assert!(r1.facts.contains("s.h:3"), "b.cpp must find s.h:3: {}\n{d}", r1.facts);
+    for s in &seen {
+        assert!(s.refused, "{d}");
+        assert_eq!(s.counters["m4.rq.round.refused_tus"], 1, "{d}");
+        assert_eq!(s.counters["m4.rq.round.refused_roots"], 1, "{d}");
+        // H is not checked at a refused root.
+        assert!(s.h_violations.is_empty(), "{d}");
+    }
+    let t = tally(&seen);
+    let c: BTreeMap<String, u64> = t.counters().into_iter().map(|c| (c.name, c.value)).collect();
+    for (k, v) in [
+        ("m4.rq.contested", 0),
+        ("m4.rq.contested_refused", 0),
+        ("m4.rq.contested_h", 0),
+        ("m4.rq.contested_side", 0),
+        ("m4.rq.contested_split", 0),
+        ("m4.rq.round.refused_tus", 2),
+        ("m4.rq.round.refused_roots", 1),
+    ] {
+        assert_eq!(c[k], v, "{k}: {c:?}\n{d}");
+    }
+}
+
+/// WP-253 item 6 / WP-557 (§11.3 `contested_refused`; design 195-Ka §3.3):
+/// `s.h`'s root is `Mixed` (`only` stays by policy) and refused (`Unwired`);
+/// `w.h`'s is renamed. A third header `u.h` (`void use(W &w);`) is included
+/// after `s.h` and `w.h` in opposite orders across `a.cpp` and `b.cpp`, so
+/// unqualified lookup of `W` in `u.h` finds the latest visible declaration:
+/// `s.h:3` (refused root, π `S`: `spell_s legacy`) in `a.cpp` (`w.h` then
+/// `s.h`), and `w.h:3` (renamed root, π `M`, like `u.h` itself: `keep`) in
+/// `b.cpp` (`s.h` then `w.h`). One entity on two sides, and the contest is the refused round's:
+/// `contested_refused == 1`, not `contested_side`.
+#[test]
+fn rq_contested_refused_round_redeclaration() {
+    let files = [
+        (
+            "s.h",
+            "#pragma once\nnamespace legacy {\nclass W;\nvoid only();\n} // namespace legacy\n",
+        ),
+        (
+            "w.h",
+            "#pragma once\nnamespace legacy {\nclass W {\npublic:\n  int x = 0;\n};\n} // namespace legacy\n",
+        ),
+        ("u.h", "#pragma once\nnamespace legacy {\nvoid use(W &w);\n} // namespace legacy\n"),
+        (
+            "a.cpp",
+            "#include \"w.h\"\n#include \"s.h\"\n#include \"u.h\"\nnamespace legacy { void use(W &w) { w.x = 1; } }\n",
+        ),
+        (
+            "b.cpp",
+            "#include \"s.h\"\n#include \"w.h\"\n#include \"u.h\"\nint g() { legacy::W w; legacy::use(w); return w.x; }\n",
+        ),
+    ];
+    let seen = unwired("rq-contested-refused", &files, &["a.cpp", "b.cpp"]);
+    let d = dumps(&seen);
+    let at = |s: &Seen| -> RowView {
+        let r: Vec<&RowView> =
+            s.rows.iter().filter(|r| r.file == "u.h" && r.line == 3 && r.text == "W").collect();
+        assert_eq!(r.len(), 1, "{d}");
+        r[0].clone()
+    };
+    let r0 = at(&seen[0]);
+    let r1 = at(&seen[1]);
+    assert!(r0.facts.contains("s.h:3"), "a.cpp must find s.h:3: {}\n{d}", r0.facts);
+    assert!(r1.facts.contains("w.h:3"), "b.cpp must find w.h:3: {}\n{d}", r1.facts);
+    assert_ne!(r0.facts, r1.facts, "{d}");
+    assert_eq!(r0.proposal_text, "spell_s legacy", "{d}");
+    assert_eq!(r1.proposal_text, "keep", "{d}");
     for s in &seen {
         assert!(s.refused, "{d}");
         assert_eq!(s.counters["m4.rq.round.refused_tus"], 1, "{d}");

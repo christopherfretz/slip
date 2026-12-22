@@ -2581,6 +2581,8 @@ mod wp501_friends;
 mod wp506_recheck;
 #[path = "migrate_run/wp509.rs"]
 mod wp509;
+#[path = "migrate_run/wp513.rs"]
+mod wp513;
 #[path = "migrate_run/wp571_split.rs"]
 mod wp571_split;
 
@@ -3282,6 +3284,9 @@ mod wp547_stringized_unknown;
 
 #[path = "migrate_run/wp532.rs"]
 mod wp532;
+
+#[path = "migrate_run/wp557_using_shadow.rs"]
+mod wp557_using_shadow;
 
 #[path = "migrate_run/wp474_rollback.rs"]
 mod wp474_rollback;
