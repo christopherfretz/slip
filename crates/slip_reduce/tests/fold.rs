@@ -9676,3 +9676,6 @@ fn wp568_root_sites_hold_only_the_component_the_rule_names() {
         assert_eq!(root.sites, BTreeSet::from([site]), "{from}: {path:?}");
     }
 }
+
+#[path = "fold/zz_review_406.rs"]
+mod zz_review_406;
