@@ -513,6 +513,7 @@ impl Fx {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            base_image: None,
         }
     }
 
@@ -544,6 +545,7 @@ impl Fx {
                 cpu_ns: 0,
                 peak_rss: 0,
                 estimate: 0,
+                verify: None,
             });
         }
         let started = 1_000 + round;

@@ -40,6 +40,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use slip_model::formats::{MESSAGE_MAX, clip_message, content_id};
 use slip_model::{
     Digest, End, Job as JobRecord, Observer, Outcome, Phase, Run, RunRecord, Shard, Status,
+    VerifyWork,
 };
 
 use crate::admission::{self, Admission, Decision, JobKey, Pick};
@@ -48,7 +49,7 @@ use crate::process::{self, Child, Io, Killed, Limits, Sampler};
 use crate::signals;
 use crate::store::{Store, StoreError};
 use crate::worker::{
-    FRAME_MAX, Job, PROTOCOL, Post, ToCoordinator, ToWorker, read_frame, write_frame,
+    FRAME_MAX, ImageIdentity, Job, PROTOCOL, Post, ToCoordinator, ToWorker, read_frame, write_frame,
 };
 
 /// `--observer-timeout` by default (§5.4).
@@ -102,6 +103,9 @@ pub struct Options {
     /// The run record's `tool_slip` and `tool_kiln`.
     pub tool_slip: String,
     pub tool_kiln: String,
+    /// Optional coordinator executable identity hint sent once to each new
+    /// worker before its first job (WP-482, §5.2).
+    pub image_identity: Option<ImageIdentity>,
 }
 
 impl Options {
@@ -115,6 +119,7 @@ impl Options {
             sample_interval: process::SAMPLE_INTERVAL,
             tool_slip: String::new(),
             tool_kiln: String::new(),
+            image_identity: None,
         }
     }
 }
@@ -372,6 +377,7 @@ enum Finish {
         message: String,
         cpu_ns: u64,
         peak_rss: u64,
+        verify: Option<VerifyWork>,
     },
     /// The worker answered `Failed`.
     Failed(String),
@@ -420,7 +426,7 @@ struct Coordinator<'a> {
     peak_rss_sum: u64,
 }
 
-/// The optional fields of protocol 3 (§5.2), the same for every job of a run:
+/// The optional fields of protocol 6 (§5.2), the same for every job of a run:
 /// what [`run_with`] puts in each [`Job`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JobExtra {
@@ -432,6 +438,9 @@ pub struct JobExtra {
     /// Only for phase `map` (mutually exclusive with `transform`): the content
     /// id of an encoded `Ownership` blob (version 3 form) in the store.
     pub files: Option<Digest>,
+    /// Only for phase `map`: the content id of an `IMAG` container in the
+    /// store whose single overlay the map job observes (`spec/edits.md` §8, M4).
+    pub base_image: Option<Digest>,
 }
 
 /// [`run_with`] with none of [`JobExtra`]'s fields: a map phase of
@@ -466,6 +475,9 @@ fn refused_extra(phase: Phase, extra: &JobExtra) -> Option<&'static str> {
             Some("a verify phase whose jobs carry a transform")
         }
         Phase::Verify if extra.files.is_some() => Some("a verify phase whose jobs carry files"),
+        Phase::Verify if extra.base_image.is_some() => {
+            Some("a verify phase whose jobs carry a base image")
+        }
         Phase::Verify if extra.post.is_none() => Some("a verify phase whose jobs carry no post"),
         _ => None,
     }
@@ -670,6 +682,7 @@ impl Coordinator<'_> {
             transform: self.extra.transform,
             post: self.extra.post.clone(),
             files: self.extra.files,
+            base_image: self.extra.base_image,
         };
         let frame = ToWorker::Job(Box::new(job)).encode();
         let now = Instant::now();
@@ -750,6 +763,9 @@ impl Coordinator<'_> {
         let log: LogSink = Arc::new(Mutex::new(None));
 
         let (input_tx, input_rx) = mpsc::channel::<Vec<u8>>();
+        if let Some(image) = self.options.image_identity {
+            let _ = input_tx.send(ToWorker::Image(image).encode());
+        }
         std::thread::Builder::new().name("slip-worker-in".into()).spawn(move || {
             for frame in input_rx {
                 if write_frame(&mut stdin, &frame).is_err() {
@@ -855,7 +871,7 @@ impl Coordinator<'_> {
                 }
             }
             _ if !ready => self.violation(i, "a message before Ready"),
-            ToCoordinator::Done { observer, shard, cpu_ns, peak_rss } => {
+            ToCoordinator::Done { observer, shard, cpu_ns, peak_rss, verify } => {
                 let Some((key, ending)) = job else {
                     self.violation(i, "Done while it had no job");
                     return Ok(());
@@ -868,10 +884,17 @@ impl Coordinator<'_> {
                     self.violation(i, &format!("Done for observer {observer}, not its job's"));
                     return Ok(());
                 }
+                if verify.is_some() && self.phase != Phase::Verify {
+                    self.violation(i, "verify work for a non-verify job");
+                    return Ok(());
+                }
                 match self.check_shard(key, &shard) {
                     Ok((status, message)) => {
                         let a = self.take_job(i);
-                        self.finish(a, Finish::Done { shard, status, message, cpu_ns, peak_rss })?;
+                        self.finish(
+                            a,
+                            Finish::Done { shard, status, message, cpu_ns, peak_rss, verify },
+                        )?;
                     }
                     Err(why) => self.violation(i, &why),
                 }
@@ -1076,12 +1099,14 @@ impl Coordinator<'_> {
             cpu_ns: 0,
             peak_rss: a.peak,
             estimate: a.estimate,
+            verify: None,
         };
         // (requeue for a crash retry, message of a final failed shard)
         let (retry, failure) = match how {
-            Finish::Done { shard, status, message, cpu_ns, peak_rss } => {
+            Finish::Done { shard, status, message, cpu_ns, peak_rss, verify } => {
                 record.end = End::Completed;
                 record.shard = Some(shard);
+                record.verify = verify;
                 record.cpu_ns = cpu_ns;
                 record.peak_rss = a.peak.max(peak_rss);
                 self.state[key].status = Some((status, message));
@@ -1188,6 +1213,7 @@ impl Coordinator<'_> {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            base_image: None,
         };
         Ok(self.store.publish_shard(
             &self.plan,
@@ -1301,6 +1327,7 @@ impl Coordinator<'_> {
                 cpu_ns: 0,
                 peak_rss,
                 estimate,
+                verify: None,
             });
         }
         let run = self.run_record();
