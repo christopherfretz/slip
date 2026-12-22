@@ -461,15 +461,31 @@ int main() { return first::call(21) + second::call(21) - 42; }
     }
 }
 
-#[test]
 #[cfg(target_os = "linux")]
-fn wp483_ladder_second_pass_reuses_the_first_snapshot() {
-    let source = r"namespace legacy { int f() { return 0; } }
+const LADDER_CACHE: &str = r"namespace legacy { int f() { return 0; } }
 #define XX(x) (#x, x)
 int main() { return XX(legacy::f()); }
 namespace legacy { struct S {}; int other(S) { return 1; } }
 ";
-    let jobs = snapshot_passes("wp483-ladder", source, &["--site-ladders"]);
+
+#[test]
+#[cfg(target_os = "linux")]
+fn wp483_ladder_unpasted_reuses_the_snapshot_on_both_retries() {
+    let jobs = snapshot_passes("wp483-unpasted", LADDER_CACHE, &["--site-ladders"]);
+    assert_eq!(jobs.len(), 3, "{jobs:?}");
+    assert!(jobs[0].iter().any(|w| w.snapshot_bytes > 32 && !w.pre_cached));
+    for retry in &jobs[1..] {
+        assert!(
+            retry.iter().any(|w| w.pre_cached && w.frontend_runs == 1 && w.snapshot_bytes == 0)
+        );
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn wp483_ladder_second_pass_reuses_the_first_snapshot() {
+    let source = wp463_ladders::paste_trigger(LADDER_CACHE);
+    let jobs = snapshot_passes("wp483-ladder", &source, &["--site-ladders"]);
     assert_eq!(jobs.len(), 2, "{jobs:?}");
     assert!(jobs[0].iter().any(|w| w.snapshot_bytes > 32 && !w.pre_cached));
     assert!(jobs[1].iter().any(|w| w.pre_cached && w.frontend_runs == 1 && w.snapshot_bytes == 0));

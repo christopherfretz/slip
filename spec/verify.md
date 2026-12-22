@@ -3941,11 +3941,13 @@ references with keys, source manager, constant evaluator, requested
 preprocessing record, lexer options, main file and buffer-to-input
 indices. Each request still runs the walk for its own `G`, with its own
 ownership, relaxed scope, edits, claims and comparison. This also applies
-to traces and consequence keys selected by the new comparison. The only
-variable front-end recording choice derived from the post request is
-whether the full preprocessing record is needed.
+to traces and consequence keys selected by the new comparison. The post
+request determines whether the full preprocessing record is
+needed. Ladder comparisons also require declaration extents for directive
+nominees on both sides.
 
-The entry key is `H("slip.verify.pre.v2", ...)` over the following
+Ordinary entries keep the key `H("slip.verify.pre.v2", ...)`. Ladder
+entries use `H("slip.verify.pre.ladder.v1", ...)`. Both use the following
 encodings in order, using `spec/model.md` §2 and §7.
 
 1. The complete observer including its command.
@@ -3957,7 +3959,9 @@ encodings in order, using `spec/model.md` §2 and §7.
    Only the digest of the request is stored as its id.
 3. The running executable’s content digest and the declaration’s rules
    digest, followed by the preprocessing-record boolean. Written names,
-   substitution keys and lookup recording are on. Declaration extents are off.
+   substitution keys and lookup recording are on. Declaration extents
+   are on for ladder entries and off for ordinary entries. The restored
+   AST must have the corresponding recording mode before the walk runs.
    Other options are at their defaults. Any other combination misses.
 4. The list of input file references including path, size and content
    digest, the list of negative paths and the found record (places with
@@ -5798,7 +5802,20 @@ through that shadow (including the selection for an instantiation) and
 the target's namespace chain was mapped by the same rule. An injected
 enumerator takes that chain from its enclosing enum. Presence among the
 candidates, a lookup that bypasses the import and a target that stayed
-in another namespace supply no such evidence.
+in another namespace supply no such evidence. Nor does the first name of
+a member access on a type-dependent object (`Name` in `this->Name::m()`):
+it is looked up in the object's class when the template is instantiated
+(`[basic.lookup.qual.general]`). Kiln's requalification answer
+(`DependentMemberQualifier`) says which names these are; without a
+preprocessing record to ask it with, no unqualified qualifier or type name
+is evidence.
+
+Three uses of an import are therefore reported stale, which can only refuse
+a plan: the fallback of such a lookup, when the object's class has no such
+name; the first name of a member access without a written object in a class
+with a dependent base (`Name::m()`, `Name::d`), which is looked up where it
+is written but gets the same Kiln answer; and a destructor name on a
+type-dependent object (`x->~Name()`), for which Kiln records no route.
 
 The run groups sightings by rule and both keys. For a sighting to count,
 comparison must have consumed both created exemptions. The pair is used

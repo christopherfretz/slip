@@ -22,7 +22,7 @@ pub(super) struct Trials {
     attempted: BTreeSet<(Site, &'static str)>,
     // The trigger, not an entity found by guessing from a diagnostic.
     origins: BTreeMap<Site, BTreeSet<Site>>,
-    created: BTreeMap<Site, [Digest; 2]>,
+    created: BTreeMap<Site, (&'static str, [Digest; 2])>,
     pub records: Vec<Value>,
     wraps: BTreeMap<Site, Wrap>,
     // Keep tentative adoptions out of the final pin ledger until they survive.
@@ -51,6 +51,7 @@ impl Wrap {
 }
 
 pub(super) struct Choice {
+    pub direct: BTreeSet<Digest>,
     pub kind: &'static str,
     pub keys: BTreeSet<Digest>,
     pub trial: bool,
@@ -76,6 +77,17 @@ impl Trials {
         self.exhausted.insert(at.clone());
     }
 
+    #[cfg(test)]
+    pub(super) fn test_forwarder(slot: Site, keys: [Digest; 2]) -> Self {
+        Self { created: [(slot, ("forwarder", keys))].into(), ..Self::default() }
+    }
+
+    pub fn sources(&self) -> impl Iterator<Item = (&Site, &'static str, Digest)> {
+        self.created
+            .iter()
+            .flat_map(|(site, (kind, keys))| keys.iter().map(move |&key| (site, *kind, key)))
+    }
+
     /// Only an applied insertion can authorize created keys. A suppressed
     /// or withdrawn proposal remains in history but has no declared effect.
     pub fn created(&self, set: &EditSet) -> BTreeSet<Digest> {
@@ -92,7 +104,7 @@ impl Trials {
                     side: edit.side,
                     rank: edit.rank,
                 });
-                self.created.get(&site).copied()
+                self.created.get(&site).map(|&(_, keys)| keys)
             })
             .flatten()
             .collect()
@@ -201,14 +213,13 @@ impl Trials {
         }
     }
 
-    /// A failed trial has no standing of its own. If the new text
-    /// failed, retry the originating site with its next repair.
-    pub fn rejected_trials(
-        &mut self,
-        ladders: &mut Ladders,
-        failures: &mut BTreeMap<Site, &'static str>,
-        pins: &mut BTreeSet<Digest>,
-    ) -> bool {
+    // The comparison and the later withdrawal must attribute failed
+    // inserted text and protected openings to the same origins.
+    pub fn rejected_origins(
+        &self,
+        ladders: &Ladders,
+        failures: &BTreeMap<Site, &'static str>,
+    ) -> BTreeSet<Site> {
         let mut rejected: BTreeSet<_> = self
             .origins
             .iter()
@@ -233,6 +244,18 @@ impl Trials {
                 rejected.insert(source.clone());
             }
         }
+        rejected
+    }
+
+    /// A failed trial has no standing of its own. If the new text
+    /// failed, retry the originating site with its next repair.
+    pub fn rejected_trials(
+        &mut self,
+        ladders: &mut Ladders,
+        failures: &mut BTreeMap<Site, &'static str>,
+        pins: &mut BTreeSet<Digest>,
+    ) -> bool {
+        let rejected = self.rejected_origins(ladders, failures);
         for source in &rejected {
             if let Some(wrap) = self.wraps.remove(source) {
                 for key in wrap.closed {
@@ -318,13 +341,14 @@ impl Trials {
                 self.wraps.insert(at.clone(), trial);
             } else if attempt("forwarder", "no_cross_side_named_route_or_free_anchor")
                 && let Some((key, slot, created)) = forwarder(cx, r, &stays, ladders)
-                && (self.created.get(&Site::Insert(slot.0.clone())) == Some(&created)
+                && (self.created.get(&Site::Insert(slot.0.clone()))
+                    == Some(&("forwarder", created))
                     || ladders.insert_repair(std::slice::from_ref(&slot), key))
             {
                 spelling = String::from_utf8_lossy(&slot.2).into_owned();
                 let s = Site::Insert(slot.0);
                 self.origins.entry(s.clone()).or_default().insert(at.clone());
-                self.created.insert(s, created);
+                self.created.insert(s, ("forwarder", created));
                 added.extend(created.into_iter().map(|k| Value::Str(k.to_string())));
                 kind = "forwarder";
                 keys.clear();
@@ -345,20 +369,19 @@ impl Trials {
                 kind = "macro_body";
             }
         }
-        let keys: BTreeSet<_> = cx.table.close(keys).intersection(movers).copied().collect();
+        let direct = keys;
+        let keys: BTreeSet<_> =
+            cx.table.close(direct.iter().copied()).intersection(movers).copied().collect();
         if kind == "hard_pin" && keys.iter().any(|k| !pins.contains(k)) {
             self.hard.insert(at.clone());
         }
         if kind == "hard_pin" && keys.is_empty() {
             kind = "no_subject";
             if !self.unbound.insert(at.clone()) {
-                return Choice { kind, keys, trial: false };
+                return Choice { direct, kind, keys, trial: false };
             }
         }
-        let (path, lo, hi) = match at {
-            Site::Range(r) => (&r.path, r.lo, r.hi),
-            Site::Insert(i) => (&i.path, i.at, i.at),
-        };
+        let (path, lo, hi, _) = super::sweep::coordinates(at);
         self.records.push(json_obj(vec![
             ("kind", Value::Str(kind.into())),
             ("skipped", Value::Array(skipped)),
@@ -370,7 +393,7 @@ impl Trials {
             ("created", Value::Array(added)),
             ("text", Value::Str(spelling)),
         ]));
-        Choice { kind, keys, trial: matches!(kind, "wrap" | "forwarder") }
+        Choice { direct, kind, keys, trial: matches!(kind, "wrap" | "forwarder") }
     }
 }
 

@@ -55,7 +55,7 @@ inline int pick(int t) { return t; }
 }
 template<class T> int call(T t) { return legacy::pick(t); }
 ";
-    let main = "#include \"t.h\"\n#define XX(x) (#x, x)\nint main() { return XX(sizeof(legacy::A<char>)); }\n";
+    let main = "#include \"t.h\"\n#define DISCARD_PASTE(...)\n#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) sizeof(x))\nint main() { return XX(legacy::A<char>); }\n";
     let second = "#define SECOND\n#include \"t.h\"\nint ok() { return legacy::spare(); }\nint use() { return legacy::next(); }\n";
     let summary = run_with_options(
         &root,
@@ -232,6 +232,68 @@ fn wp495_a_kept_declarator_can_follow_its_moved_class() {
     assert!(
         patch.contains("+namespace acme { struct A")
             && patch.contains("+using acme::A;\n void A::f() {}"),
+        "{patch}"
+    );
+}
+
+// The using-declaration can be outside the root in another namespace, or
+// inside the root and move with it.
+#[test]
+fn wp557_declarator_through_a_using_declaration_counts_as_its_class() {
+    for (name, source, moved, written) in [
+        (
+            "wp557-other",
+            "namespace legacy { struct A {void f();}; }\nnamespace other { using legacy::A; }\nvoid other::A::f() {}\n",
+            1,
+            "+namespace other { using acme::A; }",
+        ),
+        (
+            "wp557-inside",
+            "namespace legacy { namespace w { struct A {void f();}; } using w::A; }\nusing namespace legacy;\nvoid A::f() {}\n",
+            2,
+            "+using namespace acme;",
+        ),
+    ] {
+        let root = test_root(name);
+        let summary = run_with_options(&root, "10", source, "", &[], &["--site-ladders"]);
+        check(&summary, moved, 0, 100.0, &[]);
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert!(patch.contains(written), "{patch}");
+    }
+}
+
+// Two classes A. The using-declaration names the one that stays.
+#[test]
+fn wp557_declarator_of_a_staying_class_is_a_stayer_beside_a_moving_namesake() {
+    for (name, stays, moves) in
+        [("wp557-stay", "legacy::A", "legacy::v::A"), ("wp557-stay-v", "legacy::v::A", "legacy::A")]
+    {
+        let root = test_root(name);
+        let source = format!(
+            "namespace legacy {{ struct A {{void f();}}; }}\nnamespace legacy {{ namespace v {{ struct A {{void f();}}; }} }}\nusing {stays};\nvoid A::f() {{}}\nvoid {moves}::f() {{}}\n"
+        );
+        let policy = format!("stay {stays}\n");
+        let summary = run_with_options(&root, "10", &source, &policy, &[], &["--site-ladders"]);
+        check(&summary, 1, 1, 50.0, &[("S3:policy", 1)]);
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        let moved = moves.replace("legacy", "acme");
+        assert!(patch.contains(&format!("+void {moved}::f() {{}}")), "{patch}");
+        assert!(!patch.contains("-void A::f()") && !patch.contains("-using"), "{patch}");
+    }
+}
+
+// S in sizeof(S) finds the forward declaration beside it. That one moves
+// with the definition while f stays, so the use must name the new S.
+#[test]
+fn wp557_use_of_a_forward_declaration_follows_the_definition_away_from_a_stayer() {
+    let root = test_root("wp557-forward");
+    let source = "namespace legacy { struct S { char c[3]; }; }\nnamespace legacy { struct S; int f() { return sizeof(S); } }\nint main() { return legacy::f() - 3; }\n";
+    let summary =
+        run_with_options(&root, "10", source, "stay legacy::f\n", &[], &["--site-ladders"]);
+    check(&summary, 1, 1, 50.0, &[("S3:policy", 1)]);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(
+        patch.contains("+namespace acme { struct S; } namespace legacy { int f() { return sizeof(::acme::S); } }"),
         "{patch}"
     );
 }

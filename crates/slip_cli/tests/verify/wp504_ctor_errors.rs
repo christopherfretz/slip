@@ -2,7 +2,7 @@
 #[path = "../../../../tests/common/ctor_errors.rs"]
 mod cases;
 #[path = "../common/wp504_overlay.rs"]
-mod wp504_overlay;
+pub(super) mod wp504_overlay;
 
 use cases::{BASE, Case, DELEGATION, DMI, DUPLICATE, IMPLICIT, MEMBER, MISSING, TEMPLATE};
 
