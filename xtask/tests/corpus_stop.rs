@@ -483,6 +483,13 @@ fn wp524_standin_slip_entry() {
     }
 
     match (args.first().map(String::as_str), args.get(1).map(String::as_str)) {
+        (Some("plan"), _) => {
+            let store = Store::open(&store_dir, Access::Exclusive).unwrap();
+            let id = store.publish_plan(&plan.to_bytes()).unwrap();
+            println!("plan {id}");
+            let _ = std::io::stdout().flush();
+            drop(store);
+        }
         (Some("migrate"), Some("run")) => {
             let store = Store::open(&store_dir, Access::Exclusive).unwrap();
             let pool = Pool::from_env().with_jobs(3);
@@ -1095,15 +1102,15 @@ fn wp524_corpus_target_run_normal_run_outputs_unchanged_and_pool_whole() {
           "top_causes": [],
           "unobserved_count": 0,
           "unread_owned_headers_count": 0,
-          "movers": 1,
-          "stayers": 0,
-          "moved_pct": 100.0,
+          "movers": 0,
+          "stayers": 1,
+          "moved_pct": 0.0,
           "stay_seeds_by_rule": {},
           "pins_added": 0,
           "pin_budget": 0,
           "pins_over_budget": false,
-          "movers_round1": 1,
-          "movers_final": 1,
+          "movers_round1": 0,
+          "movers_final": 0,
           "loss": 0,
           "stay_seeds_round1": {},
           "sites_round1": {},
@@ -1133,6 +1140,7 @@ fn wp524_corpus_target_run_normal_run_outputs_unchanged_and_pool_whole() {
             "only": ["llvm/lib/IR/"],
             "max_rounds": 8,
             "closed_world": true,
+            "database": "filtered",
             "target_tests": [],
             "excluded": []
           },

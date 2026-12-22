@@ -97,6 +97,7 @@ use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invoca
 use crate::relocate::chains::{self, Link, Outcome, Step};
 use crate::relocate::fates::{self, Account, Block};
 use crate::relocate::harness::{LOOKUP_BLOCKER_NOTE, STRINGIZED_SPLIT_NOTE, lookup_blocker_id};
+use crate::relocate::holder;
 use crate::relocate::{FileCache, NsCache, namespace_scope_unit};
 
 /// Where a claim is: its file range, tier bits and outermost invocation.
@@ -703,9 +704,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             if matches!(row.proposal, Proposal::Prefix | Proposal::Tail) {
                 continue;
             }
-            let target = ast.written_refs.get(row.terminal);
-            if target.role == RefRole::UsingDirective
-                && target.enclosing.and_then(|d| after_image.get(&d)).is_some_and(|applied| {
+            if holder::using_directive_of(ast, row.terminal)
+                .and_then(|d| after_image.get(&d))
+                .is_some_and(|applied| {
                     matches!(applied.edit, udir::UdirEdit::Retarget { pair: Some(_), .. })
                 })
             {
@@ -856,7 +857,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     let refusal_pins = |row: &Row, keys: &mut Keys<'_>| match row.unseen {
                         // 253r2 §2.6: every declaration on the routes read, and
                         // the holder.
-                        Some(Cause::ShadowDead | Cause::StepDisagree) => route_pins(ast, keys, row),
+                        Some(Cause::ShadowDead | Cause::StepDisagree) => {
+                            route_pins(&classifier, ast, keys, row)
+                        }
                         _ => holder_and_found(&classifier, ast, keys, row.id, false),
                     };
                     let stance = match decision {
@@ -1059,7 +1062,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 // declaration on it, and the holder, as `shadow_dead`.
                                 Err(Why::Other(Reason::InlineView)) => Stance::Refuse {
                                     reason: Reason::InlineView.into(),
-                                    pins: route_pins(ast, keys, row),
+                                    pins: route_pins(&classifier, ast, keys, row),
                                 },
                                 Err(reason @ Why::Other(Reason::DeclaratorPlacementUnknown))
                                     if retained_declarator =>
@@ -1318,13 +1321,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     let pins = holder_and_found(&classifier, ast, keys, row.id, written_rooted);
                     let family = row.head.map(|_| {
                         let mut family = holder_and_found(&classifier, ast, keys, row.id, true);
-                        family.holders = ast
-                            .written_refs
-                            .get(row.id)
-                            .enclosing
-                            .map(|h| namespace_scope_unit(ast, keys, h))
-                            .into_iter()
-                            .collect();
+                        family.holders =
+                            classifier.writer_unit_of(keys, row.id).into_iter().collect();
                         family
                     });
                     landings_at.entry(site).or_default().push(Landing {
@@ -2204,9 +2202,9 @@ fn kept_rooted_site(
     kept_rooted: &[(DeclId, Vec<DeclId>)],
     sites: &udir::DirectiveSites,
 ) -> Option<u64> {
-    let r = ast.written_refs.get(row.id);
-    let d = r.enclosing.filter(|d| kept_rooted.iter().any(|(k, _)| k == d))?;
-    (r.role == RefRole::UsingDirective).then(|| sites.get(&d).map(|(_, off)| *off))?
+    let d = holder::using_directive_of(ast, row.id)
+        .filter(|d| kept_rooted.iter().any(|(k, _)| k == d))?;
+    sites.get(&d).map(|(_, off)| *off)
 }
 
 /// Both the initial and the rooted landing query must record a stringized
@@ -2401,11 +2399,11 @@ fn anchor_name(ast: &Ast, anchor: WrittenRefId) -> Option<Symbol> {
 ///
 /// Only units are pins (WP-300): a namespace on a route is no unit of the members
 /// fact, so it is left out (`non_units`), never pinned.
-fn route_pins(ast: &Ast, keys: &Keys<'_>, row: &Row) -> Pins {
+fn route_pins(classifier: &Classifier<'_, '_>, ast: &Ast, keys: &Keys<'_>, row: &Row) -> Pins {
     let mut units: Vec<DeclId> =
         row.route_decls.iter().map(|&d| namespace_scope_unit(ast, keys, d)).collect();
-    if let Some(hd) = ast.written_refs.get(row.id).enclosing {
-        units.push(namespace_scope_unit(ast, keys, hd));
+    if let Some(u) = classifier.writer_unit_of(keys, row.id) {
+        units.push(u);
     }
     let (units, non_units) =
         units.into_iter().partition(|&u| ast.decls.get(u).kind() != DeclKind::Namespace);
@@ -2628,12 +2626,8 @@ fn rooted_target_pins(
     after_image: &udir::AfterImage,
     mut stance: Stance,
 ) -> Stance {
-    let r = ast.written_refs.get(row.id);
-    if r.role != RefRole::UsingDirective {
-        return stance;
-    }
     let Some(udir::UdirEdit::Pair { subjects, rooted: true, .. }) =
-        r.enclosing.and_then(|d| after_image.get(&d)).map(|a| &a.edit)
+        holder::using_directive_of(ast, row.id).and_then(|d| after_image.get(&d)).map(|a| &a.edit)
     else {
         return stance;
     };
@@ -2656,9 +2650,8 @@ fn kept_rooted_pins(
     kept_rooted: &[(DeclId, Vec<DeclId>)],
     mut stance: Stance,
 ) -> Stance {
-    let r = ast.written_refs.get(row.id);
-    if r.role != RefRole::UsingDirective
-        || !r.enclosing.is_some_and(|d| kept_rooted.iter().any(|(k, _)| *k == d))
+    if !holder::using_directive_of(ast, row.id)
+        .is_some_and(|d| kept_rooted.iter().any(|(k, _)| *k == d))
     {
         return stance;
     }
@@ -2690,8 +2683,8 @@ fn holder_and_found(
         .iter()
         .map(|&d| namespace_scope_unit(ast, keys, d))
         .collect();
-    if !rooted && let Some(h) = r.enclosing {
-        units.push(namespace_scope_unit(ast, keys, h));
+    if !rooted && let Some(u) = classifier.writer_unit_of(keys, id) {
+        units.push(u);
     }
     Pins { units, names: row_names(ast, id), ..Pins::default() }
 }
@@ -3574,11 +3567,7 @@ fn a_applied(
     };
     let mut declarator_of: HashMap<WrittenRefId, DeclId> = HashMap::new();
     for row in rows {
-        let r = wr.get(row.id);
-        if r.role != RefRole::UsingDecl {
-            continue;
-        }
-        let Some(u) = r.enclosing else { continue };
+        let Some(u) = holder::using_decl_of(ast, row.id) else { continue };
         let mut cur = row.id;
         for _ in 0..MAX_NS_DEPTH {
             if proposal_of(cur) != Proposal::Tail {

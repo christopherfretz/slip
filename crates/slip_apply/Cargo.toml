@@ -13,3 +13,7 @@ slip_spelling.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+# WP-464: check the judge's actual exemption list after a lossy projection.
+slip_reduce.workspace = true
