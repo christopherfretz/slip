@@ -369,6 +369,26 @@ fn wp545_killed_map_withholds_the_harness_premise_for_full_selection() {
     // Let both post jobs finish. The missing proof is entirely in the map.
     f.write("s/u1.cpp", "int f1() { return 42; }\n");
     harness(&f, plan, false);
+
+    // spec/verify.md §7.4: the name is no allowance. Standalone verify reports
+    // no gap for a failed map: its observer has nothing to compare with.
+    let main = Fixture::text(&f.path("s/u1.cpp"));
+    let named = f.slip(&[
+        "verify",
+        "--plan",
+        plan,
+        "--store",
+        "store",
+        "--allow-unparsed",
+        &main,
+        "--report",
+        "named.json",
+    ]);
+    assert_eq!(named.code(), Some(4), "{named:?}");
+    assert!(!named.stdout.contains("unparsed_allowed"), "{named:?}");
+    let report = json::parse(&std::fs::read(f.path("named.json")).unwrap()).unwrap();
+    assert_eq!(super::states(&report), [1, 0, 0, 0, 1, 0, 0]);
+    assert!(report.get("acceptance").is_none());
 }
 
 #[test]

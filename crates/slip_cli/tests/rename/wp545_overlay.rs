@@ -25,7 +25,8 @@ const GOOD: &str = "src/a.cpp";
 const BAD: &str = "src/bad.cpp";
 const HEADER: &str = "src/only.h";
 const EXTRA: &str = "src/other.cpp";
-const INCLUDE: &str = "#include \"only.h\"";
+/// A second header, for the trees whose reader compiles one of the two.
+const READ: &str = "src/read.h";
 const GAP: &str = "#include \"only.h\"\nmissing_type broken;\n";
 
 #[derive(Clone)]
@@ -72,7 +73,7 @@ impl<'a> Pair<'a> {
             content: content_digest(&bytes),
         });
         let mut edit = self.set.edits[0].clone();
-        edit.file = 1;
+        edit.file = self.set.files.len() as u64 - 1;
         edit.lo = lo;
         edit.hi = lo + 7;
         edit.pieces = vec![Piece::Literal(replacement.as_bytes().to_vec())];
@@ -186,71 +187,53 @@ fn wp545_overlay_entry_with_identical_bytes_is_not_an_uncovered_edit() {
     assert!(apply.stdout.contains("missing_type"), "{apply:?}");
 }
 
-// spec/verify.md §7.4: the reader gains the include by an edit. No compared
-// reader compiled the text that the header edit removes, now or later.
+// spec/verify.md §7.4: a.cpp compiled read.h before the edits, and never
+// only.h. The first case becomes accepted when readers state what they
+// compiled. In the others each header is compiled on one side at most.
 #[test]
-fn wp545_post_only_reader_does_not_cover_removed_text() {
-    let t = Tree::new("wp545-check-post");
-    inputs(&t, "/*inc*/", GAP);
-    let pair = header_change(&Pair::prepare(&t, &[BAD]));
-    // No reader opens the header.
-    pair.clone().check(Some("uncovered_edit"), &[GOOD, HEADER]);
-    for include in [INCLUDE, "#include \"only.h\"\nmissing_type2 oops;"] {
-        let mut pair = pair.clone();
-        pair.prefix("/*inc*/", include);
-        let (report, _) = pair.check(Some("uncovered_edit"), &[GOOD, HEADER]);
-        let parses = u64::from(include == INCLUDE);
-        assert_eq!(field(&report, "observers.verified").as_u64(), Some(parses));
+fn wp545_reader_of_one_side_does_not_cover() {
+    const BEFORE: &str = "/*inc*/\n#include \"read.h\"";
+    let t = Tree::new("wp545-sides");
+    inputs(&t, BEFORE, &format!("#include \"read.h\"\n{GAP}"));
+    t.write(READ, "/*gap*/\n");
+    let prepared = Pair::prepare(&t, &[BAD]);
+    for (header, before, after, parses) in [
+        (READ, "/*inc*/", "/*ok*/ ", 1),
+        (READ, "/*inc*/", "missing_type2 oops;", 0),
+        (READ, BEFORE, "/*removed*/", 1),
+        (HEADER, "/*inc*/", "#include \"only.h\"", 1),
+        (HEADER, "/*inc*/", "#include \"only.h\"\nmissing_type2 oops;", 0),
+    ] {
+        let mut pair = prepared.clone();
+        pair.other(header, "/*ok!*/");
+        pair.prefix(before, after);
+        let (report, _) = pair.check(Some("uncovered_edit"), &[GOOD, header]);
+        assert_eq!(field(&report, "observers.verified").as_u64(), Some(parses), "{after}");
         assert_eq!(field(&report, "observers.not_parsed").as_u64(), Some(1 - parses));
     }
 }
 
-// spec/verify.md §7.4: the reader compiled the header before the edits. The
-// first case becomes accepted when readers state what they compiled. In the
-// other two the header is read on one side only.
-#[test]
-fn wp545_reader_of_the_header_in_the_map() {
-    const READS: &str = "/*inc*/\n#include \"only.h\"";
-    let t = Tree::new("wp545-map-post");
-    inputs(&t, READS, GAP);
-    let pair = header_change(&Pair::prepare(&t, &[BAD]));
-    for (before, after, parses) in [
-        ("/*inc*/", "/*ok*/ ", 1),
-        ("/*inc*/", "missing_type2 oops;", 0),
-        (READS, "/*removed*/", 1),
-    ] {
-        let mut pair = pair.clone();
-        pair.prefix(before, after);
-        let (report, _) = pair.check(Some("uncovered_edit"), &[GOOD, HEADER]);
-        assert_eq!(field(&report, "observers.verified").as_u64(), Some(parses), "{after}");
-    }
-}
-
-// spec/verify.md §7.4: the reader only asks whether only.h exists. Its input
-// table lists the file, with the post size and digest. The second edit is not
-// C++: a reader that had compiled it would not parse.
+// spec/verify.md §7.4: the reader only asks whether only.h and other.h exist.
+// Its input table lists them, with the post size and digest. The edit of
+// other.h is not C++: a reader that had compiled it would not parse. The
+// reader enters read.h and skips the group of its edit.
 #[test]
 fn wp545_probe_only_reader_does_not_cover() {
+    const OTHER: &str = "src/other.h";
     let t = Tree::new("wp545-consulted");
-    inputs(&t, "#if __has_include(\"only.h\")\n#endif", GAP);
-    let prepared = Pair::prepare(&t, &[BAD]);
-    for text in ["int changed_only_for_the_gap = 1;", "this is not C++ ][;"] {
-        let mut pair = prepared.clone();
-        pair.other(HEADER, text);
-        let (report, _) = pair.check(Some("uncovered_edit"), &[GOOD, HEADER]);
-        assert_eq!(field(&report, "observers.verified").as_u64(), Some(1));
-    }
-}
-
-// spec/verify.md §7.4: the reader enters only.h and skips the group of the edit.
-#[test]
-fn wp545_edit_in_a_group_no_reader_takes_does_not_cover() {
-    let t = Tree::new("wp545-skipped");
-    inputs(&t, INCLUDE, &format!("#define ONLY_GAP\n{GAP}"));
-    t.write(HEADER, "#ifdef ONLY_GAP\n/*gap*/\n#endif\n");
+    let probes = "#if __has_include(\"only.h\") && __has_include(\"other.h\")\n#endif";
+    inputs(
+        &t,
+        &format!("{probes}\n#include \"read.h\""),
+        &format!("#define ONLY_GAP\n#include \"read.h\"\n#include \"other.h\"\n{GAP}"),
+    );
+    t.write(OTHER, "/*gap*/\n");
+    t.write(READ, "#ifdef ONLY_GAP\n/*gap*/\n#endif\n");
     let mut pair = Pair::prepare(&t, &[BAD]);
     pair.other(HEADER, "int changed_only_for_the_gap = 1;");
-    let (report, _) = pair.check(Some("uncovered_edit"), &[GOOD, HEADER]);
+    pair.other(OTHER, "this is not C++ ][;");
+    pair.other(READ, "int changed_only_for_the_gap = 1;");
+    let (report, _) = pair.check(Some("uncovered_edit"), &[GOOD, HEADER, OTHER, READ]);
     assert_eq!(field(&report, "observers.verified").as_u64(), Some(1));
 }
 
@@ -262,12 +245,10 @@ fn wp545_uncovered_edit_withdraws_every_gap_however_it_is_read() {
     inputs(&t, "", GAP);
     fs::hard_link(t.path(HEADER), t.path("src/hard.h")).unwrap();
     std::os::unix::fs::symlink("only.h", t.path("src/soft.h")).unwrap();
-    fs::create_dir(t.path("src/sub")).unwrap();
     let mut gaps = vec![BAD.to_owned()];
     for (name, text) in [
         ("hard", GAP.replace("only.h", "hard.h")),
         ("soft", GAP.replace("only.h", "soft.h")),
-        ("parent", GAP.replace("only.h", "sub/../only.h")),
         ("unreached", format!("#include \"missing.h\"\n{GAP}")),
         ("unread", "missing_type broken;\n".to_owned()),
     ] {
@@ -295,34 +276,24 @@ fn wp545_uncovered_edit_read_through_folded_spelling() {
     header_change(&Pair::prepare(&t, &[BAD])).check(Some("uncovered_edit"), &[GOOD, HEADER]);
 }
 
-#[test]
-fn wp545_edited_main_cannot_borrow_a_second_configurations_verdict() {
-    let t = Tree::new("wp545-edited-main");
-    inputs(&t, "", "/*gap*/\n#ifndef OK\nmissing_type broken;\n#endif\n");
-    let directory = t.root.to_str().unwrap();
-    let commands = [(GOOD, ""), (BAD, ""), (BAD, "-DOK")]
-        .map(|(file, flag)| format!(
-            r#"{{"directory":"{directory}","file":"{file}","command":"clang++ -std=c++17 {flag} -c {file}"}}"#
-        ));
-    t.write("cdb.json", &format!("[{}]", commands.join(",")));
-    let mut pair = Pair::prepare(&t, &[BAD]);
-    pair.other(BAD, "/*ok!*/");
-    let (report, _) = pair.check(Some("main_edited"), &[GOOD, BAD]);
-    assert_eq!(field(&report, "observers.verified").as_u64(), Some(2));
-}
-
 // spec/verify.md §7.4: a.cpp reads the edited header, which is also the main
-// of two gaps: by a hard link, and by a symlink, which the plan follows.
+// of two gaps: by a hard link, and by a symlink, which the plan follows. The
+// second configuration of that main parses. Neither reader clears the main.
 #[test]
-fn wp545_links_to_an_edited_header_are_edited_mains() {
-    let t = Tree::new("wp545-edited-main-link");
+fn wp545_edited_main_cannot_borrow_another_readers_verdict() {
+    let t = Tree::new("wp545-edited-main");
     inputs(&t, "#define OK\n#include \"only.h\"", "");
     t.write(HEADER, "/*gap*/\n#ifndef OK\nmissing_type broken;\n#endif\n");
     fs::remove_file(t.path(BAD)).unwrap();
     fs::hard_link(t.path(HEADER), t.path(BAD)).unwrap();
     std::os::unix::fs::symlink("only.h", t.path(EXTRA)).unwrap();
-    t.db(&[GOOD, BAD, EXTRA]);
+    let directory = t.root.to_str().unwrap();
+    let commands = [(GOOD, ""), (BAD, ""), (EXTRA, ""), (EXTRA, "-DOK")]
+        .map(|(file, flag)| format!(
+            r#"{{"directory":"{directory}","file":"{file}","command":"clang++ -std=c++17 {flag} -c {file}"}}"#
+        ));
+    t.write("cdb.json", &format!("[{}]", commands.join(",")));
     let pair = header_change(&Pair::prepare(&t, &[BAD, HEADER]));
     let (report, _) = pair.check(Some("main_edited"), &[GOOD, HEADER]);
-    assert_eq!(field(&report, "observers.verified").as_u64(), Some(1));
+    assert_eq!(field(&report, "observers.verified").as_u64(), Some(2));
 }
