@@ -1773,9 +1773,15 @@ fn wp545_by_outcome_requires_the_exact_unparsed_observer_in_the_stored_result() 
     let mut map = slip_verify::run::coverage::MapCoverage::default();
     let mut gap = run.unparsed(7, Status::Diagnosed, "bad.cpp:3:4: unknown type");
     gap.observer = s.unparsed[0];
-    map.observe(2, b"/bad.cpp", &gap, &[b"/bad.cpp".to_vec()].into(), None);
-    let row = map.result.rows[&2].clone();
-    r.map_coverage(map.result);
+    map.observe(
+        2,
+        b"/bad.cpp",
+        &gap,
+        &[b"/bad.cpp".to_vec()].into(),
+        slip_verify::run::coverage::ImageReads::NoImage,
+    );
+    let row = map.finish().rows[&2].clone();
+    r.map_coverage(map.finish());
     assert_eq!(r.acceptance().run, Tier::ByOutcome);
     assert_eq!(r.acceptance().counts(), [1, 1, 0]);
     let (c, mut result) = outcome_result(&s, &r, true, &[]);
@@ -1783,6 +1789,12 @@ fn wp545_by_outcome_requires_the_exact_unparsed_observer_in_the_stored_result() 
     assert_eq!(c.state, State::VerifiedByOutcome);
     assert_eq!((c.tally.selected, c.tally.unparsed, c.tally.never_parsed), (3, 1, 0));
     assert!(permits(&result, &s, Allow::default()));
+    // Version 7 results made before the changed-file guard can carry a
+    // verified tier alongside a named unverified input. Never apply one.
+    let mut unverified = result.clone();
+    unverified.unverified_by_unparsed.push(b"/private.h".to_vec());
+    assert!(unverified.validate().is_ok());
+    assert!(!permits(&unverified, &s, ALL_ALLOWED));
     result.unparsed_observers[0].observer = d(0x86);
     assert!(!permits(&result, &s, ALL_ALLOWED));
 }

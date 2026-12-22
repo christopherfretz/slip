@@ -46,7 +46,7 @@ use crate::commands::{self, open_store};
 use crate::ownership_fold::OwnershipFolder;
 use crate::status;
 use crate::verify_cmd;
-use slip_verify::run::coverage::{Coverage, MapCoverage};
+use slip_verify::run::coverage::{Coverage, ImageReads, MapCoverage};
 
 /// What [`check`] runs.
 #[derive(Debug)]
@@ -137,7 +137,7 @@ struct Pass {
     ok: Vec<bool>,
     read_overlay: Vec<bool>,
     read_by_some: Vec<Vec<u8>>,
-    coverage: Coverage,
+    coverage: MapCoverage,
     identities: BTreeMap<Vec<u8>, FileId>,
 }
 
@@ -216,14 +216,20 @@ fn map_pass(input: &CheckInput<'_>, overlay: &Overlay) -> Result<Pass, CommandEr
                         || ids.of(&f.path).is_none_or(|id| overlaid.contains(&id))
                 })),
         );
-        coverage.observe(i as u64, &o.main.path, &shard, input.allowed, Some(overlay));
+        coverage.observe(
+            i as u64,
+            &o.main.path,
+            &shard,
+            input.allowed,
+            ImageReads::Overlay { overlay, post: None },
+        );
         for f in inputs {
             if input.transform.ownership.is_owned(&f.path) {
                 read.insert(f.path.clone());
             }
         }
     }
-    pass.coverage = coverage.result;
+    pass.coverage = coverage;
     pass.read_by_some = read.into_iter().collect();
     pass.identities = ids.found();
     Ok(pass)
@@ -251,7 +257,7 @@ fn add_jobbed(
     i: usize,
     last: &HashMap<Digest, Option<Digest>>,
     sidecars: Option<&verify_cmd::Sidecars<'_>>,
-) -> Result<(), CommandError> {
+) -> Result<Option<Shard>, CommandError> {
     let store = input.store;
     let (o, position) = (&input.plan.observers[i], i as u64);
     let shard = verify_cmd::this_runs_shard(store, &input.plan_id, input.round, o, last)
@@ -281,7 +287,7 @@ fn add_jobbed(
         report.record_first_error_point(position, shard, &diagnostics);
     }
     report.directory_at(position, &o.command.directory);
-    Ok(())
+    Ok(shard)
 }
 
 /// The verify phase over the overlay and its report (§8.2, §8.3); `None`
@@ -290,7 +296,7 @@ fn verify(
     input: &CheckInput<'_>,
     overlay: (Digest, &Overlay),
     declared: (Digest, &Declared),
-    pass: &Pass,
+    pass: &mut Pass,
     record: &mut Record,
     err: &mut dyn Write,
 ) -> Result<Option<Report>, CommandError> {
@@ -356,7 +362,6 @@ fn verify(
     report.overlay(overlay.0, overlay.1);
     report.pre_round(input.round);
     report.identities(pass.identities.clone());
-    report.map_coverage(pass.coverage.clone());
     fold_verify_observers(input, pass, &jobbed, &summary.run, diagnostics.as_deref(), &mut report)?;
     record.steps.push(clock.end(run_id(&summary.run_path)));
     let _ = err.write_all(report.error_lines().as_bytes());
@@ -368,7 +373,7 @@ fn verify(
 
 fn fold_verify_observers(
     input: &CheckInput<'_>,
-    pass: &Pass,
+    pass: &mut Pass,
     jobbed: &[bool],
     run: &slip_model::RunRecord,
     diagnostics: Option<&Path>,
@@ -385,7 +390,11 @@ fn fold_verify_observers(
         }
         let (o, position) = (&input.plan.observers[i], i as u64);
         if jobbed[k] {
-            add_jobbed(input, report, &mut ownership_fold, i, &last, sidecars.as_ref())?;
+            if let Some(post) =
+                add_jobbed(input, report, &mut ownership_fold, i, &last, sidecars.as_ref())?
+            {
+                pass.coverage.parsed_post(&post);
+            }
         } else {
             match map_shard(store, &input.plan_id, input.round, &o.id)? {
                 Some(map) => report.add_unchanged_at(position, &o.id, &o.main.path, &map),
@@ -393,6 +402,7 @@ fn fold_verify_observers(
             }
         }
     }
+    report.map_coverage(pass.coverage.finish());
     let peak = ownership_fold
         .finish(report, input.findings as usize, &|pos| {
             input.plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())
@@ -489,8 +499,14 @@ fn scan(
     report: Option<&Report>,
 ) -> Result<Vec<Residue>, CommandError> {
     let set = input.set;
-    let mains: Vec<_> =
-        pass.coverage.rows.values().filter(|r| r.allowed).map(|r| r.main.clone()).collect();
+    let mains: Vec<_> = pass
+        .coverage
+        .finish()
+        .rows
+        .values()
+        .filter(|r| r.allowed)
+        .map(|r| r.main.clone())
+        .collect();
     let ext = extensions(input.options.residue_ext.as_deref());
     let mut found = with_threads(input.tokens, |threads| {
         residue(input.transform, set, &pass.read_by_some, &mains, &ext, threads)
@@ -550,9 +566,9 @@ pub fn check(
             built.spellings.len()
         );
         let _ = out.flush();
-        let pass = map_pass(input, &built)?;
+        let mut pass = map_pass(input, &built)?;
         if !interrupted() {
-            report = verify(input, (id, &built), (*declared_id, d), &pass, record, err)?;
+            report = verify(input, (id, &built), (*declared_id, d), &mut pass, record, err)?;
         }
         if report.is_some() && input.transform.kind == TransformKind::Rename && !interrupted() {
             let clock = Clock::start(StepName::Scan);
@@ -560,7 +576,7 @@ pub fn check(
             record.steps.push(clock.end(None));
             scanned = true;
         }
-        coverage = pass.coverage;
+        coverage = pass.coverage.finish();
         overlay = Some((id, built));
     } else {
         // A refused set has no overlay, but still names every map failure.
@@ -568,9 +584,9 @@ pub fn check(
         for &i in input.selected {
             let o = &input.plan.observers[i];
             let shard = map_shard_of_round(input.store, &input.plan_id, input.round, o)?;
-            map.observe(i as u64, &o.main.path, &shard, input.allowed, None);
+            map.observe(i as u64, &o.main.path, &shard, input.allowed, ImageReads::NoImage);
         }
-        coverage = map.result;
+        coverage = map.finish();
     }
     if !coverage.rows.values().map(|r| r.observer).eq(set.unparsed.iter().copied()) {
         return Err(CommandError::Input(

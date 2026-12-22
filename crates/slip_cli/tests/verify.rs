@@ -68,6 +68,8 @@ mod wp475_content;
 mod wp475_determinate;
 #[path = "verify/wp504_ctor_errors.rs"]
 mod wp504_ctor_errors;
+#[path = "verify/wp545.rs"]
+mod wp545;
 
 use std::collections::BTreeMap;
 use std::io::Read;

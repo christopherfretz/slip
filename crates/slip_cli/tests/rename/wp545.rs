@@ -405,3 +405,69 @@ fn wp545_refused_before_verify_still_names_the_gap() {
     assert!(out.stdout.contains(&format!("unparsed 1 {}", path(&t, UNITS[2]))), "{out:?}");
     assert!(out.stdout.contains("missing_type"), "{out:?}");
 }
+
+/// The memory cap admits the two light maps. S5 expands to 2^32
+/// statements in the third reader, forcing a real worker failure.
+#[test]
+fn wp545_named_failed_map_is_not_a_parse_allowance() {
+    let t = Tree::three_files("wp545-map-cap");
+    t.write(
+        UNITS[2],
+        "#define S1(x) x; x; x; x\n\
+         #define S2(x) S1(S1(x))\n\
+         #define S3(x) S2(S2(x))\n\
+         #define S4(x) S3(S3(x))\n\
+         #define S5(x) S4(S4(x))\n\
+         int heavy() { int k = 0; S5(k += 1); return k; }\n",
+    );
+    t.db(&UNITS);
+    let plan = t.plan("store");
+    let bad = path(&t, UNITS[2]);
+    let cap = ["--memory", "16G", "--observer-memory", "128M", "--worker-stack", "4M"];
+    let mut extra = cap.to_vec();
+    extra.extend(["--allow-unparsed", &bad]);
+    let out = rename(&t, &plan, &extra);
+    assert_eq!(out.code(), Some(4), "{out:?}");
+    let r = result(&t, &out);
+    assert_eq!(r.state, State::Incomplete);
+    assert_eq!((r.tally.selected, r.tally.verified, r.tally.unparsed), (3, 2, 1));
+    assert!(!r.allow_unparsed);
+    let [gap] = &r.unparsed_observers[..] else { panic!("{r:?}") };
+    assert!(!gap.allowed);
+    assert_eq!(gap.main, bad.as_bytes());
+    let map =
+        t.store("store").read_shard(&r.plan, Phase::Map, r.round, &gap.observer).unwrap().unwrap();
+    assert_eq!(Shard::from_bytes(&map).unwrap().outcome.status, slip_model::Status::Failed);
+    let mut check = vec!["check", "--plan", &plan, "--round", "1", "--edits"];
+    let edits = out.id("edits");
+    check.extend([edits.as_str(), "--store", "store", "--report", "check.json"]);
+    check.extend_from_slice(&extra);
+    let checked = t.slip(&check);
+    assert_eq!(checked.code(), Some(4), "{checked:?}");
+    assert_eq!(result(&t, &checked), r);
+    assert_eq!(text(&report(&t, "check.json"), "acceptance.run"), "not_accepted");
+
+    let mut parse = vec!["parse", "--plan", &plan, "--store", "store"];
+    parse.extend(cap);
+    let parsed = t.slip(&parse);
+    assert_ne!(parsed.code(), Some(0), "{parsed:?}");
+    let mut verify =
+        vec!["verify", "--plan", &plan, "--store", "store", "--report", "standalone.json"];
+    verify.extend_from_slice(&extra);
+    let verified = t.slip(&verify);
+    assert_eq!(verified.code(), Some(4), "{verified:?}");
+    let standalone = report(&t, "standalone.json");
+    assert_eq!(field(&standalone, "observers.failed").as_u64(), Some(1));
+    assert_eq!(field(&standalone, "observers.verified").as_u64(), Some(2));
+    assert!(!verified.stdout.contains("unparsed_allowed"));
+
+    // No overlay is produced on refusal. The map status must still
+    // deny permission independently of the missing input table.
+    t.write(UNITS[1], "#include \"h.h\"\n#define CALL(x) f(x)\nint g() { return CALL(2); }\n");
+    let refused = result(&t, &rename(&t, &plan, &extra));
+    assert_eq!(refused.state, State::Refused);
+    assert!(!refused.allow_unparsed);
+    let [failed] = &refused.unparsed_observers[..] else { panic!("{refused:?}") };
+    assert_eq!(failed.observer, gap.observer);
+    assert!(!failed.allowed);
+}

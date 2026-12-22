@@ -24,6 +24,7 @@ use slip_model::owned_lists::ExistingRecord;
 use slip_model::result::RunVerdict;
 use slip_model::text_escape::escape;
 use slip_model::{Digest, End, Observer, Phase, RunRecord, Shard, Status, json};
+use slip_verify::run::coverage::{ImageReads, MapCoverage};
 use slip_verify::run::{Header, MapShard, Report};
 
 use crate::args::{self, VerifyArgs};
@@ -251,7 +252,7 @@ pub(crate) fn verify_pass(
         && !a.strict_patterns
         && selected.len() == plan.observers.len()
         && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile)
-        && (migration || complete_maps(store, &plan_id, pre_round, selected)?);
+        && complete_maps(store, &plan_id, pre_round, selected)?;
     let tokens = commands::token_pool(a.run.jobs);
     let mut options = commands::pool_options(&a.run, tokens.jobs(), err);
     options.image_identity = crate::survey_key::cached_coordinator_image_identity();
@@ -303,8 +304,7 @@ pub(crate) fn verify_pass(
         plan.observers.iter().enumerate().map(|(i, o)| (o.id, i as u64)).collect();
     let last = last_shards(&summary.run);
     let sidecars = diagnostics.as_deref().map(|dir| Sidecars::new(dir, plan_id, &summary.run));
-    let overlay = image.overlay_of().map(|(_, ov)| ov);
-    let mut coverage = slip_verify::run::coverage::MapCoverage::default();
+    let mut coverage = MapCoverage::default();
     let mut ownership_fold = OwnershipFolder::new(store);
     for o in selected {
         let verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
@@ -317,7 +317,12 @@ pub(crate) fn verify_pass(
         if !migration && let Some(pre) = pre.as_deref() {
             let gap = report.map_gap(&o.id, map, verify.as_ref());
             if gap || pre.outcome.status == Status::Ok {
-                coverage.observe(position, &o.main.path, pre, &allowed, overlay);
+                let to_subject = |path: &[u8]| image.to_subject(path);
+                let reads = match image.overlay_of() {
+                    Some((_, overlay)) => ImageReads::Overlay { overlay, post: verify.as_ref() },
+                    None => ImageReads::Tree { post: verify.as_ref(), to_subject: &to_subject },
+                };
+                coverage.observe(position, &o.main.path, pre, &allowed, reads);
             }
             if gap {
                 coverage.gap_post(position, verify.as_ref());
@@ -335,7 +340,7 @@ pub(crate) fn verify_pass(
         }
         report.directory_at(position, &o.command.directory);
     }
-    report.map_coverage(coverage.result);
+    report.map_coverage(coverage.finish());
     let peak = ownership_fold
         .finish(&mut report, ownership_limit(a, migration), &|pos| {
             plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())

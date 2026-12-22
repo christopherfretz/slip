@@ -4187,7 +4187,12 @@ The former has tier `not_accepted` and reason `unparsed`. The latter has
 null tier and contributes a named limit. These readers contribute no
 agreement, ownership, spelling, kept-key or pattern evidence. An
 allowance does not complete the closed world. The command withholds
-the closed-world worker option when a selected pre-image did not parse.
+the closed-world worker option when any selected pre-image did not
+parse. This includes a full harness selection with spelling roles.
+The migration judge and publication checks always request strict
+patterns. The transform check never requests the closed-world option.
+Independently, the report requires every plan observer to have been
+selected and compared before that premise can discharge a site.
 Neither a transform nor a standalone verification may count a gap as
 a successful comparison.
 
@@ -4666,17 +4671,37 @@ order (`RunReason` of `edits.md` §8.5):
 | `ownership_pending` | the declaration has a namespace rule and an observer's ownership is pending (§9.3) |
 | `pattern_premise_incomplete` | the closed world is not complete, and the comparison requested it or some changed set site has `CHANGED_OWNED` (C3: needed only beside such a site or a site the closed world waives; a transform does not request it) |
 | `pattern_residue` | an unwaived unwitnessed pattern site; or, when the comparison did not request the closed world (it does not attribute its sites to observers), any unwitnessed site |
-| `unparsed` | a selected map gap has no matching allowance |
+| `unparsed` | a selected map gap has no usable allowance |
 
 With any map coverage entry the JSON report includes `acceptance` with
 all selected observers in plan order. The tier line and JSON identify
 the allowed mains (`unparsed_allowed`), named mains that parsed
-(`allowance_unused`) and edited files read only by unparsed observers
-(`unverified_by_unparsed`). Only inputs recorded in map shards count.
-An unchanged overlay entry is not an edit. A named allowance removes
-only that reader's missing pre-image from the tier decision. The limit
-means these files were not edited and not checked. No permission follows
-for a failed obligation or an empty set of checked readers.
+(`allowance_unused`) and edits that a gap cannot cover
+(`unverified_by_unparsed`). The latter list is in subject path order,
+without duplicates. It includes a changed main of a gap even if
+another observer reads it, and any other changed input of a gap with
+no parsed reader. If an edit blocks a requested allowance, that gap
+loses its allowance, the verdict is `not_verified` and the run cannot
+pass by outcome. Without an allowance the gap already prevents
+acceptance. Listing its edits preserves the existing `incomplete`
+verdict in the absence of another failure.
+
+Use the recorded reads of the selected observers in both images.
+A transform schedules no post job for a gap, so only its map reads
+and main are available. An overlay names the changed paths directly
+by unequal pre and post content. When there are edits, a missing
+input table for a gap's recorded parse withholds the allowance.
+For a tree, including the identity
+image, map each post path to its subject path and compare the recorded
+sizes and content digests for the gap. An input seen on just one side
+counts as changed, including a creation or deletion. A missing table,
+missing main or ambiguous path withholds permission. No files outside
+the recorded reads and mains are scanned.
+
+A usable allowance removes only that reader's missing pre-image from
+the tier decision. The limit means these files were not edited and not
+checked. No permission follows for a failed obligation or an empty
+set of checked readers.
 
 A `strict` run may list a reason (`partial`, `pattern_residue`): the
 strict verdict is `Report::verdict`'s, and the stored result keeps its

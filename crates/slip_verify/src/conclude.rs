@@ -460,6 +460,7 @@ pub fn permits(result: &TransformResult, set: &EditSet, allow: Allow) -> bool {
         && t.never_parsed == 0
         && t.failed == 0
         && (t.verified != 0 || t.unchanged != 0 || t.by_outcome != 0)
+        && result.unverified_by_unparsed.is_empty()
         && (t.unparsed == 0 || result.allow_unparsed)
         && t.unparsed == unparsed(set)
         && (result.unparsed_observers.is_empty()

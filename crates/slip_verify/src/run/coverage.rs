@@ -16,18 +16,42 @@ pub struct Coverage {
     parsed_posts: BTreeSet<u64>,
     pub unused: BTreeSet<Vec<u8>>,
     pub unverified: BTreeSet<Vec<u8>>,
+    // A gap that was never allowed already makes a run incomplete.
+    // Only an edit blocking a requested allowance changes that verdict.
+    pub(super) blocked_edit: bool,
 }
 
-/// Intersect only the actual edit paths with the inputs recorded by map.
-/// A file read by even one parsed observer has a separate comparison path.
+/// Evidence about changes at a selected observer. A refused transform
+/// has no post-image. An identity image is a tree with no root maps.
+#[derive(Clone, Copy)]
+pub enum ImageReads<'a> {
+    NoImage,
+    Overlay { overlay: &'a Overlay, post: Option<&'a Shard> },
+    Tree { post: Option<&'a Shard>, to_subject: &'a dyn Fn(&[u8]) -> Vec<u8> },
+}
+
+impl std::fmt::Debug for ImageReads<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NoImage => "NoImage",
+            Self::Overlay { .. } => "Overlay",
+            Self::Tree { .. } => "Tree",
+        })
+    }
+}
+
+/// Keep the readers of each affected path until both images have been
+/// folded. Only a parsed reader can discharge an input, and never a gap's
+/// own changed main, even if another configuration reads that main.
 #[derive(Default, Debug)]
 pub struct MapCoverage {
-    pub result: Coverage,
+    result: Coverage,
     parsed: BTreeSet<Vec<u8>>,
+    gaps: BTreeMap<Vec<u8>, BTreeSet<u64>>,
+    unproven: BTreeSet<u64>,
 }
 
 impl MapCoverage {
-    /// Record the post side of a gap after checking its job identity.
     pub fn gap_post(&mut self, position: u64, post: Option<&Shard>) {
         if post.is_some_and(|s| s.outcome.status == Status::Ok) {
             self.result.parsed_posts.insert(position);
@@ -40,23 +64,48 @@ impl MapCoverage {
         main: &[u8],
         map: &Shard,
         allowed: &BTreeSet<Vec<u8>>,
-        overlay: Option<&Overlay>,
+        image: ImageReads<'_>,
     ) {
         let ok = map.outcome.status == Status::Ok;
         let named = allowed.contains(main);
-        if let Some(overlay) = overlay {
-            for input in map.inputs.iter().flatten() {
-                if overlay
-                    .find(&input.path)
-                    .is_none_or(|i| overlay.files[i].pre == overlay.files[i].post)
-                {
-                    continue;
+        let mut proven = true;
+        match image {
+            ImageReads::NoImage => {}
+            ImageReads::Overlay { overlay, post } => {
+                // A transform does not schedule a post job for a gap.
+                // Any parse that did run must account for its reads.
+                if map.inputs.is_none() || post.is_some_and(|s| s.inputs.is_none()) {
+                    proven = overlay.files.iter().all(|file| file.pre == file.post);
                 }
+                for path in map
+                    .inputs
+                    .iter()
+                    .flatten()
+                    .chain(post.into_iter().flat_map(|s| s.inputs.iter().flatten()))
+                    .map(|f| f.path.as_slice())
+                    .chain(std::iter::once(main))
+                {
+                    if overlay
+                        .find(path)
+                        .is_some_and(|i| overlay.files[i].pre != overlay.files[i].post)
+                    {
+                        if ok {
+                            self.parsed.insert(path.to_vec());
+                        } else {
+                            self.gaps.entry(path.to_vec()).or_default().insert(position);
+                        }
+                    }
+                }
+            }
+            ImageReads::Tree { post, to_subject } => {
                 if ok {
-                    self.parsed.insert(input.path.clone());
-                    self.result.unverified.remove(&input.path);
-                } else if !self.parsed.contains(&input.path) {
-                    self.result.unverified.insert(input.path.clone());
+                    self.parsed.extend(map.inputs.iter().flatten().map(|f| f.path.clone()));
+                    if let Some(shard) = post {
+                        self.parsed
+                            .extend(shard.inputs.iter().flatten().map(|f| to_subject(&f.path)));
+                    }
+                } else {
+                    proven = self.tree_changes(position, main, map, post, to_subject);
                 }
             }
         }
@@ -67,6 +116,9 @@ impl MapCoverage {
             return;
         }
         let allowed = named && matches!(map.outcome.status, Status::Diagnosed | Status::Rejected);
+        if !proven {
+            self.unproven.insert(position);
+        }
         self.result.rows.insert(
             position,
             UnparsedObserver {
@@ -76,6 +128,70 @@ impl MapCoverage {
                 allowed,
             },
         );
+    }
+
+    /// Compare the records from the two parses, without reading live files.
+    /// A one-sided input has no equal counterpart. A missing input table or
+    /// ambiguous subject path cannot prove that the allowance is safe.
+    fn tree_changes(
+        &mut self,
+        position: u64,
+        main: &[u8],
+        map: &Shard,
+        post: Option<&Shard>,
+        to_subject: &dyn Fn(&[u8]) -> Vec<u8>,
+    ) -> bool {
+        let (Some(before), Some(after)) = (&map.inputs, post.and_then(|s| s.inputs.as_ref()))
+        else {
+            return false;
+        };
+        let mut old: BTreeMap<_, _> =
+            before.iter().map(|f| (f.path.as_slice(), (f.size, f.content))).collect();
+        let has_main = old.contains_key(main);
+        let mut seen = BTreeSet::new();
+        for f in after {
+            let path = to_subject(&f.path);
+            if old.remove(path.as_slice()) != Some((f.size, f.content)) {
+                self.gaps.entry(path.clone()).or_default().insert(position);
+            }
+            if !seen.insert(path) {
+                return false;
+            }
+        }
+        for path in old.keys() {
+            self.gaps.entry(path.to_vec()).or_default().insert(position);
+        }
+        has_main && seen.contains(main)
+    }
+
+    /// A parsed observer may first read an overlaid file in the post-image.
+    /// Only paths already at issue need to be checked when the map fold is complete.
+    pub fn parsed_post(&mut self, post: &Shard) {
+        if !self.gaps.is_empty() && post.outcome.status == Status::Ok {
+            for input in post.inputs.iter().flatten() {
+                if self.gaps.contains_key(&input.path) {
+                    self.parsed.insert(input.path.clone());
+                }
+            }
+        }
+    }
+
+    pub fn finish(&self) -> Coverage {
+        let mut result = self.result.clone();
+        for (path, readers) in &self.gaps {
+            for position in readers {
+                let row = result.rows.get_mut(position).expect("recorded map gap");
+                if row.main == *path || !self.parsed.contains(path) {
+                    result.blocked_edit |= row.allowed;
+                    row.allowed = false;
+                    result.unverified.insert(path.clone());
+                }
+            }
+        }
+        for position in &self.unproven {
+            result.rows.get_mut(position).expect("recorded map gap").allowed = false;
+        }
+        result
     }
 }
 
@@ -103,6 +219,7 @@ impl Coverage {
     pub fn stored_lines(result: &slip_model::result::TransformResult) -> String {
         let coverage = Self {
             parsed_posts: BTreeSet::new(),
+            blocked_edit: false,
             rows: (0..).zip(result.unparsed_observers.iter().cloned()).collect(),
             unused: result.allowance_unused.iter().cloned().collect(),
             unverified: result.unverified_by_unparsed.iter().cloned().collect(),
