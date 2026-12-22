@@ -154,7 +154,11 @@ fn wp291_pack_refusal_precedes_unaligned() {
         }
         int ua_fold() { return fold(1, 2); }";
     let post = pre.replace("foo(1, 2)", "bar(2, 1)");
-    let sites = Sites { pre: vec![site(pre, "foo(1, 2)")], post: vec![site(&post, "bar(2, 1)")] };
+    let sites = Sites {
+        pre: vec![site(pre, "foo(1, 2)")],
+        post: vec![site(&post, "bar(2, 1)")],
+        ..Sites::default()
+    };
     let p =
         parsed(pre, |input, tokens| pre_sites(input, tokens, &derived_parts(input), &sites.pre));
     let q = parsed(&post, |input, tokens| post_sides(input, tokens, &p, &sites));

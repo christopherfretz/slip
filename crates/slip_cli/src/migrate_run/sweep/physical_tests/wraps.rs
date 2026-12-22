@@ -541,7 +541,7 @@ fn wp466_a_guarded_member_alone_does_not_reset_a_shared_opening() {
 }
 
 #[test]
-fn wp465_only_shared_holds_feed_the_next_comparison_and_the_report() {
+fn wp465_only_shared_holds_retain_pin_evidence_after_a_reset() {
     let [neighbour, withdrawn, live] = [4, 5, 6].map(|n| Digest([n; 32]));
     let movers = BTreeSet::from([MOVING, OTHER, HELD, neighbour, withdrawn, live]);
     let first = site(FILE, 120, 126);
@@ -584,8 +584,8 @@ fn wp465_only_shared_holds_feed_the_next_comparison_and_the_report() {
     assert_eq!(p.pins, BTreeSet::from([MOVING]));
     assert_eq!(p.ladders.sites[&untouched].number(), 1);
     assert_eq!(p.held.keys().copied().collect::<Vec<_>>(), [OTHER, neighbour]);
-    let check = |p: &Projection, expected: &[Digest]| {
-        let held = p.base_only(&movers);
+    let check = |p: &mut Projection, expected: &[Digest]| {
+        let held = p.base_only(&movers, &BTreeMap::new());
         assert_eq!(held.len(), 1 + expected.len());
         assert_eq!(held[&HELD].site, ordinary);
         assert_eq!(held[&HELD].pin, None);
@@ -600,11 +600,18 @@ fn wp465_only_shared_holds_feed_the_next_comparison_and_the_report() {
             assert_eq!(&held[&key].site, if key == OTHER { &first } else { &second });
         }
     };
-    check(&p, &[OTHER, neighbour]);
+    check(&mut p, &[OTHER, neighbour]);
     // The other opening and the independent observation are still at
     // base. Neither can keep a reselected subject in the final record.
     assert!(p.ladders.advance(&second));
-    check(&p, &[]);
-    p.release_selected();
+    // When the first site is a recorded declaration left untouched,
+    // the second write only releases the neighbour.
+    let stayed = BTreeMap::from([(OTHER, first.clone())]);
+    let held = p.base_only(&movers, &stayed);
+    assert_eq!(shared_writes(&held).collect::<Vec<_>>(), [OTHER]);
+    assert_eq!(held[&OTHER].site, first);
+    assert_eq!(held[&OTHER].pin, Some(MOVING));
+    assert_eq!(p.held[&OTHER].pin, Some(MOVING));
+    check(&mut p, &[]);
     assert!(p.held.is_empty());
 }

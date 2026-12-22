@@ -118,6 +118,7 @@ int sink(int);
     let sites = Sites {
         pre: vec![in_header(&pre, "foo(1, 2)")],
         post: vec![in_header(&post, "bar(2, 1)")],
+        ..Sites::default()
     };
     let mut files = [("tail.inc", END), ("lib.h", pre.as_str()), ("main.cpp", main.as_str())];
     let before = parsed_files("c++20", &files, |input, tokens| {

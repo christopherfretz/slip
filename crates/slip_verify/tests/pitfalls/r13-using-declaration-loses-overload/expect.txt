@@ -6,5 +6,5 @@
 # d.f(1) silently takes Derived::f(long). declared.txt has what the correct
 # edit changes besides the rename (Derived and its shadow), so that bad is
 # caught by caller() alone.
-good: verified
+good: verified_by_outcome
 bad:  mismatch changed caller() @ main.cpp:10

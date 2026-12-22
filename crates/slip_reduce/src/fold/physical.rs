@@ -27,9 +27,20 @@ pub struct Physical {
     /// on the token can turn one into a new comparison site.
     pub tags: ByExtent<BTreeSet<Digest>>,
     pub anchors: ByExtent<Option<(u64, u64)>>,
+    /// The enclosing write for each subtree, even if the write was refused.
+    /// A member's wrap anchor alone cannot identify a nested root or cut.
+    pub roots: BTreeMap<Vec<u8>, Vec<DeclarationRoot>>,
     pub declarations: BTreeMap<Vec<u8>, Vec<Written>>,
     pub names: BTreeMap<Digest, (Vec<Vec<u8>>, Designator)>,
     pub lookups: BTreeMap<Vec<u8>, BTreeMap<u64, Vec<HoldRow>>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct DeclarationRoot {
+    pub open: u64,
+    /// File name ranges or the leading cut of a macro opening.
+    pub sites: BTreeSet<(u64, u64)>,
+    pub units: BTreeSet<Digest>,
 }
 
 /// One member extent, regardless of observer count or template expansion

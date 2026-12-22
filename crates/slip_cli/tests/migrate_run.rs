@@ -2552,6 +2552,8 @@ mod wp218_split_lookup;
 mod wp438_judge;
 #[path = "migrate_run/wp463_ladders.rs"]
 mod wp463_ladders;
+#[path = "migrate_run/wp465_reselected.rs"]
+mod wp465_reselected;
 #[path = "migrate_run/wp468_body.rs"]
 mod wp468_body;
 #[path = "migrate_run/wp471_convergence.rs"]
@@ -2560,6 +2562,8 @@ mod wp471_convergence;
 mod wp471_repair;
 #[path = "migrate_run/wp496_ladder.rs"]
 mod wp496_ladder;
+#[path = "migrate_run/wp512_created.rs"]
+mod wp512_created;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
@@ -3243,8 +3247,14 @@ mod wp463_withdraw;
 #[path = "migrate_run/wp469_using_overload_set.rs"]
 mod wp469_using_overload_set;
 
+#[path = "migrate_run/wp499_readers.rs"]
+mod wp499_readers;
+
 #[path = "migrate_run/wp539_using_definition.rs"]
 mod wp539_using_definition;
+
+#[path = "migrate_run/wp547_stringized_unknown.rs"]
+mod wp547_stringized_unknown;
 
 #[path = "migrate_run/wp532.rs"]
 mod wp532;
