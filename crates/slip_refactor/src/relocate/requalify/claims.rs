@@ -1047,10 +1047,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             }
                             // The judged search reads every image it keeps, so a name
                             // no lookup here can answer for may be tried there.
-                            let judged_site = builder.judged
-                                && file_cache.class(file) == FileClass::Owned
-                                && site_reads.get(&site).is_some_and(|f| f.guard.is_none());
-                            if judged_site
+                            let judged = builder.judged
+                                && judged_site(file_cache.class(file), site_reads.get(&site));
+                            if judged
                                 && body.is_some()
                                 && let Err(why) = planned
                                 && let Some(write) =
@@ -1058,7 +1057,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             {
                                 planned = Ok(spell::Spelled::Replace(write));
                             }
-                            if judged_site
+                            if judged
                                 && matches!(planned, Err(Why::Spell(SpellRejected::AnchorUnnamed)))
                                 && !site_reads.get(&site).is_some_and(SiteFates::stringized)
                                 && let Some((write, rooted)) = spell::argument_reroot(&ask, keys)
@@ -1296,10 +1295,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     Err(why)
                                         if builder.judged
                                             && body.is_some()
-                                            && file_cache.class(file) == FileClass::Owned
-                                            && site_reads
-                                                .get(&site)
-                                                .is_some_and(|f| f.guard.is_none())
+                                            && judged_site(
+                                                file_cache.class(file),
+                                                site_reads.get(&site),
+                                            )
                                             && let Some(write) = spell::body_rooted(
                                                 &ask,
                                                 keys,
@@ -3522,6 +3521,12 @@ pub(super) fn head_member(
     let text = ast.symbols().as_str(ast.decls.get(named).name().as_ident()?).as_bytes().to_vec();
     let key = keys.key_id(slip_kiln::written::origin(unit, r.entity?)).ok()?;
     Some((text, key))
+}
+
+/// Whether the judged search may try a name at a site it can write alone: an
+/// owned file, and no reading of the site behind a guard.
+fn judged_site(class: FileClass, fates: Option<&SiteFates>) -> bool {
+    class == FileClass::Owned && fates.is_some_and(|f| f.guard.is_none())
 }
 
 /// The landings of one tier-1 or tier-2 site in one observer as one claim

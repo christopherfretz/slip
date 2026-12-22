@@ -61,8 +61,8 @@ impl Engine<'_, '_> {
             // A directive names a scope, not the entity. Its original text
             // is right where part of the namespace stays behind, and it needs
             // no companion where the other part is not in this image.
-            let last = (moves && self.directive(at) && *l.chosen() != Rung::Base)
-                .then_some(&Rung::Base);
+            let last =
+                (moves && self.directive(at) && *l.chosen() != Rung::Base).then_some(&Rung::Base);
             let next: VecDeque<_> = l
                 .rungs()
                 .iter()
