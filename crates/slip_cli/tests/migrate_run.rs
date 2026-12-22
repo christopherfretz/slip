@@ -3409,3 +3409,6 @@ mod wp533;
 
 #[path = "migrate_run/wp541.rs"]
 mod wp541;
+
+#[path = "migrate_run/zz_wp543_cmp.rs"]
+mod zz_wp543_cmp;
