@@ -323,12 +323,7 @@ fn alias_table() -> (Physical, slip_model::migrate::MigrateRule, Site) {
     (table, rule, site(b"/use.cpp", 10, 14))
 }
 
-fn alias_projection(
-    table: &Physical,
-    rule: &slip_model::migrate::MigrateRule,
-    origin: &Site,
-    prior_ranks: u32,
-) -> (Projection, Site) {
+fn before_alias(origin: &Site) -> Projection {
     let mut pass = Sweep::default();
     pass.proposals.observe(origin.clone(), &[KEY], Reason::None);
     let open_site = site(b"/file", 10, 16);
@@ -342,6 +337,16 @@ fn alias_projection(
     if p.ladders.sites[&open_site].number() == 0 {
         assert!(p.ladders.advance(&open_site));
     }
+    p
+}
+
+fn alias_projection(
+    table: &Physical,
+    rule: &slip_model::migrate::MigrateRule,
+    origin: &Site,
+    prior_ranks: u32,
+) -> (Projection, Site) {
+    let mut p = before_alias(origin);
     for rank in 2..(2 + prior_ranks) {
         let blocker = Insertion { path: b"/file".to_vec(), at: 91, side: Side::After, rank };
         assert!(p.ladders.insert_repair(
@@ -349,6 +354,16 @@ fn alias_projection(
             READER,
         ));
     }
+    let target = import_alias(&mut p, table, rule, origin);
+    (p, target)
+}
+
+fn import_alias(
+    p: &mut Projection,
+    table: &Physical,
+    rule: &slip_model::migrate::MigrateRule,
+    origin: &Site,
+) -> Site {
     let movers = BTreeSet::from([KEY]);
     assert!(p.step(
         &BTreeMap::from([(origin.clone(), "diagnostic")]),
@@ -357,13 +372,11 @@ fn alias_projection(
         &movers,
         Some(Context { table, rule }),
     ));
-    let target = p
-        .trials
+    p.trials
         .live_slots()
         .find(|s| matches!(s, Site::Insert(_)))
         .unwrap_or_else(|| panic!("alias import slot: {:?}", p.trials.records))
-        .clone();
-    (p, target)
+        .clone()
 }
 
 fn alias_import() -> (Projection, Physical, slip_model::migrate::MigrateRule, Site, Site) {
@@ -527,6 +540,71 @@ fn wp533_terminal_restore_best_restores_and_reapplies_keyless_retarget() {
     assert_eq!(p.ladders.sites[&at].number(), 1);
     assert_eq!(p.ladders.sites[&at].chosen(), &write(b"::acme"));
     assert_eq!(p.trace.ledger.audit.elements[0].reapplied, 1);
+}
+
+fn save_image(p: &mut Projection, table: &Physical) {
+    p.trace.ledger.complete = true;
+    p.trace.ledger.previous = Some(super::super::tests::image(1, &[]));
+    p.last_round = 1;
+    p.save_best(&BTreeSet::new(), &blame::Round::default(), table, &BTreeSet::new());
+    assert!(p.trace.saved.is_some());
+}
+
+fn restore_image(p: &mut Projection, table: &Physical) {
+    assert!(p.select_best(&BTreeSet::new()));
+    assert!(p.trace.replacement.is_none(), "the image must return without a new plan");
+    assert!(std::mem::take(&mut p.restored), "restore_best must mark projection restored");
+    carry(p, table);
+}
+
+fn accepted_are_applied(p: &Projection) {
+    for e in p.trace.ledger.audit.elements.iter().filter(|e| e.state == "accepted") {
+        let slots = e.slots(&p.trials);
+        let applied = !slots.is_empty()
+            && slots.iter().all(|at| {
+                !p.ladders.dropped.contains_key(at)
+                    && p.trials.live_slots().any(|live| live == at)
+                    && p.ladders.sites.get(at).is_some_and(|l| l.number() != 0)
+            });
+        assert!(applied, "element {} ({}) is accepted but absent from the image", e.id, e.kind);
+    }
+}
+
+// spec/landed/migrate/WP-533.md "Comparison and restart": the restored
+// image has no slot for a later import, and only a new vote may add one.
+#[test]
+fn wp533_terminal_restore_makes_a_later_alias_import_unavailable() {
+    let (table, rule, origin) = alias_table();
+    let mut p = before_alias(&origin);
+    save_image(&mut p, &table);
+    let target = import_alias(&mut p, &table, &rule, &origin);
+    accept(&mut p, &table);
+    let e = &p.trace.ledger.audit.elements[0];
+    assert_eq!((e.kind, e.state), ("old_spelling_alias", "accepted"));
+    assert!(e.retained.as_ref().unwrap().offer.is_none());
+    assert_eq!(p.ladders.sites[&target].number(), 1);
+
+    restore_image(&mut p, &table);
+    accepted_are_applied(&p);
+    lost(&p, "site_missing");
+    assert!(p.trials.live_slots().all(|at| *at != target), "a lost import must not stay live");
+    assert!(p.ladders.sites.get(&target).is_none_or(|l| l.number() == 0));
+}
+
+// The same section: an import that the restored image contains survives.
+#[test]
+fn wp533_terminal_restore_keeps_an_earlier_alias_import() {
+    let (mut p, table, _, _, target) = alias_import();
+    save_image(&mut p, &table);
+
+    restore_image(&mut p, &table);
+    accepted_are_applied(&p);
+    let e = &p.trace.ledger.audit.elements[0];
+    assert_eq!((e.kind, e.state), ("old_spelling_alias", "accepted"));
+    assert_eq!(e.json().get("unavailable_reason"), None);
+    assert_eq!(e.change.as_ref(), Some(&target));
+    assert!(p.trials.live_slots().any(|at| *at == target));
+    assert_eq!(p.ladders.sites[&target].number(), 1);
 }
 
 #[test]
