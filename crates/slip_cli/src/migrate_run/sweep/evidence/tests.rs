@@ -395,6 +395,7 @@ fn wp523_equal_linked_help_cannot_override_an_uncharged_reader() {
 }
 
 mod wp522;
+mod wp522_pending_retry;
 
 fn retarget_diagnostic(
     ladders: &mut Ladders,

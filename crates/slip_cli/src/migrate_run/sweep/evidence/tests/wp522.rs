@@ -51,6 +51,10 @@ fn project(p: &mut Projection, table: &Physical, pins: &[Digest]) {
 }
 
 fn split() -> (Projection, Physical) {
+    split_rejecting(&[FIRST])
+}
+
+pub(super) fn split_rejecting(rejected: &[Digest]) -> (Projection, Physical) {
     let (table, ladders) = fixture();
     let mut p = Projection { ladders, ..Projection::default() };
     let mut before = image(1, &[HELD]);
@@ -61,7 +65,7 @@ fn split() -> (Projection, Physical) {
     propose(audit, &table, &p.ladders, 1, at(2), B);
     // One uncharged rejection is enough. Restore the control, then try
     // the smaller closure first, despite its larger element number.
-    assert!(judge(&mut p, &table, 2, &[HELD, A, PEER, B], &[FIRST], blame::Round::default()));
+    assert!(judge(&mut p, &table, 2, &[HELD, A, PEER, B], rejected, blame::Round::default()));
     project(&mut p, &table, &[HELD]);
     assert!(judge(&mut p, &table, 3, &[HELD], &[], blame::Round::default()));
     assert!(p.trace.decisions.isolated());
@@ -256,6 +260,7 @@ fn deferred_solo() -> Projection {
     blame.first.insert(SECOND, blame::Target::Unedited(at(3)));
     blame.finding_keys.insert(SECOND, BTreeSet::from([PEER]));
     audit.measure(Some(&before), &after, &mut blame, &p.ladders, &table);
+    p.trace.decisions.pass = after.verify_round;
     let released = audit.decide(&mut p.trace.decisions, &after.pins, &blame, &p.ladders).unwrap();
     assert_eq!(released, BTreeSet::from([HELD, B]));
     // No WP-522 group: the retry comes from the WP-510 deferred set.
@@ -290,8 +295,11 @@ fn wp522_ordinary_costly_solo_gets_no_second_deferral() {
     retry.rejected.insert(FIRST);
     let mut blame = blame::Round::default();
     blame.first.insert(FIRST, blame::Target::Unedited(neighbour()));
-    judge(&mut p, &table, &base, &retry, blame);
     let audit = &mut p.trace.ledger.audit;
+    audit.measure(Some(&base), &retry, &mut blame, &p.ladders, &table);
+    p.trace.decisions.pass = retry.verify_round;
+    p.trace.decisions.schedule.observed();
+    p.trace.replacement = audit.decide(&mut p.trace.decisions, &retry.pins, &blame, &p.ladders);
     let solo = &audit.elements[0];
     assert_eq!(solo.harmed, BTreeSet::from([FIRST]));
     assert!(solo.signals.helped.is_empty());
