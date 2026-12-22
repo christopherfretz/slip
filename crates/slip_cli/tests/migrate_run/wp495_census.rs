@@ -68,6 +68,15 @@ template<class T> int call(T t) { return legacy::pick(t); }
     check(&summary, 1, 6, 14.3, &[("S3:policy", 5), ("-:stay_not_honoured", 1)]);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { inline int spare()"), "{patch}");
+    let stay = fs::read_to_string(root.join("store/stay-explain.1")).unwrap();
+    let opening = header.find("namespace legacy {\n#ifndef").unwrap();
+    assert!(
+        stay.lines().any(|line| {
+            line.starts_with("-\tstay_not_honoured\tlegacy::next()\t")
+                && line.ends_with(&format!("/t.h@{opening}"))
+        }),
+        "{stay}"
+    );
     assert!(patch.contains(" int use() { return legacy::next(); }"), "{patch}");
     assert!(!patch.contains("acme::next"), "{patch}");
 }
@@ -79,14 +88,12 @@ fn wp495_a_moved_definition_cannot_cover_a_held_declaration() {
         "namespace legacy{extern int x,y;} namespace legacy{int y;} namespace legacy{int z;}\n";
     let summary =
         run_with_options(&root, "10", source, "stay legacy::x\n", &[], &["--site-ladders"]);
-    check(&summary, 1, 2, 33.3, &[("-:stay_not_honoured", 1)]);
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(
-        patch.contains(
-            "+namespace legacy{extern int x,y;} namespace acme{int y;} namespace acme{int z;}"
-        ),
-        "{patch}"
-    );
+    // WP-502 repairs this split declarator. Until then the rejected
+    // map must not credit the definition or its independent neighbour.
+    assert_eq!(get_str(&summary, "stop_reason"), Some("verify_rejected"));
+    assert_eq!(summary.get("overlay"), Some(&Value::Null));
+    check(&summary, 0, 3, 0.0, &[("-:abandoned", 2), ("S3:policy", 1)]);
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
 }
 
 #[test]

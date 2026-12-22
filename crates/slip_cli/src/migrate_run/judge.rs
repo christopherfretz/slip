@@ -93,8 +93,30 @@ impl Driver {
         Ok(round)
     }
 
-    /// The next internal verify round of a judge pass.
-    pub(super) fn take_round(&mut self) -> Result<u64> {
+    fn judge_passes(&self) -> u64 {
+        self.next_round - FIRST_JUDGE_ROUND - self.gate_rounds
+    }
+
+    /// Ordinary runs often finish on their first pass, regardless of the
+    /// configured limit. Count actual judge passes across planning rounds.
+    fn take_judge_round(&mut self, store: &Store) -> Result<u64> {
+        let round = self.take_round()?;
+        if self.judge_passes() == 2 {
+            let _ = store.enable_verify_pre();
+        }
+        Ok(round)
+    }
+
+    /// Ladder runs normally compare successive images of the same plan.
+    pub(super) fn take_ladder_round(&mut self, store: &Store) -> Result<u64> {
+        let round = self.take_round()?;
+        if self.judge_passes() == 1 {
+            let _ = store.enable_verify_pre();
+        }
+        Ok(round)
+    }
+
+    fn take_round(&mut self) -> Result<u64> {
         let round = self.next_round;
         self.next_round = round
             .checked_add(1)
@@ -195,6 +217,7 @@ impl Pass {
 }
 
 pub(super) struct Winner {
+    pub carried: Option<publication::Verdict>,
     pub set_id: Digest,
     pub set: EditSet,
     pub final_image: Option<(Digest, Arc<Overlay>, LineCounts)>,
@@ -212,6 +235,7 @@ pub(super) struct Basis<'a> {
     pub selection: &'a [usize],
     /// Readers the publication gate froze, read as failed maps.
     pub withheld: &'a BTreeSet<Digest>,
+    pub rollback: &'a super::rollback::Rollback,
     pub request: (Digest, &'a Transform),
     pub round: u64,
     pub args: &'a MigrateRunArgs,
@@ -242,7 +266,7 @@ impl Basis<'_> {
         {
             return Ok((None, counts));
         }
-        let spent = driver.next_round - FIRST_JUDGE_ROUND - driver.gate_rounds;
+        let spent = driver.judge_passes();
         let budget = self.args.judge_rounds.saturating_sub(spent);
         if budget == 0 {
             return Ok((None, counts));
@@ -326,18 +350,15 @@ impl Basis<'_> {
                 declared = Some((id, decl));
             }
             let (declared_id, declared) = declared.as_ref().expect("first pass publishes DECL");
-            let round = driver.take_round()?;
-            let (report, checked, verify_cpu_ns) =
-                self.compare(round, (overlay_id, &image), (declared, *declared_id), &sites, err)?;
-            let mut repairs = judge_pairs::repairs(&set, &overlay, &checked.ambiguity_candidates);
-            let rechecked = driver.limit_pair_fallback(
-                &mut repairs,
-                self.directive_fallback,
-                pass_number,
-                budget,
-                &checked,
-                self.tracks,
-            );
+            let round = driver.take_judge_round(self.store)?;
+            let (report, checked, verify_cpu_ns) = self.compare(
+                round,
+                (overlay_id, &image),
+                (declared, *declared_id),
+                &sites,
+                None,
+                err,
+            )?;
             let mut pass = Pass {
                 verify_round: round,
                 verify_cpu_ns,
@@ -351,6 +372,33 @@ impl Basis<'_> {
                 blinded: 0,
                 unattributed: checked.unattributed.clone(),
             };
+            // A partial comparison cannot drive a fallback, a pin or even a
+            // preview. Return the attempted image to the publication gate.
+            let mut verdict =
+                publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
+            if !verdict.missing.is_empty() {
+                counts.passes.push(pass);
+                return Ok((
+                    Some(Winner {
+                        carried: None,
+                        set_id,
+                        set,
+                        final_image: None,
+                        sites: choices.into_keys().collect(),
+                        rejected: Some((overlay, verdict)),
+                    }),
+                    counts,
+                ));
+            }
+            let mut repairs = judge_pairs::repairs(&set, &overlay, &checked.ambiguity_candidates);
+            let rechecked = driver.limit_pair_fallback(
+                &mut repairs,
+                self.directive_fallback,
+                pass_number,
+                budget,
+                &checked,
+                self.tracks,
+            );
             confirmed.clear();
             let mut results = sites.iter().zip(&checked.sites);
             let mut exhausted = false;
@@ -396,8 +444,15 @@ impl Basis<'_> {
             if accepted && !preview {
                 // WP-250: a reader rejected outright is never published. The
                 // caller repairs it as the gate would, and judges again.
-                let verdict = publication::verdict_of(&report, &checked, round, BTreeSet::new());
-                let rejected = (!verdict.rejected.is_empty()).then(|| (overlay.clone(), verdict));
+                super::pending::classify(self.store, self.tracks, &report, &overlay, &mut verdict)?;
+                if verdict.accepts() && !self.rollback.holds(&verdict, false) {
+                    // An unverified choice cannot finish a rollback. Use
+                    // the ordinary reduction and its publication gate.
+                    break;
+                }
+                let carried =
+                    (!verdict.carried.is_empty() && verdict.accepts()).then(|| verdict.clone());
+                let rejected = (!verdict.accepts()).then(|| (overlay.clone(), verdict));
                 let final_image = rejected.is_none().then_some((overlay_id, overlay, line_counts));
                 if final_image.is_some() {
                     self.publish(&set, set_id)?;
@@ -406,7 +461,10 @@ impl Basis<'_> {
                     counts.post = pass.post;
                 }
                 let sites = choices.into_keys().collect();
-                return Ok((Some(Winner { set_id, set, final_image, sites, rejected }), counts));
+                return Ok((
+                    Some(Winner { carried, set_id, set, final_image, sites, rejected }),
+                    counts,
+                ));
             }
             if exhausted {
                 // Re-fold with the ordinary pins of exhausted and blinded
@@ -437,6 +495,7 @@ impl Basis<'_> {
                     Some(Winner {
                         set_id,
                         set,
+                        carried: None,
                         final_image: None,
                         sites: confirmed.into_keys().collect(),
                         rejected: None,
@@ -455,6 +514,7 @@ impl Basis<'_> {
         image: (Digest, &Image),
         declaration: (&Declared, Digest),
         sites: &[CandidateSite],
+        evidence: Option<&mut crate::verify_diagnostics::Evidence>,
         err: &mut dyn Write,
     ) -> Result<(slip_verify::run::Report, MigrationReport, u64)> {
         let (overlay_id, image) = image;
@@ -465,8 +525,9 @@ impl Basis<'_> {
             declared: None,
             image: ImageArgs::default(),
             overlay: Some(overlay_id),
-            findings: DEFAULT_FINDINGS,
-            locate: DEFAULT_LOCATE,
+            // The CLI display caps must not discard evidence for a later site.
+            findings: if evidence.is_some() { u64::MAX } else { DEFAULT_FINDINGS },
+            locate: if evidence.is_some() { u64::MAX } else { DEFAULT_LOCATE },
             report: None,
             strict_names: false,
             strict_strings: false,
@@ -483,6 +544,7 @@ impl Basis<'_> {
             self.selected,
             FIRST_JUDGE_ROUND,
             true,
+            evidence,
             err,
         )?;
         let checked = report
@@ -546,7 +608,8 @@ impl Basis<'_> {
         if driver.pre_unpublished.is_none() {
             let run = &self.args.run;
             let tokens = commands::token_pool(run.jobs);
-            let options = commands::pool_options(run, tokens.jobs(), err);
+            let mut options = commands::pool_options(run, tokens.jobs(), err);
+            options.image_identity = crate::survey_key::cached_coordinator_image_identity();
             let worker = commands::worker_command(run)?;
             let summary = pool::run_with(
                 self.store,
@@ -594,7 +657,7 @@ impl Basis<'_> {
 }
 
 /// Join the planner's receipt to the replacement that actually survived reduce.
-fn stringized_splits(set: &EditSet) -> Vec<&Edit> {
+pub(super) fn stringized_splits(set: &EditSet) -> Vec<&Edit> {
     let sites: BTreeSet<_> = set
         .reports
         .iter()
@@ -731,6 +794,22 @@ fn usable_pre_image(pre: Option<&Shard>, basis: Option<&Shard>) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn wp483_publication_gates_do_not_advance_the_ordinary_cache() {
+        let scratch = crate::case_scratch::Scratch::in_test_root_or_temp("judge-cache").unwrap();
+        let store = Store::open(scratch.as_ref(), slip_exec::store::Access::Exclusive).unwrap();
+        let mut driver = Driver::default();
+        driver.take_gate_round().unwrap();
+        assert!(store.verify_pre().is_none());
+        driver.take_judge_round(&store).unwrap();
+        driver.take_gate_round().unwrap();
+        assert!(store.verify_pre().is_none());
+        driver.take_judge_round(&store).unwrap();
+        assert!(store.verify_pre().is_some());
+        driver.take_gate_round().unwrap();
+        assert!(store.verify_pre().is_some());
+    }
+
     /// WP-006's golden map shard (status `diagnosed`), set to `status`.
     fn map_shard(status: Status) -> Shard {
         let json =
@@ -801,6 +880,7 @@ mod tests {
         let tracks = [UnitTrack {
             observer: pre,
             main_path: path.clone(),
+            pending_sites: None,
             round0_status: Status::Ok,
             inputs: BTreeSet::from([path.clone()]),
             refusal_reasons: BTreeSet::new(),
@@ -823,6 +903,7 @@ mod tests {
             unattributed: BTreeSet::from([post]),
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::from([pre, post]),
+            failed_spellings: BTreeSet::new(),
             unparsed_files: BTreeSet::new(),
         };
         let mut counts = Counts::default();
@@ -846,6 +927,7 @@ mod tests {
         let track = |observer, path: Vec<u8>| UnitTrack {
             observer,
             main_path: path.clone(),
+            pending_sites: None,
             round0_status: Status::Ok,
             inputs: BTreeSet::from([path]),
             refusal_reasons: BTreeSet::new(),
@@ -866,6 +948,7 @@ mod tests {
             unattributed: BTreeSet::from([other]),
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::from([reader]),
+            failed_spellings: BTreeSet::new(),
             unparsed_files: BTreeSet::new(),
         };
         let pass = Pass {
@@ -905,6 +988,7 @@ mod tests {
         let tracks = [UnitTrack {
             observer: reader,
             main_path: prior.0.clone(),
+            pending_sites: None,
             round0_status: Status::Ok,
             inputs: BTreeSet::from([prior.0.clone()]),
             refusal_reasons: BTreeSet::new(),
@@ -922,6 +1006,7 @@ mod tests {
             unattributed: BTreeSet::from([reader]),
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::new(),
+            failed_spellings: BTreeSet::new(),
             unparsed_files: BTreeSet::from([prior.0.clone()]),
         };
         let mut driver = Driver::default();
@@ -984,6 +1069,7 @@ mod tests {
             selected: &[],
             selection: &[],
             withheld: &BTreeSet::new(),
+            rollback: &super::super::rollback::Rollback::default(),
             request: (ordinary.transform, &transform),
             round: ordinary.round,
             args: &args,
@@ -1046,6 +1132,7 @@ mod tests {
         let track = |observer| UnitTrack {
             observer,
             main_path: path.clone(),
+            pending_sites: None,
             round0_status: Status::Ok,
             inputs: BTreeSet::from([path.clone()]),
             refusal_reasons: BTreeSet::new(),
@@ -1064,6 +1151,7 @@ mod tests {
             unattributed: BTreeSet::new(),
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::from([r1, r2]),
+            failed_spellings: BTreeSet::new(),
             unparsed_files: BTreeSet::new(),
         };
 

@@ -291,13 +291,14 @@ impl<'o> Loaded<'o> {
     }
 
     /// `slip_kiln::ParseOptions` with the entries given so far, and
-    /// `written`: the digest's ledger of written names reads Kiln's
-    /// written-reference table (WP-156 fix round 3, L0), as do the checks
-    /// of `spec/verify.md` §10.2 when the overlay has obligations.
+    /// `written_refs`: the digest's ledger of written names reads Kiln's
+    /// written-reference table (WP-156 fix round 3, L0), never `decl_extents`
+    /// (WP-482; `overlay_walk` turns `decl_extents_only` on only when the
+    /// overlay has spelling/head obligations).
     pub fn parse_options(&self) -> slip_kiln::ParseOptions<'_> {
         let mut options = slip_kiln::ParseOptions::default();
         options.overlay = &self.entries;
-        options.written = true;
+        options.written_refs = true;
         options
     }
 

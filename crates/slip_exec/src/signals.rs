@@ -65,6 +65,10 @@ static INTERRUPTED: AtomicI32 = AtomicI32::new(0);
 /// [`install`] has run (successfully or not).
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 
+/// Whether the signal path exits with `128 + sig` ([`install_forwarding`])
+/// rather than emulating the signal's default action ([`install`]).
+static EXIT_BY_CODE: AtomicBool = AtomicBool::new(false);
+
 /// The limits in force, for [`exit_interrupted`].
 static TIMING: Mutex<Option<Timing>> = Mutex::new(None);
 
@@ -95,6 +99,44 @@ pub fn install_with(on_cleanup: Box<dyn FnOnce() + Send>, timing: Timing) -> boo
     *TIMING.lock().unwrap_or_else(PoisonError::into_inner) = Some(timing);
     hold_panics_while_interrupted();
     start(on_cleanup, timing)
+}
+
+/// Starts catching `SIGINT`, `SIGTERM`, `SIGHUP`, and `SIGQUIT` in forwarding
+/// mode (WP-524): on arrival, forwards the signal to every live child's
+/// process group, waits at most `grace` for all children to exit (escalating
+/// any survivor to `SIGKILL` with a line on stderr), returns every held
+/// jobserver token, runs `on_cleanup`, prints one line saying the run was
+/// stopped, and exits with distinct non-zero status `128 + sig` (143 for
+/// `SIGTERM`, 130 for `SIGINT`).
+///
+/// Idempotent with [`install`]: only the first installation takes effect.
+pub fn install_forwarding(
+    grace: Duration,
+    label: &'static str,
+    on_cleanup: Box<dyn FnOnce(i32) + Send>,
+) -> bool {
+    if INSTALLED.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    let timing = Timing {
+        reap: grace,
+        bound: grace.saturating_add(Duration::from_secs(5)),
+        duplicate: Timing::default().duplicate,
+    };
+    EXIT_BY_CODE.store(true, Ordering::SeqCst);
+    *TIMING.lock().unwrap_or_else(PoisonError::into_inner) = Some(timing);
+    hold_panics_while_interrupted();
+    start_forwarding(grace, timing, label, on_cleanup)
+}
+
+fn signal_name(sig: i32) -> &'static str {
+    match sig {
+        1 => "SIGHUP",
+        2 => "SIGINT",
+        3 => "SIGQUIT",
+        15 => "SIGTERM",
+        _ => "signal",
+    }
 }
 
 fn timing() -> Timing {
@@ -179,6 +221,117 @@ fn start(_: Box<dyn FnOnce() + Send>, _: Timing) -> bool {
     false
 }
 
+#[cfg(unix)]
+fn start_forwarding(
+    grace: Duration,
+    timing: Timing,
+    label: &'static str,
+    on_cleanup: Box<dyn FnOnce(i32) + Send>,
+) -> bool {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+    let mut signals = match signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP, SIGQUIT])
+    {
+        Ok(s) => s,
+        Err(e) => {
+            say(format_args!(
+                "{label}: warning: cannot catch SIGINT/SIGTERM/SIGHUP/SIGQUIT ({e}); an \
+                 interrupted run will not forward signals to its children"
+            ));
+            return false;
+        }
+    };
+    let spawned = std::thread::Builder::new().name(SIGNAL_THREAD.into()).spawn(move || {
+        let Some(sig) = signals.forever().next() else { return };
+        INTERRUPTED.store(sig, Ordering::SeqCst);
+        let start = Instant::now();
+        let sig_name = signal_name(sig);
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let cleanup = move || {
+            let report = crate::process::forward_signal_and_wait(sig, grace);
+            if !report.escalated_pids.is_empty() {
+                say(format_args!(
+                    "{label}: child(ren) {:?} did not exit within {:.1}s after {sig_name}; sent \
+                     SIGKILL to process group",
+                    report.escalated_pids,
+                    grace.as_secs_f64()
+                ));
+            }
+            let returned = crate::jobserver::release_all();
+            let callback =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || on_cleanup(sig)));
+            say(format_args!(
+                "{label}: run stopped by {sig_name} (signal {sig}); forwarded to {} child \
+                 group(s), returned {returned} jobserver token(s){}",
+                report.forwarded,
+                if callback.is_err() { "; the cleanup callback panicked" } else { "" }
+            ));
+            let _ = tx.send(());
+        };
+        if let Err(e) = std::thread::Builder::new().name(CLEANUP_THREAD.into()).spawn(cleanup) {
+            let _ = crate::process::forward_signal_and_wait(sig, grace);
+            crate::jobserver::release_all();
+            say_bounded(format!("{label}: warning: cannot start the cleanup thread ({e})"));
+            exit_with_code(sig);
+        }
+        loop {
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            if start.elapsed() >= timing.bound {
+                crate::process::kill_live_children_now();
+                crate::jobserver::release_all();
+                say_bounded(format!(
+                    "{label}: run stopped by {sig_name} (signal {sig}): cleanup still running \
+                     after {:.1}s; sent SIGKILL and exiting",
+                    timing.bound.as_secs_f64()
+                ));
+                break;
+            }
+            if let Some(again) = signals.pending().next()
+                && start.elapsed() >= timing.duplicate
+            {
+                crate::process::kill_live_children_now();
+                crate::jobserver::release_all();
+                say_bounded(format!(
+                    "{label}: run stopped by second signal {again}; sent SIGKILL without waiting"
+                ));
+                exit_with_code(again);
+            }
+        }
+        exit_with_code(sig);
+    });
+    match spawned {
+        Ok(_) => true,
+        Err(e) => {
+            say(format_args!("{label}: warning: cannot start the signal thread ({e})"));
+            false
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn start_forwarding(
+    _: Duration,
+    _: Timing,
+    _: &'static str,
+    _: Box<dyn FnOnce(i32) + Send>,
+) -> bool {
+    false
+}
+
+/// Exits immediately with distinct non-zero status `128 + sig` without
+/// running `atexit` handlers that could block behind another thread.
+#[cfg(unix)]
+fn exit_with_code(sig: i32) -> ! {
+    signal_hook::low_level::exit(128 + sig)
+}
+
+#[cfg(not(unix))]
+fn exit_with_code(sig: i32) -> ! {
+    std::process::exit(128 + sig)
+}
+
 /// [`say`] on a thread of its own, waiting for it at most 100 ms: the signal
 /// thread must not block on a full stderr pipe.
 fn say_bounded(line: String) {
@@ -220,7 +373,8 @@ pub fn exit_interrupted() -> ! {
         }
         std::thread::park_timeout(deadline - now);
     }
-    die(interrupted().unwrap_or(15))
+    let sig = interrupted().unwrap_or(15);
+    if EXIT_BY_CODE.load(Ordering::SeqCst) { exit_with_code(sig) } else { die(sig) }
 }
 
 /// `main`'s exit: `code`, unless the process is being interrupted, in which

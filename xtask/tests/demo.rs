@@ -845,6 +845,7 @@ fn shard(observer: Digest, phase: Phase, round: u64, c: Vec<Counter>) -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -854,6 +855,7 @@ fn shard(observer: Digest, phase: Phase, round: u64, c: Vec<Counter>) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 
@@ -1031,6 +1033,7 @@ fn job(s: &Shard, rss: u64) -> Job {
         attempt: 1,
         end: End::Completed,
         shard: Some(slip_model::formats::content_id(&s.to_bytes()).unwrap()),
+        verify: None,
         queued_ns: 0,
         wall_ns: 1_000_000_000,
         cpu_ns: 1_250_000_000,

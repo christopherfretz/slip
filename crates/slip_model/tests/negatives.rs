@@ -41,6 +41,7 @@ fn map_shard(negatives: Option<Vec<Vec<u8>>>) -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        pending_sites: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -50,6 +51,7 @@ fn map_shard(negatives: Option<Vec<Vec<u8>>>) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 

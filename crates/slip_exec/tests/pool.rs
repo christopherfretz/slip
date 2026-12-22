@@ -464,6 +464,7 @@ fn s5_4_every_row_retry_and_logs() {
         "abort",
         "garbage",
         "wrong-observer",
+        "wrong-work",
         "no-shard",
         "hang",
         "late-output",
@@ -495,8 +496,16 @@ fn s5_4_every_row_retry_and_logs() {
     assert_eq!(ends("diagnosed"), [(1, End::Completed)]);
     assert_eq!(shard_of(store, by["diagnosed"]).outcome.status, Status::Diagnosed);
 
-    let crashes =
-        ["fail:boom", "panic", "exit:3", "abort", "garbage", "wrong-observer", "no-shard"];
+    let crashes = [
+        "fail:boom",
+        "panic",
+        "exit:3",
+        "abort",
+        "garbage",
+        "wrong-observer",
+        "wrong-work",
+        "no-shard",
+    ];
     for b in crashes {
         assert_eq!(ends(b), [(1, End::Crashed), (2, End::Crashed)], "{b}: retried once");
         let shard = shard_of(store, by[b]);
@@ -517,6 +526,9 @@ fn s5_4_every_row_retry_and_logs() {
     assert!(abort.contains("signal: 9"), "{abort}");
     assert!(abort.ends_with("slip-fake-worker: abort"), "{abort}");
     assert!(message("garbage").starts_with("protocol violation: unreadable output"));
+    assert!(
+        message("wrong-work").starts_with("protocol violation: verify work for a non-verify job")
+    );
     let wrong = message("wrong-observer");
     assert!(wrong.starts_with("protocol violation: Done for observer"), "{wrong}");
     assert!(message("no-shard").contains("which is not in the store"), "{}", message("no-shard"));
@@ -529,8 +541,8 @@ fn s5_4_every_row_retry_and_logs() {
     let hang_job = &records_of(&s.run, by["hang"])[0];
     assert!(hang_job.wall_ns >= 3_000_000_000, "{}", hang_job.wall_ns);
 
-    assert_eq!(s.statuses, [2, 1, 0, 8]);
-    assert_eq!(s.ends, [3, 14, 0, 1, 0]);
+    assert_eq!(s.statuses, [2, 1, 0, 9]);
+    assert_eq!(s.ends, [3, 16, 0, 1, 0]);
     // WP-018: the outcomes hold the first line of a message of several.
     let outcome = |b: &str| s.outcomes.iter().find(|x| x.observer == by[b].id).unwrap().clone();
     assert!(message("exit:3").contains('\n'));
@@ -598,12 +610,22 @@ fn s5_2_job_extra_reaches_the_worker() {
         (Phase::Map, JobExtra::default(), named(&[("fake.jobs", 1)])),
         (
             Phase::Map,
-            JobExtra { transform: Some(Digest([0x31; 32])), post: None, files: None },
+            JobExtra {
+                transform: Some(Digest([0x31; 32])),
+                post: None,
+                files: None,
+                base_image: None,
+            },
             named(&[("fake.jobs", 1), ("fake.transform", 0x31)]),
         ),
         (
             Phase::Map,
-            JobExtra { transform: None, post: None, files: Some(Digest([0x34; 32])) },
+            JobExtra {
+                transform: None,
+                post: None,
+                files: Some(Digest([0x34; 32])),
+                base_image: None,
+            },
             named(&[("fake.files", 0x34), ("fake.jobs", 1)]),
         ),
         (
@@ -619,6 +641,7 @@ fn s5_2_job_extra_reaches_the_worker() {
                     ]),
                 }),
                 files: None,
+                base_image: None,
             },
             named(&[
                 ("fake.jobs", 1),
@@ -638,6 +661,7 @@ fn s5_2_job_extra_reaches_the_worker() {
                     image: PostImage::Overlay(Digest([0x33; 32])),
                 }),
                 files: None,
+                base_image: None,
             },
             named(&[
                 ("fake.jobs", 1),
@@ -646,6 +670,16 @@ fn s5_2_job_extra_reaches_the_worker() {
                 ("fake.post.overlay", 0x33),
                 ("fake.post.pre", 1),
             ]),
+        ),
+        (
+            Phase::Map,
+            JobExtra {
+                transform: Some(Digest([0x41; 32])),
+                post: None,
+                files: None,
+                base_image: Some(Digest([0x44; 32])),
+            },
+            named(&[("fake.base_image", 0x44), ("fake.jobs", 1), ("fake.transform", 0x41)]),
         ),
     ];
     let mut store = open(&dir);
@@ -661,6 +695,50 @@ fn s5_2_job_extra_reaches_the_worker() {
     }
 }
 
+/// §5.2, model §9: worker reuse, an unmeasured success, and the
+/// coordinator's failed shard must preserve which work was measured.
+#[test]
+fn s5_2_pool_publishes_verify_work_for_the_reporting_attempt_only() {
+    use slip_model::VerifyWork;
+    let dir = scratch("verify-work");
+    let obs = observers(&["measured:cold", "measured:warm", "ok", "fail:boom"]);
+    let mut opts = options(1, config(0, None));
+    opts.worker_jobs = 4;
+    let post = Post { pre: 0, declared: Digest([1; 32]), image: PostImage::Tree(vec![]) };
+    let extra = JobExtra { post: Some(post), ..JobExtra::default() };
+    let sampler = FakeSampler::new(Mode::Real);
+    let r =
+        run_bounded_with(open(&dir), &obs, Phase::Verify, &extra, &fake_worker(4), &opts, &sampler);
+    let s = r.result.unwrap();
+    let published = RunRecord::from_bytes(&fs::read(&s.run_path).unwrap()).unwrap();
+    assert_eq!(published, s.run);
+    let measured =
+        |i| records_of(&published, &obs[i]).into_iter().map(|j| j.verify).collect::<Vec<_>>();
+    assert_eq!(
+        measured(0),
+        [Some(VerifyWork { frontend_runs: 2, pre_cached: false, snapshot_bytes: 4096 })]
+    );
+    assert_eq!(
+        measured(1),
+        [Some(VerifyWork { frontend_runs: 1, pre_cached: true, snapshot_bytes: 0 })]
+    );
+    assert_eq!(measured(2), [None]);
+    assert_eq!(measured(3), [None, None]);
+
+    let r = run_bounded_with(
+        r.store,
+        &obs[..2],
+        Phase::Map,
+        &JobExtra::default(),
+        &fake_worker(4),
+        &opts,
+        &sampler,
+    );
+    let map = r.result.unwrap().run;
+    assert!(map.jobs.iter().all(|j| j.end == End::Completed && j.verify.is_none()));
+    assert!(map.to_json().get("sections").unwrap().get("verify").is_none());
+}
+
 /// §5.2, §5.7: `run_with` refuses, before any worker is started, a map
 /// phase with a `post`, a verify phase with a `transform`, and a verify
 /// phase without a `post` (so `run` refuses phase `verify`): `Refused`,
@@ -673,21 +751,50 @@ fn s5_2_run_with_refuses_what_the_task_refuses() {
     let sampler = FakeSampler::new(Mode::Real);
     let post = Post { pre: 0, declared: Digest([1; 32]), image: PostImage::Tree(vec![]) };
     let cases = [
-        (Phase::Map, JobExtra { transform: None, post: Some(post.clone()), files: None }, "a post"),
         (
             Phase::Map,
-            JobExtra { transform: Some(Digest([2; 32])), post: None, files: Some(Digest([3; 32])) },
+            JobExtra { transform: None, post: Some(post.clone()), files: None, base_image: None },
+            "a post",
+        ),
+        (
+            Phase::Map,
+            JobExtra {
+                transform: Some(Digest([2; 32])),
+                post: None,
+                files: Some(Digest([3; 32])),
+                base_image: None,
+            },
             "both files and a transform",
         ),
         (
             Phase::Verify,
-            JobExtra { transform: Some(Digest([2; 32])), post: Some(post.clone()), files: None },
+            JobExtra {
+                transform: Some(Digest([2; 32])),
+                post: Some(post.clone()),
+                files: None,
+                base_image: None,
+            },
             "a transform",
         ),
         (
             Phase::Verify,
-            JobExtra { transform: None, post: Some(post), files: Some(Digest([3; 32])) },
+            JobExtra {
+                transform: None,
+                post: Some(post.clone()),
+                files: Some(Digest([3; 32])),
+                base_image: None,
+            },
             "files",
+        ),
+        (
+            Phase::Verify,
+            JobExtra {
+                transform: None,
+                post: Some(post),
+                files: None,
+                base_image: Some(Digest([4; 32])),
+            },
+            "base image",
         ),
         (Phase::Verify, JobExtra::default(), "no post"),
     ];
@@ -755,12 +862,12 @@ fn s5_2_ready_protocol_and_silent_exit_are_crashes() {
                 program: "sh".into(),
                 args: vec![
                     "-c".into(),
-                    // A worker of protocol 1 (M0, M1 before the verify command).
-                    r"printf '\004\000\000\000\001\001\001t'; cat >/dev/null".into(),
+                    // A worker of protocol 5 (before the base image field).
+                    r"printf '\004\000\000\000\001\005\001t'; cat >/dev/null".into(),
                 ],
                 env_remove: vec![],
             },
-            "protocol violation: Ready for protocol 1, not 3",
+            "protocol violation: Ready for protocol 5, not 6",
         ),
         (
             WorkerCommand {
@@ -1576,6 +1683,86 @@ fn s7_sigint_while_the_pool_runs() {
 #[test]
 fn s7_sigterm_while_the_pool_runs() {
     interrupted_run(SIGTERM);
+}
+
+/// WP-524: a worker killed directly with `SIGKILL` mid-job cannot return a
+/// jobserver token itself; because the coordinator holds the token for each
+/// worker and releases it on reap/finish, the private FIFO is whole again
+/// when the coordinator exits. Synchronises on a ready file + FIFO token
+/// drop (no sleeps for ordering).
+#[test]
+fn wp524_worker_sigkill_mid_job_returns_jobserver_tokens() {
+    let dir = scratch("wp524-worker-sigkill");
+    let (fifo_path, _holder) = fifo(&dir, POOL_TOKENS);
+    let pool = Pool::from_fifo(&fifo_path).unwrap().with_jobs(3);
+    assert_eq!(jobserver::status(&fifo_path).unwrap(), POOL_TOKENS);
+
+    let gate = dir.join("release.gate");
+    let wait_arg = format!("wait:{}", gate.display());
+    let obs = observers(&[&wait_arg, &wait_arg, &wait_arg]);
+    let opts = options(3, config(0, None));
+    let store = open(&dir);
+    let tmp_dir = store.root().join("tmp");
+
+    let fifo_for_killer = fifo_path.clone();
+    let gate_for_killer = gate.clone();
+    let killer = std::thread::spawn(move || {
+        let start = Instant::now();
+        // Wait deterministically for this test's own workers (identified by
+        // `<pid>.d` inside this test's private `<store>/tmp`, avoiding any
+        // parallel test's workers) and at least 1 checked-out FIFO token.
+        let victim = loop {
+            let pids: Vec<u32> = fs::read_dir(&tmp_dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|e| {
+                    let name = e.file_name();
+                    let s = name.to_str()?;
+                    let pid: u32 = s.strip_suffix(".d")?.parse().ok()?;
+                    worker_alive(pid).then_some(pid)
+                })
+                .collect();
+            let idle = jobserver::status(&fifo_for_killer).unwrap();
+            if pids.len() >= 2 && idle < POOL_TOKENS {
+                break pids[0];
+            }
+            assert!(
+                start.elapsed() < DEADLINE,
+                "timed out waiting for workers ({pids:?}) and checked-out tokens (idle={idle})"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let status = proc::program("kill")
+            .args(["-KILL", &victim.to_string()])
+            .status()
+            .expect("kill -KILL victim worker");
+        assert!(status.success(), "kill -KILL {victim} failed: {status}");
+        // Wait until the victim worker is gone, then release the gate so the
+        // coordinator reaps/retries and completes cleanly.
+        let reap_start = Instant::now();
+        while worker_alive(victim) {
+            assert!(reap_start.elapsed() < DEADLINE, "victim {victim} survived SIGKILL");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        fs::write(&gate_for_killer, b"go\n").unwrap();
+    });
+
+    let sampler = FakeSampler::new(Mode::Constant(0));
+    let r = run_bounded(store, &obs, &scratch_worker(1), &opts, &pool, &sampler);
+    killer.join().unwrap();
+    let s = r.result.expect("coordinator finishes after worker SIGKILL retry");
+    check_run(&s, &r.store, &obs, 3);
+    assert!(
+        s.ends[End::Crashed as usize] >= 1,
+        "expected at least one crashed attempt from SIGKILL: {:?}",
+        s.ends
+    );
+    assert_eq!(
+        jobserver::status(&fifo_path).unwrap(),
+        POOL_TOKENS,
+        "every jobserver token must be back in the FIFO after worker SIGKILL"
+    );
 }
 
 /// Wraps `fake_worker(1)` in `/bin/sh -c 'sleep 0.3; exec "$@"'` so

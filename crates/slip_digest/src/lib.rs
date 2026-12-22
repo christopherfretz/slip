@@ -215,6 +215,9 @@ pub(crate) mod tables;
 
 mod attempts;
 mod attrs;
+#[cfg(test)]
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;
 mod decl;
 mod decl_class;
 mod decl_func;
@@ -232,6 +235,7 @@ mod fp;
 mod gpat;
 mod groups;
 mod keys;
+pub use keys::forwarder_keys;
 mod local;
 mod macro_walk;
 pub mod map;
@@ -289,6 +293,10 @@ pub use rule_use::{CutDetail, Declares, RebuiltOutput};
 pub use walk::STACK_SIZE;
 
 /// A finished translation unit (`spec/digest.md` §1 rule 4).
+///
+/// Callers computing a digest must first exclude units with error
+/// diagnostics. The AST alone cannot establish that a recovered
+/// constructor's initializer list is complete (Kiln AST §8.6).
 pub struct Input<'a> {
     pub ast: &'a kiln::ast::Ast,
     pub sm: &'a kiln::source::SourceManager,
@@ -451,6 +459,9 @@ pub struct Output {
     pub named: Vec<slip_model::agreement::Named>,
     /// Per how (`How::index`), how many more than `named` lists.
     pub named_more: [u64; 3],
+    /// Imports contributing direct names, before sampling. The job
+    /// retains only those whose keys are in the actual created set.
+    pub imports: Vec<slip_model::agreement::CreatedImport>,
     /// The names digests (`spec/digest.md` §9 "The names digest", WP-112):
     /// one per key whose units hold a name-derived string written
     /// symbolically, sorted by key; empty when the translation unit holds
@@ -572,9 +583,13 @@ pub struct Output {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutcomeKey {
     pub key: Digest,
+    /// For a declared function indeterminate only on its deferred
+    /// defaults, the parameter positions with no expression and a pending bit.
+    pub pending_defaults: Vec<u16>,
     /// The key kind of every unit of the key, determinate or not,
     /// ascending, each once: more than one only for a collision.
     pub kinds: Vec<slip_model::keys::KeyKind>,
+    /// For matched pending defaults, `default_argument`.
     /// For a key with a substitution unit (key kind 34), Kiln's key kind
     /// of its first (`partial_match`, `satisfaction`, `default_arg`,
     /// `alias`, `deduction`, `nttp_type`), or `sentinel`; else, for a key
@@ -582,11 +597,12 @@ pub struct OutcomeKey {
     /// empty otherwise, `<order>`'s operand unit included (it has no
     /// entity, so the tier never admits it, `spec/verify.md` §4 step 5 R2).
     pub subst_kind: &'static str,
+    /// For matched pending defaults, the function.
     /// For a key with a substitution unit, the template substituted into,
     /// as a person would write it (a sentinel's cause and subject); for
     /// an operand unit's key whose every cause is the discarded spec-row
-    /// miss (the only one the tier can waive), the entity whose operands
-    /// it holds; empty otherwise.
+    /// miss, the entity whose operands it holds. Empty otherwise, including
+    /// inherited pending defaults, where the tier takes the parent's name.
     pub template: String,
 }
 
@@ -617,6 +633,26 @@ pub struct OwnershipPending {
     /// The `(subject_path, line, column)` of the first skipped group's
     /// opener; `None` when the record gave it no line.
     pub opener: Option<(Vec<u8>, u64, u64)>,
+    /// Each pending opener, with the causes and macro definitions at that site.
+    pub groups: Vec<PendingGroup>,
+}
+
+/// One skipped conditional or inclusion that contributed a pending cause.
+/// Repeated instances at the same place contribute their union of evidence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingGroup {
+    /// Subject path, line, column and file byte offset of the directive's
+    /// `#`, or no place when Kiln gave no physical source location.
+    pub opener: Option<(Vec<u8>, u64, u64, u64)>,
+    /// Exclusive byte end of the directive in the opener's file.
+    pub directive_end: Option<u64>,
+    /// Distinct causes for this opener alone.
+    pub causes: Vec<Cause>,
+    /// Subject path and half-open byte range of each owned macro definition
+    /// read directly or through a derived definition, in source order.
+    pub definitions: Vec<(Vec<u8>, u64, u64)>,
+    /// A file-backed owned definition could not be placed in a subject file.
+    pub unknown_definition: bool,
 }
 
 impl Output {
