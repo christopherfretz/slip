@@ -955,7 +955,8 @@ mod tests {
         // one post span. Neither the sibling nor the shared key is blamed.
         for (lo, hi, at) in [(7, 9, 4), (1, 4, 0)] {
             let mut blame = Round::default();
-            let issue = Issue::new("ownership_pending", Source::Pending { file: 0, lo, hi }, vec![]);
+            let issue =
+                Issue::new("ownership_pending", Source::Pending { file: 0, lo, hi }, vec![]);
             blame.issues(&index, &[issue], 3);
             assert_eq!(blame.failures, BTreeMap::from([(range(at), "ownership_pending")]));
             assert!(blame.units.is_empty());
