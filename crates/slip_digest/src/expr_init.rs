@@ -283,9 +283,15 @@ fn std_initializer_list_rows(_: &Walk<'_>, s: &mut Stream, _: ExprId, n: &Node, 
 
 /// `CompoundLiteralExpr`: `a`. A non-zero `aux` is a file-scope compound
 /// literal (`kiln_sema` gnu.rs:761), whose implicit variable (`b`) has no
-/// key: `unsupported`.
+/// key: `unsupported`. The variable's initialiser is `a`, held here.
 pub(crate) fn compound_literal_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     run(w, s, e, compound_literal_rows);
+    let n = node(w, e);
+    if (n.aux != 0 || n.b != 0)
+        && let Some(x) = ExprId::try_new(n.a)
+    {
+        w.hold_expr(x);
+    }
 }
 
 fn compound_literal_rows(_: &Walk<'_>, s: &mut Stream, _: ExprId, n: &Node, out: &mut Vec<R>) {

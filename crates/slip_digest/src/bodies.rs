@@ -83,11 +83,11 @@ pub(crate) fn count(w: &mut Walk<'_>) -> Held {
 }
 
 /// A local type around `d` has no number.
-fn in_unnumbered(w: &mut Walk<'_>, d: DeclId) -> bool {
+fn in_unnumbered(w: &Walk<'_>, d: DeclId) -> bool {
     let ast = w.ast;
     std::iter::successors(Some(d), |&c| ast.decls.get(c).ctx())
         .take(CONTEXTS)
-        .any(|c| crate::local::is_local_type(w, c) && crate::local::type_number(w, c).is_err())
+        .any(|c| crate::local::is_local_type(w, c) && crate::local::numberless(w, c))
 }
 
 /// Contexts deeper than this are not climbed: the body counts as unheld.
@@ -265,10 +265,9 @@ mod tests {
                 "MemberInit local member",
                 "MemberInit instantiated local member",
                 "VarInit local",
-                "VarInit local member",
                 "VarInit instantiated member",
                 "Enumerator local",
-                "Capture local",
+                "Capture implicit local",
             ],
         );
         assert_eq!(held(&out), Held::default());
@@ -286,7 +285,7 @@ mod tests {
                 "Body defaulted local member",
                 "Body instantiated defaulted local member",
                 "Body defaulted member",
-                "DefaultArgument implicit guide",
+                "DefaultArgument pattern implicit guide local",
             ],
         );
         assert_eq!(held(&out), Held { unheld: 0, unnumbered: 2, twice: 0 });

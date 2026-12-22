@@ -8,8 +8,7 @@
 
 use std::fs;
 
-use super::wp291::link_run;
-use super::{Run, case_scratch::Scratch, common, oracle, path_str, run};
+use super::{Run, case_scratch::Scratch, common, oracle, path_str, proc, run};
 
 /// `M()` selects its first constructor while `f(E{}, 0)` is not ambiguous.
 /// `u0` and `u4` ask for it both ways in both images, so the deduction rows
@@ -69,8 +68,13 @@ fn rule(compared: bool) -> String {
     out
 }
 
-/// One image pair: Clang's values of the two images, then verify's result.
+/// [`image_at`] in C++20.
 fn image(tag: &str, head: &str, right: bool, uses: &str) -> Run {
+    image_at("c++20", tag, head, right, uses)
+}
+
+/// One image pair: Clang's values of the two images, then verify's result.
+fn image_at(standard: &str, tag: &str, head: &str, right: bool, uses: &str) -> Run {
     let compared = head == COMPARED;
     let moved = match (compared, right) {
         (true, false) => "inline bool operator==(const E&, const E&) { return false; }",
@@ -85,12 +89,18 @@ fn image(tag: &str, head: &str, right: bool, uses: &str) -> Run {
         )
     });
     let tag = format!("{tag}{}", if right { "-right" } else { "" });
-    judge(&tag, &rule(compared), (&pre, 7), (&post, if right { 7 } else { 50 }))
+    judge_at(standard, &tag, &rule(compared), (&pre, 7), (&post, if right { 7 } else { 50 }))
+}
+
+/// [`judge_at`] in C++20.
+fn judge(tag: &str, rule: &str, pre: (&str, i32), post: (&str, i32)) -> Run {
+    judge_at("c++20", tag, rule, pre, post)
 }
 
 /// Clang builds and runs each image, which returns its value; verify
 /// compares them under `rule`.
-fn judge(tag: &str, rule: &str, pre: (&str, i32), post: (&str, i32)) -> Run {
+fn judge_at(standard: &str, tag: &str, rule: &str, pre: (&str, i32), post: (&str, i32)) -> Run {
+    let tag = format!("{tag}-{}", &standard[3..]);
     let work = Scratch::from_root(common::work_root, &format!("wp611-{tag}"))
         .unwrap()
         .canonicalized()
@@ -99,11 +109,16 @@ fn judge(tag: &str, rule: &str, pre: (&str, i32), post: (&str, i32)) -> Run {
         let root = work.join(side);
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("a.cpp"), text).unwrap();
+        let (source, exe) = (root.join("a.cpp"), work.join(format!("{side}.out")));
         let mut clang = oracle::oracle().link();
-        clang.env("TMPDIR", &*work);
-        link_run(&mut clang, &root.join("a.cpp"), &work.join(format!("{side}.out")), value);
+        clang.env("TMPDIR", &*work).arg(format!("-std={standard}")).arg("-o").arg(&exe);
+        let built = clang.arg(&source).output().unwrap();
+        assert!(built.status.success(), "{tag}: {}", String::from_utf8_lossy(&built.stderr));
+        let code = proc::built(&exe).status().unwrap().code();
+        assert_eq!(code, Some(value), "{tag}: the {side}-image");
     }
     fs::write(work.join("rule"), rule).unwrap();
+    fs::write(work.join("std"), standard).unwrap();
     let r = run(path_str(&work), &work.join("verify"));
     assert!(r.refused.is_empty() && r.declare_error.is_none(), "{tag}: {r:?}");
     r
@@ -246,6 +261,272 @@ fn wp611_default_arguments() {
     }
 }
 
+/// A lambda in a type or a template argument, in twelve places, whose body
+/// asks for `M()`.
+const IN_A_TYPE: &str = "\
+decltype([] { M m; return m.v; }) var;
+int var_local() { decltype([] { M m; return m.v; }) x; return x(); }
+using Alias = decltype([] { M m; return m.v; });
+int alias_local() { using A = decltype([] { M m; return m.v; }); return A{}(); }
+struct Field { decltype([] { M m; return m.v; }) x; };
+struct StaticField { static inline decltype([] { M m; return m.v; }) y; };
+auto ret() -> decltype([] { M m; return m.v; }) { return {}; }
+template<auto F> int call() { return F(); }
+template<auto F> struct Value { static int go() { return F(); } };
+template<class F> int make() { return F{}(); }
+template<class F> struct Type { static int go() { return F{}(); } };
+int nttp_call() { return call<[] { M m; return m.v; }>(); }
+int nttp_class() { return Value<[] { M m; return m.v; }>::go(); }
+int targ_call() { return make<decltype([] { M m; return m.v; })>(); }
+int targ_class() { return Type<decltype([] { M m; return m.v; })>::go(); }
+using TypeAlias = Type<decltype([] { M m; return m.v; })>;
+int g() {
+    int all[] = {var(), var_local(), Alias{}(), alias_local(), Field{}.x(), StaticField::y(),
+                 ret()(), nttp_call(), nttp_class(), targ_call(), targ_class(), TypeAlias::go()};
+    for (int one : all) if (one != all[0]) return 1;
+    return all[0];
+}";
+
+/// Its closure is a unit of its own (digest §4.3 "A local type in an
+/// operand"): the row is the closure's, where the operand unit's row alone
+/// is evidence of a lookup.
+#[test]
+fn wp611_a_lambda_in_a_type_has_a_unit() {
+    for standard in ["c++20", "c++23"] {
+        let wrong = image_at(standard, "in-a-type", MEMBER, false, IN_A_TYPE);
+        assert_eq!((wrong.verdict.as_str(), wrong.tier.0), ("not_verified", 0), "{wrong:?}");
+        for user in [
+            "var",
+            "var_local()",
+            "Alias",
+            "alias_local()",
+            "Field::x",
+            "StaticField::y",
+            "ret()",
+            "nttp_call()",
+            "nttp_class()",
+            "targ_call()",
+            "targ_class()",
+            "TypeAlias",
+        ] {
+            changed(&wrong, &format!("{user}::local(0)"));
+        }
+        accepted("in-a-type", &image_at(standard, "in-a-type", MEMBER, true, IN_A_TYPE));
+    }
+}
+
+/// `r` has a row on the unit `name`.
+fn changed(r: &Run, name: &str) {
+    let row = ("derived_changed".to_owned(), name.to_owned());
+    assert!(r.findings.contains(&row), "no row {row:?}: {r:?}");
+}
+
+/// The lambda holds another: the inner one in a type of the outer's body,
+/// in an expression of it, in a capture; a generic lambda; a local class
+/// and a static variable in the body; a member of a local class; a method;
+/// a template's own.
+#[test]
+fn wp611_what_a_lambda_in_a_type_holds() {
+    for (tag, uses, name) in [
+        (
+            "inner-type",
+            "int g() { return decltype([] { return decltype([] { M m; return m.v; }){}(); }){}(); }",
+            "g()::local(0)::operator()() const::local(0)",
+        ),
+        (
+            "inner-expression",
+            "int g() { return decltype([] { return [] { M m; return m.v; }(); }){}(); }",
+            "g()::local(0)",
+        ),
+        (
+            "generic",
+            "int g() { return decltype([](auto) { M m; return m.v; }){}(0); }",
+            "g()::local(0)",
+        ),
+        (
+            "local-class",
+            "int g() { return decltype([] { struct L { int v = M().v; int h() { return v; } }; \
+             return L{}.h(); }){}(); }",
+            "g()::local(0)",
+        ),
+        (
+            "static",
+            "int g() { return decltype([] { static int v = M().v; return v; }){}(); }",
+            "g()::local(0)",
+        ),
+        (
+            "default-argument",
+            "int g() { return decltype([](int v = M().v) { return v; }){}(); }",
+            "g()::local(0)",
+        ),
+        (
+            "of-a-local-class",
+            "int g() { struct L { decltype([] { M m; return m.v; }) x; }; return L{}.x(); }",
+            "g()::local(0)",
+        ),
+        (
+            "in-a-method",
+            "struct K { int h() { return decltype([] { M m; return m.v; }){}(); } };\n\
+             int g() { return K{}.h(); }",
+            "K::h()::local(0)",
+        ),
+        (
+            "in-a-template",
+            "template<class T> int h() { return decltype([] { M m; return m.v; }){}(); }\n\
+             int g() { return h<int>(); }",
+            "h<int>()::local(0)",
+        ),
+        (
+            "of-a-template",
+            "template<class T> int h() { return decltype([] { T m; return m.v; }){}(); }\n\
+             int g() { return h<M>(); }",
+            "h<M>()::local(0)",
+        ),
+    ] {
+        let wrong = image(tag, MEMBER, false, uses);
+        assert_eq!((wrong.verdict.as_str(), wrong.tier.0), ("not_verified", 0), "{tag}: {wrong:?}");
+        changed(&wrong, name);
+        accepted(tag, &image(tag, MEMBER, true, uses));
+    }
+}
+
+/// Two lambdas in one type have a key each, and an exchange of them is
+/// seen, also of two that are equal but for what they call.
+#[test]
+fn wp611_two_lambdas_in_one_type() {
+    let two = |one: &str, two: &str| {
+        format!(
+            "int one() {{ return 7; }}\nint two() {{ return 50; }}\n\
+             template<class A, class B> struct P {{ static int go() {{ return A{{}}(); }} }};\n\
+             int g() {{ return P<decltype([] {{ return {one}; }}), decltype([] {{ return {two}; }})>\
+             ::go(); }}\nint main() {{ return g(); }}\n"
+        )
+    };
+    for (tag, a, b) in [("two-values", "7", "50"), ("two-calls", "one()", "two()")] {
+        let same = judge(tag, "", (&two(a, b), 7), (&two(a, b), 7));
+        assert!(same.accepted(), "{tag}: {same:?}");
+        let r = judge(&format!("{tag}-exchanged"), "", (&two(a, b), 7), (&two(b, a), 50));
+        assert_eq!((r.verdict.as_str(), r.tier.0), ("not_verified", 0), "{tag}: {r:?}");
+        changed(&r, "g()::local(0)");
+        changed(&r, "g()::local(1)");
+    }
+    let equal = two("7", "7");
+    let same = judge("two-equal", "", (&equal, 7), (&equal, 7));
+    assert!(same.accepted(), "{same:?}");
+}
+
+/// A lambda in a type that one image alone has: the user names its closure,
+/// so the user has the row, in either direction.
+#[test]
+fn wp611_a_lambda_in_a_type_in_one_image() {
+    let with =
+        "int g() { decltype([] { return 7; }) x; return x(); }\nint main() { return g(); }\n";
+    let without = "int g() { struct { int operator()() { return 50; } } x; return x(); }\n\
+         int main() { return g(); }\n";
+    for (tag, pre, post) in
+        [("one-sided-lost", (with, 7), (without, 50)), ("one-sided-new", (without, 50), (with, 7))]
+    {
+        let r = judge(tag, "", pre, post);
+        assert_eq!((r.verdict.as_str(), r.tier.0), ("not_verified", 0), "{tag}: {r:?}");
+        let row = ("changed".to_owned(), "g()".to_owned());
+        assert!(r.findings.contains(&row), "{tag}: {r:?}");
+    }
+}
+
+/// `S<target::E>::ok` holds in one image alone, and there `go()` makes a
+/// local class whose defaulted constructor exists in that image alone.
+const ONE_SIDED: &str = "\
+namespace target { struct E { }; template<class T> char f(const T&, ...); }
+namespace NAME { int f(const target::E&, int); }
+struct M {
+    int v;
+    constexpr M() : v(7) { }
+    constexpr M(int x) : v(x) { }
+    constexpr M(const M& o) : v(o.v) { }
+};
+template<class T, bool Y = (sizeof(f(T{}, 0)) COND 1)> struct S {
+    static constexpr bool ok = false;
+    static constexpr int go() { return 50; }
+};
+template<class T> struct S<T, true> {
+    static constexpr bool ok = true;
+    static constexpr int go() { struct L { M m; constexpr L() = default; }; L l; return l.m.v; }
+};
+template<bool> struct en { }; template<> struct en<true> { using t = int; };
+struct Base { virtual int go() { return 1; } virtual ~Base() { } };
+";
+
+/// A defaulted body that one image alone has gives no row, and what uses it
+/// does (digest §2.2). The body is reached through a standard library
+/// template, a virtual call, a conversion in a caller whose text does not
+/// change and a constant expression, in either direction.
+#[test]
+fn wp611_a_body_in_one_image_is_refused_through_its_user() {
+    // The program, and the user whose row refuses it.
+    let copied = "struct L { using Q = target::E; M m; L() { } L(const L&) = default; }; L l;";
+    let programs = [
+        (
+            "library",
+            "",
+            format!(
+                "template<class T, class X> struct Box {{\n    int v;\n    \
+                 template<class Q = T, typename en<S<Q>::ok>::t = 0> Box(const X& x) : v(0) \
+                 {{ X c(x); v = c.m.v; }}\n    \
+                 template<class Q = T, typename en<!S<Q>::ok>::t = 0> Box(const X&) : v(50) {{ }}\n\
+                 }};\nint g() {{ {copied} return std::make_unique<Box<target::E, L>>(l)->v; }}"
+            ),
+        ),
+        (
+            "virtual",
+            "",
+            "template<class T, bool Y = S<T>::ok> struct V : Base { int go() override { return 50; } };\n\
+             template<class T> struct V<T, true> : Base {\n    \
+             int go() override { struct L { M m; L() = default; }; L l; return l.m.v; }\n};\n\
+             template<class T> Base& make() { static V<T> v; return v; }\n\
+             int g() { return make<target::E>().go(); }"
+                .to_owned(),
+        ),
+        (
+            "conversion",
+            "g()",
+            format!(
+                "struct Box {{\n    int v;\n    \
+                 template<class X, class Q = typename X::Q, typename en<S<Q>::ok>::t = 0> \
+                 Box(const X& x) : v(0) {{ X c(x); v = c.m.v; }}\n    \
+                 template<class X, class Q = typename X::Q, typename en<!S<Q>::ok>::t = 0> \
+                 Box(const X&) : v(50) {{ }}\n}};\n\
+                 int take(Box b) {{ return b.v; }}\nint g() {{ {copied} return take(l); }}"
+            ),
+        ),
+        ("bound", "g()", "int g() { char a[S<target::E>::go()]; return sizeof(a); }".to_owned()),
+        (
+            "alias",
+            "A",
+            "using A = char[S<target::E>::go()];\nint g() { return sizeof(A); }".to_owned(),
+        ),
+    ];
+    for (tag, user, uses) in &programs {
+        for (side, cond, values) in [("lost", "==", (7, 50)), ("new", "!=", (50, 7))] {
+            let [pre, post] = ["old", "target"].map(|name| {
+                let head = ONE_SIDED.replace("NAME", name).replace("COND", cond);
+                format!("#include <memory>\n{head}{uses}\nint main() {{ return g(); }}\n")
+            });
+            let rule = "existing target::E\n\
+                 existing template <class> char target::f(const type-parameter-0-0 &, ...)\n\
+                 relocate old => :: target\n";
+            let tag = format!("one-{tag}-{side}");
+            let r = judge_at("c++17", &tag, rule, (&pre, values.0), (&post, values.1));
+            assert_eq!((r.verdict.as_str(), r.tier.0), ("not_verified", 0), "{tag}: {r:?}");
+            assert!(
+                r.findings.iter().any(|(kind, name)| {
+                    matches!(kind.as_str(), "changed" | "derived_changed") && name == user
+                }),
+                "{tag}: no row of {user}: {r:?}"
+            );
+        }
+    }
+}
+
 /// The class no unit can hold (`digest.bodies.unnumbered`, digest §4.3): the
 /// closure of a lambda in a concept, a template's signature or a default
 /// template argument has no number, so its body is in no unit. What uses the
@@ -265,38 +546,125 @@ struct M {
 namespace e { template<class T> char f(const T&, ...); }
 ";
     const BETWEEN: &str = "namespace e { template<class T> int f(const T&, long); }\n";
-    for (tag, user, row) in [
+    let programs = unnumbered();
+    assert_eq!(programs.len(), 13);
+    for standard in ["c++20", "c++23"] {
+        for (tag, user, row) in &programs {
+            let [one, two] = ["1", "2"]
+                .map(|n| format!("struct T# {{ using N = M; }};\n{user}\n").replace('#', n));
+            let end = "int main() { return u1(); }\n";
+            let pre = format!("{HEAD}{one}{BETWEEN}{two}{end}");
+            let post = format!("{HEAD}{two}{BETWEEN}{one}{end}");
+            let r = judge_at(standard, tag, "", (&pre, 7), (&post, 50));
+            assert_eq!((r.verdict.as_str(), r.tier.0), ("not_verified", 0), "{tag}: {r:?}");
+            let row = (row.0.to_owned(), row.1.to_owned());
+            assert!(r.findings.contains(&row), "{tag}: no row {row:?}: {r:?}");
+        }
+    }
+}
+
+/// A program of [`wp611_a_body_in_an_unnumbered_closure_is_refused`]: its
+/// name, its user (`#` is its number) and the row that says so.
+type Unnumbered = (&'static str, String, (&'static str, &'static str));
+
+fn unnumbered() -> Vec<Unnumbered> {
+    const ASKS: &str = "[] { typename T::N m; return m.v == 7; }()";
+    const VALUE: &str = "[](int) { typename T::N m; return m.v; }";
+    let concept = |body: &str| {
+        format!("template<class T> concept C# = {body};\nint u#() {{ return C#<T#> ? 7 : 50; }}")
+    };
+    let satisfied = ("derived_indeterminate", "bindings in the satisfaction of C1<T1>");
+    let mut out = vec![
+        ("concept", concept(ASKS), satisfied),
         (
-            "concept",
-            "struct T# { using N = M; };\n\
-             template<class T> concept C# = [] { typename T::N m; return m.v == 7; }();\n\
-             int u#() { return C#<T#> ? 7 : 50; }\n",
-            ("derived_indeterminate", "bindings in the satisfaction of C1<T1>"),
+            "concept-defaulted",
+            concept(
+                "[] { struct L { typename T::N m; constexpr L() = default; }; \
+                 L l; return l.m.v == 7; }()",
+            ),
+            satisfied,
+        ),
+        (
+            "concept-implicit",
+            concept("[] { struct L { typename T::N m; }; L l; return l.m.v == 7; }()"),
+            satisfied,
+        ),
+        ("concept-nested", concept(&format!("requires {{ requires {ASKS}; }}")), satisfied),
+        (
+            "default-value",
+            "template<class T, int I = [] { typename T::N m; return m.v; }()> \
+             struct D# { static const int v = I; };\nint u#() { return D#<T#>::v; }"
+                .to_owned(),
+            ("derived_indeterminate", "bindings in default argument 2 of D1 for <T1>"),
+        ),
+        (
+            "requires-clause",
+            format!(
+                "template<class T> int w#() requires ({ASKS}) {{ return 7; }}\n\
+                 template<class T> int w#() {{ return 50; }}\nint u#() {{ return w#<T#>(); }}"
+            ),
+            ("indeterminate", "u1()"),
+        ),
+    ];
+    out.extend([
+        (
+            "default-type",
+            format!(
+                "template<class T, class F = decltype({VALUE})> \
+                 struct D# {{ static int v() {{ return F{{}}(0); }} }};\n\
+                 int u#() {{ return D#<T#>::v(); }}"
+            ),
+            ("indeterminate", "D1"),
+        ),
+        (
+            "default-lambda",
+            format!(
+                "template<class T, auto F = {VALUE}> \
+                 struct D# {{ static int v() {{ return F(0); }} }};\n\
+                 int u#() {{ return D#<T#>::v(); }}"
+            ),
+            ("indeterminate", "u1()"),
+        ),
+        (
+            "alias",
+            format!(
+                "template<class T> using A# = decltype({VALUE});\n\
+                 int u#() {{ return A#<T#>{{}}(0); }}"
+            ),
+            ("indeterminate", "A1"),
         ),
         (
             "signature",
-            "struct T# { using N = M; };\n\
-             template<class T> auto r#() -> decltype([](int) { typename T::N m; return m.v; }) \
-             { return {}; }\n\
-             int u#() { return r#<T#>()(0); }\n",
+            format!(
+                "template<class T> auto r#() -> decltype({VALUE}) {{ return {{}}; }}\n\
+                 int u#() {{ return r#<T#>()(0); }}"
+            ),
             ("indeterminate", "template <class> decltype(...) r1()"),
         ),
         (
-            "template-argument",
-            "struct T# { using N = M; };\n\
-             template<class T, class F = decltype([](int) { typename T::N m; return m.v; })> \
-             struct D# { static int v() { return F{}(0); } };\n\
-             int u#() { return D#<T#>::v(); }\n",
+            "base",
+            format!(
+                "template<class T> struct D# : decltype({VALUE}) {{ }};\n\
+                 int u#() {{ return D#<T#>{{}}(0); }}"
+            ),
             ("indeterminate", "D1"),
         ),
-    ] {
-        let [one, two] = ["1", "2"].map(|n| user.replace('#', n));
-        let end = "int main() { return u1(); }\n";
-        let pre = format!("{HEAD}{one}{BETWEEN}{two}{end}");
-        let post = format!("{HEAD}{two}{BETWEEN}{one}{end}");
-        let r = judge(tag, "", (&pre, 7), (&post, 50));
-        assert_eq!((r.verdict.as_str(), r.tier.0), ("not_verified", 0), "{tag}: {r:?}");
-        let row = (row.0.to_owned(), row.1.to_owned());
-        assert!(r.findings.contains(&row), "{tag}: no row {row:?}: {r:?}");
-    }
+        (
+            "function-default",
+            format!(
+                "template<class T, class F = decltype({VALUE})> int w#() {{ return F{{}}(0); }}\n\
+                 int u#() {{ return w#<T#>(); }}"
+            ),
+            ("indeterminate", "template <class, class> int w1()"),
+        ),
+        (
+            "default-defaulted",
+            "template<class T, class F = decltype([] { struct L { typename T::N m; L() = default; }; \
+             L l; return l.m.v; })> struct D# { static int v() { return F{}(); } };\n\
+             int u#() { return D#<T#>::v(); }"
+                .to_owned(),
+            ("indeterminate", "D1"),
+        ),
+    ]);
+    out
 }

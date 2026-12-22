@@ -2141,7 +2141,11 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    or by `= default` on its first declaration, has a derived unit under the
    class; the finding is `derived_changed` on its `definition`, for example
    `g()::local(0)::L()::<definition>` when a defaulted constructor selects
-   another constructor of a member. A body in no unit makes `<order>`
+   another constructor of a member. A lambda in a written type or a
+   template argument is a derived unit under its user too, and the finding
+   is `derived_changed` on the closure, `g()::local(0)`: the user's
+   `<operands>` row beside it is a lookup record and rejects nothing. A body
+   in no unit makes `<order>`
    indeterminate (`digest/body-unheld`), a cause no tier accepts.
    The mark is read on derived units only: a declared unit that carries
    it (the walk marks declared and derived units alike) changes nothing

@@ -280,15 +280,20 @@ above). The counter reads what Kiln instantiated, so it cannot see a
 definition Kiln never made: see the limit of §2.3 "a friend definition
 not instantiated".
 
-**Every body is in one unit** (WP-611). A *body* is what the front end
-holds for a declaration beside the declaration itself: a function's body, a
+**Every body is in one unit** (WP-611). Every body the front end holds
+belongs to exactly one compared unit. A *body* is what it holds for a declaration beside the declaration itself: a function's body, a
 constructor's initialisers, a parameter's default argument, a default member
 initialiser, a variable's initialiser, an enumerator's value, a lambda's
 capture initialiser; written, defaulted, implicit or instantiated, used or
-not. Each is written by exactly one kept unit's own stream:
+not. "The front end holds" and not "the program has": a defaulted or
+implicit body exists only when something uses it, so an unused one is in no
+arena and in no unit. Each is written by exactly one kept unit's own stream:
 
 - the unit of its entity, or that unit's `definition` or `default_argument`,
   where the entity has one (this section);
+- the unit of the local type around it, where only an operand declares the
+  type (a lambda in a written type or a template argument, §4.3 "A local
+  type in an operand");
 - else the nearest unit around it: a member of a local type is written in
   place in the unit that holds the type (§4.3).
 
@@ -299,6 +304,20 @@ It is therefore a derived unit of its own, keyed under the class, as an
 implicit member is, and its `definition` holds the body with the functions
 the body selects. Before WP-611 it was no unit and the body was in no
 stream.
+
+An operand unit (`<operands>`) is no holder. It says what a lookup found, its
+rows are evidence for a report, and the gate that publishes a change does not
+count them (`verify.md` §4 step 3 "Lookup records"): a body that only such a
+unit wrote is compared by nobody, and counts as unheld.
+
+A body that one image alone has gives no row of its own unless its unit is
+marked. The wrong image is refused by the row of what uses the body. The
+reason is an argument, not a proof: the front end makes such a body because
+something names it, so if one image alone has it, a user names it in that
+image alone; that user changed, is itself marked, or is indeterminate, and
+then the gate decides. Tests hold it in both directions, through a standard
+library template, a virtual call, an implicit conversion in a caller whose
+text does not change and a constant expression.
 
 The rule is checked from the front end's side. `digest.bodies.unheld` (§12)
 goes over every declaration of Kiln's arena, not over the units or over
@@ -316,7 +335,8 @@ One class of bodies has no unit and is not counted in `unheld`:
 number (§4.3, "Numbering an owner": the closure of a lambda in a concept, a
 template's signature or a default template argument). No stream can name such a
 type but as indeterminate, so every unit that uses it is unequal to
-everything.
+everything, and the image is refused. This is a limit and not a rare shape:
+code in C++20 and later writes lambdas in these places.
 
 An implicit deduction guide's default argument is a placeholder without a
 source expression: overload resolution reads that it is there and never its
@@ -2076,6 +2096,16 @@ is the owner of what its own body or initialiser declares.
   (§5), in the order of those lists. A closure whose lambda-expression
   the walk meets again (Kiln copies a default argument it rewrites)
   writes its number alone.
+- **A local type in an operand** (WP-611): a type that only an operand of
+  its owner declares (a lambda in a written type, `decltype([] { … })`, or
+  in a template argument) is a derived unit, keyed `local(n)` under the
+  owner like any other. The owner's stream writes the type as a reference,
+  and the operand unit writes its number alone; the unit holds what the
+  type is, with its members in place. Were it in the operand unit, a
+  changed selection in the lambda's body would show there only, as a
+  changed lookup record, which rejects nothing. The numbering finds these
+  types when it walks the owner's operands; a local type that the stream of
+  such a unit declares is in that unit's place, as in a function's.
 - What would be a derived unit were the type not local is a derived
   unit all the same: a specialisation of a generic lambda's call
   operator or conversion function, an implicit member defined on use, a
@@ -2083,7 +2113,11 @@ is the owner of what its own body or initialiser declares.
   used or not, so that a reference to one of its parameters is
   `Ref::outer` whether or not anything uses the member; its body is in its
   `definition`, present once Kiln made it. The class's own stream writes
-  its declaration in place, with no body, as before. The pattern's member in
+  its declaration in place, with no body, as before; that a use makes the
+  body does not change the class's stream, but where the front end leaves
+  the exception specification of a written `= default` to the use, the
+  stream is indeterminate (`local/deferred-exception-spec`) until one makes
+  it. The pattern's member in
   a template has no body and is no unit; each instantiation's member is one.
   Such a unit is keyed under the local type and is no part of the
   stream that holds the type, so a use never changes a declared unit

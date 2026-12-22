@@ -1519,7 +1519,7 @@ impl<'a> Walk<'a> {
     /// its resolved units), and only in its own stream
     /// ([`Walk::in_own_stream`]).
     pub(crate) fn hold_body(&mut self, b: slip_kiln::kiln::ast::StmtId) {
-        if self.in_own_stream()
+        if self.in_held_stream()
             && let Some(p) = self.hold_pending.as_mut()
         {
             p.push(Hold::Body(b));
@@ -1529,7 +1529,7 @@ impl<'a> Walk<'a> {
     /// Records that a unit's stream holds default argument or default
     /// member initialiser `x` ([`Walk::hold_body`]'s conditions).
     pub(crate) fn hold_expr(&mut self, x: slip_kiln::kiln::ast::ExprId) {
-        if self.in_own_stream()
+        if self.in_held_stream()
             && let Some(p) = self.hold_pending.as_mut()
         {
             p.push(Hold::Expr(x));
@@ -1569,6 +1569,13 @@ impl<'a> Walk<'a> {
             && self.unit.expr.profile.is_none()
             && !self.unit.local.detached
             && self.dropped == 0
+    }
+
+    /// [`Walk::in_own_stream`], and not an entry of the unit's operand
+    /// unit: that unit is what a lookup found, evidence for a report and
+    /// not a comparison of a body (digest §2.2 "Every body is in one unit").
+    fn in_held_stream(&self) -> bool {
+        self.in_own_stream() && self.unit.operands.writing == 0
     }
 
     /// Whether what is written now goes straight into a unit stream: not

@@ -38,7 +38,7 @@
 //!   function's or field's name and `::<default_argument n>`
 //!   (`X<int>::f(int)::<default_argument 0>`), before the property of a
 //!   resolved unit of it;
-//! - under a local type, the type as its key, its owner's name and
+//! - a local type, and under one, the type as its key, its owner's name and
 //!   `local(n)` (`mk()::local(0)::operator()<int>(int) const`, `?` for a
 //!   number not known; `spec/landed/digest/WP-040.md`);
 //! - the order unit as `<order>`.
@@ -200,6 +200,11 @@ impl<'n, 'w> Names<'n, 'w> {
     /// The name of the unit of entity `e`, read from declaration `d`.
     pub(crate) fn unit(&self, d: DeclId, e: DeclId, kind: KeyKind) -> String {
         let ast = self.ast;
+        if crate::local::operand_type(self.w, e)
+            && let Some(name) = self.local_name(e)
+        {
+            return name;
+        }
         let mut out = String::new();
         let n = ast.decls.get(d);
         match info(n.kind()).role {
@@ -672,6 +677,13 @@ impl<'n, 'w> Names<'n, 'w> {
             inner = format!("{one}::{inner}");
             x = ast.decls.get(c).ctx();
         }
+        Some(format!("{}::{inner}{rest}", self.local_name(t)?))
+    }
+
+    /// Local type `t` as its key: its owner's name and `local(n)` (`?` for
+    /// a number not known).
+    fn local_name(&self, t: DeclId) -> Option<String> {
+        let ast = self.ast;
         let (owner, n) = match crate::local::known_number(self.w, t) {
             Some((o, n)) => (o, n.to_string()),
             None => (crate::local::owner(self.w, t)?, "?".to_owned()),
@@ -686,7 +698,7 @@ impl<'n, 'w> Names<'n, 'w> {
             | Role::Unsupported(_) => KeyKind::Function,
         };
         let owner_name = self.unit(owner, self.w.entity(owner), kind);
-        Some(format!("{owner_name}::local({n})::{inner}{rest}"))
+        Some(format!("{owner_name}::local({n})"))
     }
 
     /// `d` is a class or enumeration without a name of its own.

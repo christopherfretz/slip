@@ -508,6 +508,13 @@ pub(crate) fn demand(w: &mut Walk<'_>, e: DeclId) {
     }
 }
 
+/// Drops what [`unit_class_cached`] keeps of `e`.
+pub(crate) fn forget_class(w: &mut Walk<'_>, e: DeclId) {
+    if let Some(slot) = w.unit_class_cache.get_mut((e.raw() as usize).saturating_sub(1)) {
+        *slot = 0;
+    }
+}
+
 /// Memoised [`unit_class`] backed by `Walk::unit_class_cache` (WP-210):
 /// avoids recomputing `class_of` + `chain` in `holding_unit` (ledger build)
 /// and `demand`.
@@ -733,6 +740,10 @@ fn class_of(w: &Walk<'_>, e: DeclId) -> Option<UnitClass> {
         | Role::Local
         | Role::InParent
         | Role::Unsupported(_) => return None,
+    }
+    // A local type an operand declares (digest §4.3).
+    if crate::local::operand_type(w, e) {
+        return Some(UnitClass::Derived);
     }
     // A local entity is no unit, but for what would be a derived unit
     // were its local type not local (digest §4.3).
@@ -1277,6 +1288,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         let from = if outside { read } else { read_decl(w, e) };
         let saved = w.take_unit();
         w.unit.local.holder = Some(e);
+        crate::local::begin_unit(w, e);
         crate::operands::begin(w, e, Some(from));
         let mut s = Stream::new();
         w.relax_begin(&s);
