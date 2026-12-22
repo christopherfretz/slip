@@ -77,7 +77,7 @@ impl BodyChecks {
                 .indices
                 .binary_search(&id)
                 .map_err(|_| format!("missing macro spelling slot {id}"))?;
-            self.original[i] = answer;
+            self.original[i] = with_post_binding(answer, &self.original[i]);
         }
         *section =
             Some(spellings_section(&self.original, &self.indices, overlay.spellings.len() as u64)?);
@@ -135,5 +135,45 @@ pub(super) fn holds(answers: &Answers, pre: &HashSet<u64>, post: &HashSet<u64>, 
     match answers.get(&id) {
         Some(answer) => matches!(answer, Spelling::Holds),
         None => pre.contains(&id) && post.contains(&id),
+    }
+}
+
+// The expansion comparison decides the obligation. A failure without a
+// key must not erase a contrary binding already observed for this very
+// slot in the post-image. Replay uses that binding to locate the edit.
+fn with_post_binding(answer: Spelling, post: &Spelling) -> Spelling {
+    match (answer, post) {
+        (
+            Spelling::Fails { found: None, found_name: reason },
+            Spelling::Fails { found: Some(key), found_name: name },
+        ) => Spelling::Fails { found: Some(*key), found_name: format!("{reason} ({name})") },
+        (answer, _) => answer,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slip_model::Digest;
+
+    #[test]
+    fn wp549_expansion_failure_keeps_only_a_concrete_post_refutation() {
+        let keyed = |n| Spelling::Fails {
+            found: Some(Digest([n; 32])),
+            found_name: format!("selected{n}"),
+        };
+        let missing = Spelling::Fails { found: None, found_name: "unaligned invocation".into() };
+        assert_eq!(
+            with_post_binding(missing.clone(), &keyed(1)),
+            Spelling::Fails {
+                found: Some(Digest([1; 32])),
+                found_name: "unaligned invocation (selected1)".into(),
+            }
+        );
+        for other in [Spelling::Holds, Spelling::NotSeen, missing.clone()] {
+            assert_eq!(with_post_binding(missing.clone(), &other), missing);
+        }
+        assert_eq!(with_post_binding(keyed(2), &keyed(1)), keyed(2));
+        assert_eq!(with_post_binding(Spelling::Holds, &keyed(1)), Spelling::Holds);
     }
 }
