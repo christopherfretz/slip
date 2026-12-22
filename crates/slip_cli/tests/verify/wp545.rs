@@ -229,6 +229,11 @@ fn wp545_post_success_cannot_turn_a_failed_map_into_a_compared_reader() {
         ["only.h", "u1.cpp"].map(|file| Value::Str(Fixture::text(&f.path(&format!("s/{file}")))));
     assert_eq!(get(&report, "acceptance.unverified_by_unparsed").as_array().unwrap(), paths);
     gap_label(&report, "unparsed", Some("main_edited"), 1);
+    // Its post parses, so standard error says `unverifiable`, as the states
+    // do. A gap without a post is `never_parsed`.
+    let main = Fixture::text(&f.path("s/u1.cpp"));
+    assert!(out.stderr.contains(&format!("slip: unverifiable: {main}: ")), "{out:?}");
+    assert!(!out.stderr.contains("never_parsed"), "{out:?}");
 }
 
 /// Give the harness a genuine expression-role obligation on h(1).
@@ -367,18 +372,15 @@ fn wp545_killed_map_withholds_the_harness_premise_for_full_selection() {
 }
 
 #[test]
-fn wp545_parsed_reader_covers_a_shared_header_but_not_a_gap_main() {
+fn wp545_shared_header_a_parsed_reader_compiles() {
+    // Accepted when readers state which edits they compiled (section 16).
     let f = setup("wp545-shared-header", 1);
     let plan = f.parse();
     let shared = format!("{HEADER}// checked by u0\n");
     f.write("post/a.h", &shared);
     let ov = publish(&f, &overlay(&f, "a.h", &shared));
     tree(&f, &plan, 1);
-    let (out, report) = verify(&f, &plan, 1, Some(&ov));
-    assert_verdict(&out, &report, "verified");
-    assert_eq!(str_at(&report, "acceptance.run"), "strict");
-    gap_label(&report, "unparsed_allowed", None, 1);
-    assert!(get(&report, "acceptance").get("unverified_by_unparsed").is_none());
+    blocked(&f, &plan, 1, &ov, "a.h");
     f.write("post/u1.cpp", &format!("{BAD}// unverified\n"));
     tree(&f, &plan, 1);
 }
@@ -408,8 +410,10 @@ fn wp545_map_read_control_post_parses() {
     let (out, report) = verify(&f, &plan, 1, Some(&id));
     assert_verdict(&out, &report, "not_verified");
     assert_eq!(super::states(&report)[2], 1);
-    assert!(get(&report, "acceptance").get("unverified_by_unparsed").is_none());
-    gap_label(&report, "unparsed_allowed", None, 1);
+    // Covered when readers state which edits they compiled (section 16).
+    let only = Value::Str(Fixture::text(&f.path("s/only.h")));
+    assert_eq!(get(&report, "acceptance.unverified_by_unparsed"), &Value::Array(vec![only]));
+    gap_label(&report, "unparsed", Some("uncovered_edit"), 1);
     let (out, report) = verify(&f, &plan, 1, None);
     denied_tree(&out, &report, 1, "not_verified");
 }

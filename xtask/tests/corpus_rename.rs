@@ -606,7 +606,7 @@ impl World {
                     observer: o.id,
                     main,
                     diagnostic: (*message).to_owned(),
-                    allowed: true,
+                    withheld: None,
                 });
             }
             let unparsed = res.unparsed_observers.len() as u64;

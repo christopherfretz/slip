@@ -120,6 +120,30 @@ pub fn result_summary(
     let _ = writeln!(out, "state {}", result.state.name());
 }
 
+/// The parse gaps that withhold a result: how many for each reason, then the
+/// edited files no compared reader covers (`spec/verify.md` §7.4). The paths
+/// are in the `map coverage` or `tier` line.
+fn unparsed_causes(result: &TransformResult) -> Vec<String> {
+    let unparsed = result.tally.unparsed;
+    if unparsed == 0 || result.allow_unparsed {
+        return Vec::new();
+    }
+    let mut reasons = BTreeMap::new();
+    for why in result.unparsed_observers.iter().filter_map(|row| row.withheld) {
+        *reasons.entry(why).or_insert(0u64) += 1;
+    }
+    let mut causes: Vec<_> =
+        reasons.iter().map(|(why, n)| format!("unparsed {n} {}", why.name())).collect();
+    if causes.is_empty() {
+        // A result older than version 7 has only the count.
+        causes.push(format!("unparsed {unparsed}"));
+    }
+    if !result.unverified_by_unparsed.is_empty() {
+        causes.push(format!("unverified_by_unparsed {}", result.unverified_by_unparsed.len()));
+    }
+    causes
+}
+
 /// Causes why `state` did not permit `--write` or `--patch` (WP-180 re-check e,
 /// N-E2; N-F4): names the concrete counts/reasons on stderr alongside the state
 /// name. `extra_pending` supplies the pending observer count when no in-memory
@@ -151,6 +175,7 @@ pub fn not_permitted_causes(
             if !result.tokens.failed.is_empty() {
                 causes.push(format!("tokens failed {}", result.tokens.failed.len()));
             }
+            causes.extend(unparsed_causes(result));
             if let Some(r) = report {
                 if let Some(o) = r.ownership() {
                     if o.total_conflicts > 0 {
@@ -180,9 +205,7 @@ pub fn not_permitted_causes(
             if t.failed > 0 {
                 causes.push(format!("failed {}", t.failed));
             }
-            if t.unparsed > 0 && !result.allow_unparsed {
-                causes.push(format!("unparsed {}", t.unparsed));
-            }
+            causes.extend(unparsed_causes(result));
             if t.failed_runs > 0 {
                 causes.push(format!("failed_runs {}", t.failed_runs));
             }
@@ -658,6 +681,7 @@ mod tests {
             blame: None,
             one_sided_derived: None,
             base_image: None,
+            coverage: None,
         }
     }
 
@@ -681,7 +705,6 @@ mod tests {
         // Pre-image of dep.h had "void f(); void x() { f(); }\n" (28 bytes),
         // edited to "void long_name(); void x() { f(); }\n" (36 bytes): the
         // second `f` shifts from pre byte 21 (1:22) to post byte 29 (1:30).
-            coverage: None,
         let post_bytes = b"void long_name(); void x() { f(); }\n";
         let post_digest = store.publish_blob(post_bytes).unwrap();
         let pre_digest = slip_model::hash::content_digest(b"void f(); void x() { f(); }\n");

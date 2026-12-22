@@ -373,7 +373,7 @@ impl Acceptance {
                 .coverage
                 .rows
                 .values()
-                .filter(|row| row.allowed)
+                .filter(|row| row.allowed())
                 .map(|row| bytes(&row.main))
                 .collect();
             if !allowed.is_empty() {

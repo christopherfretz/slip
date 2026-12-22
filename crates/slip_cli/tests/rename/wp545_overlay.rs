@@ -1,9 +1,21 @@
 //! The transform and independent verification must agree on the same bytes.
 //! Start with the real map and edit set of a rename, then vary the other
 //! edits without asking the rename transform to generate them.
+//!
+//! No reader states yet which edits its front end compiled (shard section
+//! 16), so no changed file is covered: `src/a.cpp`, which holds the rename,
+//! is in every list. When readers state it, a.cpp leaves the lists of the
+//! cases where it parses after the edit. The cases that then become accepted
+//! say so.
+//!
+//! The rule uses no input table of a gap (`Report::add_gap` takes none), so
+//! one tree holds a gap for every way to reach a file. One fixture is one
+//! prepared rename, and each case is another edit of it.
 
 use super::super::{Declared, EditSet, Piece, common, edit_set};
-use super::{State, Tree, Value, field, path, rename, report, result, rows, text, verify_check};
+use super::{
+    Out, State, Tree, Value, field, path, rename, report, result, rows, text, verify_check,
+};
 use slip_model::FileRef;
 use slip_model::hash::content_digest;
 use slip_model::overlay::Overlay;
@@ -29,7 +41,7 @@ impl<'a> Pair<'a> {
         let plan = t.plan("store");
         let mains: Vec<_> = gaps.iter().map(|name| path(t, name)).collect();
         let out = rename(t, &plan, &Self::args(&mains));
-        assert_eq!(out.code(), Some(0), "{out:?}");
+        assert_eq!(out.code(), Some(1), "{out:?}");
         let set = edit_set(t, "store", &out.id("edits"));
         assert_eq!(set.files.len(), 1);
         assert_eq!(set.edits.len(), 1);
@@ -53,7 +65,7 @@ impl<'a> Pair<'a> {
 
     fn other(&mut self, file: &str, replacement: &str) {
         let bytes = fs::read(self.tree.path(file)).unwrap();
-        assert!(bytes.starts_with(b"/*gap*/"));
+        let lo = String::from_utf8_lossy(&bytes).find("/*gap*/").unwrap() as u64;
         self.set.files.push(FileRef {
             path: path(self.tree, file).into_bytes(),
             size: bytes.len() as u64,
@@ -61,13 +73,13 @@ impl<'a> Pair<'a> {
         });
         let mut edit = self.set.edits[0].clone();
         edit.file = 1;
-        edit.lo = 0;
-        edit.hi = 7;
+        edit.lo = lo;
+        edit.hi = lo + 7;
         edit.pieces = vec![Piece::Literal(replacement.as_bytes().to_vec())];
         self.set.edits.push(edit);
     }
 
-    fn check(mut self, reason: Option<&str>, uncovered: &[&str]) -> Value {
+    fn check(mut self, reason: Option<&str>, uncovered: &[&str]) -> (Value, Out) {
         let t = self.tree;
         self.set.edits.sort_by_key(|e| (e.file, e.lo, e.hi));
         self.set.validate().unwrap();
@@ -125,7 +137,7 @@ impl<'a> Pair<'a> {
                 assert_eq!(text(row, "reason"), why);
             }
         }
-        check
+        (check, checked)
     }
 }
 
@@ -136,12 +148,15 @@ fn inputs(t: &Tree, preamble: &str, gap: &str) {
     t.db(&[GOOD, BAD]);
 }
 
-fn header_change(t: &Tree) -> Pair<'_> {
-    let mut pair = Pair::prepare(t, &[BAD]);
+/// Change only.h beside the rename, by a comment of the same length.
+fn header_change<'a>(pair: &Pair<'a>) -> Pair<'a> {
+    let mut pair = pair.clone();
     pair.other(HEADER, "/*ok!*/");
     pair
 }
 
+// spec/verify.md §7.4: an overlay entry with equal bytes is no edit. This is
+// the accepted run with an allowance on both surfaces, and in `apply`.
 #[test]
 fn wp545_overlay_entry_with_identical_bytes_is_not_an_uncovered_edit() {
     let t = Tree::new("wp545-same");
@@ -150,93 +165,119 @@ fn wp545_overlay_entry_with_identical_bytes_is_not_an_uncovered_edit() {
     pair.set.edits[0].pieces = vec![Piece::Literal(b"f".to_vec())];
     pair.other(HEADER, "/*gap*/");
     fs::write(t.path("none.decl"), Declared::none().to_bytes()).unwrap();
-    pair.check(None, &[]);
+    let bad = path(&t, BAD);
+    let (report, checked) = pair.check(None, &[]);
+    assert_eq!(text(&report, "acceptance.run"), "strict");
+    assert_eq!(rows(&report, "acceptance.unparsed_allowed"), [Value::Str(bad.clone())]);
+    let [limit] = rows(&report, "acceptance.limits") else { panic!("one named gap") };
+    assert_eq!((text(limit, "limit"), text(limit, "main")), ("unparsed_allowed", &*bad));
+    let tier = checked.value("tier").unwrap();
+    assert!(tier.starts_with("strict: strict 1, by_outcome 0, not_accepted 0"), "{tier}");
+    let id = checked.id("result");
+    let apply = t.slip(&["apply", "--result", &id, "--patch", "p.diff", "--store", "store"]);
+    assert_eq!(apply.code(), Some(0), "{apply:?}");
+    for out in [&checked, &apply] {
+        assert!(out.stdout.contains(&format!("unparsed_allowed 1 {bad}")), "{out:?}");
+        assert!(out.stdout.contains("not edited") && out.stdout.contains("not checked"));
+    }
+    assert!(apply.stdout.contains("missing_type"), "{apply:?}");
 }
 
+// spec/verify.md §7.4: the reader gains the include by an edit. No compared
+// reader compiled the text that the header edit removes, now or later.
 #[test]
-fn wp545_check_post_only_read_of_parsed_reader_covers_gap_input() {
+fn wp545_post_only_reader_does_not_cover_removed_text() {
     let t = Tree::new("wp545-check-post");
     inputs(&t, "/*inc*/", GAP);
-    let mut pair = header_change(&t);
-    pair.clone().check(Some("uncovered_edit"), &[HEADER]);
-    pair.prefix("/*inc*/", INCLUDE);
-    pair.check(None, &[]);
+    let pair = header_change(&Pair::prepare(&t, &[BAD]));
+    // No reader opens the header.
+    pair.clone().check(Some("uncovered_edit"), &[GOOD, HEADER]);
+    for include in [INCLUDE, "#include \"only.h\"\nmissing_type2 oops;"] {
+        let mut pair = pair.clone();
+        pair.prefix("/*inc*/", include);
+        let (report, _) = pair.check(Some("uncovered_edit"), &[GOOD, HEADER]);
+        let parses = u64::from(include == INCLUDE);
+        assert_eq!(field(&report, "observers.verified").as_u64(), Some(parses));
+        assert_eq!(field(&report, "observers.not_parsed").as_u64(), Some(1 - parses));
+    }
 }
 
+// spec/verify.md §7.4: the reader compiled the header before the edits. The
+// first case becomes accepted when readers state what they compiled. In the
+// other two the header is read on one side only.
 #[test]
-fn wp545_check_and_verify_agree_when_post_parses() {
-    let t = Tree::new("wp545-post-parses");
-    inputs(&t, "/*inc*/", GAP);
-    let mut pair = header_change(&t);
-    pair.prefix("/*inc*/", INCLUDE);
-    pair.check(None, &[]);
+fn wp545_reader_of_the_header_in_the_map() {
+    const READS: &str = "/*inc*/\n#include \"only.h\"";
+    let t = Tree::new("wp545-map-post");
+    inputs(&t, READS, GAP);
+    let pair = header_change(&Pair::prepare(&t, &[BAD]));
+    for (before, after, parses) in [
+        ("/*inc*/", "/*ok*/ ", 1),
+        ("/*inc*/", "missing_type2 oops;", 0),
+        (READS, "/*removed*/", 1),
+    ] {
+        let mut pair = pair.clone();
+        pair.prefix(before, after);
+        let (report, _) = pair.check(Some("uncovered_edit"), &[GOOD, HEADER]);
+        assert_eq!(field(&report, "observers.verified").as_u64(), Some(parses), "{after}");
+    }
 }
 
+// spec/verify.md §7.4: the reader only asks whether only.h exists. Its input
+// table lists the file, with the post size and digest. The second edit is not
+// C++: a reader that had compiled it would not parse.
 #[test]
-fn wp545_check_and_verify_agree_when_post_fails() {
-    let t = Tree::new("wp545-post-fails");
-    inputs(&t, "/*inc*/", GAP);
-    let mut pair = header_change(&t);
-    pair.prefix("/*inc*/", "#include \"only.h\"\nmissing_type2 oops;");
-    pair.check(Some("uncovered_edit"), &[GOOD, HEADER]);
+fn wp545_probe_only_reader_does_not_cover() {
+    let t = Tree::new("wp545-consulted");
+    inputs(&t, "#if __has_include(\"only.h\")\n#endif", GAP);
+    let prepared = Pair::prepare(&t, &[BAD]);
+    for text in ["int changed_only_for_the_gap = 1;", "this is not C++ ][;"] {
+        let mut pair = prepared.clone();
+        pair.other(HEADER, text);
+        let (report, _) = pair.check(Some("uncovered_edit"), &[GOOD, HEADER]);
+        assert_eq!(field(&report, "observers.verified").as_u64(), Some(1));
+    }
 }
 
+// spec/verify.md §7.4: the reader enters only.h and skips the group of the edit.
 #[test]
-fn wp545_map_read_control_post_parses() {
-    let t = Tree::new("wp545-map-post-parses");
-    inputs(&t, "/*inc*/\n#include \"only.h\"", GAP);
-    let mut pair = header_change(&t);
-    pair.prefix("/*inc*/", "/*ok*/ ");
-    pair.check(None, &[]);
+fn wp545_edit_in_a_group_no_reader_takes_does_not_cover() {
+    let t = Tree::new("wp545-skipped");
+    inputs(&t, INCLUDE, &format!("#define ONLY_GAP\n{GAP}"));
+    t.write(HEADER, "#ifdef ONLY_GAP\n/*gap*/\n#endif\n");
+    let mut pair = Pair::prepare(&t, &[BAD]);
+    pair.other(HEADER, "int changed_only_for_the_gap = 1;");
+    let (report, _) = pair.check(Some("uncovered_edit"), &[GOOD, HEADER]);
+    assert_eq!(field(&report, "observers.verified").as_u64(), Some(1));
 }
 
+// spec/verify.md §7.4: however a gap reaches the edited file, or if it does
+// not, the edit is uncovered and withdraws the allowance of every gap.
 #[test]
-fn wp545_map_read_of_a_reader_whose_post_fails_does_not_discharge() {
-    let t = Tree::new("wp545-map-post-fails");
-    inputs(&t, "/*inc*/\n#include \"only.h\"", GAP);
-    let mut pair = header_change(&t);
-    pair.prefix("/*inc*/", "missing_type2 oops;");
-    pair.check(Some("uncovered_edit"), &[GOOD, HEADER]);
-}
-
-#[test]
-fn wp545_removed_include_leaves_the_edited_header_uncovered() {
-    let t = Tree::new("wp545-removed-include");
-    inputs(&t, INCLUDE, GAP);
-    let mut pair = header_change(&t);
-    pair.prefix(INCLUDE, "/*removed*/");
-    pair.check(Some("uncovered_edit"), &[HEADER]);
-}
-
-#[test]
-fn wp545_uncovered_edit_read_by_path() {
+fn wp545_uncovered_edit_withdraws_every_gap_however_it_is_read() {
     let t = Tree::new("wp545-uncovered");
     inputs(&t, "", GAP);
-    header_change(&t).check(Some("uncovered_edit"), &[HEADER]);
-}
-
-#[test]
-fn wp545_uncovered_edit_read_through_a_hard_link() {
-    let t = Tree::new("wp545-uncovered-link");
-    inputs(&t, "", &GAP.replace("only.h", "alias.h"));
-    fs::hard_link(t.path(HEADER), t.path("src/alias.h")).unwrap();
-    header_change(&t).check(Some("uncovered_edit"), &[HEADER]);
-}
-
-#[test]
-fn wp545_uncovered_edit_read_through_a_symlink() {
-    let t = Tree::new("wp545-uncovered-symlink");
-    inputs(&t, "", &GAP.replace("only.h", "alias.h"));
-    std::os::unix::fs::symlink("only.h", t.path("src/alias.h")).unwrap();
-    header_change(&t).check(Some("uncovered_edit"), &[HEADER]);
-}
-
-#[test]
-fn wp545_uncovered_edit_read_through_parent_directory() {
-    let t = Tree::new("wp545-uncovered-parent");
-    inputs(&t, "", &GAP.replace("only.h", "sub/../only.h"));
+    fs::hard_link(t.path(HEADER), t.path("src/hard.h")).unwrap();
+    std::os::unix::fs::symlink("only.h", t.path("src/soft.h")).unwrap();
     fs::create_dir(t.path("src/sub")).unwrap();
-    header_change(&t).check(Some("uncovered_edit"), &[HEADER]);
+    let mut gaps = vec![BAD.to_owned()];
+    for (name, text) in [
+        ("hard", GAP.replace("only.h", "hard.h")),
+        ("soft", GAP.replace("only.h", "soft.h")),
+        ("parent", GAP.replace("only.h", "sub/../only.h")),
+        ("unreached", format!("#include \"missing.h\"\n{GAP}")),
+        ("unread", "missing_type broken;\n".to_owned()),
+    ] {
+        gaps.push(format!("src/{name}.cpp"));
+        t.write(gaps.last().unwrap(), &text);
+    }
+    let gaps: Vec<_> = gaps.iter().map(String::as_str).collect();
+    t.db(&[&[GOOD], &gaps[..]].concat());
+    let pair = header_change(&Pair::prepare(&t, &gaps));
+    let (report, _) = pair.check(Some("uncovered_edit"), &[GOOD, HEADER]);
+    let main = path(&t, "src/unreached.cpp");
+    let row = rows(&report, "acceptance.observers").iter().find(|r| text(r, "main") == main);
+    assert!(text(row.unwrap(), "diagnostic").contains("missing.h"), "{row:?}");
 }
 
 #[test]
@@ -248,37 +289,7 @@ fn wp545_uncovered_edit_read_through_folded_spelling() {
     let t = Tree::new_folding("wp545-uncovered-case");
     inputs(&t, "", &GAP.replace("only.h", "Only.h"));
     assert!(t.path("src/Only.h").exists());
-    header_change(&t).check(Some("uncovered_edit"), &[HEADER]);
-}
-
-#[test]
-fn wp545_missing_include_before_the_edit_withholds_the_allowance() {
-    let t = Tree::new("wp545-unreached");
-    inputs(&t, "", &format!("#include \"missing.h\"\n{GAP}"));
-    let report = header_change(&t).check(Some("uncovered_edit"), &[HEADER]);
-    let gap = rows(&report, "acceptance.observers")
-        .iter()
-        .find(|r| text(r, "state") == "unparsed")
-        .unwrap();
-    assert!(text(gap, "diagnostic").contains("missing.h"), "{gap:?}");
-}
-
-#[test]
-fn wp545_a_file_no_reader_opens_is_uncovered() {
-    let t = Tree::new("wp545-unread");
-    inputs(&t, "", "missing_type broken;\n");
-    header_change(&t).check(Some("uncovered_edit"), &[HEADER]);
-}
-
-#[test]
-fn wp545_one_uncovered_edit_withdraws_every_named_allowance() {
-    let t = Tree::new("wp545-uncovered-two");
-    inputs(&t, "", GAP);
-    t.write(EXTRA, "missing_type other;\n");
-    t.db(&[GOOD, BAD, EXTRA]);
-    let mut pair = Pair::prepare(&t, &[BAD, EXTRA]);
-    pair.other(HEADER, "/*ok!*/");
-    pair.check(Some("uncovered_edit"), &[HEADER]);
+    header_change(&Pair::prepare(&t, &[BAD])).check(Some("uncovered_edit"), &[GOOD, HEADER]);
 }
 
 #[test]
@@ -293,17 +304,22 @@ fn wp545_edited_main_cannot_borrow_a_second_configurations_verdict() {
     t.write("cdb.json", &format!("[{}]", commands.join(",")));
     let mut pair = Pair::prepare(&t, &[BAD]);
     pair.other(BAD, "/*ok!*/");
-    let report = pair.check(Some("main_edited"), &[BAD]);
+    let (report, _) = pair.check(Some("main_edited"), &[GOOD, BAD]);
     assert_eq!(field(&report, "observers.verified").as_u64(), Some(2));
 }
 
+// spec/verify.md §7.4: a.cpp reads the edited header, which is also the main
+// of two gaps: by a hard link, and by a symlink, which the plan follows.
 #[test]
-fn wp545_hard_link_of_a_covered_header_is_an_edited_main() {
+fn wp545_links_to_an_edited_header_are_edited_mains() {
     let t = Tree::new("wp545-edited-main-link");
     inputs(&t, "#define OK\n#include \"only.h\"", "");
     t.write(HEADER, "/*gap*/\n#ifndef OK\nmissing_type broken;\n#endif\n");
     fs::remove_file(t.path(BAD)).unwrap();
     fs::hard_link(t.path(HEADER), t.path(BAD)).unwrap();
-    let report = header_change(&t).check(Some("main_edited"), &[HEADER]);
+    std::os::unix::fs::symlink("only.h", t.path(EXTRA)).unwrap();
+    t.db(&[GOOD, BAD, EXTRA]);
+    let pair = header_change(&Pair::prepare(&t, &[BAD, HEADER]));
+    let (report, _) = pair.check(Some("main_edited"), &[GOOD, HEADER]);
     assert_eq!(field(&report, "observers.verified").as_u64(), Some(1));
 }

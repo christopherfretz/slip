@@ -2732,10 +2732,6 @@ impl Report {
         let why = self.not_unchanged(observer, map);
         let state = if why.is_none() { State::Unchanged } else { State::Failed };
         let overlay_read = (map.observer == *observer).then(|| self.overlay_read(map)).flatten();
-        if map.phase == Phase::Map && map.observer == *observer && map.outcome.status == Status::Ok
-        {
-            self.allowances.successful_map(main);
-        }
         if state == State::Unchanged {
             self.record_unmarked_invalid(counter(map, "digest.invalid.unmarked").unwrap_or(0));
         }

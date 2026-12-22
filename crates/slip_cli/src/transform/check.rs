@@ -530,7 +530,7 @@ fn scan(
 ) -> Result<Vec<Residue>, CommandError> {
     let set = input.set;
     let mains: Vec<_> =
-        coverage.rows.values().filter(|r| r.allowed).map(|r| r.main.clone()).collect();
+        coverage.rows.values().filter(|r| r.allowed()).map(|r| r.main.clone()).collect();
     let ext = extensions(input.options.residue_ext.as_deref());
     let mut found = with_threads(input.tokens, |threads| {
         residue(input.transform, set, &pass.read_by_some, &mains, &ext, threads)

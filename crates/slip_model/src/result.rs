@@ -260,7 +260,34 @@ pub struct UnparsedObserver {
     pub observer: Digest,
     pub main: Vec<u8>,
     pub diagnostic: String,
-    pub allowed: bool,
+    /// Why it has no usable allowance. Absent: it has one.
+    pub withheld: Option<Withheld>,
+}
+
+impl UnparsedObserver {
+    /// Whether its allowance is usable (`spec/verify.md` §7.4).
+    pub fn allowed(&self) -> bool {
+        self.withheld.is_none()
+    }
+}
+
+/// Why an unparsed observer has no usable allowance (`spec/verify.md` §7.4).
+/// The first that applies, in the order of that section.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum Withheld {
+    /// No option names its main.
+    NotNamed = 0,
+    /// Named, but its map worker gave no parse at all.
+    MapFailed = 1,
+    /// The image is a tree, whose edits cannot be enumerated.
+    TreeImage = 2,
+    /// Its main is a changed file, by path or by identity.
+    MainEdited = 3,
+    /// Its main or a changed file has no identity.
+    NoIdentity = 4,
+    /// A changed file is not covered by the compared readers.
+    UncoveredEdit = 5,
 }
 
 /// The result of one run of a transform (§8.5). `Result` in the spec.

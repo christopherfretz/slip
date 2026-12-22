@@ -1044,6 +1044,40 @@ fn fail_closed_bad_blobs() {
     }
 }
 
+// spec/verify.md §7.4: a named main whose map parsed is `allowance_unused`,
+// also when its observer fails for an ownership list that cannot be read.
+#[test]
+fn wp545_unused_allowance_is_listed_when_the_ownership_list_is_unreadable() {
+    let tree = Tree::new("wp545-unused-bad-blob", &[], &[]);
+    let decl = Declared::new(vec![old_to_fresh()], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(tree.files(&[])));
+    let (decl_id, rules_id) = (content_id(&decl.to_bytes()).unwrap(), decl.rules_id());
+    let main = b"/s/u0.cpp".to_vec();
+    let lists = vec![Digest([0xEE; 32])];
+    let s = synthetic_ok_shard(Digest([1; 32]), decl_id, rules_id, lists);
+    for (status, unused) in [(Status::Ok, vec![main.clone()]), (Status::Diagnosed, vec![])] {
+        let header = Header {
+            plan: Digest([9; 32]),
+            round: 1,
+            declared: decl_id,
+            rules: rules_id,
+            image: Vec::new(),
+            limit: 64,
+            locate: 16,
+            plan_observers: 1,
+            run: b"runs/0001.run".to_vec(),
+        };
+        let mut r = Report::new(header, &decl);
+        r.allowances(&[main.clone()].into(), std::collections::BTreeMap::new());
+        let map = MapShard::Read { status, id: Digest([0x11; 32]) };
+        let mut f = OwnershipFolder::new(&tree.store);
+        f.add_observer(&mut r, 0, &s.observer, &main, Some(&s), Some(map)).unwrap();
+        assert_eq!(state_count(&r, State::Failed), 1, "{}", r.to_text());
+        assert_eq!(r.coverage().unused.into_iter().collect::<Vec<_>>(), unused);
+    }
+}
+
 #[test]
 #[expect(clippy::too_many_lines, reason = "tests non-ok, foreign, and unverifiable shard gates")]
 fn non_ok_and_foreign_shards_not_folded_and_unverifiable_checked_not_folded() {

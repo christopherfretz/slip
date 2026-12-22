@@ -4,6 +4,7 @@ use super::{
     Out, Phase, Plan, Shard, State, TransformResult, Tree, dependent_tree, rename, rename_dependent,
 };
 use slip_model::json::{self, Value};
+use slip_model::result::Withheld;
 
 const UNITS: [&str; 3] = ["src/a.cpp", "src/b.cpp", "src/bad.cpp"];
 
@@ -73,7 +74,7 @@ fn compare(t: &Tree, plan: &str, original: &Out, extra: &[&str]) -> (TransformRe
     assert_eq!(field(&check, "observers.selected").as_u64(), Some(r.tally.selected));
     assert_eq!(field(&check, "closed_world_effective"), &Value::Bool(false));
     assert_eq!(field(&standalone, "closed_world_effective"), &Value::Bool(false));
-    if r.unparsed_observers.iter().any(|o| o.allowed) {
+    if r.unparsed_observers.iter().any(slip_model::result::UnparsedObserver::allowed) {
         for out in [original, &checked, &verified] {
             assert!(
                 out.stdout.contains("not edited") && out.stdout.contains("not checked"),
@@ -111,7 +112,7 @@ fn verify_check(t: &Tree, plan: &str, checked: &Out, extra: &[&str]) -> Out {
 
 /// Compare the recorded diagnostic to the map shard, independently of
 /// what a later parse or the report would say.
-fn assert_map_rows(t: &Tree, r: &TransformResult, report: &Value, allowed: &[&str]) {
+fn assert_map_rows(t: &Tree, r: &TransformResult, report: &Value, named: &[&str]) {
     let store = t.store("store");
     let plan = Plan::from_bytes(&std::fs::read(store.plan_path(&r.plan)).unwrap()).unwrap();
     let observers = rows(report, "acceptance.observers");
@@ -139,21 +140,19 @@ fn assert_map_rows(t: &Tree, r: &TransformResult, report: &Value, allowed: &[&st
         assert_eq!(gap.main, o.main.path);
         assert_eq!(gap.diagnostic, map.outcome.message);
         assert!(gap.diagnostic.contains("missing_type"), "{gap:?}");
-        let named = allowed.contains(&text(row, "main"));
-        assert_eq!(gap.allowed, named);
+        let named = named.contains(&text(row, "main"));
+        assert!(!gap.allowed());
+        // Until readers state what they compiled, every edit is uncovered.
+        let why = if named { "uncovered_edit" } else { "not_named" };
         for v in [row, saved] {
             assert_eq!(text(v, "observer"), o.id.to_string());
             assert_eq!(text(v, "main").as_bytes(), o.main.path);
             assert_eq!(text(v, "diagnostic"), gap.diagnostic);
-            assert_eq!(text(v, "state"), if named { "unparsed_allowed" } else { "unparsed" });
+            assert_eq!(text(v, "state"), "unparsed");
+            assert_eq!(text(v, "reason"), why);
         }
-        if named {
-            assert_eq!(field(row, "tier"), &Value::Null);
-        } else {
-            assert_eq!(text(row, "tier"), "not_accepted");
-            assert_eq!(text(row, "reason"), "not_named");
-            assert!(rows(row, "reasons").iter().any(|v| text(v, "reason") == "unparsed"));
-        }
+        assert_eq!(text(row, "tier"), "not_accepted");
+        assert!(rows(row, "reasons").iter().any(|v| text(v, "reason") == "unparsed"));
     }
     assert!(gaps.next().is_none());
 }
@@ -176,50 +175,79 @@ fn wp545_unparsed_is_named_and_counted_instead_of_partial() {
     assert!(r.unparsed_observers[0].diagnostic.contains("bad.cpp:2:1: "));
 }
 
+/// The three files of the rename, all without a reader known to compile them.
+fn edited(t: &Tree) -> Vec<Vec<u8>> {
+    ["src/a.cpp", "src/b.cpp", "src/h.h"].map(|f| path(t, f).into_bytes()).into()
+}
+
+// spec/verify.md §7.4. This run becomes accepted when readers state what they
+// compiled. `check` without the name asks again: no allowance is remembered.
 #[test]
-fn wp545_allowed_is_listed_outside_the_tiers_and_does_not_survive_recheck() {
+fn wp545_named_gap_is_withheld_for_uncovered_edits_and_forgotten_by_a_recheck() {
     let t = broken("wp545-allowed");
     let planned = t.slip(&["plan", "--closed-world", "--db", "cdb.json", "--store", "store"]);
     let plan = planned.id("plan");
     let bad = path(&t, UNITS[2]);
     let extra = ["--allow-unparsed", &bad];
     let out = rename(&t, &plan, &extra);
-    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_eq!(out.code(), Some(1), "{out:?}");
     let (r, doc) = compare(&t, &plan, &out, &extra);
-    assert_eq!(r.state, State::Verified);
+    assert_eq!(r.state, State::NotVerified);
     assert_eq!((r.tally.selected, r.tally.unparsed, r.tally.verified), (3, 1, 2));
-    assert!(r.allow_unparsed && !r.partial);
+    assert!(!r.allow_unparsed && !r.partial);
+    assert_eq!(r.unverified_by_unparsed, edited(&t));
     assert_eq!(field(&doc, "closed_world"), &Value::Bool(true));
     assert_map_rows(&t, &r, &doc, &[&bad]);
-    assert_eq!(text(&doc, "acceptance.run"), "strict");
+    assert_eq!(text(&doc, "acceptance.run"), "not_accepted");
     for doc in [&doc, &report(&t, "standalone.json")] {
         assert_eq!(field(doc, "ownership.observers").as_u64(), Some(2));
-        assert_eq!(rows(doc, "acceptance.unparsed_allowed"), [Value::Str(bad.clone())]);
-        let [limit] = rows(doc, "acceptance.limits") else { panic!("one named gap") };
-        assert_eq!(text(limit, "limit"), "unparsed_allowed");
-        assert_eq!(text(limit, "main"), bad);
+        assert!(field(doc, "acceptance").get("unparsed_allowed").is_none());
     }
     let tier = out.value("tier").unwrap();
-    assert!(tier.starts_with("strict: strict 2, by_outcome 0, not_accepted 0"), "{tier}");
-    assert!(tier.contains("unparsed_allowed 1") && tier.contains(&bad), "{tier}");
+    assert!(tier.contains(&format!("unparsed_reason {bad} uncovered_edit")), "{tier}");
+    let (round, edits) = (out.id("round"), out.id("edits"));
     let check = t.slip(&[
-        "check",
-        "--plan",
-        &plan,
-        "--round",
-        &out.id("round"),
-        "--edits",
-        &out.id("edits"),
-        "--store",
-        "store",
+        "check", "--plan", &plan, "--round", &round, "--edits", &edits, "--store", "store",
     ]);
     assert_eq!(check.code(), Some(4), "{check:?}");
-    assert!(!result(&t, &check).allow_unparsed);
-    let apply =
-        t.slip(&["apply", "--result", &out.id("result"), "--patch", "p.diff", "--store", "store"]);
-    assert_eq!(apply.code(), Some(0), "{apply:?}");
-    assert!(apply.stdout.contains(&format!("unparsed_allowed 1 {bad}")), "{apply:?}");
-    assert!(apply.stdout.contains("missing_type"), "{apply:?}");
+    let [gap] = &result(&t, &check).unparsed_observers[..] else { panic!("{check:?}") };
+    assert_eq!(gap.withheld, Some(Withheld::NotNamed));
+}
+
+// spec/edits.md §10.5: what forbids the write is the parse gap, for `apply`
+// and for the run that was asked to write. Nothing is written.
+#[test]
+fn wp545_a_forbidden_write_names_the_parse_gap() {
+    let t = Tree::new("wp545-forbidden");
+    t.write("a.cpp", "int f(int x) { return x + 1; }\n#define OK\n#include \"bad.cpp\"\n");
+    t.write(
+        "bad.cpp",
+        "#ifndef OK\nmissing_type b;\n#endif\ninline int g() { int f(int); return f(1); }\n",
+    );
+    t.db(&["a.cpp", "bad.cpp"]);
+    let before = (t.read("a.cpp"), t.read("bad.cpp"));
+    let (plan, bad) = (t.plan("store"), path(&t, "bad.cpp"));
+    let run = |extra: &[&str]| {
+        let base = ["rename", "--plan", &plan, "--from", "f", "--to", "h", "--owned", "."];
+        t.slip(&[&base[..], &["--store", "store", "--allow-residue"], extra].concat())
+    };
+    let forbidden = |out: &Out, code: i32, causes: &str| {
+        assert_eq!(out.code(), Some(code), "{out:?}");
+        assert!(out.stderr.contains(causes), "{causes}: {out:?}");
+        assert!(!out.stderr.contains("ownership check"), "{out:?}");
+        assert!(!t.path("p.diff").exists(), "{out:?}");
+        assert_eq!((t.read("a.cpp"), t.read("bad.cpp")), before);
+    };
+    let named = ["--allow-unparsed", &bad];
+    let edited = "unparsed 1 main_edited, unverified_by_unparsed 2";
+    let patched = run(&[&named[..], &["--patch", "p.diff"]].concat());
+    forbidden(&patched, 1, edited);
+    forbidden(&run(&[&named[..], &["--write"]].concat()), 1, edited);
+    let id = patched.id("result");
+    let apply = t.slip(&["apply", "--result", &id, "--patch", "p.diff", "--store", "store"]);
+    forbidden(&apply, 1, edited);
+    let unnamed = run(&["--patch", "p.diff"]);
+    forbidden(&unnamed, 4, "unparsed 1 not_named, unverified_by_unparsed 2");
 }
 
 #[test]
@@ -232,7 +260,7 @@ fn wp545_one_allowed_does_not_cover_the_other_same_basename() {
     t.write("allow.txt", &format!("{bad}\n"));
     let extra = ["--allow-unparsed-file", "allow.txt"];
     let out = rename(&t, &plan, &extra);
-    assert_eq!(out.code(), Some(4), "{out:?}");
+    assert_eq!(out.code(), Some(1), "{out:?}");
     let (r, doc) = compare(&t, &plan, &out, &extra);
     assert_eq!((r.tally.selected, r.tally.unparsed), (4, 2));
     assert!(!r.allow_unparsed);
@@ -242,10 +270,10 @@ fn wp545_one_allowed_does_not_cover_the_other_same_basename() {
     let other = path(&t, "src/other/bad.cpp");
     let both = ["--allow-unparsed", &other, "--allow-unparsed", &bad];
     let allowed = rename(&t, &plan, &both);
-    assert_eq!(allowed.code(), Some(0), "{allowed:?}");
+    assert_eq!(allowed.code(), Some(1), "{allowed:?}");
     let (r, doc) = compare(&t, &plan, &allowed, &both);
     assert_map_rows(&t, &r, &doc, &[&bad, &other]);
-    assert!(r.allow_unparsed && allowed.stdout.contains("unparsed_allowed 2"));
+    assert!(!r.allow_unparsed && r.tally.unparsed == 2);
 }
 
 #[test]
@@ -287,7 +315,7 @@ fn wp545_named_map_success_does_not_hide_a_post_parse_failure() {
 }
 
 #[test]
-fn wp545_subset_still_has_partial_even_when_every_selected_gap_is_allowed() {
+fn wp545_subset_still_has_partial_beside_its_named_gap() {
     let t = broken("wp545-subset");
     t.write("src/skip.cpp", "int skip;\n");
     t.db(&[UNITS[0], UNITS[1], UNITS[2], "src/skip.cpp"]);
@@ -297,10 +325,13 @@ fn wp545_subset_still_has_partial_even_when_every_selected_gap_is_allowed() {
         ["--only", "a.cpp", "--only", "b.cpp", "--only", "bad.cpp", "--allow-unparsed", &bad];
     let out = rename(&t, &plan, &extra);
     let (r, doc) = compare(&t, &plan, &out, &extra);
-    assert!(r.partial && r.allow_unparsed);
+    assert!(r.partial && !r.allow_unparsed);
     assert_eq!(r.tally.selected, 3);
     assert_eq!(field(&doc, "observers.plan").as_u64(), Some(4));
-    assert_eq!(rows(&doc, "acceptance.reasons"), [Value::Str("partial".into())]);
+    assert_eq!(
+        rows(&doc, "acceptance.reasons"),
+        ["partial", "unparsed"].map(|why| Value::Str(why.into()))
+    );
     assert_map_rows(&t, &r, &doc, &[&bad]);
 }
 
@@ -374,14 +405,14 @@ fn wp545_deterministic_reports_across_jobs_and_database_order() {
             "-j",
             jobs,
         ]);
-        assert_eq!(out.code(), Some(0), "{out:?}");
+        assert_eq!(out.code(), Some(1), "{out:?}");
         let mut doc = report(&t, "out.json");
         if let Value::Object(members) = &mut doc {
             members.retain(|(k, _)| k != "run");
         }
         assert_eq!(rows(&doc, "acceptance.observers").len(), 4);
         assert_eq!(rows(&doc, "acceptance.allowance_unused"), [Value::Str(good.clone())]);
-        assert!(out.stdout.contains("unparsed_allowed 2"), "{out:?}");
+        assert!(out.stdout.contains("unparsed 2"), "{out:?}");
         (doc, out.id("result"))
     };
     let mut units = [UNITS[0], UNITS[1], UNITS[2], "src/other.cpp"];
@@ -412,6 +443,15 @@ fn wp545_refused_before_verify_still_names_the_gap() {
     assert_eq!(r.unparsed_observers.len(), 1);
     assert!(out.stdout.contains(&format!("unparsed 1 {}", path(&t, UNITS[2]))), "{out:?}");
     assert!(out.stdout.contains("missing_type"), "{out:?}");
+
+    // Named, the refused rename has a usable allowance: it changed no file.
+    let bad = path(&t, UNITS[2]);
+    let out = rename(&t, &plan, &["--allow-unparsed", &bad]);
+    let r = result(&t, &out);
+    assert_eq!(r.state, State::Refused);
+    let [gap] = &r.unparsed_observers[..] else { panic!("{r:?}") };
+    assert!(gap.allowed() && r.allow_unparsed, "{r:?}");
+    assert!(out.stdout.contains(&format!("unparsed_allowed 1 {bad}")), "{out:?}");
 }
 
 /// The memory cap admits the two light maps. S5 expands to 2^32
@@ -441,8 +481,9 @@ fn wp545_named_failed_map_is_not_a_parse_allowance() {
     assert_eq!((r.tally.selected, r.tally.verified, r.tally.unparsed), (3, 2, 1));
     assert!(!r.allow_unparsed);
     let [gap] = &r.unparsed_observers[..] else { panic!("{r:?}") };
-    assert!(!gap.allowed);
+    assert_eq!(gap.withheld, Some(Withheld::MapFailed));
     assert_eq!(gap.main, bad.as_bytes());
+    assert!(out.stdout.contains(&format!("unparsed_reason {bad} map_failed")), "{out:?}");
     let map =
         t.store("store").read_shard(&r.plan, Phase::Map, r.round, &gap.observer).unwrap().unwrap();
     assert_eq!(Shard::from_bytes(&map).unwrap().outcome.status, slip_model::Status::Failed);
@@ -468,6 +509,10 @@ fn wp545_named_failed_map_is_not_a_parse_allowance() {
     assert_eq!(field(&standalone, "observers.failed").as_u64(), Some(1));
     assert_eq!(field(&standalone, "observers.verified").as_u64(), Some(2));
     assert!(!verified.stdout.contains("unparsed_allowed"));
+    // Standalone verify reports a failed worker as `failed`, not as a gap.
+    let doc = report(&t, "check.json");
+    let gaps = rows(&doc, "acceptance.observers").iter().filter(|r| r.get("reason").is_some());
+    assert_eq!(gaps.map(|r| text(r, "reason")).collect::<Vec<_>>(), ["map_failed"]);
 
     // No overlay is produced on refusal. The map status must still
     // deny permission independently of the missing input table.
@@ -477,7 +522,7 @@ fn wp545_named_failed_map_is_not_a_parse_allowance() {
     assert!(!refused.allow_unparsed);
     let [failed] = &refused.unparsed_observers[..] else { panic!("{refused:?}") };
     assert_eq!(failed.observer, gap.observer);
-    assert!(!failed.allowed);
+    assert_eq!(failed.withheld, Some(Withheld::MapFailed));
 }
 
 #[path = "wp545_overlay.rs"]

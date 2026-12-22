@@ -13,7 +13,7 @@ use slip_model::editset::{EditSet, SetState};
 use slip_model::formats;
 use slip_model::json::{self, Value};
 use slip_model::overlay::{Content, Overlay};
-use slip_model::result::{State, TransformResult};
+use slip_model::result::{State, TransformResult, Withheld};
 use slip_verify::conclude;
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt as _;
@@ -825,23 +825,26 @@ pub fn read_record(ctx: &Ctx<'_>, ran: &Ran) -> Result<Record, String> {
     Ok(Record { id, bytes, result, set_id: set_digest(&set), set, declared, overlay })
 }
 
+/// An allowance is only for a named path, and a named path without one needs
+/// a reason other than `not_named` (`spec/verify.md` §7.4).
 fn check_unparsed(ctx: &Ctx<'_>, result: &TransformResult) -> Result<(), String> {
     let mut covered = !ctx.test.unparsed.is_empty();
     for row in &result.unparsed_observers {
         let named = tree_relative(&ctx.tree, &row.main)
             .is_some_and(|path| ctx.test.unparsed.binary_search(&path).is_ok());
-        if row.allowed != named {
+        if named == (row.withheld == Some(Withheld::NotNamed)) {
             return Err(format!(
-                "the result says allowed {} for {}, expected {named}",
-                row.allowed,
-                String::from_utf8_lossy(&row.main)
+                "the result says {} for {}, which the test {}",
+                row.withheld.map_or("unparsed_allowed", Withheld::name),
+                String::from_utf8_lossy(&row.main),
+                if named { "names" } else { "does not name" }
             ));
         }
-        covered &= named;
+        covered &= row.allowed();
     }
     if result.allow_unparsed != covered {
         return Err(format!(
-            "the result says allow_unparsed {}, expected {covered} from the named paths",
+            "the result says allow_unparsed {}, expected {covered} from its rows",
             result.allow_unparsed
         ));
     }

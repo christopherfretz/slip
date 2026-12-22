@@ -1443,10 +1443,13 @@ For each test, in byte order of paths:
    and transform, where printed); the edit set, the declared changes
    (`declared/<id>.decl`, `spec/exec.md` §2) and the overlay must be in
    the store and valid, the overlay of that edit set; no `write.journal`
-   may be left. Each unparsed row's allowance must agree with exact
-   membership in the supplied paths. The stored `allow_unparsed` flag
-   must be true exactly when the list is nonempty and covers every
-   unparsed row. **The records are of this tree**: every file the edit set
+   may be left. An unparsed row has a usable allowance
+   only if its path is one of the supplied paths. A supplied path without
+   one has a reason other than `not_named` (`spec/verify.md` §7.4), and a
+   path that was not supplied has the reason `not_named`. The stored
+   `allow_unparsed` flag must be true exactly when paths were supplied and
+   every unparsed row has a usable allowance.
+   **The records are of this tree**: every file the edit set
    or the overlay names is a regular file of `pre/` at its path under
    the tree (the tree's path, then `/`, then a relative path with no
    `.` or `..`), and the record's pre-image of it (size and content

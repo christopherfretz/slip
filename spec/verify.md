@@ -5142,13 +5142,49 @@ the allowed mains (`unparsed_allowed`), named mains that parsed
 (`allowance_unused`) and the edits below (`unverified_by_unparsed`).
 
 A failed parse may have stopped before any include. The decision uses
-no input table from a gap. For an overlay, consider every entry whose
-pre and post size or digest differ. A reader covers that entry only
-when its final report state is `verified` or `mismatch` and its post
-input table gives the exact path, post size and post content digest.
-A map read, an alias path or a successful parse without a comparison
-cannot cover it. One compared reader suffices. No claim is made about
-the gap's configuration.
+no input table from a gap, and claims nothing about what the gap would
+read. It depends only on what the compared readers compiled, by these
+definitions (WP-545):
+
+- **Changed file**: an overlay file whose pre and post size or digest
+  differ.
+- **Compared reader**: a reader whose final report state is `verified`
+  or `mismatch`, after every demotion.
+- **Edit span**: one span of a changed file (`edits.md` §7.1): a pre
+  range, the text the edit removed, and a post range, the text it
+  wrote. It has a **pre side** if the pre range is not empty and a
+  **post side** if the post range is not empty. A changed file without
+  spans has one, the whole file before and after.
+- **Compiled**: a reader compiled a byte range of a file in one image
+  when its front end, run on that image, entered the file as source and
+  interpreted every byte of the range. A byte of a token is interpreted
+  when the token reached the parser, or the preprocessor used it in a
+  directive it executed or a macro invocation that happened. A byte of
+  no token is interpreted when the preprocessor passed over it in text
+  it was compiling. Nothing else is: text in a skipped group, a
+  condition not evaluated, a replacement list never expanded, an
+  argument substituted nowhere, an ignored pragma, or any text of a file
+  that was only looked for (`__has_include`), embedded, or read for its
+  size and digest. Where the front end cannot say, the range is not
+  compiled.
+- **Side read**: the pre side of a span is read when a compared reader
+  compiled the pre range in the pre-image, the post side when one
+  compiled the post range in the post-image. One reader compiles the
+  whole range of a side. Different readers may read different sides and
+  different spans.
+- **Covered**: a changed file is covered when every side of every one of
+  its spans is read.
+
+A reader states what it compiled in section 16 of its verify shard
+(`coverage`, `model.md` §8.15). Its input table is no such statement: it
+also lists files the front end only looked for. The report takes the post
+spans of a file only when the reader's post input table gives the file's
+exact path, post size and post content digest. It ignores a section that
+names a file or a span the overlay does not have as changed. A reader
+without the section covers nothing. **No writer produces the section
+yet**: it needs a front-end query for compiled ranges. Until then no
+changed file of a real run is covered, so every allowance over an edit is
+withheld.
 
 Whenever the run has a gap, list every uncovered change and every
 changed file that is a gap's main, even if covered elsewhere. Compare
@@ -5157,9 +5193,11 @@ time, following links. List the overlay paths in subject path order,
 without duplicates. A nonempty list withdraws **every** allowance.
 A refused transform with no image has no changed files.
 
-A gap requires its exact main path on the allowance list and a
-`diagnosed` or `rejected` map. Otherwise the row gives `not_named`.
-For a mapped tree or the identity image the changed set cannot be
+A gap requires its exact main path on the allowance list. Otherwise
+the row gives `not_named`. A named gap whose map worker is `failed`
+gave no parse to allow: the row gives `map_failed`, and the run stays
+`incomplete` in the absence of another failure. The allowance is for a
+`diagnosed` or `rejected` map. For a mapped tree or the identity image the changed set cannot be
 enumerated from parse records. A named gap then gives `tree_image`
 and remains `incomplete` in the absence of another failure. Otherwise
 an edited main gives `main_edited`, an unknown identity for this main

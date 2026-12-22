@@ -1693,9 +1693,9 @@ patterns or suffixes. Supplying a bare option or a path absent from
 the plan is a usage error. Only selected observers enter the report.
 Each invocation of `check` must supply its own allowances, independent
 of any earlier run. `plan` and `map` take neither option. `apply` uses
-the stored result and prints its named limits. An overlay edit with no
-compared post reader, or an edit to a gap's main, withholds all
-allowances. Standalone tree and identity images cannot use allowances.
+the stored result and prints its named limits. An overlay edit whose
+text no compared reader compiled, before and after, or an edit to a
+gap's main, withholds all allowances. Standalone tree and identity images cannot use allowances.
 See `verify.md` §7 and
 `edits.md` §8.5.
 

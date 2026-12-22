@@ -1773,7 +1773,10 @@ fn wp545_by_outcome_requires_the_exact_unparsed_observer_in_the_stored_result() 
     let main = b"/bad.cpp".to_vec();
     let ids = [(main.clone(), (1, 1)), (b"/s/a.h".to_vec(), (1, 2)), (b"/s/b.h".to_vec(), (1, 3))];
     r.allowances(&[main.clone()].into(), ids.into());
-    let good = run.ok(0xa0, run.verdict(VerdictKind::Verified), &[0, 1], &[]);
+    let mut good = run.ok(0xa0, run.verdict(VerdictKind::Verified), &[0, 1], &[]);
+    // Section 16: it compiled both whole-file edits, before and after.
+    let files = [0, 1].map(|file| slip_model::FileCover { file, pre: vec![0], post: vec![0] });
+    good.coverage = Some(slip_model::Coverage { files: files.into() });
     for shard in [good, run.by_outcome(0xa1)] {
         r.add(&shard.observer, b"/m.cc", Some(&shard), common::MAP_OK);
     }
@@ -1786,11 +1789,11 @@ fn wp545_by_outcome_requires_the_exact_unparsed_observer_in_the_stored_result() 
     assert_eq!(c.state, State::VerifiedByOutcome);
     assert_eq!((c.tally.selected, c.tally.unparsed, c.tally.never_parsed), (3, 1, 0));
     assert!(permits(&result, &s, Allow::default()));
-    // Version 7 results made before the changed-file guard can carry a
-    // verified tier alongside a named unverified input. Never apply one.
+    // An uncovered edit withdraws every allowance. A result that says
+    // otherwise is malformed, and `permits` does not rely on that check.
     let mut unverified = result.clone();
     unverified.unverified_by_unparsed.push(b"/private.h".to_vec());
-    assert!(unverified.validate().is_ok());
+    assert!(unverified.validate().is_err());
     assert!(!permits(&unverified, &s, ALL_ALLOWED));
     result.unparsed_observers[0].observer = d(0x86);
     assert!(!permits(&result, &s, ALL_ALLOWED));

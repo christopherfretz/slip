@@ -3,8 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use slip_model::result::UnparsedObserver;
-use slip_model::{Digest, Overlay, Shard, Status};
+use slip_model::overlay::OverlayFile;
+use slip_model::result::{UnparsedObserver, Withheld};
+use slip_model::{Digest, FileCover, Overlay, Shard, Status};
 
 use super::{FileId, MapShard, Report, State, Value, bytes, digest, obj, path, text, uv};
 
@@ -14,7 +15,6 @@ type Ids = BTreeMap<Vec<u8>, FileId>;
 #[derive(Clone, Default, Debug, Eq, PartialEq)]
 pub struct Coverage {
     pub rows: BTreeMap<u64, UnparsedObserver>,
-    reasons: BTreeMap<u64, &'static str>,
     parsed_posts: BTreeSet<u64>,
     pub unused: Paths,
     pub unverified: Paths,
@@ -117,25 +117,25 @@ fn decide(gaps: &Gaps, named: &Paths, changed: Changed<'_>, covered: &BTreeSet<u
     }
     for (&position, gap) in &gaps.rows {
         let id = ids.and_then(|map| map.get(&gap.main));
-        let requested =
-            named.contains(&gap.main) && matches!(gap.status, Status::Diagnosed | Status::Rejected);
-        let reason = if !requested {
-            Some("not_named")
+        let withheld = if !named.contains(&gap.main) {
+            Some(Withheld::NotNamed)
+        } else if gap.status == Status::Failed {
+            Some(Withheld::MapFailed)
         } else if ids.is_none() {
-            Some("tree_image")
+            Some(Withheld::TreeImage)
         } else if edited.contains(&gap.main) || id.is_some_and(|i| edited_ids.contains(i)) {
-            Some("main_edited")
+            Some(Withheld::MainEdited)
         } else if missing_id || id.is_none() {
-            Some("no_identity")
+            Some(Withheld::NoIdentity)
         } else if !result.unverified.is_empty() {
-            Some("uncovered_edit")
+            Some(Withheld::UncoveredEdit)
         } else {
             None
         };
-        if let Some(reason) = reason {
-            result.reasons.insert(position, reason);
-            result.blocked_edit |= requested && ids.is_some();
-        }
+        result.blocked_edit |= matches!(
+            withheld,
+            Some(Withheld::MainEdited | Withheld::NoIdentity | Withheld::UncoveredEdit)
+        );
         if gap.post_parsed {
             result.parsed_posts.insert(position);
         }
@@ -145,7 +145,7 @@ fn decide(gaps: &Gaps, named: &Paths, changed: Changed<'_>, covered: &BTreeSet<u
                 observer: gap.observer,
                 main: gap.main.clone(),
                 diagnostic: gap.diagnostic.clone(),
-                allowed: reason.is_none(),
+                withheld,
             },
         );
     }
@@ -158,7 +158,34 @@ pub(super) struct Allowances {
     named: Paths,
     ids: Ids,
     gaps: Gaps,
-    covered: BTreeSet<usize>,
+    /// What the compared readers compiled, by index in the overlay's files.
+    read: BTreeMap<usize, SpansRead>,
+}
+
+/// The edit spans of one changed file, by index, that some compared reader
+/// compiled in the pre-image and in the post-image.
+#[derive(Clone, Default, Debug)]
+struct SpansRead {
+    pre: BTreeSet<u64>,
+    post: BTreeSet<u64>,
+}
+
+impl SpansRead {
+    /// Whether every side of every span is read. A side with no text needs
+    /// no reader. Different readers may read different sides and spans.
+    fn covers(&self, file: &OverlayFile) -> bool {
+        (0..).zip(file.edit_spans()).all(|(index, span)| {
+            (span.pre_lo == span.pre_hi || self.pre.contains(&index))
+                && (span.post_lo == span.post_hi || self.post.contains(&index))
+        })
+    }
+}
+
+/// Whether `cover` names a changed file of `overlay` and only spans it has.
+fn known(overlay: &Overlay, cover: &FileCover) -> Option<usize> {
+    let index = usize::try_from(cover.file).ok()?;
+    let spans = overlay.files.get(index)?.edit_spans().len() as u64;
+    cover.pre.iter().chain(&cover.post).all(|&span| span < spans).then_some(index)
 }
 
 impl Allowances {
@@ -168,18 +195,33 @@ impl Allowances {
         }
     }
 
+    /// The spans a compared reader compiled (shard section 16). Its input
+    /// table proves nothing here: it also lists files the front end only
+    /// looked for. It guards the post indices, whose post-image must be the
+    /// overlay's. A section that does not fit the overlay counts for nothing.
     pub(super) fn compared(&mut self, overlay: &Overlay, post: &Shard) {
-        for input in post.inputs.iter().flatten() {
-            if let Some(index) = overlay.find(&input.path) {
-                let file = &overlay.files[index];
-                if file.pre != file.post
-                    && file.post.size == input.size
-                    && file.post.content == input.content
-                {
-                    self.covered.insert(index);
-                }
+        let files = post.coverage.as_ref().map_or(&[][..], |c| &c.files);
+        let Some(indices) = files.iter().map(|f| known(overlay, f)).collect::<Option<Vec<_>>>()
+        else {
+            return;
+        };
+        for (index, cover) in indices.into_iter().zip(files) {
+            let file = &overlay.files[index];
+            let read = self.read.entry(index).or_default();
+            read.pre.extend(&cover.pre);
+            if post.inputs.iter().flatten().any(|input| {
+                input.path == file.path
+                    && input.size == file.post.size
+                    && input.content == file.post.content
+            }) {
+                read.post.extend(&cover.post);
             }
         }
+    }
+
+    fn covered(&self, overlay: &Overlay) -> BTreeSet<usize> {
+        let covers = |i: &usize| self.read[i].covers(&overlay.files[*i]);
+        self.read.keys().copied().filter(covers).collect()
     }
 }
 
@@ -191,7 +233,7 @@ impl Coverage {
     pub fn covers(&self, requested: bool) -> bool {
         requested
             && (!self.rows.is_empty() || !self.unused.is_empty())
-            && self.rows.values().all(|row| row.allowed)
+            && self.rows.values().all(UnparsedObserver::allowed)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -199,7 +241,7 @@ impl Coverage {
     }
 
     pub(super) fn denied(&self) -> u64 {
-        self.rows.values().filter(|row| !row.allowed).count() as u64
+        self.rows.values().filter(|row| !row.allowed()).count() as u64
     }
 
     /// Replay the same limits when apply reads a stored result or the
@@ -207,7 +249,6 @@ impl Coverage {
     pub fn stored_lines(result: &slip_model::result::TransformResult) -> String {
         let coverage = Self {
             parsed_posts: BTreeSet::new(),
-            reasons: BTreeMap::new(),
             blocked_edit: false,
             rows: (0..).zip(result.unparsed_observers.iter().cloned()).collect(),
             unused: result.allowance_unused.iter().cloned().collect(),
@@ -227,7 +268,7 @@ impl Coverage {
 
     pub(super) fn summary(&self, line: &mut String) {
         for (label, allowed) in [("unparsed", false), ("unparsed_allowed", true)] {
-            let list: Vec<_> = self.rows.values().filter(|r| r.allowed == allowed).collect();
+            let list: Vec<_> = self.rows.values().filter(|r| r.allowed() == allowed).collect();
             if !list.is_empty() {
                 let _ = write!(line, "; {label} {}", list.len());
                 for row in list {
@@ -238,8 +279,10 @@ impl Coverage {
                 }
             }
         }
-        for (position, why) in &self.reasons {
-            let _ = write!(line, "; unparsed_reason {} {why}", path(&self.rows[position].main));
+        for row in self.rows.values() {
+            if let Some(why) = row.withheld {
+                let _ = write!(line, "; unparsed_reason {} {}", path(&row.main), why.name());
+            }
         }
         for (label, paths) in
             [("allowance_unused", &self.unused), ("unverified_by_unparsed", &self.unverified)]
@@ -255,9 +298,9 @@ impl Coverage {
 
     pub(super) fn add_json(&self, observers: &mut BTreeMap<u64, Value>, limits: &mut Vec<Value>) {
         for (&position, r) in &self.rows {
-            let label = if r.allowed { "unparsed_allowed" } else { "unparsed" };
+            let label = if r.allowed() { "unparsed_allowed" } else { "unparsed" };
             let mut reasons = Vec::new();
-            if r.allowed {
+            if r.allowed() {
                 limits.push(obj(vec![
                     ("limit", Value::Str(label.into())),
                     ("position", uv(position)),
@@ -272,12 +315,12 @@ impl Coverage {
                 ("observer", digest(&r.observer)),
                 ("main", bytes(&r.main)),
                 ("state", Value::Str(label.into())),
-                ("tier", if r.allowed { Value::Null } else { Value::Str("not_accepted".into()) }),
+                ("tier", if r.allowed() { Value::Null } else { Value::Str("not_accepted".into()) }),
                 ("diagnostic", Value::Str(r.diagnostic.clone())),
                 ("reasons", Value::Array(reasons)),
             ];
-            if let Some(why) = self.reasons.get(&position) {
-                fields.push(("reason", Value::Str((*why).into())));
+            if let Some(why) = r.withheld {
+                fields.push(("reason", Value::Str(why.name().into())));
             }
             observers.insert(position, obj(fields));
         }
@@ -285,7 +328,7 @@ impl Coverage {
 
     pub(super) fn errors(&self, out: &mut String) {
         for (&position, r) in &self.rows {
-            let label = if r.allowed { "unparsed_allowed" } else { self.state(position).name() };
+            let label = if r.allowed() { "unparsed_allowed" } else { self.state(position).name() };
             let _ = writeln!(out, "slip: {label}: {}: {}", path(&r.main), text(&r.diagnostic));
         }
     }
@@ -368,7 +411,8 @@ impl Report {
     pub fn coverage(&self) -> Coverage {
         let a = &self.allowances;
         let changed = self.overlay_given().map_or(Changed::Tree, |o| Changed::Overlay(o, &a.ids));
-        decide(&a.gaps, &a.named, changed, &a.covered)
+        let covered = self.overlay_given().map_or_else(BTreeSet::new, |o| a.covered(o));
+        decide(&a.gaps, &a.named, changed, &covered)
     }
 
     pub(crate) fn map_gaps(&self) -> impl Iterator<Item = Digest> + '_ {

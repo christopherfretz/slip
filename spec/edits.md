@@ -2667,13 +2667,16 @@ results read with empty coverage lists. A newly concluded result lists
 each map gap once in plan order, including on refusal or interruption.
 The count must equal `tally.unparsed`, observer ids must be distinct,
 and the original map diagnostic must be nonempty. The two path lists
-are strictly ascending. JSON encodes the allowed bit as `state`
-(`unparsed_allowed` or `unparsed`) and repeats the allowed main paths
-as `unparsed_allowed` in row order. Readers check that projection and
-the aggregate allowance against the rows. An edit listed in
-`unverified_by_unparsed` withdraws every gap's allowance and prevents
-acceptance (verify.md §7.4). Even when reading an earlier version 7
-result marked accepted, `permits` requires this list to be empty.
+are strictly ascending. Each row stores why its gap has no usable
+allowance (verify.md §7.4), absent when it has one. JSON writes it as
+`reason`, repeats it as `state` (`unparsed_allowed` or `unparsed`), and
+repeats the allowed main paths as `unparsed_allowed` in row order.
+Readers check those projections and the aggregate allowance against the
+rows. An edit listed in `unverified_by_unparsed` withdraws every gap's
+allowance and prevents acceptance: a result that has both an allowed row
+and a listed edit is malformed, and so is one with a `main_edited` or
+`uncovered_edit` row and no listed edit. `permits` requires the list to be
+empty.
 
 ```
 Result := scheme:    uv               1
@@ -2704,7 +2707,9 @@ Result := scheme:    uv               1
           unparsed_observers: list<MapGap>   version 7
           allowance_unused: list<bytes>       version 7
           unverified_by_unparsed: list<bytes> version 7
-MapGap := observer: digest, main: bytes, diagnostic: str, allowed: bool
+MapGap := observer: digest, main: bytes, diagnostic: str, withheld: opt<Withheld>
+Withheld := not_named = 0 | map_failed = 1 | tree_image = 2 | main_edited = 3
+          | no_identity = 4 | uncovered_edit = 5     verify.md §7.4, in its order of precedence
 
 Limit := kind: LimitKind, observer: digest,
          causes: list<str>, file: bytes, line: uv, column: uv   section 44 of the observer (model.md §8): causes
@@ -4302,9 +4307,15 @@ action:
     when no other cause applied (`apply` does not print
     `ownership conflicts <n>` or `ownership unkeyable <n>`);
 - for `incomplete`: any non-zero among `unverifiable <n>`,
-  `never_parsed <n>`, `failed <n>`, `unparsed <n>` (unless
-  `--allow-unparsed`), `failed_runs <n>`, or `verify incomplete` when the
+  `never_parsed <n>`, `failed <n>`, the parse gaps (below),
+  `failed_runs <n>`, or `verify incomplete` when the
   verify phase did not finish;
+- the parse gaps, for `not_verified` and `incomplete` when an unparsed
+  observer has no usable allowance (`allow_unparsed` false): `unparsed <n>
+  <reason>` for each reason of `verify.md` §7.4 that some row has, in its
+  order, or `unparsed <n>` for a result older than version 7, which stores
+  no reason; then `unverified_by_unparsed <n>` if that list is not empty.
+  They are printed instead of `ownership check`, not beside it (WP-545);
 - for `verified_with_residue` and `verified_by_outcome`: `residue <n>` (entries that are not labels, §8.4, unless
   `--allow-residue`), `partial selection` (unless `--allow-partial`), and
   `error_reports <n>` (unless `--allow-errors`);
