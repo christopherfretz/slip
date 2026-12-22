@@ -17,7 +17,7 @@ use slip_model::transform::Transform;
 use slip_model::{Digest, Plan, Shard, Status};
 use slip_reduce::fold::{FoldOutput, Physical};
 use slip_reduce::ladder::{Base, Ladders, Proposals, Range, Rung, Site};
-use slip_refactor::relocate::harness::STRINGIZED_SPLIT_NOTE;
+use slip_refactor::relocate::harness::{DECLARING_HEAD_NOTE, STRINGIZED_SPLIT_NOTE};
 use slip_refactor::relocate::requalify::recheck::Failure as RecheckFailure;
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 use slip_verify::run::migration::{MigrationReport, MigrationTier, SiteAnswer};
@@ -54,6 +54,8 @@ pub(super) struct Sweep {
     survey: blame::Survey,
     declarations: census::Declarators,
     stringized: BTreeSet<Site>,
+    /// Sites where some reader declares the entity unqualified.
+    heads: BTreeSet<Site>,
 }
 
 pub(super) fn site(path: &[u8], lo: u64, hi: u64) -> Site {
@@ -100,10 +102,12 @@ impl Sweep {
                 }
             }
             for row in &edits.reports {
-                if row.message == STRINGIZED_SPLIT_NOTE
-                    && let Some(p) = row.place
-                {
-                    self.stringized.insert(site(&edits.files[p.file as usize].path, p.lo, p.hi));
+                let Some(p) = row.place else { continue };
+                let at = || site(&edits.files[p.file as usize].path, p.lo, p.hi);
+                if row.message == STRINGIZED_SPLIT_NOTE {
+                    self.stringized.insert(at());
+                } else if row.message == DECLARING_HEAD_NOTE {
+                    self.heads.insert(at());
                 }
             }
         }
@@ -237,6 +241,7 @@ impl Sweep {
 
     pub fn finish(mut self, offers: &Offers, tally: &ContestTally) -> Projection {
         offers.propose(&mut self.proposals);
+        self.proposals.keep_heads(&self.heads);
         self.proposals.reserve_definitions(&self.tokens);
         for write in self.writes {
             self.proposals.add(write);
@@ -1053,6 +1058,13 @@ impl Projection {
         self.held.retain(|key, _| !selected.contains(key));
     }
 
+    /// Whether `at` declares `key`, was written in a judged image and was
+    /// refuted there.
+    fn judged_back(&self, table: &Physical, key: Digest, at: &Site) -> bool {
+        self.history.get(at).is_some_and(|rows| rows.iter().any(|row| row.1 != 0))
+            && self.declarations.contains(table, key, at)
+    }
+
     // Release a shared reset only if the new selection also moves the
     // declaration. Preserve its original cause otherwise. Ordinary base
     // holds belong to this image only and never seed the repair loop.
@@ -1091,9 +1103,13 @@ impl Projection {
                 // A plain kept reference can sort before the refusal
                 // on its declaration. Prefer the reason at that declaration
                 // and keep its location with it. A shared reset already
-                // records the write and the responsible pin.
+                // records the write and the responsible pin. A declaration
+                // that was written and judged back has its cause already: a
+                // name inside it which declares the entity and was never
+                // written does not replace it (WP-579).
                 if let Some(first) = held.get(&key)
                     && (first.reason != "base"
+                        || self.judged_back(table, key, &first.site)
                         || l.reasons.is_empty()
                         || !self.declarations.contains(table, key, at))
                 {

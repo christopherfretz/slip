@@ -739,10 +739,16 @@ pub fn pins_by_class_deferring(
 }
 
 fn can_defer(cause: Cause, reason: Reason) -> bool {
+    cause == Cause::Divergent || cause == Cause::SiteRefused && waits_for_openings(reason)
+}
+
+/// The reasons of a site refusal which can end when a refused opening is split
+/// or stays: a lookup, and a name that declares its entity (WP-579 added the
+/// tags to the declarators).
+fn waits_for_openings(reason: Reason) -> bool {
     matches!(
-        (cause, reason),
-        (Cause::SiteRefused, Reason::SpellRejected | Reason::DeclaratorPlacementUnknown)
-            | (Cause::Divergent, _)
+        reason,
+        Reason::SpellRejected | Reason::DeclaratorPlacementUnknown | Reason::TagDeclares
     )
 }
 
@@ -794,6 +800,10 @@ pub fn spell_rejected_codes(edit_set: &EditSet) -> BTreeMap<Place, BTreeSet<Stri
 
 /// A replacement at this exact argument site relies on the split stringization certificate.
 pub const STRINGIZED_SPLIT_NOTE: &[u8] = b"stringized split certificate";
+
+/// The name at this exact site declares its entity unqualified in the reader
+/// that sends the note (WP-579), so no reader may write a qualifier there.
+pub const DECLARING_HEAD_NOTE: &[u8] = b"declaring head";
 
 pub(super) const LOOKUP_BLOCKER_NOTE: &str = "lookup waits for opening: ";
 
@@ -864,7 +874,7 @@ pub fn lookup_retries(
         .iter()
         .filter_map(|r| {
             if r.cause != Cause::SiteRefused
-                || !matches!(r.reason, Reason::SpellRejected | Reason::DeclaratorPlacementUnknown)
+                || !waits_for_openings(r.reason)
                 || r.macro_site.is_some()
             {
                 return None;
@@ -1172,16 +1182,19 @@ mod tests {
 
         // DeclaratorPlacementUnknown also defers behind a macro-body opening
         // refusal, while keeping the EditSet refused.
-        set.refusals[1].reason = Reason::DeclaratorPlacementUnknown;
-        let retries = lookup_retries(&set, &empty, &empty);
-        assert_eq!(retries, BTreeMap::from([(lookup, vec![opening])]));
-        let deferred: BTreeSet<Place> = retries.keys().copied().collect();
-        let cured = DirectiveContests::default();
-        let pins = collect_refusal_pins_deferring(&set, &cured, &deferred);
-        assert!(pins.has_blocking_refusal, "deferred refusal still blocks publication");
-        assert!(pins.pin_keys.contains(&key(b"a")));
-        let by_class = pins_by_class_deferring(&set, &cured, &deferred);
-        assert!(!by_class.classes.contains_key(Reason::DeclaratorPlacementUnknown.name()));
+        // WP-579: so does any other name that declares its entity.
+        for reason in [Reason::DeclaratorPlacementUnknown, Reason::TagDeclares] {
+            set.refusals[1].reason = reason;
+            let retries = lookup_retries(&set, &empty, &empty);
+            assert_eq!(retries, BTreeMap::from([(lookup, vec![opening])]));
+            let deferred: BTreeSet<Place> = retries.keys().copied().collect();
+            let cured = DirectiveContests::default();
+            let pins = collect_refusal_pins_deferring(&set, &cured, &deferred);
+            assert!(pins.has_blocking_refusal, "deferred refusal still blocks publication");
+            assert!(pins.pin_keys.contains(&key(b"a")));
+            let by_class = pins_by_class_deferring(&set, &cured, &deferred);
+            assert!(!by_class.classes.contains_key(reason.name()));
+        }
     }
 
     #[test]

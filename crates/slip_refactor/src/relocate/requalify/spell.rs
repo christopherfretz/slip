@@ -38,7 +38,7 @@
 use slip_digest::query::Keys;
 use slip_digest::spelling::{Requirement, definition_set_key, definition_set_key_after_move};
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind};
+use slip_kiln::kiln::ast::decl::{DeclKind, FriendTarget};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
     QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, RefRole, RouteKind, WrittenRef,
@@ -971,8 +971,10 @@ pub(super) fn function_or_variable_declarator(ast: &Ast, id: WrittenRefId) -> bo
 /// name has no qualifier form. Read from Kiln's records alone: the row's
 /// role and qualifier, and the declaration written there.
 ///
-/// A friend's declarator names an entity of another scope and a use
-/// (`class S *p;`) has no declaration of its own, so neither is one. A
+/// The declarator of a friend that is only declared names an entity of another
+/// scope, and a use (`class S *p;`) has no declaration of its own, so neither
+/// is one. A friend function defined where it is declared is one: its name
+/// must be unqualified ([class.friend]/6). A
 /// specialization written in another namespace than its template's (through
 /// a using-directive) finds the template by lookup, so its name can need a
 /// qualifier.
@@ -988,9 +990,7 @@ pub(super) fn declares_unqualified(ast: &Ast, id: WrittenRefId) -> bool {
     match row.role {
         RefRole::Redecl => true,
         RefRole::Elaborated => {
-            let written = ast.decls.get(declared);
-            !matches!(written.kind(), DeclKind::Friend | DeclKind::FriendTemplate)
-                && written.misc().friend() == FriendKind::None
+            ast.decls.get(declared).kind() != DeclKind::Friend || defines_friend(ast, declared)
         }
         RefRole::SpecTarget => {
             let lexical = ast.decls.lexical_ctx(declared).map(|c| ast.enclosing_namespace(c));
@@ -998,6 +998,16 @@ pub(super) fn declares_unqualified(ast: &Ast, id: WrittenRefId) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether the `Friend` declaration `friend` holds the definition of the
+/// function or function template it befriends.
+fn defines_friend(ast: &Ast, friend: DeclId) -> bool {
+    let FriendTarget::Decl(target) = slip_kiln::written::friend_target(ast, friend) else {
+        return false;
+    };
+    let function = ast.template_info(target).and_then(|t| t.pattern).unwrap_or(target);
+    ast.definition(function) == Some(function)
 }
 
 /// Verifies that `target`'s projected namespace path in `session` matches
@@ -3262,6 +3272,10 @@ mod declaring_tests {
             "namespace n { class S; class @S; }",
             "namespace n { enum E : int; enum @E : int; }",
             "namespace n { template<class T> struct V; template<class T> struct @V; }",
+            // A friend defined where it is declared.
+            "namespace n { int f(); class K { friend int @f() { return 1; } }; }",
+            "namespace n { class K; int f(K); class K { friend inline int @f(K) { return 1; } }; }",
+            "namespace n { template<class T> int f(T); class K { template<class T> friend int @f(T) { return 1; } }; }",
         ] {
             assert_eq!(row(source), Some((RefRole::Elaborated, true, true, true)), "{source}");
         }
@@ -3283,7 +3297,7 @@ mod declaring_tests {
         // Uses.
         no("namespace n { class S; class @S *p; }", RefRole::Type, true, false);
         no("namespace n { class S; @S *p; }", RefRole::Type, true, false);
-        // A friend belongs to another scope.
+        // A friend which is only declared belongs to another scope.
         no(
             "namespace n { class S; class K { friend class @S; }; }",
             RefRole::Elaborated,
@@ -3296,6 +3310,15 @@ mod declaring_tests {
             true,
             true,
         );
+        for source in [
+            "namespace n { template<class T> int f(T); class K { template<class T> friend int @f(T); }; }",
+            "namespace n { template<class T> struct V; class K { template<class T> friend struct @V; }; }",
+            // The definition stands elsewhere.
+            "namespace n { int f(); class K { friend int @f(); }; int f() { return 1; } }",
+            "namespace n { int f() { return 1; } class K { friend int @f(); }; }",
+        ] {
+            no(source, RefRole::Elaborated, true, true);
+        }
         // A directive reaches a template of another namespace. Clang
         // accepts all three without a qualifier.
         for source in [
