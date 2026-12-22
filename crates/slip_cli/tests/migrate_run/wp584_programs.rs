@@ -1101,8 +1101,8 @@ int k() { return llvm::kk() - 7; }"#)], NoImage),
 /// The target of a `using namespace` is found through another directive, in
 /// each way a program can write that. What cannot be written is skipped and
 /// listed. No reader is frozen for it, and no run fails.
-fn directives(wanted: Directive) {
-    for (name, shared, body, own, end) in DIRECTIVES.iter().filter(|row| row.4 == wanted) {
+fn directives(wanted: &Directive) {
+    for (name, shared, body, own, end) in DIRECTIVES.iter().filter(|row| row.4 == *wanted) {
         let (files, main) = ([*shared, *own].concat(), format!("#include \"a.h\"\n{body}\n"));
         let options = ["--judged-control", "--from", "llvm::sys", "--to", "llvm::msys"];
         let tag = format!("wp584-directive-{name}");
@@ -1124,17 +1124,17 @@ fn directives(wanted: Directive) {
 
 #[test]
 fn wp584_a_directive_that_can_follow_its_target_is_published() {
-    directives(Moves);
+    directives(&Moves);
 }
 
 #[test]
 fn wp584_a_directive_that_cannot_follow_its_target_freezes_no_reader() {
-    directives(Rejected);
+    directives(&Rejected);
 }
 
 /// Already the first image cannot be built. That is an answer about these
 /// edits and no failure of the run.
 #[test]
 fn wp584_a_first_image_that_cannot_be_built_ends_the_run_with_the_reason() {
-    directives(NoImage);
+    directives(&NoImage);
 }

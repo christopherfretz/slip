@@ -221,9 +221,11 @@ impl Experiment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::case_scratch::Scratch;
+
     #[test]
     fn generated_exact_files_only() {
-        let dir = std::env::temp_dir().join(format!("generated-owned-{}", std::process::id()));
+        let dir = Scratch::in_temp("generated-owned").unwrap();
         fs::create_dir_all(dir.join("build/include")).unwrap();
         fs::create_dir_all(dir.join("build/lib/IR")).unwrap();
         let root = dir.canonicalize().unwrap();
@@ -248,6 +250,5 @@ mod tests {
             assert!(read_manifest(&root, bad, &[]).is_err(), "{bad}");
         }
         assert!(read_manifest(&root, a, &[root.join("build/include")]).is_err());
-        fs::remove_dir_all(dir).unwrap();
     }
 }
