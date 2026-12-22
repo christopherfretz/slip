@@ -127,6 +127,7 @@ fn shard_with(edits: Edits) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 
@@ -219,6 +220,7 @@ fn sample_set() -> EditSet {
         },
         pins: Vec::new(),
         residue: Vec::new(),
+        flat: None,
     }
 }
 

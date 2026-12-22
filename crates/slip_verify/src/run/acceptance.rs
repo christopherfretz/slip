@@ -67,10 +67,15 @@ pub enum Reason {
     /// `tier_rule` applies to the observer, and the tier would waive every
     /// other finding (`verify.outcome.consequence_only`). A label: it never
     /// accepts, and the observer stays `not_accepted`; the build and the
-    /// tests judge the candidate (`--candidate-patch`). Its limit: it
-    /// names the entity, not the edit, so an undeclared change in the
-    /// same entity as a declared one is labelled too.
+    /// tests judge the candidate (`--candidate-patch`).
     Consequence { n: u64, only: bool },
+    /// Rule S (§4.5, WP-291) accepted `n` `derived_changed` findings of
+    /// the observer: each is a specialisation's definition whose pattern
+    /// holds a declared site, compared holed at the site and otherwise
+    /// equal (counter `verify.sites.accepted`). What the site's new
+    /// expression does in the specialisation is what the build and the
+    /// tests judge: the observer is by outcome at best, never strict.
+    DeclaredSite { n: u64 },
     /// `n` strict findings from notes (`--strict-names`, `--strict-strings`).
     Notes { n: u64 },
     /// The tier refused the observer: its rule (`r1` to `r5`, or `inputs`,
@@ -113,6 +118,7 @@ impl Reason {
         match self {
             Reason::Finding { .. } => "finding",
             Reason::Consequence { .. } => "consequence",
+            Reason::DeclaredSite { .. } => "declared_site",
             Reason::Notes { .. } => "notes",
             Reason::TierRule { .. } => "tier_rule",
             Reason::Coverage { .. } => "coverage",
@@ -137,7 +143,9 @@ impl Reason {
                 m.push(("n", uv(*n)));
                 m.push(("only", Value::Bool(*only)));
             }
-            Reason::Notes { n } | Reason::StringsChanged { n } => m.push(("n", uv(*n))),
+            Reason::Notes { n } | Reason::StringsChanged { n } | Reason::DeclaredSite { n } => {
+                m.push(("n", uv(*n)));
+            }
             Reason::TierRule { rule } => m.push(("rule", Value::Str(rule.clone()))),
             Reason::Coverage { state } => m.push(("state", Value::Str(state.name().to_owned()))),
             Reason::Stale { rule } => m.push(("rule", uv(*rule))),
@@ -420,8 +428,9 @@ impl Report {
                 } else {
                     Tier::NotAccepted
                 };
-                if let Some(n) = strings {
-                    reasons.push(Reason::StringsChanged { n });
+                reasons.extend(strings.map(|n| Reason::StringsChanged { n }));
+                if let Some(&n) = self.sites_by_outcome.get(&pos).filter(|_| in_outcome) {
+                    reasons.push(Reason::DeclaredSite { n });
                 }
                 if tier == Tier::NotAccepted
                     && let Some(&sites) = self.string_qualified.get(&pos)

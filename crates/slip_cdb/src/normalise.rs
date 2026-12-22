@@ -301,7 +301,7 @@ fn is_removed(argument: &str) -> bool {
 }
 
 /// §5 step 4, except `-v`, which depends on the inputs.
-fn is_action(option: &str) -> bool {
+pub(crate) fn is_action(option: &str) -> bool {
     ACTIONS.contains(&option) || ACTION_PREFIXES.iter().any(|p| option.starts_with(p))
 }
 

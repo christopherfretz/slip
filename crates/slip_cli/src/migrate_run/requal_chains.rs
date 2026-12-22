@@ -130,6 +130,7 @@ mod tests {
             insertions: SetInsertions::default(),
             pins: vec![],
             residue: vec![],
+            flat: None,
         }
     }
 

@@ -173,6 +173,7 @@ impl Tree {
             transform,
             post,
             files: None,
+            base_image: None,
         }
     }
 
@@ -688,6 +689,34 @@ fn s5_1_loading_an_included_overlay_file() {
     // The same job again (the task keeps the overlay): the same bytes.
     let again = tree.verify_task(&o, ovly, declared).unwrap();
     assert_eq!(again.to_bytes(), shard.to_bytes());
+}
+
+// WP-483: the initial parse sees the disk v.h. Only the final loading
+// iteration sees the declaration in its blob. Localise on that unit,
+// including the disk-only input w.h in G3.
+#[test]
+fn localisation_uses_the_final_overlay_unit() {
+    let tree = Tree::new("overlay-trace");
+    let (o, _, declared) = tree.map_c();
+    let mut overlay = tree.include_overlay(&[]);
+    let header = b"#define V 1\n\nint added_in_overlay = 4;\n";
+    let i = overlay.find(&tree.path("v.h")).unwrap();
+    overlay.files[i].post = content(header);
+    let id = tree.put_overlay(&overlay, &[C_POST.as_bytes(), header]);
+    let before = slip_kiln::observer_frontend_runs();
+    let shard = tree.verify_task(&o, id, declared).unwrap();
+    assert_eq!(
+        slip_kiln::observer_frontend_runs() - before,
+        2,
+        "one loading retry, no trace parse"
+    );
+    assert_eq!(kind(&shard), VerdictKind::Mismatch, "{}", reason(&shard));
+    assert_eq!(counter(&shard, "verify.reparsed"), Some(1));
+    let findings = &shard.verdict.as_ref().unwrap().findings;
+    let f = findings.iter().find(|f| f.name == "added_in_overlay").unwrap();
+    let site = &f.location.as_ref().unwrap().post;
+    assert_eq!(site.file, tree.path("v.h"));
+    assert_eq!(site.line, 3);
 }
 
 // spec/verify.md §5.3 O1 and O2, §5.1 "Loading": a subject file changed on
