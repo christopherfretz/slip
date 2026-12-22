@@ -88,7 +88,9 @@ pub struct Control<I, E> {
     pub image: I,
     pub id: ImageId,
     pub judgment: Rc<Judgment<E>>,
-    /// The units whose trials passed and that no later unit replaced.
+    /// The units whose trials passed, without the parts that a later unit
+    /// replaced or withdrew. Their steps and inserts are those that the image
+    /// has and the first image had not.
     pub accepted: BTreeSet<UnitId>,
 }
 
@@ -153,6 +155,11 @@ pub trait Driver {
         control: &Control<Self::Image, Self::Evidence>,
         ledger: &Ledger,
     ) -> Result<Vec<Unit>, Self::Error>;
+    /// Apply these units, in order, to the control's image and change nothing
+    /// else. A step takes the place of the accepted step at its site. A withdrawal
+    /// removes its target alone. The other parts of the unit that brought the
+    /// replaced step or the target stay in the image, and so they stay in
+    /// `Control::accepted`.
     fn project(
         &mut self,
         control: &Control<Self::Image, Self::Evidence>,
@@ -162,6 +169,8 @@ pub trait Driver {
     /// two are then tried as one unit, also on an unchanged control. This is
     /// the one way back for a refuted unit before a file of its readers
     /// changed.
+    /// If the control moved since the trial, this is asked only if every
+    /// harmed and every helped reader still sees the bytes of that trial.
     /// These rows have been proved on the isolated unit, never on the control.
     fn compound(
         &mut self,
@@ -254,9 +263,10 @@ pub struct Outcome<I, E> {
     pub states: Vec<State>,
     pub stop: Stop,
     pub forward_stop: &'static str,
-    /// Empty if published. Else the readers that the control's judgments
-    /// reject, those whose two answers for one identity differ and the one
-    /// whose single check ended the search.
+    /// Empty if published, and the whole set if the budget was zero. Else the
+    /// readers that a whole judgment of the control rejects, also if a check
+    /// reconciled them later, those whose two answers for one identity differ
+    /// and the one whose single check ended the search.
     pub failure_readers: Readers,
 }
 

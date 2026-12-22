@@ -13,7 +13,8 @@ type ResultOf<D> =
 // A refuted unit that also helped a reader. The request for an extra repair
 // is about the image with this unit, never the control. Other halves may
 // advance the control before the next generation. Retain the actual bytes, to
-// check that the readers would still see them before exposing their rows.
+// check that every harmed and every helped reader would still see them before
+// exposing their rows.
 struct Useful {
     unit: Unit,
     control: ImageId,
@@ -212,16 +213,16 @@ impl<D: Driver> Search<'_, D> {
     /// can be published only if a whole judgment of exactly this image, not
     /// one put right by a one-reader check, accepted every reader.
     fn finish(&mut self, control: &Current<D>) {
-        if self.contradicted {
-            self.out.failure_readers.extend(control.rejected());
-            return;
-        }
-        // A check that failed ended the search but says nothing of the
-        // control. Its reader is named unless the control is published.
         let mut rejected = control.rejected();
         if let Some(readers) = self.reconciled.get(&control.id) {
             rejected.extend(readers);
         }
+        if self.contradicted {
+            self.out.failure_readers.extend(rejected);
+            return;
+        }
+        // A check that failed ended the search but says nothing of the
+        // control. Its reader is named unless the control is published.
         if !rejected.is_empty() {
             self.out.failure_readers.extend(rejected);
             if matches!(self.out.forward_stop, "nothing_to_propose" | "rounds_without_judgment") {
@@ -459,13 +460,11 @@ impl<D: Driver> Search<'_, D> {
         let mut residual = Vec::new();
         for unit in batch {
             if let Some(readers) = charged.remove(&unit.deltas) {
-                if unit.deltas.is_disjoint(&self.out.ledger.compounded)
-                    && let Some(improved) =
-                        matching[&unit.deltas].intersection(&trial.improved).next()
-                {
+                let helped: Readers =
+                    matching[&unit.deltas].intersection(&trial.improved).copied().collect();
+                if !helped.is_empty() && unit.deltas.is_disjoint(&self.out.ledger.compounded) {
                     let inputs = readers
-                        .iter()
-                        .chain([improved])
+                        .union(&helped)
                         .flat_map(|id| answer.readers[id].inputs.iter())
                         .map(|path| (path.clone(), full.get(path).copied()))
                         .collect();
