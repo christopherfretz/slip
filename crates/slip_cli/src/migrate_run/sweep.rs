@@ -1043,7 +1043,10 @@ impl Projection {
             self.evidence.push(record);
             self.explain.push_str(&line);
         }
-        let report = self.report(counts.passes.len() as u64, terminal, &held);
+        // An abandoned attempt still reports its shared resets alongside
+        // its pins. It contributes no holds to the published census.
+        let observed = if winner.is_some() { &held } else { &self.held };
+        let report = self.report(counts.passes.len() as u64, terminal, observed);
         ResultOfPass {
             created: winner.as_ref().map(|w| self.trials.created(&w.set)).unwrap_or_default(),
             winner,

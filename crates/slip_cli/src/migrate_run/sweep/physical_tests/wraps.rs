@@ -559,4 +559,6 @@ fn wp465_only_shared_holds_feed_the_next_comparison_and_the_report() {
     // base. Neither can keep a reselected subject in the final record.
     assert!(p.ladders.advance(&second));
     check(&p, &[]);
+    p.release_selected();
+    assert!(p.held.is_empty());
 }
