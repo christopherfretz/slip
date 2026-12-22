@@ -3,6 +3,7 @@
 use super::*;
 mod wp528;
 mod wp534;
+mod wp544;
 use slip_model::migrate::MigrateRule;
 
 mod incomplete;

@@ -75,7 +75,10 @@ fn wp544_only_the_judged_image_reads_the_written_header() {
     let mut after = frame(&[0, 1]);
     after.rejected.insert(A);
     let doc = document(&BTreeSet::from([A]), &after, Some((1, &before)), &[trial(4)]);
+    assert_eq!(doc.get("regressions"), Some(&Value::Int(1)));
+    assert_eq!(doc.get("regression_without_difference"), Some(&Value::Int(0)));
     assert_eq!(doc.get("single_suspect"), Some(&Value::Int(1)));
+    assert_eq!(doc.get("largest_suspect_set"), Some(&Value::Int(1)));
     let r = &rows(&doc, "readers")[0];
     assert_eq!(rows(r, "inputs"), [Value::Int(0), Value::Int(1)]);
     assert_eq!(rows(r, "suspects"), [Value::Int(0)]);
@@ -87,7 +90,10 @@ fn wp544_regression_without_difference_even_if_the_control_read_the_write() {
     let mut after = frame(&[0, 2]);
     after.rejected.insert(A);
     let doc = document(&BTreeSet::from([A]), &after, Some((1, &before)), &[trial(4)]);
+    assert_eq!(doc.get("regressions"), Some(&Value::Int(1)));
     assert_eq!(doc.get("regression_without_difference"), Some(&Value::Int(1)));
+    assert_eq!(doc.get("single_suspect"), Some(&Value::Int(0)));
+    assert_eq!(doc.get("largest_suspect_set"), Some(&Value::Int(0)));
     let r = &rows(&doc, "readers")[0];
     assert_eq!(r.get("error").unwrap().as_str(), Some("regression_without_difference"));
     assert!(rows(r, "suspects").is_empty());
