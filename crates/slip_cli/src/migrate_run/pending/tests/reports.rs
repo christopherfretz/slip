@@ -402,3 +402,25 @@ fn wp553_pass_one_gives_the_same_verdict_from_both_survey_lookups() {
         }
     });
 }
+
+/// Probe helper: one verified reader whose section 44 lists `causes`.
+pub(super) fn zz_causes(
+    store: &Store,
+    sites: Digest,
+    survey: Survey,
+    causes: &[&str],
+) -> Option<Comparison> {
+    let image = image(16, 16, 0);
+    let declared = declared();
+    let mut row = shard(
+        &Reader { sites: Some(sites), pending: Some("skipped"), ..VERIFIED },
+        declared.rules_id(),
+    );
+    row.ownership_pending.as_mut().unwrap().causes =
+        causes.iter().map(ToString::to_string).collect();
+    row.validate().unwrap();
+    let mut report = report(&[], &image);
+    let pre = Some(MapShard::Read { status: Status::Ok, id: PRE });
+    report.add_at(0, &row.observer, b"/a.cpp", Some(&row), pre);
+    classify(store, |_| Some(survey), &report, &image).unwrap()
+}

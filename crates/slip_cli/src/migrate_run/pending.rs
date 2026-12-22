@@ -367,6 +367,7 @@ pub(super) fn summary(gate: Option<&GateRecord>) -> Vec<(&'static str, Value)> {
 #[cfg(test)]
 mod tests {
     mod reports;
+    mod zz_review_392r6_files;
 
     use super::*;
     use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
