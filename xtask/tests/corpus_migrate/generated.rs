@@ -429,3 +429,6 @@ fn a_failed_fold_has_an_inventory_and_no_census() {
     let doc = read_json(&targets::result_path(&corpus.fx.root, "own.child"));
     assert_eq!(get_field(&doc, "generated_census"), Some(&Value::Null));
 }
+
+#[path = "zz_generated_reads.rs"]
+mod zz_generated_reads;

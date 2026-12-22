@@ -10,6 +10,9 @@ use slip_model::{Command, FileRef, Found, FoundPlace, Language, Origin, Outcome}
 use slip_model::json;
 
 use super::*;
+
+#[path = "zz_audit_conditions.rs"]
+mod zz_audit_conditions;
 use crate::case_scratch::Scratch;
 
 pub(crate) fn corpus(name: &str) -> Corpus {

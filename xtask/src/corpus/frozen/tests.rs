@@ -1,6 +1,9 @@
 use slip_model::overlay::OverlayFile;
 
 use super::*;
+
+#[path = "zz_unseen_compile.rs"]
+mod zz_unseen_compile;
 use crate::case_scratch::Scratch;
 use crate::corpus::Corpus;
 use crate::corpus::build_env::Jobserver;
