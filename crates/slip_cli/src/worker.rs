@@ -1418,6 +1418,7 @@ fn map_shard_migrate_plan(
                 .chain(census)
                 .chain(written.map(|rows| ("written", rows)))
             {
+                // test-scratch: one case owner: the CLI test supplies a private output tree.
                 let tmp = dir.join(format!(".{}.{kind}.{}.tmp", observer.id, std::process::id()));
                 let dst = dir.join(format!("{}.{kind}", observer.id));
                 std::fs::write(&tmp, &encoded)

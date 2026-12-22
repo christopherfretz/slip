@@ -77,6 +77,11 @@ impl Trials {
         self.exhausted.insert(at.clone());
     }
 
+    #[cfg(test)]
+    pub(super) fn test_forwarder(slot: Site, keys: [Digest; 2]) -> Self {
+        Self { created: [(slot, ("forwarder", keys))].into(), ..Self::default() }
+    }
+
     pub fn sources(&self) -> impl Iterator<Item = (&Site, &'static str, Digest)> {
         self.created
             .iter()

@@ -53,6 +53,14 @@ impl Creations {
         Ok(self)
     }
 
+    #[cfg(test)]
+    pub(super) fn lose_insertion_rank(&mut self) {
+        for source in self.0.values_mut() {
+            let Site::Insert(slot) = &mut source.site else { panic!() };
+            slot.rank += 1;
+        }
+    }
+
     pub fn retain_live(&mut self, flat: &EditSet) {
         self.0.retain(|_, source| live(flat, source.pass, &source.site));
     }
@@ -211,6 +219,85 @@ mod tests {
         };
         let next = OverlayFile { path, pre: banked, post: banked, spans: vec![] };
         (Creations([(KEY, source)].into()), flat, prior, next)
+    }
+
+    #[test]
+    fn wp530_only_one_live_insertion_in_the_exact_next_input_covers_a_reading() {
+        let (created, mut flat, prior, mut next) = import();
+        let kept = |flat: &EditSet, next: &OverlayFile| {
+            created.local_reading(flat, &prior, next, (19, 24), (19, 24))
+        };
+        assert!(kept(&flat, &next));
+        // A byte-for-byte Keep, but in a different input of the same size.
+        next.pre.content = Digest([8; 32]);
+        next.post = next.pre;
+        assert!(!kept(&flat, &next));
+        next.pre = prior.post;
+        next.post = prior.post;
+        assert!(kept(&flat, &next));
+
+        // Preserve the valid origin at the end. Another contributor
+        // prevents assigning this entire span to the forwarder.
+        let origins = &mut flat.flat.as_mut().unwrap().provenance[0].origins;
+        let mut other = origins[0];
+        other.insertion.as_mut().unwrap().rank = 1;
+        assert!(other < origins[0]);
+        origins.insert(0, other);
+        assert!(!kept(&flat, &next));
+    }
+
+    const SHADOW: Digest = Digest([9; 32]);
+    const SHADOW_UNIT: Digest = Digest([10; 32]);
+
+    fn forwarder(flat: &EditSet) -> crate::migrate_run::repairs::Trials {
+        let origin = flat.flat.as_ref().unwrap().provenance[0].origins[0];
+        crate::migrate_run::repairs::Trials::test_forwarder(physical(flat, origin), [KEY, SHADOW])
+    }
+
+    #[test]
+    fn wp530_same_slot_in_another_pass_cannot_supply_a_creation() {
+        let (_, flat, _, _) = import();
+        let trial = forwarder(&flat);
+        let links = BTreeSet::from([(KEY, UNIT), (SHADOW, SHADOW_UNIT)]);
+        let keys = BTreeSet::from([KEY, SHADOW]);
+        let advance = |pass| Creations::default().advance(pass, &flat, &trial, &keys, &links);
+        let created = advance(1).unwrap();
+        assert_eq!(created.units(), [UNIT, SHADOW_UNIT].into());
+        assert_eq!(created.keys(), keys);
+        assert_eq!(advance(2).err(), Some(format!("pass 2: no insertion for created key {KEY}")));
+    }
+
+    #[test]
+    fn wp530_two_post_image_units_cannot_identify_one_created_key() {
+        let (_, flat, _, _) = import();
+        let trial = forwarder(&flat);
+        let links = [(KEY, UNIT), (KEY, Digest([8; 32])), (SHADOW, SHADOW_UNIT)].into();
+        let got = Creations::default().advance(1, &flat, &trial, &[KEY, SHADOW].into(), &links);
+        assert_eq!(
+            got.err(),
+            Some(format!("pass 1: no unique post-image unit for created key {KEY}"))
+        );
+    }
+
+    #[test]
+    fn wp530_an_earlier_key_and_unit_must_still_agree() {
+        let (created, mut flat, _, _) = import();
+        let trial = forwarder(&flat);
+        let origins = &mut flat.flat.as_mut().unwrap().provenance[0].origins;
+        origins.push(ProvenanceSite { pass: 2, ..origins[0] });
+        let keys = BTreeSet::from([KEY, SHADOW]);
+        let advance = |unit| {
+            let links = [(KEY, unit), (SHADOW, SHADOW_UNIT)].into();
+            created.clone().advance(2, &flat, &trial, &keys, &links)
+        };
+        let carried = advance(UNIT).unwrap();
+        assert_eq!(carried.0[&KEY].pass, 1);
+        assert_eq!(carried.0[&SHADOW].pass, 2);
+        let other = Digest([8; 32]);
+        assert_eq!(
+            advance(other).err(),
+            Some(format!("pass 2: created unit {other} conflicts with pass 1 key {KEY}"))
+        );
     }
 
     #[test]
