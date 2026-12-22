@@ -191,6 +191,36 @@ fn check_opening_pins(class: &str, source: &str, summary: &Value) {
     assert_eq!(pins[0].get("verify_round"), blame[0].get("verify_round"));
 }
 
+/// The offers for `S` in `sizeof(S)`, by the declaration of `S` that it finds.
+fn check_tag_declares(source: &str, result: &Value) {
+    let (sites, pins) = (rows(result, "sites"), rows(result, "pins"));
+    let passes = rows(result, "blame");
+    let offset = source.find("sizeof(S)").unwrap() + "sizeof(".len();
+    if source.find("struct S;").unwrap() < offset {
+        // WP-557. Kiln WP-5497 records the declaration that lookup
+        // finds, the second S. It stays with f, so S is kept as
+        // written and has no offer.
+        let used = sites.iter().find(|s| get_u64(s, "lo") == Some(offset as u64)).unwrap();
+        assert_eq!(rows(used, "classes"), [Value::Str("unedited".into())]);
+        assert_eq!(get_u64(used, "candidates"), Some(0));
+        assert!(passes.iter().all(|p| get_field(p, "unobserved_writes").is_none()));
+        assert!(pins.is_empty());
+    } else {
+        // WP-471. The two offers for S in sizeof(S) have no
+        // observable binding. Neither absence can authorize a pin:
+        // the one pin comes from the error of the third pass.
+        for pass in &passes[..2] {
+            assert_eq!(get_u64(pass, "sites_refuted"), Some(0));
+            let discarded = rows(pass, "unobserved_writes");
+            assert_eq!(discarded.len(), 1);
+            assert_eq!(get_u64(&discarded[0], "lo"), Some(offset as u64));
+        }
+        assert_eq!(get_u64(&passes[2], "sites_refuted"), Some(1));
+        assert_eq!(pins.len(), 1);
+        assert_eq!(get_u64(&pins[0], "verify_round"), get_u64(&passes[2], "verify_round"));
+    }
+}
+
 #[test]
 fn wp463_former_refusals_are_sites() {
     let cases = [
@@ -208,6 +238,11 @@ int main() {return legacy::stay();}", "stay legacy::a\nstay legacy::stay\n"),
         // alone would leave sizeof looking at an incomplete type.
         ("tag_declares", "namespace legacy {struct S {}; }
 namespace legacy { struct S; int f(){return sizeof(S)-1;} }
+#define namespace namespace
+int main(){return legacy::f();}", "stay legacy::f\n"),
+        // The same with the second S after its use, which finds the definition.
+        ("tag_declares", "namespace legacy {struct S {}; }
+namespace legacy { int f(){return sizeof(S)-1;} struct S; }
 #define namespace namespace
 int main(){return legacy::f();}", "stay legacy::f\n"),
         ("stay_not_honoured", "namespace legacy {
@@ -250,17 +285,7 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
         check_opening_pins(class, source, &summary);
         assert_eq!(get_u64(&summary, "pins_added"), Some(pins.len() as u64));
         if class == "tag_declares" {
-            // WP-471. The two offers for S in sizeof(S) have no
-            // observable binding. Neither absence can authorize a pin.
-            let passes = rows(result, "blame");
-            for pass in &passes[..2] {
-                assert_eq!(get_u64(pass, "sites_refuted"), Some(0));
-                let discarded = rows(pass, "unobserved_writes");
-                assert_eq!(discarded.len(), 1);
-                let offset = source.find("sizeof(S)").unwrap() + "sizeof(".len();
-                assert_eq!(get_u64(&discarded[0], "lo"), Some(offset as u64));
-            }
-            assert!(pins.is_empty());
+            check_tag_declares(source, result);
         }
         for pin in pins {
             if get_field(pin, "unit") == Some(&Value::Bool(true)) {
