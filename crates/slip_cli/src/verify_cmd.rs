@@ -252,9 +252,8 @@ pub(crate) fn verify_pass(
     }
     let diagnostics = diagnostic_dir(store, &mut worker.args, migration || evidence.is_some());
     let extra = JobExtra {
-        transform: None,
         post: Some(Post { pre: pre_round, declared: declared_id, image: image.to_post() }),
-        files: None,
+        ..JobExtra::default()
     };
 
     let summary = match pool::run_with(
@@ -751,6 +750,7 @@ mod tests {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            base_image: None,
         }
         .to_bytes()
     }

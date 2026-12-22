@@ -101,6 +101,7 @@ fn apply_edits(pre: &str, mut edits: Vec<Edit>, mut inss: Vec<InsertEdit>) -> (S
         },
         pins: Vec::new(),
         residue: Vec::new(),
+        flat: None,
     };
     set.validate().unwrap_or_else(|e| panic!("invalid set: {e}"));
     let id = formats::content_id(&set.to_bytes()).unwrap();

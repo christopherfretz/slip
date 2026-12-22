@@ -24,6 +24,44 @@ use crate::build::read_checked;
 /// Spelled text that landed: `[lo, hi)` in the bytes it is part of, and its key.
 pub(crate) type Landing = (u64, u64, KeyId);
 
+/// Metadata of a non-literal piece carried through [`Expansion`] and [`settle`]
+/// when flattening an edit set with insertions (`spec/edits.md` §8, M4; WP-464).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PieceTag {
+    Spelled { key: KeyId },
+    Identifier { key: Option<KeyId> },
+    Dependent { was: Vec<u8> },
+}
+
+/// One tagged non-literal piece landing `[lo, hi)` in an [`Expansion`]'s bytes.
+pub(crate) type TaggedPiece = (u64, u64, PieceTag);
+
+/// One settled root span emitted by [`Work::post_image_settled`] for flat-edit
+/// construction.
+#[derive(Clone, Debug)]
+pub(crate) struct SettledSpan {
+    pub span: OverlaySpan,
+    /// Layout node indices (`< lay.edits()` replace, `>= lay.edits()` insert)
+    /// absorbed into this span, in layout order.
+    pub nodes: Vec<usize>,
+    /// True iff any insertion mark contributed to this span.
+    pub has_insertions: bool,
+}
+
+/// Internal return tuple of [`Work::post_image_inner`].
+type PostImageInner = (Expansion, Vec<SettledSpan>, BTreeMap<usize, bool>);
+
+/// Settled post-image of one file with preserved piece tags and span origins,
+/// produced by [`Work::post_image_settled`] through the exact [`settle`] path.
+#[derive(Clone, Debug)]
+pub(crate) struct SettledFile {
+    pub bytes: Vec<u8>,
+    pub tags: Vec<TaggedPiece>,
+    pub spans: Vec<SettledSpan>,
+    /// For each insertion node settled in this file, whether `settle` wrote it inline.
+    pub inline_inserts: BTreeMap<usize, bool>,
+}
+
 /// An expansion, or the text of a range: its bytes, (when insertions are
 /// present) its landings, ascending, and the marks of the runs of insertions
 /// written in it.
@@ -47,6 +85,8 @@ pub(crate) type Landing = (u64, u64, KeyId);
 pub(crate) struct Expansion {
     pub bytes: Vec<u8>,
     pub spells: Vec<Landing>,
+    /// Non-literal piece landings tracked only when `Work::track_pieces` is on.
+    pub tags: Vec<TaggedPiece>,
     marks: Vec<(usize, Mark)>,
     /// Whether [`Self::push_bytes`] or [`Self::append`] wrote a line break
     /// (`\n` or `\r`). Kept as they write, so an expansion is never scanned
@@ -174,6 +214,9 @@ impl Expansion {
         let shift = self.bytes.len();
         self.spells.extend(
             other.spells.iter().map(|&(lo, hi, k)| (lo + shift as u64, hi + shift as u64, k)),
+        );
+        self.tags.extend(
+            other.tags.iter().map(|(lo, hi, t)| (lo + shift as u64, hi + shift as u64, t.clone())),
         );
         self.marks.extend(other.marks.iter().map(|&(at, m)| (at + shift, m)));
         self.bytes.extend_from_slice(&other.bytes);
@@ -312,9 +355,12 @@ impl Expansion {
         }
         let sp_lo = self.spells.partition_point(|l| l.0 < s as u64);
         let sp_hi = self.spells.partition_point(|l| l.0 < e as u64);
+        let tg_lo = self.tags.partition_point(|l| l.0 < s as u64);
+        let tg_hi = self.tags.partition_point(|l| l.0 < e as u64);
         let mut bytes = Vec::with_capacity(e - s);
         let mut marks = Vec::with_capacity(b_close + 1 - a);
         let mut spells = Vec::with_capacity(sp_hi - sp_lo);
+        let mut tags = Vec::with_capacity(tg_hi - tg_lo);
         marks.push((s, Mark::Open));
         for it in &items {
             let (lo, hi) = it.bytes;
@@ -334,15 +380,22 @@ impl Expansion {
             let l1 = self.spells.partition_point(|l| l.0 < hi as u64);
             let shift = |x: u64| x - lo as u64 + at as u64;
             spells.extend(self.spells[l0..l1].iter().map(|&(x, y, k)| (shift(x), shift(y), k)));
+            let t0 = self.tags.partition_point(|l| l.0 < lo as u64);
+            let t1 = self.tags.partition_point(|l| l.0 < hi as u64);
+            tags.extend(
+                self.tags[t0..t1].iter().map(|(x, y, t)| (shift(*x), shift(*y), t.clone())),
+            );
             bytes.extend_from_slice(&self.bytes[lo..hi]);
         }
         marks.push((s + bytes.len(), Mark::Close));
         bytes.extend_from_slice(&self.bytes[gap_lo..gap_hi]);
         debug_assert_eq!(s + bytes.len(), e, "a run is its insertions");
         debug_assert_eq!(spells.len(), sp_hi - sp_lo, "every landing of the runs is in one");
+        debug_assert_eq!(tags.len(), tg_hi - tg_lo, "every piece tag of the runs is in one");
         self.bytes[s..e].copy_from_slice(&bytes);
         self.marks.splice(a..=b_close, marks);
         self.spells.splice(sp_lo..sp_hi, spells);
+        self.tags.splice(tg_lo..tg_hi, tags);
     }
 
     /// Writes `eol` again while a line splice is open at the end, so what
@@ -358,11 +411,12 @@ impl Expansion {
         Ok(())
     }
 
-    /// Copies `raw[from..to]` and the landings that start in it.
+    /// Copies `raw[from..to]` and the landings and piece tags that start in it.
     fn copy_raw(
         &mut self,
         raw: &Expansion,
         next_spell: &mut usize,
+        next_tag: &mut usize,
         (from, to): (usize, usize),
         limit: u64,
         path: &[u8],
@@ -384,12 +438,28 @@ impl Expansion {
             self.spells.push((at(lo), at(hi), k));
             *next_spell += 1;
         }
+        while let Some((lo, hi, tag)) = raw.tags.get(*next_tag) {
+            let (lo, hi) = (*lo, *hi);
+            if lo >= to as u64 && to < raw.bytes.len() {
+                break;
+            }
+            if hi > to as u64 {
+                return Err(ApplyError::Invalid(format!(
+                    "{}: piece text crosses the start or end of an insertion",
+                    String::from_utf8_lossy(path)
+                )));
+            }
+            let at = |x: u64| u64::try_from(x as i64 + shift).unwrap_or(u64::MAX);
+            self.tags.push((at(lo), at(hi), tag.clone()));
+            *next_tag += 1;
+        }
         Ok(())
     }
 }
 
-/// What [`settle`] gives: the settled text and the regions it rewrote.
-type Settled = (Expansion, Vec<Region>, u64);
+/// What [`settle`] gives: the settled text, the regions it rewrote, `#line`
+/// directive count, and inline flags per insertion node.
+type Settled = (Expansion, Vec<Region>, u64, BTreeMap<usize, bool>);
 
 /// One open run of insertions while [`settle`] writes it.
 #[derive(Debug)]
@@ -534,11 +604,14 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Settled, ApplyErro
     let mut out = Expansion {
         bytes: Vec::with_capacity(raw.bytes.len() + 2 * raw.marks.len()),
         spells: Vec::with_capacity(raw.spells.len()),
+        tags: Vec::with_capacity(raw.tags.len()),
         ..Expansion::default()
     };
     let mut runs: Vec<Run> = Vec::new();
     let mut regions: Vec<Region> = Vec::new();
+    let mut inline_inserts: BTreeMap<usize, bool> = BTreeMap::new();
     let mut next_spell = 0;
+    let mut next_tag = 0;
     let mut cur = 0;
     let mut k = 0;
     // The line breaks of the text without runs before `cur`.
@@ -548,7 +621,7 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Settled, ApplyErro
         if runs.is_empty() {
             lines += line_breaks(&raw.bytes, cur, at);
         }
-        out.copy_raw(raw, &mut next_spell, (cur, at), limit, path)?;
+        out.copy_raw(raw, &mut next_spell, &mut next_tag, (cur, at), limit, path)?;
         cur = at;
         k += 1;
         match mark {
@@ -598,8 +671,9 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Settled, ApplyErro
                     inline: None,
                 });
             }
-            Mark::Item { eol, indent, .. } => {
+            Mark::Item { node, eol, indent, .. } => {
                 let run = runs.last_mut().expect("an insertion is inside a run");
+                inline_inserts.insert(node, run.inline.is_some());
                 if let Some(start) = run.inline {
                     if out.bytes.len() > start {
                         out.push_bytes(b" ", limit, path)?;
@@ -696,9 +770,10 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Settled, ApplyErro
         }
     }
     debug_assert!(runs.is_empty(), "every run of insertions is closed");
-    out.copy_raw(raw, &mut next_spell, (cur, raw.bytes.len()), limit, path)?;
+    out.copy_raw(raw, &mut next_spell, &mut next_tag, (cur, raw.bytes.len()), limit, path)?;
     debug_assert_eq!(next_spell, raw.spells.len(), "every landing is moved");
-    Ok((out, regions, directives))
+    debug_assert_eq!(next_tag, raw.tags.len(), "every piece tag is moved");
+    Ok((out, regions, directives, inline_inserts))
 }
 
 /// What [`settle`] rewrote for one or more top-level runs of insertions:
@@ -756,11 +831,12 @@ impl Region {
 /// replaces, the raw bytes `raw.0..raw.1` it wrote, and the marks
 /// `marks.0..marks.1` it wrote. Outside its items, the raw text is the
 /// file's own text.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct RootItem {
     pre: (u64, u64),
     raw: (usize, usize),
     marks: (usize, usize),
+    nodes: Vec<usize>,
 }
 
 /// Records a root item written from `(raw, marks)` (the lengths before it)
@@ -772,41 +848,61 @@ fn record_item(
     (raw, marks): (usize, usize),
     out: &Expansion,
     meet: Option<usize>,
+    nodes: &[usize],
 ) {
-    let mut it = RootItem { pre, raw: (raw, out.bytes.len()), marks: (marks, out.marks.len()) };
+    let mut it = RootItem {
+        pre,
+        raw: (raw, out.bytes.len()),
+        marks: (marks, out.marks.len()),
+        nodes: nodes.to_vec(),
+    };
     if let Some(s) = meet {
+        let mut prefix_nodes: Vec<Vec<usize>> = Vec::new();
         while let Some(prev) = items.last()
             && prev.raw.1 >= s
         {
+            let prev = items.pop().expect("items is non-empty");
             it.pre.0 = prev.pre.0;
             it.raw.0 = prev.raw.0;
             it.marks.0 = prev.marks.0;
-            items.pop();
+            prefix_nodes.push(prev.nodes);
+        }
+        if !prefix_nodes.is_empty() {
+            let mut merged = Vec::new();
+            for ns in prefix_nodes.into_iter().rev() {
+                merged.extend(ns);
+            }
+            merged.extend(it.nodes);
+            it.nodes = merged;
         }
     }
     items.push(it);
 }
 
-/// The `OVLY` v2 spans of a post-image (`spec/edits.md` §7.1, WP-188): one
-/// per root item ([`RootItem`]) as [`settle`] wrote it (`regions`; none
-/// when the post-image has no insertions). An item whose region moved white
-/// space from before it starts there; items that one region or moved white
-/// space joins are one span.
-fn root_spans(items: &[RootItem], regions: &[Region]) -> Vec<OverlaySpan> {
-    /// Items joined: their `pre` and `raw`, the raw start `lo` of the white
-    /// space their first region moved, the last open of their regions and
-    /// their regions' indices.
+/// The `OVLY` v2 spans of a post-image (`spec/edits.md` §7.1, WP-188), along
+/// with the layout nodes absorbed into each span for flat-edit settling.
+fn root_spans_settled(items: &[RootItem], regions: &[Region]) -> Vec<SettledSpan> {
     struct Group {
         pre: (u64, u64),
         raw: (usize, usize),
         lo: usize,
         reach: Option<usize>,
         regions: Option<(usize, usize)>,
+        nodes: Vec<usize>,
+        has_insertions: bool,
     }
     let mut groups: Vec<Group> = Vec::with_capacity(items.len());
     let mut rp = 0;
     for it in items {
-        let mut g = Group { pre: it.pre, raw: it.raw, lo: it.raw.0, reach: None, regions: None };
+        let mut g = Group {
+            pre: it.pre,
+            raw: it.raw,
+            lo: it.raw.0,
+            reach: None,
+            regions: None,
+            nodes: it.nodes.clone(),
+            has_insertions: it.marks.0 < it.marks.1,
+        };
         while let Some(r) = regions.get(rp)
             && r.opens.0 < it.marks.1
         {
@@ -814,6 +910,7 @@ fn root_spans(items: &[RootItem], regions: &[Region]) -> Vec<OverlaySpan> {
             g.lo = g.lo.min(r.raw.0);
             g.regions = Some((g.regions.map_or(rp, |x| x.0), rp));
             g.reach = Some(r.opens.1);
+            g.has_insertions = true;
             rp += 1;
         }
         while let Some(prev) = groups.last() {
@@ -821,7 +918,8 @@ fn root_spans(items: &[RootItem], regions: &[Region]) -> Vec<OverlaySpan> {
             if !joined {
                 break;
             }
-            let prev = groups.pop().expect("a group is there");
+            let mut prev = groups.pop().expect("a group is there");
+            prev.nodes.extend(g.nodes);
             g = Group {
                 pre: (prev.pre.0, g.pre.1),
                 raw: (prev.raw.0, g.raw.1),
@@ -831,6 +929,8 @@ fn root_spans(items: &[RootItem], regions: &[Region]) -> Vec<OverlaySpan> {
                     (Some((a, _)), Some((_, b))) => Some((a, b)),
                     (a, b) => a.or(b),
                 },
+                nodes: prev.nodes,
+                has_insertions: prev.has_insertions || g.has_insertions,
             };
         }
         groups.push(g);
@@ -839,7 +939,7 @@ fn root_spans(items: &[RootItem], regions: &[Region]) -> Vec<OverlaySpan> {
     let mut spans = Vec::with_capacity(groups.len());
     // The settled offset of a raw byte outside the regions, less its own.
     let mut shift = 0i64;
-    for g in &groups {
+    for g in groups {
         let lo = g.lo.min(g.raw.0);
         let post_lo = lo as i64 + shift;
         if let Some((_, last)) = g.regions {
@@ -853,27 +953,30 @@ fn root_spans(items: &[RootItem], regions: &[Region]) -> Vec<OverlaySpan> {
             post_lo: post_lo as u64,
             post_hi: post_hi as u64,
         };
-        push_span(&mut spans, span);
+        push_settled_span(
+            &mut spans,
+            SettledSpan { span, nodes: g.nodes, has_insertions: g.has_insertions },
+        );
     }
     spans
 }
 
-/// Appends `s` to `spans`, keeping the list strictly ascending and disjoint in
-/// both coordinates (merging only if whitespace displacement caused an overlap
-/// or identical coordinate endpoint with the previous span).
-fn push_span(spans: &mut Vec<OverlaySpan>, s: OverlaySpan) {
-    if s.pre_lo == s.pre_hi && s.post_lo == s.post_hi {
+fn push_settled_span(spans: &mut Vec<SettledSpan>, s: SettledSpan) {
+    if s.span.pre_lo == s.span.pre_hi && s.span.post_lo == s.span.post_hi {
         return;
     }
     if let Some(prev) = spans.last_mut() {
-        let pre_ok = prev.pre_hi <= s.pre_lo && (prev.pre_lo, prev.pre_hi) < (s.pre_lo, s.pre_hi);
-        let post_ok =
-            prev.post_hi <= s.post_lo && (prev.post_lo, prev.post_hi) < (s.post_lo, s.post_hi);
+        let pre_ok = prev.span.pre_hi <= s.span.pre_lo
+            && (prev.span.pre_lo, prev.span.pre_hi) < (s.span.pre_lo, s.span.pre_hi);
+        let post_ok = prev.span.post_hi <= s.span.post_lo
+            && (prev.span.post_lo, prev.span.post_hi) < (s.span.post_lo, s.span.post_hi);
         if !pre_ok || !post_ok {
-            prev.pre_lo = prev.pre_lo.min(s.pre_lo);
-            prev.pre_hi = prev.pre_hi.max(s.pre_hi);
-            prev.post_lo = prev.post_lo.min(s.post_lo);
-            prev.post_hi = prev.post_hi.max(s.post_hi);
+            prev.span.pre_lo = prev.span.pre_lo.min(s.span.pre_lo);
+            prev.span.pre_hi = prev.span.pre_hi.max(s.span.pre_hi);
+            prev.span.post_lo = prev.span.post_lo.min(s.span.post_lo);
+            prev.span.post_hi = prev.span.post_hi.max(s.span.post_hi);
+            prev.nodes.extend(s.nodes);
+            prev.has_insertions |= s.has_insertions;
             return;
         }
     }
@@ -1113,6 +1216,10 @@ pub(crate) struct Work<'a, 'b> {
     /// What the post-images did to line numbers (`spec/landed/edits/WP-390.md`
     /// §3, §4).
     pub line_counts: LineCounts,
+    /// When true, [`Self::expand`] records non-literal piece tags so
+    /// [`Self::post_image_settled`] can preserve `Spelled`, `Identifier`, and
+    /// `Dependent` pieces through [`settle`].
+    track_pieces: bool,
 }
 
 /// What apply did to line numbers over one build (`spec/landed/edits/WP-390.md`
@@ -1158,6 +1265,7 @@ impl<'a, 'b> Work<'a, 'b> {
             post_max,
             line_scans: BTreeMap::new(),
             line_counts: LineCounts::default(),
+            track_pieces: false,
         }
     }
 
@@ -1166,6 +1274,30 @@ impl<'a, 'b> Work<'a, 'b> {
     /// computes them), and its applied edit spans (`OVLY` v2; `spec/edits.md`
     /// §7.1, WP-188).
     pub fn post_image(&mut self, f: usize, files: &dyn Files) -> Result<PostImage, ApplyError> {
+        let (post, settled_spans, _) = self.post_image_inner(f, files, false)?;
+        let spans = settled_spans.into_iter().map(|s| s.span).collect();
+        Ok((post.bytes, post.spells, spans))
+    }
+
+    /// Settled post-image of file `f` with preserved non-literal piece tags,
+    /// absorbed span nodes, and inline insertion flags, produced by the exact
+    /// same [`settle`] pipeline as [`Self::post_image`].
+    pub fn post_image_settled(
+        &mut self,
+        f: usize,
+        files: &dyn Files,
+    ) -> Result<SettledFile, ApplyError> {
+        let (post, spans, inline_inserts) = self.post_image_inner(f, files, true)?;
+        Ok(SettledFile { bytes: post.bytes, tags: post.tags, spans, inline_inserts })
+    }
+
+    fn post_image_inner(
+        &mut self,
+        f: usize,
+        files: &dyn Files,
+        track_pieces: bool,
+    ) -> Result<PostImageInner, ApplyError> {
+        self.track_pieces = track_pieces;
         let lay = self.lay;
         self.epoch += 1;
         let epoch = self.epoch;
@@ -1238,18 +1370,22 @@ impl<'a, 'b> Work<'a, 'b> {
             "every expansion was used"
         );
         let mut regions = Vec::new();
+        let mut inline_inserts = BTreeMap::new();
         if !post.marks.is_empty() {
             check_contexts(&post, path)?;
             let directives;
-            (post, regions, directives) = settle(&post, self.post_max, path)?;
+            (post, regions, directives, inline_inserts) = settle(&post, self.post_max, path)?;
             self.line_counts.directives += directives;
         }
-        let spans = root_spans(&items, &regions);
+        let settled_spans = root_spans_settled(&items, &regions);
         debug_assert!(
-            spans_match_bytes(&bytes[&f], &post.bytes, &spans),
+            {
+                let ovly: Vec<OverlaySpan> = settled_spans.iter().map(|s| s.span).collect();
+                spans_match_bytes(&bytes[&f], &post.bytes, &ovly)
+            },
             "compose emitted OVLY v2 spans that do not match pre/post bytes"
         );
-        Ok((post.bytes, post.spells, spans))
+        Ok((post, settled_spans, inline_inserts))
     }
 
     /// `spec/edits.md` §7.1 (WP-369): an edit whose expansion `x` holds a
@@ -1287,8 +1423,11 @@ impl<'a, 'b> Work<'a, 'b> {
             }
             l.directives.meeting(lo, hi).any(|d| {
                 // Only an edit that ends inside the directive's line, and
-                // does not hold its start and its end both.
-                if !(d.0 < hi && hi <= d.1) || (lo <= d.0 && hi >= d.1) {
+                // does not hold its start and its end both. A zero-width flat
+                // edit at `d.1` follows the directive without splitting it.
+                let ends_inside =
+                    if lo < hi { d.0 < hi && hi <= d.1 } else { d.0 < hi && hi < d.1 };
+                if !ends_inside || (lo <= d.0 && hi >= d.1) {
                     return false;
                 }
                 let mut t = Vec::with_capacity(lo as usize + x.len() + (d.1 - hi) as usize);
@@ -1332,18 +1471,33 @@ impl<'a, 'b> Work<'a, 'b> {
                 Piece::Spelled { key, text } => {
                     let lo = out.bytes.len() as u64;
                     out.push_bytes(text, limit, path)?;
+                    let hi = out.bytes.len() as u64;
                     if record_spells {
-                        out.spells.push((lo, out.bytes.len() as u64, *key));
+                        out.spells.push((lo, hi, *key));
+                    }
+                    if self.track_pieces {
+                        out.tags.push((lo, hi, PieceTag::Spelled { key: *key }));
                     }
                 }
                 Piece::Identifier { text, key } => {
                     let lo = out.bytes.len() as u64;
                     out.push_bytes(text, limit, path)?;
+                    let hi = out.bytes.len() as u64;
                     if record_spells && let Some(key) = key {
-                        out.spells.push((lo, out.bytes.len() as u64, *key));
+                        out.spells.push((lo, hi, *key));
+                    }
+                    if self.track_pieces {
+                        out.tags.push((lo, hi, PieceTag::Identifier { key: *key }));
                     }
                 }
-                Piece::Dependent { text, .. } => out.push_bytes(text, limit, path)?,
+                Piece::Dependent { text, was } => {
+                    let lo = out.bytes.len() as u64;
+                    out.push_bytes(text, limit, path)?;
+                    let hi = out.bytes.len() as u64;
+                    if self.track_pieces {
+                        out.tags.push((lo, hi, PieceTag::Dependent { was: was.clone() }));
+                    }
+                }
                 Piece::Copy(_) => {
                     let ci = copy;
                     copy += 1;
@@ -1394,9 +1548,10 @@ impl<'a, 'b> Work<'a, 'b> {
                 let end = ins_i
                     + carried_ins[ins_i..].iter().take_while(|&&node| clamped(node) == pos).count();
                 let (before, meet) = ((out.bytes.len(), out.marks.len()), out.run_at_tail());
-                self.emit_insertions(out, file, &carried_ins[ins_i..end], &own, path)?;
+                let batch = &carried_ins[ins_i..end];
+                self.emit_insertions(out, file, batch, &own, path)?;
                 if let Some(items) = items.as_deref_mut() {
-                    record_item(items, (pos, pos), before, out, meet);
+                    record_item(items, (pos, pos), before, out, meet, batch);
                 }
                 at = pos;
                 ins_i = end;
@@ -1410,7 +1565,7 @@ impl<'a, 'b> Work<'a, 'b> {
             let meet = if x.opens_at_head() { out.run_at_tail() } else { None };
             out.append(x, limit, path)?;
             if let Some(items) = items.as_deref_mut() {
-                record_item(items, (edit.lo, edit.hi), before, out, meet);
+                record_item(items, (edit.lo, edit.hi), before, out, meet, &[m]);
             }
             own.skeleton += x.skeleton_len();
             self.uses[m] -= 1;
@@ -1426,9 +1581,10 @@ impl<'a, 'b> Work<'a, 'b> {
             let end = ins_i
                 + carried_ins[ins_i..].iter().take_while(|&&node| clamped(node) == pos).count();
             let (before, meet) = ((out.bytes.len(), out.marks.len()), out.run_at_tail());
-            self.emit_insertions(out, file, &carried_ins[ins_i..end], &own, path)?;
+            let batch = &carried_ins[ins_i..end];
+            self.emit_insertions(out, file, batch, &own, path)?;
             if let Some(items) = items.as_deref_mut() {
-                record_item(items, (pos, pos), before, out, meet);
+                record_item(items, (pos, pos), before, out, meet, batch);
             }
             at = pos;
             ins_i = end;
@@ -3165,6 +3321,7 @@ mod tests {
             },
             pins: Vec::new(),
             residue: Vec::new(),
+            flat: None,
         };
         let lay = layout(&set).unwrap();
         let files = OneFile(pre.into_bytes());

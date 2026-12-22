@@ -19,6 +19,35 @@ pub(super) fn violation(
     sites: &[ResidueSite],
     file_size: impl Fn(&[u8]) -> Option<u64>,
 ) -> Option<(usize, &'static str)> {
+    violation_with(sites, |site| {
+        if file_size(&site.path).is_some_and(|size| site.lo <= site.hi && site.hi <= size) {
+            None
+        } else {
+            Some("a residue site's range is not within its pre-image file")
+        }
+    })
+}
+
+/// Validates a residue list without a file-size table (for `IMAG`, whose
+/// files live in its referenced `OVLY`): checks canonical file paths,
+/// `lo <= hi`, ordering and uniqueness of sites, entities, reasons and
+/// observers.
+pub(super) fn violation_paths(sites: &[ResidueSite]) -> Option<(usize, &'static str)> {
+    violation_with(sites, |site| {
+        if !crate::transform::is_file_path(&site.path) {
+            Some(super::editset::path_what(&site.path))
+        } else if site.lo > site.hi {
+            Some("a residue site's range is inverted")
+        } else {
+            None
+        }
+    })
+}
+
+fn violation_with(
+    sites: &[ResidueSite],
+    check_range: impl Fn(&ResidueSite) -> Option<&'static str>,
+) -> Option<(usize, &'static str)> {
     fn ascending<T: Ord>(items: &[T]) -> bool {
         items.windows(2).all(|w| w[0] < w[1])
     }
@@ -29,8 +58,8 @@ pub(super) fn violation(
         if i > 0 && location(&sites[i - 1]) >= location(site) {
             return Some((i, "residue sites are not strictly ascending by path and range"));
         }
-        if !file_size(&site.path).is_some_and(|size| site.lo <= site.hi && site.hi <= size) {
-            return Some((i, "a residue site's range is not within its pre-image file"));
+        if let Some(what) = check_range(site) {
+            return Some((i, what));
         }
         if !ascending(&site.expected_entities) {
             return Some((i, "a residue site's expected entities are not sorted and unique"));
@@ -46,6 +75,42 @@ pub(super) fn violation(
         }
     }
     None
+}
+
+pub(super) fn decode_list(
+    d: &mut Decoder<'_>,
+    offsets: &mut Vec<usize>,
+) -> Result<Vec<ResidueSite>> {
+    dec_list(d, Some(offsets), |d| {
+        Ok(ResidueSite {
+            path: d.bytes()?.to_vec(),
+            lo: d.uv()?,
+            hi: d.uv()?,
+            expected_entities: dec_list(d, None, Decoder::digest)?,
+            reasons: dec_list(d, None, |d| Ok(d.str()?.to_owned()))?,
+            observers: dec_list(d, None, Decoder::digest)?,
+        })
+    })
+}
+
+pub(super) fn read_list_value(value: &Value, at: &At<'_>) -> JResult<Vec<ResidueSite>> {
+    read_list(value, at, |v, at| {
+        let [path, lo, hi, expected_entities, reasons, observers] = read_record(v, at, FIELDS)?;
+        Ok(ResidueSite {
+            path: read_bytes(path, &at.key("path"))?,
+            lo: read_uv(lo, &at.key("lo"))?,
+            hi: read_uv(hi, &at.key("hi"))?,
+            expected_entities: read_list(
+                expected_entities,
+                &at.key("expected_entities"),
+                read_digest,
+            )?,
+            reasons: read_list(reasons, &at.key("reasons"), |v, at| {
+                Ok(read_str(v, at)?.to_owned())
+            })?,
+            observers: read_list(observers, &at.key("observers"), read_digest)?,
+        })
+    })
 }
 
 pub(super) fn encode(e: &mut Encoder, sites: &[ResidueSite]) {

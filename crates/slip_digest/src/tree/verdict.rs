@@ -187,7 +187,7 @@ impl FlatUnits {
         })
     }
 
-    fn from_written(written: &[Written], image: Digest) -> FlatUnits {
+    pub(super) fn from_written(written: &[Written], image: Digest) -> FlatUnits {
         let mut units: Vec<FlatUnit> = written
             .iter()
             .map(|u| FlatUnit {

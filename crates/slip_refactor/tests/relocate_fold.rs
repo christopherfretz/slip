@@ -8733,3 +8733,167 @@ fn wp468_joined_opening_emits_no_per_invocation_claim() {
     let plan = fx.plan_observer("m.cpp", &[], &out.basis, &out.parts_bytes).unwrap();
     assert!(plan.edits.claims.is_empty(), "{:?}", plan.edits);
 }
+
+// The explicit using-declaration and both implicit shadows are separately
+// compared in each file. The class members follow their class's identity.
+#[test]
+fn wp532_residents_follow_digest_scope_and_all_declaring_files() {
+    use slip_model::keys::KeyKind;
+    use slip_model::migrate::{ExistingFact, FACT_KIND_EXISTING};
+    let using = "namespace acme { using ::source::pick; }\n";
+    let fx = Fixture::build(
+        "wp532-scope",
+        &[
+            ("a.h", using),
+            ("b.h", using),
+            (
+                "m.cpp",
+                "namespace source { int pick(int); long pick(long); }\n\
+                       #include \"a.h\"\n#include \"b.h\"\n\
+                       namespace acme { struct Base { Base(int); int pick(); };\n\
+                       struct Derived : Base { using Base::Base; using Base::pick; }; }\n\
+                       namespace legacy { int g(); }\n",
+            ),
+        ],
+        &[("m.cpp", &[])],
+    );
+    let mut headers = Vec::new();
+    for (blob, _) in fx.extracted[0].blobs.values() {
+        let Some(row) = blob.row(FACT_KIND_EXISTING) else { continue };
+        let fact = ExistingFact::from_bytes(row).unwrap();
+        if blob.file == fx.path("m.cpp") {
+            assert_eq!(fact.program_wide.len(), 2, "{fact:?}");
+            assert!(fact.local.is_empty(), "{fact:?}");
+        } else {
+            headers.push(blob.file.clone());
+            assert!(fact.program_wide.is_empty());
+            let count = |kind| fact.local.iter().filter(|r| r.kind == kind).count();
+            assert_eq!(count(KeyKind::UsingDeclaration), 1);
+            assert_eq!(count(KeyKind::UsingShadow), 2);
+            assert_eq!(fact.local.len(), 3);
+        }
+    }
+    headers.sort();
+    assert_eq!(headers, [fx.path("a.h"), fx.path("b.h")]);
+    let residents = fx.fold_default().residents;
+    assert_eq!(residents.existing.len(), 2);
+    assert_eq!(residents.existing_local.len(), 6);
+    for pair in residents.existing_local.chunks_exact(2) {
+        assert_eq!(pair[0].key, pair[1].key);
+        assert_eq!(pair[0].file, headers[0]);
+        assert_eq!(pair[1].file, headers[1]);
+    }
+}
+
+// The declaration of hidden for C<int> is made entirely by instantiation.
+// Its ownership follows C, so there is no independent resident for hidden.
+#[test]
+fn wp532_instantiated_friend_follows_its_class_template() {
+    use slip_model::keys::KeyKind;
+    use slip_model::migrate::{ExistingFact, FACT_KIND_EXISTING};
+    let fx = Fixture::build(
+        "wp532-friend",
+        &[(
+            "m.cpp",
+            "namespace acme { template<class T> struct C { friend int hidden(C){return 1;} }; }\n\
+             int read(){return hidden(acme::C<int>{});}\n\
+             namespace legacy { int g(); }\n",
+        )],
+        &[("m.cpp", &[])],
+    );
+    let facts: Vec<_> = fx.extracted[0]
+        .blobs
+        .values()
+        .filter_map(|(blob, _)| blob.row(FACT_KIND_EXISTING))
+        .map(|row| ExistingFact::from_bytes(row).unwrap())
+        .collect();
+    assert_eq!(facts.len(), 1);
+    assert_eq!(facts[0].program_wide.len(), 1, "{facts:?}");
+    assert_eq!(facts[0].program_wide[0].kind, KeyKind::ClassTemplate);
+    assert!(facts[0].local.is_empty(), "{facts:?}");
+}
+
+// Some implicit entries are only read on demand. Preserve even the
+// unreferenced guide and the unresolved import's independent shadow.
+#[test]
+fn wp532_direct_implicit_candidates_keep_their_digest_kinds() {
+    use slip_model::keys::KeyKind;
+    use slip_model::migrate::{ExistingFact, FACT_KIND_EXISTING};
+    let fx = Fixture::build(
+        "wp532-implicit",
+        &[(
+            "m.cpp",
+            "namespace acme { static union { int i; long l; };\n\
+             template<class T> struct Box { Box(T); };\n\
+             using ::nothing_here [[clang::using_if_exists]]; }\n\
+             acme::Box b(1);\nnamespace legacy { int g(); }\n",
+        )],
+        &[("m.cpp", &[])],
+    );
+    let fact = fx.extracted[0]
+        .blobs
+        .values()
+        .find_map(|(blob, _)| blob.row(FACT_KIND_EXISTING))
+        .map(|row| ExistingFact::from_bytes(row).unwrap())
+        .unwrap();
+    let wide = |kind| fact.program_wide.iter().filter(|r| r.kind == kind).count();
+    assert_eq!(wide(KeyKind::Field), 2);
+    assert_eq!(wide(KeyKind::FunctionTemplate), 2);
+    assert_eq!(wide(KeyKind::UnresolvedIfExists), 1);
+    for kind in [KeyKind::Variable, KeyKind::UsingDeclaration, KeyKind::UsingShadow] {
+        assert_eq!(fact.local.iter().filter(|r| r.kind == kind).count(), 1, "{fact:?}");
+    }
+}
+
+fn wp532_single_file_residents(fx: &Fixture) -> Vec<slip_model::migrate::ExistingEntry> {
+    use slip_model::migrate::{ExistingFact, FACT_KIND_EXISTING};
+    let mut facts = fx.extracted[0]
+        .blobs
+        .values()
+        .filter_map(|(blob, _)| blob.row(FACT_KIND_EXISTING))
+        .map(|row| ExistingFact::from_bytes(row).unwrap());
+    let fact = facts.next().expect("the file has destination residents");
+    assert!(facts.next().is_none());
+    fact.program_wide.into_iter().chain(fact.local).collect()
+}
+
+// The kind-5 fact lists the residents of each opening individually.
+#[test]
+fn wp532_nested_destination_namespace_has_no_resident_entry() {
+    use slip_model::keys::KeyKind;
+    let src = "namespace acme { namespace inner { int x(); } inline namespace v1 { int y(); } }\n\
+               namespace acme { namespace { int z(){return 0;} } }\n\
+               namespace legacy { int g(); }\n";
+    let fx = Fixture::build("wp532-nested", &[("m.cpp", src)], &[("m.cpp", &[])]);
+    let entries = wp532_single_file_residents(&fx);
+    assert_eq!(entries.iter().filter(|e| e.kind == KeyKind::Function).count(), 3, "{entries:?}");
+    for entry in &entries {
+        assert_ne!(entry.kind, KeyKind::Namespace, "{entries:?}");
+    }
+}
+
+// The public extractor can inspect an error unit before the fold refuses
+// its observer. A namespace variable has a key even when its type is void.
+#[test]
+fn wp532_invalid_namespace_variable_has_no_resident_entry() {
+    let src = "namespace acme { int kept; void broken(1); }\nnamespace legacy { int g(); }\n";
+    let fx = Fixture::build("wp532-invalid", &[("m.cpp", src)], &[("m.cpp", &[])]);
+    assert!(matches!(fx.fold_with(&mut fx.opts()), Err(FoldError::ObserverErrors { .. })));
+    let entries = wp532_single_file_residents(&fx);
+    assert_eq!(entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["acme::kept"]);
+}
+
+// A silent substitution failure has a template parent and no individual
+// destination entry. Both function templates and the variable still count.
+#[test]
+fn wp532_failed_substitution_adds_no_resident() {
+    let src = "namespace acme { template<class T> auto h(T t) -> decltype(t.foo()) { return t.foo(); }\n\
+               template<class T> int h(...) { return 1; } int r = h<int>(0);\n\
+               template<class T> struct S; template<class T> struct S<T*> {}; template<class T> struct S<const T> {}; }\n\
+               namespace legacy { int g(); }\n";
+    let fx = Fixture::build("wp532-sfinae", &[("m.cpp", src)], &[("m.cpp", &[])]);
+    let entries = wp532_single_file_residents(&fx);
+    let mut names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["acme::S", "acme::h", "acme::h", "acme::r"]);
+}

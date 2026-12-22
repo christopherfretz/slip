@@ -80,6 +80,14 @@ pub struct ParseOptions<'a> {
     /// even when `written` or `written_refs` is enabled (WP-482). Use only on passes
     /// that read `written_refs` but never read `subst_keys` / `subst_rows`.
     pub no_written_ref_keys: bool,
+    /// Record Kiln's discarded-only marks on substitution keys (Kiln
+    /// `FrontEndOptions::discard_marks`, Kiln `spec/ast.md` §18.14.14,
+    /// WP-5473). Always forwarded to Kiln as `Some(self.discard_marks)` —
+    /// never `None` — so a `-fkiln-discard-marks=` flag on the migrated
+    /// codebase's command line cannot decide. Off by default: passes that
+    /// read no discard marks leave this `false` (`Some(false)`); a pass
+    /// that reads them sets `true` (`Some(true)`).
+    pub discard_marks: bool,
     /// Record Kiln's lookup log (Kiln `FrontEndOptions::record_lookups`,
     /// Kiln `spec/pp.md` "Lookup log"), which the closure reads as
     /// [`Unit::lookups`] (`spec/verify.md` §5.3, guard L1).
@@ -1143,6 +1151,7 @@ fn new_shard(
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 
@@ -1624,6 +1633,9 @@ fn fe_options(
     fe.pp_record_scope = kiln_pp::PpRecordScope::Full;
     fe.written_refs = rec.written_refs;
     fe.written_ref_keys = rec.written_ref_keys;
+    // Always explicit `Some(...)`, never `None` (WP-525 / Kiln WP-5473), so
+    // the migrated codebase's command line cannot flip discard marks.
+    fe.discard_marks = Some(options.discard_marks);
     fe.decl_extents = rec.decl_extents;
     fe.odr_uses = rec.odr_uses;
     fe.record_lookups = rec.lookups;
@@ -2075,7 +2087,12 @@ mod tests {
         ";
         std::fs::write(root.join("main.cpp"), src).unwrap();
         let o = test_observer(&root, &["clang++", "-std=c++20", "main.cpp"]);
-        let options = ParseOptions { pp_record: true, written: true, ..Default::default() };
+        let options = ParseOptions {
+            pp_record: true,
+            written: true,
+            discard_marks: true,
+            ..Default::default()
+        };
         let (shard, value) = super::parse_observer_with(&o, Phase::Map, 0, options, |unit| {
             let refs = &unit.ast().written_refs;
             assert!(refs.subst_discard_marked_len() > 0);
@@ -2668,5 +2685,72 @@ mod tests {
         }
         println!("{table}");
         assert!(bad.is_empty(), "{bad:#?}\n{table}");
+    }
+
+    /// WP-525: `fe_options` always forwards `FrontEndOptions::discard_marks` as
+    /// explicit `Some(options.discard_marks)` — never `None` — so the migrated
+    /// codebase's command line cannot decide. Kills all three mapping mutants:
+    /// every pass off, every pass on, and `None` passed.
+    #[test]
+    fn wp525_fe_options_maps_discard_marks_explicitly_per_pass() {
+        use std::path::PathBuf;
+        let cwd = PathBuf::from("/workspace");
+        let off_passes: [(&str, ParseOptions<'_>); 6] = [
+            ("default", ParseOptions::default()),
+            ("toolchain_probe", ParseOptions { lookups: true, ..ParseOptions::default() }),
+            (
+                "digest_and_verify_plain",
+                ParseOptions { written_refs: true, ..ParseOptions::default() },
+            ),
+            (
+                "survey_and_discover",
+                ParseOptions {
+                    written: true,
+                    pp_record: true,
+                    lookups: true,
+                    ..ParseOptions::default()
+                },
+            ),
+            (
+                "plan_round_and_judge",
+                ParseOptions {
+                    written: true,
+                    pp_record: true,
+                    odr_uses: true,
+                    ..ParseOptions::default()
+                },
+            ),
+            (
+                "verify_relaxed",
+                ParseOptions { written: true, pp_record: true, ..ParseOptions::default() },
+            ),
+        ];
+        for (name, opts) in off_passes {
+            let fe = super::fe_options(opts, None, cwd.clone());
+            assert_eq!(
+                fe.discard_marks,
+                Some(false),
+                "pass {name} reads no discard marks and must pass Some(false), never None"
+            );
+        }
+
+        let on_passes: [(&str, ParseOptions<'_>); 2] = [
+            (
+                "opt_in_written",
+                ParseOptions { written: true, discard_marks: true, ..ParseOptions::default() },
+            ),
+            (
+                "opt_in_written_refs",
+                ParseOptions { written_refs: true, discard_marks: true, ..ParseOptions::default() },
+            ),
+        ];
+        for (name, opts) in on_passes {
+            let fe = super::fe_options(opts, None, cwd.clone());
+            assert_eq!(
+                fe.discard_marks,
+                Some(true),
+                "pass {name} opted into discard marks and must pass Some(true), never None"
+            );
+        }
     }
 }
