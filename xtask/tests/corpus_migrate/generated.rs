@@ -398,11 +398,10 @@ impl RealCorpus {
     /// same input is copied, not made again: the targets differ after it.
     fn slip(&self, target: &str) -> PathBuf {
         let slip = self.fx.root.join(format!("slip-{target}"));
-        let tamper = TAMPER
-            .iter()
-            .filter(|(t, ..)| *t == target)
-            .map(|(_, file, script)| format!("sed -i '{script}' \"$work/{file}\"\n"))
-            .collect::<String>();
+        let mut tamper = String::new();
+        for (_, file, script) in TAMPER.iter().filter(|(t, ..)| *t == target) {
+            let _ = writeln!(tamper, "sed -i '{script}' \"$work/{file}\"");
+        }
         let text = r#"#!/bin/sh
 [ "$1" = migrate ] || exec SLIP "$@"
 for a; do
