@@ -2071,7 +2071,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     }
     let judged = final_judged.as_ref().map(|(id, ..)| *id);
     if final_edit_set.as_ref().is_some_and(|(_, set)| judge_driver.withholds(set.state, judged)) {
-        (final_edit_set, final_judged) = (None, None);
+        final_edit_set = None;
         "reader_not_accepted".clone_into(&mut final_stop_reason);
         for track in &mut tracks {
             track.mark_withheld_edits(publication::FROZEN_CAUSE);

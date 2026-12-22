@@ -82,6 +82,9 @@ fn wp571_an_overload_that_stays_must_not_change_a_call() {
     let third = [("b.cpp", caller), ("c.cpp", define)];
     let third = third.map(|(path, text)| (path, format!("{include}{text}")));
     let third: Vec<_> = third.into_iter().chain([("n.h", declared)]).collect();
+    // The image has an import for the call in `USE`. The withheld run has not.
+    let alias = "namespace legacy { inline int Name() { return 0; } }\n\
+                 #define USE(acme) legacy::Name\nint item = USE(x)();\n";
     let programs = [
         ("planned", format!("{planned}{main}"), vec![], 0),
         ("planned-beside-a-split", format!("{planned}{BOTH}{main}"), vec![], 1),
@@ -95,6 +98,7 @@ fn wp571_an_overload_that_stays_must_not_change_a_call() {
             0,
         ),
         ("argument-third-file", format!("{include}{go}"), third, 0),
+        ("argument-and-an-alias", format!("{alias}{types}{define}{main}"), vec![], 0),
     ];
     for (name, main, extra, splits) in programs {
         let extra: Vec<_> = extra.iter().map(|(path, text)| (*path, text.as_str())).collect();
@@ -105,6 +109,35 @@ fn wp571_an_overload_that_stays_must_not_change_a_call() {
             assert_eq!(run.code, 3, "{tag}");
             assert_eq!(run.splits("direct").len(), splits, "{tag}: {:?}", run.summary);
         }
+    }
+}
+
+/// The first image moves the declaration and leaves the definition. Verify
+/// accepts both of its readers, since no file has a declaration of each
+/// side, so only the split refutes it. The two rules need each other.
+#[test]
+fn wp571_a_split_that_every_reader_accepts() {
+    let main =
+        format!("{OPEN}#define BOTH(N) OPEN {{ }} namespace N {{ void f() {{}} }}\nBOTH(legacy)\n");
+    for (name, options) in [("one", LADDERS), ("two", &["--site-ladders", "--passes", "2"])] {
+        let tag = format!("wp571-accepted-split-{name}");
+        // The image is linked. That of the split is not a program.
+        let run = migrate(&tag, &main, &[("b.cpp", USER)], "", options, None);
+        assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+        assert!(run.patch.contains("+#define OPEN namespace acme"), "{tag}: {}", run.patch);
+        assert!(!run.patch.contains("void f()"), "{tag}: {}", run.patch);
+        assert!(run.side("movers").is_empty(), "{tag}: {:?}", run.summary);
+        let [("acme::f()", Some(_))] = run.splits("kept_via")[..] else {
+            panic!("{tag}: {:?}", run.summary)
+        };
+        // Nothing else spoke against that image.
+        assert_eq!(rows(&run.summary, "refutations").len(), 1, "{tag}: {:?}", run.summary);
+        let ladders = get_field(&rows(&run.summary, "rounds")[0], "site_ladders").unwrap();
+        let [split, repaired] = rows(ladders, "blame") else { panic!("{tag}: {ladders:?}") };
+        let [only] = rows(split, "refutations") else { panic!("{tag}: {split:?}") };
+        assert_eq!(get_str(only, "reason"), Some("split"), "{tag}");
+        assert!(rows(split, "newly_rejected").is_empty(), "{tag}: {split:?}");
+        assert!(rows(repaired, "refutations").is_empty(), "{tag}: {repaired:?}");
     }
 }
 

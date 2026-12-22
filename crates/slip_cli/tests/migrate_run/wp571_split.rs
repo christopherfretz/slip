@@ -117,6 +117,12 @@ impl Run {
         for (field, count) in [("edits", 0), ("movers", 0), ("stayers", stayers)] {
             assert_eq!(get_u64(last, field), Some(count), "{tag} {field}: {last:?}");
         }
+        let ladders = get_field(last, "site_ladders").unwrap();
+        assert!(rows(ladders, "aliases").is_empty(), "{tag}: {ladders:?}");
+        let refused = Value::Str("edit_set_refused:verify_rejected".into());
+        let units = rows(&self.summary, "units");
+        let told = units.iter().any(|u| rows(u, "final_refusal_reasons").contains(&refused));
+        assert!(told, "{tag}: {units:?}");
     }
 
     /// The gate named `entity`, and with its pin nothing is left to write.
