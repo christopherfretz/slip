@@ -342,3 +342,45 @@ fn wp514_a_pin_earlier_in_the_same_batch_blocks_the_direct_alias() {
     assert_eq!(repairs[0].get("verify_round"), repairs[1].get("verify_round"));
     assert_eq!(repairs[0].get("keys"), repairs[1].get("keys"));
 }
+
+#[test]
+fn wp514_disagreeing_reader_skip_reasons_are_all_listed() {
+    // One uneditable gen.inc read by two units: `m.cpp` includes the extent
+    // inside `namespace legacy` (no complete route -> `route_unknown`) and
+    // `second.cpp` reaches the moving `UsingShadowDecl` in split
+    // `legacy::helper` through `using namespace legacy::helper;` (complete
+    // route to a using-shadow -> `not_old_namespace_route`). Both hard-pin
+    // attempts must report the full sorted `reasons` list on their
+    // `old_spelling_alias` skipped entry.
+    let header = "namespace legacy { struct AttributeSet { static int get(){return 1;} }; \
+                  namespace helper { using legacy::AttributeSet; } }\n";
+    let generated = format!(
+        "#ifdef NEST\nnamespace legacy {{\n#else\nusing namespace legacy::helper;\n#endif\n{USE}#ifdef NEST\n}}\n#endif\n"
+    );
+    let source = "#define NEST\n#include \"gen.inc\"\n";
+    let other = "#include \"def.h\"\n#include \"gen.inc\"\n";
+    let root = test_root("wp514-disagreeing-skips");
+    let result = run(&root, header, source, &generated, "", &[("second.cpp", other)]);
+    let ladder = report(&result);
+    assert!(rows(ladder, "aliases").is_empty());
+    assert_eq!(rows(ladder, "pins").len(), 1);
+    let hard_pins: Vec<_> =
+        rows(ladder, "repairs").iter().filter(|r| get_str(r, "kind") == Some("hard_pin")).collect();
+    assert_eq!(hard_pins.len(), 2, "expected two hard_pin attempts on gen.inc: {ladder:?}");
+    for repair in hard_pins {
+        assert!(get_str(repair, "path").unwrap().ends_with("/gen.inc"));
+        let lo = get_u64(repair, "lo").unwrap() as usize;
+        let hi = get_u64(repair, "hi").unwrap() as usize;
+        assert_eq!(&generated[lo..hi], "AttributeSet");
+        let skipped = &rows(repair, "skipped")[2];
+        assert_eq!(get_str(skipped, "kind"), Some("old_spelling_alias"));
+        assert_eq!(get_str(skipped, "reason"), Some("not_old_namespace_route"));
+        let reasons: Vec<_> =
+            rows(skipped, "reasons").iter().map(|v| v.as_str().unwrap()).collect();
+        assert_eq!(
+            reasons,
+            ["not_old_namespace_route", "route_unknown"],
+            "every reader alias skip reason must be listed in sorted order: {skipped:?}"
+        );
+    }
+}

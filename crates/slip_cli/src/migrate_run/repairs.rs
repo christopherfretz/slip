@@ -330,12 +330,9 @@ impl Trials {
         let mut keys = subjects;
         let mut import = None;
         let mut skipped = Vec::new();
-        let mut attempt = |name, missing: &str| {
+        let mut attempt = |name, missing: &[&str]| {
             let fresh = self.attempted.insert((at.clone(), name));
-            skipped.push(json_obj(vec![
-                ("kind", Value::Str(name.into())),
-                ("reason", Value::Str(if fresh { missing } else { "already_tried" }.into())),
-            ]));
+            skipped.push(skipped_entry(name, fresh, missing));
             fresh
         };
         if let Site::Range(r) = at
@@ -355,9 +352,9 @@ impl Trials {
             {
                 keys.clear();
                 for name in REPAIR_ORDER {
-                    attempt(name, "covered_by_same_round_wrap");
+                    attempt(name, &["covered_by_same_round_wrap"]);
                 }
-            } else if attempt("wrap", "no_single_moving_declaration_or_free_cut")
+            } else if attempt("wrap", &["no_single_moving_declaration_or_free_cut"])
                 && let Some((key, mut trial, slots)) = wrap(cx, r, &keys, ladders, round)
                 // Separate openings need separate cuts for a key whose
                 // pin is still tentative. A settled pin cannot take one.
@@ -373,7 +370,7 @@ impl Trials {
                     self.origins.entry(s).or_default().insert(at.clone());
                 }
                 self.wraps.insert(at.clone(), trial);
-            } else if attempt("forwarder", "no_cross_side_named_route_or_free_anchor")
+            } else if attempt("forwarder", &["no_cross_side_named_route_or_free_anchor"])
                 && let Some(proposal) = forwarder(cx, r, &stays, ladders, None)
                 && (self.created.get(&Site::Insert(proposal.slot.0.clone())).map(|e| &e.1)
                     == Some(&proposal.created)
@@ -382,8 +379,10 @@ impl Trials {
                 kind = "forwarder";
                 import = Some(proposal);
                 keys.clear();
-            } else if attempt("old_spelling_alias", alias.err().unwrap_or("no_free_anchor"))
-                && let Ok(target) = alias
+            } else if attempt(
+                "old_spelling_alias",
+                alias.as_ref().err().map_or(&["no_free_anchor"][..], Vec::as_slice),
+            ) && let Ok(target) = alias
                 && let Some(proposal) = forwarder(cx, r, &stays, ladders, Some(target))
                 && (self.created.get(&Site::Insert(proposal.slot.0.clone())).map(|e| &e.1)
                     == Some(&proposal.created)
@@ -392,7 +391,7 @@ impl Trials {
                 kind = "old_spelling_alias";
                 import = Some(proposal);
                 keys.clear();
-            } else if attempt("co_location", "no_split_lookup_or_name_family")
+            } else if attempt("co_location", &["no_split_lookup_or_name_family"])
                 && let Some(tie) = cx.table.smallest_tie(&r.path, r.lo, r.hi, &keys, &stays)
             {
                 keys = tie.into_iter().collect();
@@ -403,7 +402,7 @@ impl Trials {
             }
         } else {
             for name in REPAIR_ORDER {
-                attempt(name, "atomic_definition_or_insertion");
+                attempt(name, &["atomic_definition_or_insertion"]);
             }
             if matches!(at, Site::Range(_)) {
                 kind = "macro_body";
@@ -527,6 +526,16 @@ struct Import {
     alias: Option<Digest>,
 }
 
+fn skipped_entry(name: &str, fresh: bool, missing: &[&str]) -> Value {
+    let reasons: &[&str] = if fresh { missing } else { &["already_tried"] };
+    let primary = reasons.first().copied().unwrap_or("already_tried");
+    json_obj(vec![
+        ("kind", Value::Str(name.into())),
+        ("reason", Value::Str(primary.into())),
+        ("reasons", Value::Array(reasons.iter().map(|r| Value::Str((*r).into())).collect())),
+    ])
+}
+
 /// The exact refuted claim must name a single moving entity. Importing
 /// a homonym into a split overload set would change the old view.
 fn alias_target<'a>(
@@ -535,50 +544,46 @@ fn alias_target<'a>(
     direct: bool,
     subjects: &BTreeSet<Digest>,
     stays: &dyn Fn(&Digest) -> bool,
-) -> Result<(Digest, Digest), &'a str> {
+) -> Result<(Digest, Digest), Vec<&'a str>> {
     if cx.table.aliases_disabled {
-        return Err("disabled");
+        return Err(vec!["disabled"]);
     }
     if !direct {
-        return Err("not_direct_base");
+        return Err(vec!["not_direct_base"]);
     }
     let extent = (r.lo, r.hi);
-    if let Some(reason) = cx
-        .table
-        .alias_skips
-        .get(&r.path)
-        .and_then(|rows| rows.get(&extent))
-        .and_then(BTreeSet::first)
+    if let Some(reasons) = cx.table.alias_skips.get(&r.path).and_then(|rows| rows.get(&extent))
+        && !reasons.is_empty()
     {
-        return Err(reason);
+        return Err(reasons.iter().map(String::as_str).collect());
     }
     let Some(rows) = cx.table.old_names.get(&r.path).and_then(|rows| rows.get(&extent)) else {
-        return Err("no_uneditable_old_name");
+        return Err(vec!["no_uneditable_old_name"]);
     };
     if rows.len() != 1 {
-        return Err("multiple_targets");
+        return Err(vec!["multiple_targets"]);
     }
     let &(entity, unit) = rows.first().unwrap();
     if stays(&unit) || !subjects.contains(&unit) {
-        return Err("not_moving_subject");
+        return Err(vec!["not_moving_subject"]);
     }
-    let (path, owner) = cx.table.names.get(&unit).ok_or("not_nameable")?;
+    let (path, owner) = cx.table.names.get(&unit).ok_or_else(|| vec!["not_nameable"])?;
     let name = if entity == unit {
         owner
     } else {
-        cx.table.enumerators.get(&entity).ok_or("not_nameable")?
+        cx.table.enumerators.get(&entity).ok_or_else(|| vec!["not_nameable"])?
     };
     if name.how != DesignatorHow::Declared
         || name.spelling.is_empty()
         || name.scope.iter().any(|s| s.unnamed)
         || path.iter().any(Vec::is_empty)
     {
-        return Err("not_nameable");
+        return Err(vec!["not_nameable"]);
     }
     if cx.table.names.iter().any(|(key, (ns, d))| {
         ns == path && d.scope == name.scope && d.name == name.name && stays(key)
     }) {
-        return Err("same_name_stays");
+        return Err(vec!["same_name_stays"]);
     }
     Ok((entity, unit))
 }

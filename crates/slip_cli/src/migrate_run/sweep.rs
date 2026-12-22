@@ -1684,6 +1684,7 @@ impl Projection {
                     json_obj(vec![
                         ("kind", Value::Str(kind.into())),
                         ("reason", Value::Str("unit_without_site".into())),
+                        ("reasons", Value::Array(vec![Value::Str("unit_without_site".into())])),
                     ])
                 })
                 .collect();
