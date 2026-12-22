@@ -1,6 +1,7 @@
 //! One key can sit in several openings that no edit writes, such as a forward
-//! declaration and its definition. Its base hold cites the first of them
-//! (`spec/landed/migrate/WP-465.md`, "Repair before another judgment").
+//! declaration and its definition. When no ladder site is recorded for the key,
+//! its base hold cites the first of them (`spec/landed/migrate/WP-465.md`,
+//! "Repair before another judgment").
 use super::*;
 use slip_reduce::fold::DeclarationRoot;
 
@@ -67,6 +68,16 @@ fn wp568_a_written_root_does_not_hide_the_unwritten_one_after_it() {
     let mut table = Physical::default();
     table.roots.insert(path.clone(), vec![root(0, &[at]), root(at.1 + 90, &[later])]);
     assert_eq!(cited(&table, &set), site(&path, later.0, later.1));
+}
+
+/// The first root stays behind and a later one is written.
+#[test]
+fn wp568_a_written_root_after_an_unwritten_one_does_not_release_it() {
+    let (set, path, at) = one_edit();
+    let first = (at.0 - 8, at.0 - 2);
+    let mut table = Physical::default();
+    table.roots.insert(path.clone(), vec![root(0, &[first]), root(at.0 - 1, &[at])]);
+    assert_eq!(cited(&table, &set), site(&path, first.0, first.1));
 }
 
 /// Readers can record several names at one opening. Any of them written moves

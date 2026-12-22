@@ -9715,16 +9715,25 @@ fn wp568_root_sites_join_every_instance_and_observer() {
     assert_eq!(outer_legacy_sites(vec![vec![a], vec![b]]), both);
 }
 
-/// The same bytes read inside `wrap` open `wrap::outer::legacy`. Neither component is
-/// the rule's, although the first one's path, `wrap::outer`, is as long as the rule's.
+/// The bytes of `namespace <a>::<b>` read again inside `parent`. Neither component is the
+/// rule's `<a>::<b>` there, although the path of the first, `<parent>::<a>`, is as long.
+/// It differs from the rule's in both names, in the last only, and in the first only.
 #[test]
 fn wp568_root_sites_leave_out_another_path_of_the_rules_length() {
-    let path = ["outer", "legacy"];
-    let [outer, inner] = nested_names(path);
-    let wrapped = through_linkage_block(inst_roles(vec![
-        role(&["wrap", "outer"], 0, (0, 2), Some(outer)),
-        role(&["wrap", "outer", "legacy"], 0, (1, 2), Some(inner)),
-    ]));
-    let plain = nested_name_instance(path, [outer, inner]);
-    assert_eq!(outer_legacy_sites(vec![vec![plain, wrapped]]), BTreeSet::from([inner]));
+    for (parent, path, site) in [
+        ("wrap", ["outer", "legacy"], (17, 23)),
+        ("outer", ["outer", "legacy"], (17, 23)),
+        ("wrap", ["legacy", "legacy"], (18, 24)),
+    ] {
+        let [outer, inner] = nested_names(path);
+        let wrapped = through_linkage_block(inst_roles(vec![
+            role(&[parent, path[0]], 0, (0, 2), Some(outer)),
+            role(&[parent, path[0], path[1]], 0, (1, 2), Some(inner)),
+        ]));
+        let plain = nested_name_instance(path, [outer, inner]);
+        let (from, to) = (path.join("::"), format!("{}::acme", path[0]));
+        let roots = nested_name_root(&from, &to, path, vec![vec![plain, wrapped]]);
+        let [root] = roots.as_slice() else { panic!("{parent}: {roots:?}") };
+        assert_eq!(root.sites, BTreeSet::from([site]), "{parent}: {path:?}");
+    }
 }
