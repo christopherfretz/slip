@@ -335,26 +335,35 @@ impl Engine<'_, '_> {
             trace: std::mem::take(&mut p.trace),
         }))
     }
+}
 
+impl Projection {
     // Diagnostic nominations do not exist in the planner's fresh map.
     // Recover just the offer for this step from the judged control. The
     // insertion slots must still be built and matched on the new map.
-    fn restore_nomination(&mut self, c: &Control, delta: &Delta) {
-        let Some(change) = self.changes.get(delta) else { return };
+    fn restore_nomination(&mut self, frame: &Frame, table: &Physical, change: &Change) {
         let at = match change {
             Change::Step(at, ..) => at,
             Change::NewOnly(write) => &write.at,
             _ => return,
         };
         let Site::Range(r) = at else { return };
-        let current = &mut self.p.ladders;
-        if current.sites.contains_key(at) || current.dropped.contains_key(at) {
+        let Some(&reader) = frame.ladders.nominations.get(r) else { return };
+        // As in directive_diagnostics, the planner may have recorded
+        // the name without offering a write. Its ordinary lookup key
+        // is not the directive owner. Revalidate that owner below.
+        let current = &mut self.ladders;
+        if current.dropped.contains_key(at)
+            || current.nominations.contains_key(r)
+            || current
+                .sites
+                .get(at)
+                .is_some_and(|l| l.unit.is_some() || l.number() != 0 || l.rungs().len() > 1)
+        {
             return;
         }
-        let frame = &c.image.frame;
-        let Some(&reader) = frame.ladders.nominations.get(r) else { return };
         let Some(saved) = frame.ladders.sites.get(at) else { return };
-        let Some(rows) = self.context.table.directives.get(&r.path) else { return };
+        let Some(rows) = table.directives.get(&r.path) else { return };
         let Some((&extent, owners)) = rows.range(..=(r.lo, u64::MAX)).next_back() else {
             return;
         };
@@ -363,9 +372,7 @@ impl Engine<'_, '_> {
             || (lo, hi) != (r.lo, r.hi)
             || saved.unit.is_some()
             || saved.subjects != Keys::from([key])
-            || !self
-                .context
-                .table
+            || !table
                 .nominees
                 .get(&r.path)
                 .and_then(|rows| rows.get(&extent))
@@ -384,10 +391,12 @@ impl Engine<'_, '_> {
         }
         current.nominations.insert(r.clone(), reader);
         if let Some(guard) = frame.guards.get(at) {
-            self.p.guards.insert(at.clone(), guard.clone());
+            self.guards.insert(at.clone(), guard.clone());
         }
     }
+}
 
+impl Engine<'_, '_> {
     // Apply every accepted unit atomically by content on the new map.
     // A disappeared placement may not leave the first half of a repair.
     fn reapply(&mut self, c: &Control) -> BTreeSet<protocol::UnitId> {
@@ -395,7 +404,9 @@ impl Engine<'_, '_> {
         for id in &c.accepted {
             let before = Frame::cached(self.p, &self.initial);
             for delta in id {
-                self.restore_nomination(c, delta);
+                if let Some(change) = self.changes.get(delta) {
+                    self.p.restore_nomination(&c.image.frame, self.context.table, change);
+                }
             }
             let present = id.iter().all(|d| match self.changes.get(d) {
                 Some(
