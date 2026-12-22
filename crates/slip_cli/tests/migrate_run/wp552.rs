@@ -186,3 +186,62 @@ fn wp552_generated_opening_keeps_both_parts_of_the_namespace() {
         "uneditable_namespace_opening",
     );
 }
+
+#[test]
+fn wp552_pin_replan_keeps_a_judge_created_directive_offer() {
+    let root = test_root("wp552-replay-nomination");
+    let src = root.join("src");
+    let rebuilt = src.join("gen.inc");
+    let s = run_with_options(
+        &root,
+        "20",
+        "#include \"shared.h\"\nint value(){return 1;}\n",
+        "",
+        &[
+            (
+                "shared.h",
+                "namespace legacy { inline int moving(){return 4;} }\nusing namespace legacy;\n",
+            ),
+            ("dep/anchor.h", "namespace legacy { int anchor(); }\n"),
+            (
+                "c.cpp",
+                "#include \"dep/anchor.h\"\nnamespace acme { int pick(int); }\nint pick(int);\n#include \"shared.h\"\nint c(){return pick(1);}\n",
+            ),
+            (
+                "def.h",
+                "namespace legacy::cpu { enum Features { AES }; struct Info { int n; }; Info get(); }\nnamespace legacy { int spare; }\n",
+            ),
+            ("gen.inc", "legacy::cpu::Info legacy::cpu::get() { return {AES}; }\n"),
+            ("b.cpp", "#include \"def.h\"\n#include \"gen.inc\"\n"),
+        ],
+        &[
+            "--judged-control",
+            "--no-old-spelling-aliases",
+            "--retreat-pin-cap",
+            "8",
+            "--rebuilt",
+            rebuilt.to_str().unwrap(),
+        ],
+    );
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert_eq!(get_str(&s, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(&s, "namespace_anchor_count"), Some(1), "{patch}");
+    assert!(rows(&s, "frozen_observers").is_empty(), "{patch}");
+    let trials = rows(tier(&s), "tier2");
+    assert!(!trials.is_empty());
+    for trial in trials {
+        assert!(rows(trial, "not_reapplied").is_empty(), "{trial:?}");
+        assert!(rows(trial, "regressed").is_empty(), "{trial:?}");
+    }
+    assert!(
+        patch.contains("+namespace acme { int spare; }") && !patch.contains("+++ gen.inc"),
+        "{patch}"
+    );
+    wp343_compile_image(
+        "wp552",
+        &src,
+        &root.join("vfs.json"),
+        &["m.cpp", "b.cpp", "c.cpp"],
+        &patch,
+    );
+}

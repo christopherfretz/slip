@@ -81,19 +81,14 @@ fn wp552_a_second_regression_declines_the_grown_family() {
     let table = Physical::default();
     let mut events = vec![];
     let failed = Readers::from([[1; 32]]);
-    let mut batch = vec![requested(&[a], 1)];
-    let mut trials = vec![];
-    for growth in [b, c] {
-        trials.push(batch[0].keys.clone());
-        queue.tried.insert(batch[0].keys.clone());
-        queue.split_or_grow(&table, &mut events, batch, Keys::from([growth]));
-        let Some(next) = queue.take_ready(&Physical::default(), &failed, &mut vec![]) else {
-            break;
-        };
-        batch = queue.pending.pop().unwrap();
-        assert_eq!(batch[0].keys, next);
-    }
-    assert_eq!(trials, [Keys::from([a]), Keys::from([a, b])]);
+    queue.tried.insert(Keys::from([a]));
+    queue.split_or_grow(&table, &mut events, vec![requested(&[a], 1)], Keys::from([b]));
+    let grown = queue.take_ready(&table, &failed, &mut events).unwrap();
+    assert_eq!(grown, Keys::from([a, b]));
+    queue.tried.insert(grown);
+    let batch = queue.pending.pop().unwrap();
+    queue.split_or_grow(&table, &mut events, batch, Keys::from([c]));
+    assert_eq!(queue.take_ready(&table, &failed, &mut events), None);
     assert!(queue.pending.is_empty());
     assert!(events.is_empty());
     assert!(!queue.tried.contains(&Keys::from([a, b, c])));
