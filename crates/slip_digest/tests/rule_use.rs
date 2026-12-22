@@ -563,8 +563,8 @@ fn check_import_with(source: &str, record: bool, resolved: bool) {
                     &[],
                     None,
                     pp,
-                    &mut Default::default(),
-                    (&[], &mut Default::default()),
+                    &mut std::collections::BTreeMap::new(),
+                    (&[], &mut std::collections::BTreeSet::new()),
                 );
                 assert_eq!(ladder.imports, on.imports, "{source}");
             },
