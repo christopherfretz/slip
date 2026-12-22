@@ -85,7 +85,9 @@ pub fn recheck_definitions(
         .map_err(|error| {
             subject(error)
                 .and_then(|d| {
-                    let entity = ast.entity_key(ast.described_template(d).unwrap_or(d));
+                    // Kiln checks destinations on canonical selections. The
+                    // unit walk also maps patterns to templates via Keys::entity.
+                    let entity = ast.entity_key(d);
                     let holder = namespace_scope_unit(ast, &keys, entity);
                     keys.unit_id(holder).ok()
                 })

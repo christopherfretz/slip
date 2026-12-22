@@ -773,3 +773,6 @@ fn records_of_every_pair_test() {
     assert!(t.failures.is_empty(), "{} failure(s):\n{}", t.failures.len(), t.failures.join("\n"));
     assert!(unexpected.is_empty(), "records is Err for:\n{}", unexpected.join("\n"));
 }
+
+#[path = "records/wp487.rs"]
+mod wp487;

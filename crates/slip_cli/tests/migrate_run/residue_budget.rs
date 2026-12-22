@@ -62,9 +62,7 @@ fn assert_refused(root: &Path, summary: &Value) {
 #[test]
 fn residue_budget_zero_preserves_refusal_and_one_site_has_a_verify_veto() {
     let root = test_root("residue-one");
-    for budget in [None, Some(0)] {
-        assert_refused(&root, &migrate(&root, 1, budget));
-    }
+    assert_refused(&root, &migrate(&root, 1, Some(0)));
     let summary = migrate(&root, 1, Some(1));
     assert_eq!(get_str(&summary, "stop_reason"), Some("residue"), "{summary:?}");
     assert_eq!(get_str(&summary, "plan_state"), Some("residue"), "{summary:?}");
@@ -117,4 +115,22 @@ fn residue_budget_counts_each_physical_site_and_withholds_over_budget() {
     let summary = migrate(&root, 2, Some(2));
     assert_eq!(get_str(&summary, "stop_reason"), Some("residue"), "{summary:?}");
     assert_eq!(get_field(&summary, "residue").and_then(Value::as_array).unwrap().len(), 2);
+}
+
+#[test]
+fn wp474_without_a_budget_only_the_refusing_reader_stays() {
+    let root = test_root("wp474-isolated");
+    let summary = migrate(&root, 1, None);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("namespace acme { int independent"), "{patch}");
+    assert!(!patch.contains("bad.cpp") && !patch.contains("h.h"), "{patch}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("partial"), "{summary:?}");
+    let frozen = get_field(&summary, "frozen_observers").and_then(Value::as_array).unwrap();
+    assert_eq!(frozen.len(), 1);
+    assert_eq!(get_str(&frozen[0], "cause"), Some("inline_view"));
+    assert!(get_str(&frozen[0], "main_path").unwrap().ends_with("/bad.cpp"));
+    let gate = get_field(rounds_of(&summary).last().unwrap(), "publication").unwrap();
+    assert_eq!(get_field(gate, "checked"), Some(&Value::Bool(true)));
+    assert_eq!(get_field(gate, "rejected"), Some(&Value::Array(vec![])));
+    assert_eq!(get_u64(gate, "unverified"), Some(0));
 }

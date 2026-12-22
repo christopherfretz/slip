@@ -131,7 +131,35 @@ pub fn digest_with_placement(
     relax: Option<crate::Relax<'_>>,
     placement: &mut std::collections::BTreeMap<Digest, bool>,
 ) -> Output {
+    digest_with_creations(input, options, kept, relax, placement, &[], &mut BTreeSet::new())
+}
+
+/// Join the declaration keys of this judgment to the unruled units of
+/// the next survey, through the very same post-image entities. A key
+/// without an entity cannot establish an identity across passes.
+pub fn digest_with_creations(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    kept: &[Digest],
+    relax: Option<crate::Relax<'_>>,
+    placement: &mut std::collections::BTreeMap<Digest, bool>,
+    created: &[Digest],
+    links: &mut BTreeSet<(Digest, Digest)>,
+) -> Output {
     walk::run_relaxed(input, options, kept, relax, |w, written, output| {
+        links.clear();
+        if !created.is_empty() {
+            let mut raw = crate::query::Keys::new(input);
+            for u in written {
+                if created.binary_search(&u.key).is_ok()
+                    && !is_part(u)
+                    && let Some(entity) = u.entity
+                    && let Ok(unit) = raw.unit_id(entity)
+                {
+                    links.insert((u.key, unit));
+                }
+            }
+        }
         placement.clear();
         let scope = crate::gpat::RuleScope::namespaces(options.rules.rules());
         let mut by_namespace = std::collections::HashMap::new();
@@ -142,8 +170,15 @@ pub fn digest_with_placement(
             if u.kind == KeyKind::Namespace || is_part(u) {
                 continue;
             }
-            let Some(ns) = u.entity.and_then(|e| crate::ns_refs::enclosing_namespace(w.ast, e))
-            else {
+            let Some(e) = u.entity else { continue };
+            // A unit uses its first declaration. A block-scope function
+            // or extern variable has a function as its immediate parent
+            // but targets Kiln's innermost enclosing namespace.
+            let Some(ns) = crate::ns_refs::enclosing_namespace(w.ast, e).or_else(|| {
+                w.is_local_extern(e)
+                    .then(|| w.ast.enclosing_namespace_by_ctx(e))
+                    .filter(|&ns| ns != w.ast.tu)
+            }) else {
                 continue;
             };
             let (dest, source) = *by_namespace
@@ -152,6 +187,9 @@ pub fn digest_with_placement(
             if (dest || source)
                 && let (Some(id), _) = record_unit_id(w, u, false)
             {
+                // Migration roots are siblings. The fold requires a common
+                // parent and RuleScope::namespaces preserves the discriminator.
+                // Keep the source check explicit for every occurrence.
                 placement
                     .entry(id)
                     .and_modify(|moved| *moved &= dest && !source)
@@ -895,6 +933,7 @@ mod tests {
             kept: Vec::new(),
             named: Vec::new(),
             named_more: [0; 3],
+            imports: Vec::new(),
             name_strings: Vec::new(),
             namespace_parts: Vec::new(),
             namespace_openings: Vec::new(),
@@ -1008,6 +1047,7 @@ mod tests {
                     kept: Vec::new(),
                     named: Vec::new(),
                     named_more: [0; 3],
+                    imports: Vec::new(),
                     name_strings: Vec::new(),
                     namespace_parts: Vec::new(),
                     namespace_openings: Vec::new(),
@@ -1040,6 +1080,61 @@ mod tests {
             },
         )
         .expect("the snippet parses");
+    }
+
+    #[test]
+    fn wp530_a_written_default_argument_cannot_claim_its_function_as_a_creation() {
+        let files = [(
+            "main.cpp",
+            "template<class T> int f(T n = 42) { return n; } int g() { return f<int>(); }",
+        )];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        slip_kiln::snippet::parse(&snippet, |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
+            let rules = RuleTable::empty();
+            let opts = super::record_options(&rules, crate::ReadOnly::NO_FILE, &[], &[], &[]);
+            // The Part and the declaration have distinct keys but point
+            // to the same written entity. Only the latter can own a link.
+            let (part, owner) = crate::walk::run_with(&input, &opts, |_, written, _| {
+                let arg = written
+                    .iter()
+                    .find(|u| u.default_argument().is_some() && u.kind == KeyKind::DefaultArgument)
+                    .unwrap();
+                let entity = arg.entity.unwrap();
+                let function = written
+                    .iter()
+                    .find(|u| u.entity == Some(entity) && !super::is_part(u))
+                    .unwrap();
+                (arg.key, function.key)
+            });
+            assert_ne!(part, owner);
+            let mut created = [part, owner];
+            created.sort_unstable();
+            let mut links = std::collections::BTreeSet::new();
+            super::digest_with_creations(
+                &input,
+                &opts,
+                &[],
+                None,
+                &mut std::collections::BTreeMap::new(),
+                &created,
+                &mut links,
+            );
+            assert_eq!(links, [(owner, owner)].into());
+        })
+        .unwrap();
     }
 
     // WP-144: the independent counterfactual oracle in `key_agreement`
@@ -1341,6 +1436,71 @@ mod tests {
             assert!(err.contains("acme") && err.contains("carries no cause"), "{err}");
         })
         .expect("real key cycle snippet parses");
+    }
+
+    fn placement_of(src: &str) -> std::collections::BTreeMap<slip_model::Digest, bool> {
+        let rules = RuleTable::new(vec![ns_rule("legacy", "acme")]).unwrap();
+        let files = [("main.cpp", src)];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        slip_kiln::snippet::parse(&snippet, |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let path = |f| p.path(f).map(|s| s.as_bytes().to_vec()).unwrap_or_default();
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
+            let options = super::record_options(&rules, crate::ReadOnly::NO_FILE, &[], &[], &[]);
+            let mut placement = std::collections::BTreeMap::new();
+            super::digest_with_placement(&input, &options, &[], None, &mut placement);
+            placement
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn wp501_placement_requires_every_declaration_in_a_single_judge_walk() {
+        let judge = |src: &str| {
+            let placement = placement_of(src);
+            assert_eq!(placement.len(), 1, "{src}: {placement:?}");
+            placement.into_iter().next().unwrap()
+        };
+        let (key, moved) = judge("namespace acme { int f(); }");
+        assert!(moved);
+        for src in [
+            "namespace legacy { int f(); }",
+            "namespace legacy { int f(); } namespace acme { int f(); }",
+            "namespace acme { int f(); } namespace legacy { int f(); }",
+        ] {
+            assert_eq!(judge(src), (key, false), "{src}");
+        }
+    }
+
+    #[test]
+    fn wp501_block_first_source_declaration_prevents_full_movement() {
+        // The two namespace entities have the same mapped key. Evidence
+        // from the moved declaration must not hide a declaration still in
+        // the source namespace, even when the latter is first seen in w.
+        for (decl, definition) in
+            [("int t();", "int t() { return 0; }"), ("extern int v;", "int v;")]
+        {
+            let moved = format!("namespace acme {{ {decl} }}");
+            let stayed = format!("namespace legacy {{ void w() {{ {decl} }} {definition} }}");
+            let alone = placement_of(&moved);
+            assert_eq!(alone.len(), 1);
+            let (&key, &dest) = alone.first_key_value().unwrap();
+            assert!(dest);
+            for src in [format!("{stayed} {moved}"), format!("{moved} {stayed}")] {
+                let placement = placement_of(&src);
+                assert_eq!(placement.get(&key), Some(&false), "{src}: {placement:?}");
+            }
+        }
     }
 
     fn ns_rule(from: &str, to: &str) -> slip_model::keys::Rule {

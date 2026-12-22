@@ -22,7 +22,7 @@ pub(super) struct Trials {
     attempted: BTreeSet<(Site, &'static str)>,
     // The trigger, not an entity found by guessing from a diagnostic.
     origins: BTreeMap<Site, BTreeSet<Site>>,
-    created: BTreeMap<Site, [Digest; 2]>,
+    created: BTreeMap<Site, (&'static str, [Digest; 2])>,
     pub records: Vec<Value>,
     wraps: BTreeMap<Site, Wrap>,
     // Keep tentative adoptions out of the final pin ledger until they survive.
@@ -77,6 +77,17 @@ impl Trials {
         self.exhausted.insert(at.clone());
     }
 
+    #[cfg(test)]
+    pub(super) fn test_forwarder(slot: Site, keys: [Digest; 2]) -> Self {
+        Self { created: [(slot, ("forwarder", keys))].into(), ..Self::default() }
+    }
+
+    pub fn sources(&self) -> impl Iterator<Item = (&Site, &'static str, Digest)> {
+        self.created
+            .iter()
+            .flat_map(|(site, (kind, keys))| keys.iter().map(move |&key| (site, *kind, key)))
+    }
+
     /// Only an applied insertion can authorize created keys. A suppressed
     /// or withdrawn proposal remains in history but has no declared effect.
     pub fn created(&self, set: &EditSet) -> BTreeSet<Digest> {
@@ -93,7 +104,7 @@ impl Trials {
                     side: edit.side,
                     rank: edit.rank,
                 });
-                self.created.get(&site).copied()
+                self.created.get(&site).map(|&(_, keys)| keys)
             })
             .flatten()
             .collect()
@@ -293,26 +304,26 @@ impl Trials {
             ]));
             fresh
         };
+        // A second diagnostic inside the same cut can name a definition
+        // in a macro body too. Judge it with the pending wrap first.
         if let Site::Range(r) = at
+            && !keys.is_empty()
+            && self.wraps.values().any(|w| {
+                w.round == round
+                    && keys.is_subset(&w.closed)
+                    && keys.iter().all(|k| self.pending.contains_key(k))
+                    && w.contains(r)
+            })
+        {
+            keys.clear();
+            skipped.push(json_obj(vec![
+                ("kind", Value::Str("wrap".into())),
+                ("reason", Value::Str("covered_by_same_round_wrap".into())),
+            ]));
+        } else if let Site::Range(r) = at
             && !ladders.bodies.contains_key(r)
         {
-            // Several diagnostics in one comparison can name the same
-            // declaration and its definitions. A cut already enclosing this
-            // site leaves no additional subject to repair until rejudged.
-            if !keys.is_empty()
-                && self.wraps.values().any(|w| {
-                    w.round == round
-                        && keys.is_subset(&w.closed)
-                        && keys.iter().all(|k| self.pending.contains_key(k))
-                        && w.contains(r)
-                })
-            {
-                keys.clear();
-                skipped.push(json_obj(vec![
-                    ("kind", Value::Str("wrap".into())),
-                    ("reason", Value::Str("covered_by_same_round_wrap".into())),
-                ]));
-            } else if attempt("wrap", "no_single_moving_declaration_or_free_cut")
+            if attempt("wrap", "no_single_moving_declaration_or_free_cut")
                 && let Some((key, mut trial, slots)) = wrap(cx, r, &keys, ladders, round)
                 // Separate openings need separate cuts for a key whose
                 // pin is still tentative. A settled pin cannot take one.
@@ -330,13 +341,14 @@ impl Trials {
                 self.wraps.insert(at.clone(), trial);
             } else if attempt("forwarder", "no_cross_side_named_route_or_free_anchor")
                 && let Some((key, slot, created)) = forwarder(cx, r, &stays, ladders)
-                && (self.created.get(&Site::Insert(slot.0.clone())) == Some(&created)
+                && (self.created.get(&Site::Insert(slot.0.clone()))
+                    == Some(&("forwarder", created))
                     || ladders.insert_repair(std::slice::from_ref(&slot), key))
             {
                 spelling = String::from_utf8_lossy(&slot.2).into_owned();
                 let s = Site::Insert(slot.0);
                 self.origins.entry(s.clone()).or_default().insert(at.clone());
-                self.created.insert(s, created);
+                self.created.insert(s, ("forwarder", created));
                 added.extend(created.into_iter().map(|k| Value::Str(k.to_string())));
                 kind = "forwarder";
                 keys.clear();
