@@ -132,7 +132,12 @@ fn a_retargeted_alias_changes_and_an_alias_of_the_same_enumeration_does_not() {
     let user = "template <class T> int f() { using enum A; return 0; }";
     let enums = "enum class E { a, b }; enum class F { a, b }; using A = E;\n";
     let at = |ns: &str| format!("{enums}namespace {ns} {{ {user} }}\n");
-    wrong("alias-retargeted", &at("legacy"), &at("acme"), Some("enum class F;\nnamespace acme { using A = F; }\n"));
+    wrong(
+        "alias-retargeted",
+        &at("legacy"),
+        &at("acme"),
+        Some("enum class F;\nnamespace acme { using A = F; }\n"),
+    );
     right("alias-same", &at("legacy"), Some("enum class E;\nnamespace acme { using A = E; }\n"));
 }
 
@@ -156,7 +161,8 @@ fn an_enumerator_that_hides_a_name_changes_the_use() {
 #[test]
 fn an_operand_of_the_qualifier_that_finds_another_function_changes() {
     let q = "template <unsigned long N> struct Q { enum class E { a }; };\nint hit(int);\n";
-    let user = "template <class T> int f(T t) { using enum Q<sizeof(sizeof(hit(t)))>::E; return 0; }";
+    let user =
+        "template <class T> int f(T t) { using enum Q<sizeof(sizeof(hit(t)))>::E; return 0; }";
     let at = |ns: &str| format!("{q}namespace {ns} {{ {user} }}\n");
     wrong("operand", &at("legacy"), &at("acme"), Some("namespace acme { int hit(long); }\n"));
     right("operand-twin", &at("legacy"), None);

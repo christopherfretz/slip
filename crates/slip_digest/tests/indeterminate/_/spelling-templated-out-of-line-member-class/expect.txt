@@ -1,1 +1,2 @@
 indeterminate S::N::h()
+indeterminate S::N::h()::<operands>

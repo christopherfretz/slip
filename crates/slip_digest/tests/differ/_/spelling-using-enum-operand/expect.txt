@@ -1,3 +1,7 @@
 changed template <class> int g(type-parameter-0-0)
 changed k()
 changed template <class> void M::m()
+# the class template's declaration is a unit keyed by what it holds
+changed S
+added S::<using_enum Bq<8>::E>
+removed S::<using_enum Bq<8>::E>

@@ -1,1 +1,2 @@
 indeterminate template <class> void S::h()
+indeterminate template <class> void S::h()::<operands>

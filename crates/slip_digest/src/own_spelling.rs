@@ -145,7 +145,7 @@ thread_local! {
         const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
     /// Tests only (WP-122): disables Rule 13 (`redecl_spellings`) to verify the reach net catches Hole #1.
     pub(crate) static NO_REDECL_SPELLINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Tests only (WP-122): disables `lost_form` indeterminate marks to verify the reach net catches G1.
+    /// Tests only (WP-122): disables `qualifier_lost` to verify the reach net catches G1.
     pub(crate) static NO_LOST_FORM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -1400,6 +1400,10 @@ pub(crate) fn pseudo_destructor(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
 /// templated stream the qualifier can hold an instantiation-dependent
 /// operand no field has.
 fn qualifier_lost(w: &Walk<'_>, e: ExprId) -> bool {
+    #[cfg(test)]
+    if NO_LOST_FORM.with(std::cell::Cell::get) {
+        return false;
+    }
     let t = &w.ast.templates;
     w.ast.exprs.pseudo_destructor_qualified(e)
         && t.expr_nns.get(e).is_none()
@@ -2063,10 +2067,6 @@ fn holds_value(w: &Walk<'_>, l: ArgListId) -> bool {
 /// A form whose written spelling Kiln did not keep, in a templated
 /// stream: `cause` in a unit stream; elsewhere the mark.
 fn lost_form(w: &mut Walk<'_>, s: &mut Stream, cause: Cause) {
-    #[cfg(test)]
-    if NO_LOST_FORM.with(std::cell::Cell::get) {
-        return;
-    }
     if w.unit_level() {
         s.indeterminate(cause);
     } else {
