@@ -19,3 +19,27 @@ arguments and substitutions that only this candidate needed.
 
 `10b`, `a7` and `a8` are refused only by `derived_only_pre` (an emitted
 definition that is gone), so no rule may waive that finding.
+
+## A lost candidate inside a partial specialization match
+
+`match.py` (use it as `attack.py`) is one program, reduced from LLVM's
+`InstructionCostTest.cpp`, where googletest picks a printer. The match of
+`Find<T, decltype(P::print(...)), P, Q...>` substitutes `*os << printable(v)`.
+Before the edit `Cost` is in `llvm`, so argument-dependent lookup also finds
+`llvm::operator<<`. Its deduction fails (`enable_if<false>`), so it is never
+viable and is not chosen. After the edit it is not found. The same friend is
+chosen and both programs return 7.
+
+| Slip | Kiln | Answer |
+|---|---|---|
+| main 427657330 | 8ba0820cd | `not_verified`: r4, unaccounted `partial_match`, 1 key |
+| the pin move to | ec5500e90 | the same |
+| the next pin move to | a47d8ce95 | the same finding (run on the edit `migrate run` makes for this program with the operator owned) |
+| prototype, `SLIP_MUT` unset or all four set | 99ed7d73d + `mutant-kiln.patch` | `not_verified`: r1 `derived_changed` twice |
+
+The prototype's two rows are the failed deduction, which has no pair after
+the edit, and the match, which differs in `edges` and is refused as
+`place/incomplete UnrecordedSelection`: the overload selection made inside
+the match has no record, so nothing says that the failed deduction belongs
+to it and that the chosen function is the same. A failed deduction of an
+ordinary call is accepted already.
