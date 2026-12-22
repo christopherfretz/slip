@@ -366,6 +366,8 @@ pub(super) fn summary(gate: Option<&GateRecord>) -> Vec<(&'static str, Value)> {
 
 #[cfg(test)]
 mod tests {
+    mod reports;
+
     use super::*;
     use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
 
@@ -804,5 +806,66 @@ mod tests {
         out.observe(reader, &overlay, &[old], 1, &[post], true);
         assert!(out.restored.is_empty() && out.carried.is_empty());
         assert!(matches!(out.issues[0].source, Source::Pending { file: 0, lo: 16, hi: 25 }));
+    }
+
+    #[test]
+    fn wp553_an_earlier_readers_issue_does_not_demote_the_next_reader() {
+        let overlay = image(8, 10, 2);
+        let sites = [Group { definitions: vec![(b"/b.h".to_vec(), 0, 12)], ..group() }];
+        let mut out = Comparison::default();
+        out.observe(Digest([1; 32]), &overlay, &[group()], 1, &[group()], true);
+        out.observe(Digest([2; 32]), &overlay, &sites, 1, &sites, true);
+        assert_eq!((out.issues.len(), out.carried.len()), (1, 1));
+        assert_eq!(out.restored, BTreeSet::from([Digest([2; 32])]));
+    }
+
+    #[test]
+    fn wp553_one_edit_across_two_inputs_is_a_unique_charge_on_either_side() {
+        let sites = [Group {
+            definitions: vec![(b"/a.h".to_vec(), 0, 9), (b"/a.h".to_vec(), 9, 18)],
+            ..group()
+        }];
+        let mut overlay = image(8, 10, 2);
+        // A similar edit in another file is not a second hit.
+        overlay.files.insert(0, OverlayFile { path: b"/0.h".to_vec(), ..overlay.files[0].clone() });
+        for post in [&[][..], &sites] {
+            let mut out = Comparison::default();
+            out.observe(Digest([1; 32]), &overlay, &sites, 1, post, false);
+            let [issue] = out.issues.as_slice() else { panic!("{:?}", out.issues) };
+            assert_eq!(issue.source, Source::Pending { file: 1, lo: 8, hi: 10 });
+        }
+    }
+
+    #[test]
+    fn wp553_a_post_only_shifted_definition_charges_its_post_coordinates() {
+        let (_, overlay) = shifted_definition_edit();
+        let after = Group {
+            directive: (b"/a.h".to_vec(), 96, 106),
+            definitions: vec![(b"/a.h".to_vec(), 76, 86)],
+            ..group()
+        };
+        let mut out = Comparison::default();
+        out.observe(Digest([1; 32]), &overlay, &[], 0, &[after], false);
+        let [issue] = out.issues.as_slice() else { panic!("{:?}", out.issues) };
+        assert_eq!(issue.source, Source::Pending { file: 0, lo: 80, hi: 82 });
+    }
+
+    #[test]
+    fn wp553_an_unknown_survey_definition_cannot_match_a_known_post_group() {
+        let post = Group { definitions: vec![], ..group() };
+        let pre = Group { unknown: true, ..post.clone() };
+        let mut out = Comparison::default();
+        out.observe(Digest([1; 32]), &image(16, 16, 0), &[pre], 1, &[post], true);
+        assert!(out.carried.is_empty() && out.restored.is_empty());
+        assert_eq!(out.issues.len(), 1);
+    }
+
+    #[test]
+    fn wp553_an_unknown_directive_end_cannot_match_itself_in_an_unedited_file() {
+        let sites = [Group { directive: (b"/unmodified.h".to_vec(), 20, 20), ..group() }];
+        let mut out = Comparison::default();
+        out.observe(Digest([1; 32]), &image(16, 16, 0), &sites, 1, &sites, true);
+        assert!(out.carried.is_empty() && out.restored.is_empty());
+        assert_eq!(out.issues.len(), 1);
     }
 }
