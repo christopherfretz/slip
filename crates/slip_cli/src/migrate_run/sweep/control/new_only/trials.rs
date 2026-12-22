@@ -444,3 +444,51 @@ fn zz560_r2_readers_must_agree_on_the_file_anchor_in_either_order() {
         });
     }
 }
+
+// Review probe: an unrelated write already applied after the semicolon is not
+// the second directive. The opening must not be offered around it.
+#[test]
+fn zz560_r2_an_opening_is_not_offered_around_a_different_write() {
+    exercise(opening(), |e, at| {
+        let slot =
+            Site::Insert(Insertion { path: HEADER.to_vec(), at: 23, side: Side::After, rank: 2 });
+        let mut offers = Proposals::default();
+        offers.add(Proposal {
+            site: slot.clone(),
+            rungs: vec![(
+                1,
+                Rung::Write {
+                    pieces: vec![Piece::Literal(b"using namespace ::other;".to_vec())],
+                    token: Some(TokenRange { lo: 22, hi: 23 }),
+                },
+            )],
+            subjects: vec![KEY],
+            unit: vec![],
+        });
+        e.p.ladders.sites.extend(offers.reduce(|_, _| Base { rank: 0, start: true }).sites);
+        assert!(e.p.ladders.advance(&slot));
+        let c = after_refusal(e, at);
+        let units = e.next_units(&c, &protocol::Ledger::default());
+        assert!(units.iter().all(|u| !u.deltas.iter().any(is_opening)));
+        assert!(!e.directive_forms.anchored.contains_key(at));
+    });
+}
+
+// Review probe: a proposed opening that is not in the judged control does not
+// serve its site. The site keeps its row in the report.
+#[test]
+fn zz560_r2_an_opening_outside_the_control_does_not_hide_the_skip() {
+    exercise(opening(), |e, at| {
+        let c = after_refusal(e, at);
+        let units = e.next_units(&c, &protocol::Ledger::default());
+        assert!(units.iter().any(|u| u.deltas.iter().any(is_opening)));
+        assert!(e.directive_forms.anchored.contains_key(at));
+        e.directive_forms.observe(&c);
+        let mut report = json_obj(vec![]);
+        std::mem::take(&mut e.directive_forms).report(&mut report, &protocol::Ledger::default());
+        let Some(Value::Array(rows)) = report.get("directive_skips") else {
+            panic!("{report:?}")
+        };
+        assert_eq!(rows.len(), 1);
+    });
+}
