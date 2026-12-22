@@ -2015,8 +2015,7 @@ fn parse_fixture_verdicts(
     report: &Value,
     edited: &[&migrate::SummaryUnit],
 ) -> Option<BTreeMap<String, VerifyVerdict>> {
-    migrate::parse_verify_verdicts(report, edited, TEST_VERIFY_PLAN, 1, TEST_VERIFY_OVERLAY)
-        .unwrap()
+    migrate::parse_verify_verdicts(report, edited, TEST_VERIFY_PLAN, 1, TEST_VERIFY_OVERLAY).ok()
 }
 
 fn summary_unit(observer: &str) -> migrate::SummaryUnit {
@@ -2502,21 +2501,10 @@ fn empty_verify_report_cannot_certify_or_create_a_wrong_unit() {
     fs::write(fx.stage.join("verify-exit"), "0").unwrap();
     let report = fx.stage.join("verify-report.json");
     fs::write(&report, "{").unwrap();
-    assert!(run_fixture(&fx, &fx.env()).unwrap());
-    let res = read_json(&result_path(&fx.repo, "mini", "legacy", "acme"));
-    let totals = get_field(&res, "totals").unwrap();
-    assert_eq!(get_u64(totals, "verified"), Some(0));
-    assert_eq!(get_u64(totals, "wrong"), Some(0));
-    assert_eq!(get_u64(totals, "indeterminate"), Some(4));
-    let Value::Array(units) = get_field(&res, "units").unwrap() else { unreachable!() };
-    assert_eq!(
-        units
-            .iter()
-            .filter(|unit| get_field(unit, "cause").and_then(Value::as_str)
-                == Some("verify_report"))
-            .count(),
-        4
+    assert!(
+        matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg)) if msg.contains("malformed slip verify report"))
     );
+    assert_judge_run_error(&fx);
     let selected = fs::read_to_string(fx.stage.join("verify-selection")).unwrap();
     assert_eq!(selected.lines().count(), 4);
 }
@@ -3840,11 +3828,10 @@ fn invalid_verify_agreement_cannot_grant_acceptance() {
     let mut report = read_json(&path);
     *edit_field(&mut report, "agreement") = Value::Array(Vec::new());
     write_json(&path, &report);
-    assert!(run_fixture(&fixture, &fixture.env()).unwrap());
-    let result = fixture_result(&fixture);
-    let row = row_named(&result, "main", "ok_tu.cpp");
-    assert_eq!(get_field(row, "outcome").and_then(Value::as_str), Some("indeterminate"));
-    assert_eq!(get_field(row, "cause").and_then(Value::as_str), Some("verify_report"));
+    assert!(
+        matches!(run_fixture(&fixture, &fixture.env()), Err(Failure::Error(msg)) if msg.contains("inconsistent observer outcomes"))
+    );
+    assert_judge_run_error(&fixture);
 }
 
 #[test]
@@ -3866,12 +3853,10 @@ fn verify_process_status_must_match_a_coherent_report() {
     fs::write(fx.stage.join("verify-exit"), "0").unwrap();
     assert!(!run_fixture(&fx, &fx.env()).unwrap());
     fs::write(fx.stage.join("verify-exit"), "1").unwrap();
-    assert!(run_fixture(&fx, &fx.env()).unwrap());
-    let res = fixture_result(&fx);
-    let totals = get_field(&res, "totals").unwrap();
-    assert_eq!(get_u64(totals, "verified"), Some(0));
-    assert_eq!(get_u64(totals, "wrong"), Some(0));
-    assert_eq!(get_u64(totals, "indeterminate"), Some(4));
+    assert!(
+        matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg)) if msg.contains("disagrees with process status"))
+    );
+    assert_error_point(&fx);
 }
 
 #[test]
@@ -4982,7 +4967,10 @@ fn list_by_outcome(fx: &MigrateFixture, files: &[&str]) {
             *edit_field(row, "message") = Value::Str("indeterminate substitution".into());
             *edit_field(row, "findings") = Value::Int(2);
             *edit_field(row, "indeterminate") = Value::Int(2);
-            tier.push(object(&[("observer", get_field(row, "observer").unwrap().clone())]));
+            tier.push(object(&[
+                ("observer", get_field(row, "observer").unwrap().clone()),
+                ("keys", Value::Int(2)),
+            ]));
         }
     }
     assert_eq!(tier.len(), files.len());
@@ -4990,6 +4978,258 @@ fn list_by_outcome(fx: &MigrateFixture, files: &[&str]) {
         Value::Int(tier.len() as i128);
     *edit_field(&mut report, "verified_by_outcome") = Value::Array(tier);
     write_json(&path, &report);
+}
+
+fn directive(removed: u8, added: u8, line: i128) -> Value {
+    object(&[
+        ("removed", Value::Str(Digest([removed; 32]).to_string())),
+        ("added", Value::Str(Digest([added; 32]).to_string())),
+        ("file", Value::Str("a.cpp".into())),
+        ("line", Value::Int(line)),
+        ("column", Value::Int(1)),
+        ("witnesses", Value::Int(0)),
+    ])
+}
+
+fn add_pair(report: &mut Value, sites: Vec<Value>) {
+    let Value::Array(tier) = edit_field(report, "verified_by_outcome") else { unreachable!() };
+    let observer = get_field(&tier[0], "observer").unwrap().clone();
+    *edit_field(&mut tier[0], "nominations") = Value::Array(sites);
+    let Value::Array(rows) = edit_field(report, "not_verified") else { unreachable!() };
+    let row = rows.iter_mut().find(|row| get_field(row, "observer") == Some(&observer)).unwrap();
+    *edit_field(row, "nominations") = Value::Int(2);
+    *edit_field(row, "nominations_clear") = Value::Int(2);
+    let keys = get_field(row, "findings").unwrap().clone();
+    let Value::Array(tier) = edit_field(report, "verified_by_outcome") else { unreachable!() };
+    *edit_field(&mut tier[0], "keys") = keys;
+}
+
+#[test]
+fn wp492_tier_row_with_a_cleared_pair_is_counted_by_the_harness() {
+    let fx = MigrateFixture::new(false);
+    list_by_outcome(&fx, &["verify_rejected_tu.cpp"]);
+    // The pair adds two direct findings to the row (as the real slice's
+    // Signals.cpp row: findings 411, indeterminate 409).
+    let path = fx.stage.join("verify-report.json");
+    let mut report = read_json(&path);
+    let Value::Array(rows) = edit_field(&mut report, "not_verified") else { unreachable!() };
+    for row in rows.iter_mut() {
+        let main = get_field(row, "main").and_then(Value::as_str).unwrap_or("").to_owned();
+        if main.ends_with("verify_rejected_tu.cpp") {
+            *edit_field(row, "findings") = Value::Int(4);
+        }
+    }
+    // The tier's evidence is part of the report. Counts alone cannot clear a pair.
+    add_pair(&mut report, vec![directive(1, 2, 17)]);
+    write_json(&path, &report);
+    let mut out = Vec::new();
+    let ok = migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap();
+    let transcript = String::from_utf8_lossy(&out);
+    assert!(ok, "{transcript}");
+    let res = fixture_result(&fx);
+    let row = row_named(&res, "main", "verify_rejected_tu.cpp");
+    let totals = get_field(&res, "totals").unwrap();
+    assert_eq!(
+        get_field(row, "outcome").and_then(Value::as_str),
+        Some("verified_by_outcome"),
+        "{transcript}"
+    );
+    assert_eq!(get_u64(totals, "verified"), Some(1), "{transcript}");
+    assert_eq!(get_u64(totals, "verified_by_outcome"), Some(1));
+    assert!(transcript.contains("step verify: done (4 unit(s))"), "{transcript}");
+}
+
+#[test]
+fn wp492_direct_pair_can_expose_a_wrong_even_with_multiple_written_sites() {
+    let fx = MigrateFixture::new(false);
+    list_by_outcome(&fx, &["clang_rejected_tu.cpp"]);
+    let path = fx.stage.join("verify-report.json");
+    let mut report = read_json(&path);
+    let Value::Array(rows) = edit_field(&mut report, "not_verified") else { unreachable!() };
+    for row in rows {
+        if get_field(row, "main")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .ends_with("clang_rejected_tu.cpp")
+        {
+            *edit_field(row, "indeterminate") = Value::Int(0);
+        }
+    }
+    add_pair(&mut report, vec![directive(1, 2, 17), directive(1, 2, 18)]);
+    write_json(&path, &report);
+    let mut out = Vec::new();
+    assert!(!migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap());
+    let transcript = String::from_utf8_lossy(&out);
+    assert!(
+        transcript.contains("WRONG (verified-by-outcome) clang_rejected_tu.cpp:"),
+        "{transcript}"
+    );
+    assert!(transcript.contains("wrong_by_outcome=1"), "{transcript}");
+}
+
+#[test]
+fn wp492_inconsistent_tier_fails_the_run_instead_of_dropping_the_report() {
+    let fx = MigrateFixture::new(false);
+    list_by_outcome(&fx, &["verify_rejected_tu.cpp"]);
+    let path = fx.stage.join("verify-report.json");
+    let mut report = read_json(&path);
+    let Value::Array(rows) = edit_field(&mut report, "not_verified") else { unreachable!() };
+    for row in rows {
+        if get_field(row, "main")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .ends_with("verify_rejected_tu.cpp")
+        {
+            *edit_field(row, "findings") = Value::Int(4);
+        }
+    }
+    // Two extra findings but no corresponding nomination evidence.
+    let Value::Array(tier) = edit_field(&mut report, "verified_by_outcome") else { unreachable!() };
+    *edit_field(&mut tier[0], "keys") = Value::Int(4);
+    write_json(&path, &report);
+    assert!(
+        matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg)) if msg.contains("inconsistent observer outcomes"))
+    );
+    assert_judge_run_error(&fx);
+}
+
+// harness.md §6.6. Keep the observer counts and the tier's key count
+// consistent so the classification depends on the evidence in this row.
+fn nomination_report(findings: i128, indeterminate: i128) -> Value {
+    let row = object(&[
+        ("observer", Value::Str("a".into())),
+        ("state", Value::Str("mismatch".into())),
+        ("message", Value::Str("nomination".into())),
+        ("findings", Value::Int(findings)),
+        ("indeterminate", Value::Int(indeterminate)),
+    ]);
+    let mut report = verify_report(&["a"], 1, 0, "not_verified", false, vec![row]);
+    *edit_field(edit_field(&mut report, "observers"), "verified_by_outcome") = Value::Int(1);
+    *edit_field(&mut report, "verified_by_outcome") = Value::Array(vec![object(&[
+        ("observer", Value::Str("a".into())),
+        ("keys", Value::Int(findings)),
+    ])]);
+    report
+}
+
+#[test]
+fn wp492_zero_findings_cannot_clear_a_strict_notes_mismatch() {
+    let a = summary_unit("a");
+    assert!(parse_fixture_verdicts(&nomination_report(1, 1), &[&a]).is_some());
+    assert!(parse_fixture_verdicts(&nomination_report(0, 0), &[&a]).is_none());
+}
+
+/// The row of a reader with a clear pair and one waived pending default,
+/// with the counts `slip verify` reports for it. The default counts as
+/// indeterminate, so the pair accounts for every direct finding. A finding
+/// accepted at a declared site is direct as well and no pair covers it.
+#[test]
+fn wp492_pair_beside_a_pending_default_classifies_and_beside_a_site_fails() {
+    let a = summary_unit("a");
+    let mut report = nomination_report(3, 1);
+    add_pair(&mut report, vec![directive(1, 2, 7)]);
+    let tier = VerifyVerdict::AcceptedByOutcome { cause: "mismatch:nomination".into() };
+    assert_eq!(parse_fixture_verdicts(&report, &[&a]).unwrap()["a"], tier);
+    let mut report = nomination_report(4, 1);
+    add_pair(&mut report, vec![directive(1, 2, 7)]);
+    assert!(parse_fixture_verdicts(&report, &[&a]).is_none());
+
+    // The whole run stops on such a row. It never goes on without the report.
+    let fx = MigrateFixture::new(false);
+    list_by_outcome(&fx, &["verify_rejected_tu.cpp"]);
+    let path = fx.stage.join("verify-report.json");
+    let mut report = read_json(&path);
+    let Value::Array(rows) = edit_field(&mut report, "not_verified") else { unreachable!() };
+    for row in rows {
+        let main = get_field(row, "main").and_then(Value::as_str).unwrap_or("");
+        if main.ends_with("verify_rejected_tu.cpp") {
+            *edit_field(row, "findings") = Value::Int(5);
+        }
+    }
+    add_pair(&mut report, vec![directive(1, 2, 17)]);
+    write_json(&path, &report);
+    assert!(
+        matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg)) if msg.contains("inconsistent observer outcomes"))
+    );
+    assert_judge_run_error(&fx);
+}
+
+#[test]
+fn wp492_pairs_cannot_share_their_keys_crosswise() {
+    let a = summary_unit("a");
+    let mut report = nomination_report(4, 2);
+    add_pair(&mut report, vec![directive(1, 2, 3), directive(1, 2, 4)]);
+    assert!(parse_fixture_verdicts(&report, &[&a]).is_some());
+    add_pair(&mut report, vec![directive(1, 2, 3), directive(2, 1, 4)]);
+    assert!(parse_fixture_verdicts(&report, &[&a]).is_none());
+}
+
+#[test]
+fn wp492_no_direct_findings_require_an_absent_nomination_list() {
+    let a = summary_unit("a");
+    let mut report = nomination_report(4, 4);
+    assert!(parse_fixture_verdicts(&report, &[&a]).is_some());
+    add_pair(&mut report, vec![]);
+    let Value::Array(rows) = edit_field(&mut report, "not_verified") else { unreachable!() };
+    *edit_field(&mut rows[0], "nominations") = Value::Int(0);
+    *edit_field(&mut rows[0], "nominations_clear") = Value::Int(0);
+    assert!(parse_fixture_verdicts(&report, &[&a]).is_none());
+}
+
+#[test]
+fn wp492_only_the_exact_clear_pairs_are_eligible_in_both_report_forms() {
+    let a = summary_unit("a");
+    let edited = [&a];
+    let make = |sites| {
+        let mut report = nomination_report(4, 2);
+        add_pair(&mut report, sites);
+        report
+    };
+    let parse = |report: &Value| parse_fixture_verdicts(report, &edited);
+    let mut report = make(vec![directive(1, 2, 3)]);
+    let tier = VerifyVerdict::AcceptedByOutcome { cause: "mismatch:nomination".into() };
+    assert_eq!(parse(&report).unwrap()["a"], tier);
+    *edit_field(&mut report, "migration_verdicts") = Value::Array(vec![object(&[
+        ("observer", Value::Str("a".into())),
+        ("verdict", Value::Str("verified_by_outcome".into())),
+        ("sites", Value::Array(vec![])),
+        ("reasons", Value::Array(vec![])),
+    ])]);
+    assert_eq!(parse(&report).unwrap()["a"], tier);
+    for (list, field) in [
+        ("verified_by_outcome", "keys"),
+        ("not_verified", "nominations"),
+        ("not_verified", "nominations_clear"),
+        ("not_verified", "indeterminate"),
+        ("not_verified", "findings"),
+    ] {
+        let mut bad = report.clone();
+        let Value::Array(rows) = edit_field(&mut bad, list) else { unreachable!() };
+        *edit_field(&mut rows[0], field) = Value::Int(1);
+        assert!(parse(&bad).is_none(), "{field}");
+    }
+    let mut two = make(vec![directive(1, 2, 3), directive(3, 4, 4)]);
+    let Value::Array(rows) = edit_field(&mut two, "not_verified") else { unreachable!() };
+    *edit_field(&mut rows[0], "indeterminate") = Value::Int(0);
+    *edit_field(&mut rows[0], "nominations") = Value::Int(4);
+    *edit_field(&mut rows[0], "nominations_clear") = Value::Int(4);
+    assert_eq!(parse(&two).unwrap()["a"], tier);
+
+    let mut witnessed = directive(1, 2, 3);
+    *edit_field(&mut witnessed, "witnesses") = Value::Int(1);
+    for sites in [
+        vec![],
+        vec![witnessed],
+        vec![directive(1, 1, 3)],
+        vec![directive(1, 2, 3), directive(1, 3, 4)],
+        vec![directive(1, 2, 3), directive(3, 4, 4)],
+    ] {
+        assert!(parse(&make(sites)).is_none());
+    }
+    let mut stale = make(vec![directive(1, 2, 3)]);
+    *edit_field(&mut stale, "agreement") =
+        object(&[("stale", Value::Array(vec![object(&[("observer", Value::Str("a".into()))])]))]);
+    assert_eq!(parse(&stale).unwrap()["a"], VerifyVerdict::Rejected { cause: "stale".into() });
 }
 
 /// `spec/harness.md` §6.6 (WP-342): an observer verify accepts by outcome and
@@ -5086,7 +5326,15 @@ fn the_outcome_tier_needs_a_consistent_report() {
         *edit_field(edit_field(&mut r, "observers"), "verified_by_outcome") =
             Value::Int(count.into());
         *edit_field(&mut r, "verified_by_outcome") = Value::Array(
-            listed.iter().map(|o| object(&[("observer", Value::Str((*o).into()))])).collect(),
+            listed
+                .iter()
+                .map(|o| {
+                    object(&[
+                        ("observer", Value::Str((*o).into())),
+                        ("keys", Value::Int(findings.into())),
+                    ])
+                })
+                .collect(),
         );
         r
     };
@@ -5109,6 +5357,17 @@ fn the_outcome_tier_needs_a_consistent_report() {
         (tiered(2, 2, &["b"], 1), "not selected"),
     ] {
         assert!(parse_fixture_verdicts(&bad, &edited).is_none(), "{why}");
+    }
+    for keys in [None, Some(1)] {
+        let mut malformed = tiered(2, 2, &["a"], 1);
+        let Value::Array(rows) = edit_field(&mut malformed, "verified_by_outcome") else {
+            unreachable!()
+        };
+        rows[0] = object(&[("observer", Value::Str("a".into()))]);
+        if let Some(count) = keys {
+            *edit_field(&mut rows[0], "keys") = Value::Int(count);
+        }
+        assert!(parse_fixture_verdicts(&malformed, &edited).is_none(), "keys={keys:?}");
     }
     let mut stale = tiered(2, 2, &["a"], 1);
     *edit_field(&mut stale, "agreement") =
@@ -5157,6 +5416,12 @@ fn wp420_pattern_outcome_needs_coverage_and_residue() {
         *edit_field(&mut invalid, flag) = Value::Bool(flag == "strict_patterns");
         assert!(parse_fixture_verdicts(&invalid, &edited).is_none(), "{flag}");
     }
+
+    // WP-492, harness §6.6. A pattern-only waiver has no finding keys
+    // with which to account for even one cleared nomination pair.
+    let Value::Array(tier) = edit_field(&mut report, "verified_by_outcome") else { unreachable!() };
+    *edit_field(&mut tier[0], "nominations") = Value::Array(vec![directive(1, 2, 17)]);
+    assert!(parse_fixture_verdicts(&report, &edited).is_none());
 }
 
 /// `spec/harness.md` §6.6 (WP-342): the classifier puts an outcome-tier
@@ -8690,6 +8955,8 @@ fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
         *edit_field(edit_field(&mut summary, "stayer_census"), "written_declarations") =
             written.clone();
         *edit_field(&mut summary, "site_ladders") = Value::Bool(true);
+        *edit_field(&mut summary, "old_spelling_aliases") = Value::Bool(target);
+        *edit_field(&mut summary, "alias_count") = Value::Int(if target { 3 } else { 0 });
         *edit_field(&mut summary, "judge_rounds") = Value::Int(2);
         *edit_field(&mut summary, "rounds_run") = Value::Int(1);
         let Value::Array(rounds) = edit_field(&mut summary, "rounds") else { unreachable!() };
@@ -8697,7 +8964,10 @@ fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
         *edit_field(&mut rounds[0], "round") = Value::Int(1);
         *edit_field(&mut rounds[0], "site_ladders") = object(&[("judge_rounds", Value::Int(2))]);
         write_json(&path, &summary);
-        let flags = strs(&["--site-ladders", "--judge-rounds", "7"]);
+        let mut flags = strs(&["--site-ladders", "--judge-rounds", "7"]);
+        if !target {
+            flags.push("--no-old-spelling-aliases".into());
+        }
         let mut out = Vec::new();
         let (result, history, prefix) = if target {
             let mut args = strs(&[
@@ -8734,7 +9004,11 @@ fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
         assert!(line.contains("88.1%(37/42) moved_written=66.7%(2/3)"), "{line}");
         let args = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
         let cmd = args.lines().find(|l| l.starts_with("migrate run ")).unwrap();
-        assert!(cmd.contains(" --site-ladders --judge-rounds 7"), "{cmd}");
+        assert_eq!(cmd.contains(" --no-old-spelling-aliases"), !target, "{cmd}");
+        assert!(cmd.contains(" --site-ladders") && cmd.contains(" --judge-rounds 7"), "{cmd}");
+        let aliases =
+            format!("old_spelling_aliases={target} alias_count={}", if target { 3 } else { 0 });
+        assert!(line.contains(&aliases), "{line}");
         let points = parse_history_jsonl(&fs::read_to_string(&history).unwrap()).unwrap();
         let table = if target {
             let histories = BTreeMap::from([("mini-all".into(), points)]);
@@ -8748,6 +9022,7 @@ fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
             migrate_plot::render_table("mini", &points)
         };
         assert!(table.contains("site_ladders=true judge_rounds=2"), "{table}");
+        assert!(table.contains(&aliases), "{table}");
         assert!(table.contains("moved_owned=88.1%(37/42) moved_written=66.7%(2/3)"), "{table}");
         for doc in [read_json(&result), read_json(&history)] {
             assert_eq!(doc.get("written_declarations"), Some(&written));
@@ -8766,6 +9041,8 @@ fn wp463_judge_budget_and_switch_are_checked_in_either_order() {
         "--judge-rounds -2",
         "--judge-rounds 1 --judge-rounds 2",
         "--site-ladders --site-ladders",
+        "--no-old-spelling-aliases",
+        "--site-ladders --no-old-spelling-aliases --no-old-spelling-aliases",
         "--site-ladders --judge-rounds 0",
         "--judge-rounds 0 --site-ladders",
     ] {

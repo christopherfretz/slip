@@ -2,6 +2,9 @@
 use super::wp438_judge::run_with_options;
 use super::*;
 
+// These cases need a pin at the qualified site to exercise the next map.
+const PIN_OPTIONS: &[&str] = &["--site-ladders", "--no-old-spelling-aliases"];
+
 pub(super) fn report(summary: &Value) -> &Value {
     let rounds = get_field(summary, "rounds").and_then(Value::as_array).unwrap();
     assert_eq!(rounds.len(), 1);
@@ -24,7 +27,7 @@ fn wp489_zero_is_judged_then_pinned_before_replanning() {
 int main() { return XX(legacy::f()); }
 namespace legacy { struct S {}; int other(S) { return 1; } }
 ";
-    let summary = run_with_options(&root, "3", source, "", &[], &["--site-ladders"]);
+    let summary = run_with_options(&root, "3", source, "", &[], PIN_OPTIONS);
     let result = report(&summary);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{result:?}");
     assert_eq!(get_u64(&summary, "pins_added"), Some(1));
@@ -273,7 +276,7 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
     for (class, source, policy) in cases {
         let root = test_root(&format!("wp463-{class}"));
         let summary =
-            run_with_options(&root, "3", &format!("{source}\n"), policy, &[], &["--site-ladders"]);
+            run_with_options(&root, "3", &format!("{source}\n"), policy, &[], PIN_OPTIONS);
         let result = report(&summary);
         let sites = rows(result, "sites");
         assert!(!sites.is_empty(), "{class} {summary:?}");
@@ -391,7 +394,7 @@ int a() { return BOTH(legacy::foo()); }
 int b() { return BOTH(legacy::bar()); }
 namespace legacy { int independent() { return 3; } }
 ";
-    let summary = run_with_options(&root, "3", source, "", &[], &["--site-ladders"]);
+    let summary = run_with_options(&root, "3", source, "", &[], PIN_OPTIONS);
     let result = report(&summary);
     let rounds = rows(result, "blame");
     let first = &rounds[0];
@@ -678,7 +681,7 @@ fn wp463_one_choice_requires_a_terminal_comparison_before_publication() {
 int main() { return XX(legacy::f()); }
 namespace legacy { int other() { return 1; } }
 ";
-    let summary = run_with_options(&root, "1", source, "", &[], &["--site-ladders"]);
+    let summary = run_with_options(&root, "1", source, "", &[], PIN_OPTIONS);
     let result = report(&summary);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{result:?}");
     assert_eq!(get_u64(result, "judge_rounds"), Some(1));
@@ -883,7 +886,8 @@ fn wp466_repair(
     pins: usize,
 ) -> String {
     let root = test_root(tag);
-    let summary = run_with_options(&root, "3", src, "", deps, &["--site-ladders"]);
+    let options = if kind == "hard_pin" { PIN_OPTIONS } else { &["--site-ladders"] };
+    let summary = run_with_options(&root, "3", src, "", deps, options);
     let r = report(&summary);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{r:?}");
     assert_eq!(get_u64(r, "judge_rounds"), Some(2));
@@ -1130,7 +1134,12 @@ int main() { return XX(legacy::f()); }
         source,
         "",
         &[],
-        &["--closed-world", "--placement-assumptions", "--site-ladders"],
+        &[
+            "--closed-world",
+            "--placement-assumptions",
+            "--site-ladders",
+            "--no-old-spelling-aliases",
+        ],
     );
     let result = report(&summary);
     let [pin] = rows(result, "pins") else { panic!("{result:?}") };
@@ -1282,7 +1291,7 @@ fn wp468_unit_pin_alone_counts_as_a_step_back_round() {
     );
     let root = test_root("wp468-unit-pin");
     // Give the same unit diagnostic as the terminal case below a choosing round.
-    let summary = run_with_options(&root, "2", &pasted, "", &[], &["--site-ladders"]);
+    let summary = run_with_options(&root, "2", &pasted, "", &[], PIN_OPTIONS);
     let result = report(&summary);
     let [first, second, ..] = rows(result, "blame") else { panic!("{result:?}") };
     assert_eq!(get_u64(first, "sites_refuted"), Some(1));
@@ -1324,7 +1333,7 @@ fn wp468_unit_pin_alone_counts_as_a_step_back_round() {
 #[test]
 fn wp468_unpasted_second_call_is_a_site_step() {
     let root = test_root("wp468-unpasted-unit");
-    let s = run_with_options(&root, "2", UNIT_AFTER_SITE_PIN, "", &[], &["--site-ladders"]);
+    let s = run_with_options(&root, "2", UNIT_AFTER_SITE_PIN, "", &[], PIN_OPTIONS);
     check_unpasted(&s, &[(1, 0), (1, 0), (1, 0), (0, 0)], 1, 0);
     let ladder = report(&s);
     let second = &rows(ladder, "blame")[1];
@@ -1438,7 +1447,7 @@ namespace legacy { int g() { return h(CALL(f(1))); } }
 #define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 int a() { return XX(legacy::f(1)); }
 "#;
-    let summary = run_with_options(&root, "1", source, "", &[], &["--site-ladders"]);
+    let summary = run_with_options(&root, "1", source, "", &[], PIN_OPTIONS);
     let result = report(&summary);
     assert_eq!(get_u64(result, "judge_rounds"), Some(1));
     let [first, terminal, recheck] = rows(result, "blame") else { panic!("{result:?}") };
@@ -1569,8 +1578,7 @@ template<class T> int call(T t) { return legacy::pick(t); }
 #[test]
 fn wp465_primary_pin_holds_specializations_before_definition_recheck() {
     let root = test_root("wp465-primary");
-    let summary =
-        run_with_options(&root, "10", PRIMARY, "stay legacy::pick\n", &[], &["--site-ladders"]);
+    let summary = run_with_options(&root, "10", PRIMARY, "stay legacy::pick\n", &[], PIN_OPTIONS);
     let result = report(&summary);
     let pins = rows(result, "pins");
     let primary = PRIMARY.find("legacy::A").unwrap() as u64;
@@ -1631,7 +1639,7 @@ fn wp489_replanning_releases_the_neighbour_and_its_template() {
             "{prefix}{before}{sibling} }}\n#define{code}{extra}\nint read_spare() {{ return legacy::spare(); }}\n"
         );
         let summary =
-            run_with_options(&root, "10", &source, "stay legacy::pick\n", &[], &["--site-ladders"]);
+            run_with_options(&root, "10", &source, "stay legacy::pick\n", &[], PIN_OPTIONS);
         let ladder = report(&summary);
         let pins = rows(ladder, "pins");
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{name} {pins:?}");
@@ -2071,6 +2079,7 @@ fn wp465_shared_reset_matches_the_published_sides_and_declared_keys() {
             &[],
             &[
                 "--site-ladders",
+                "--no-old-spelling-aliases",
                 "--declared",
                 declared.to_str().unwrap(),
                 "--rounds-dir",

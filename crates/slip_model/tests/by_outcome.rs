@@ -59,6 +59,7 @@ fn sample() -> ByOutcome {
             WaivedTemplate { name: "llvm::SmallVector".into(), keys: 1 },
         ],
         templates_more: 0,
+        nominations: Vec::new(),
     }
 }
 
@@ -331,4 +332,41 @@ fn by_outcome_invariants() {
     });
     full.validate().unwrap();
     assert_eq!(Shard::from_bytes(&full.to_bytes()).unwrap(), full);
+}
+
+#[test]
+fn wp492_nomination_suffix_round_trips_and_rejects_incomplete_evidence() {
+    use slip_model::verdict::{ClearedNomination, DirectiveSite};
+    let mut b = sample();
+    b.templates.truncate(1);
+    b.templates[0].keys = 1;
+    b.waived = vec![
+        Waived { cause: "nomination/clear".into(), kind: "using_directive".into(), keys: 2 },
+        Waived { cause: "substitution/diverged".into(), kind: "class".into(), keys: 1 },
+    ];
+    let site = DirectiveSite { file: vec![0xff], line: 3, column: 4 };
+    b.nominations.push(ClearedNomination {
+        removed: d(1),
+        added: d(2),
+        sites: vec![site.clone(), site],
+    });
+    let mut s = verify_shard(Some(b));
+    s.verdict.as_mut().unwrap().findings.clear();
+    let bytes = s.to_bytes();
+    assert_eq!(Shard::from_bytes(&bytes).unwrap(), s);
+    let v = json::parse(dump(&bytes).unwrap().as_bytes()).unwrap();
+    assert_eq!(undump(&v).unwrap(), bytes);
+    for mutate in [
+        |n: &mut ClearedNomination| n.added = n.removed,
+        |n: &mut ClearedNomination| n.sites.clear(),
+        |n: &mut ClearedNomination| n.sites[0].line = 0,
+        |n: &mut ClearedNomination| n.sites[0].line = 4,
+    ] {
+        let mut invalid = s.clone();
+        mutate(&mut invalid.by_outcome.as_mut().unwrap().nominations[0]);
+        assert!(invalid.validate().unwrap_err().contains("nominations[0]"));
+        assert!(Shard::from_json(&invalid.to_json()).is_err());
+    }
+    s.by_outcome.as_mut().unwrap().nominations.clear();
+    assert!(s.validate().unwrap_err().contains("nomination pairs disagree"));
 }

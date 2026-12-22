@@ -1085,8 +1085,17 @@ fn finish_survey(
         let mut sink = StoreBlobSink { store, published };
         let facts_section = slip_refactor::relocate::publish_facts(&obs_facts, &mut sink)?;
         shard.facts = Some(facts_section);
-        shard.pending_sites =
-            crate::migrate_run::pending::publish(store, output.ownership_pending.as_ref())?;
+        let applied = output.applied_pending.as_ref();
+        if let Some(sites) = applied.filter(|p| !p.groups.is_empty()) {
+            shard.counters.push(Counter {
+                name: crate::migrate_run::pending::APPLIED.to_owned(),
+                value: sites.groups.len() as u64,
+            });
+        }
+        shard.pending_sites = crate::migrate_run::pending::publish(
+            store,
+            output.ownership_pending.as_ref().or(applied),
+        )?;
         let cover_records = cover_records
             .as_deref()
             .map(|bytes| {
@@ -1610,6 +1619,30 @@ fn map_shard_migrate_plan(
         });
 
         if let Some(dir) = &mp.sites_dir {
+            // The fold rejects an empty old-spelling inventory. Omit it.
+            if let Some(bytes) = &mut written
+                && !plan.old_names.is_empty()
+            {
+                let mut names = slip_model::wire::Encoder::new();
+                names.count(plan.old_names.len());
+                for row in plan.old_names {
+                    names
+                        .bytes(&row.path)
+                        .uv(row.lo)
+                        .uv(row.hi)
+                        .digest(&row.entity)
+                        .digest(&row.unit);
+                    names.count(row.components.len());
+                    for (lo, hi) in row.components {
+                        names.uv(lo).uv(hi);
+                    }
+                    names.bool(row.enumerator.is_some());
+                    if let Some(name) = row.enumerator {
+                        name.encode(&mut names);
+                    }
+                }
+                bytes.extend(names.into_bytes());
+            }
             let regular = ("sites", encode_site_proposals(&rq.sites, &rq.brought));
             let judge = mp.judge_sites.then(|| {
                 let mut raw = crate::migrate_run::judge_sites::encode(&plan.judge_sites);

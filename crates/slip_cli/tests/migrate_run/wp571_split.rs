@@ -6,9 +6,10 @@ use super::wp463_ladders::rows;
 use super::*;
 use std::collections::BTreeSet;
 
-const OPEN: &str = "#define OPEN namespace legacy\n";
-const USER: &str = "namespace legacy { void f(); }\nint main() { legacy::f(); }\n";
-const WRAP: &str = "#define WRAP(...) __VA_ARGS__ extern const char *const s = #__VA_ARGS__;\n";
+pub(super) const OPEN: &str = "#define OPEN namespace legacy\n";
+pub(super) const USER: &str = "namespace legacy { void f(); }\nint main() { legacy::f(); }\n";
+pub(super) const WRAP: &str =
+    "#define WRAP(...) __VA_ARGS__ extern const char *const s = #__VA_ARGS__;\n";
 /// The first opening comes from an eligible definition, the second from
 /// one that is also stringized.
 const STRINGIZED: &str = "#define BOTH OPEN { void f(); } WRAP(namespace legacy { void f() {} })\n";
@@ -111,7 +112,7 @@ impl Run {
 
     /// The refutations by stale rows of kind `why`, as `(entity's name, the
     /// pin)`. No row has another kind.
-    fn splits(&self, why: &str) -> Vec<(&str, Option<&str>)> {
+    pub(super) fn splits(&self, why: &str) -> Vec<(&str, Option<&str>)> {
         rows(&self.summary, "refutations")
             .iter()
             .filter(|r| get_str(r, "cause") == Some("split"))
@@ -440,30 +441,6 @@ int main() { return legacy::f(); }
     assert_eq!(run.stop(), "refusal_free");
     assert!(run.patch.contains("+int main() { return acme::f(); }"), "{}", run.patch);
     assert!(run.splits("direct").is_empty(), "{:?}", run.summary);
-}
-
-/// A reader lists its first rows only. The enumerators which `using enum`
-/// leaves behind take the places of the split entity, or would hide it.
-#[test]
-fn wp571_an_unlisted_row_never_passes() {
-    let names: Vec<_> = (0..400).map(|n| format!("p{n}")).collect();
-    let keep = format!(
-        "{WRAP}WRAP(namespace legacy {{ enum class E {{ {} }}; using enum E; }})\n",
-        names.join(", ")
-    );
-    let arg = "#define BOTH(N) OPEN { void f(); } namespace N { void f() {} }\nBOTH(legacy)\n";
-    let whole = "namespace legacy { void f() {} }\n";
-    for (name, rest) in [("split", format!("{OPEN}{arg}")), ("whole", whole.to_owned())] {
-        let main = format!("{keep}{rest}");
-        let tag = format!("wp571-unlisted-{name}");
-        let run = migrate(&tag, &main, &[("b.cpp", USER)], "", LADDERS, None);
-        assert_eq!(run.stop(), "unattributed_split", "{name}: {:?}", run.summary);
-        assert!(run.patch.is_empty());
-        let issues = rows(&run.summary, "refutations");
-        let row = issues.iter().find(|r| get_str(r, "why") == Some("unlisted")).unwrap();
-        assert!(get_u64(row, "omitted").unwrap() > 0);
-        assert_eq!(get_field(row, "pin"), Some(&Value::Null));
-    }
 }
 
 /// The definition is in a file no edit can touch, written there or by a

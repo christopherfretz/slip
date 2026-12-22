@@ -814,13 +814,12 @@ pub(super) fn written_declarations(
         }
     }
     write_directives(&mut e, unit, keys, ns, ownership, path_of);
-    // The optional final list feeds the write audit only. It never
-    // creates a declaration extent or a physical same-side constraint.
-    if !friends.is_empty() {
-        e.count(friends.len());
-        for (friend, class) in friends {
-            e.digest(&friend).digest(&class);
-        }
+    // This list feeds the write audit only. It never creates a
+    // declaration extent or a physical same-side constraint. Write its
+    // count even at zero: the map can append the old spellings after it.
+    e.count(friends.len());
+    for (friend, class) in friends {
+        e.digest(&friend).digest(&class);
     }
     e.into_bytes()
 }

@@ -2044,6 +2044,13 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   record. On a completed run without changes, replace the final record
   with the published counts.
 
+  **Old spellings ([WP-511](landed/migrate/WP-511.md)).** With site
+  ladders, the summary and harness line include `old_spelling_aliases`
+  (enabled by default) and `alias_count` (distinct published named imports
+  for old spellings). Pass `--no-old-spelling-aliases` with
+  `--site-ladders` to disable that repair. The per-round
+  `site_ladders.aliases` lists its insertions and their requesting sites.
+
   **Ladder counts (WP-495, WP-501).** For each owned unit in a published
   image, use the declarations in the final post-image judgment. The unit
   moved if the judgment saw it in the destination namespace and every
@@ -2297,9 +2304,10 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     least the wall-clock sample taken immediately before the child was
     spawned. A missing or repeated line, an unreadable or invalid record,
     or a mismatch in provenance, plan, round, phase or job coverage fails
-    the run before counting the record's RSS. Syntactically malformed JSON
-    or an identity-matched report that does not establish a consistent
-    verdict gives `indeterminate:verify_report`.
+    the run before counting the record's RSS. Malformed report JSON, a
+    disagreement with the verify process status or an identity-matched
+    report with inconsistent observer outcomes also fails the run. The
+    harness must not drop the report and count zero disagreements.
     A report with status 4 supplies acceptance only if it has at least
     one non-accepting observer and each such observer has residue with an
     underlying `verified` or `unchanged` grade. An independent failure
@@ -2332,13 +2340,20 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   - `verified`: both judges accept and the final map completed without
     freezing the observer.
   - `verified_by_outcome` (WP-342; `verify.md` §4 step 5): `clang` accepts
-    and the verify report lists the observer in `verified_by_outcome` (a
-    `mismatch` of indeterminate findings only, as many as
-    `observers.verified_by_outcome`, each once, not rejected by the
-    agreement check; a report that disagrees with itself gives
-    `indeterminate:verify_report`), and the final map completed without
-    freezing the observer. Counted apart from `verified` in the transcript,
-    the result's `totals` and the history point, never summed with it.
+    and the verify report lists the observer in `verified_by_outcome`
+    (as many distinct observers as `observers.verified_by_outcome`, each
+    once, subject to the agreement and migration verdicts), and the final
+    map completed without freezing the observer. A mismatch may include
+    indeterminate findings and the exact removed and added findings of
+    cleared directive pairs (WP-492). Count a repeated pair once across
+    its written sites. Each site must have zero witnesses, each key must
+    belong to one pair and the number of keys must equal `nominations`,
+    `nominations_clear` and `findings - indeterminate` in `not_verified`.
+    For every waived mismatch, `keys` must equal `findings`. A count
+    alone supplies no waiver. The separate pattern-only waiver still
+    needs the matching residue and effective closed-world premise. Counted
+    apart from `verified` in the transcript, the result's `totals` and
+    the history point, never summed with it.
     Where the tier cannot apply (a frozen or unparsed unit) the unit is
     `indeterminate` with verify's cause, as before the tier.
   - `refused`: planning refused or withheld edits, a judge rejected a

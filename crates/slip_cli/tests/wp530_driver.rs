@@ -26,13 +26,15 @@ use slip_model::{
     json::{self, Value},
 };
 
-const CASES: [(&str, &str); 8] = [
+const CASES: [(&str, &str); 10] = [
     ("wp530_unreconciled_pass_publishes_the_first_bank", "abandon"),
     ("wp530_second_frame_rebuild_carries_or_refuses_the_forwarder", "rebuild"),
     ("wp530_replay_drops_the_first_pass_forwarder", "drop"),
     ("wp571_the_ordinary_gate_refutes_a_split", "ordinary"),
     ("wp571_the_ordinary_judge_refutes_a_split", "judge"),
+    ("wp571_the_ordinary_gate_accepts_the_repair_of_a_split", "repair"),
     ("wp571_the_last_gate_refutes_a_split", "last"),
+    ("wp571_the_last_gate_knows_a_mover_the_report_lacks", "unplaced"),
     ("wp571_a_replay_declares_what_it_left_behind", "declared"),
     ("wp571_an_unedited_replay_keeps_every_mover", "unedited"),
 ];
@@ -57,7 +59,8 @@ fn main() -> ExitCode {
         } else {
             println!("running {name}");
             match case {
-                "ordinary" | "judge" | "last" => check_split(case),
+                "ordinary" | "judge" | "last" | "unplaced" => check_split(case),
+                "repair" => check_repair(),
                 "declared" => check_declared(),
                 "unedited" => check_unedited(),
                 _ => check(case),
@@ -199,17 +202,21 @@ fn check_split(mode: &str) {
     let moved = |l: &str| l.starts_with('+') && l.contains("void f()");
     assert!(!patch.lines().any(moved), "{patch}");
     assert!(patch.contains("acme::other()"), "{patch}");
-    if mode == "last" {
+    if matches!(mode, "last" | "unplaced") {
         assert_eq!(rows(&summary, "passes").len(), 2);
         // f has two openings. A replay drops one and is refuted, the next
         // drops the other.
         let actions: Vec<_> =
             rows(&summary, "replays").iter().map(|r| field(r, "action")).collect();
         assert_eq!(actions, ["step_back", "step_back"]);
-        let census = summary.get("stayer_census").unwrap();
-        let row = rows(census, "rows").iter().find(|r| field(r, "name") == "legacy::f()");
-        let declared = Declared::from_bytes(&fs::read(root.join("declared")).unwrap()).unwrap();
-        assert!(declared.kept().contains(&id(row.unwrap(), "key")), "{:?}", declared.kept());
+        // Without the placement records the report has no row for f. The
+        // separate verify below still checks the declaration.
+        if mode == "last" {
+            let census = summary.get("stayer_census").unwrap();
+            let row = rows(census, "rows").iter().find(|r| field(r, "name") == "legacy::f()");
+            let declared = Declared::from_bytes(&fs::read(root.join("declared")).unwrap()).unwrap();
+            assert!(declared.kept().contains(&id(row.unwrap(), "key")), "{:?}", declared.kept());
+        }
         assert!(patch.contains("+namespace acme { int operator+(::legacy::T"), "{patch}");
         verify(&root, &summary);
     } else {
@@ -219,6 +226,28 @@ fn check_split(mode: &str) {
         let passes = summary.get("judge_passes").map_or(0, |p| p.as_array().unwrap().len());
         assert_eq!(passes > 0, mode == "judge", "{summary:?}");
     }
+}
+
+/// The judge refutes the image that splits `pick`. With the pin the plan
+/// offers no call, so the gate alone checks the next image.
+fn check_repair() {
+    let main = format!(
+        "{PLAIN}namespace legacy {{ template<class T> int pick(T t); }}\n\
+         template<class T> int call(T t) {{ return legacy::pick(t); }}\n\
+         int instantiate() {{ return call(42); }}\n\
+         namespace legacy {{ template<class T> int pick(T t) {{ return int(t); }} }}\n"
+    );
+    let from = main.rfind("namespace").unwrap().to_string();
+    let root = run_with("repair", ("WP571_LOSE", &from), &main, &["--judge-rounds", "3"]);
+    let summary = summary(&root);
+    let [split] = rows(&summary, "refutations") else { panic!("{summary:?}") };
+    assert_eq!((field(split, "cause"), field(split, "name")), ("split", "legacy::pick"));
+    assert_eq!(rows(&summary, "judge_passes").len(), 1, "{summary:?}");
+    assert_eq!(field(&summary, "stop_reason"), "refusal_free");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("acme::other()"), "{patch}");
+    let edited = |l: &str| l.starts_with('+') && l.contains("pick");
+    assert!(!patch.lines().any(edited), "{patch}");
 }
 
 fn run_with(
@@ -245,6 +274,7 @@ fn run_with(
     let output = proc::program(env::current_exe().unwrap())
         .env("SLIP_HARNESS", "1")
         .env(variable, value)
+        .envs((case == "unplaced").then_some(("WP571_UNPLACED", "1")))
         .args(["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"])
         .args(options)
         .arg("--db")
@@ -283,14 +313,14 @@ fn check(mode: &str) {
     let declared = Declared::from_bytes(&bytes).unwrap();
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let [first, second] = rows(&summary, "passes") else { panic!("expected two passes") };
-    let bank = |row| {
-        assert_eq!(field(row, "state"), "banked");
+    let bank = |row, expected| {
+        assert_eq!(field(row, "state"), expected);
         let raw = store.read_object(Object::Image, &id(row, "image")).unwrap().unwrap();
         let image = ImageObject::from_bytes(&raw).unwrap();
         let decl = store.read_declared(&image.declared).unwrap().unwrap();
         (image, Declared::from_bytes(&decl).unwrap())
     };
-    let (one, initial) = bank(first);
+    let (one, initial) = bank(first, "banked");
     assert_eq!(initial.created().len(), 2);
     assert_eq!(field(&summary, "stop_reason"), "refusal_free");
     let rounds = rows(&summary, "rounds");
@@ -336,7 +366,7 @@ fn check(mode: &str) {
         assert!(cause.contains("no unit of the pre-images has a unit id"), "{cause}");
         assert!(rows(&summary, "created_units").iter().any(|r| cause.contains(field(r, "unit"))));
     } else {
-        let (two, next) = bank(second);
+        let (two, next) = bank(second, "stepped_back");
         assert_eq!(two.base, Some(id(first, "image")));
         assert_eq!(next.created(), initial.created());
     }

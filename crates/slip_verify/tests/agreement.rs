@@ -1748,6 +1748,35 @@ fn s9_4_stale_lines_name_their_entities() {
     assert!(json.contains(r#""name":"acme::s()","held":0,"via":1,"unfit":0"#), "{json}");
 }
 
+// §9.1, §9.3 (WP-571): a shard counts the unlisted entities no plan moves.
+// The report leaves them out of what a plan may have split. A shard that
+// counts more of them than its rows leave out is not this run's.
+#[test]
+fn s9_3_wp571_unlisted_entities_no_plan_moves() {
+    let run = two_rules();
+    let v = run.verdict(VerdictKind::Verified);
+    let base = common::with_named(&run.ok(0xa0, v, &[], &[used(0, 0, 66), used(1, 0, 1)]));
+    let name = |rule: u64| format!("{}.{rule}", RuleUse::UNLISTED_ROWLESS);
+    let more = |rule: u64, value: u64| {
+        let mut s = base.clone();
+        s.counters.push(slip_model::Counter { name: name(rule), value });
+        s.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut r = run.report();
+        add_raw(&mut r, &s);
+        let more: Vec<_> = r.stale_entities().map(|(s, .., more)| (s.rule, more)).collect();
+        (count(&r, State::Failed), more)
+    };
+    // The fixture lists 64 of the 67 rows of `direct`.
+    let listed = base.rule_use.as_ref().unwrap();
+    assert_eq!((listed.named.len(), listed.named_more), (64, [3, 0, 0]));
+    assert_eq!(more(0, 0), (0, vec![(0, 2), (1, 1)]));
+    assert_eq!(more(0, 1), (0, vec![(0, 1), (1, 1)]));
+    assert_eq!(more(0, 2), (0, vec![(0, 0), (1, 1)]));
+    assert_eq!(more(1, 1), (0, vec![(0, 2), (1, 0)]));
+    assert_eq!(more(0, 3), (1, vec![]));
+    assert_eq!(more(1, 2), (1, vec![]));
+}
+
 // ---------------------------------------------------------------------------
 // Rule U (`spec/verify.md` §5.5, `spec/edits.md` §8.2): an observer with a
 // job whose image is identical is `unchanged` when its job compared and no
@@ -2254,4 +2283,36 @@ fn wp512_late_use_removes_only_its_provisional_read_only_note() {
     }
     assert!(!report.to_text().contains("/s/used.h"));
     assert_eq!(report.stale(), [stale(0, 2, 1)]);
+}
+
+// §9.1, §9.2 (WP-571): a consumed import takes its unlisted shadow out of
+// the unlisted entities no plan moves too. The other unlisted entity can
+// still be a mover.
+#[test]
+fn wp571_a_consumed_import_leaves_the_other_unlisted_entity() {
+    use slip_model::agreement::CreatedImport;
+    use slip_model::declared::Declared;
+
+    let keys = [common::named_key(How::Direct, 0, 0), common::named_key(How::Direct, 0, 65)];
+    let mut run = Run::new(vec![], None);
+    run.declared = Declared::new(
+        vec![rule(KeyKind::Namespace, "acme", "legacy")],
+        vec![],
+        keys.to_vec(),
+        vec![],
+    )
+    .unwrap();
+    let mut image = run.ok(1, run.verdict(VerdictKind::Verified), &[], &[used(0, 1, 66)]);
+    image.verdict.as_mut().unwrap().used = keys.to_vec();
+    let [declaration, shadow] = keys;
+    let usage = image.rule_use.as_mut().unwrap();
+    usage.created.push(CreatedImport { rule: 0, declaration, shadow, resolved: true });
+    let name = format!("{}.0", RuleUse::UNLISTED_ROWLESS);
+    image.counters.push(slip_model::Counter { name, value: 1 });
+    image.counters.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut report = run.report();
+    add(&mut report, &image);
+    assert_eq!(report.stale(), [stale(0, 1, 64)], "{}", report.to_text());
+    let (.., rows, more) = report.stale_entities().next().unwrap();
+    assert_eq!((rows.len(), more), (63, 1));
 }

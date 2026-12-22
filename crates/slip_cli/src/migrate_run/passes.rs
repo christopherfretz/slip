@@ -491,16 +491,15 @@ pub fn gate(
     let sites = slip_verify::run::migration::final_sites(overlay)
         .ok_or_else(|| Failure::Input("invalid final spelling scope".into()))?;
     let mut placement = crate::verify_diagnostics::Evidence::new();
-    let (report, checked, _) = basis.compare(
-        round,
+    // This image is flat. Its pre-image is T(0), including on replay.
+    let (report, checked, verdict, _) = basis.compare(
+        (driver, round),
         (id, &crate::image::Image::overlay(id, Arc::clone(overlay))),
         (declared, decl),
-        &sites,
+        (&sites, super::pending::survey(basis.tracks)),
         Some(&mut placement),
         err,
     )?;
-    let mut verdict = basis.verdict_of(&report, &checked, overlay, round, BTreeSet::new());
-    super::pending::classify(basis.store, basis.tracks, &report, overlay, &mut verdict)?;
     let clean = sweep::publishable(&checked, &verdict, sites.len(), basis.plan.observers.len());
     let mut points = Vec::new();
     for (&observer, rejection) in &verdict.rejected {
@@ -696,6 +695,18 @@ fn respond(
     let mut undone = BTreeSet::new();
     for o in hits.iter().take_while(|o| o.pass == pass) {
         undone.extend(step(frame, &o.site, force));
+    }
+    let dropped_state = if force { "undone" } else { "stepped_back" };
+    for row in &mut log.rows {
+        if let Value::Object(fields) = row
+            && fields.iter().any(|(k, v)| k == "pass" && v.as_u64().is_some_and(|p| p > pass))
+        {
+            for (k, v) in fields.iter_mut() {
+                if k == "state" && v.as_str() == Some("banked") {
+                    *v = Value::Str(dropped_state.into());
+                }
+            }
+        }
     }
     log.replays.push(json_obj(vec![
         ("action", Value::Str(if force { "undo" } else { "step_back" }.into())),
@@ -1065,6 +1076,30 @@ mod tests {
             } else {
                 assert!(list(event, "units_undone").is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn wp511_forced_undo_marks_only_the_discarded_pass_undone() {
+        let bound = 10;
+        for (sweeps, expected) in [(bound - 2, "stepped_back"), (bound - 1, "undone")] {
+            let mut frames = vec![frame(), frame()];
+            let mut log = Log { sweeps, ..Log::default() };
+            for pass in 1..=2 {
+                log.rows.push(json_obj(vec![
+                    ("pass", json_u64(pass)),
+                    ("state", Value::Str("banked".into())),
+                ]));
+            }
+            let hits = BTreeSet::from([Origin { pass: 1, site: at(4), rung: 1 }]);
+            assert_eq!(
+                respond(&mut frames, &mut log, &hits, &BTreeSet::new(), bound),
+                Some((1, expected == "undone"))
+            );
+            assert_eq!(frames.len(), 1);
+            let [first, second] = log.rows.as_slice() else { panic!("{:?}", log.rows) };
+            assert_eq!(first.get("state").and_then(Value::as_str), Some("banked"));
+            assert_eq!(second.get("state").and_then(Value::as_str), Some(expected));
         }
     }
 

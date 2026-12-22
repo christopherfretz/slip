@@ -310,6 +310,17 @@ fn wp466_wrap_diagnostic_between_sites_uses_the_applied_opening() {
         p.attribute(&verdict, &overlay, &BTreeMap::new(), &mut failures);
         assert_eq!(failures.contains_key(&origin), hits);
     }
+    // WP-553. A changed skipped-group input is a separate source of
+    // points. Its own post position must be within this trial.
+    for (lo, hits) in [(9, false), (10, true), (128, true), (129, false)] {
+        use crate::migrate_run::issues::{Issue, Source};
+        let mut verdict = publication::Verdict::default();
+        let source = Source::Pending { file: 0, lo, hi: lo + 1 };
+        verdict.issues.push(Issue::new("ownership_pending", source, vec![]));
+        let mut failures = BTreeMap::new();
+        p.attribute(&verdict, &overlay, &BTreeMap::new(), &mut failures);
+        assert_eq!(failures.contains_key(&origin), hits, "{lo}");
+    }
     // WP-465 stores diagnostic coordinates separately from the ordinary
     // publication points. Only this rejected reader's current post image counts.
     for (reader, kind, digest, size, hits) in [
@@ -518,6 +529,7 @@ fn wp489_same_round_wrap_cannot_cover_a_member_in_another_file() {
             Context { table: &table, rule: &rule },
             &mut p.ladders,
             &site(path, 44, 45),
+            true,
             BTreeSet::from([MOVING]),
             &movers,
             &p.pins,
@@ -550,6 +562,7 @@ fn wp466_only_a_live_unpinned_mover_can_start_a_wrap() {
             Context { table: &table, rule: &rule },
             &mut p.ladders,
             &site(FILE, 42, 43),
+            true,
             set(true),
             &set(live),
             &set(pinned),
@@ -618,6 +631,7 @@ fn wp466_only_the_pending_cut_in_the_same_judgment_covers_a_second_site() {
             Context { table: &table, rule: &rule },
             &mut p.ladders,
             &at,
+            true,
             BTreeSet::from([key]),
             &BTreeSet::from([MOVING, OTHER, HELD]),
             &p.pins,

@@ -23,6 +23,7 @@ use slip_model::migrate::StaySetPart;
 use slip_model::overlay::Overlay;
 use slip_reduce::fold::FrozenMapFailure;
 use slip_verify::run::Report;
+use slip_verify::run::acceptance::Tier;
 use slip_verify::run::migration::{JudgeInput, MigrationReport, MigrationTier};
 
 use super::judge::{Basis, Driver, FIRST_JUDGE_ROUND};
@@ -111,6 +112,8 @@ pub(super) struct Verdict {
     /// Retain the exact readers for a strict rollback. An ordinary image
     /// reports their count without withdrawing them.
     pub unverified: BTreeSet<Digest>,
+    /// Whether verify accepts every reader (`spec/verify.md` §7.4).
+    pub all_accepted: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -216,33 +219,23 @@ impl Basis<'_> {
             None,
             err,
         )?;
-        let checked = report
-            .migration_verdicts(JudgeInput {
+        let (_, verdict) = super::pending::judge(
+            self.store,
+            super::pending::survey(self.tracks),
+            &report,
+            &image.1,
+            JudgeInput {
                 plan: self.plan_id,
                 declared: declared_id,
                 round,
                 overlay: overlay_id,
                 sites: &[],
-            })
-            .ok_or_else(|| Failure::Input("publication gate is missing its image report".into()))?;
-        let mut verdict = self.verdict_of(&report, &checked, &image.1, round, no_pre_image);
-        if verdict.missing.is_empty() {
-            super::pending::classify(self.store, self.tracks, &report, &image.1, &mut verdict)?;
-        }
+            },
+            no_pre_image,
+            (self.fold, self.tracks),
+        )?;
+        driver.observe(overlay_id, &verdict);
         Ok(Publication { image, verdict })
-    }
-
-    /// [`verdict_of`] for the plan this basis judges.
-    pub fn verdict_of(
-        &self,
-        report: &Report,
-        checked: &MigrationReport,
-        image: &Overlay,
-        round: u64,
-        no_pre_image: BTreeSet<Digest>,
-    ) -> Verdict {
-        let plan = (self.fold, self.tracks);
-        verdict_of(report, checked, image, round, no_pre_image, plan)
     }
 }
 
@@ -299,6 +292,7 @@ pub(super) fn verdict_of(
         rejected,
         nomination_only: definite.nomination_only,
         unverified,
+        all_accepted: report.acceptance().observers.iter().all(|o| o.tier != Tier::NotAccepted),
     }
 }
 
