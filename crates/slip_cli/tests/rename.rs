@@ -14,6 +14,8 @@ mod oracle;
 mod proc;
 #[path = "rename/wp545.rs"]
 mod wp545;
+#[path = "rename/zz_review_wp545_r3.rs"]
+mod zz_review_wp545_r3;
 
 use std::collections::BTreeMap;
 use std::io::Read;
