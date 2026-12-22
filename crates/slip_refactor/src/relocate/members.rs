@@ -829,13 +829,9 @@ pub(super) fn collect(
         let inner = match (slots, span) {
             // The openings of one invocation share its range, so the range cannot tell
             // which of them holds a declaration the invocation writes. Its context can.
-            (Some(slots), Some((_, mlo, mhi))) => Some(raw_d)
-                .filter(|_| ext.full.lo.is_macro())
-                .and_then(|d| enclosing_candidate(ast, d, &cand_of_decl))
-                .filter(|&i| {
-                    let c = &candidates[i];
-                    c.incl == entry_key && c.body_lo <= mlo && mhi <= c.body_hi
-                })
+            // An opening around the `#include` of this file has offsets of another file.
+            (Some(slots), Some((_, mlo, mhi))) => enclosing_candidate(ast, raw_d, &cand_of_decl)
+                .filter(|&i| candidates[i].incl == entry_key)
                 .or_else(|| innermost_opening(slots, mlo, mhi, pp_barrier_checks)),
             _ => None,
         };

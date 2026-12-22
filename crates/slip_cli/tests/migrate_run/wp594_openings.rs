@@ -192,13 +192,61 @@ fn wp594_an_opening_given_as_an_argument() {
 }
 
 /// The refusal of an argument's opening names the cause, although the
-/// invocation starts before the opening's own text.
+/// invocation starts before the argument. The macro writes other text too, so
+/// the range of the opening is the argument's.
 #[test]
 fn wp594_a_read_only_opening_given_as_an_argument() {
     let root = test_root("wp594-read-only");
     let extra = [("b.cpp", USER), ("dep/m.h", "#define M(T) namespace legacy { T }\n")];
-    let main = format!("#include \"dep/m.h\"\n#define ID(x) x\nID(M({A} {F}))\n");
+    let main = format!("#include \"dep/m.h\"\n#define THEN(x) x int z = 1;\nTHEN(M({A} {F}))\n");
     let summary = run_configured(&root, "5", &main, "", &extra, &[], |_| ());
     let pins = get_field(&rows(&summary, "rounds")[0], "macro_block_new_pins_by_cause").unwrap();
-    assert!(get_u64(pins, "read_only_definition").is_some(), "{pins:?}");
+    assert_eq!(get_u64(pins, "read_only_definition"), Some(2), "{pins:?}");
+}
+
+/// Two inclusions of one header open at one place and take different braces.
+/// The row of the opening covers both, whichever comes first.
+#[test]
+fn wp594_an_opening_with_the_braces_of_two_inclusions() {
+    let header = "namespace legacy
+#ifdef Q
+{ int f(); }
+#else
+{ inline int g() { return 1; } }
+#endif
+";
+    let include = "#include \"x.h\"\n";
+    let rest = "namespace legacy { int f() { return 1; } }
+int main() { return legacy::f() - legacy::g(); }
+";
+    for (name, main) in [
+        ("lower-last", format!("{include}#define Q\n{include}{rest}")),
+        ("lower-first", format!("#define Q\n{include}#undef Q\n{include}{rest}")),
+    ] {
+        for (mode, options) in [("plain", &[][..]), ("ladders", LADDERS)] {
+            let tag = format!("wp594-{name}-{mode}");
+            let run = migrate(&tag, &main, &[("x.h", header)], "", options, None);
+            no_fold_error(&tag, &run);
+            assert_eq!(counts(&run), (2, 0), "{tag}: {:?}", run.summary);
+        }
+    }
+}
+
+/// The opening around an `#include` holds what the included file writes, but
+/// not at the included file's offsets. Here those would cut `s` in two.
+#[test]
+fn wp594_an_instantiation_in_a_file_included_in_an_opening() {
+    let main = format!(
+        "namespace legacy {{\ntemplate <class T> struct S {{ T v; }};\n#include \"x.h\"\n//{}\n\
+         int s();          \nint t();\n}}\nint main() {{ return legacy::S<int>().v; }}\n",
+        "-".repeat(200)
+    );
+    let mut header =
+        "#define INSTANTIATE_S template struct S<int>;\nnamespace a { int k(); }\n//".to_owned();
+    let dashes = main.find("s();").unwrap() - header.len() - 1;
+    header.push_str(&"-".repeat(dashes));
+    header.push_str("\nINSTANTIATE_S\n");
+    let run = migrate("wp594-included", &main, &[("x.h", &header)], "", &[], None);
+    no_fold_error("included", &run);
+    assert_eq!(counts(&run), (4, 0), "{:?}", run.summary);
 }
