@@ -9728,3 +9728,6 @@ fn wp568_root_sites_leave_out_another_path_of_the_rules_length() {
     let plain = nested_name_instance(path, [outer, inner]);
     assert_eq!(outer_legacy_sites(vec![vec![plain, wrapped]]), BTreeSet::from([inner]));
 }
+
+#[path = "fold/zz_review_406r2.rs"]
+mod zz_review_406r2;

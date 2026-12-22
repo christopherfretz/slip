@@ -100,3 +100,13 @@ fn wp568_an_edit_of_another_file_or_range_leaves_a_root_unwritten() {
         assert_eq!(cited(&table, &set), site(&file, range.0, range.1));
     }
 }
+
+/// Review probe: the first root stays behind and a later one is written.
+#[test]
+fn zz_406r2_a_written_root_after_an_unwritten_one_does_not_release_it() {
+    let (set, path, at) = one_edit();
+    let first = (at.0 - 8, at.0 - 2);
+    let mut table = Physical::default();
+    table.roots.insert(path.clone(), vec![root(0, &[first]), root(at.0 - 1, &[at])]);
+    assert_eq!(cited(&table, &set), site(&path, first.0, first.1));
+}
