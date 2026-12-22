@@ -658,15 +658,13 @@ fn wp492_clear_shared_retry_and_pin_limit() {
 #[path = "wp553_pending.rs"]
 mod wp553_pending;
 
-// After q.cpp was withdrawn the dropped nomination requires a fully
+// After q.cpp was withdrawn the remaining readers need a fully
 // verified image. The judged image also merges hook into a read-only
 // declaration. That rejection must be repaired on the judged image.
-#[test]
-fn wp532_strict_rollback_repairs_the_judged_ownership_merge() {
-    let root = test_root("wp532-strict");
+fn judged_merge(root: &Path, reader: &str, nomination_only: u64) -> Value {
     let summary = strict_run(
-        &root,
-        CLEAR,
+        root,
+        reader,
         "4",
         &format!("{}namespace legacy {{ int hook(int x){{return x;}} }}\n", wp438_judge::SOURCE),
         (&format!("{DEP}namespace acme {{ int hook(int); }}\n"), "using namespace yaml;\n"),
@@ -683,6 +681,8 @@ fn wp532_strict_rollback_repairs_the_judged_ownership_merge() {
             get_u64(r, "round").unwrap() > first && get_u64(r, "m4.rq.judge.passes") == Some(1)
         })
         .unwrap();
+    assert_eq!(first, 3);
+    assert_eq!(get_u64(judged, "round"), Some(4));
     let pass = &judged.get("judge_passes").unwrap().as_array().unwrap()[0];
     assert_eq!(get_field(pass, "preview"), Some(&Value::Bool(false)));
     assert_eq!(get_u64(pass, "m4.rq.cert.post"), Some(1));
@@ -690,8 +690,8 @@ fn wp532_strict_rollback_repairs_the_judged_ownership_merge() {
     assert_eq!(get_u64(gate, "verify_round").unwrap(), get_u64(pass, "verify_round").unwrap());
     assert_eq!(get_field(gate, "checked"), Some(&Value::Bool(true)));
     assert!(gate.get("rejected").unwrap().as_array().unwrap().is_empty());
-    assert_eq!(get_u64(gate, "nomination_only"), Some(1));
-    assert!(get_u64(gate, "unverified").unwrap() > 0);
+    assert_eq!(get_u64(gate, "nomination_only"), Some(nomination_only));
+    assert_eq!(get_u64(gate, "unverified"), Some(4));
     assert_eq!(get_u64(gate, "pins_added"), Some(1));
     let issues = summary.get("refutations").unwrap().as_array().unwrap();
     let merge = issues.iter().find(|r| get_str(r, "cause") == Some("ownership_merge")).unwrap();
@@ -699,4 +699,40 @@ fn wp532_strict_rollback_repairs_the_judged_ownership_merge() {
     assert_eq!(get_str(merge, "pin").unwrap(), get_str(merge, "made_key").unwrap());
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     assert!(get_str(&summary, "overlay").is_some());
+    summary
+}
+
+#[path = "wp492_judged.rs"]
+mod wp492_judged;
+
+#[test]
+fn wp532_strict_rollback_repairs_the_judged_ownership_merge() {
+    let root = test_root("wp532-strict");
+    let summary = judged_merge(&root, CLEAR, 0);
+    wp492_judged::exact_pair(&root, &summary);
+    only_q_frozen(&summary);
+    let rounds = rounds_of(&summary);
+    assert_eq!(rounds.len(), 5);
+    assert_eq!(get_str(&rounds[4], "stop_reason"), Some("refusal_free"));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    let changed: Vec<_> = patch.lines().filter_map(|l| l.strip_prefix("+++ ")).collect();
+    assert_eq!(changed, ["a.cpp", "m.cpp", "own.h"]);
+}
+
+#[test]
+fn wp492_strict_judged_ownership_repair_still_withholds_the_nominated_reader() {
+    let root = test_root("wp492-strict-merge");
+    let summary = judged_merge(&root, &nominated(), 1);
+    let rounds = rounds_of(&summary);
+    assert_eq!(rounds.len(), 7);
+    let gate = rounds[5].get("publication").unwrap();
+    assert_eq!(get_u64(gate, "nomination_only"), Some(1));
+    assert_eq!(get_u64(gate, "frozen_added"), Some(1));
+    let frozen = summary.get("frozen_observers").unwrap().as_array().unwrap();
+    assert_eq!(frozen.len(), 2);
+    let a = frozen.iter().find(|r| get_str(r, "main_path").unwrap().ends_with("/a.cpp")).unwrap();
+    assert_eq!(get_str(a, "cause"), Some("nomination_only"));
+    assert_eq!(get_u64(a, "first_failed_round"), Some(6));
+    clear_gate(&rounds[6]);
+    published_remainder(&root, &summary, "+namespace acme::detail");
 }
