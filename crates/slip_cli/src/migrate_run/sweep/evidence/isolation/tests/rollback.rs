@@ -445,6 +445,35 @@ fn checkpoint(run: &Run, mut blame: blame::Round) -> Value {
 }
 
 #[test]
+fn wp523_plain_rollback_names_the_new_uncharged_reader() {
+    for reverse in [false, true] {
+        let (mut run, slots) = pairs(1, false);
+        run.reverse = reverse;
+        // The pair breaks THIRD but fixes OTHER. No step survives rollback.
+        assert!(run.writes().contains_key(&slots[0]));
+        let (bundle, more) = run.judge(&[THIRD]);
+        assert!(more);
+        assert_eq!(bundle.isolation.unwrap().get("stage").unwrap().as_str(), Some("unattributed"));
+        assert!(!run.writes().contains_key(&slots[0]));
+        let (rollback, more) = run.judge(&[OTHER]);
+        assert!(more);
+        assert_eq!(rollback.uncharged, BTreeSet::from([OTHER]));
+        let row = checkpoint(&run, rollback);
+        assert_eq!(row.get("not_caused"), Some(&keys(&BTreeSet::from([OTHER]))));
+        assert!(row.get("unexplained").is_none());
+
+        assert!(run.writes().contains_key(&slots[0]));
+        assert!(run.judge(&[THIRD]).1);
+        assert_eq!(run.elements()[0].state, "refuted");
+        assert_eq!(run.elements()[0].harmed, BTreeSet::from([THIRD]));
+        assert!(!run.writes().contains_key(&slots[0]));
+        assert!(!run.judge(&[OTHER]).1);
+        assert_eq!(run.round - 1, 4);
+        assert_eq!(run.p.trace.ledger.previous.as_ref().unwrap().rejected, BTreeSet::from([OTHER]));
+    }
+}
+
+#[test]
 fn wp523_stripped_control_names_the_new_uncharged_reader() {
     for reverse in [false, true] {
         let (mut run, slots) = pairs(1, false);
@@ -492,4 +521,24 @@ fn wp523_returning_reader_needs_the_original_rows_on_the_stripped_control() {
             assert_eq!(row.get("unexplained"), Some(&reader));
         }
     }
+}
+
+#[test]
+fn wp523_control_report_preserves_unmatched_evidence_in_both_states() {
+    let (mut run, _) = pairs(1, false);
+    let at = fresh_site(&mut run);
+    assert!(run.judge_rows(&[THIRD], Some(at), &["original"]).1);
+    assert!(run.judge(&[OTHER]).1);
+    let (blame, more) = run.judge_rows(&[THIRD], None, &["different"]);
+    assert!(more);
+    let mut q = run.p.trace.isolation.take().unwrap();
+    assert!(q.stripped);
+    let row = q.control_row(&run.p, &blame);
+    assert_eq!(row.get("not_caused"), Some(&keys(&BTreeSet::new())));
+    assert_eq!(row.get("unexplained"), Some(&keys(&BTreeSet::from([THIRD]))));
+
+    // Synthetic plain input for the reporter only. In a real run THIRD
+    // needs an intervening acceptance to be newly rejected again.
+    q.stripped = false;
+    assert_eq!(q.control_row(&run.p, &blame), row);
 }
