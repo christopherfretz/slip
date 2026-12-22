@@ -21,7 +21,7 @@ use slip_model::overlay::{Content, Overlay};
 
 use crate::corpus::Layout;
 use crate::corpus::closure::{TargetInfo, read_json};
-use crate::corpus::generated::{GeneratedRun, plain, read_regular, unlinked};
+use crate::corpus::generated::{GeneratedRun, plain, read_regular};
 use crate::corpus::migrate::say;
 use crate::corpus::rename::vfs_overlay;
 use crate::corpus::support_tests::{Built, Run, Side, checked, run_to_log};
@@ -170,8 +170,6 @@ impl Frozen {
         patch: &Path,
         generated: &GeneratedRun,
     ) -> Result<Self, String> {
-        // The overlay names the files as the build's commands do.
-        unlinked(&side.dir)?;
         // Nothing compiled before the overlay can be in a build tree that does
         // not exist yet.
         let build = side.layout().build;
@@ -208,6 +206,8 @@ impl Frozen {
         let mut files = BTreeMap::new();
         let mut mappings = Vec::new();
         for (name, digest) in sealed {
+            // `check` follows no link: the overlay names the files as the
+            // build's commands do.
             let copy = stage.join(&name);
             check(&copy, digest)?;
             seal(&copy)?;

@@ -164,6 +164,8 @@ fn the_migrated_build_compiles_the_frozen_files() {
     let run = m.run();
     let _reaper = m.reaper(&run);
     let side = m.prepare(&run).unwrap();
+    // Root gets no warning, so look at the patched copy too.
+    assert!(!fs::metadata(m.side.file(SOURCE)).unwrap().permissions().readonly());
     let built = m.built(&side).unwrap();
     assert!(built.ok, "{:?}", built.failures);
 
