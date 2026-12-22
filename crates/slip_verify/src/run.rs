@@ -67,6 +67,11 @@ const NAMES_CHANGED: &str = "names_changed";
 /// `m4-trusted-base-gaps.md` §4.3; WP-188).
 const STRINGS_CHANGED: &str = "strings_changed";
 
+/// Accepted changes to stringized literals in dependent calls.
+pub const DEFERRED_STRINGS: &str = "verify.relaxed.deferred_strings";
+/// Of those, the sites with no concrete instantiation in this command.
+pub const UNWITNESSED_STRINGS: &str = "verify.relaxed.unwitnessed_strings";
+
 /// How many `rebuilt file` lines the text shows (WP-118 R7.3).
 const REBUILT_FILE_MAX: usize = 100;
 
@@ -789,6 +794,13 @@ struct StringGroup {
     count: u64,
 }
 
+#[derive(Clone, Debug)]
+struct DeferredStrings {
+    main: Vec<u8>,
+    count: u64,
+    unwitnessed: u64,
+}
+
 /// An entry of `not_verified` (§7.1).
 #[derive(Clone, Debug)]
 struct NotVerified {
@@ -1387,6 +1399,9 @@ pub struct Report {
     /// The notes `strings_changed` of the `verified` and `mismatch` shards
     /// (`Accepted` entries with `strings > 0`), by key.
     strings: BTreeMap<Digest, StringGroup>,
+    /// Per-command proof counts. A specialization seen in one command
+    /// cannot witness another command's pattern.
+    deferred_strings: BTreeMap<u64, DeferredStrings>,
     /// Without a namespace rule, the `verified` and `mismatch` observers in
     /// which step 2r accepted a changed string literal, by plan position:
     /// how many (the sum of `Accepted.strings`). Each is accepted by outcome
@@ -1561,6 +1576,7 @@ impl Report {
             pattern_residue: OnceCell::new(),
             names: BTreeMap::new(),
             strings: BTreeMap::new(),
+            deferred_strings: BTreeMap::new(),
             strings_by_outcome: BTreeMap::new(),
             entities_by_outcome: BTreeMap::new(),
             sites_by_outcome: BTreeMap::new(),
@@ -2307,6 +2323,13 @@ impl Report {
             // section 45 (`relaxed`) fold checks.
             if let Some(relaxed) = &s.relaxed {
                 self.check_relaxed(s, relaxed)?;
+            }
+            let deferred = counter(s, DEFERRED_STRINGS).unwrap_or(0);
+            if counter(s, UNWITNESSED_STRINGS).unwrap_or(0) > deferred
+                || deferred
+                    > s.relaxed.iter().flatten().fold(0u64, |n, a| n.saturating_add(a.strings))
+            {
+                return Err("deferred string counts exceed accepted strings".to_owned());
             }
         }
         Ok(())
@@ -3258,6 +3281,11 @@ impl Report {
         let notes = s.names.as_ref().map_or(&[][..], |n| n.notes.as_slice());
         for n in notes {
             self.note(index, main, n);
+        }
+        if let Some(count) = counter(s, DEFERRED_STRINGS).filter(|&n| n > 0) {
+            let unwitnessed = counter(s, UNWITNESSED_STRINGS).unwrap_or(0);
+            self.deferred_strings
+                .insert(index, DeferredStrings { main: main.to_vec(), count, unwitnessed });
         }
         let mut string_count = 0u64;
         for a in s.relaxed.as_deref().unwrap_or_default().iter().filter(|a| a.strings > 0) {
@@ -4328,11 +4356,27 @@ impl Report {
                 ])
             })
             .collect();
-        obj(vec![
+        let mut report = vec![
             ("changed", uv(self.strings.len() as u64)),
             ("markers", uv(self.string_markers())),
             ("listed", Value::Array(listed)),
-        ])
+        ];
+        if !self.deferred_strings.is_empty() {
+            let commands = self
+                .deferred_strings
+                .iter()
+                .map(|(&index, row)| {
+                    obj(vec![
+                        ("index", uv(index)),
+                        ("main", bytes(&row.main)),
+                        ("count", uv(row.count)),
+                        ("unwitnessed", uv(row.unwitnessed)),
+                    ])
+                })
+                .collect();
+            report.push(("deferred", Value::Array(commands)));
+        }
+        obj(report)
     }
 
     /// §9.4 `agreement`.
@@ -4950,6 +4994,22 @@ impl Report {
     /// WP-188), when the run has a string note: one per key, at most
     /// [`TEXT_MAX`], then how many more.
     fn strings_text(&self, out: &mut String) {
+        for (index, row) in &self.deferred_strings {
+            let _ = writeln!(
+                out,
+                "note: observer deferred to instantiations {} (command {index}, {})",
+                path(&row.main),
+                row.count
+            );
+            if row.unwitnessed > 0 {
+                let _ = writeln!(
+                    out,
+                    "note: accepted with no instantiation observed {} (command {index}, {})",
+                    path(&row.main),
+                    row.unwitnessed
+                );
+            }
+        }
         let strings = self.sorted_strings();
         for (_, g) in strings.iter().take(TEXT_MAX) {
             let _ = writeln!(

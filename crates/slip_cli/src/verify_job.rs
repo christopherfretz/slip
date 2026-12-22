@@ -688,7 +688,7 @@ fn qualified_string_sites(relaxed: &[RelaxedUnit], claims: &HashSet<u64>) -> u64
     }
     let sites = relaxed.iter().flat_map(|u| &u.sites);
     let n = sites
-        .filter(|s| s.kind == SiteKind::String && s.marks.iter().any(|m| claims.contains(m)))
+        .filter(|s| s.kind != SiteKind::Set && s.marks.iter().any(|m| claims.contains(m)))
         .count();
     n as u64
 }
@@ -1831,11 +1831,13 @@ fn nomination_witness_counters(
 }
 
 /// Step 2r's counters (`spec/verify.md` §7.2), each written only when non-zero.
-fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 6] {
+fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 8] {
     [
         ("verify.relaxed.accepted", stats.accepted),
         ("verify.relaxed.patterns", stats.patterns),
         ("verify.relaxed.strings", stats.strings),
+        (slip_verify::run::DEFERRED_STRINGS, stats.deferred_strings),
+        (slip_verify::run::UNWITNESSED_STRINGS, stats.unwitnessed_strings),
         ("verify.relaxed.refused", stats.refused),
         ("verify.relaxed.attempts_accepted", stats.attempts_accepted),
         ("verify.relaxed.attempts_unproven", stats.attempts_unproven),

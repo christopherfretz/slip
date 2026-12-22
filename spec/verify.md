@@ -2683,10 +2683,11 @@ units) must be equal and determinate, accepted by step 2r (whatever its
 sites were, a changed string site included: WP-289), or among no group
 compared (§4.1). Those units write what each construct selected. A
 holder accepted through a changed string site discharges like any
-other: G-str passes a literal only as the operand of an array-to-pointer
-decay, in a frame that is otherwise equal (the relaxed digest covers
-every row but the literal's own), so the holder's every selection is the
-same in both images and only the pointer's target text differs. What
+other. G-str requires a same-stream array-to-pointer decay or a proven
+deferred pattern (§4.4, WP-526). A deferred call has no selection yet.
+Each instantiated use is checked in its own right. The relaxed frame
+still covers every row but the literal's own, so the selections in
+that holder must agree between the two images. What
 reads the literal's bound (`sizeof`, a reference to the array, a
 template deducing `N`, an array initialised from it, a literal as a
 template argument) leaves no string site: the literal is then a
@@ -3102,6 +3103,18 @@ has the reason `string_qualified_name` (§7.4). Under `--strict-strings` (§7.1)
 finding of kind `strings_changed`, ranked with `names_changed`. Without a
 namespace rule the observer is accepted by outcome at best, never strict
 (§7.4 `strings_changed`).
+
+**Dependent calls (WP-526).** Patterns and instantiations both require
+the stringization and edited-argument proof in `digest.md` §9. A dependent
+call can have no array-to-pointer decay in the pattern's stream. In
+that case Kiln must prove the whole literal's aggregate use `Deferred`
+in an exact, nonempty enumeration of direct holders in that command.
+A single `Unknown` or `LengthObserved` holder prevents this proof.
+The pre and post images must agree on the use proof, including whether
+a concrete decay was observed. Neither image borrows a conversion,
+a holder, or a claim from the other. The comparison still checks every
+other byte and every specialization's own stream. The absence of an
+instantiation is reported, never treated as evidence of a decay.
 
 **Trusted base for every consumer** (WP-285). The string arm of step 2r, the
 claim checks above (`check_pre_string_claims`, `exact_name_claims` and the
@@ -4872,6 +4885,16 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   individual markers within one literal; a literal with two markers contributes
   `1`, while keeping the JSON field name `markers`), and `listed` is the first
   100 by `(name, key)`.
+  For accepted changed pattern literals with the deferred proof, the
+  optional `deferred` array has one row per such command in plan order.
+  Each gives the plan `index`, `main`, `count` of those sites, and the
+  `unwitnessed` subset with no concrete decay in this command. The job
+  emits the corresponding nonzero counters `verify.relaxed.deferred_strings`
+  and `verify.relaxed.unwitnessed_strings` only after the whole pair
+  passes. The latter cannot exceed the former, which cannot exceed
+  the sum of accepted string counts. Text notes say `observer deferred
+  to instantiations` and, for a nonempty subset, `accepted with no
+  instantiation observed`. Nothing is added to other reports.
   Text output prints `note: stringised argument changed <file> <name> (<n>)`
   (at most 100, then `note: stringised argument changed: <n> more`). Under
   `--strict-strings`, each accepted pair with `strings > 0` of a `verified` or

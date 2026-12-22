@@ -324,6 +324,7 @@ fn string_literal_candidate_replaces_type_and_bytes_and_tracks_decay() {
                 let pred = |c: &Candidate<'_>| {
                     if c.kind == CandidateKind::StringLiteral && c.decayed {
                         SiteDecision::String(StringSiteData {
+                            kind: SiteKind::String,
                             kind_tag: 0,
                             elem_type_digest: elem_ty,
                             parts: vec![MarkedPart::Marked(b"claim-1".to_vec())],
@@ -472,6 +473,7 @@ fn each_absent_recording_input_fails_closed_with_named_cause() {
             SiteDecision::Set(SetSiteData { elem_meta: dummy_meta(c), ..SetSiteData::default() })
         } else {
             SiteDecision::String(StringSiteData {
+                kind: SiteKind::String,
                 kind_tag: 0,
                 elem_type_digest: elem_ty,
                 parts: vec![MarkedPart::Marked(b"c".to_vec())],
@@ -867,6 +869,7 @@ fn m4_marked_content_unmarked_stretch_is_length_prefixed() {
                     let pred = |c: &Candidate<'_>| {
                         if c.kind == CandidateKind::StringLiteral && c.decayed {
                             SiteDecision::String(StringSiteData {
+                                kind: SiteKind::String,
                                 kind_tag: 0,
                                 elem_type_digest: elem_ty,
                                 parts: parts.clone(),
@@ -1060,6 +1063,7 @@ fn s1_marked_and_unmarked_parts_are_distinct() {
                     let pred = |c: &Candidate<'_>| {
                         if c.kind == CandidateKind::StringLiteral && c.decayed {
                             SiteDecision::String(StringSiteData {
+                                kind: SiteKind::String,
                                 kind_tag: 0,
                                 elem_type_digest: elem_ty,
                                 parts: parts.clone(),
