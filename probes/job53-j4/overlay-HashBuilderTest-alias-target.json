@@ -1,0 +1,118 @@
+{
+  "path": "src/llvm/include/llvm/ADT/APFloat.h",
+  "pre": [
+    59740,
+    "7e0f2a86d6321b5015e258a20b5b896813225224edd9c9152fb86e4667f443fd"
+  ],
+  "post": [
+    59791,
+    "38708a1aa595b0a7af7fd93b30a4b13d10856118b4eab95024416977b979c782"
+  ],
+  "span_count": 5,
+  "spans": [
+    [
+      1459,
+      1463,
+      1459,
+      1464
+    ],
+    [
+      10021,
+      10039,
+      10022,
+      10041
+    ],
+    [
+      10112,
+      10130,
+      10114,
+      10133
+    ],
+    [
+      11526,
+      11544,
+      11529,
+      11548
+    ],
+    [
+      59654,
+      59654,
+      59658,
+      59705
+    ]
+  ],
+  "diff": [
+    "--- pre/src/llvm/include/llvm/ADT/APFloat.h",
+    "+++ post/src/llvm/include/llvm/ADT/APFloat.h",
+    "@@ -32,5 +32,5 @@",
+    "   } while (false)",
+    " ",
+    "-namespace llvm {",
+    "+namespace mason {",
+    " ",
+    " struct fltSemantics;",
+    "@@ -210,6 +210,6 @@",
+    "   };",
+    " ",
+    "-  static const llvm::fltSemantics &EnumToSemantics(Semantics S);",
+    "-  static Semantics SemanticsToEnum(const llvm::fltSemantics &Sem);",
+    "+  static const mason::fltSemantics &EnumToSemantics(Semantics S);",
+    "+  static Semantics SemanticsToEnum(const mason::fltSemantics &Sem);",
+    " ",
+    "   static const fltSemantics &IEEEhalf() LLVM_READNONE;",
+    "@@ -246,5 +246,5 @@",
+    " ",
+    "   /// IEEE-754R 4.3: Rounding-direction attributes.",
+    "-  using roundingMode = llvm::RoundingMode;",
+    "+  using roundingMode = mason::RoundingMode;",
+    " ",
+    "   static constexpr roundingMode rmNearestTiesToEven =",
+    "@@ -1550,5 +1550,5 @@",
+    " } // namespace detail",
+    " ",
+    "-} // namespace llvm",
+    "+}  namespace llvm { using ::mason::StringRef; }  // namespace llvm",
+    " ",
+    " #undef APFLOAT_DISPATCH_ON_SEMANTICS"
+  ],
+  "using_directives_pre": [],
+  "using_directives_post": [],
+  "alias_repair_record": {
+    "kind": "old_spelling_alias",
+    "skipped": [],
+    "verify_round": 9223372036854775808,
+    "path": "src/llvm/unittests/Support/HashBuilderTest.cpp",
+    "lo": 9647,
+    "hi": 9662,
+    "keys": [],
+    "entity": "eadf91a24dde091e97facee9bd27b4039724287b7477a54aa59e3b510ea69861",
+    "insertion": {
+      "path": "src/llvm/include/llvm/ADT/APFloat.h",
+      "lo": 59654,
+      "hi": 59654,
+      "slot": "After/2"
+    },
+    "text": " namespace llvm { using ::mason::StringRef; } ",
+    "created": [
+      "056b93ebd1fc50f9191a5fd546ef3735bd764043dd7a8171b900abf9f0bc020e",
+      "804c7df3d5aa7f49b513b58627c5362770a3a674b475efc8aa66a1bed342d4da"
+    ],
+    "shadows": [
+      {
+        "key": "804c7df3d5aa7f49b513b58627c5362770a3a674b475efc8aa66a1bed342d4da",
+        "target": "eadf91a24dde091e97facee9bd27b4039724287b7477a54aa59e3b510ea69861",
+        "widening": false
+      }
+    ]
+  },
+  "matching_alias_lines_in_post": [
+    [
+      38,
+      "class StringRef;"
+    ],
+    [
+      1552,
+      "}  namespace llvm { using ::mason::StringRef; }  // namespace llvm"
+    ]
+  ]
+}

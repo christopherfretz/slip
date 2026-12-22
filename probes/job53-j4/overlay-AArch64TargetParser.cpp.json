@@ -1,0 +1,515 @@
+{
+  "path": "src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+  "pre": [
+    10346,
+    "3e5724ef8ddfd3c3c08370104bd1e34954c9d087451696b3fbfdb9c2d4a4e934"
+  ],
+  "post": [
+    10654,
+    "350cf26d60531054a49fbd2c35d0aa63d715b11e8043d7b407a7e29f04a8c112"
+  ],
+  "span_count": 42,
+  "spans": [
+    [
+      920,
+      920,
+      920,
+      945
+    ],
+    [
+      1034,
+      1049,
+      1059,
+      1075
+    ],
+    [
+      1173,
+      1190,
+      1199,
+      1225
+    ],
+    [
+      1192,
+      1214,
+      1227,
+      1258
+    ],
+    [
+      1399,
+      1416,
+      1443,
+      1469
+    ],
+    [
+      1418,
+      1435,
+      1471,
+      1495
+    ],
+    [
+      1593,
+      1620,
+      1653,
+      1687
+    ],
+    [
+      1864,
+      1893,
+      1931,
+      1969
+    ],
+    [
+      2202,
+      2226,
+      2278,
+      2309
+    ],
+    [
+      2356,
+      2382,
+      2439,
+      2472
+    ],
+    [
+      2739,
+      2768,
+      2829,
+      2865
+    ],
+    [
+      3075,
+      3085,
+      3172,
+      3183
+    ],
+    [
+      3103,
+      3134,
+      3201,
+      3241
+    ],
+    [
+      3331,
+      3348,
+      3438,
+      3464
+    ],
+    [
+      3350,
+      3368,
+      3466,
+      3491
+    ],
+    [
+      3396,
+      3427,
+      3519,
+      3551
+    ],
+    [
+      3503,
+      3528,
+      3627,
+      3653
+    ],
+    [
+      3654,
+      3676,
+      3779,
+      3810
+    ],
+    [
+      3678,
+      3705,
+      3812,
+      3846
+    ],
+    [
+      3912,
+      3928,
+      4053,
+      4078
+    ],
+    [
+      3930,
+      3956,
+      4080,
+      4113
+    ],
+    [
+      4121,
+      4131,
+      4278,
+      4305
+    ],
+    [
+      4213,
+      4235,
+      4387,
+      4418
+    ],
+    [
+      4237,
+      4270,
+      4420,
+      4460
+    ],
+    [
+      4424,
+      4440,
+      4614,
+      4639
+    ],
+    [
+      4442,
+      4459,
+      4641,
+      4665
+    ],
+    [
+      4663,
+      4696,
+      4869,
+      4911
+    ],
+    [
+      5364,
+      5395,
+      5579,
+      5619
+    ],
+    [
+      6341,
+      6369,
+      6565,
+      6594
+    ],
+    [
+      6392,
+      6418,
+      6617,
+      6644
+    ],
+    [
+      6451,
+      6476,
+      6677,
+      6703
+    ],
+    [
+      6569,
+      6590,
+      6796,
+      6826
+    ],
+    [
+      7548,
+      7569,
+      7784,
+      7814
+    ],
+    [
+      8186,
+      8207,
+      8431,
+      8461
+    ],
+    [
+      8509,
+      8530,
+      8763,
+      8793
+    ],
+    [
+      8765,
+      8786,
+      9028,
+      9058
+    ],
+    [
+      9526,
+      9547,
+      9798,
+      9828
+    ],
+    [
+      10028,
+      10049,
+      10309,
+      10337
+    ],
+    [
+      10167,
+      10177,
+      10455,
+      10466
+    ],
+    [
+      10195,
+      10205,
+      10484,
+      10495
+    ],
+    [
+      10226,
+      10248,
+      10516,
+      10547
+    ],
+    [
+      10251,
+      10276,
+      10550,
+      10584
+    ]
+  ],
+  "diff": [
+    "--- pre/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+    "+++ post/src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+    "@@ -23,10 +23,10 @@",
+    " #define DEBUG_TYPE \"target-parser\"",
+    " ",
+    "-using namespace llvm;",
+    "+using namespace llvm; using namespace ::mason;",
+    " ",
+    " #define EMIT_FMV_INFO",
+    " #include \"llvm/TargetParser/AArch64TargetParserDef.inc\"",
+    " ",
+    "-static unsigned checkArchVersion(llvm::StringRef Arch) {",
+    "+static unsigned checkArchVersion(mason::StringRef Arch) {",
+    "   if (Arch.size() >= 2 && Arch[0] == 'v' && std::isdigit(Arch[1]))",
+    "     return (Arch[1] - 48);",
+    "@@ -34,5 +34,5 @@",
+    " }",
+    " ",
+    "-const AArch64::ArchInfo *AArch64::getArchForCpu(StringRef CPU) {",
+    "+const ::mason::AArch64::ArchInfo *::mason::AArch64::getArchForCpu(StringRef CPU) {",
+    "   // Note: this now takes cpu aliases into account",
+    "   std::optional<CpuInfo> Cpu = parseCpu(CPU);",
+    "@@ -42,5 +42,5 @@",
+    " }",
+    " ",
+    "-std::optional<AArch64::ArchInfo> AArch64::ArchInfo::findBySubArch(StringRef SubArch) {",
+    "+std::optional<::mason::AArch64::ArchInfo> mason::AArch64::ArchInfo::findBySubArch(StringRef SubArch) {",
+    "   for (const auto *A : AArch64::ArchInfos)",
+    "     if (A->getSubArch() == SubArch)",
+    "@@ -49,5 +49,5 @@",
+    " }",
+    " ",
+    "-uint64_t AArch64::getCpuSupportsMask(ArrayRef<StringRef> FeatureStrs) {",
+    "+uint64_t mason::AArch64::getCpuSupportsMask(ArrayRef<StringRef> FeatureStrs) {",
+    "   uint64_t FeaturesMask = 0;",
+    "   for (const StringRef &FeatureStr : FeatureStrs) {",
+    "@@ -58,5 +58,5 @@",
+    " }",
+    " ",
+    "-bool AArch64::getExtensionFeatures(",
+    "+bool ::mason::AArch64::getExtensionFeatures(",
+    "     const AArch64::ExtensionBitset &InputExts,",
+    "     std::vector<StringRef> &Features) {",
+    "@@ -69,5 +69,5 @@",
+    " }",
+    " ",
+    "-StringRef AArch64::resolveCPUAlias(StringRef Name) {",
+    "+StringRef mason::AArch64::resolveCPUAlias(StringRef Name) {",
+    "   for (const auto &A : CpuAliases)",
+    "     if (A.AltName == Name)",
+    "@@ -76,5 +76,5 @@",
+    " }",
+    " ",
+    "-StringRef AArch64::getArchExtFeature(StringRef ArchExt) {",
+    "+StringRef mason::AArch64::getArchExtFeature(StringRef ArchExt) {",
+    "   bool IsNegated = ArchExt.starts_with(\"no\");",
+    "   StringRef ArchExtBase = IsNegated ? ArchExt.drop_front(2) : ArchExt;",
+    "@@ -88,5 +88,5 @@",
+    " }",
+    " ",
+    "-void AArch64::fillValidCPUArchList(SmallVectorImpl<StringRef> &Values) {",
+    "+void mason::AArch64::fillValidCPUArchList(SmallVectorImpl<StringRef> &Values) {",
+    "   for (const auto &C : CpuInfos)",
+    "     Values.push_back(C.Name);",
+    "@@ -97,8 +97,8 @@",
+    "       Values.push_back(Alias.AltName);",
+    " ",
+    "-  llvm::sort(Values);",
+    "-}",
+    "-",
+    "-bool AArch64::isX18ReservedByDefault(const Triple &TT) {",
+    "+  mason::sort(Values);",
+    "+}",
+    "+",
+    "+bool ::mason::AArch64::isX18ReservedByDefault(const Triple &TT) {",
+    "   return TT.isAndroid() || TT.isOSDarwin() || TT.isOSFuchsia() ||",
+    "          TT.isOSWindows() || TT.isOHOSFamily();",
+    "@@ -106,10 +106,10 @@",
+    " ",
+    " // Allows partial match, ex. \"v8a\" matches \"armv8a\".",
+    "-const AArch64::ArchInfo *AArch64::parseArch(StringRef Arch) {",
+    "-  Arch = llvm::ARM::getCanonicalArchName(Arch);",
+    "+const ::mason::AArch64::ArchInfo *mason::AArch64::parseArch(StringRef Arch) {",
+    "+  Arch = mason::ARM::getCanonicalArchName(Arch);",
+    "   if (checkArchVersion(Arch) < 8)",
+    "     return {};",
+    " ",
+    "-  StringRef Syn = llvm::ARM::getArchSynonym(Arch);",
+    "+  StringRef Syn = mason::ARM::getArchSynonym(Arch);",
+    "   for (const auto *A : ArchInfos) {",
+    "     if (A->Name.ends_with(Syn))",
+    "@@ -119,6 +119,6 @@",
+    " }",
+    " ",
+    "-std::optional<AArch64::ExtensionInfo>",
+    "-AArch64::parseArchExtension(StringRef ArchExt) {",
+    "+std::optional<::mason::AArch64::ExtensionInfo>",
+    "+mason::AArch64::parseArchExtension(StringRef ArchExt) {",
+    "   if (ArchExt.empty())",
+    "     return {};",
+    "@@ -130,10 +130,10 @@",
+    " }",
+    " ",
+    "-std::optional<AArch64::FMVInfo> AArch64::parseFMVExtension(StringRef FMVExt) {",
+    "+std::optional<::mason::AArch64::FMVInfo> mason::AArch64::parseFMVExtension(StringRef FMVExt) {",
+    "   // FIXME introduce general alias functionality, or remove this exception.",
+    "   if (FMVExt == \"rdma\")",
+    "     FMVExt = \"rdm\";",
+    " ",
+    "-  for (const auto &I : getFMVInfo()) {",
+    "+  for (const auto &I : ::llvm::AArch64::getFMVInfo()) {",
+    "     if (FMVExt == I.Name)",
+    "       return I;",
+    "@@ -142,6 +142,6 @@",
+    " }",
+    " ",
+    "-std::optional<AArch64::ExtensionInfo>",
+    "-AArch64::targetFeatureToExtension(StringRef TargetFeature) {",
+    "+std::optional<::mason::AArch64::ExtensionInfo>",
+    "+mason::AArch64::targetFeatureToExtension(StringRef TargetFeature) {",
+    "   for (const auto &E : Extensions)",
+    "     if (TargetFeature == E.PosTargetFeature)",
+    "@@ -150,5 +150,5 @@",
+    " }",
+    " ",
+    "-std::optional<AArch64::CpuInfo> AArch64::parseCpu(StringRef Name) {",
+    "+std::optional<::mason::AArch64::CpuInfo> mason::AArch64::parseCpu(StringRef Name) {",
+    "   // Resolve aliases first.",
+    "   Name = resolveCPUAlias(Name);",
+    "@@ -162,5 +162,5 @@",
+    " }",
+    " ",
+    "-void AArch64::PrintSupportedExtensions() {",
+    "+void ::mason::AArch64::PrintSupportedExtensions() {",
+    "   outs() << \"All available -march extensions for AArch64\\n\\n\"",
+    "          << \"    \" << left_justify(\"Name\", 20)",
+    "@@ -180,5 +180,5 @@",
+    " ",
+    " void",
+    "-AArch64::printEnabledExtensions(const std::set<StringRef> &EnabledFeatureNames) {",
+    "+::mason::AArch64::printEnabledExtensions(const std::set<StringRef> &EnabledFeatureNames) {",
+    "   outs() << \"Extensions enabled for the given AArch64 target\\n\\n\"",
+    "          << \"    \" << left_justify(\"Architecture Feature(s)\", 55)",
+    "@@ -204,7 +204,7 @@",
+    " }",
+    " ",
+    "-const llvm::AArch64::ExtensionInfo &",
+    "-lookupExtensionByID(llvm::AArch64::ArchExtKind ExtID) {",
+    "-  for (const auto &E : llvm::AArch64::Extensions)",
+    "+const mason::AArch64::ExtensionInfo &",
+    "+lookupExtensionByID(mason::AArch64::ArchExtKind ExtID) {",
+    "+  for (const auto &E : mason::AArch64::Extensions)",
+    "     if (E.ID == ExtID)",
+    "       return E;",
+    "@@ -212,5 +212,5 @@",
+    " }",
+    " ",
+    "-void AArch64::ExtensionSet::enable(ArchExtKind E) {",
+    "+void ::mason::AArch64::ExtensionSet::enable(ArchExtKind E) {",
+    "   if (Enabled.test(E))",
+    "     return;",
+    "@@ -244,5 +244,5 @@",
+    " }",
+    " ",
+    "-void AArch64::ExtensionSet::disable(ArchExtKind E) {",
+    "+void ::mason::AArch64::ExtensionSet::disable(ArchExtKind E) {",
+    "   // -crypto always disables aes, sha2, sha3 and sm4, even for architectures",
+    "   // where the latter two would not be enabled by +crypto.",
+    "@@ -268,5 +268,5 @@",
+    " }",
+    " ",
+    "-void AArch64::ExtensionSet::addCPUDefaults(const CpuInfo &CPU) {",
+    "+void ::mason::AArch64::ExtensionSet::addCPUDefaults(const CpuInfo &CPU) {",
+    "   LLVM_DEBUG(llvm::dbgs() << \"addCPUDefaults(\" << CPU.Name << \")\\n\");",
+    "   BaseArch = &CPU.Arch;",
+    "@@ -278,5 +278,5 @@",
+    " }",
+    " ",
+    "-void AArch64::ExtensionSet::addArchDefaults(const ArchInfo &Arch) {",
+    "+void ::mason::AArch64::ExtensionSet::addArchDefaults(const ArchInfo &Arch) {",
+    "   LLVM_DEBUG(llvm::dbgs() << \"addArchDefaults(\" << Arch.Name << \")\\n\");",
+    "   BaseArch = &Arch;",
+    "@@ -287,5 +287,5 @@",
+    " }",
+    " ",
+    "-bool AArch64::ExtensionSet::parseModifier(StringRef Modifier,",
+    "+bool ::mason::AArch64::ExtensionSet::parseModifier(StringRef Modifier,",
+    "                                           const bool AllowNoDashForm) {",
+    "   LLVM_DEBUG(llvm::dbgs() << \"parseModifier(\" << Modifier << \")\\n\");",
+    "@@ -312,5 +312,5 @@",
+    " }",
+    " ",
+    "-void AArch64::ExtensionSet::reconstructFromParsedFeatures(",
+    "+void ::mason::AArch64::ExtensionSet::reconstructFromParsedFeatures(",
+    "     const std::vector<std::string> &Features,",
+    "     std::vector<std::string> &NonExtensions) {",
+    "@@ -330,14 +330,14 @@",
+    " }",
+    " ",
+    "-void AArch64::ExtensionSet::dump() const {",
+    "+void mason::AArch64::ExtensionSet::dump() const {",
+    "   std::vector<StringRef> Features;",
+    "   toLLVMFeatureList(Features);",
+    "   for (StringRef F : Features)",
+    "-    llvm::outs() << F << \" \";",
+    "-  llvm::outs() << \"\\n\";",
+    "-}",
+    "-",
+    "-const AArch64::ExtensionInfo &",
+    "-AArch64::getExtensionByID(AArch64::ArchExtKind ExtID) {",
+    "+    mason::outs() << F << \" \";",
+    "+  mason::outs() << \"\\n\";",
+    "+}",
+    "+",
+    "+const ::mason::AArch64::ExtensionInfo &",
+    "+::mason::AArch64::getExtensionByID(AArch64::ArchExtKind ExtID) {",
+    "   return lookupExtensionByID(ExtID);",
+    " }"
+  ],
+  "using_directives_pre": [
+    [
+      25,
+      "using namespace llvm;"
+    ]
+  ],
+  "using_directives_post": [
+    [
+      25,
+      "using namespace llvm; using namespace ::mason;"
+    ]
+  ],
+  "using_directive_sites": [
+    {
+      "path": "src/llvm/lib/TargetParser/AArch64TargetParser.cpp",
+      "lo": 920,
+      "hi": 920,
+      "slot": "After/2",
+      "classes": [
+        "proposed"
+      ],
+      "candidates": 1,
+      "rung": 1,
+      "comparison": "reader",
+      "birth_context": [],
+      "base_readers": [],
+      "refutations": []
+    }
+  ]
+}

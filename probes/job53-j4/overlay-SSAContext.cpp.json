@@ -1,0 +1,60 @@
+{
+  "path": "src/llvm/lib/IR/SSAContext.cpp",
+  "pre": [
+    3146,
+    "a5a7e5c185386b8fce8f1c3afd089d5064312d688b3db79209b26bf8bf000703"
+  ],
+  "post": [
+    3171,
+    "ba193928a150d392c9b9eab6fedabe0d5867d06f98490b6ec4c30cb736f5e07c"
+  ],
+  "span_count": 1,
+  "spans": [
+    [
+      857,
+      857,
+      857,
+      882
+    ]
+  ],
+  "diff": [
+    "--- pre/src/llvm/lib/IR/SSAContext.cpp",
+    "+++ post/src/llvm/lib/IR/SSAContext.cpp",
+    "@@ -22,5 +22,5 @@",
+    " #include \"llvm/Support/raw_ostream.h\"",
+    " ",
+    "-using namespace llvm;",
+    "+using namespace llvm; using namespace ::mason;",
+    " ",
+    " template <>"
+  ],
+  "using_directives_pre": [
+    [
+      24,
+      "using namespace llvm;"
+    ]
+  ],
+  "using_directives_post": [
+    [
+      24,
+      "using namespace llvm; using namespace ::mason;"
+    ]
+  ],
+  "using_directive_sites": [
+    {
+      "path": "src/llvm/lib/IR/SSAContext.cpp",
+      "lo": 857,
+      "hi": 857,
+      "slot": "After/2",
+      "classes": [
+        "proposed"
+      ],
+      "candidates": 1,
+      "rung": 1,
+      "comparison": "reader",
+      "birth_context": [],
+      "base_readers": [],
+      "refutations": []
+    }
+  ]
+}

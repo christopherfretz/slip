@@ -1,0 +1,228 @@
+{
+  "extra": {
+    "directive_skips": [],
+    "ledger_skips": [],
+    "repairs": [
+      {
+        "kind": "old_spelling_alias",
+        "skipped": [],
+        "verify_round": 9223372036854775808,
+        "path": "build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+        "lo": 18114,
+        "hi": 18118,
+        "keys": [],
+        "entity": "bc6508cb14211a495655975a37cd4fce3481d3542ef669762437635a058db12d",
+        "insertion": {
+          "path": "src/llvm/include/llvm/TargetParser/AArch64TargetParser.h",
+          "lo": 10801,
+          "hi": 10801,
+          "slot": "After/2"
+        },
+        "created": [
+          "9b39310367262b02add6a7521ca769e9d2d5aaa9fa6cfa76a44eef4fcf46738c",
+          "04049bfe7568ecca0db8dbf4055f1717039d7155ba3ad5f99200ab36659ba648"
+        ],
+        "text": " namespace llvm::AArch64 { using ::mason::AArch64::FMVInfo; } "
+      },
+      {
+        "kind": "old_spelling_alias",
+        "skipped": [],
+        "verify_round": 9223372036854775808,
+        "path": "build/include/llvm/IR/IntrinsicImpl.inc",
+        "lo": 751666,
+        "hi": 751679,
+        "keys": [],
+        "entity": "341265abe140c1c827fcc1581da989c3170b612f4e275081eb58846168375d36",
+        "insertion": {
+          "path": "src/llvm/include/llvm/Support/ModRef.h",
+          "lo": 8971,
+          "hi": 8971,
+          "slot": "After/2"
+        },
+        "text": " namespace llvm { using ::mason::MemoryEffects; } ",
+        "created": [
+          "85a892a0f4eee71895f88256d28168b1ca61702178e873ac0215cacc596beb3b",
+          "eb38fb5134cb8808d0ae1c089a4da0e382493c3251128c98c01f998119e286be"
+        ],
+        "shadows": [
+          {
+            "key": "eb38fb5134cb8808d0ae1c089a4da0e382493c3251128c98c01f998119e286be",
+            "target": "341265abe140c1c827fcc1581da989c3170b612f4e275081eb58846168375d36",
+            "widening": false
+          }
+        ]
+      },
+      {
+        "kind": "old_spelling_alias",
+        "skipped": [],
+        "verify_round": 9223372036854775808,
+        "path": "src/llvm/unittests/Support/HashBuilderTest.cpp",
+        "lo": 9647,
+        "hi": 9662,
+        "keys": [],
+        "entity": "eadf91a24dde091e97facee9bd27b4039724287b7477a54aa59e3b510ea69861",
+        "insertion": {
+          "path": "src/llvm/include/llvm/ADT/APFloat.h",
+          "lo": 59654,
+          "hi": 59654,
+          "slot": "After/2"
+        },
+        "text": " namespace llvm { using ::mason::StringRef; } ",
+        "created": [
+          "056b93ebd1fc50f9191a5fd546ef3735bd764043dd7a8171b900abf9f0bc020e",
+          "804c7df3d5aa7f49b513b58627c5362770a3a674b475efc8aa66a1bed342d4da"
+        ],
+        "shadows": [
+          {
+            "key": "804c7df3d5aa7f49b513b58627c5362770a3a674b475efc8aa66a1bed342d4da",
+            "target": "eadf91a24dde091e97facee9bd27b4039724287b7477a54aa59e3b510ea69861",
+            "widening": false
+          }
+        ]
+      },
+      {
+        "kind": "old_spelling_alias",
+        "skipped": [],
+        "verify_round": 9223372036854775808,
+        "path": "build/include/llvm/IR/IntrinsicImpl.inc",
+        "lo": 748957,
+        "hi": 748966,
+        "keys": [],
+        "entity": "5209f144e66a0c07caa2b2d47a842141f1f2e5376f21685862c5e11ba09d2001",
+        "insertion": {
+          "path": "src/llvm/include/llvm/IR/Attributes.h",
+          "lo": 52711,
+          "hi": 52711,
+          "slot": "After/2"
+        },
+        "text": " namespace llvm { using ::mason::Attribute; } ",
+        "created": [
+          "9457b91f42572dcbbf9b72df3c87a60c4d4a844eb1aef944e54a2c4541a5441d",
+          "b6144a0922b48b42412258ecb0f7e3c68170b7cda06d21c8f743058cb6753b79"
+        ],
+        "shadows": [
+          {
+            "key": "b6144a0922b48b42412258ecb0f7e3c68170b7cda06d21c8f743058cb6753b79",
+            "target": "5209f144e66a0c07caa2b2d47a842141f1f2e5376f21685862c5e11ba09d2001",
+            "widening": false
+          }
+        ]
+      },
+      {
+        "kind": "old_spelling_alias",
+        "skipped": [],
+        "verify_round": 9223372036854775810,
+        "path": "build/include/llvm/IR/IntrinsicImpl.inc",
+        "lo": 1398794,
+        "hi": 1398803,
+        "keys": [],
+        "entity": "d0d5b12b8b10a3c985e46911d52e722cd476c2efef535ccba2c8355c17f4fbb6",
+        "insertion": {
+          "path": "src/llvm/include/llvm/ADT/GenericSSAContext.h",
+          "lo": 4050,
+          "hi": 4050,
+          "slot": "After/2"
+        },
+        "text": " namespace llvm::Intrinsic { using ::mason::Intrinsic::ID; } ",
+        "created": [
+          "66dfe10eb30c88ad84f354c20e2a47541e13bfa8cfc653608c619a19affbf582",
+          "51db7128bb5ff80a110fd717dee418529fbac8157fb85cf9ff34e7398f888d7b"
+        ],
+        "shadows": [
+          {
+            "key": "51db7128bb5ff80a110fd717dee418529fbac8157fb85cf9ff34e7398f888d7b",
+            "target": "d0d5b12b8b10a3c985e46911d52e722cd476c2efef535ccba2c8355c17f4fbb6",
+            "widening": false
+          }
+        ]
+      },
+      {
+        "kind": "old_spelling_alias",
+        "skipped": [],
+        "verify_round": 9223372036854775810,
+        "path": "build/include/llvm/IR/IntrinsicImpl.inc",
+        "lo": 748799,
+        "hi": 748810,
+        "keys": [],
+        "entity": "2581a682a145840dd690c8e81528662e70c66beed83a11963b5745ed8b75d61f",
+        "insertion": {
+          "path": "src/llvm/include/llvm/IR/Attributes.h",
+          "lo": 52711,
+          "hi": 52711,
+          "slot": "After/3"
+        },
+        "text": " namespace llvm { using ::mason::LLVMContext; } ",
+        "created": [
+          "dd0c2ff55b587ca6a4fcca3b2c4723a4cc4f3f96724001847612f9493407ed0b",
+          "79be3a37c83938003beedefa164cebc18f2c3fa924c3b474f541b1c36aafd6dd"
+        ],
+        "shadows": [
+          {
+            "key": "79be3a37c83938003beedefa164cebc18f2c3fa924c3b474f541b1c36aafd6dd",
+            "target": "2581a682a145840dd690c8e81528662e70c66beed83a11963b5745ed8b75d61f",
+            "widening": false
+          }
+        ]
+      },
+      {
+        "kind": "old_spelling_alias",
+        "skipped": [],
+        "verify_round": 9223372036854775810,
+        "path": "build/include/llvm/IR/IntrinsicImpl.inc",
+        "lo": 775775,
+        "hi": 775788,
+        "keys": [],
+        "entity": "7b0f0d2e0c258d0fdb89c0747ce03bd9c44eb9939779ae9dfeac5b3d682d799b",
+        "insertion": {
+          "path": "src/llvm/include/llvm/IR/Attributes.h",
+          "lo": 52711,
+          "hi": 52711,
+          "slot": "After/4"
+        },
+        "text": " namespace llvm { using ::mason::AttributeList; } ",
+        "created": [
+          "212f54fb4aa8a89ffdf0e890a3ff0b1efcecac56c04cf8ffdfff57383f6949de",
+          "429b643241cb3d1ed4cd0c6793c82e14825871ecb221eb87f90a082a2e36a042"
+        ],
+        "shadows": [
+          {
+            "key": "429b643241cb3d1ed4cd0c6793c82e14825871ecb221eb87f90a082a2e36a042",
+            "target": "7b0f0d2e0c258d0fdb89c0747ce03bd9c44eb9939779ae9dfeac5b3d682d799b",
+            "widening": false
+          }
+        ]
+      },
+      {
+        "kind": "old_spelling_alias",
+        "skipped": [],
+        "verify_round": 9223372036854775810,
+        "path": "build/include/llvm/IR/IntrinsicImpl.inc",
+        "lo": 748758,
+        "hi": 748770,
+        "keys": [],
+        "entity": "f05ed8f9f08960c27c14a51ac4615089a5238cdb8933c618907e82feea25c97d",
+        "insertion": {
+          "path": "src/llvm/include/llvm/IR/Attributes.h",
+          "lo": 52711,
+          "hi": 52711,
+          "slot": "After/5"
+        },
+        "text": " namespace llvm { using ::mason::AttributeSet; } ",
+        "created": [
+          "032b65b2df4a3cdd92fc01407fabb935b56e0d3e9d8e97d4b771f2046e6c15fe",
+          "1397a3ab4866309cc5c643650119158191df2dbc968dd73f4f717c03ed878549"
+        ],
+        "shadows": [
+          {
+            "key": "1397a3ab4866309cc5c643650119158191df2dbc968dd73f4f717c03ed878549",
+            "target": "f05ed8f9f08960c27c14a51ac4615089a5238cdb8933c618907e82feea25c97d",
+            "widening": false
+          }
+        ]
+      }
+    ],
+    "unserved_sites": [],
+    "guards": []
+  },
+  "elements": []
+}

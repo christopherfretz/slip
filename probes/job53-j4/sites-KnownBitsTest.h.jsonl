@@ -1,0 +1,5 @@
+{"path":"src/llvm/unittests/Support/KnownBitsTest.h","lo":693,"hi":697,"slot":null,"classes":["proposed"],"candidates":2,"rung":2,"comparison":"reader","birth_context":[],"base_readers":[],"refutations":[]}
+{"path":"src/llvm/unittests/Support/KnownBitsTest.h","lo":697,"hi":698,"slot":null,"classes":["directive_visibility_unknown"],"candidates":0,"rung":0,"comparison":"reader","birth_context":[],"base_readers":[],"refutations":[]}
+{"path":"src/llvm/unittests/Support/KnownBitsTest.h","lo":803,"hi":812,"slot":null,"classes":["spell_rejected"],"candidates":2,"rung":1,"comparison":"confirmed","birth_context":[],"base_readers":[],"refutations":[]}
+{"path":"src/llvm/unittests/Support/KnownBitsTest.h","lo":1057,"hi":1066,"slot":null,"classes":["spell_rejected"],"candidates":2,"rung":1,"comparison":"confirmed","birth_context":[],"base_readers":[],"refutations":[]}
+{"path":"src/llvm/unittests/Support/KnownBitsTest.h","lo":1449,"hi":1454,"slot":null,"classes":["spell_rejected"],"candidates":2,"rung":1,"comparison":"confirmed","birth_context":[],"base_readers":[],"refutations":[]}

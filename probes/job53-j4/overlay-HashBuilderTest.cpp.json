@@ -1,0 +1,516 @@
+{
+  "path": "src/llvm/unittests/Support/HashBuilderTest.cpp",
+  "pre": [
+    11727,
+    "e0b797f418a157562fae75e54d40e2a1e6c2b928da85e11e1e429ee2e46c5121"
+  ],
+  "post": [
+    11782,
+    "98921a32db98f0d05ed521ac5b1d10c87ce881db0455ec315873df23b004c636"
+  ],
+  "span_count": 55,
+  "spans": [
+    [
+      790,
+      806,
+      790,
+      807
+    ],
+    [
+      897,
+      913,
+      898,
+      915
+    ],
+    [
+      1021,
+      1030,
+      1023,
+      1033
+    ],
+    [
+      1032,
+      1048,
+      1035,
+      1052
+    ],
+    [
+      1081,
+      1090,
+      1085,
+      1095
+    ],
+    [
+      1092,
+      1108,
+      1097,
+      1114
+    ],
+    [
+      1144,
+      1153,
+      1150,
+      1160
+    ],
+    [
+      1155,
+      1171,
+      1162,
+      1179
+    ],
+    [
+      1207,
+      1217,
+      1215,
+      1226
+    ],
+    [
+      1219,
+      1235,
+      1228,
+      1245
+    ],
+    [
+      1268,
+      1278,
+      1278,
+      1289
+    ],
+    [
+      1280,
+      1296,
+      1291,
+      1308
+    ],
+    [
+      1332,
+      1342,
+      1344,
+      1355
+    ],
+    [
+      1344,
+      1360,
+      1357,
+      1374
+    ],
+    [
+      1396,
+      1408,
+      1410,
+      1423
+    ],
+    [
+      1410,
+      1426,
+      1425,
+      1442
+    ],
+    [
+      1459,
+      1471,
+      1475,
+      1488
+    ],
+    [
+      1473,
+      1489,
+      1490,
+      1507
+    ],
+    [
+      1525,
+      1537,
+      1543,
+      1556
+    ],
+    [
+      1539,
+      1555,
+      1558,
+      1575
+    ],
+    [
+      1771,
+      1788,
+      1791,
+      1809
+    ],
+    [
+      3290,
+      3304,
+      3311,
+      3326
+    ],
+    [
+      3626,
+      3658,
+      3648,
+      3681
+    ],
+    [
+      3687,
+      3701,
+      3710,
+      3725
+    ],
+    [
+      4353,
+      4369,
+      4377,
+      4394
+    ],
+    [
+      4395,
+      4412,
+      4420,
+      4438
+    ],
+    [
+      4853,
+      4869,
+      4879,
+      4896
+    ],
+    [
+      4904,
+      4921,
+      4931,
+      4949
+    ],
+    [
+      5396,
+      5412,
+      5424,
+      5441
+    ],
+    [
+      5447,
+      5464,
+      5476,
+      5494
+    ],
+    [
+      5576,
+      5592,
+      5606,
+      5623
+    ],
+    [
+      5626,
+      5640,
+      5657,
+      5672
+    ],
+    [
+      6109,
+      6125,
+      6141,
+      6158
+    ],
+    [
+      6160,
+      6177,
+      6193,
+      6211
+    ],
+    [
+      6286,
+      6302,
+      6320,
+      6337
+    ],
+    [
+      6336,
+      6350,
+      6371,
+      6386
+    ],
+    [
+      7209,
+      7223,
+      7245,
+      7260
+    ],
+    [
+      7656,
+      7670,
+      7693,
+      7708
+    ],
+    [
+      7703,
+      7717,
+      7741,
+      7756
+    ],
+    [
+      7749,
+      7763,
+      7788,
+      7803
+    ],
+    [
+      7794,
+      7808,
+      7834,
+      7849
+    ],
+    [
+      7840,
+      7854,
+      7881,
+      7896
+    ],
+    [
+      7885,
+      7899,
+      7927,
+      7942
+    ],
+    [
+      8604,
+      8618,
+      8647,
+      8662
+    ],
+    [
+      8845,
+      8860,
+      8889,
+      8905
+    ],
+    [
+      8875,
+      8890,
+      8920,
+      8936
+    ],
+    [
+      8902,
+      8917,
+      8948,
+      8964
+    ],
+    [
+      8931,
+      8946,
+      8978,
+      8994
+    ],
+    [
+      8962,
+      8977,
+      9010,
+      9026
+    ],
+    [
+      8991,
+      9006,
+      9040,
+      9056
+    ],
+    [
+      11186,
+      11200,
+      11236,
+      11251
+    ],
+    [
+      11304,
+      11321,
+      11355,
+      11373
+    ],
+    [
+      11331,
+      11347,
+      11383,
+      11400
+    ],
+    [
+      11455,
+      11472,
+      11508,
+      11526
+    ],
+    [
+      11482,
+      11498,
+      11536,
+      11553
+    ]
+  ],
+  "diff": [
+    "--- pre/src/llvm/unittests/Support/HashBuilderTest.cpp",
+    "+++ post/src/llvm/unittests/Support/HashBuilderTest.cpp",
+    "@@ -22,24 +22,24 @@",
+    " // gtest utilities and macros rely on using a single type. So wrap both the",
+    " // hasher type and endianness.",
+    "-template <typename _HasherT, llvm::endianness _Endianness>",
+    "+template <typename _HasherT, mason::endianness _Endianness>",
+    " struct HasherTAndEndianness {",
+    "   using HasherT = _HasherT;",
+    "-  static constexpr llvm::endianness Endianness = _Endianness;",
+    "+  static constexpr mason::endianness Endianness = _Endianness;",
+    " };",
+    " using HasherTAndEndiannessToTest = ::testing::Types<",
+    "-    HasherTAndEndianness<llvm::MD5, llvm::endianness::big>,",
+    "-    HasherTAndEndianness<llvm::MD5, llvm::endianness::little>,",
+    "-    HasherTAndEndianness<llvm::MD5, llvm::endianness::native>,",
+    "-    HasherTAndEndianness<llvm::SHA1, llvm::endianness::big>,",
+    "-    HasherTAndEndianness<llvm::SHA1, llvm::endianness::little>,",
+    "-    HasherTAndEndianness<llvm::SHA1, llvm::endianness::native>,",
+    "-    HasherTAndEndianness<llvm::SHA256, llvm::endianness::big>,",
+    "-    HasherTAndEndianness<llvm::SHA256, llvm::endianness::little>,",
+    "-    HasherTAndEndianness<llvm::SHA256, llvm::endianness::native>>;",
+    "+    HasherTAndEndianness<mason::MD5, mason::endianness::big>,",
+    "+    HasherTAndEndianness<mason::MD5, mason::endianness::little>,",
+    "+    HasherTAndEndianness<mason::MD5, mason::endianness::native>,",
+    "+    HasherTAndEndianness<mason::SHA1, mason::endianness::big>,",
+    "+    HasherTAndEndianness<mason::SHA1, mason::endianness::little>,",
+    "+    HasherTAndEndianness<mason::SHA1, mason::endianness::native>,",
+    "+    HasherTAndEndianness<mason::SHA256, mason::endianness::big>,",
+    "+    HasherTAndEndianness<mason::SHA256, mason::endianness::little>,",
+    "+    HasherTAndEndianness<mason::SHA256, mason::endianness::native>>;",
+    " template <typename HasherT> class HashBuilderTest : public testing::Test {};",
+    " TYPED_TEST_SUITE(HashBuilderTest, HasherTAndEndiannessToTest, );",
+    " ",
+    " template <typename HasherTAndEndianness>",
+    "-using HashBuilder = llvm::HashBuilder<typename HasherTAndEndianness::HasherT,",
+    "+using HashBuilder = mason::HashBuilder<typename HasherTAndEndianness::HasherT,",
+    "                                       HasherTAndEndianness::Endianness>;",
+    " ",
+    "@@ -91,5 +91,5 @@",
+    "   HashBuilder<TypeParam> HBuilder;",
+    "   int Values[] = {1, 2, 3};",
+    "-  HBuilder.addRangeElements(llvm::ArrayRef<int>(Values));",
+    "+  HBuilder.addRangeElements(mason::ArrayRef<int>(Values));",
+    "   EXPECT_EQ(HBuilder.final(), hashWithBuilder<TypeParam>(1, 2, 3));",
+    " }",
+    "@@ -102,6 +102,6 @@",
+    "     constexpr auto E = HE::Endianness;",
+    "     H Hasher;",
+    "-    auto SwappedData = llvm::support::endian::byte_swap(Data, E);",
+    "-    Hasher.update(llvm::ArrayRef(",
+    "+    auto SwappedData = mason::support::endian::byte_swap(Data, E);",
+    "+    Hasher.update(mason::ArrayRef(",
+    "         reinterpret_cast<const uint8_t *>(&SwappedData), sizeof(Data)));",
+    "     return Hasher.final();",
+    "@@ -125,6 +125,6 @@",
+    " };",
+    " ",
+    "-template <typename HasherT, llvm::endianness Endianness>",
+    "-void addHash(llvm::HashBuilder<HasherT, Endianness> &HBuilder,",
+    "+template <typename HasherT, mason::endianness Endianness>",
+    "+void addHash(mason::HashBuilder<HasherT, Endianness> &HBuilder,",
+    "              const SimpleStruct &Value) {",
+    "   HBuilder.add(Value.C);",
+    "@@ -139,6 +139,6 @@",
+    "   StructWithoutCopyOrMove &operator=(const StructWithoutCopyOrMove &) = delete;",
+    " ",
+    "-  template <typename HasherT, llvm::endianness Endianness>",
+    "-  friend void addHash(llvm::HashBuilder<HasherT, Endianness> &HBuilder,",
+    "+  template <typename HasherT, mason::endianness Endianness>",
+    "+  friend void addHash(mason::HashBuilder<HasherT, Endianness> &HBuilder,",
+    "                       const StructWithoutCopyOrMove &Value) {",
+    "     HBuilder.add(Value.I);",
+    "@@ -154,9 +154,9 @@",
+    "   // If possible, we want to hash both `I` and `C` in a single `update`",
+    "   // call for performance concerns.",
+    "-  template <typename HasherT, llvm::endianness Endianness>",
+    "-  friend void addHash(llvm::HashBuilder<HasherT, Endianness> &HBuilder,",
+    "+  template <typename HasherT, mason::endianness Endianness>",
+    "+  friend void addHash(mason::HashBuilder<HasherT, Endianness> &HBuilder,",
+    "                       const StructWithFastHash &Value) {",
+    "-    if (Endianness == llvm::endianness::native) {",
+    "-      HBuilder.update(llvm::ArrayRef(reinterpret_cast<const uint8_t *>(&Value),",
+    "+    if (Endianness == mason::endianness::native) {",
+    "+      HBuilder.update(mason::ArrayRef(reinterpret_cast<const uint8_t *>(&Value),",
+    "                                      sizeof(Value)));",
+    "     } else {",
+    "@@ -178,9 +178,9 @@",
+    "       Elements[I] = I;",
+    "   }",
+    "-  template <typename HasherT, llvm::endianness Endianness>",
+    "-  friend void addHash(llvm::HashBuilder<HasherT, Endianness> &HBuilder,",
+    "+  template <typename HasherT, mason::endianness Endianness>",
+    "+  friend void addHash(mason::HashBuilder<HasherT, Endianness> &HBuilder,",
+    "                       const CustomContainer &Value) {",
+    "-    if (Endianness == llvm::endianness::native) {",
+    "-      HBuilder.update(llvm::ArrayRef(",
+    "+    if (Endianness == mason::endianness::native) {",
+    "+      HBuilder.update(mason::ArrayRef(",
+    "           reinterpret_cast<const uint8_t *>(&Value.Size),",
+    "           sizeof(Value.Size) + Value.Size * sizeof(Value.Elements[0])));",
+    "@@ -206,5 +206,5 @@",
+    "   using HE = TypeParam;",
+    "   int Values[] = {1, 20, 0x12345678};",
+    "-  llvm::ArrayRef<int> Array(Values);",
+    "+  mason::ArrayRef<int> Array(Values);",
+    "   EXPECT_NE(hashWithBuilder<HE>(Array), hashWithBuilder<HE>(1, 20, 0x12345678));",
+    "   EXPECT_EQ(hashWithBuilder<HE>(Array),",
+    "@@ -218,10 +218,10 @@",
+    "   using HE = TypeParam;",
+    "   int Values[] = {1, 2, 3};",
+    "-  llvm::ArrayRef<int> Array123(&Values[0], 3);",
+    "-  llvm::ArrayRef<int> Array12(&Values[0], 2);",
+    "-  llvm::ArrayRef<int> Array1(&Values[0], 1);",
+    "-  llvm::ArrayRef<int> Array23(&Values[1], 2);",
+    "-  llvm::ArrayRef<int> Array3(&Values[2], 1);",
+    "-  llvm::ArrayRef<int> ArrayEmpty(&Values[0], static_cast<size_t>(0));",
+    "+  mason::ArrayRef<int> Array123(&Values[0], 3);",
+    "+  mason::ArrayRef<int> Array12(&Values[0], 2);",
+    "+  mason::ArrayRef<int> Array1(&Values[0], 1);",
+    "+  mason::ArrayRef<int> Array23(&Values[1], 2);",
+    "+  mason::ArrayRef<int> Array3(&Values[2], 1);",
+    "+  mason::ArrayRef<int> ArrayEmpty(&Values[0], static_cast<size_t>(0));",
+    " ",
+    "   auto Hash123andEmpty = hashWithBuilder<HE>(Array123, ArrayEmpty);",
+    "@@ -241,5 +241,5 @@",
+    "   using HE = TypeParam;",
+    "   SimpleStruct Values[] = {{'a', 100}, {'b', 200}};",
+    "-  llvm::ArrayRef<SimpleStruct> Array(Values);",
+    "+  mason::ArrayRef<SimpleStruct> Array(Values);",
+    "   EXPECT_NE(",
+    "       hashWithBuilder<HE>(Array),",
+    "@@ -249,10 +249,10 @@",
+    " TYPED_TEST(HashBuilderTest, HashStringRef) {",
+    "   using HE = TypeParam;",
+    "-  llvm::StringRef SEmpty(\"\");",
+    "-  llvm::StringRef S1(\"1\");",
+    "-  llvm::StringRef S12(\"12\");",
+    "-  llvm::StringRef S123(\"123\");",
+    "-  llvm::StringRef S23(\"23\");",
+    "-  llvm::StringRef S3(\"3\");",
+    "+  mason::StringRef SEmpty(\"\");",
+    "+  mason::StringRef S1(\"1\");",
+    "+  mason::StringRef S12(\"12\");",
+    "+  mason::StringRef S123(\"123\");",
+    "+  mason::StringRef S23(\"23\");",
+    "+  mason::StringRef S3(\"3\");",
+    " ",
+    "   auto Hash123andEmpty = hashWithBuilder<HE>(S123, SEmpty);",
+    "@@ -318,5 +318,5 @@",
+    "   struct SumHash {",
+    "     explicit SumHash(uint8_t Seed1, uint8_t Seed2) : Hash(Seed1 + Seed2) {}",
+    "-    void update(llvm::ArrayRef<uint8_t> Data) {",
+    "+    void update(mason::ArrayRef<uint8_t> Data) {",
+    "       for (uint8_t C : Data)",
+    "         Hash += C;",
+    "@@ -326,9 +326,9 @@",
+    " ",
+    "   {",
+    "-    llvm::HashBuilder<SumHash, llvm::endianness::little> HBuilder(0, 1);",
+    "+    mason::HashBuilder<SumHash, mason::endianness::little> HBuilder(0, 1);",
+    "     EXPECT_EQ(HBuilder.add(0x02, 0x03, 0x400).getHasher().Hash, 0xa);",
+    "   }",
+    "   {",
+    "-    llvm::HashBuilder<SumHash, llvm::endianness::little> HBuilder(2, 3);",
+    "+    mason::HashBuilder<SumHash, mason::endianness::little> HBuilder(2, 3);",
+    "     EXPECT_EQ(HBuilder.add(\"ab\", 'c').getHasher().Hash,",
+    "               static_cast<uint8_t>(/*seeds*/ 2 + 3 + /*range size*/ 2 +"
+  ],
+  "using_directives_pre": [],
+  "using_directives_post": []
+}

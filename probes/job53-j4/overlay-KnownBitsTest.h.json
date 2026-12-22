@@ -1,0 +1,82 @@
+{
+  "path": "src/llvm/unittests/Support/KnownBitsTest.h",
+  "pre": [
+    1510,
+    "b5685a578ad75da9e4abc0415c8665adc930e5b88e85268a2fffecd2264c1362"
+  ],
+  "post": [
+    1534,
+    "ace9a0a26f21e34b67dcca1010847e0f4592f639f80711aefaca3389a16efd44"
+  ],
+  "span_count": 4,
+  "spans": [
+    [
+      693,
+      697,
+      693,
+      700
+    ],
+    [
+      803,
+      812,
+      806,
+      822
+    ],
+    [
+      1057,
+      1066,
+      1067,
+      1083
+    ],
+    [
+      1449,
+      1454,
+      1466,
+      1478
+    ]
+  ],
+  "diff": [
+    "--- pre/src/llvm/unittests/Support/KnownBitsTest.h",
+    "+++ post/src/llvm/unittests/Support/KnownBitsTest.h",
+    "@@ -18,9 +18,9 @@",
+    " namespace {",
+    " ",
+    "-using namespace llvm;",
+    "+using namespace ::mason;",
+    " ",
+    " template <typename FnTy> void ForeachKnownBits(unsigned Bits, FnTy Fn) {",
+    "   unsigned Max = 1 << Bits;",
+    "-  KnownBits Known(Bits);",
+    "+  mason::KnownBits Known(Bits);",
+    "   for (unsigned Zero = 0; Zero < Max; ++Zero) {",
+    "     for (unsigned One = 0; One < Max; ++One) {",
+    "@@ -33,5 +33,5 @@",
+    " ",
+    " template <typename FnTy>",
+    "-void ForeachNumInKnownBits(const KnownBits &Known, FnTy Fn) {",
+    "+void ForeachNumInKnownBits(const mason::KnownBits &Known, FnTy Fn) {",
+    "   unsigned Bits = Known.getBitWidth();",
+    "   assert(Bits < 32);",
+    "@@ -47,5 +47,5 @@",
+    "   for (unsigned N = 0; N < Max; ++N) {",
+    "     if ((N & Zero) == 0 && (~N & One) == 0)",
+    "-      Fn(APInt(Bits, N));",
+    "+      Fn(mason::APInt(Bits, N));",
+    "   }",
+    " }"
+  ],
+  "using_directives_pre": [
+    [
+      20,
+      "using namespace llvm;"
+    ]
+  ],
+  "using_directives_post": [
+    [
+      20,
+      "using namespace ::mason;"
+    ]
+  ],
+  "line20_pre": "using namespace llvm;",
+  "line20_post": "using namespace ::mason;"
+}
