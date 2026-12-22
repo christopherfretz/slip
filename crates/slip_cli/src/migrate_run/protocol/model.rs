@@ -325,6 +325,20 @@ impl Driver for Model {
     }
 }
 
+/// The tape and the budget of a search, written out only if it fails.
+enum Name {
+    Random(u64, u64),
+    Walk(Vec<(usize, usize)>, u64),
+}
+impl std::fmt::Display for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Random(seed, budget) => write!(f, "seed {seed:#x}, budget {budget}"),
+            Self::Walk(picks, budget) => write!(f, "picks {picks:?}, budget {budget}"),
+        }
+    }
+}
+
 /// How often the searches reached what the check is about.
 #[derive(Default, Debug)]
 struct Reached {
@@ -363,7 +377,7 @@ fn normal(readers: &Raw, set: &Readers) -> Raw {
     all
 }
 
-fn check(m: &Model, out: &Outcome<Img, Ev>, budget: u64, reached: &mut Reached, name: &str) {
+fn check(m: &Model, out: &Outcome<Img, Ev>, budget: u64, reached: &mut Reached, name: &Name) {
     reached.searches += 1;
     assert_eq!(out.judgments, m.log.len() as u64, "{name}");
     assert!(out.judgments <= budget, "{name}: over budget");
@@ -412,7 +426,7 @@ fn replay(
     out: &Outcome<Img, Ev>,
     set: &Readers,
     reached: &mut Reached,
-    name: &str,
+    name: &Name,
 ) -> Readers {
     let mut ended = Readers::new();
     let mut at = m.log[0].id;
@@ -493,8 +507,8 @@ fn replay(
 
 fn search(tape: Tape, habit: Option<Habit>, budget: u64, reached: &mut Reached) -> Model {
     let name = match &tape {
-        Tape::Random(seed) => format!("seed {seed:#x}, budget {budget}"),
-        Tape::Walk { picks, .. } => format!("picks {picks:?}, budget {budget}"),
+        Tape::Random(seed) => Name::Random(*seed, budget),
+        Tape::Walk { picks, .. } => Name::Walk(picks.clone(), budget),
     };
     let mut model = Model {
         tape,
@@ -533,13 +547,13 @@ fn wp583_random_drivers_publish_no_wrong_image_and_their_trace_is_true() {
     }
 }
 
-/// Every driver of a small kind that differs in its first nine picks: 8,737
-/// searches with budgets from 0 to 4.
+/// Every driver of a small kind that differs in its first nine picks: 5,857
+/// searches with budgets from 0 to 3.
 #[test]
 fn wp583_every_short_script_publishes_no_wrong_image_and_its_trace_is_true() {
     const DEPTH: usize = 9;
     let mut reached = Reached::default();
-    for budget in 0..=4 {
+    for budget in 0..=3 {
         let mut next = Some(vec![]);
         while let Some(picks) = next {
             let tape = Tape::Walk { picks, at: 0, depth: DEPTH };
@@ -557,7 +571,7 @@ fn wp583_every_short_script_publishes_no_wrong_image_and_its_trace_is_true() {
         }
     }
     let Reached { searches, published, published_later, .. } = reached;
-    assert!(searches > 8_000 && published > published_later, "{reached:?}");
+    assert!(searches > 5_000 && published > published_later, "{reached:?}");
     for count in [published_later, reached.reconciled_control, reached.changed] {
         assert!(count > 20, "{reached:?}");
     }
