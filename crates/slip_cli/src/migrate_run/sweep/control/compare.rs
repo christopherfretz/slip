@@ -198,8 +198,13 @@ impl Engine<'_, '_> {
         for o in &checked.observers {
             let id = o.observer;
             let opened = evidence.inputs.as_ref().and_then(|read| read.get(&id));
+            // A reader without a plan has no edits and offers no step. The
+            // other readers go on, but no image can satisfy this one.
+            let track = self.basis.tracks.iter().find(|t| t.observer == id);
+            let unplanned = track.and_then(UnitTrack::final_map_failure);
             let mut reader = protocol::Reader {
                 accepted: opened.is_some()
+                    && unplanned.is_none()
                     && !verdict.rejected.contains_key(&id)
                     && !verdict.missing.contains(&id)
                     && !verdict.no_pre_image.contains(&id)
@@ -251,6 +256,10 @@ impl Engine<'_, '_> {
                 let detail = Value::Str(unit.to_string());
                 let mut at = parts.get(unit).into_iter().flatten();
                 add(rows::named(issues::SPLIT, *unit), issues::SPLIT, detail, &mut at);
+            }
+            if let Some(why) = unplanned {
+                let row = rows::named("map_failed", Digest([0; 32]));
+                add(row, "map_failed", Value::Str(why.into()), &mut std::iter::empty());
             }
             if !reader.accepted && reader.rows.is_empty() {
                 let why = o.reasons.iter().map(|r| r.name()).collect::<Vec<_>>().join(" ");

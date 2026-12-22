@@ -9,6 +9,8 @@ const JUDGED: &[&str] = &["--judged-control"];
 
 fn control(summary: &Value) -> &Value {
     assert_eq!(get_u64(summary, "pins_added"), Some(0));
+    // The control plans once, whatever it finds.
+    assert_eq!(rows(summary, "rounds").len(), 1);
     let c = report(summary).get("judged_control").unwrap();
     assert_eq!(get_str(c, "forward_stop"), Some("nothing_to_propose"), "{c:?}");
     assert_eq!(get_u64(c, "reader_retries"), Some(0));
@@ -152,4 +154,55 @@ fn wp584_a_split_entity_rejects_its_reader() {
         assert_eq!(get_str(issue, "name"), Some("legacy::f()"));
         assert_eq!(issue.get("pin"), Some(&Value::Null));
     });
+}
+
+/// Two directives claim one name under this rule, so one reader has no plan
+/// at all. It is judged and rejected. The other readers go on to their own
+/// answers, and only the missing plan holds back the image.
+#[test]
+fn wp584_a_reader_without_a_plan_is_rejected_and_the_others_go_on() {
+    let directives = "using namespace legacy;\nusing namespace sys;\n";
+    let header = "namespace legacy { namespace sys { int f(); } }\n";
+    let definition = "#include \"a.h\"
+namespace legacy { namespace sys { int f() { return 7; } } }
+";
+    let user = "#include \"a.h\"
+namespace other { namespace msys { int f(); } }
+using namespace legacy;
+using namespace other;
+int q() { return sys::f(); }
+namespace legacy { namespace sys { int moved() { return 2; } } }
+";
+    let extra = [("a.h", header), ("d.cpp", definition), ("n.cpp", user)];
+    let options = ["--judged-control", "--from", "legacy::sys", "--to", "legacy::msys"];
+    let run = |tag: &str, main: &str| {
+        let root = test_root(tag);
+        let main = format!("#include \"a.h\"\n{main}int main() {{ return g(); }}\n");
+        let summary = run_with_options(&root, "20", &main, "", &extra, &options);
+        (summary, fs::read_to_string(root.join("final.patch")).unwrap_or_default())
+    };
+    let programs = [
+        ("global", format!("{directives}int g() {{ return f(); }}\n")),
+        ("qualuse", format!("{directives}int g() {{ return sys::f(); }}\n")),
+        (
+            "withext",
+            format!(
+                "namespace legacy {{ int h() {{ return 0; }} }}\n{directives}\
+                 int g() {{ return f() + h(); }}\n"
+            ),
+        ),
+    ];
+    for (name, main) in programs {
+        let (summary, patch) = run(&format!("wp584-unplanned-{name}"), &main);
+        let left = unpublished(&summary, &patch, "/m.cpp");
+        assert_eq!(left.iter().filter(|row| **row == ("map_failed", false)).count(), 1, "{left:?}");
+        assert!(left.contains(&("diagnostic", false)), "{name}: {left:?}");
+        assert_eq!(steps(control(&summary)), ["accepted", "withdrawn"], "{name}");
+    }
+    let (summary, patch) = run("wp584-unplanned-twin", "int g() { return legacy::sys::f(); }\n");
+    assert_eq!(get_str(control(&summary), "stop"), Some("published"));
+    assert_eq!(steps(control(&summary)), ["accepted", "withdrawn"]);
+    for line in ["int q() { return legacy::msys::f(); }", "msys { int moved() { return 2; } } }"] {
+        assert!(patch.lines().any(|l| l.starts_with('+') && l.ends_with(line)), "{patch}");
+    }
 }

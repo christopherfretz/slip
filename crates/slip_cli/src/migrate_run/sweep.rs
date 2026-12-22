@@ -1245,9 +1245,9 @@ impl Projection {
         err: &mut dyn Write,
     ) -> Result<Outcome> {
         if basis.args.judged_control {
-            return control::run(
-                self, basis, first_id, offers, plan, context, &declare, driver, err,
-            );
+            let pass =
+                control::run(self, basis, first_id, offers, plan, context, &declare, driver, err)?;
+            return Ok(Outcome::Done(pass));
         }
         let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
         let mut previous_stays = BTreeSet::new();
@@ -1262,7 +1262,7 @@ impl Projection {
         let mut refutations = std::mem::take(&mut self.trace.refutations);
         let mut stop = "verify_rejected";
         let mut judges = self.trace.judges;
-        let complete = complete_map(basis, driver, err)?;
+        let complete = unplanned(basis).is_empty() && complete_map(basis, driver, err)?;
         let budget = basis.args.judge_rounds;
         let mut terminal = None;
         let mut progress = Progress::default();
@@ -1747,14 +1747,18 @@ impl Projection {
     }
 }
 
-/// Every command of the plan was mapped, and can be compared.
+/// The readers without a plan. Their edits and readings are not known.
+fn unplanned(basis: &Basis<'_>) -> BTreeSet<Digest> {
+    let failed = basis.tracks.iter().filter(|t| t.final_map_failure().is_some());
+    failed.map(|t| t.observer).collect()
+}
+
+/// Every reader has a survey, and each one with a plan has a pre-image to
+/// compare with.
 fn complete_map(basis: &Basis<'_>, driver: &mut Driver, err: &mut dyn Write) -> Result<bool> {
     Ok(basis.selected.len() == basis.plan.observers.len()
-        && basis
-            .tracks
-            .iter()
-            .all(|t| t.round0_status == Status::Ok && t.final_map_failure().is_none())
-        && basis.pre_image_gaps(driver, err)?.is_empty())
+        && basis.tracks.iter().all(|t| t.round0_status == Status::Ok)
+        && basis.pre_image_gaps(driver, err)?.is_subset(&unplanned(basis)))
 }
 
 fn record(

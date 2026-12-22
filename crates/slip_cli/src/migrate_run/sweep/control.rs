@@ -179,6 +179,8 @@ impl protocol::Driver for Engine<'_, '_> {
     }
 }
 
+// The caller plans again as often as it is asked to, and a search starts
+// afresh with each plan. The return type leaves no way to ask.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
     mut p: Projection,
@@ -190,7 +192,7 @@ pub(super) fn run(
     declare: &Declare<'_>,
     driver: &mut Driver,
     err: &mut dyn Write,
-) -> Result<Outcome> {
+) -> Result<Box<ResultOfPass>> {
     let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
     let owned = movers.iter().chain(&plan.stayer_units).copied().collect();
     let complete = complete_map(basis, driver, err)?;
@@ -268,7 +270,7 @@ pub(super) fn run(
     if let Value::Object(fields) = &mut pass.report {
         fields.push(("judged_control".into(), trace));
     }
-    Ok(Outcome::Done(Box::new(pass)))
+    Ok(Box::new(pass))
 }
 
 /// Name the readers that kept the image from being published.
