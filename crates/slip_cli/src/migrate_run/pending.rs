@@ -141,8 +141,11 @@ impl Group {
         self.touched(image, false).unwrap_or(Source::Missing)
     }
 
-    // Return a post-image edit for a range on either side of verification.
-    // A deletion or ambiguous attribution still blocks publication.
+    // Charge a unique edit that overlaps a group input. On the pre side a
+    // deletion touches the input but leaves no span to charge. On the post
+    // side it has no extent, so we can withdraw a replacement in that input
+    // and judge the group again. With no unique charge, the issue still
+    // blocks publication.
     fn touched(&self, image: &Overlay, pre: bool) -> Option<Source> {
         let mut hit = None;
         for (path, lo, hi) in std::iter::once(&self.directive).chain(&self.definitions) {
@@ -594,6 +597,35 @@ mod tests {
             let sources: Vec<_> = out.issues.into_iter().map(|i| i.source).collect();
             assert_eq!(sources, expected.as_slice(), "{case}");
         }
+    }
+
+    fn assert_post_group_blocked(overlay: &Overlay, expected: &Source) {
+        // Deleting bytes 4..6 shifts the definition's end and the opener.
+        let after = Group {
+            directive: (b"/a.h".to_vec(), 18, 30),
+            definitions: vec![(b"/a.h".to_vec(), 0, 10)],
+            ..group()
+        };
+        let mut out = Comparison::default();
+        out.observe(Digest([2; 32]), overlay, &[], 0, &[after], false);
+        assert!(out.carried.is_empty() && out.restored.is_empty());
+        assert_eq!(out.issues.len(), 1);
+        assert_eq!(out.issues[0].cause, "ownership_pending");
+        assert_eq!(&out.issues[0].source, expected);
+        let verdict = Verdict { checked: true, issues: out.issues, ..Verdict::default() };
+        assert!(!verdict.accepts());
+    }
+
+    #[test]
+    fn wp553_post_group_charges_the_replacement_beside_a_deletion() {
+        let mut overlay = image(4, 6, 0);
+        overlay.files[0].spans.push(OverlaySpan { pre_lo: 9, pre_hi: 10, post_lo: 7, post_hi: 8 });
+        assert_post_group_blocked(&overlay, &Source::Pending { file: 0, lo: 7, hi: 8 });
+    }
+
+    #[test]
+    fn wp553_post_group_with_only_a_deletion_blocks_publication_without_a_charge() {
+        assert_post_group_blocked(&image(4, 6, 0), &Source::Missing);
     }
 
     #[test]
