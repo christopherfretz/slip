@@ -613,3 +613,6 @@ fn wp533_transition_rollback_restores_and_reapplies_keyless_retarget() {
         1
     );
 }
+
+#[path = "zz_review_alias_restore.rs"]
+mod zz_review_alias_restore;
