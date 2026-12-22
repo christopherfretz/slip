@@ -182,7 +182,7 @@ fn checked_keys(
     answer.unwrap_or(Err(RecheckFailure::Unavailable))
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Offers {
     pasted: BTreeMap<Vec<u8>, BTreeSet<u32>>,
     arguments: BTreeSet<(Site, Digest)>,

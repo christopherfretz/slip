@@ -284,14 +284,32 @@ pub(super) fn splits(
     fold: &FoldOutput,
     tracks: &[super::UnitTrack],
 ) -> Vec<Issue> {
-    let reads = |observer: &Digest, file: &Vec<u8>| {
-        tracks.iter().find(|t| t.observer == *observer).is_none_or(|t| t.inputs.contains(file))
-    };
     split_rows(
         report.stale_entities().map(|(s, main, rows, more)| (s.observer, main, rows, more)),
         fold,
-        reads,
+        |observer, file| reads(tracks, observer, file),
     )
+}
+
+/// The movers that each reader's listed rows split. An unlisted row charges
+/// no reader: [`splits`] holds back the whole image for it.
+pub(super) fn split_movers(
+    report: &Report,
+    fold: &FoldOutput,
+    tracks: &[super::UnitTrack],
+) -> BTreeMap<Digest, BTreeSet<Digest>> {
+    let mut out = BTreeMap::<_, BTreeSet<_>>::new();
+    for (s, main, rows, _) in report.stale_entities() {
+        let own = std::iter::once((s.observer, main, rows, 0));
+        for issue in split_rows(own, fold, |observer, file| reads(tracks, observer, file)) {
+            out.entry(s.observer).or_default().extend(issue.entity);
+        }
+    }
+    out
+}
+
+fn reads(tracks: &[super::UnitTrack], observer: &Digest, file: &Vec<u8>) -> bool {
+    tracks.iter().find(|t| t.observer == *observer).is_none_or(|t| t.inputs.contains(file))
 }
 
 fn split_rows<'a>(

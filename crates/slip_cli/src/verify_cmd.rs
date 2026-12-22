@@ -271,7 +271,11 @@ pub(crate) fn verify_pass(
         worker.args.push("--closed-world".into());
     }
     if let Some(evidence) = &mut evidence {
-        **evidence = crate::verify_diagnostics::Evidence::new();
+        let inputs = evidence.inputs.is_some().then(Default::default);
+        **evidence = crate::verify_diagnostics::Evidence {
+            inputs,
+            ..crate::verify_diagnostics::Evidence::new()
+        };
         worker.args.push("--verify-ladders".into());
     }
     observation_args(&mut worker.args, store, a.round, observe)?;
@@ -412,14 +416,18 @@ fn collect_ladder(
     verify: Option<&mut Shard>,
 ) {
     let Some(shard) = verify else { return };
+    let exact = shard.observer == observer
+        && shard.round == round
+        && shard.phase == Phase::Verify
+        && shard.binding == Some(binding);
+    if exact
+        && matches!(shard.outcome.status, Status::Ok | Status::Diagnosed | Status::Rejected)
+        && let (Some(read), Some(files)) = (&mut evidence.inputs, &shard.inputs)
+    {
+        read.insert(observer, files.iter().map(|f| f.path.clone()).collect());
+    }
     let bound = sidecars
-        .filter(|s| {
-            s.single.get(&observer) == Some(&true)
-                && shard.observer == observer
-                && shard.round == round
-                && shard.phase == Phase::Verify
-                && shard.binding == Some(binding)
-        })
+        .filter(|s| exact && s.single.get(&observer) == Some(&true))
         .zip(last.get(&observer).copied().flatten());
     if let Some(verdict) = &mut shard.verdict {
         let sides = bound
