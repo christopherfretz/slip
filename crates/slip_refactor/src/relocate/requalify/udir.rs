@@ -444,7 +444,7 @@ pub(super) fn fallback_set<L: BasisPartLoader>(
 
 /// Each written using-directive's target name: the terminal row of role
 /// `using-directive` it holds (`enclosing`, Kiln §18.3).
-fn directive_targets(unit: &Unit<'_>) -> HashMap<DeclId, WrittenRefId> {
+pub(in crate::relocate) fn directive_targets(unit: &Unit<'_>) -> HashMap<DeclId, WrittenRefId> {
     let ast = unit.ast();
     let mut out = HashMap::new();
     for (id, _) in ast.written_refs.iter() {
@@ -554,7 +554,12 @@ fn retarget_edit(
 /// semantic context is the translation unit (Kiln's `ctx` links, through linkage
 /// specifications and `export`), and no namespace from `target` up to the `--from`
 /// root is inline (Kiln's first declaration of each).
-fn guardable(unit: &Unit<'_>, rule: &MigrateRule, d: DeclId, target: DeclId) -> bool {
+pub(in crate::relocate) fn guardable(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    d: DeclId,
+    target: DeclId,
+) -> bool {
     let ast = unit.ast();
     let mut cur = ast.decls.get(d).ctx();
     let mut at_tu = false;
@@ -588,6 +593,39 @@ fn guardable(unit: &Unit<'_>, rule: &MigrateRule, d: DeclId, target: DeclId) -> 
         ns = node.ctx();
     }
     false
+}
+
+/// Spell the same empty opening on either side of a split. The names
+/// and permission to guard come from Kiln. This adds no using-directive
+/// inside the opening.
+fn guard_prefix(comps: &[&Vec<u8>]) -> Vec<Piece> {
+    let mut pieces = Vec::new();
+    for comp in comps {
+        let lead: &[u8] = if pieces.is_empty() { b"namespace " } else { b" { namespace " };
+        pieces.push(Piece::Literal(lead.to_vec()));
+        pieces.push(Piece::Identifier { text: (*comp).clone(), key: None });
+    }
+    let mut close = b" {".to_vec();
+    close.extend(std::iter::repeat_n(b" }".as_slice(), comps.len()).flatten());
+    close.extend_from_slice(b" using namespace ::");
+    pieces.push(Piece::Literal(close));
+    pieces
+}
+
+/// The guarded part of a judge trial, including the path but not its semicolon.
+pub fn guarded_nomination(path: &[Vec<u8>]) -> Option<Vec<u8>> {
+    if path.is_empty() || path.iter().any(Vec::is_empty) {
+        return None;
+    }
+    let mut text = Vec::new();
+    for piece in guard_prefix(&path.iter().collect::<Vec<_>>()) {
+        match piece {
+            Piece::Literal(bytes) | Piece::Identifier { text: bytes, .. } => text.extend(bytes),
+            _ => return None,
+        }
+    }
+    text.extend(MigrateRule::format_path(path).as_bytes());
+    Some(text)
 }
 
 /// The `pair` edit of directive `d` nominating `target`: `using namespace
@@ -625,17 +663,7 @@ fn pair_edit(
     let mut pieces = Vec::new();
     let mut path = Vec::new();
     if guard {
-        // `namespace a { namespace b {} } ` then the directive: the closing braces
-        // and the directive's lead are one literal.
-        for comp in &comps {
-            let lead: &[u8] = if pieces.is_empty() { b"namespace " } else { b" { namespace " };
-            pieces.push(Piece::Literal(lead.to_vec()));
-            pieces.push(Piece::Identifier { text: (*comp).clone(), key: None });
-        }
-        let mut close = b" {".to_vec();
-        close.extend(std::iter::repeat_n(b" }".as_slice(), comps.len()).flatten());
-        close.extend_from_slice(b" using namespace ::");
-        pieces.push(Piece::Literal(close));
+        pieces = guard_prefix(&comps);
     }
     for (i, comp) in comps.iter().enumerate() {
         path.push(ast.symbols().intern(std::str::from_utf8(comp).ok()?));
@@ -658,16 +686,16 @@ fn pair_edit(
     })
 }
 
-pub(super) struct WrittenNomination {
+pub(in crate::relocate) struct WrittenNomination {
     pub(super) names: Vec<Symbol>,
     pub(super) rooted: bool,
-    pub(super) whole: FileRange,
+    pub(in crate::relocate) whole: FileRange,
     leader: FileRange,
 }
 
 /// The written path and its common tier-0 edit range. Contiguous names can
 /// be replaced without removing text such as comments between components.
-pub(super) fn written_nomination(
+pub(in crate::relocate) fn written_nomination(
     unit: &Unit<'_>,
     terminal: WrittenRefId,
 ) -> Option<WrittenNomination> {
