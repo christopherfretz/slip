@@ -67,13 +67,13 @@ pub(super) fn load(
     readonly: &[PathBuf],
 ) -> Result<Option<Experiment>, String> {
     let Some(manifest) = std::env::var_os("SLIP_GENERATED_INPUTS") else { return Ok(None) };
-    if !matches!(record,Record::Target(t) if t.name=="support")
+    // Probe only: any LLVM target takes an inventory, so the migration shapes built on the
+    // support closure can be measured with their generated headers owned.
+    if !matches!(record, Record::Target(_))
         || corpus != "llvm"
         || !Path::new(&manifest).is_absolute()
     {
-        return Err(
-            "SLIP_GENERATED_INPUTS needs an absolute inventory and the LLVM support target".into(),
-        );
+        return Err("SLIP_GENERATED_INPUTS needs an absolute inventory and an LLVM target".into());
     }
     let text = fs::read_to_string(&manifest).map_err(|e| format!("generated inventory: {e}"))?;
     let headers = read_manifest(&layout.dir, &text, readonly)?;
