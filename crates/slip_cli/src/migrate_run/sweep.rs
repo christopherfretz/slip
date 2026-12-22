@@ -1230,7 +1230,6 @@ impl Projection {
                     evidence_round: Some(round),
                 };
                 let changed = transition.apply(&mut self, &batch, round, context, &movers);
-                self.steps += u64::from(withdrew && !changed);
                 if blame.retry(changed || withdrew) {
                     continue;
                 }
