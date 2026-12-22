@@ -362,12 +362,18 @@ pub fn main(repo: &Path, args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let status = match Command::new(&slip)
-        .args(&slip_args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()
+    let mut cmd = Command::new(&slip);
+    cmd.args(&slip_args);
+    let status = match slip_exec::process::Child::spawn(
+        &cmd,
+        slip_exec::process::Io {
+            stdin: Stdio::null(),
+            stdout: Stdio::inherit(),
+            stderr: Stdio::inherit(),
+        },
+        &slip_exec::process::Limits::default(),
+    )
+    .and_then(|mut c| c.wait())
     {
         Ok(s) => s,
         Err(e) => {

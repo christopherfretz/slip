@@ -168,7 +168,7 @@ mod tests {
     const UNIT: Digest = Digest([7; 32]);
 
     fn import() -> (Creations, EditSet, OverlayFile, OverlayFile) {
-        let mut flat = super::super::original_image(KEY, UNIT);
+        let mut flat = EditSet::original_image(KEY, UNIT);
         let old = Content { size: 8, content: KEY };
         let banked = Content { size: 28, content: UNIT };
         let path = b"/header.h".to_vec();

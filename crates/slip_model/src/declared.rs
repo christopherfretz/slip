@@ -7,7 +7,7 @@
 //! Plain data. Its container, kind `DECL`, version 2, 3 when the run's
 //! files have a `rebuilt` entry (WP-118), 4 when either `existing` list is
 //! not empty (WP-144), 5 when `tokens` is not empty (WP-154), or 6 when
-//! `existing_openings` is not empty (WP-223; versions 1 to 6 are read), one
+//! `existing_openings` is not empty (WP-223; version 7 for changes declared at edit-set sites), one
 //! required section `declared` (id 1), and its JSON rendering are
 //! implemented in `formats`.
 
@@ -95,6 +95,7 @@ pub struct Token {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Declared {
     rules: RuleTable,
+    site_scoped: bool,
     changed: Vec<Digest>,
     created: Vec<Digest>,
     removed: Vec<Digest>,
@@ -193,6 +194,7 @@ impl Declared {
             existing_local: Vec::new(),
             tokens: Vec::new(),
             existing_openings: Vec::new(),
+            site_scoped: false,
         })
     }
 
@@ -253,6 +255,19 @@ impl Declared {
         Ok(Declared { existing_openings, ..self })
     }
 
+    /// Bind the changed keys to edit-set places. Persisted by DECL v7
+    /// even when an observer cannot load the overlay or map a place.
+    #[must_use]
+    pub fn at_edit_sites(mut self) -> Self {
+        self.site_scoped = !self.changed.is_empty();
+        self
+    }
+
+    /// Only standalone declarations may exempt whole changed entities.
+    pub fn site_scoped(&self) -> bool {
+        self.site_scoped
+    }
+
     /// A value whose lists the caller has checked.
     pub(crate) fn from_checked(
         rules: RuleTable,
@@ -274,6 +289,7 @@ impl Declared {
             existing_local,
             tokens,
             existing_openings,
+            site_scoped: false,
         }
     }
 

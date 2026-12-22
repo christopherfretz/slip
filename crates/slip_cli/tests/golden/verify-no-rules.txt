@@ -196,7 +196,7 @@ mismatch
       },
       {
         "name": "verify.reparsed",
-        "value": 2
+        "value": 1
       }
     ],
     "verdict": {

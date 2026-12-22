@@ -55,7 +55,7 @@ inline int pick(int t) { return t; }
 }
 template<class T> int call(T t) { return legacy::pick(t); }
 ";
-    let main = "#include \"t.h\"\n#define XX(x) (#x, x)\nint main() { return XX(sizeof(legacy::A<char>)); }\n";
+    let main = "#include \"t.h\"\n#define DISCARD_PASTE(...)\n#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) sizeof(x))\nint main() { return XX(legacy::A<char>); }\n";
     let second = "#define SECOND\n#include \"t.h\"\nint ok() { return legacy::spare(); }\nint use() { return legacy::next(); }\n";
     let summary = run_with_options(
         &root,
@@ -68,6 +68,15 @@ template<class T> int call(T t) { return legacy::pick(t); }
     check(&summary, 1, 6, 14.3, &[("S3:policy", 5), ("-:stay_not_honoured", 1)]);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { inline int spare()"), "{patch}");
+    let stay = fs::read_to_string(root.join("store/stay-explain.1")).unwrap();
+    let opening = header.find("namespace legacy {\n#ifndef").unwrap();
+    assert!(
+        stay.lines().any(|line| {
+            line.starts_with("-\tstay_not_honoured\tlegacy::next()\t")
+                && line.ends_with(&format!("/t.h@{opening}"))
+        }),
+        "{stay}"
+    );
     assert!(patch.contains(" int use() { return legacy::next(); }"), "{patch}");
     assert!(!patch.contains("acme::next"), "{patch}");
 }
@@ -79,6 +88,18 @@ fn wp495_a_moved_definition_cannot_cover_a_held_declaration() {
         "namespace legacy{extern int x,y;} namespace legacy{int y;} namespace legacy{int z;}\n";
     let summary =
         run_with_options(&root, "10", source, "stay legacy::x\n", &[], &["--site-ladders"]);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    let round = &summary.get("rounds").unwrap().as_array().unwrap()[0];
+    let gate = round.get("publication").unwrap();
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+    assert!(gate.get("rejected").unwrap().as_array().unwrap().is_empty());
+    assert_eq!(
+        gate.get("verify_round"),
+        wp463_ladders::rows(wp463_ladders::report(&summary), "blame")
+            .last()
+            .unwrap()
+            .get("verify_round")
+    );
     check(&summary, 1, 2, 33.3, &[("S3:policy", 1), ("S6:pin", 1)]);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(
@@ -213,4 +234,35 @@ fn wp495_a_kept_declarator_can_follow_its_moved_class() {
             && patch.contains("+using acme::A;\n void A::f() {}"),
         "{patch}"
     );
+}
+
+#[test]
+fn wp495_declaration_audit_requires_a_ladder_run_but_plain_audit_works_on_both() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/mover_writes.py");
+    for ladder in [false, true] {
+        let root = test_root("wp495-audit");
+        let options: &[&str] = if ladder { &["--site-ladders"] } else { &[] };
+        run_with_options(&root, "10", "namespace legacy {int x;}\n", "", &[], options);
+        for declarations in [false, true] {
+            let mut cmd = proc::tool("python3");
+            cmd.arg("-I").arg(&script).arg(root.join("summary.json")).arg("--slip").arg(slip_bin());
+            if declarations {
+                cmd.arg("--declarations");
+            }
+            let out = cmd.output().unwrap();
+            let err = String::from_utf8(out.stderr).unwrap();
+            if declarations && !ladder {
+                assert!(!out.status.success() && out.stdout.is_empty());
+                assert_eq!(err, "--declarations requires a ladder run (--site-ladders)\n");
+            } else {
+                assert!(out.status.success(), "{err}");
+                let audit = json::parse(&out.stdout).unwrap();
+                assert_eq!(get_u64(&audit, "movers"), Some(1));
+                assert_eq!(get_u64(&audit, "no_write"), Some(0));
+                if declarations {
+                    assert_eq!(get_u64(&audit, "missing_readers"), Some(0));
+                }
+            }
+        }
+    }
 }
