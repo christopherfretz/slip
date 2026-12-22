@@ -577,6 +577,7 @@ fn map_shard_bytes() -> Vec<u8> {
 /// "x", no location.
 fn verify_shard() -> Shard {
     let site = |what: &str| Site {
+        source: None,
         file: b"/a".to_vec(),
         line: 2,
         column: 5,
@@ -928,7 +929,14 @@ fn sample_map_shard(digests: Digests) -> Shard {
 }
 
 fn site(file: &[u8], line: u64, column: u64, node: &str, what: &str) -> Site {
-    Site { file: file.to_vec(), line, column, node: node.to_owned(), what: what.to_owned() }
+    Site {
+        source: None,
+        file: file.to_vec(),
+        line,
+        column,
+        node: node.to_owned(),
+        what: what.to_owned(),
+    }
 }
 
 fn finding(kind: FindingKind, key: Option<u8>, file: &[u8]) -> Finding {

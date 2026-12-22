@@ -30,10 +30,19 @@ pub(super) struct Trials {
 
 #[derive(Clone)]
 struct Wrap {
+    round: u64,
+    cuts: Vec<(u64, u64)>,
     opening: Site,
     close: (u64, u64),
     closed: BTreeSet<Digest>,
     halves: BTreeSet<Site>,
+}
+
+impl Wrap {
+    fn contains(&self, r: &Range) -> bool {
+        matches!(&self.opening, Site::Range(opening) if opening.path == r.path)
+            && self.cuts.iter().any(|&(start, end)| start <= r.lo && r.hi <= end)
+    }
 }
 
 pub(super) struct Choice {
@@ -214,9 +223,22 @@ impl Trials {
         if let Site::Range(r) = at {
             let tag = ladders.sites[at].reasons.contains(&Reason::TagDeclares)
                 || cx.table.tags.get(&r.path).is_some_and(|rows| rows.contains_key(&(r.lo, r.hi)));
-            if tag
+            // A second diagnostic inside the same cut can name the
+            // definition as well as the declaration. Judge both together.
+            if !keys.is_empty()
+                && self.wraps.values().any(|w| {
+                    w.round == round
+                        && keys.is_subset(&w.closed)
+                        && keys.iter().all(|k| self.pending.contains_key(k))
+                        && w.contains(r)
+                })
+            {
+                keys.clear();
+            } else if tag
                 && self.attempted.insert((at.clone(), "wrap"))
-                && let Some((key, mut trial, slots)) = wrap(cx, r, &keys, ladders)
+                && let Some((key, mut trial, slots)) = wrap(cx, r, &keys, ladders, round)
+                && movers.contains(&key)
+                && (!pins.contains(&key) || self.pending.contains_key(&key))
                 && ladders.insert_repair(&slots, key)
             {
                 keys = BTreeSet::from([key]);
@@ -275,6 +297,7 @@ fn wrap(
     r: &Range,
     subjects: &BTreeSet<Digest>,
     ladders: &Ladders,
+    round: u64,
 ) -> Option<(Digest, Wrap, Vec<Slot>)> {
     if cx.rule.from.len() != 1 || cx.rule.to.len() != 1 {
         return None;
@@ -297,12 +320,17 @@ fn wrap(
             format!("}} namespace {} {{ ", MigrateRule::format_path(path)).into_bytes(),
         )
     };
+    let cuts = runs.iter().map(|[lead, trail]| (lead.lo, trail.hi)).collect();
     let mut slots = Vec::with_capacity(2 * runs.len());
     for [lead, trail] in runs {
         slots.push(slot(lead.lo, Side::Before, lead, &cx.rule.from));
         slots.push(slot(trail.hi, Side::After, trail, &cx.rule.to));
     }
-    Some((key, Wrap { opening, close: row.root_close?, closed, halves: BTreeSet::new() }, slots))
+    Some((
+        key,
+        Wrap { round, cuts, opening, close: row.root_close?, closed, halves: BTreeSet::new() },
+        slots,
+    ))
 }
 
 // Propose one named import after a declaration in its own file. Both

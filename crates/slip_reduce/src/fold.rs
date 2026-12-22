@@ -44,7 +44,7 @@ use crate::directives::U1Directives;
 mod frozen;
 mod macro_openings;
 mod physical;
-pub use physical::{Physical, Written};
+pub use physical::{DeclarationRoot, Physical, Written};
 
 use frozen::{BlobSeeds, explain_observer, unvouched_files};
 pub use frozen::{FrozenExplain, FrozenFile, FrozenMapFailure, FrozenObserver};
@@ -3247,6 +3247,36 @@ fn fold_from_summary(
                     .collect();
                 let first_cut =
                     macro_cut[r].filter(|_| !block_refused[r] && !subtree_movers[r].is_empty());
+                // A reference to a member can be selected even when the
+                // root stays put. Preserve its declaration evidence before
+                // filtering to just those roots needing a wrap or cut.
+                if let Some(table) = &mut physical
+                    && !subtree_movers[r].is_empty()
+                {
+                    let open = ordered[r].0;
+                    let sites = if let Some(at) = first_cut {
+                        BTreeSet::from([(at, at)])
+                    } else {
+                        let mut names = BTreeSet::new();
+                        for (rf, _) in readings {
+                            for reading in &rf.instances {
+                                for role in reading.roles_at(open) {
+                                    if rf.path_of(role) == options.rule.from
+                                        && let Some(name) = role.name
+                                    {
+                                        names.insert(name);
+                                    }
+                                }
+                            }
+                        }
+                        names
+                    };
+                    table.roots.entry(file.clone()).or_default().push(DeclarationRoot {
+                        open,
+                        sites,
+                        units: subtree_movers[r].clone(),
+                    });
+                }
                 if blocks.is_empty() && first_cut.is_none() {
                     continue;
                 }

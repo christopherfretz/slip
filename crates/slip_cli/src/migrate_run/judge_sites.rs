@@ -9,8 +9,11 @@ use slip_model::editset::{Cause, EditSet};
 use slip_model::overlay::{Obligation, Overlay, SpellingRole};
 use slip_model::transform::is_file_path;
 use slip_model::wire::{Decoder, Encoder};
-use slip_model::{Digest, FileRef, Shard};
+use slip_model::{Digest, FileRef, Observer, Shard};
 use slip_reduce::ClaimAlternative;
+use slip_refactor::relocate::requalify::recheck::{
+    self, DefinitionSite, Failure as RecheckFailure,
+};
 use slip_refactor::relocate::requalify::{
     ExpectedBinding, JudgeAction, JudgeCertificate, JudgeRung, JudgeSite,
 };
@@ -147,6 +150,21 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Vec<Offer>, String> {
     }
     d.finish().map_err(wire_error)?;
     Ok(offers)
+}
+
+type DefinitionKeys = Result<BTreeMap<DefinitionSite, Digest>, RecheckFailure>;
+
+// Even a named failure belongs to this round only on identical inputs.
+fn checked_keys(
+    status: slip_model::Status,
+    inputs: Option<&[FileRef]>,
+    original: Option<&[FileRef]>,
+    answer: Option<DefinitionKeys>,
+) -> DefinitionKeys {
+    if status != slip_model::Status::Ok || inputs.is_none() || inputs != original {
+        return Err(RecheckFailure::Unavailable);
+    }
+    answer.unwrap_or(Err(RecheckFailure::Unavailable))
 }
 
 #[derive(Default)]
@@ -583,26 +601,10 @@ impl Offers {
         rule: &slip_model::migrate::MigrateRule,
         live: &BTreeSet<Digest>,
         affected: &BTreeSet<Digest>,
-    ) -> crate::commands::Result<bool> {
+    ) -> crate::commands::Result<Option<RecheckFailure>> {
         use crate::commands::Failure;
         use slip_model::Phase;
-        use slip_refactor::relocate::requalify::recheck;
-        let mut requests = BTreeMap::<_, BTreeSet<_>>::new();
-        for (site, offers) in &self.by_site {
-            for (&reader, offer) in offers {
-                if affected.contains(&reader)
-                    && offer.candidates[0].expected.requirement == Requirement::DefinitionCandidates
-                {
-                    requests.entry(reader).or_default().insert((
-                        site.file.path.clone(),
-                        site.lo,
-                        site.hi,
-                    ));
-                }
-            }
-        }
-        for observer in basis.selected {
-            let Some(sites) = requests.get(&observer.id) else { continue };
+        self.recheck_readers(basis.selected, affected, |observer, sites| {
             let mut parse = slip_kiln::ParseOptions::default();
             parse.written = true;
             parse.pp_record = true;
@@ -619,31 +621,69 @@ impl Offers {
                 .map(|bytes| Shard::from_bytes(&bytes))
                 .transpose()
                 .map_err(|e| Failure::Input(e.to_string()))?;
-            if shard.outcome.status != slip_model::Status::Ok
-                || shard.inputs.is_none()
-                || shard.inputs != original.and_then(|s| s.inputs)
-            {
-                return Ok(false);
-            }
-            let Some(Ok(keys)) = answer else { return Ok(false) };
-            for at in sites {
-                let Some(&key) = keys.get(at) else { return Ok(false) };
-                let Some(files) = &shard.inputs else { return Ok(false) };
-                let Ok(index) = files.binary_search_by(|file| file.path.cmp(&at.0)) else {
-                    return Ok(false);
-                };
-                let site = Site { file: files[index].clone(), lo: at.1, hi: at.2 };
-                let offer = self
-                    .by_site
-                    .get_mut(&site)
-                    .and_then(|offers| offers.get_mut(&observer.id))
-                    .expect("requested reading");
-                for candidate in &mut offer.candidates {
-                    candidate.expected.key = key;
+            let keys = checked_keys(
+                shard.outcome.status,
+                shard.inputs.as_deref(),
+                original.as_ref().and_then(|s| s.inputs.as_deref()),
+                answer,
+            );
+            Ok((shard.inputs.unwrap_or_default(), keys))
+        })
+    }
+
+    fn recheck_readers(
+        &mut self,
+        selected: &[Observer],
+        affected: &BTreeSet<Digest>,
+        mut read: impl FnMut(
+            &Observer,
+            &BTreeSet<DefinitionSite>,
+        ) -> crate::commands::Result<(Vec<FileRef>, DefinitionKeys)>,
+    ) -> crate::commands::Result<Option<RecheckFailure>> {
+        let mut requests = BTreeMap::<_, BTreeSet<_>>::new();
+        for (site, offers) in &self.by_site {
+            for (&reader, offer) in offers {
+                if affected.contains(&reader)
+                    && offer.candidates[0].expected.requirement == Requirement::DefinitionCandidates
+                {
+                    requests.entry(reader).or_default().insert((
+                        site.file.path.clone(),
+                        site.lo,
+                        site.hi,
+                    ));
                 }
             }
         }
-        Ok(true)
+        let mut updates = Vec::new();
+        for observer in selected {
+            let Some(sites) = requests.get(&observer.id) else { continue };
+            let (files, keys) = read(observer, sites)?;
+            let keys = match keys {
+                Ok(keys) => keys,
+                Err(error) => return Ok(Some(error)),
+            };
+            for at in sites {
+                let Some(&key) = keys.get(at) else { return Ok(Some(RecheckFailure::Unavailable)) };
+                let Ok(index) = files.binary_search_by(|file| file.path.cmp(&at.0)) else {
+                    return Ok(Some(RecheckFailure::Unavailable));
+                };
+                let site = Site { file: files[index].clone(), lo: at.1, hi: at.2 };
+                updates.push((site, observer.id, key));
+            }
+        }
+        // All affected readers must describe one movement. A late failure
+        // leaves the last successful set of offers intact.
+        for (site, reader, key) in updates {
+            let offer = self
+                .by_site
+                .get_mut(&site)
+                .and_then(|offers| offers.get_mut(&reader))
+                .expect("requested reading");
+            for candidate in &mut offer.candidates {
+                candidate.expected.key = key;
+            }
+        }
+        Ok(None)
     }
 
     pub(super) fn sweep_choices<'a>(
@@ -690,6 +730,104 @@ impl Offers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wp465_named_failure_is_evidence_only_for_the_original_successful_inputs() {
+        use slip_model::Status;
+        let file = FileRef { path: b"/shared.h".to_vec(), size: 8, content: Digest([4; 32]) };
+        let files = [file.clone()];
+        let changed = [FileRef { content: Digest([1; 32]), ..file }];
+        let named = RecheckFailure::Unit(Digest([9; 32]));
+        for (status, read, original) in [
+            (Status::Failed, Some(files.as_slice()), Some(files.as_slice())),
+            (Status::Ok, None, None),
+            (Status::Ok, Some(changed.as_slice()), Some(files.as_slice())),
+            (Status::Ok, Some(files.as_slice()), None),
+        ] {
+            assert_eq!(
+                checked_keys(status, read, original, Some(Err(named))),
+                Err(RecheckFailure::Unavailable)
+            );
+        }
+        let check = |answer| checked_keys(Status::Ok, Some(&files), Some(&files), answer);
+        assert_eq!(check(None), Err(RecheckFailure::Unavailable));
+        assert_eq!(check(Some(Err(named))), Err(named));
+    }
+
+    #[test]
+    fn wp465_late_recheck_failure_leaves_every_reader_at_the_previous_movement() {
+        let scratch = crate::case_scratch::Scratch::in_test_root_or_temp("wp465-readers").unwrap();
+        let tree =
+            slip_kiln::tree::Tree::new(&scratch, "shared", &[("a.cpp", b""), ("b.cpp", b"")])
+                .unwrap();
+        let readers = ["a.cpp", "b.cpp"].map(|f| tree.observer(f, "c++20", &[]));
+        let ids = BTreeSet::from([readers[0].id, readers[1].id]);
+        let site = Site {
+            file: FileRef { path: b"/header.h".to_vec(), size: 3, content: Digest([2; 32]) },
+            lo: 0,
+            hi: 1,
+        };
+        let initial = Digest([1; 32]);
+        let candidate = Candidate {
+            rung: JudgeRung::Keep,
+            action: JudgeAction::Keep,
+            certified: false,
+            expected: ExpectedBinding {
+                key: initial,
+                requirement: Requirement::DefinitionCandidates,
+            },
+        };
+        let offer = Offer {
+            site: site.clone(),
+            start: JudgeRung::Keep,
+            original: Stance::Refuse,
+            candidates: vec![candidate.clone(), candidate],
+        };
+        let mut offers = Offers::default();
+        offers.by_site.insert(site.clone(), ids.iter().map(|&id| (id, offer.clone())).collect());
+        let check = |offers: &Offers, want| {
+            assert!(
+                offers.by_site[&site]
+                    .values()
+                    .flat_map(|o| &o.candidates)
+                    .all(|c| c.expected.key == want)
+            );
+        };
+        let failed = RecheckFailure::Unit(Digest([7; 32]));
+        let next = Digest([5; 32]);
+        let mut seen = Vec::new();
+        for retry in [false, true] {
+            let result = offers
+                .recheck_readers(&readers, &ids, |reader, sites| {
+                    seen.push(reader.id);
+                    let key = if retry { next } else { Digest([3; 32]) };
+                    let answer = if !retry && reader.id == readers[1].id {
+                        Err(failed)
+                    } else {
+                        Ok(sites.iter().cloned().map(|s| (s, key)).collect())
+                    };
+                    Ok((vec![site.file.clone()], answer))
+                })
+                .unwrap();
+            assert_eq!(result, (!retry).then_some(failed));
+            check(&offers, if retry { next } else { initial });
+        }
+        let [a, b] = [readers[0].id, readers[1].id];
+        assert_eq!(seen, [a, b, a, b]);
+        let missing = offers
+            .recheck_readers(&readers, &ids, |_, _| {
+                Ok((vec![site.file.clone()], Ok(BTreeMap::new())))
+            })
+            .unwrap();
+        assert_eq!(missing, Some(RecheckFailure::Unavailable));
+        let missing = offers
+            .recheck_readers(&readers, &ids, |_, sites| {
+                Ok((vec![], Ok(sites.iter().cloned().map(|s| (s, initial)).collect())))
+            })
+            .unwrap();
+        assert_eq!(missing, Some(RecheckFailure::Unavailable));
+        check(&offers, next);
+    }
 
     #[test]
     fn header_ladder_requires_one_action_for_every_reader() {
