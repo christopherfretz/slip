@@ -172,7 +172,12 @@ pub fn verify_caching<S: BuildHasher>(
     params: &Params,
     published: &mut HashSet<Digest, S>,
 ) -> Result<Shard, String> {
-    verify_caching_diagnostics(store, job, params, published, None)
+    let sites = crate::verify_sites::sites(
+        store,
+        &params.declared,
+        params.image.overlay_of().map(|(_, o)| o),
+    );
+    verify_caching_diagnostics(store, job, params, &sites, published, None)
 }
 
 #[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
@@ -180,6 +185,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     store: &Store,
     job: &Job,
     params: &Params,
+    declared_sites: &crate::verify_sites::Sites,
     published: &mut HashSet<Digest, S>,
     diagnostics: Option<&mut Vec<MigrationDiagnostic>>,
 ) -> Result<Shard, String> {
@@ -220,6 +226,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         observer,
         pre,
         active_openings: &active_openings,
+        declared_sites,
         work: &mut work,
     };
     let before = observer_frontend_runs();
@@ -251,6 +258,7 @@ struct VerifyWalk<'a> {
     observer: &'a Observer,
     pre: Option<Pre>,
     active_openings: &'a [ExistingOpening],
+    declared_sites: &'a crate::verify_sites::Sites,
     work: &'a mut slip_model::VerifyWork,
 }
 
@@ -291,6 +299,7 @@ fn compare_live(
     mut through: Option<Through<'_>>,
 ) -> Result<(Post, Verdict), String> {
     let (params, observer, active_openings) = (walk.params, walk.observer, walk.active_openings);
+    let declared_sites = walk.declared_sites;
     let pre = walk.pre.take();
     let pre_id = pre.as_ref().map_or(Digest([0; 32]), |p| p.id);
     let rules = params.declared.rules();
@@ -353,14 +362,8 @@ fn compare_live(
     let notes = names_changed(&pre_names.units, &post.names.units);
     post.note(&notes);
 
-    // Rule S (§4.5, WP-291): the declared sites, from the edit set the
-    // overlay names.
-    let declared_sites = crate::verify_sites::sites(
-        walk.store,
-        &params.declared,
-        through.as_ref().map(|t| t.loaded.overlay()),
-    );
-    let unmappable = params.declared.site_scoped() && declared_sites.pre.is_empty();
+    let unmappable = params.declared.site_scoped()
+        && declared_sites.unmappable(pre.shard.inputs.as_deref(), Some(post_inputs));
     if unmappable {
         post.counters
             .push(Counter { name: "verify.sites.refused.unmappable_place".to_owned(), value: 1 });
@@ -415,7 +418,7 @@ fn compare_live(
         ns_used,
         &edits,
         &post_held,
-        &declared_sites,
+        declared_sites,
     )?;
     post.reparsed += 1;
     let (comparison, pre_side, pre_image) = match parsed {
@@ -425,28 +428,17 @@ fn compare_live(
 
     // Step 5: the verdict from the comparison.
     let mut comparison = compared(comparison, observer)?;
-    // Keep a concrete mismatch for diagnosis. With no finding or only
-    // derived indeterminacy, the ordinary tier could otherwise accept
-    // an invalid declaration through an unrelated waiver.
-    if unmappable && comparison.findings.iter().all(|f| f.kind == FindingKind::DerivedIndeterminate)
-    {
-        return unverifiable_now(post, "unmappable_place");
-    }
     comparison.notes = notes;
     post.relaxed = std::mem::take(&mut comparison.accepted);
     post.relaxed_stats = comparison.relaxed_stats;
     post.indeterminate_attempts = std::mem::take(&mut comparison.indeterminate_attempts);
-    for f in &comparison.findings {
-        post.by_kind[kind_index(f.kind)] += 1;
-    }
-    post.operands_one_sided = comparison.operands_one_sided;
     // Rule S (§4.5, WP-291): the post-image's sides from a parse of its
     // own through the same entries as step 1's (G3), when the pre-image
     // gave a side.
     let post_sites = match through.as_ref() {
         Some(t) if pre_image.sites.sides.iter().any(|(_, s)| s.is_ok()) => {
             let overlay = t.loaded.overlay();
-            let (pre_sites, sites) = (&pre_image.sites, &declared_sites);
+            let (pre_sites, sites) = (&pre_image.sites, declared_sites);
             let f = |input: &slip_digest::Input<'_>, tokens: slip_kiln::Tokens<'_>| {
                 crate::verify_sites::post_sites(input, tokens, pre_sites, sites, overlay)
             };
@@ -471,6 +463,16 @@ fn compare_live(
     post.outcome = crate::verify_sites::tier_with_sites(&comparison.findings, &decided, |f| {
         tier(f, &g, &pre_image, &pre.shard.counters, &post)
     });
+    // Keep concrete mismatches for diagnosis. An invalid place also
+    // bars a verified tier or a waiver through another, valid site.
+    if unmappable && !matches!(post.outcome, Some(Err(_))) {
+        post.outcome = None;
+        return unverifiable_now(post, "unmappable_place");
+    }
+    for f in &comparison.findings {
+        post.by_kind[kind_index(f.kind)] += 1;
+    }
+    post.operands_one_sided = comparison.operands_one_sided;
     post.counters.extend(crate::verify_sites::counters(accepted, &decided));
     // WP-279: what the tier did not waive, and each indeterminate
     // finding's cause; informational, read by no verdict.
@@ -2128,6 +2130,7 @@ fn key_facts_of(
             debug_assert_eq!(*key, o.key, "outcome_keys follows all_causes");
             outcome::KeyFacts {
                 key: *key,
+                pending_defaults: o.pending_defaults.clone(),
                 kinds: o.kinds.clone(),
                 causes: causes.iter().map(ToString::to_string).collect(),
                 subst_kind: o.subst_kind.to_owned(),
@@ -3236,6 +3239,7 @@ mod tests {
             observer: &observer,
             pre: None,
             active_openings: &[],
+            declared_sites: &crate::verify_sites::Sites::default(),
             work: &mut slip_model::VerifyWork::default(),
         };
         let (shard, judged) = step_1(&store, walk, 0, Detail::None, None).unwrap();
@@ -3459,6 +3463,7 @@ mod tests {
             let all = (1..=n).map(|k| (d(k), causes.to_vec())).collect();
             let keys = (1..=n)
                 .map(|k| OutcomeKey {
+                    pending_defaults: vec![],
                     key: d(k),
                     kinds: vec![KeyKind::Substitution],
                     subst_kind: "default_arg",

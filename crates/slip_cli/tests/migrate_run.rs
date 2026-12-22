@@ -3239,6 +3239,9 @@ mod wp463_withdraw;
 #[path = "migrate_run/wp469_using_overload_set.rs"]
 mod wp469_using_overload_set;
 
+#[path = "migrate_run/wp499_readers.rs"]
+mod wp499_readers;
+
 #[path = "migrate_run/wp539_using_definition.rs"]
 mod wp539_using_definition;
 

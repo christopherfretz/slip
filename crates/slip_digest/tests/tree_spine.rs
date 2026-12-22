@@ -7377,3 +7377,45 @@ fn specs_end_a_later_declarators_hole_hides_only_its_own_facts() {
         assert_ne!(ha, hb, "the first declarator's own facts are the group's");
     });
 }
+
+/// Kiln's root set distinguishes a failed substitution attempt from
+/// recovery in the body of a function. No Slip-side trial classification.
+#[test]
+fn wp478_only_reachable_recovery_poisons_the_unit() {
+    let cases = [
+        (
+            "template<class T> auto end(T &x) -> decltype(x.end()); void end(...); void test() { int a; end(a); }",
+            false,
+        ),
+        (
+            "template<class T> auto end(T &x) -> decltype(x.end()); template<class T> T *end(T (&x)[2]) { return x+2; } void test() { int a[2]; end(a); }",
+            false,
+        ),
+        ("int test(int x) { return x.no_such_method(); }", true),
+    ];
+    on_walk_stack(|| {
+        for (src, error) in cases {
+            let source = format!("{src}\nint untouched() {{ return 1; }}");
+            let files = [("main.cpp", source.as_str())];
+            let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++17" };
+            parse_with_tables(&snippet, &Extra::default(), |p| {
+                assert_eq!(p.errors > 0, error, "{src}");
+                let live = p.ast.reachable_exprs();
+                let mut found = false;
+                for (i, &reachable) in live.iter().enumerate().skip(1) {
+                    let n = p.ast.exprs.get(ExprId::new(i as u32));
+                    if n.kind() == ExprKind::RecoveryExpr {
+                        found = true;
+                        assert_eq!(reachable, error, "{src}");
+                    }
+                }
+                assert!(found, "{src}");
+                with_ctx(p, |ctx| {
+                    let tree = ctx.entity_tree(find_fn(p.ast, "untouched"));
+                    assert_eq!(tree.cause.is_some(), error, "{src}");
+                });
+            })
+            .unwrap();
+        }
+    });
+}

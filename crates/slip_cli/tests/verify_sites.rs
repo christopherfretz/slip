@@ -22,6 +22,14 @@ fn parsed_files<R: Send>(
     files: &[(&str, &str)],
     f: impl FnOnce(&Input<'_>, Tokens<'_>) -> R + Send,
 ) -> R {
+    parse_site_image(std, files, false, f)
+}
+fn parse_site_image<R: Send>(
+    std: &str,
+    files: &[(&str, &str)],
+    expect_error: bool,
+    f: impl FnOnce(&Input<'_>, Tokens<'_>) -> R + Send,
+) -> R {
     let snippet = slip_kiln::snippet::Snippet { files, main: "main.cpp", include: &[""], std };
     let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     let (r, errors) = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
@@ -49,7 +57,7 @@ fn parsed_files<R: Send>(
         (r, p.errors)
     })
     .expect("the snippet parses");
-    assert_eq!(errors, 0, "{files:?}");
+    assert_eq!(errors != 0, expect_error, "{files:?}");
     r
 }
 
@@ -57,7 +65,7 @@ fn parsed_files<R: Send>(
 fn site(source: &str, needle: &str) -> DeclaredSite {
     let lo = u32::try_from(source.find(needle).expect("the needle")).unwrap();
     let hi = lo + u32::try_from(needle.len()).unwrap();
-    DeclaredSite { file: b"main.cpp".to_vec(), lo, hi, write: (lo, hi) }
+    DeclaredSite { file: b"main.cpp".to_vec(), lo, hi, write: (lo, hi), carried: false }
 }
 
 /// Every derived part key of `input`'s walk, ascending.
@@ -413,4 +421,26 @@ fn wp470_direct_holder_after_the_last_specialisation_slot_still_clears() {
     assert_eq!(d.accepted.len(), SPECIALISATION_BUDGET + 1);
     assert_eq!(d.refused, BTreeMap::from([("budget".to_owned(), 1)]));
     assert_eq!(d.consequences, [key(SPECIALISATION_BUDGET + 1)]);
+}
+
+/// A live recovery in an unrelated body still poisons every site's tree.
+/// Exercise the judge directly since the map rejects this diagnosed unit.
+#[test]
+fn wp478_reachable_recovery_still_refuses_the_swap() {
+    let pre = format!("{LAMBDA}int bad(int x) {{ return x.no_such_method(); }}\n");
+    let post = pre.replace("foo(a, b)", "bar(b, a)");
+    let sites = Sites {
+        pre: vec![site(&pre, "foo(a, b)")],
+        post: vec![site(&post, "bar(b, a)")],
+        ..Sites::default()
+    };
+    let p = parse_site_image("c++20", &[("main.cpp", &pre)], true, |input, tokens| {
+        pre_sites(input, tokens, &derived_parts(input), &sites.pre)
+    });
+    let q = parse_site_image("c++20", &[("main.cpp", &post)], true, |input, tokens| {
+        post_sides(input, tokens, &p, &sites)
+    });
+    let d = decide(&p, Some(&q), 0);
+    assert!(d.accepted.is_empty(), "{d:?}");
+    assert_eq!(d.refused.get("indeterminate"), Some(&1), "{d:?}");
 }

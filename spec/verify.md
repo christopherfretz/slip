@@ -2196,13 +2196,21 @@ The observer is **verified** when there is no finding.
    (§7), and the tier is recorded in the shard's `by_outcome` section
    (`model.md` §8, id 49) with the counters of §7.2. The rules, checked in
    the order R5, R1, R2, R3, R4, each failing closed:
-   - **R1. Findings.** Every finding is `derived_indeterminate` and has a
-     key, or is a `changed` or `derived_changed` that Rule S accepted (§4.5: those are
-     taken out before R1 to R5 run over the others, and waived under
-     the cause `declared_site`; the run's fold checks that every
-     `changed` and `derived_changed` finding of a shard with the section is one,
-     `verify.sites.accepted` of them); no other kind (so none of the emitted rule's `derived_only_pre`
-     and `derived_only_post`). A difference on a using-directive or a
+   - **R1. Findings.** Rule S removes the `changed` and `derived_changed` findings
+     it accepted (§4.5) before R1 to R5 run on the rest. It waives
+     them under `declared_site`. Each remaining finding must have a key
+     and be `derived_indeterminate` or the `indeterminate` of a matched
+     pending default (WP-486 below). For a shard with section 49 the
+     run checks that the `indeterminate` count equals the matched
+     pending-default count and the sum of `changed` and `derived_changed`
+     equals
+     `verify.sites.accepted` (zero if absent). The sum of
+     `derived_indeterminate`, matched defaults and accepted sites
+     must equal the verdict total. Neither sum may overflow. A whole-entity
+     declaration cannot waive a `changed` finding by site, even when
+     all counts agree. This excludes the
+     emitted rule's `derived_only_pre` and `derived_only_post`.
+     A difference on a using-directive or a
      namespace alias is never waived (WP-250): what the nomination brings
      into lookup reaches readers this comparison does not see
      (`revisit7/s2-using-directive`). Such findings are counted in
@@ -2234,15 +2242,18 @@ The observer is **verified** when there is no finding.
      pair in the observer: step 2r reads rows a miss may lack, and which
      pattern a miss belongs to is not compared, so no miss is waived
      beside an accepted pair (stricter than the design note's "no pair
-     whose pattern's template is the miss's specialisation"). Other
-     operand units, instantiations, `<order>` (whatever the class of its
-     miss) and every declared unit must be determinate and equal.
+     whose pattern's template is the miss's specialisation"). The other
+     operand exception is an inherited pending default (WP-508 below).
+     Instantiations and `<order>` (whatever the class of its miss) must
+     be determinate and equal. The only exception for declared units is
+     WP-486 below.
    - **R3. Causes.** In each image, **every** cause of the key (the
      every-cause record of `digest.md` §2.5, WP-341) is in W1, the causes
      Kiln declares it did not record: `unaccounted substitution/unaccounted`,
      `/diverged`, `/delegation-unlinked`, `/unkeyed` and `/row-miss`; on an
-     operand unit that R2 admits, it is `unaccounted kiln/spec-row-miss`
-     only, so any other cause beside the miss fails here. Never
+     operand unit admitted for a miss, it is `unaccounted kiln/spec-row-miss`
+     only, so any other cause beside the miss fails here. A matched
+     pending default admits only its single cause below. Never
      waived: a reader failure (any cause of another class or word,
      `error`, `collision`, `unsupported …`, `pending …`), a key with no
      account (`substitution/no-account`), an outcome the kind does not
@@ -2268,17 +2279,112 @@ The observer is **verified** when there is no finding.
      finding's key is indeterminate in some walk (§4 steps 1 and 3);
      inputs that disagree leave the observer out.
 
+   **Matched pending defaults (WP-486).** The exception to R1 to R3
+   applies to an `indeterminate` finding on a declared function or
+   specialisation. Both walks must have the same key and kind and
+   exactly the cause `unaccounted ParamData/flags-default-arg-pending`.
+   For the instantiated or merged declaration each walk takes, in
+   parameter order, the indices of the parameters where Kiln records
+   both `default_arg == None` and `DEFAULT_ARG_PENDING`. These lists
+   must be nonempty and equal. R4 still requires equal unit digests
+   and flags on both sides, without its one-sided exception. R5 and
+   every other finding still have to pass.
+
+   Both images must be complete and free of errors. The verify job
+   admits only an `ok` parse on each side, including the pre-image
+   reparse. `slip_kiln::parse` takes the completed value and error
+   count from Kiln's front-end report. A withheld or cut-short result
+   cannot supply that value. An error anywhere in the unit prevents
+   `ok`, including a failed default instantiation or an incomplete
+   class whose deferred declarations were never replayed.
+
+   **Kiln assumptions.** This rule relies on Kiln WP-5474,
+   `spec/ast.md` §16.10 and the cases in
+   `crates/kiln_driver/tests/default_arg_pending.rs`.
+
+   - **Materialisation on use.** A function produced by instantiation
+     can defer a default until the first use that needs it. Each
+     use materialises the expression on the corresponding parameter or
+     diagnoses an error. This includes unevaluated operands (`noexcept`,
+     `decltype`, `sizeof` and `requires`), exception specifications,
+     default member initialisers and uses between redeclarations. Failed instantiation
+     restores the pending pair and emits an error. Class replay either
+     finishes or leaves an error. Neither failure can qualify here.
+   - **Clang `enable_if` attribute (Kiln WP-5494).** When the condition
+     reads a deferred default, Kiln materialises the expression before
+     deciding whether the candidate is enabled. The pending bit can remain
+     set. A present expression contributes no pending slot. For example,
+     when a rename adds `::fresh(int)` to argument-dependent lookup in
+     `sizeof(fresh(T{}))` and changes the selected overload, strict
+     verification must report a mismatch or refuse the image.
+   - **Inheritance.** A merged declaration that writes no default can
+     inherit a deferred one. For an explicit specialisation of a function
+     or member, read the pair on its first declaration. Later declarations,
+     including a separate definition, can say `(None, clear)` in either
+     case. That pair describes only that declaration. The strict stream
+     and the definition tree retain a pending first declaration when the
+     chain supplies no expression. A default materialised before the
+     specialisation was written can already be present on the first
+     declaration.
+   - **Import.** A module declaration image may defer a parameter's
+     default until its bodies are available. Kiln replays the default
+     for a specialisation that needs it. A materialised imported pattern
+     already carries the expression.
+   - **Pair semantics.** Setting the expression leaves the pending bit
+     unchanged. `(Some, set)` records a materialised deferred default,
+     `(Some, clear)` an expression never deferred on that declaration.
+     Compare both expressions normally. Generic lambda call operators
+     can be eager or lazy depending on the closure's scope. The same
+     pair rule applies in either case.
+
+   Equal `(None, set)` pairs therefore mean only that neither corresponding
+   parameter has an instantiated default to compare. The selected
+   constructor can have one while a deduction guide has none, as can a
+   concrete member specialisation while its pattern has none. Compare
+   those expressions and the written pattern as before. Default template
+   arguments are outside this rule.
+
+   The section counts each such key under cause
+   `ParamData/flags-default-arg-pending`, kind `default_argument`,
+   naming the function in the template census. Verification by outcome
+   leaves the mismatch and the finding in place.
+
+   **Operands of matched pending defaults (WP-508).** An operand
+   unit inherits every cause of its parent (`digest.md` §2.4). The
+   inherited pending cause on a `derived_indeterminate` finding passes
+   R2 and R3 only when all four conditions hold.
+
+   1. On both images the operand key is exactly
+      `Key::operands_of(owner.key).id()` for the same declared owner.
+      No rule maps that part independently. The printed name has no
+      role in the match.
+   2. That owner's own `indeterminate` finding qualifies under WP-486
+      in this comparison, including equal kinds, equal nonempty pending
+      positions, its sole cause, exact R4 and complete error-free parses.
+   3. The operand's own R4 multisets are nonempty and identical,
+      including flags. Neither key can take the one-sided exception.
+   4. Both walks record only operand units for that key and exactly
+      the inherited pending cause. An additional cause on either side
+      disqualifies the operand, whatever its origin.
+
+   Otherwise the ordinary rules and refusal counts still apply. The
+   report counts the qualifying operand under the same cause beside
+   `default_argument`, with kind `operands`. Both findings count
+   under the matched function in the template census. The strict
+   verdict remains a mismatch.
+
    The section lists the waived keys (the verdict's `total`), per
    `(cause, kind)` how many keys carry the cause (the cause without its
-   class word; the kind is Kiln's key kind word, or `sentinel`), and the
+   class word, with Kiln's key kind word or `sentinel` for a substitution
+   and `default_argument` for a matched pending default), and the
    16 templates with the most waived keys (keys descending, then name) and
    how many more there were; an operand unit counts under kind
    `operands` and, as its template, the entity whose operands it holds.
-   The digest names that entity only on a key whose every cause is the
-   waivable miss, the only operand key the section can list: a name
-   prints the entity's signature, which nested alias templates can make
-   exponential in the source. It is deterministic: it depends on the findings, the walks, the groups
-   and the number of step 2r pairs only.
+   For an inherited pending cause the judge uses the matched owner's
+   existing name. The digest names the operand separately only for the
+   waivable miss because nested alias templates can make a printed
+   signature exponential in the source. The census depends only on the
+   findings, the walks, the groups and the number of step 2r pairs.
 
    **Causes** (WP-279). Every `indeterminate` and `derived_indeterminate`
    finding whose key a walk has indeterminate names its *cause*: the
@@ -2989,39 +3095,94 @@ it. Its boundary still compares type and value category. Implicit
 conversions of the result, the callee of an enclosing call and the
 reader of a compile-time value stay outside. Changing a constexpr
 function can therefore be accepted while a changed array bound or
-template argument read from it remains a finding. Each of two sites in one function has its
-own hole. The interval between them is compared. A failed comparison
+template argument read from it remains a finding. Two disjoint sites in one function have separate holes. The interval between them is compared. A failed comparison
 can list changed reference targets from the existing traces of the
 whole unit. Those names are diagnostic and do not select the holes.
 
-**The sites.** The edit set the overlay names (`Overlay.edits`, read
-from the store and checked against its content id) gives each
-`changed` entry its place (`Exempt.place`, `edits.md` §6.2). A place is
-a site when the entry is in force, its key is a `changed` key of the
-job's declared changes, the edit set's file is the overlay's file with
-the same pre-image content, and an applied span of the overlay lies
-inside the place. Every replacement that intersects the place must be
-contained in it. They must form one atomic write, either a single edit
-or members of the same edit-set replacement group. This includes nested
-edits that the overlay represents by one outer span. An insertion in
-the interior disqualifies the place. Take the span from the first byte
-of those replacements to their last byte in the pre-image. No strictly
-smaller written node inside the place may contain that span. Otherwise
-even a single write could hide a change of binding next to it caused
-by a declaration edited elsewhere.
-The place is mapped to the post-image through the
-overlay's own spans: a span that straddles either end leaves no site,
-and an insertion exactly at either end stays outside it (its bytes are
-compared). With a rule table that is not empty, or without a declared
-change, an overlay or its edit set in the store, there is no site and
-the rule accepts nothing. A site-scoped declaration whose places
-cannot be mapped has reason `unmappable_place`. A missing or invalid
-place disables the set of holes, including for other entries of the
-same key. An observer with no findings or only `derived_indeterminate`
-findings in that case is unverifiable. An unrelated outcome waiver
-cannot validate an unmappable place. The transform report names the
-reason even when it has no concrete mismatch to list. The EDTS reader
-rejects an empty range.
+**The sites** (WP-478). Read the edit set named by `Overlay.edits`
+through the checked decoder and verify its content id. Each in-force
+`changed` entry whose key the job declares changed supplies a candidate
+place (`Exempt.place`, `edits.md` §6.2). Collect equal places together,
+retaining all of their declared keys. The reader rejects an empty
+range. Without an overlay, with a missing, malformed or mismatched
+edit set, with a nonempty rule table or with any declared changed key
+lacking an in-force entry, the entire job has no sites.
+
+The atomic groups are the replacement groups and the replacement
+members of mixed groups (`edits.md` §5.5). An ungrouped replacement is
+a singleton. For an indivisible run the edit set lists no groups.
+Treat all its replacements as one group only if both group lists
+are empty and the checked transform request named by `EditSet.transform`
+matches its content id and records indivisibility. A missing or bad
+request leaves the singletons in force. The reported group count
+carries no authority.
+
+**The own write.** Judge all candidates together for the declared
+changes and image. A worker reuses the result for observers with
+the same inputs. A child is a maximal candidate strictly inside its
+parent. Work from the children outwards. For a place P, call the
+replacements wholly inside P (including one exactly equal to P)
+`All(P)`. The following tests determine validity and the own write
+`W(P)`.
+
+1. The file and its pre-image content and size must match the overlay.
+   Places that overlap without containment are both invalid. Every
+   replacement intersecting P must contain P or lie inside it. No
+   insertion may lie strictly inside P. An insertion at either end
+   stays outside the hole and is compared.
+2. An empty `All(P)` invalidates P. If all these replacements belong
+   to one group, they are `W(P)`.
+3. Otherwise form `Rest(P)` by removing from `All(P)` the accounted
+   replacements `Acc(Q)` of each valid child Q for which
+   `owners(P) ⊆ owners(Q)`. Every key using P's hole must itself
+   declare Q. One common key would let a second holder of the same
+   source use a declaration made only for the first. Applying the
+   subset test at every level prevents switching keys across a deeper
+   nest. A child with extra owners can still account for its write.
+   A genuinely different holder with disjoint keys cannot. No relation
+   between owners is inferred from declaration extents.
+4. Let e be the replacement of exactly P's range, if present in
+   `Rest(P)`. When e is the entire remainder it is `W(P)`. Otherwise
+   the remainder excluding e must be nonempty and have exactly one
+   group. It is `W(P)`, together with e if e belongs to that group.
+   A foreign e carries P and stays in the parent's remainder. A valid
+   P accounts for all of `All(P)` except this foreign e. No edits of
+   an invalid P are subtracted from its parent's remainder.
+
+A place is **carried** if a replacement strictly contains it or a
+foreign e carries it. A copy can move or repeat the edited text.
+Its old slot does not locate it after the edit. A carried place
+therefore has only a pre-image location. Every other place must map
+through the overlay's spans to a nonempty post-image, with an applied
+span inside and none straddling an end. Failure invalidates that
+place. The pre-image span for minimality is the hull of `W(P)` alone.
+No strictly smaller written node inside P may cover this span. Nested
+writes removed in step 3 and foreign carriers cannot stretch the span
+and conceal a changed binding beside the write. The post-image span
+is the whole mapped place.
+
+**Which sites become holes.** In each tree independently, take the
+valid places in its file and root bounds. Keep only the maximal ones
+before restricting a direct holder to its own declarations. If any
+maximal place is carried, refuse that side with `carried_place`.
+An enclosing tree may therefore have one outer hole while another
+tree holding only the moved inner site keeps its finding. A stationary
+inner site can be a hole in a tree holding it alone. Both images must
+agree on the maximal sites used. Exact node, minimality, alignment,
+place checks and report rows apply to those holes. A nested site
+inside a hole needs no second location in that tree.
+
+**Refusal scope.** An invalid place supplies no site in any tree.
+An observer that read its file in either image cannot be accepted.
+Check both shards' input lists before accepting equal sums or granting
+a waiver. An included expression can belong to the enclosing function's
+digest group and have no group of its own. Missing inputs cannot prove
+that the file was absent. A comparison that would otherwise pass becomes
+unverifiable with reason `unmappable_place`. Concrete refusals keep
+their findings. A file absent from both complete input lists does not
+block that observer. The run-wide failures
+above apply the same refusal to every observer of a site-scoped
+declaration.
 
 **The rule for specialisations.** A determinate `derived_changed` finding on key D is
 accepted by Rule S when all five hold:
@@ -3158,7 +3319,7 @@ observer is never strict.
 
 **The report member.** The accepted findings are waived in the
 observer's section 49 (`ByOutcome`) under the cause `declared_site`,
-one entry per site with its place as the kind (`<path>:<line>:<column>`
+one entry per maximal site with its place as the kind (`<path>:<line>:<column>`
 of the pre-image, 1-based, by bytes) and the keys it accepted; the
 direct holders and patterns are its `templates` (by display name). The run's text (§7.1,
 `slip verify`) prints them as `waived declared_site
@@ -3172,6 +3333,16 @@ the other findings: an observer with another finding the tier refuses
 stays `not_accepted`.
 
 **What a reader must trust** (the trusted-base addition of Rule S).
+The error guard assumes Kiln’s contract that in a complete unit with
+zero error diagnostics no error-marked expression or error type is
+reachable from a root the client digests (Kiln WP-5476). Kiln’s
+`Ast::reachable_exprs()` covers the roots specified in Kiln
+`spec/ast.md` §5.1, including declarations created in failed trials.
+Any reachable `RecoveryExpr` or expression carrying `ExprDeps::ERROR`
+still makes every tree indeterminate, even without a diagnostic.
+An orphan in the append-only expression arena supplies no evidence
+about those trees. The invalid-declaration guard is unchanged.
+
 The declaration producer and the checked DECL tag preserve the form
 of the declaration. The comparison keeps site keys out of
 `Exemptions::list_for` and the judge binds each direct tree to its
@@ -3197,11 +3368,13 @@ Slip pairs no instance node with a pattern node: each tree is searched
 by extent on its own. The edit set's places and the overlay's spans are
 read through `slip_model`'s checked decoders. The judge trusts the edit
 set's atomic grouping. `Exempt` does not identify individual edits.
-The check of group membership and interior insertions
-(`verify_sites::atomic_place`), the mapping of a place to
-the post-image (`verify_sites::map_place`) and the fold into the tier
-(`verify_sites::decide`, `tier_with_sites`) are in the verify job and
-trusted with it.
+The checked request's indivisibility flag, the child and owner
+tests, grouping, insertion and carrier checks and own-write hull
+(`verify_sites::places`), the mapping of a place to the post-image
+(`verify_sites::map_place`), selection of maximal sites
+(`tree::site::held_sites`), the file test on both digest group lists
+(`Sites::unmappable`) and the fold into the tier
+(`verify_sites::decide`, `tier_with_sites`) are trusted with the job.
 
 ## 5. The verify job
 
@@ -4581,12 +4754,13 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
 - `verified_by_outcome` (WP-342, §4 step 5): `observers.verified_by_outcome`
   counts the `mismatch` observers whose shard has a `by_outcome` section;
   the member lists them in plan order with the section. They stay in
-  `mismatch`, in `indeterminate_only` and in `not_verified`, and are never
-  in `verified`: the two counts are apart and never summed. A shard whose
-  section waives findings its counters say are not all
-  `derived_indeterminate`, or whose `verify.outcome.waived` is not the
-  section's `keys`, or that has the counter without the section, is not
-  believed: the observer is `failed` (§7).
+  `mismatch` and `not_verified` and count in `indeterminate_only` only
+  when all their findings are indeterminate as defined above. They
+  never count in `verified`. The run checks the matched defaults,
+  accepted sites and total as specified in R1 (§4 step 5).
+  The counter `verify.outcome.waived` must
+  equal the section's `keys` and is absent without the section.
+  Any disagreement makes the observer `failed` (§7).
 - `cause`, `causes` and `not_waived` (WP-279, §4 step 5 "Causes" and
   "What was not waived"): an `indeterminate` or `derived_indeterminate`
   group has `cause`, the cause the shard of its shown finding (the one
@@ -4756,8 +4930,8 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.findings.nomination_gap.<reason>` | of the findings of dropped nominations, those whose post-image directives Kiln cannot answer exactly, by each reason of its gaps (`not_using_directive`, `not_recorded`, `unrecorded_source`, `incomplete_routes`, `fail_closed_path`, `no_route_evidence`, `dependent_name`, `unresolved_name`, `unkeyable`, `implicit_lookup`, `unrecorded_candidates`), WP-255; only when not 0 |
 | `verify.findings.consequence` | of a `mismatch`'s `derived_changed` findings, the expected consequences of declared changes: a specialisation's definition that holds a declared site, compared holed at it and aligned, that Rule S did not accept (§4.5, §7.4 `consequence`, WP-288, WP-291); a label, read by no verdict, no tier and no gate; only when not 0 |
 | `verify.sites.accepted` | of a `mismatch`'s `changed` and `derived_changed` findings, those Rule S accepted by outcome (§4.5, WP-291); only when not 0 |
-| `verify.sites.pack_unplaced` | paired specialisations refused for a pack with incomplete ownership on either image (§4.5), counted once per pair and omitted when zero |
-| `verify.sites.refused.<reason>` | the units holding a declared site that Rule S did not accept, by reason: `unmappable_place`, `holed_differs`, `derived_differs`, `unaligned`, `out_of_bounds`, `indeterminate`, `mispaired`, `tree`, `no_node`, `dependent`, `under_dependent`, `pack`, `generic_lambda`, `budget`, `one_side`, `one_sided_specialisation`, `not_definition`, `not_specialisation`, `no_tree`, `no_site` (§4.5); only when not 0 |
+| `verify.sites.refused.<reason>` | the units holding a declared site that Rule S did not accept, by reason: `unmappable_place`, `carried_place`, `holed_differs`, `derived_differs`, `unaligned`, `out_of_bounds`, `indeterminate`, `mispaired`, `tree`, `no_node`, `dependent`, `under_dependent`, `pack`, `generic_lambda`, `budget`, `one_side`, `one_sided_specialisation`, `not_definition`, `not_specialisation`, `no_tree`, `no_site` (§4.5); only when not 0 |
+| `verify.sites.pack_unplaced` | paired direct holders and specialisations refused for a pack with incomplete ownership on either image (§4.5), counted once per pair and omitted when zero |
 | `verify.outcome.consequence_only` | 1 on a `mismatch` with a `verify.findings.consequence` whose other findings the tier of §4 step 5 would waive (or that has none), WP-288; a label, the observer stays where §4 put it; only when not 0 |
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |

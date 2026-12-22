@@ -1442,13 +1442,15 @@ fn wp291_wp288_widened_places_cannot_hide_either_overload_change() {
             );
             assert_eq!(counter(shard, "verify.sites.accepted"), 0, "{file}");
             assert_eq!(counter(shard, "verify.findings.consequence"), 0, "{file}");
-            if widened {
-                // The adjacent width encloses two independent writes. One
-                // invalid place makes the entire declaration unmappable.
+            if !widened {
+                assert_eq!(counter(shard, "verify.sites.refused.holed_differs"), 2, "{file}");
+            } else if name == "more" {
+                assert_eq!(counter(shard, "verify.sites.refused.unaligned"), 2, "{file}");
+                assert_eq!(counter(shard, "verify.sites.refused.unmappable_place"), 0, "{file}");
+            } else {
+                // Only the adjacent case encloses two independent writes.
                 assert_eq!(counter(shard, "verify.sites.refused.unmappable_place"), 1, "{file}");
                 assert_eq!(counter(shard, "verify.sites.refused.unaligned"), 0, "{file}");
-            } else {
-                assert_eq!(counter(shard, "verify.sites.refused.holed_differs"), 2, "{file}");
             }
         }
     };
@@ -1478,12 +1480,11 @@ fn check_with_places(t: &Tree, s: &Stages, f: impl Fn(&mut slip_model::edits::Pl
     }
     check_with_set(t, &set)
 }
-
 fn check_with_set(t: &Tree, set: &EditSet) -> Out {
     let bytes = set.to_bytes();
     let id = slip_model::formats::content_id(&bytes).unwrap();
     std::fs::write(t.path("store").join("edits").join(format!("{id}.edts")), &bytes).unwrap();
-    let plan = set.plan.to_string();
+    let plan = t.plan();
     let id = id.to_string();
     // The combined reader has 13 direct and 13 derived findings.
     // Localise both sets so the named refusal checks still reach each.
@@ -1575,10 +1576,21 @@ fn by_outcome(t: &Tree) -> slip_model::verdict::ByOutcome {
 /// `t`'s run was refused: `not_verified`, status 1, nothing accepted by
 /// Rule S, and `finding` printed.
 fn assert_site_refused(t: &Tree, s: &Stages, finding: &str) {
+    assert_refusal(t, s, finding, 0);
+}
+
+/// In these patterns the direct key clears the ownership check. Its
+/// instantiated definition must still be refused for the pack.
+fn assert_derived_refused(t: &Tree, s: &Stages, finding: &str) {
+    assert_refusal(t, s, finding, 1);
+    assert_eq!(site_refused(t, "pack"), 1, "{}", s.check.stdout);
+}
+
+fn assert_refusal(t: &Tree, s: &Stages, finding: &str, accepted: u64) {
     assert!(s.check.has_line("state not_verified"), "{s:?}");
     assert_eq!(s.check.code(), Some(1), "{s:?}");
     assert!(s.check.has_line(finding), "{finding}\n{}", s.check.stdout);
-    assert_eq!(verify_counters(t, "verify.sites.accepted"), [0], "{}", s.check.stdout);
+    assert_eq!(verify_counters(t, "verify.sites.accepted"), [accepted], "{}", s.check.stdout);
 }
 
 /// The counter `verify.sites.refused.<reason>` of the one verify shard.
@@ -1716,12 +1728,13 @@ fn unmappable_observers() -> &'static Unmappable {
 }
 
 #[test]
-fn wp470_equal_observer_cannot_clear_an_unmappable_place() {
+fn wp470_equal_observer_without_the_invalid_file_stays_verified() {
     let run = unmappable_observers();
-    assert!(run.check.stdout.contains("unverifiable 1"), "{}", run.check.stdout);
+    assert!(run.check.stdout.contains("verified 1"), "{}", run.check.stdout);
     let v = run.equal.verdict.as_ref().unwrap();
-    assert_eq!(v.kind, slip_model::verdict::VerdictKind::Unverifiable);
-    assert_eq!(v.reason, "unmappable_place");
+    assert_eq!(v.kind, slip_model::verdict::VerdictKind::Verified);
+    assert!(v.reason.is_empty());
+    assert_eq!(counter(&run.equal, "verify.sites.refused.unmappable_place"), 0);
     assert_eq!(counter(&run.equal, "verify.sites.accepted"), 0);
 }
 
@@ -1841,4 +1854,145 @@ fn wp291_widened_place_hides_a_selection_changed_from_outside() {
     assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0]);
     assert_eq!(site_refused(&t, "unaligned"), 2);
     assert_eq!(verify_counters(&t, "verify.findings.consequence"), [0]);
+}
+
+#[path = "transform_map/nested.rs"]
+mod nested;
+
+#[test]
+fn wp291_d1_a_body_with_sizeof_pack_is_refused() {
+    let lib = "template <class... T> int each(T... ts) {\n  \
+               return [](int a, int b) { return foo(a, b); }(1, 2) + int(sizeof...(ts));\n}\n";
+    let t = site_tree("wp291-d1", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_derived_refused(&t, &s, "finding derived_changed lib::each<");
+    nested::direct_pack_twins("c++17", lib);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [1]);
+}
+
+#[test]
+fn wp291_d2_a_body_with_a_pack_index_is_refused() {
+    let lib = "template <class... T> int each(T... ts) {\n  \
+               return [](int a, int b) { return foo(a, b); }(1, 2) + \
+               [&](int a) { return a + ts...[0]; }(1);\n}\n";
+    let t = site_tree("wp291-d2", "c++2c", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_derived_refused(&t, &s, "finding derived_changed lib::each<");
+    nested::direct_pack_twins("c++2c", lib);
+}
+
+#[test]
+fn wp291_d2_a_body_with_an_nttp_pack_index_is_refused() {
+    let lib = "template <int... xs> int each(int a) {\n  \
+               return [](int a, int b) { return foo(a, b); }(1, 2) + (a + xs...[0]);\n}\n";
+    let t = site_tree("wp291-d2-nttp", "c++2c", lib, "int ua() { return lib::each<1, 2>(3); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_derived_refused(&t, &s, "finding derived_changed lib::each<");
+    nested::direct_pack_twins("c++2c", lib);
+}
+
+#[test]
+fn wp291_site_lambda_captures_a_pack() {
+    let lib = "template <class... T> int each(T... ts) {\n  \
+               return [ts...](int a, int b) { return foo(a, b); }(1, 2);\n}\n";
+    let t = site_tree("wp291-lcp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_derived_refused(&t, &s, "finding derived_changed");
+    nested::direct_pack_twins("c++17", lib);
+}
+
+#[test]
+fn wp291_site_lambda_body_holds_a_fold() {
+    let lib = "template <class... T> int each(T... ts) {\n  \
+               return [&](int a, int b) {\n    int r = foo(a, b);\n    \
+               return r + (0 + ... + int(ts));\n  }(1, 2);\n}\n";
+    let t = site_tree("wp291-lbf", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_derived_refused(&t, &s, "finding derived_changed");
+    nested::direct_pack_twins("c++17", lib);
+}
+
+#[test]
+fn wp291_lambda_pack_elsewhere_in_the_body() {
+    let lib = "template <class... T> int each(T... ts) {\n  \
+               int r = [](int a, int b) { return foo(a, b); }(1, 2);\n  \
+               return r + [](auto... v) { return (0 + ... + int(v)); }(ts...);\n}\n";
+    let t = site_tree("wp291-lp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_derived_refused(&t, &s, "finding derived_changed");
+    nested::direct_pack_twins("c++17", lib);
+}
+
+#[test]
+fn wp291_lambda_in_fold_elsewhere_in_the_body() {
+    let lib = "template <class... T> int each(T... ts) {\n  \
+               int r = [](int a, int b) { return foo(a, b); }(1, 2);\n  \
+               return r + (0 + ... + [&] { return int(ts); }());\n}\n";
+    let t = site_tree("wp291-lf", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_derived_refused(&t, &s, "finding derived_changed");
+    nested::direct_pack_twins("c++17", lib);
+}
+
+#[test]
+fn wp291_sibling_lambda_with_an_unused_pack() {
+    for (name, sibling) in [
+        ("wp291-unused-param", "[](auto... v) { return 0; }(1, 2)"),
+        ("wp291-unused-capture", "[ts...] { return 0; }()"),
+    ] {
+        let lib = format!(
+            "template <class... T> int each(T... ts) {{
+                int r = [](int a, int b) {{ return foo(a, b); }}(1, 2);
+                return r + {sibling};
+            }}\n"
+        );
+        let t = site_tree(name, "c++17", &lib, "int ua() { return lib::each(1, 2); }\n");
+        let s = site_run(&t, &example("swap_arguments.cpp"));
+        assert_derived_refused(&t, &s, "finding derived_changed");
+        nested::direct_pack_twins("c++17", &lib);
+    }
+}
+
+#[test]
+fn wp291_site_lambda_with_an_enclosing_pack_parameter() {
+    let lib = "template <class... T> int each(T... ts) {\n  \
+               return [](T... xs) { return foo(1, 2); }(ts...);\n}\n";
+    let t = site_tree("wp291-r3-lpp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_derived_refused(&t, &s, "finding derived_changed");
+    nested::direct_pack_twins("c++17", lib);
+}
+
+#[test]
+fn wp291_sibling_lambda_with_an_enclosing_pack_parameter() {
+    let lib = "template <class... T> int each(T... ts) {\n  \
+               int r = [](int a, int b) { return foo(a, b); }(1, 2);\n  \
+               return r + [](T... xs) { return 0; }(ts...);\n}\n";
+    let t = site_tree("wp291-r3-slpp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_derived_refused(&t, &s, "finding derived_changed");
+    nested::direct_pack_twins("c++17", lib);
+}
+
+#[test]
+fn wp291_sibling_lambda_body_holds_a_type_pack_expansion() {
+    let lib = "template <class... X> struct list { int n = 0; };\n\
+               template <class... T> int each(T... ts) {\n  \
+               int r = [](int a, int b) { return foo(a, b); }(1, 2);\n  \
+               return r + [] { list<T...> l; return l.n; }();\n}\n";
+    let t = site_tree("wp291-r3-sltp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_derived_refused(&t, &s, "finding derived_changed");
+    nested::direct_pack_twins("c++17", lib);
+}
+
+#[test]
+fn wp291_pack_parameter_outside_a_pack_free_generic_sibling() {
+    let lib = "template <class... T> int each(T... ts) {\n  \
+               int r = [](int a, int b) { return foo(a, b); }(1, 2);\n  \
+               return r + [](auto v) { return v; }(0);\n}\n";
+    let t = site_tree("wp291-r3-gs", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_derived_refused(&t, &s, "finding derived_changed");
+    nested::direct_pack_twins("c++17", lib);
 }

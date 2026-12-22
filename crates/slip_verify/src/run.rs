@@ -356,16 +356,23 @@ fn migration_finding_keys(findings: &[Finding]) -> impl Iterator<Item = Digest> 
     findings.iter().filter(move |f| direct.contains(&f.kind)).filter_map(|f| f.key)
 }
 
-/// §7.1, §7.2 (WP-342, WP-291): a shard's section 49 agrees with its
-/// verdict and counters: every finding is waived, each either
-/// `derived_indeterminate` or a `derived_changed` that Rule S accepted
-/// (§4.5: every `derived_changed` finding, and as many as
-/// `verify.sites.accepted` counts), and `verify.outcome.waived` is the
-/// section's `keys`; a shard without the section has no
-/// `verify.outcome.waived` (Rule S's `verify.sites.accepted` stands without
-/// it: what the rule accepted in an observer another finding keeps out of
-/// the tier). Section 49's own invariants (a `mismatch` verdict whose
-/// `total` is `keys`) are the decoder's.
+/// Rule S and pending defaults account for disjoint kinds. Check the
+/// uncapped counts even when the verdict lists only a few findings.
+fn waiver_counts_agree(counts: &[u64; 8], defaults: u64, sites: u64, total: u64) -> bool {
+    let derived = counts[kind_index(FindingKind::DerivedIndeterminate)];
+    let changes = counts[kind_index(FindingKind::Changed)]
+        .checked_add(counts[kind_index(FindingKind::DerivedChanged)]);
+    counts[kind_index(FindingKind::Indeterminate)] == defaults
+        && changes == Some(sites)
+        && derived.checked_add(defaults).and_then(|n| n.checked_add(sites)) == Some(total)
+}
+
+/// §7.1, §7.2 (WP-342, WP-291, WP-486). Section 49 covers every finding.
+/// Only matched pending defaults can waive direct indeterminacies and
+/// only Rule S can waive direct or derived changes. The waived count must be the
+/// section's key count. Without the section there is no waived count,
+/// though Rule S may still have accepted sites. The decoder checks
+/// section 49 against the mismatch verdict and its total.
 fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Result<(), String> {
     let waived = counter(shard, "verify.outcome.waived");
     let Some(b) = &shard.by_outcome else {
@@ -376,14 +383,17 @@ fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Res
                 .to_owned()),
         };
     };
+    let defaults = b
+        .waived
+        .iter()
+        .find(|w| w.cause == crate::outcome::DEFAULT_PENDING && w.kind == "default_argument")
+        .map_or(0, |w| w.keys);
     let sites = counter(shard, SITES_ACCEPTED_COUNTER).unwrap_or(0);
-    let indeterminate = counts[kind_index(FindingKind::DerivedIndeterminate)];
-    let changed = counts[kind_index(FindingKind::DerivedChanged)]
-        .saturating_add(counts[kind_index(FindingKind::Changed)]);
-    if changed != sites || indeterminate.checked_add(sites) != Some(verdict.total) {
-        return Err("the shard's by_outcome section waives findings that are not all \
-                    derived_indeterminate or accepted at a declared site"
-            .to_owned());
+    if !waiver_counts_agree(counts, defaults, sites, verdict.total) {
+        return Err(
+            "the shard's by_outcome section disagrees with its indeterminate or accepted site counts"
+                .to_owned(),
+        );
     }
     if waived != Some(b.keys) {
         return Err(format!(
@@ -1072,6 +1082,19 @@ struct RelaxedFold {
     overlay_has_spans: bool,
 }
 
+impl RelaxedFold {
+    fn new(declared: &Declared) -> Self {
+        let namespace_rules: Vec<bool> = declared
+            .rules()
+            .rules()
+            .iter()
+            .map(|r| r.kind == slip_model::keys::KeyKind::Namespace)
+            .collect();
+        let has_namespace_rule = namespace_rules.iter().any(|&b| b);
+        Self { namespace_rules, has_namespace_rule, overlay_has_spans: false }
+    }
+}
+
 /// Folded G-pat witness state for one `(pattern, index)` across the run
 /// (`spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §3.3; WP-189).
 #[derive(Clone, Debug)]
@@ -1442,24 +1465,13 @@ impl Report {
     pub fn new(header: Header, declared: &Declared) -> Report {
         let used = initial_use_counts(declared);
         let rules = declared.rules().rules().len();
-        let namespace_rules: Vec<bool> = declared
-            .rules()
-            .rules()
-            .iter()
-            .map(|r| r.kind == slip_model::keys::KeyKind::Namespace)
-            .collect();
-        let has_namespace_rule = namespace_rules.iter().any(|&b| b);
         let entries = declared.files().map(|f| f.rebuilt.clone()).unwrap_or_default();
         let rebuilt =
             RebuiltFold { relied: vec![0; entries.len()], entries, ..RebuiltFold::default() };
         Report {
             header,
             rules,
-            relaxed_fold: RelaxedFold {
-                namespace_rules,
-                has_namespace_rule,
-                overlay_has_spans: false,
-            },
+            relaxed_fold: RelaxedFold::new(declared),
             used_rules: vec![false; rules],
             rule_use_folded: 0,
             kept: declared.kept().to_vec(),
@@ -5973,6 +5985,70 @@ fn format_cut_files(files: &BTreeSet<Vec<u8>>, more: u64, unknown: bool) -> Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Counts by kind already rejects an impossible sum over all eight
+    // kinds. Exercise each independent tier check directly as well.
+    fn waiver_counts(defaults: u64, sites: u64, derived: u64) -> [u64; 8] {
+        [0, 0, 0, defaults, sites, derived, 0, 0]
+    }
+
+    #[test]
+    fn wp486_mixed_default_count_must_match_in_both_directions() {
+        for found in [1, 3] {
+            assert!(!waiver_counts_agree(&waiver_counts(found, 3, 4), 2, 3, 9));
+        }
+    }
+
+    #[test]
+    fn wp486_mixed_site_count_must_match_in_both_directions() {
+        for found in [2, 4] {
+            assert!(!waiver_counts_agree(&waiver_counts(2, found, 4), 2, 3, 9));
+        }
+    }
+
+    #[test]
+    fn wp486_direct_and_derived_counts_are_both_exact() {
+        for (direct, derived) in [(1, 2), (0, 3), (3, 0)] {
+            let mut counts = waiver_counts(2, derived, 4);
+            counts[0] = direct;
+            assert!(waiver_counts_agree(&counts, 2, 3, 9));
+            for index in [0, 4] {
+                let mut wrong = counts;
+                wrong[index] += 1;
+                assert!(!waiver_counts_agree(&wrong, 2, 3, 9));
+                if counts[index] > 0 {
+                    wrong[index] -= 2;
+                    assert!(!waiver_counts_agree(&wrong, 2, 3, 9));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wp486_changed_sum_must_not_saturate_or_wrap() {
+        let mut counts = waiver_counts(0, 1, 0);
+        counts[0] = u64::MAX;
+        assert!(!waiver_counts_agree(&counts, 0, u64::MAX, u64::MAX));
+        assert!(!waiver_counts_agree(&counts, 0, 0, 0));
+    }
+
+    #[test]
+    fn wp486_mixed_waiver_total_must_match_in_both_directions() {
+        let counts = waiver_counts(2, 3, 4);
+        assert!(waiver_counts_agree(&counts, 2, 3, 9));
+        for total in [8, 10] {
+            assert!(!waiver_counts_agree(&counts, 2, 3, total));
+        }
+    }
+
+    #[test]
+    fn wp486_mixed_waiver_total_checks_each_addition() {
+        let max = u64::MAX;
+        assert!(waiver_counts_agree(&waiver_counts(1, 2, max - 3), 1, 2, max));
+        // The first addition wraps to zero or the second wraps to one.
+        assert!(!waiver_counts_agree(&waiver_counts(1, 1, max), 1, 1, 1));
+        assert!(!waiver_counts_agree(&waiver_counts(1, 2, max - 1), 1, 2, 1));
+    }
 
     fn finding(kind: FindingKind, key: Option<Digest>) -> Finding {
         Finding {
