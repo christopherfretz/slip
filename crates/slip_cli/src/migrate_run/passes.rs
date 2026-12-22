@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use slip_apply::Files;
 use slip_model::Overlay;
+use slip_reduce::fold::Physical;
 use slip_reduce::ladder::{Insertion, Ladders, Range, Site};
 
 use super::{
@@ -547,12 +548,21 @@ pub(super) struct Frame {
     pub base: Option<Bank>,
     pub creations: Creations,
     pub ladders: Ladders,
+    pub table: Physical,
     pub offers: super::judge_sites::Offers,
     pub retained: super::RetainedSpellings,
     pub heads: super::HeadObligations,
     pub declared: Declared,
     pub movers: BTreeSet<Digest>,
     pub stayed: BTreeSet<Digest>,
+}
+
+/// The movers of the earlier passes moved too.
+pub(super) fn include_movers(reported: &mut FoldOutput, prior: &FoldOutput) {
+    reported.mover_units.extend(&prior.mover_units);
+    reported.mover_units.sort_unstable();
+    reported.mover_units.dedup();
+    reported.local_movers.extend(prior.local_movers.iter().cloned());
 }
 
 /// `reported` with the movers of the passes that made the image. Its own
@@ -707,14 +717,27 @@ impl Frame {
         })
     }
 
+    /// The movers that `set` leaves where they are. A step back can drop
+    /// the last write of an opening although `step` undid no unit.
+    fn unmoved(&self, set: &EditSet, identity: bool) -> BTreeSet<Digest> {
+        if identity {
+            return self.movers.clone();
+        }
+        let unchanged = sweep::Projection::unchanged_declarations(&self.table, set);
+        self.movers.iter().filter(|k| unchanged.contains_key(k)).copied().collect()
+    }
+
     // Recompute creations from surviving insertion slots only.
     fn replay_declared(
         &self,
         store: &Store,
         survey: &KeyedShards<'_>,
         created: Vec<Digest>,
+        unmoved: &BTreeSet<Digest>,
     ) -> Result<Declared> {
-        let original = self.stayed.difference(&self.creations.units()).copied().collect();
+        let creations = self.creations.units();
+        let original = self.stayed.union(unmoved).filter(|k| !creations.contains(k));
+        let original = original.copied().collect();
         let kept =
             crate::declare::cover_records::kept(store, survey, &original, self.declared.rules())?;
         let d = &self.declared;
@@ -774,6 +797,7 @@ impl Frame {
             return Ok(None);
         }
 
+        let unmoved = self.unmoved(&set, identity);
         let actions = self.offers.sweep_actions(&self.ladders);
         let choices = self.offers.sweep_choices(&actions);
         let mut kept = super::kept_spellings(&set, self.retained.clone())?;
@@ -822,11 +846,13 @@ impl Frame {
                 .map_err(|e| commands::store_failure(store.root(), &e))?;
             Arc::new(image)
         };
-        let attempt = self.replay_declared(store, survey, live.keys().into_iter().collect());
+        let created = live.keys().into_iter().collect();
+        let attempt = self.replay_declared(store, survey, created, &unmoved);
         let Some(declared) = reconcile(pass, attempt, reason)? else {
             return Ok(self.previous());
         };
-        Ok(Some(Repair { set: flat, image, lines, declared, movers: self.movers.clone() }))
+        let movers = self.movers.difference(&unmoved).copied().collect();
+        Ok(Some(Repair { set: flat, image, lines, declared, movers }))
     }
 }
 
@@ -941,6 +967,7 @@ mod tests {
         Frame {
             map_round: 1,
             ladders: proposals.reduce(|_, _| Start { rank: u32::MAX, start: false }),
+            table: Physical::default(),
             offers: super::super::judge_sites::Offers::default(),
             base: None,
             retained: BTreeSet::new(),
@@ -989,6 +1016,13 @@ mod tests {
         let reported = super::super::issues::tests::fold_with_movers(&[G]);
         let image = image_movers(&reported, &[only(G), only(F)]);
         assert_eq!(image.mover_units, [F, G]);
+        // A TU-local entity is known by its key and file.
+        let mut prior = super::super::issues::tests::fold_with_movers(&[F]);
+        prior.local_movers.insert((F, b"/m.cpp".to_vec()));
+        let mut reported = reported;
+        include_movers(&mut reported, &prior);
+        assert_eq!(reported.mover_units, [F, G]);
+        assert_eq!(image_movers(&reported, &[]).local_movers, prior.local_movers);
     }
 
     #[test]

@@ -59,11 +59,13 @@ fn migrate(
     // Not written when nothing is published.
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     let published = (!patch.is_empty()).then(|| root.join("vfs.json"));
-    for (image, vfs) in [("sources", None), ("image", published)] {
+    let codes = [("sources", None), ("image", published)].map(|(image, vfs)| {
         let out = build(vfs);
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{tag} {image}: {err}\n{patch}\n{summary:?}");
-    }
+        proc::program(root.join("prog")).status().unwrap().code().unwrap()
+    });
+    assert_eq!(codes[0], codes[1], "{tag}: {patch}");
     let declared = fs::read(declared).ok().map(|raw| Declared::from_bytes(&raw).unwrap());
     Run { root, summary, patch, declared }
 }
@@ -96,13 +98,25 @@ impl Run {
         assert!(kept.is_disjoint(&movers));
     }
 
-    /// The refutations by stale rows as `(entity's name, the pin)`.
-    fn splits(&self) -> Vec<(&str, Option<&str>)> {
+    /// The gate named `entity`, and with its pin nothing is left to write.
+    fn refuted_to_nothing(&self, entity: &str) {
+        assert_eq!(self.stop(), "base_verified", "{:?}", self.summary);
+        assert!(self.patch.is_empty(), "{}", self.patch);
+        assert!(self.side("movers").is_empty(), "{:?}", self.summary);
+        self.sides_agree();
+        let [(name, Some(pin))] = self.splits("kept_via")[..] else { panic!("{:?}", self.summary) };
+        assert_eq!(name, entity);
+        assert!(self.side("stayers").contains(&Digest::from_hex(pin).unwrap()), "{entity}");
+    }
+
+    /// The refutations by stale rows of kind `why`, as `(entity's name, the
+    /// pin)`. No row has another kind.
+    fn splits(&self, why: &str) -> Vec<(&str, Option<&str>)> {
         rows(&self.summary, "refutations")
             .iter()
             .filter(|r| get_str(r, "cause") == Some("split"))
             .map(|r| {
-                assert_eq!(get_str(r, "why"), Some("direct"));
+                assert_eq!(get_str(r, "why"), Some(why));
                 assert!(get_str(r, "main").is_some());
                 (get_str(r, "name").unwrap(), get_str(r, "pin"))
             })
@@ -169,13 +183,98 @@ fn wp571_no_image_splits_an_entity() {
             // others the judge has to refute the first image.
             assert_eq!(run.stop(), "base_verified", "{name}");
             if planned {
-                assert!(run.splits().is_empty(), "{name}: {:?}", run.summary);
+                assert!(run.splits("direct").is_empty(), "{name}: {:?}", run.summary);
             } else {
-                let [(entity, Some(_))] = run.splits()[..] else { panic!("{:?}", run.summary) };
+                let [(entity, Some(_))] = run.splits("direct")[..] else {
+                    panic!("{:?}", run.summary)
+                };
                 assert_eq!(entity, "legacy::f()", "{name}");
             }
         }
     });
+}
+
+/// The opening around the definition cannot be written, for a directive or
+/// a macro body beside it. With ladders its refusal pins nothing and the
+/// site has no candidate, but the declaration's opening is still written.
+#[test]
+fn wp571_a_refused_opening_keeps_the_declaration() {
+    let ext = "namespace ext { inline int k(long) { return 1; } }";
+    let around = format!("{ext} inline int k(...) {{ return 2; }}\n");
+    let include = "#include \"h1.h\"\n";
+    let declare = "namespace legacy { int user(); }\n";
+    let call = "int main() { return legacy::user() - 1; }\n";
+    let with_f =
+        format!("{include}namespace legacy {{ int f() {{ return 0; }} }}\n{declare}{call}");
+    let called = format!("{declare}{call}");
+    let define = "using namespace ext; int user() { return k(0); }";
+    let header = Some(("h1.h", around.as_str()));
+    let programs = [
+        (
+            "between",
+            with_f.clone(),
+            format!("{include}namespace legacy {{ int g() {{ return 0; }} {define} }}\n"),
+            header,
+            "stay legacy::f\n",
+        ),
+        (
+            "first",
+            with_f,
+            format!("{include}namespace legacy {{ {define} }}\n"),
+            header,
+            "stay legacy::f\n",
+        ),
+        // The split image links, so nothing but the namespaces shows it.
+        (
+            "not-called",
+            format!("{declare}int main() {{ return 0; }}\n"),
+            format!("{ext}\nnamespace legacy {{ {define} }}\n"),
+            None,
+            "",
+        ),
+        (
+            "body",
+            called,
+            "#define TWO int st() { return 0; } int user() { return 1; }\nnamespace legacy { TWO }\n"
+                .to_owned(),
+            None,
+            "stay legacy::st\n",
+        ),
+    ];
+    for (name, main, other, header, policy) in programs {
+        let extra: Vec<_> = [("b.cpp", other.as_str())].into_iter().chain(header).collect();
+        let run = migrate(&format!("wp571-refused-{name}"), &main, &extra, policy, LADDERS, None);
+        run.refuted_to_nothing("acme::user()");
+    }
+}
+
+/// A macro argument spells the name of the definition. Its opening moves,
+/// but the declaration shares a macro body with a function that stays.
+#[test]
+fn wp571_a_definition_named_by_an_argument() {
+    let user = ("b.cpp", "#include \"fwd.h\"\nint main() { return legacy::keep(); }\n");
+    for (name, declare, read, define, entity) in [
+        ("function", "int f();", "f()", "int HEAD(f)() { return 3; }", "acme::f()"),
+        ("variable", "extern int v;", "v", "int HEAD(v) = 3;", "acme::v"),
+    ] {
+        let header = format!(
+            "#define HEAD(x) x\nnamespace legacy {{\n\
+             #define BOTH {declare} inline int keep() {{ return {read}; }}\nBOTH\n}}\n"
+        );
+        let main = format!("#include \"fwd.h\"\nnamespace legacy {{ {define} }}\n");
+        let extra = [("fwd.h", header.as_str()), user];
+        for (mode, options) in [("plain", &[][..]), ("ladder", LADDERS)] {
+            let tag = format!("wp571-argument-{name}-{mode}");
+            let run = migrate(&tag, &main, &extra, "stay legacy::keep\n", options, None);
+            if mode == "ladder" {
+                run.refuted_to_nothing(entity);
+            } else {
+                // Planning holds both without ladders.
+                assert!(run.patch.is_empty() && run.side("movers").is_empty(), "{name}");
+                assert!(run.splits("kept_via").is_empty(), "{name}: {:?}", run.summary);
+            }
+        }
+    }
 }
 
 /// Only the refuted entity is pinned. A stay the policy asked for costs
@@ -195,7 +294,9 @@ namespace legacy { int z() { return 0; } int keep() { return 0; } }
     assert_eq!(run.side("movers").len(), 1);
     assert_eq!(run.side("stayers").len(), 2);
     run.sides_agree();
-    let [("legacy::f()", Some(pin))] = run.splits()[..] else { panic!("{:?}", run.summary) };
+    let [("legacy::f()", Some(pin))] = run.splits("direct")[..] else {
+        panic!("{:?}", run.summary)
+    };
     assert!(run.side("stayers").contains(&Digest::from_hex(pin).unwrap()));
 }
 
@@ -256,7 +357,7 @@ BOTH
     assert_eq!(run.patch.matches("namespace acme").count(), 3, "{}", run.patch);
     assert!(run.declared.as_ref().unwrap().kept().is_empty(), "{:?}", run.declared);
     assert!(run.side("stayers").is_empty(), "{:?}", run.summary);
-    assert!(run.splits().is_empty(), "{:?}", run.summary);
+    assert!(run.splits("direct").is_empty(), "{:?}", run.summary);
 }
 
 /// Verify also counts what stays by design: here an unnamed object, a
@@ -273,7 +374,7 @@ STR(namespace legacy { enum class E { p }; using enum E; inline int z = 0; })
     let run = migrate("wp571-using-enum", main, &[("b.cpp", USER)], "", LADDERS, None);
     assert_eq!(run.stop(), "refusal_free");
     assert!(run.patch.contains("+namespace acme { void f(); }"), "{}", run.patch);
-    assert!(run.splits().is_empty(), "{:?}", run.summary);
+    assert!(run.splits("direct").is_empty(), "{:?}", run.summary);
     let [round] = rows(&run.summary, "rounds") else { panic!("{:?}", run.summary) };
     // The reader has a stale row, so it stays without a verdict.
     let publication = get_field(round, "publication").unwrap();
@@ -300,7 +401,7 @@ fn wp571_nameless_declarations_may_split() {
         let extra = [("b.cpp", other.as_str()), dep];
         let run = migrate(&format!("wp571-split-{name}"), &main, &extra, "", LADDERS, None);
         assert_eq!(run.stop(), "refusal_free", "{name}: {:?}", run.summary);
-        assert!(run.splits().is_empty(), "{name}: {:?}", run.summary);
+        assert!(run.splits("direct").is_empty(), "{name}: {:?}", run.summary);
         let moved = format!("+namespace acme {{ {declaration} int g()");
         assert!(run.patch.contains(&moved), "{name}: {}", run.patch);
         assert!(!run.patch.contains("-namespace legacy { int f()"), "{name}: {}", run.patch);
@@ -325,7 +426,7 @@ int g() { return legacy::f(); }
     let run = migrate("wp571-local", &main, &[("b.cpp", other)], "", LADDERS, None);
     assert!(!run.patch.contains("+#define"), "{}", run.patch);
     assert!(run.patch.contains("+int g() { return acme::f(); }"), "{}", run.patch);
-    let [("legacy::f()", Some(_))] = run.splits()[..] else { panic!("{:?}", run.summary) };
+    let [("legacy::f()", Some(_))] = run.splits("direct")[..] else { panic!("{:?}", run.summary) };
 
     let reads = "#include \"dep/d.h\"
 namespace legacy { static int f() { return 1; } }
@@ -338,7 +439,7 @@ int main() { return legacy::f(); }
     let run = migrate("wp571-local-twin", main, &extra, "", LADDERS, None);
     assert_eq!(run.stop(), "refusal_free");
     assert!(run.patch.contains("+int main() { return acme::f(); }"), "{}", run.patch);
-    assert!(run.splits().is_empty(), "{:?}", run.summary);
+    assert!(run.splits("direct").is_empty(), "{:?}", run.summary);
 }
 
 /// A reader lists its first rows only. The enumerators which `using enum`
@@ -378,7 +479,11 @@ fn wp571_a_read_only_definition_holds_the_owned_declaration() {
         let extra = [("b.cpp", USER), ("dep/defs.h", header)];
         let run = migrate(&format!("wp571-readonly-{name}"), &main, &extra, "", LADDERS, None);
         assert_eq!(run.stop(), "base_verified", "{name}");
-        assert!(run.patch.is_empty() && run.splits().is_empty(), "{name}: {:?}", run.summary);
+        assert!(
+            run.patch.is_empty() && run.splits("direct").is_empty(),
+            "{name}: {:?}",
+            run.summary
+        );
         assert_eq!(run.side("stayers").len(), 1);
         run.sides_agree();
         let [round] = rows(&run.summary, "rounds") else { panic!("{:?}", run.summary) };
