@@ -2966,10 +2966,9 @@ is *rejected* when its post-image does not parse, or when it has a `changed`,
 `removed` or `added` finding outside the outcome tier. Derived and
 indeterminate findings and residue remain report evidence. The gate also
 repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md)
-even when every reader accepts independently. A difference on a nomination (a using-directive or a namespace
-alias, by Kiln's key kind) is never waived by verify: what a nomination brings
-into lookup reaches readers the comparison does not see
-(`revisit7/s2-using-directive`). WP-255: Kiln's directive witnesses
+even when every reader accepts independently. Verify accepts a dropped
+pair by outcome only under `verify.md` §4 step 5 R1 (WP-492). Outside that
+tier the gate keeps its separate WP-255 test. Kiln's directive witnesses
 separate the planner's designed dropped nomination (WP-361's directive kept
 without its pair) from one that changes a lookup. A dropped nomination is
 one using-directive whose post-image reading names only a part of its
@@ -2979,8 +2978,9 @@ Its findings are *cleared* when Kiln's answer for every post-image
 directive of the key is exact and has no witness reaching a moved
 declaration (an owned entity whose key a declared rule made): nothing in
 the reader looks a moved declaration up through it.
-A reader whose only direct findings are cleared nominations is unverified.
-Outside the strict rollback above, it may be published and is counted as
+Outside the outcome tier a reader whose only direct findings are cleared
+nominations is unverified. Outside the strict rollback above, it may
+be published and is counted as
 `nomination_only` (`verify.md` §7.1 `nominations_clear`). Every other
 nomination is rejected like any other finding: a directive whose nominee
 changed (a removed and an added directive of two nominees), a namespace alias, a directive with witnesses

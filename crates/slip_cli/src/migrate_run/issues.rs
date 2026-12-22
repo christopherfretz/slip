@@ -8,7 +8,7 @@ use slip_verify::run::Report;
 use slip_verify::run::migration::{MigrationReason, MigrationReport};
 use slip_verify::spelling::Outcome;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Source {
     Made { file: Vec<u8>, key: Digest },
     Spelling { file: usize, lo: u64, hi: u64, key: Digest },

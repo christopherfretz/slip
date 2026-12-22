@@ -956,3 +956,80 @@ fn wp476_bank_keeps_an_unpinned_hold_and_credits_only_spare() {
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { int spare; }"), "{patch}");
 }
+
+#[test]
+fn wp553_second_pass_and_flat_gate_project_the_same_shifted_opener() {
+    // The two shared.h edits need different passes. At the same time
+    // m.cpp shortens the namespace by two bytes before the group that
+    // c.cpp skips through the read-only chain. Its opener is already
+    // shifted for pass 2, but the flat gate projects it from T(0).
+    let root = test_root("wp553-pass-opener");
+    let hook = "#ifdef WRITE_HOOK
+namespace legacy { inline int hook(){return 2;} }
+#endif
+#ifndef Y_H
+#include \"dep/nested.h\"
+#endif
+";
+    let command = |shadow: &str| {
+        format!(
+            "{TEMPLATE}\nnamespace legacy {{ inline int* h(){{return nullptr;}} }}\nnamespace sub {{ namespace acme {{{shadow}}}\n#include \"shared.h\"\n}}\n"
+        )
+    };
+    let source = format!("#define WRITE_HOOK 1\n#include \"hook.h\"\n{}", command(""));
+    let b = command(" int h(); ");
+    let run = |options: &[&str]| {
+        run_with_options(
+            &root,
+            "5",
+            &source,
+            "",
+            &[
+                ("b.cpp", &b),
+                ("c.cpp", "#define Y_H 1\n#include \"dep/d.h\"\nint user2(){return 2;}\n"),
+                ("shared.h", SHARED),
+                ("hook.h", hook),
+                ("dep/d.h", "#include \"../hook.h\"\n"),
+                ("dep/nested.h", "// dependency\n"),
+            ],
+            &[options, &["--no-old-spelling-aliases"]].concat(),
+        )
+    };
+    let one = run(&["--site-ladders"]);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace acme { inline int hook()"), "{patch}");
+    assert!(patch.contains("FUN(::acme::h())") && !patch.contains("+#define FUN"));
+    let result = run(TWO);
+    let [first, second] = rows(&result, "rounds") else { panic!("{result:?}") };
+    let [a, b] = rows(&result, "passes") else { panic!() };
+    assert_eq!(get_str(a, "state"), Some("banked"));
+    assert_eq!(get_str(b, "state"), Some("banked"));
+    assert_eq!(get_u64(b, "movers_gained"), Some(1));
+
+    // Pass 1 is based on T(0). Both readings give identical judgments.
+    let original = &rows(&one, "rounds")[0];
+    for key in ["publication", "site_ladders"] {
+        assert_eq!(first.get(key), original.get(key), "{key}");
+    }
+    let gate = second.get("publication").unwrap();
+    assert!(get_u64(gate, "verify_round") > get_u64(b, "judge_round"));
+    assert!(rows(gate, "rejected").is_empty() && rows(&result, "replays").is_empty());
+    for summary in [&one, &result] {
+        let [carried] = rows(summary, "carried_pending") else { panic!("{summary:?}") };
+        assert_eq!(carried.get("observer"), unit(summary, "/c.cpp").get("observer"));
+        let place = carried.get("place").unwrap();
+        assert!(get_str(place, "file").unwrap().ends_with("/hook.h"));
+        assert_eq!(get_u64(place, "line"), Some(4));
+        assert!(rows(summary, "refutations").is_empty());
+    }
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+#define FUN ::acme::f"));
+    assert!(patch.contains("+namespace acme { inline int hook()"));
+    wp343_compile_image(
+        "wp553-pass-opener",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "b.cpp", "c.cpp"],
+        &patch,
+    );
+}
