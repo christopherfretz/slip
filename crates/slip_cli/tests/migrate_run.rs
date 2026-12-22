@@ -2593,6 +2593,8 @@ mod wp571_judge;
 mod wp571_split;
 #[path = "migrate_run/wp579_heads.rs"]
 mod wp579_heads;
+#[path = "migrate_run/zz_declaring_heads.rs"]
+mod zz_declaring_heads;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
