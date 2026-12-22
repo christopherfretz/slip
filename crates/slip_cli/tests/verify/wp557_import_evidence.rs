@@ -6,19 +6,32 @@ use slip_exec::store::{Access, Store};
 use super::wp504_ctor_errors::wp504_overlay;
 use super::*;
 
-const DEFS: &str = "struct Name { int m(); static const int v = 1; }; \
-                    template <class T> struct Box { int m(); };";
+const DEFS: &str = "struct Name { int m(); static int s(); static const int v = 1; }; \
+                    template <class T> struct Box { int m(); }; struct S { int m(); }; \
+                    using Al = S;";
 
 /// The verdict and the stale direct count of `legacy` moved to `acme`, with
 /// `using ::acme::<name>;` left in `legacy` and `body` there as its reader.
 /// The tree form and the overlay form walk the post-image separately, so both
 /// are run and must agree.
 fn verdict(tag: &str, name: &str, body: &str, rest: &str, kept: &str) -> (String, u64) {
+    verdict_with(tag, name, body, (rest, rest), kept)
+}
+
+/// As `verdict`, with the text after the reader for each side.
+fn verdict_with(
+    tag: &str,
+    name: &str,
+    body: &str,
+    (pre_rest, post_rest): (&str, &str),
+    kept: &str,
+) -> (String, u64) {
     let f = Fixture::new(&format!("wp557-{tag}"));
-    let user = format!("namespace legacy {{ {body} }}\n{rest}\n");
-    let pre = format!("namespace legacy {{ {DEFS} }}\n{user}");
+    let user = format!("namespace legacy {{ {body} }}\n");
+    let pre = format!("namespace legacy {{ {DEFS} }}\n{user}{pre_rest}\n");
     let post = format!(
-        "namespace acme {{ {DEFS} }}\nnamespace legacy {{ using ::acme::{name}; }}\n{user}"
+        "namespace acme {{ {DEFS} }}\nnamespace legacy {{ using ::acme::{name}; }}\n\
+         {user}{post_rest}\n"
     );
     let path = f.write("s/m.cpp", &pre);
     f.write("post/m.cpp", &post);
@@ -31,19 +44,24 @@ fn verdict(tag: &str, name: &str, body: &str, rest: &str, kept: &str) -> (String
              created legacy::<using ::acme::{name}>\ncreated legacy::<shadow acme::{name}>\n"
         ),
     );
+    both_forms(&f, &plan, &path, &pre, &post)
+}
+
+/// The outcome of `move.txt` through the tree form, which the overlay form must repeat.
+fn both_forms(f: &Fixture, plan: &str, path: &str, pre: &str, post: &str) -> (String, u64) {
     let mut dirs = Vec::new();
-    let mut args = image(&f, &mut dirs);
+    let mut args = image(f, &mut dirs);
     let mut options = args.clone();
     options.extend(["--owned", "s"]);
-    let declared = declare(&f, &plan, "move.txt", &options);
+    let declared = declare(f, plan, "move.txt", &options);
     assert_eq!(declared.code(), Some(0), "{declared:?}");
     args.extend(["--declared", "d.decl"]);
-    let tree = outcome(&f, &plan, &args);
+    let tree = outcome(f, plan, &args);
     let store = Store::open(&f.path("store"), Access::Shared).unwrap();
-    let (overlay, _) = wp504_overlay::publish(&store, &path, &pre, &post);
+    let (overlay, _) = wp504_overlay::publish(&store, path, pre, post);
     drop(store);
     let overlay = overlay.to_string();
-    assert_eq!(outcome(&f, &plan, &["--overlay", &overlay, "--declared", "d.decl"]), tree, "{tag}");
+    assert_eq!(outcome(f, plan, &["--overlay", &overlay, "--declared", "d.decl"]), tree);
     tree
 }
 
@@ -103,4 +121,63 @@ fn wp557_dependent_member_qualifier_does_not_hide_another_use() {
         let got = verdict(tag, "Name", &body, OWN_NAME, "legacy::D");
         assert_eq!(got, ("verified".to_owned(), 0), "{tag}");
     }
+}
+
+/// Limit (`docs/requests/kiln-workarounds.md` row 122). `Name::m()` in a class
+/// with a dependent base may call a member of an implicit `this`. `Name` is
+/// looked up where it is written, and no compiler takes the file without the
+/// import, but Kiln answers `DependentMemberQualifier` as for `this->Name::m()`.
+/// A name that needs no object keeps its evidence.
+#[test]
+fn wp557_qualifier_of_an_implicit_member_access_is_reported_stale() {
+    for (tag, value, want) in [
+        ("implicit-function", "Name::m()", ("not_verified", 2)),
+        ("implicit-static", "Name::s()", ("verified", 0)),
+        ("implicit-value", "Name::v", ("verified", 0)),
+    ] {
+        let body = format!("template <class T> struct D : T {{ int g() {{ return {value}; }} }};");
+        let (verdict, stale) = verdict(tag, "Name", &body, "", "legacy::D");
+        assert_eq!((verdict.as_str(), stale), want, "{tag}");
+    }
+}
+
+/// Limit (the same row). Kiln records no route for a destructor name on a
+/// dependent object, so nothing shows that it uses the import. An alias is
+/// needed when the template is instantiated.
+#[test]
+fn wp557_destructor_name_on_a_dependent_object_is_reported_stale() {
+    for (tag, name, call, rest) in [
+        ("destructor", "Name", "x->~Name()", ""),
+        ("destructor-alias", "Al", "x->~Al()", "template struct legacy::D<acme::S>;"),
+    ] {
+        let body = format!("template <class T> struct D {{ void g(T *x) {{ {call}; }} }};");
+        let pre_rest = rest.replace("acme::", "legacy::");
+        let got = verdict_with(tag, name, &body, (&pre_rest, rest), "legacy::D");
+        assert_eq!(got, ("not_verified".to_owned(), 2), "{tag}");
+    }
+}
+
+/// Only the answer `DependentMemberQualifier` takes the evidence away. Kiln
+/// refuses to respell an imported scoped enumerator for another reason, and
+/// its use is a use.
+#[test]
+fn wp557_imported_scoped_enumerator_is_used() {
+    let f = Fixture::new("wp557-enumerator");
+    let source = |ns: &str, import: &str, name: &str| {
+        format!(
+            "namespace {ns} {{ enum class EC {{ x }}; }}\n\
+             namespace legacy {{ {import} int g() {{ return int({name}); }} }}\n"
+        )
+    };
+    let (pre, post) = (source("legacy", "", "EC::x"), source("acme", "using ::acme::EC::x;", "x"));
+    let path = f.write("s/m.cpp", &pre);
+    f.write("post/m.cpp", &post);
+    f.db(&["m.cpp"]);
+    let plan = f.parse();
+    f.write(
+        "move.txt",
+        "relocate legacy => :: acme\nkept legacy::g()\n\
+         created legacy::<using ::acme::EC::x>\ncreated legacy::<shadow acme::EC::x>\n",
+    );
+    assert_eq!(both_forms(&f, &plan, &path, &pre, &post), ("verified".to_owned(), 0));
 }

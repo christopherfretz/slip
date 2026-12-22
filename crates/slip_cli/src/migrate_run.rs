@@ -3430,9 +3430,7 @@ fn record_proposals(
     for site in sites {
         let kind = site.proposal.split_whitespace().next().unwrap_or("");
         let target = (site.path.as_slice(), u64::from(site.lo), u64::from(site.hi));
-        if let Some(residue) = residue.as_deref_mut()
-            && site.concerns().next().is_some()
-        {
+        if let Some(residue) = residue.as_deref_mut() {
             residue
                 .expected
                 .entry((site.path.clone(), target.1, target.2))

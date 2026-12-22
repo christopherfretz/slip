@@ -5804,8 +5804,14 @@ it is looked up in the object's class when the template is instantiated
 (`[basic.lookup.qual.general]`). Kiln's requalification answer
 (`DependentMemberQualifier`) says which names these are; without a
 preprocessing record to ask it with, no unqualified qualifier or type name
-is evidence. An import that only the fallback of such a lookup uses is
-reported stale.
+is evidence.
+
+Three uses of an import are therefore reported stale, which can only refuse
+a plan: the fallback of such a lookup, when the object's class has no such
+name; the first name of a member access without a written object in a class
+with a dependent base (`Name::m()`, `Name::d`), which is looked up where it
+is written but gets the same Kiln answer; and a destructor name on a
+type-dependent object (`x->~Name()`), for which Kiln records no route.
 
 The run groups sightings by rule and both keys. For a sighting to count,
 comparison must have consumed both created exemptions. The pair is used
