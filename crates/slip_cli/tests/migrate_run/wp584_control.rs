@@ -226,6 +226,52 @@ fn stopped_by_verify_alone(run: &Run, name: &str) {
     assert_eq!(unverified.get("observer"), reader.get("observer"), "{name}");
 }
 
+/// `g` calls an operator through a directive, in the bound of a
+/// variable-length array. The digest does not support that type, so verify
+/// cannot decide `g`.
+fn bound(name: &str, hidden: &str) -> Run {
+    let header = "enum U { u0, u1 };
+namespace legacy { namespace sys {
+inline int operator+(U, U) { return 7; }
+inline int f() { return 1; }
+} }
+";
+    let main = format!(
+        "#include \"a.h\"
+namespace legacy {{ namespace w {{ {hidden}
+int g() {{ using namespace sys; return sizeof(char[u0 + u0 + 1]) == 8 ? 7 : 50; }}
+}} }}
+int main() {{ return legacy::w::g(); }}
+"
+    );
+    let options = ["--judged-control", "--from", "legacy::sys", "--to", "legacy::msys"];
+    migrate(&format!("wp584-bound-{name}"), &main, &[("a.h", header)], "", &options, None)
+}
+
+/// Verify's only answer is that it cannot decide.
+fn undecided(run: &Run, name: &str) {
+    let left = unpublished(&run.summary, &run.patch, "/m.cpp");
+    assert!(left.iter().all(|row| *row == ("unverified", false)), "{name}: {left:?}");
+    let c = control(&run.summary);
+    let [reader] = rows(c, "stopped_by_verify_alone") else { panic!("{name}: {c:?}") };
+    let kinds: Vec<_> = rows(reader, "rows").iter().map(|r| get_str(r, "kind")).collect();
+    assert!(kinds.contains(&Some("Indeterminate")), "{name}: {kinds:?}");
+}
+
+/// Why an undecided reader is rejected. The directive's new spelling finds
+/// `w::msys`, so the operator is lost: 7 before the move and 50 after it.
+#[test]
+fn wp584_a_changed_answer_that_verify_cannot_decide_is_not_published() {
+    undecided(&bound("wrong", "namespace msys { }"), "wrong");
+}
+
+/// A STATED LIMIT, not wanted behaviour, and the price of the rule above.
+/// Without `w::msys` the image is right, and the reader is undecided too.
+#[test]
+fn wp584_limit_a_right_image_that_verify_cannot_decide_is_not_published() {
+    undecided(&bound("right", ""), "right");
+}
+
 const UNRELATED: &str = "namespace legacy { int unrelated() { return 0; } }\n";
 
 fn c_linkage(name: &str, otherwise: u8) -> Run {
@@ -358,4 +404,38 @@ namespace depns { void consume(int); }
     assert!(get_str(reader, "main").unwrap().ends_with("/b.cpp"));
     assert_eq!(get_str(reader, "reasons"), Some("ownership"));
     assert_eq!(reader.get("accepted"), Some(&Value::Bool(true)));
+}
+
+/// A STATED LIMIT, not wanted behaviour. The string of a macro argument
+/// changes its spelling with the move. If the call that takes it depends on
+/// a template parameter, its conversion is only decided at instantiation, and
+/// verify does not accept the change. The ladder loop publishes with the old
+/// spelling and an alias for it. The twin's call does not depend on the
+/// parameter, and its string may change.
+#[test]
+fn wp584_limit_a_string_in_a_dependent_call_is_not_published() {
+    let main = |callee: &str| {
+        format!(
+            "namespace legacy {{ struct S {{ const char *p; S(const char *q) : p(q) {{}} }}; }}
+int rep(const char *, int x) {{ return x; }}
+#define ONE(x) rep(#x, x)
+template <class HE> int hw(legacy::S s) {{ return s.p[0]; }}
+template <class T> struct P {{ int run() {{ return ONE({callee}(legacy::S(\"123\"))); }} }};
+int main() {{ return P<int>().run(); }}
+"
+        )
+    };
+    let run = |name: &str, callee: &str, mode| migrate(name, &main(callee), &[], "", mode, None);
+    let dependent = run("wp584-string-dependent", "hw<T>", JUDGED);
+    let left = unpublished(&dependent.summary, &dependent.patch, "/m.cpp");
+    assert!(left.iter().any(|(why, _)| *why == "finding"), "{left:?}");
+
+    let ladder = run("wp584-string-ladder", "hw<T>", &["--site-ladders"]);
+    assert_eq!(ladder.stop(), "refusal_free", "{:?}", ladder.summary);
+    assert!(ladder.patch.contains("using ::acme::S;"), "{}", ladder.patch);
+    assert!(!ladder.patch.contains("acme::S(\"123\")"), "{}", ladder.patch);
+
+    let twin = run("wp584-string-twin", "hw<int>", JUDGED);
+    assert_eq!(get_str(control(&twin.summary), "stop"), Some("published"));
+    assert!(twin.patch.contains("acme::S(\"123\")"), "{}", twin.patch);
 }
