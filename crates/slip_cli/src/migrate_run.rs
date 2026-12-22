@@ -1014,6 +1014,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             // complete physical stay set for a shared definition.
             pass.bodies(table, &rule.to[0], |key| fold_out.stay_set.contains(key))?;
             let mut projection = pass.finish(&offers, &tally);
+            if let (Some(frame), Some(prior)) = (frames.last(), &bank) {
+                projection.banked_anchors =
+                    frame.creations.anchor_slots(&prior.flat, &prior.overlay);
+            }
             projection.lookup_points(table);
             if let Some(dir) = &a.rounds_dir {
                 write_file_atomic(
@@ -1935,7 +1939,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     // ----- Phase 3: final overlay, patch, VFS overlay, DECL, summary ---------
     // A replay may discard a previously banked insertion. Count only
-    // imports in the declaration of the published image.
+    // anchors in the declaration of the published image.
     namespace_anchors.retain(|_, anchor| {
         anchor.created.iter().all(|k| {
             final_declared.as_ref().map_or_else(

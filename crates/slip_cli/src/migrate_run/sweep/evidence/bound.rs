@@ -185,7 +185,7 @@ fn run(case: &Case, coverage: &mut Coverage) {
             continue;
         }
         let t = &mut p.trace;
-        t.replacement = t.ledger.audit.decide(&mut t.decisions, &pins, &blame, &p.ladders);
+        t.replacement = t.ledger.audit.decide(&mut t.decisions, round, &pins, &blame, &p.ladders);
         p.save_best(&pins, &blame, &table, &live);
         if round >= case.limit {
             p.trace.replacement = None;
@@ -215,6 +215,7 @@ fn run(case: &Case, coverage: &mut Coverage) {
         }
         let t = &mut p.trace;
         if let Some(target) = t.ledger.audit.next_batch(&mut t.decisions, &pins) {
+            let half = !t.decisions.schedule.running.as_ref().unwrap().retry;
             // A repeated queue entry would increase B as well as the
             // judgment count. Each half and deferred retry is unique.
             assert!(

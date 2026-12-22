@@ -132,7 +132,8 @@ impl Projection {
                 request.skip("namespace_anchor", reason);
                 // A simultaneous repair can restore the original view.
                 // Judge it once before pinning any known opening members.
-                request.recheck = request.members.values().any(|keys| !keys.is_empty());
+                request.recheck = reason == "banked_anchor"
+                    || request.members.values().any(|keys| !keys.is_empty());
                 if !request.recheck {
                     request.skip("hard_pin", "opening_unknown");
                 }
@@ -224,6 +225,11 @@ impl Projection {
         text.push_str(&"} ".repeat(path.len()));
         text.pop();
         let slot = Insertion { path: r.path.clone(), at: extent.0, side: Side::Before, rank: 2 };
+        // A simultaneous rollback may already have restored the opening
+        // supplied at this directive by the previous image. Compare it again.
+        if self.restored_anchor(&slot, &created) {
+            return Err("banked_anchor");
+        }
         let token = TokenRange { lo: extent.0, hi: first.token_end };
         if !self.ladders.insert_repair(&[(slot.clone(), token, text.as_bytes().to_vec())], key) {
             return Err("no_free_anchor");
@@ -232,5 +238,46 @@ impl Projection {
             Site::Insert(slot),
             Anchor { origin: at.clone(), namespace: MigrateRule::format_path(path), text, created },
         ))
+    }
+
+    fn restored_anchor(&self, slot: &Insertion, created: &BTreeSet<Digest>) -> bool {
+        let Some((lo, keys)) = self.banked_anchors.get(&Site::Insert(slot.clone())) else {
+            return false;
+        };
+        keys == created && !self.ladders.sites.iter().any(|(at, ladder)| {
+            ladder.number() != 0
+                && matches!(at, Site::Range(r) if r.path == slot.path && r.lo < slot.at && r.hi > *lo)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slip_reduce::ladder::{Piece, Proposal};
+
+    #[test]
+    fn wp518_banked_opening_must_match_the_entire_path_and_survive_the_current_choices() {
+        let path = b"/shared.h".to_vec();
+        let mut slot = Insertion { path: path.clone(), at: 42, side: Side::Before, rank: 2 };
+        let inner = Digest([1; 32]);
+        let outer = Digest([2; 32]);
+        let keys = BTreeSet::from([inner, outer]);
+        let opening = site(&path, 12, 18);
+        let mut sweep = Sweep::default();
+        sweep.proposals.add(Proposal {
+            site: opening.clone(),
+            rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
+            subjects: vec![outer],
+            unit: vec![],
+        });
+        let mut p = sweep.finish(&Offers::default(), &ContestTally::default());
+        p.banked_anchors.insert(Site::Insert(slot.clone()), (2, keys.clone()));
+        assert!(!p.restored_anchor(&slot, &keys));
+        p.ladders.undo(&opening);
+        assert!(p.restored_anchor(&slot, &keys));
+        assert!(!p.restored_anchor(&slot, &BTreeSet::from([outer])));
+        slot.at += 1;
+        assert!(!p.restored_anchor(&slot, &keys));
     }
 }

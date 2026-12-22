@@ -360,7 +360,6 @@ pub(super) struct ResultOfPass {
     pub created: BTreeSet<Digest>,
     pub aliases: BTreeSet<[Digest; 2]>,
     pub anchors: BTreeMap<Site, anchors::Anchor>,
-
     pub created_units: BTreeSet<(Digest, Digest)>,
     pub stop: String,
     pub pins: BTreeSet<Digest>,
@@ -447,6 +446,7 @@ pub(super) struct Projection {
     missing_view: BTreeMap<Site, Site>,
     directive_skips: BTreeMap<Site, BTreeSet<Digest>>,
     nomination_votes: BTreeMap<Site, BTreeSet<Digest>>,
+    pub banked_anchors: BTreeMap<Site, (u64, BTreeSet<Digest>)>,
     nominations: BTreeMap<Site, BTreeSet<directives::Choice>>,
     guards: BTreeMap<Site, (Digest, String)>,
     shared_writes: BTreeSet<Digest>,

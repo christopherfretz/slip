@@ -267,6 +267,42 @@ fn deferred_solo() -> Projection {
 }
 
 #[test]
+fn wp522_ordinary_solo_checkpoint_starts_at_the_deferring_judgment() {
+    let p = deferred_solo();
+    assert!(p.trace.decisions.isolated());
+    let rows = p.trace.decisions.schedule(2, false).expect("running solo has a row");
+    let [row] = rows.as_array().unwrap() else { panic!("{rows:?}") };
+    assert_eq!(row.get("elements"), Some(&Value::Array(vec![json_u64(0)])));
+    assert_eq!(row.get("split_pass"), Some(&json_u64(2)));
+    assert_eq!(row.get("scheduled_pass"), Some(&json_u64(3)));
+    assert_eq!(row.get("latest_pass"), Some(&json_u64(4)));
+    assert_eq!(row.get("reason"), Some(&Value::Str("deferred".into())));
+}
+
+#[test]
+fn wp522_ordinary_costly_solo_gets_no_second_deferral() {
+    let mut p = deferred_solo();
+    let (table, _) = fixture();
+    let mut base = image(2, &[HELD, B]);
+    base.accepted.insert(FIRST);
+    let mut retry = image(3, &[HELD, A, PEER, B]);
+    assert_eq!(p.trace.replacement.take(), Some(retry.pins.clone()));
+    retry.rejected.insert(FIRST);
+    let mut blame = blame::Round::default();
+    blame.first.insert(FIRST, blame::Target::Unedited(neighbour()));
+    judge(&mut p, &table, &base, &retry, blame);
+    let audit = &mut p.trace.ledger.audit;
+    let solo = &audit.elements[0];
+    assert_eq!(solo.harmed, BTreeSet::from([FIRST]));
+    assert!(solo.signals.helped.is_empty());
+    assert_eq!(solo.state, "accepted");
+    assert_eq!(solo.reapplied, 1);
+    assert!(p.trace.replacement.is_none());
+    assert!(p.trace.decisions.schedule(3, false).is_none());
+    assert!(audit.next_batch(&mut p.trace.decisions, &base.pins).is_none());
+}
+
+#[test]
 fn wp522_ordinary_solo_retry_cannot_introduce_a_forwarder() {
     let (mut previous, table, at, live) = physical_tests::wrap_and_forwarder();
     let rule = MigrateRule::parse("legacy", "acme").unwrap();

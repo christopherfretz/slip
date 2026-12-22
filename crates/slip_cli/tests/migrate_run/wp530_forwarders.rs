@@ -58,7 +58,7 @@ fn provenance(summary: &Value, origins: &[(u64, &[Digest])]) {
 
 // Check each stored image before inspecting the final publication.
 // Replay can otherwise hide an incorrect intermediate declaration.
-fn bank(store: &Store, pass: &Value, keys: &[Digest]) -> ImageObject {
+pub(super) fn bank(store: &Store, pass: &Value, keys: &[Digest]) -> ImageObject {
     assert_eq!(get_str(pass, "state"), Some("banked"), "{pass:?}");
     let raw = store.read_object(Object::Image, &id(pass, "image")).unwrap().unwrap();
     let bank = ImageObject::from_bytes(&raw).unwrap();

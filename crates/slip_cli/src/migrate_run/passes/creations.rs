@@ -31,12 +31,7 @@ impl Creations {
             if !keys.contains(&key) || !live(flat, pass, site) {
                 continue;
             }
-            let mut units = links.iter().filter(|(k, _)| *k == key).map(|&(_, unit)| unit);
-            let Some(unit) = units.next().filter(|_| units.next().is_none()) else {
-                return Err(format!(
-                    "pass {pass}: no unique post-image unit for created key {key}"
-                ));
-            };
+            let unit = observed_unit(pass, repair, key, links)?;
             if let Some((other, source)) = self.0.iter().find(|(k, s)| s.unit == unit || **k == key)
                 && (*other != key || source.unit != unit)
             {
@@ -51,6 +46,43 @@ impl Creations {
             return Err(format!("pass {pass}: no insertion for created key {key}"));
         }
         Ok(self)
+    }
+
+    /// Translate live anchor slots to the directive offsets in the next input.
+    /// A cancelled insertion, or text with mixed origins, proves no opening.
+    pub fn anchor_slots(
+        &self,
+        set: &EditSet,
+        overlay: &slip_model::Overlay,
+    ) -> BTreeMap<Site, (u64, BTreeSet<Digest>)> {
+        let mut slots = BTreeMap::new();
+        let Some(flat) = &set.flat else { return slots };
+        let mut sources = BTreeMap::<_, BTreeSet<_>>::new();
+        for (&key, source) in &self.0 {
+            if source.repair == "namespace_anchor" {
+                sources.entry((source.pass, source.site.clone())).or_default().insert(key);
+            }
+        }
+        if sources.is_empty() {
+            return slots;
+        }
+        for (edit, row) in set.edits.iter().zip(&flat.provenance) {
+            let [origin] = row.origins.as_slice() else { continue };
+            if edit.lo != edit.hi || origin.insertion.is_none() {
+                continue;
+            }
+            let site = physical(set, *origin);
+            let Some(keys) = sources.get(&(origin.pass, site.clone())) else { continue };
+            let Site::Insert(mut slot) = site else { continue };
+            let Some(i) = overlay.find(&slot.path) else { continue };
+            if let Some(span) =
+                overlay.files[i].spans.iter().find(|s| s.pre_lo == edit.lo && s.pre_hi == edit.hi)
+            {
+                slot.at = span.post_hi;
+                slots.insert(Site::Insert(slot), (span.post_lo, keys.clone()));
+            }
+        }
+        slots
     }
 
     pub fn retain_live(&mut self, flat: &EditSet) {
@@ -99,6 +131,31 @@ impl Creations {
             fields.push(("created_units".into(), Value::Array(rows)));
         }
     }
+}
+
+fn observed_unit(
+    pass: u64,
+    repair: &str,
+    key: Digest,
+    links: &BTreeSet<(Digest, Digest)>,
+) -> Result<Digest, String> {
+    // The inverse rule can give the moved namespace this same ruled key.
+    // A reopening keeps the original path, so require its unmapped entity
+    // on the judged image even when the moved entity is also present.
+    if repair == "namespace_anchor" {
+        return links
+            .iter()
+            .find(|&&(k, unit)| k == key && unit == key)
+            .map(|&(_, unit)| unit)
+            .ok_or_else(|| {
+                format!("pass {pass}: no unmapped post-image namespace for anchor key {key}")
+            });
+    }
+    let mut units = links.iter().filter(|(k, _)| *k == key).map(|&(_, unit)| unit);
+    let Some(unit) = units.next().filter(|_| units.next().is_none()) else {
+        return Err(format!("pass {pass}: no unique post-image unit for created key {key}"));
+    };
+    Ok(unit)
 }
 
 // Cancelled origins are history only. File indices can change at every composition.
@@ -211,6 +268,56 @@ mod tests {
         };
         let next = OverlayFile { path, pre: banked, post: banked, spans: vec![] };
         (Creations([(KEY, source)].into()), flat, prior, next)
+    }
+
+    #[test]
+    fn wp518_anchor_requires_the_observed_original_namespace_and_a_live_slot() {
+        use crate::migrate_run::{repairs::Trials, sweep::anchors::Anchor};
+        let (created, mut flat, _, _) = import();
+        let mut trials = Trials::default();
+        let slot = created.0[&KEY].site.clone();
+        flat.edits[0].pieces = vec![Piece::Literal(b"namespace legacy {} ".to_vec())];
+        trials.anchors.insert(
+            slot.clone(),
+            Anchor {
+                origin: slot,
+                namespace: "legacy".into(),
+                text: "namespace legacy {}".into(),
+                created: [KEY].into(),
+            },
+        );
+        let advance = |set: &EditSet, links: &BTreeSet<_>| {
+            Creations::default().advance(1, set, &trials, &[KEY].into(), links)
+        };
+        // The moved entity alone has the same ruled key. No missing row
+        // can be inferred from the advertised key or from the insertion.
+        for links in [BTreeSet::new(), [(KEY, UNIT)].into()] {
+            assert_eq!(
+                advance(&flat, &links).err(),
+                Some(format!("pass 1: no unmapped post-image namespace for anchor key {KEY}"))
+            );
+        }
+        let both = [(KEY, KEY), (KEY, UNIT)].into();
+        assert_eq!(advance(&flat, &both).unwrap().units(), [KEY].into());
+        let history = flat.flat.as_mut().unwrap();
+        history.cancelled.append(&mut history.provenance);
+        flat.edits.clear();
+        assert_eq!(
+            advance(&flat, &both).err(),
+            Some(format!("pass 1: no insertion for created key {KEY}"))
+        );
+    }
+
+    #[test]
+    fn wp518_imports_still_require_a_unique_post_image_unit() {
+        for repair in ["old_spelling_alias", "forwarder"] {
+            let linked = |links| observed_unit(1, repair, KEY, &links);
+            assert_eq!(linked([(KEY, UNIT)].into()).unwrap(), UNIT);
+            assert_eq!(
+                linked([(KEY, KEY), (KEY, UNIT)].into()).err(),
+                Some(format!("pass 1: no unique post-image unit for created key {KEY}"))
+            );
+        }
     }
 
     #[test]

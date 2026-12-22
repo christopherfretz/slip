@@ -388,6 +388,7 @@ impl Projection {
 
 #[cfg(test)]
 mod tests {
+    mod widening;
     use super::*;
     use slip_reduce::ladder::{Piece, Proposal, Rung};
 

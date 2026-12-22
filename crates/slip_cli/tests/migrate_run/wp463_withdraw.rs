@@ -546,3 +546,30 @@ fn wp518_widening_repeats_until_the_next_reader_accepts() {
         &["b.cpp", "bridge.h", "c.cpp", "e.cpp", "inner.h", "lib.h", "m.cpp"],
     );
 }
+
+#[test]
+fn wp518_sweep_bound_includes_rejected_withdrawals_and_restorations() {
+    let root = test_root("wp518-retry-bound");
+    let mut files = SPLIT_INPUTS.to_vec();
+    files.push(("d.cpp", INDEPENDENT));
+    let result = run_with_options(
+        &root,
+        "1",
+        SPLIT_WRITER,
+        "stay legacy::fixed\n",
+        &files,
+        &["--site-ladders", "--passes", "2"],
+    );
+    let ladder = rounds_of(&result)[0].get("site_ladders").unwrap();
+    let [first, second] = rows(ladder.get("withdrawal").unwrap(), "events") else { panic!() };
+    assert_eq!(get_str(first, "state"), Some("reverted"));
+    assert_eq!(second.get("widened_from"), first.get("element"));
+    assert_eq!(rows(ladder, "sites").len(), 15);
+    assert_eq!(get_u64(ladder, "plan_movers"), Some(7));
+    assert_eq!(rows(&result, "units").len(), 4);
+    // The first pass has the largest inventory. Each new file consumes a
+    // site. One final trial and restoration may end without a larger set.
+    let extra = 2 * (15 + 1);
+    let withdrawal = 1 + extra + 15 + 7 + 15 * 4;
+    assert_eq!(get_u64(&result, "sweep_bound"), Some(1 + 2 * (1 + 1 + withdrawal) + 2));
+}
