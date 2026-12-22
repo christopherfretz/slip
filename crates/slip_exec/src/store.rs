@@ -49,7 +49,8 @@ use slip_model::container::{Reader, TRAILER_LEN};
 use slip_model::declared::Declared;
 use slip_model::hash::content_digest;
 use slip_model::{
-    Digest, EditSet, Overlay, Phase, Plan, RunRecord, Shard, Transform, TransformResult, formats,
+    Digest, EditSet, ImageObject, Overlay, Phase, Plan, RunRecord, Shard, Transform,
+    TransformResult, formats,
 };
 
 /// The text of `VERSION`: 2 since the lock is taken through claims and
@@ -657,6 +658,43 @@ pub struct Store {
     inner: Arc<Inner>,
 }
 
+/// A judge run's optional cache of completed verification pre-images.
+#[derive(Debug)]
+pub struct VerifyPre<'a> {
+    store: &'a Store,
+    dir: PathBuf,
+}
+
+impl VerifyPre<'_> {
+    /// Publish the completed pre-image of a verify job atomically. The
+    /// trailer binds the whole snapshot to the request, so moving a valid
+    /// entry under another key or truncating it is a cache miss.
+    /// Return the published byte count, including the trailer.
+    pub fn publish(&self, key: &Digest, mut snapshot: Vec<u8>) -> Result<u64> {
+        let sum = verify_pre_digest(key, &snapshot);
+        snapshot.extend_from_slice(sum.as_bytes());
+        self.store.inner.publish(&self.dir.join(key.to_string()), &snapshot)?;
+        Ok(snapshot.len() as u64)
+    }
+
+    /// Read a complete, matching entry only. Missing and damaged entries
+    /// both fall back to a new front-end run.
+    pub fn read(&self, key: &Digest) -> Result<Option<Vec<u8>>> {
+        let path = self.dir.join(key.to_string());
+        let Some(mut bytes) = read_optional(&path)? else { return Ok(None) };
+        let Some(end) = bytes.len().checked_sub(32) else { return Ok(None) };
+        if verify_pre_digest(key, &bytes[..end]).as_bytes() != &bytes[end..] {
+            return Ok(None);
+        }
+        bytes.truncate(end);
+        Ok(Some(bytes))
+    }
+}
+
+fn verify_pre_digest(key: &Digest, snapshot: &[u8]) -> Digest {
+    slip_model::hash::Hasher::new().update(key.as_bytes()).update(snapshot).finalize()
+}
+
 impl Drop for Store {
     fn drop(&mut self) {
         self.inner.clean();
@@ -959,6 +997,27 @@ impl Store {
     /// (not validated: the caller decodes it and fails closed on corruption).
     pub fn read_existing(&self, declared: &Digest) -> Result<Option<Vec<u8>>> {
         read_optional(&self.existing_path(declared))
+    }
+
+    /// Enable snapshots for a judge that can run more than one pass.
+    /// Only the exclusive opener can opt in. Its ordinary scratch cleanup
+    /// removes the directory on close, including signal cleanup. A new
+    /// lock gets a new nonce even if the process id is reused.
+    pub fn enable_verify_pre(&self) -> Option<PathBuf> {
+        let nonce = self.inner.lock.as_ref()?.nonce;
+        let dir = self.scratch_dir().ok()?.join(format!("verify-pre-{nonce}"));
+        fs::create_dir_all(&dir).ok()?;
+        Some(dir)
+    }
+
+    /// Find the active run's scratch cache. A worker cannot opt itself
+    /// in by creating the directory. No lock or no opt-in means no work,
+    /// including no serialization on a cold parse.
+    pub fn verify_pre(&self) -> Option<VerifyPre<'_>> {
+        let text = fs::read(self.root().join("lock")).ok()?;
+        let LockText::Whole(pid, Some(nonce)) = lock_state(&text) else { return None };
+        let dir = self.inner.tmp_dir().join(format!("{pid}.d/verify-pre-{nonce}"));
+        dir.is_dir().then_some(VerifyPre { store: self, dir })
     }
 
     // -- shards --------------------------------------------------------------
@@ -1414,6 +1473,8 @@ pub enum Object {
     Overlay,
     /// `results/<result id>.rslt`, kind `RSLT`.
     Result,
+    /// `images/<image id>.imag`, kind `IMAG` (`spec/edits.md` §8, M4; WP-464).
+    Image,
 }
 
 impl Object {
@@ -1424,6 +1485,7 @@ impl Object {
             Object::EditSet => "edits",
             Object::Overlay => "overlays",
             Object::Result => "results",
+            Object::Image => "images",
         }
     }
 
@@ -1434,6 +1496,7 @@ impl Object {
             Object::EditSet => "edts",
             Object::Overlay => "ovly",
             Object::Result => "rslt",
+            Object::Image => "imag",
         }
     }
 
@@ -1444,6 +1507,7 @@ impl Object {
             Object::EditSet => *b"EDTS",
             Object::Overlay => *b"OVLY",
             Object::Result => *b"RSLT",
+            Object::Image => *b"IMAG",
         }
     }
 
@@ -1456,6 +1520,7 @@ impl Object {
             Object::EditSet => EditSet::VERSION,
             Object::Overlay => Overlay::VERSION,
             Object::Result => TransformResult::VERSION,
+            Object::Image => ImageObject::VERSION,
         }
     }
 }

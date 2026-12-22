@@ -132,6 +132,10 @@ int main(){return legacy::third();}
     assert_eq!(get_u64(pin, "lo"), get_u64(wrap, "lo"));
     assert_eq!(rows(pin, "keys"), rows(wrap, "keys"));
     assert_eq!(get_u64(pin, "verify_round"), get_u64(wrap, "verify_round").map(|n| n + 1));
+    // Restoring the shared opening keeps both S and other. Only third moves.
+    let census = summary.get("stayer_census").unwrap();
+    assert_eq!(get_u64(census, "movers"), Some(1));
+    assert_eq!(get_u64(census, "stayers"), Some(2));
     assert!(patch.contains("+namespace acme { int third()"));
     assert!(
         !patch

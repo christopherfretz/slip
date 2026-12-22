@@ -95,7 +95,7 @@ impl Issue {
                 let path = &overlay.files[*file].path;
                 let points = [(*file, *lo), (*file, *hi - 1)];
                 let mut units = super::publication::edits_at(set, overlay, &points)
-                    .flat_map(|e| &e.subjects)
+                    .flatten()
                     .filter_map(|s| mover(*s, path));
                 units.next().filter(|first| units.all(|unit| unit == *first))
             }
@@ -107,7 +107,7 @@ impl Issue {
                 // instead have a single moving subject.
                 let points = [(*file, *lo), (*file, *hi - 1)];
                 let mut subjects = super::publication::edits_at(set, overlay, &points)
-                    .flat_map(|e| &e.subjects)
+                    .flatten()
                     .filter_map(|s| mover(*s, path));
                 expected.or_else(|| {
                     let first = subjects.next()?;
@@ -248,7 +248,7 @@ pub(super) fn collect(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use slip_model::ownership::{FixedAs, FixedEntry, MadeEntry, OwnershipList};
     use slip_verify::ownership::fold_lists;
@@ -314,7 +314,7 @@ mod tests {
 
     // Only the mover and member tables are used by attribution. Start
     // with an empty real fold so the other tables cannot supply an owner.
-    fn fold_with_movers(movers: &[Digest]) -> FoldOutput {
+    pub(in crate::migrate_run) fn fold_with_movers(movers: &[Digest]) -> FoldOutput {
         use slip_model::migrate::MigrateRule;
         use slip_model::transform::Ownership;
         use slip_reduce::fold::{Derived, FoldOptions, NoFiles, Wraps, fold};
@@ -412,7 +412,7 @@ mod tests {
                 &set,
                 &overlay,
                 v,
-                (&BTreeSet::new(), &fold.stay_set),
+                (&BTreeSet::new(), &fold.stay_set, &publication::Trials::new()),
                 &BTreeMap::new(),
                 (&BTreeMap::new(), &BTreeMap::new()),
                 (1, false),

@@ -604,6 +604,7 @@ fn fold_results(
         insertions: slip_model::editset::SetInsertions::default(),
         pins: Vec::new(),
         residue: Vec::new(),
+        flat: None,
     };
     let set_id = content_id(&set.to_bytes()).expect("set id");
     let overlay = Overlay {
@@ -720,6 +721,7 @@ fn fold_results(
             causes: None,
             blame: None,
             one_sided_derived: None,
+            base_image: None,
         };
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
         shard.validate().expect("valid verify shard");

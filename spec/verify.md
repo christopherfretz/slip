@@ -21,6 +21,17 @@ an ordinary determinate unit. The same comparison applies to each
 content-keyed declaration and its operand unit (§2.4 of `digest.md`).
 No agreement of indeterminacy causes is evidence of equality (WP-475).
 
+**Constructor completeness assumption (WP-504).** Under Kiln
+`spec/ast.md` §8.6, a valid constructor definition with a body and no
+`PatternMemInits` record supplies the complete resolved list, including
+implicit initializers, only if its ctor-initializer has no error. A body,
+a clear `INVALID` flag and a nonempty list together give no such assurance.
+Slip requires zero error diagnostics for the whole translation unit
+on each side. Both `map_unit` and `map_unit_owned` skip the digest walk
+on diagnosed units. A diagnosed image provides no digest for comparison,
+even if both lists have the same entries. This applies to the strict
+stream and to the tree comparison alike.
+
 ## 1. The claim
 
 For one observer, with pre-image `A` (the subject as planned) and post-image
@@ -2156,7 +2167,11 @@ The observer is **verified** when there is no finding.
    (`model.md` §8, id 49) with the counters of §7.2. The rules, checked in
    the order R5, R1, R2, R3, R4, each failing closed:
    - **R1. Findings.** Every finding is `derived_indeterminate` and has a
-     key; no other kind (so none of the emitted rule's `derived_only_pre`
+     key, or is a `derived_changed` that Rule S accepted (§4.5: those are
+     taken out before R1 to R5 run over the others, and waived under
+     the cause `declared_site`; the run's fold checks that every
+     `derived_changed` finding of a shard with the section is one,
+     `verify.sites.accepted` of them); no other kind (so none of the emitted rule's `derived_only_pre`
      and `derived_only_post`). A difference on a using-directive or a
      namespace alias is never waived (WP-250): what the nomination brings
      into lookup reaches readers this comparison does not see
@@ -2927,6 +2942,208 @@ sides. G-pat and G-dep stay behind the namespace rule: without one no set site
 is recorded, step 2r accepts none, and the fold refuses a shard with one
 (§9.3).
 
+### 4.5 Declared sites in specialisations (Rule S)
+
+A declared change (`changed`, §2) exempts the unit it names, and no
+exemption reaches a derived key (§4 step 3): a template whose body holds
+a declared edit instantiates specialisations whose `definition` units
+differ with it, and each of those is a `derived_changed` finding. Rule S
+(WP-291; `docs/design/08-transform-api-v1.md` §9.2 "Templated
+entities") accepts such a finding **by outcome** when the only
+difference is at the declared site: a declared change is a **site**,
+not an entity.
+
+**The sites.** The edit set the overlay names (`Overlay.edits`, read
+from the store and checked against its content id) gives each
+`changed` entry its place (`Exempt.place`, `edits.md` §6.2). A place is
+a site when the entry is in force, its key is a `changed` key of the
+job's declared changes, the edit set's file is the overlay's file with
+the same pre-image content, and an applied span of the overlay lies
+inside the place. Every replacement that intersects the place must be
+contained in it. They must form one atomic write, either a single edit
+or members of the same edit-set replacement group. This includes nested
+edits that the overlay represents by one outer span. An insertion in
+the interior disqualifies the place. Take the span from the first byte
+of those replacements to their last byte in the pre-image. No strictly
+smaller written node inside the place may contain that span. Otherwise
+even a single write could hide a change of binding next to it caused
+by a declaration edited elsewhere.
+The place is mapped to the post-image through the
+overlay's own spans: a span that straddles either end leaves no site,
+and an insertion exactly at either end stays outside it (its bytes are
+compared). With a rule table that is not empty, or without a declared
+change, an overlay or its edit set in the store, there is no site and
+the rule is inert.
+
+**The rule.** A determinate `derived_changed` finding on key D is
+accepted by Rule S when all five hold:
+
+1. D is the `definition` unit of an entity instantiated from a pattern
+   (a specialisation), and its definition tree holds the same declared
+   sites on both images (each by its exact written extent, in the
+   tree's file and bounds).
+2. Each site is one written node of the definition tree, of exactly
+   the site's extent (never a list run, never a narrower range: `locate`
+   tie rules, `digest.md` §15.5), on both images. On the pre-image the
+   node must be minimal for the atomic write as above. The post-image
+   node must match the mapped place exactly.
+3. `slip_digest::tree::edit_verdict` of D's entity tree (compared
+   whole, no hole) with its definition tree holed at the sites is
+   `Aligned` on the flat sides of the same walk: no indeterminate unit,
+   the derived units under it equal, nothing differs outside the holes.
+4. **The place** (`08` §9.2 "The place"). On each image some expression
+   has the site's exact written extent. No such expression, expression
+   inside the site or enclosing expression up to the full-expression is
+   instantiation-dependent. The innermost lambda body containing the site
+   bounds that search. No generic lambda body holds the site.
+   If Kiln records a written token pair without a single-file expression
+   range, refuse with `no_node` unless translation-unit order excludes
+   the site from that pair. An implicit node with no written tokens
+   supplies no such pair.
+
+   For each instantiated definition `e`, require **`pack_free(e)`** on
+   each image. Kiln marks a pack by the pack flag of a template parameter
+   or by a declared type that is a pack expansion. Compute the following
+   set of holders once per image. Positions, extents and include chains
+   play no part in this computation.
+
+   The owners of a declaration `d` are Kiln's `text_owner(d)` if distinct
+   from `d`, its `closure_owner(d)` if present and its `lexical_ctx(d)`
+   if present. Start the traversal from three sets.
+
+   - **Names.** For every written reference whose entity is a pack,
+     start at its stored `enclosing` declaration.
+   - **Declarations.** Start at every pack declaration other than a
+     template parameter.
+   - **Heads.** Inspect the parameter lists attached to `d` through
+     `template_info(described_template(d))` and `partial_spec_info(d)`,
+     including parameter lists nested in template template parameters.
+     If any declares a pack, start at the owners of `d`. Merely declaring
+     a pack in the pattern's own head leaves the pattern eligible.
+     Naming it there makes the pattern a holder.
+
+   Visit each reached declaration once, add its first declaration to
+   the set and continue through all its owners. Distinct redeclarations
+   have their own edges. The image is **unplaced** if a pack reference
+   lacks an enclosing declaration, a walk reaches a template parameter
+   or any visited declaration below the translation unit has no owner.
+   Then every key checked on this image fails the pack condition.
+   Otherwise `pack_free(e)` holds exactly when the first declaration of
+   `pattern_origin(e)` is absent from the set.
+
+   Failure on either side gives the single refusal reason `pack`, even
+   for an unaligned comparison. Only an aligned comparison can receive
+   the `consequence` label. The `verify.sites.pack_unplaced` counter
+   counts each paired key affected by an unplaced image once, even when
+   both images are unplaced.
+
+   An expansion or fold names an unexpanded pack. Counting and indexing
+   write its name. A pack capture names or declares a pack, and an
+   implicit capture needs a use in the body. A declaration repeated by
+   substitution is a pack or appears in a pattern that names one.
+   Thus, without these operations, substitution cannot multiply a node
+   through a pack or give several pack elements one written place.
+   A definition holed as a written tree without instantiation needs no
+   pack condition.
+
+   This argument relies on five facts about Kiln.
+
+   - **K1.** In a clean unit without unrecorded references, every
+     resolved written name has a row with its entity.
+   - **K2.** Every pack satisfies the pack test above.
+   - **K3.** The recorded enclosing declaration holds the written name,
+     including names in template heads. A missing holder fails closed.
+   - **K4.** From a non-template-parameter declaration written in a
+     function or class the owner edges reach that function or class,
+     or the walk encounters an unplaced case. A lambda in a template
+     parameter's default argument can lead to that parameter, where
+     Kiln records no edge back to its template.
+   - **K5.** A template parameter list written inside a function or
+     class is reachable through the head records or a nested parameter
+     list described above.
+
+   | Written form | Pack condition |
+   |---|---|
+   | Pack only declared in the pattern's own head | passes |
+   | Pack named in that head, including a constraint, default or parameter type | fails |
+   | Pack named in a leading return type or declaration specifiers | fails |
+   | Out-of-line member naming the enclosing class pack in its qualifier | fails |
+   | Pack named only in an earlier declaration's default argument | fails |
+   | A pack in a lambda whose owner walk reaches a template parameter | fails for the entire image |
+   | In-class member with the pack confined to its enclosing class head, including a partial specialisation | passes |
+   | Plain member beside a variadic member, friend template or default member initializer holding a variadic lambda | passes |
+   | Pack-free generic reduction or a pack-free included fragment in an otherwise eligible variadic template | passes |
+
+5. **A specialisation on both sides** (`08` §9.2 "A specialisation on
+   one side only"): D is such a unit on both images, and the observer
+   has no derived key on one side only (`verify.derived.only_pre` and
+   `verify.derived.only_post` are 0). Step 3 reports such a key only
+   when it is emitted, and an edit that makes the observer instantiate
+   a specialisation it did not (the site's new content naming
+   `twice<long>`, say), or stop instantiating one, changes what the
+   program is made of; no hole excuses it, so while one exists the rule
+   accepts nothing in the observer (`one_sided_specialisation`).
+
+Within the budget: at most 256 specialisations are accepted per
+observer (`08` §9.2 "A budget per site"); past it, `budget`. Anything
+else keeps the finding. The pre-image's answer comes from step
+4's parse; the post-image's from a parse of its own through the same
+entries as step 1's, whose inputs must equal step 1's (G3); a parse
+that differs gives no post answer and the rule accepts nothing. A
+specialisation's local declarations are numbered through the offset
+map, so a post-image local's place is the pre-image's (`08` §9.2 rule 4).
+
+**Why by outcome.** Inside a hole nothing is claimed: the site's new
+expression means something else in each specialisation by design, and
+no comparison says what. What the rule proves is that everything
+outside the site is unchanged, in every specialisation it accepts, and
+that the site's place is not one where instantiation could reach into
+the hole. The build and the tests judge what the hole does; the
+observer is never strict.
+
+**The report member.** The accepted findings are waived in the
+observer's section 49 (`ByOutcome`) under the cause `declared_site`,
+one entry per site with its place as the kind (`<path>:<line>:<column>`
+of the pre-image, 1-based, by bytes) and the keys it accepted; the
+patterns are its `templates` (by display name). The run's text (§7.1,
+`slip verify`) prints them as `waived declared_site
+<path>:<line>:<column> <keys>` and `template <keys> <name>` under the
+observer's `verified_by_outcome` line, and §7.4 lists the observer with
+the reason `declared_site { n }` (the JSON report of `verify`, `check`
+and `rename`).
+The counters are `verify.sites.accepted` and
+`verify.sites.refused.<reason>` (§7.2). The tier of §4 step 5 runs over
+the other findings: an observer with another finding the tier refuses
+stays `not_accepted`.
+
+**What a reader must trust** (the trusted-base addition of Rule S).
+`slip_digest::tree::site` (`site_sides`, `site_place`, `site_verdict`),
+which builds both images' trees with the comparison's walk (no rule) and
+compares them through `edit_verdict`; Kiln's written extents of
+instantiated nodes (`ExprExtents`, `StmtExtents`: a node of an
+instantiated body has the written extent of the pattern node it was
+made from, rebuilt or shared; Kiln `spec/ast.md` §21.2, pinned by
+`slip_kiln`'s `rule_s_rebuilt_lambda_body_keeps_the_pattern_written_extent`),
+Kiln's `is_instantiation_dependent` bit and its lambda records
+(`LambdaData::body` and `call_op`). For the pack check the reader trusts
+Kiln's declaration and written-reference tables under three assumptions.
+On a clean parse with no unrecorded references, every resolved written
+name has a row naming its entity (K1). The two facts in condition 4
+identify every pack (K2). Every written declaration, even an unnamed
+pack, has a position (K3). The position mapping trusts Kiln's
+expansion locations and inclusion ranges (`spec/source.md`,
+“Inclusions”). Only the buffer's own range can terminate an inclusion
+chain without an entering directive.
+Slip pairs no instance node with a pattern node: each tree is searched
+by extent on its own. The edit set's places and the overlay's spans are
+read through `slip_model`'s checked decoders. The judge trusts the edit
+set's atomic grouping. `Exempt` does not identify individual edits.
+The check of group membership and interior insertions
+(`verify_sites::atomic_place`), the mapping of a place to
+the post-image (`verify_sites::map_place`) and the fold into the tier
+(`verify_sites::decide`, `tier_with_sites`) are in the verify job and
+trusted with it.
+
 ## 5. The verify job
 
 One job per observer and round, run by a worker (`spec/exec.md` §5, §8.4),
@@ -3434,7 +3651,7 @@ changed files from the store, leaving the files on disk untouched.
    by `slip_kiln::ParseOptions::lookups`).
 3. Compare group sums (`at_sums`, §4.1). If they are equal and no group
    has an indeterminate unit, the verdict is `verified` and the job ends.
-4. Otherwise, with `G` as §4.1 gives it, parse the **pre-image**: the
+4. Otherwise, with `G` as §4.1 gives it, parse or restore the **pre-image** using the
    observer's own command, digested with no rules, real paths as subject
    paths, and detail for the groups of `G`. Check, in this order: the
    parse is `ok`; guard G2; its `digests`, unit lists apart, are the pre
@@ -3443,35 +3660,100 @@ changed files from the store, leaving the files on disk untouched.
    (`compare_groups`, with the three lists of `Declared`), and make the
    verdict from the comparison with `limit` (§6). A `CompareError` here
    is a defect of the walk, not a fact about the subject: the job fails
-   (`spec/exec.md` §5.4), it gives no verdict.
-6. If there is a finding and `locate` is not 0, name and localise the
-   first `locate` findings (§6.1) and the first `locate` entries of
-   `one_sided_derived` (the `only_pre` entries from step 4's pre-image
-   parse, the `only_post` entries from step 6's post-image parse). This
-   parses the post-image once more (`verify.reparsed` incremented).
-   Otherwise, if there are no findings (a `verified` verdict),
-   `one_sided_derived` is not empty, and `locate` is not 0: `only_pre`
-   entries are named and located from step 4's pre-image parse, and if
-   any of the first `locate` entries is `only_post`, step 6 parses the
-   post-image once more (`verify.reparsed` incremented, so 2 on a
-   `verified` shard) to name and locate those `only_post` entries. Because
-   `one_sided_derived` is report-only, if the post-image changed during
-   this `verified`-with-`only_post` second parse (failing G3's check that
-   the parse is `ok` with the same `inputs` and `tu` digest as step 1),
-   step 6 omits the post-side names and sites rather than withdrawing the
-   `verified` verdict to `unverifiable`.
+   (`spec/exec.md` §5.4), it gives no verdict. With declared sites
+   (§4.5) and a `derived_changed` finding on a specialisation that holds
+   one, step 4's parse also gives the pre-image's Rule S sides, and the
+   post-image is parsed once more for its own (with the same inputs as step 1); Rule S
+   then decides those findings before the tier of §4 step 5.
+6. When `locate` is positive, name and localise the first `locate`
+   findings (§6.1) and the first `locate` entries of `one_sided_derived`.
+   Step 4 supplies the pre side, including `only_pre` entries. For the
+   post side trace the selected keys on the live unit from step 1 and
+   check G3 (§5.3). With no findings, only an `only_post` entry among
+   the selected entries needs this trace. On that report-only path a
+   failed G3 omits post-side names and sites and keeps `verified`.
 
-The parses of a job run one after another; no two are in memory together.
-A job whose observer verifies at the sums parses once; one that does not
-parses twice, or three times when step 6 parses the post-image again
-(either to localise findings or to name `only_post` one-sided derived keys
-on a `verified` verdict with `locate` not 0).
+**Lifetime of the two images (WP-483).** The job keeps step 1's unit
+alive in Kiln's callback through the comparison and localisation. On
+the overlay path this is the final iteration of Loading (§5.1). Earlier
+iterations can see disk bytes where the edit introduced a new include,
+so they must retry with the missing blobs before any comparison. A tree
+job runs the post front end once. Localisation needs no further parse
+on either path. The completed post shard supplies the outcome, inputs
+and parse counters. Only step 1's walk contributes rule use and ownership.
+
+A job that verifies at the sums needs only the post unit. Otherwise the
+post tree is still resident while step 4 parses or restores the pre unit.
+Both units can contribute to peak memory. On a cold run Kiln executes
+each front end on its own scoped thread with its own stack guard. The
+post callback waits for the nested pre work before tracing the post side.
 
 Steps 0 to 5 decide the verdict's `kind`, `total`, counts and `used`, and
 each finding's `kind`, `key`, `file`, `pre` and `post`. Step 6 fills
 `name` and `where` (and the informational `one_sided_derived` names and
 first-mark positions) and can change nothing else, with one exception that
 only withdraws on the finding path: guard G3.
+
+**Reusing the pre-image in step 4 (WP-483).** A job may restore a
+completed Kiln unit from the judge’s scratch space (see `spec/exec.md`
+§2). The entry ends at the parse boundary. It includes the AST, written
+references with keys, source manager, constant evaluator, requested
+preprocessing record, lexer options, main file and buffer-to-input
+indices. Each request still runs the walk for its own `G`, with its own
+ownership, relaxed scope, edits, claims and comparison. This also applies
+to traces and consequence keys selected by the new comparison. The only
+variable front-end recording choice derived from the post request is
+whether the full preprocessing record is needed.
+
+The entry key is `H("slip.verify.pre.v2", ...)` over the following
+encodings in order, using `spec/model.md` §2 and §7.
+
+1. The complete observer including its command.
+2. The key contains the complete environment of the process that parsed.
+   Encode a counted list sorted by name, each name and each value a
+   separate length-prefixed byte string, without Unicode conversion.
+   Duplicate names disable reuse. An absent variable differs from an
+   empty one. Even a variable the driver ignores changes the key.
+   Only the digest of the request is stored as its id.
+3. The running executable’s content digest and the declaration’s rules
+   digest, followed by the preprocessing-record boolean. Written names,
+   substitution keys and lookup recording are on. Declaration extents are off.
+   Other options are at their defaults. Any other combination misses.
+4. The list of input file references including path, size and content
+   digest, the list of negative paths and the found record (places with
+   input indices, then the file-identity classes). All three must exist.
+
+For this key the only source of the executable digest is the optional
+`Image` message of `spec/exec.md` §5.2. The worker must have accepted
+the identity against its running executable. A missing message, an
+unsupported host or a failed identity check bypasses both cache reads
+and writes. An independently computed local digest is insufficient.
+The ordinary migration driver enables snapshots when its second actual
+judge pass starts. The count spans planning rounds and excludes publication
+checks. A remaining budget alone never enables the cache. The site-ladder
+driver enables snapshots on its first choosing pass so its next image can
+reuse them. Later judge and publication checks in that run may use the
+cache with the already pinned identity. When disabled, the worker skips
+serialization entirely. Standalone verification requests no binary hash.
+
+A writer requires a successful, error-free parse. Its own input list and
+lookup records must match the map evidence used for the key. The reader
+checks the whole entry against that key, then rechecks every original
+input’s real path, size and bytes, N1 and N2 **without excluding subject
+roots**, including on an identity job. These checks establish R1 and G2
+for the saved parse. R2 compares the freshly walked sums to the current
+map shard as usual. Missing evidence, an unreadable executable, a damaged
+entry or a failed validation or restore falls back to the ordinary parse
+and its guards. The run record distinguishes that work from a hit.
+
+This is a completed pre-image walk only. It cannot continue compilation,
+make placement or shadow-preprocessing queries, or supply the post-image
+for an edit. Kiln’s written-reference section preserves the miss frame
+`DiscardedNoKey` (§18.9.4), which the by-outcome comparison reads. The
+separate discarded-only marks on substitution keys (§18.14.14) are
+absent after restore at this pin. No pre-image comparison reads them.
+A new consumer of a fact absent after restore must require a fresh parse
+or carry the fact before enabling reuse.
 
 ### 5.3 Guards and reasons
 
@@ -3497,7 +3779,7 @@ only withdraws on the finding path: guard G3.
 | R1 | step 4: the pre-image parse is `ok` | `pre-image: no longer parses (<status>): <message>` |
 | G2 | step 4: its `inputs` are the pre shard's `inputs`, entry for entry | `pre-image: <path> changed since the map phase` (the first path, in path order, whose entry is not the same in both lists or is in one only) |
 | R2 | step 4: its `digests`, unit lists apart, equal the pre shard's | `pre-image: its digests are not those of the map shard` |
-| G3 | step 6 (finding path): the second parse of the post-image is `ok` and gives the `inputs` and the `tu` digest of the first (on the report-only `verified`-with-`only_post` path, failing this check omits post-side `one_sided_derived` names and sites instead of withdrawing the `verified` verdict) | `post-image: changed during the job` |
+| G3 | step 6 on the finding path requires the trace's `tu` digest to equal step 1's and the effective post inputs to be unchanged as defined below. On the report-only `only_post` path a failure omits post-side names and sites and keeps `verified` | `post-image: changed during the job` |
 
 `<status>` is the name of the status (`diagnosed`, `rejected`, `failed`);
 `<message>` the outcome's message; a path is written as its bytes where
@@ -3612,8 +3894,22 @@ cut as §6 says.
   verifies when the edit in place is equivalent. When it is not, it is
   `unverifiable`, never `mismatch`, because there is no pre-image left to
   compare units with.
-- **G3**: if the post-image is not the same at the second parse, the job
-  cannot say which image its verdict is about.
+- **G3 (WP-483).** Tracing the retained post unit ties the trace to the
+  bytes actually parsed. A concurrent edit can still make the image on
+  disk differ from those bytes. Before step 4, keep the mapped command,
+  the missed places (§8.6 of `spec/model.md`), the input each successful
+  lookup reached and the classes of inputs that were one file (§8.8).
+  At localisation require the same command, no file at a missed place,
+  and the same bindings and classes. Each disk input must still be a
+  regular file at its recorded real path with its recorded size and
+  content digest. For the overlay, resolve the entries supplied to the
+  final parse again by device and file number. Each overlaid input must
+  still resolve at its real path to an entry with the recorded size and
+  content digest of the checked blob. A disk read must still be a disk
+  read. A file consulted without entering it uses the effective bytes
+  under those same bindings. Failure to establish any of these facts
+  fails G3. The check observes the filesystem at localisation and does
+  not lock it against further writes.
 
 ### 5.4 The post shard
 
@@ -4022,14 +4318,14 @@ from the chain and not from `file`.
 while the parse of step 4 is in memory, after the comparison (which needs
 no syntax tree) has said which keys are wanted (the traced keys, `traced`
 below, which add the keys step 5's blame reads, WP-287, plus the first
-`locate` `only_pre` keys of `one_sided_derived`). The post-image's need its
-syntax tree again: step 6 parses the post-image a second time, digests it
-as step 1 did with detail `none`, checks guard G3 (§5.3), and takes its
-names, traces and causes (and on a `verified` verdict with `only_post`
-keys in the first `locate` entries of `one_sided_derived`, does the same
-for those `only_post` keys, omitting post-side names and sites rather
-than withdrawing `verified` if G3 does not hold). With `locate` 0 there
-is no second parse and no finding or one-sided entry has a name.
+`locate` `only_pre` keys of `one_sided_derived`). Step 6 takes the post
+names, traces and causes from the live post unit of step 1. It uses the
+same subject mapping, rules, tokens and active existing openings. The
+trace walk takes detail `all` and names, selects the requested keys and
+checks G3 (§5.3). On a `verified` verdict with `only_post` keys among
+the first `locate` entries it traces just those keys. A failed G3 then
+omits their post names and sites. With `locate` 0 no finding or one-sided
+entry has a name.
 
 **Interface.**
 
@@ -4382,7 +4678,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.derived.only_pre`, `verify.derived.only_post` | derived keys counted by §4 step 3: one-sided and not marked |
 | `verify.derived.only_pre.emitted`, `verify.derived.only_post.emitted` | one-sided derived keys that step 3 found marked (WP-155): the findings `derived_only_pre` and `derived_only_post`, as the two counters by kind; present with every verdict |
 | `verify.exemptions.used` | exemptions that prevented a finding |
-| `verify.reparsed` | parses after the first: 0, 1 (the pre-image) or 2 (and the post-image again, for findings or for `only_post` entries of `one_sided_derived` on a `verified` verdict with `locate` not 0) |
+| `verify.reparsed` | logical requests for pre-image detail (§5.2 step 4), 0 or 1. This is independent of the cache, the number of overlay loading retries and `locate`. The run record (§9 of `spec/model.md`) counts actual front-end calls |
 | `verify.traces.unstable` | units wanted for localisation whose stream, written again, did not hash to their digest (§6.1; the traced keys, which include the keys step 5's blame reads, WP-287); present only when not 0 |
 | `verify.traces.panicked` | images (0, 1 or 2) whose second writing for localisation panicked: places withdrawn there, verdict and findings kept (§6.1); a defect of the walk to report; present only when not 0 |
 | `verify.invalid.unmarked.pre` | the pre-image `ok` map shard's `digest.invalid.unmarked` count (`digest.md` §12, WP-136): carried into the verify shard so `Report` flags unmarked invalid declarations on either side; present only when not 0 |
@@ -4395,7 +4691,10 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.findings.nominations_clear` | of `verify.findings.nominations`, the findings of dropped nominations (§4 step 5 R1: a removed and added using-directive pair of one scope and nominee whose post-image reading is not whole, §2.1, `Output::namespace_parts`, or a `changed` using-directive), when Kiln's answer for every post-image directive of the key is exact with no witness reaching a moved declaration (an owned entity whose key a rule made; Kiln `spec/ast.md` §18.16.7, `slip_digest` `Output::nomination_witnesses`), WP-255: the publication gate does not reject a reader whose only direct findings these are; only when not 0 |
 | `verify.findings.nominations_witnessed` | of the findings of dropped nominations, those whose post-image directives have witnesses reaching a moved declaration, WP-255; only when not 0 |
 | `verify.findings.nomination_gap.<reason>` | of the findings of dropped nominations, those whose post-image directives Kiln cannot answer exactly, by each reason of its gaps (`not_using_directive`, `not_recorded`, `unrecorded_source`, `incomplete_routes`, `fail_closed_path`, `no_route_evidence`, `dependent_name`, `unresolved_name`, `unkeyable`, `implicit_lookup`, `unrecorded_candidates`), WP-255; only when not 0 |
-| `verify.findings.consequence` | of a `mismatch`'s `derived_changed` findings, the expected consequences of declared changes: the derived key is one Kiln's instantiation links reach from an entity whose own unit is a declared, in-force `changed` key (§7.4 `consequence`, WP-288); a label, read by no verdict, no tier and no gate; only when not 0 |
+| `verify.findings.consequence` | of a `mismatch`'s `derived_changed` findings, the expected consequences of declared changes: a specialisation's definition that holds a declared site, compared holed at it and aligned, that Rule S did not accept (§4.5, §7.4 `consequence`, WP-288, WP-291); a label, read by no verdict, no tier and no gate; only when not 0 |
+| `verify.sites.accepted` | of a `mismatch`'s `derived_changed` findings, those Rule S accepted by outcome (§4.5, WP-291); only when not 0 |
+| `verify.sites.pack_unplaced` | paired specialisations refused for a pack with incomplete ownership on either image (§4.5), counted once per pair and omitted when zero |
+| `verify.sites.refused.<reason>` | the specialisations holding a declared site that Rule S did not accept, by reason: `holed_differs`, `derived_differs`, `unaligned`, `out_of_bounds`, `indeterminate`, `mispaired`, `tree`, `no_node`, `dependent`, `under_dependent`, `pack`, `generic_lambda`, `budget`, `one_side`, `one_sided_specialisation`, `not_definition`, `not_specialisation`, `no_tree`, `no_site` (§4.5); only when not 0 |
 | `verify.outcome.consequence_only` | 1 on a `mismatch` with a `verify.findings.consequence` whose other findings the tier of §4 step 5 would waive (or that has none), WP-288; a label, the observer stays where §4 put it; only when not 0 |
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
@@ -4513,7 +4812,7 @@ strict findings from notes, `--strict-names`, `--strict-strings`),
 reason then), `strings_changed` (n: without a namespace rule, the changed
 string literals step 2r accepted in the observer, the sum of
 `Accepted.strings`; listed in every tier, and it keeps the observer from
-`strict`), `string_qualified_name` (sites: of a `not_accepted` observer
+`strict`), `declared_site` (n: below), `string_qualified_name` (sites: of a `not_accepted` observer
 without a namespace rule, `verify.strings.qualified_name`, §7.2: string
 sites kept strict because a mark is the name of a qualified reference, which
 G-str does not accept, §4.4; the findings they cause are listed under
@@ -4566,17 +4865,15 @@ own rows for them (`edits.md` §8.5). Nothing here widens what R1 to R5
 accept: the outcome set is §4 step 5's, and the closed-world waiver
 §9.3's.
 
-**`consequence`** (WP-288; design `verify-general-acceptance` §5.3,
-until the site-level rule lands). A determinate `derived_changed` finding
-on key D is an expected consequence of a declared change when D is one
-of the derived keys Kiln's instantiation links (`instantiated_from` and
-the specialisation records, with the member and closure edges a derived
-unit is keyed by, `slip_digest::query::Keys::derived`) reach from an
-entity whose own (not derived) unit key is a `changed` key in force in
-the job's declared changes (§5.2). The verify job decides it on its
-pre-image, with the reader that made the walk and nothing more; a
-declared key that is itself derived names no entity here, so a
-transform cannot name derived keys into it. Such findings are counted
+**`consequence`** (WP-288, keyed to the site by WP-291; design
+`verify-general-acceptance` §5.3). A determinate `derived_changed`
+finding on key D is an expected consequence of a declared change when
+Rule S (§4.5) finds D a specialisation's definition holding a declared
+site on both images, its comparison holed at the sites is aligned
+(nothing differs outside them), and the rule still does not accept it:
+the place fails condition 4, or the budget is spent. A difference
+outside the hole (`holed_differs`, `derived_differs`) or a comparison
+that was refused is never labelled. Such findings are counted
 (`verify.findings.consequence`, §7.2) and listed as
 `consequence { n, only }` instead of `finding { derived_changed }`;
 `only` is true when no other reason but `tier_rule` applies to the
@@ -4588,19 +4885,16 @@ not a consequence (`verify.outcome.consequence_only`).
 It is a **label**: it never accepts. No exemption reaches a derived key
 (§4 step 3 is unchanged), the observer stays `not_accepted`, the result
 stays where §4 and §7 put it, and `permits` (`edits.md` §8.5) is false.
-A `derived_changed` whose derived key is not reached from a declared
-change keeps `finding`. The build and the tests judge the candidate
-(`edits.md` §8.6).
+A `derived_changed` that is not a consequence keeps `finding`. The
+build and the tests judge the candidate (`edits.md` §8.6). Because the
+label is keyed to the site, an undeclared change beside a declared
+site in the same body is a difference outside the hole: its finding
+keeps `finding`, and the observer is not `only`.
 
-*Limit.* The label names entities, not edits: D is reached from the
-entity whose unit holds a declared change, whatever else changed in that
-entity. An undeclared change beside the declared site in the same body
-(a plain `replace` that declares nothing) changes the same derived unit,
-and its finding is labelled `consequence` too, `only` included. The
-label says "differences only in entities holding a declared change",
-never "only the declared change". Narrowing it to the edit places is a
-later rule; until then the build and the tests are the judge, and the
-label decides nothing.
+**`declared_site`** (n: WP-291): Rule S accepted `n` `derived_changed`
+findings of the observer (`verify.sites.accepted`, §4.5). Listed only
+for an observer in the outcome set; the observer is `by_outcome`, never
+`strict`.
 
 `rename` and `check` print one line after `verify:`:
 
@@ -4634,6 +4928,7 @@ renders as before.
 ```rust
 pub enum Tier { Strict, ByOutcome, NotAccepted }
 pub enum Reason { Finding { kind: FindingKind, n: u64 }, Consequence { n: u64, only: bool },
+                  DeclaredSite { n: u64 },
                   Notes { n: u64 }, TierRule { rule: String },
                   Coverage { state: State }, Residue, Stale { rule: u64 }, Spelling { obligation: u64 },
                   OwnershipPending, PatternResidue { sites: u64 }, StringsChanged { n: u64 },
@@ -6779,8 +7074,9 @@ is pending, until Kiln records a range for it
   subject paths; the identity.
 - `crates/slip_cli/tests/verify_job.rs` — §5.2–§5.4, the task run in
   process on trees the test writes: verified at the sums with one parse
-  (`verify.reparsed` 0); a changed callee (mismatch, two parses or
-  three); a post-image that does not parse; every row of the table of
+  (`verify.reparsed` 0), a changed callee (mismatch, one pre request),
+  an added declaration named and located on the sole post unit,
+  a post-image that does not parse, and every row of the table of
   §5.3, each with its reason, G1 by an absolute `-I` into the subject and
   by a symbolic link, G2 by editing a header between the map phase and
   the job; the post shard without unit lists; the counters; `limit` and
@@ -6791,6 +7087,10 @@ is pending, until Kiln records a range for it
   truth (the subject with the edit applied, mapped); L1 by a failed probe,
   a successful lookup and a lookup from outside both roots; the rules
   applied to the post-image and not to the pre-image.
+- WP-483 checks the final loading iteration in `crates/slip_cli/tests/tasks.rs`
+  with a declaration present only in a late-loaded overlay header. The
+  `verify_job` unit tests exercise G3 under changed lookup targets with
+  identical bytes, a newly successful lookup and a same-size edit.
 - `crates/slip_kiln/tests/lookups.rs` — what Kiln's lookup log holds, each
   form through a real parse: `#include` both forms, `#include_next`,
   `__has_include`, `__has_include_next`, `#embed`, `__has_embed`,
@@ -7072,7 +7372,7 @@ is pending, until Kiln records a range for it
   `wp140_empty_opening_moved_is_a_declared_removal`). The same holds of an
   owned opening that holds only a forward declaration of a dependency
   entity (`owned/owned-forward-then-dependency`).
-- **Indeterminate units cost a second parse.** Every group with an
+- **Indeterminate units need pre-image detail.** Every group with an
   indeterminate unit is in `G` (§4.1), so an observer that has one needs
   unit lists even when nothing changed. Proposed: a map shard stores the
   unit lists of its groups that have an indeterminate unit, which are
@@ -7123,20 +7423,11 @@ is pending, until Kiln records a range for it
 - **Warnings.** A new warning in the post-image is information about the
   edit but not a difference of the program. Whether a run may be asked to
   treat it as a finding.
-- **Memory and the estimate.** The parses of a job run one after another
-  (§5.2), so its peak is that of one parse and the admission estimate of
-  the map job is the right one. `spec/exec.md` §6 takes rule 1 from the
-  latest record *of the same phase*, so the first verify round falls back
-  to rule 2. Proposed: a verify job's estimate is taken from the latest
-  map record when no verify record has the observer.
-- **Three parses.** An observer with a finding is parsed three times when
-  it is localised (post, pre, post). Parsing the pre-image inside the
-  closure of the second post-image parse would make it two, with both
-  syntax trees in memory; whether Kiln's front end can run inside its own
-  closure (thread-local caches, the crash scope of
-  `kiln_driver/src/crash.rs`) is not established. Keeping the first
-  post-image parse alive across the pre-image parse has the same
-  question.
+- **Memory and the estimate.** Step 4 can hold a parsed or restored pre
+  unit alongside the post unit (§5.2). `spec/exec.md` §6 takes rule 1
+  from the latest record of the same phase, so the first verify round
+  falls back to rule 2. Whether the first-round estimate should also
+  use the observer's map peak remains open.
 - **Where a node ends.** A trace has marks for where nodes begin (§6.1).
   With an end offset per node the site would be the innermost node that
   contains the first differing byte, which is exact; it costs a second
@@ -7162,10 +7453,6 @@ is pending, until Kiln records a range for it
   map shards, and can only answer `verified` or, through G2,
   `unverifiable`. A copy of the pre-image kept at map time (or the
   overlay, inverted) would give findings.
-- **The pre-image is parsed again** for every observer that does not
-  verify at the sums. Storing unit lists for owned files at map time
-  (`digest.md` "Open questions") would remove most of those parses and cost
-  shard size; to be measured on the corpus.
 - **Mapping allocates.** `RuleTable::map` encodes each key's match to
   look it up; with a table that is not empty that is one allocation per
   key of the post-image. To be measured on the corpus with the verify job.
