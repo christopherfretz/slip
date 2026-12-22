@@ -737,6 +737,7 @@ pub(super) fn written_declarations(
     ns: &mut super::NsCache<'_>,
     ownership: &slip_model::transform::Ownership,
     path_of: &dyn Fn(FileId) -> Vec<u8>,
+    friends: std::collections::BTreeSet<(Digest, Digest)>,
 ) -> Vec<u8> {
     let ast = unit.ast();
     let sm = unit.sm();
@@ -813,6 +814,13 @@ pub(super) fn written_declarations(
         }
     }
     write_directives(&mut e, unit, keys, ns, ownership, path_of);
+    // This list feeds the write audit only. It never creates a
+    // declaration extent or a physical same-side constraint. Write its
+    // count even at zero: the map can append the old spellings after it.
+    e.count(friends.len());
+    for (friend, class) in friends {
+        e.digest(&friend).digest(&class);
+    }
     e.into_bytes()
 }
 

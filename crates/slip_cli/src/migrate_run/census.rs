@@ -108,8 +108,8 @@ impl<'a> Unpublished<'a> {
         Self { owned, names, stop }
     }
 
-    pub(super) fn json(&self, ladder: bool) -> Value {
-        let mut value = self.census().json();
+    pub(super) fn json(&self, ladder: bool, fold: Option<&FoldOutput>) -> Value {
+        let mut value = self.census(fold).json();
         if ladder && let Value::Object(fields) = &mut value {
             let rows = self
                 .owned
@@ -135,9 +135,12 @@ impl<'a> Unpublished<'a> {
         last.stayers = self.owned.len() as u64;
     }
 
-    pub(super) fn census(&self) -> StayerCensus {
+    pub(super) fn census(&self, fold: Option<&FoldOutput>) -> StayerCensus {
         let stayers = self.owned.len() as u64;
         StayerCensus {
+            written: fold
+                .and_then(|f| f.physical.as_ref())
+                .map(|t| t.census(&[], &self.owned.iter().copied().collect::<Vec<_>>())),
             movers: 0,
             stayers,
             by_rule: BTreeMap::from([(format!("stop:{}", self.stop), stayers)]),
@@ -148,6 +151,7 @@ impl<'a> Unpublished<'a> {
 
 #[derive(Clone, Debug)]
 pub(super) struct StayerCensus {
+    pub(super) written: Option<(u64, u64)>,
     pub(super) movers: u64,
     pub(super) stayers: u64,
     pub(super) by_rule: BTreeMap<String, u64>,
@@ -156,13 +160,24 @@ pub(super) struct StayerCensus {
 
 impl StayerCensus {
     pub(super) fn json(&self) -> Value {
-        json_obj(vec![
+        let mut fields = vec![
             ("movers", json_u64(self.movers)),
             ("stayers", json_u64(self.stayers)),
             ("moved_pct", moved_pct_json(self.movers, self.stayers)),
             ("by_rule", map_to_json(&self.by_rule)),
             ("pinned_by_class", map_to_json(&self.pinned)),
-        ])
+        ];
+        if let Some((yes, no)) = self.written {
+            fields.push((
+                "written_declarations",
+                json_obj(vec![
+                    ("movers", json_u64(yes)),
+                    ("stayers", json_u64(no)),
+                    ("moved_pct", moved_pct_json(yes, no)),
+                ]),
+            ));
+        }
+        json_obj(fields)
     }
 }
 
@@ -207,24 +222,13 @@ pub(super) fn summary(
     ladder: bool,
 ) -> Value {
     if let Some(stopped) = unpublished {
-        return stopped.json(ladder);
+        return stopped.json(ladder, fold);
     }
     let Some(fold) = fold else { return Value::Null };
     let mut value = super::stayer_census(fold, pinned_by).json();
     let Value::Object(fields) = &mut value else { return value };
     if ladder {
         list(fields, fold, rounds);
-    }
-    if let Some(table) = &fold.physical {
-        let (yes, no) = table.census(&fold.mover_units, &fold.stayer_units);
-        fields.push((
-            "written_declarations".to_owned(),
-            json_obj(vec![
-                ("movers", json_u64(yes)),
-                ("stayers", json_u64(no)),
-                ("moved_pct", moved_pct_json(yes, no)),
-            ]),
-        ));
     }
     value
 }
@@ -304,6 +308,7 @@ mod tests {
     fn wp501_unexplained_is_a_visible_defect() {
         let mut report = Vec::new();
         let mut census = StayerCensus {
+            written: None,
             movers: 2,
             stayers: 1,
             by_rule: BTreeMap::new(),
@@ -361,6 +366,7 @@ mod tests {
         let mut last =
             RoundSummary { movers: 1, stop_reason: stop.into(), ..RoundSummary::default() };
         let attempted = StayerCensus {
+            written: None,
             movers: 1,
             stayers: 0,
             by_rule: BTreeMap::new(),
@@ -368,7 +374,7 @@ mod tests {
         };
         stopped.project(&mut last, Some(attempted));
         assert_eq!((last.movers, last.stayers), (0, 1));
-        assert_eq!(stopped.census().by_rule[&format!("stop:{stop}")], 1);
+        assert_eq!(stopped.census(None).by_rule[&format!("stop:{stop}")], 1);
         assert_eq!(super::super::PinBudget::of(&[last]).budget, 1);
     }
 

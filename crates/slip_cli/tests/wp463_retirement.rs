@@ -37,6 +37,15 @@ struct Probe {
 impl Task for Probe {
     fn run(&mut self, job: &Job) -> Result<Shard, String> {
         let mut shard = self.verify.run(job)?;
+        if self.mode.starts_with("gate_") {
+            if job.phase == Phase::Verify
+                && job.round == FINAL
+                && job.observer.main.path.ends_with(b"/b.cpp")
+            {
+                self.final_placement(job, &shard);
+            }
+            return Ok(shard);
+        }
         if job.phase != Phase::Verify || !job.observer.main.path.ends_with(b"/m.cpp") {
             return Ok(shard);
         }
@@ -138,10 +147,44 @@ impl Task for Probe {
     }
 }
 
+// WP-501. Two real banked passes and the final replay of the first
+// image. Only b.cpp's last placement observation varies. m.cpp's vote
+// for other() is untouched even when b.cpp loses its table entirely.
+const FINAL: u64 = START + 5;
+
+impl Probe {
+    fn final_placement(&self, job: &Job, shard: &Shard) {
+        use slip_model::wire::{Decoder, Encoder};
+        let id = slip_model::formats::content_id(&shard.to_bytes()).unwrap();
+        let file = self.diagnostics.join(format!("{id}.placement"));
+        let bytes = fs::read(&file).unwrap();
+        let mut d = Decoder::new(&bytes);
+        assert_eq!(d.digest().unwrap(), job.plan);
+        assert_eq!(d.digest().unwrap(), id);
+        assert_eq!(d.count().unwrap(), 1);
+        let spare = d.digest().unwrap();
+        assert!(d.bool().unwrap());
+        d.finish().unwrap();
+        match self.mode.as_str() {
+            "gate_stay" => {
+                let mut e = Encoder::new();
+                e.digest(&job.plan).digest(&id).count(1).digest(&spare).bool(false);
+                fs::write(file, e.into_bytes()).unwrap();
+            }
+            "gate_missing" => fs::remove_file(file).unwrap(),
+            "gate_complete" => {}
+            _ => unreachable!(),
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if let Ok(mode) = env::var("WP463_PROBE") {
         if let Ok(Invocation::Worker(a)) = args::parse(&args)
+            // Pass judges also publish the next survey. Leave them to
+            // the real worker and intercept only the T(0) gate.
+            && (!mode.starts_with("gate_") || a.migrate_sites_dir.is_none())
             && let Some(diagnostics) = a.verify_diagnostics_dir.as_ref()
         {
             let options = ServeOptions {
@@ -159,6 +202,9 @@ fn main() -> ExitCode {
         return slip_exec::signals::finish(code);
     }
     for mode in [
+        "gate_complete",
+        "gate_stay",
+        "gate_missing",
         "private",
         "missing_placement",
         "shared",
@@ -207,6 +253,11 @@ fn check(mode: &str) {
         format!("{include}namespace legacy {{ int spare() {{ return 1; }} }}\n"),
     )
     .unwrap();
+    let gate = mode.starts_with("gate_");
+    if gate {
+        fs::write(src.join("m.cpp"), "namespace acme { using S=int; }\nnamespace legacy { struct S; int other(){return 0;} }\nint main(){return legacy::other();}\n").unwrap();
+        fs::write(src.join("b.cpp"), "namespace legacy { int spare; }\n").unwrap();
+    }
     let units = ["m.cpp", "b.cpp"];
     let cc = oracle::oracle().as_command_word().display();
     let db = units.map(|file| {
@@ -218,7 +269,8 @@ fn check(mode: &str) {
         .env("SLIP_HARNESS", "1")
         .env("WP463_PROBE", mode)
         .args(["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"])
-        .args(["--site-ladders", "--judge-rounds", "1"])
+        .args(["--site-ladders", "--judge-rounds", if gate { "3" } else { "1" }])
+        .args(if gate { &["--passes", "2"][..] } else { &[] })
         .arg("--db")
         .arg(src.join("compile_commands.json"))
         .arg("--owned")
@@ -240,7 +292,52 @@ fn check(mode: &str) {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let result = json::parse(&fs::read(root.join("summary")).unwrap()).unwrap();
     let patch = fs::read_to_string(root.join("patch")).unwrap();
-    assert_outcome(mode, definition, &result, &patch);
+    if gate {
+        assert_gate(mode, &result, &patch);
+    } else {
+        assert_outcome(mode, definition, &result, &patch);
+    }
+}
+
+fn assert_gate(mode: &str, result: &Value, patch: &str) {
+    let [a, b] = rows(result, "passes") else { panic!("{result:?}") };
+    assert_eq!(a.get("movers_gained").unwrap().as_u64(), Some(2));
+    // The replay below discards the second bank (WP-511).
+    assert_eq!(b.get("state").unwrap().as_str(), Some("stepped_back"));
+    let [replay] = rows(result, "replays") else { panic!("{result:?}") };
+    assert_eq!(replay.get("action").unwrap().as_str(), Some("step_back"));
+    assert!(
+        patch.contains("+namespace acme { int spare; }") && patch.contains("acme::other()"),
+        "{patch}"
+    );
+    let [first, last] = rows(result, "rounds") else { panic!("{result:?}") };
+    assert_eq!(first.get("movers").unwrap().as_u64(), Some(2));
+    assert_eq!(last.get("publication").unwrap().get("verify_round").unwrap().as_u64(), Some(FINAL));
+    let expected = match mode {
+        "gate_complete" => 2,
+        "gate_stay" => 1,
+        "gate_missing" => 0,
+        _ => unreachable!(),
+    };
+    let census = result.get("stayer_census").unwrap();
+    assert_eq!(census.get("movers").unwrap().as_u64(), Some(expected), "{census:?}");
+    assert_eq!(census.get("stayers").unwrap().as_u64(), Some(3 - expected));
+    assert_eq!(last.get("movers"), census.get("movers"));
+    assert_eq!(last.get("stayers"), census.get("stayers"));
+    assert_eq!(rows(result.get("sides").unwrap(), "movers").len() as u64, expected);
+    assert_eq!(census.get("unexplained").unwrap().as_u64(), Some(2 - expected));
+    if mode == "gate_stay" {
+        assert!(
+            rows(census, "rows")
+                .iter()
+                .any(|r| r.get("name").unwrap().as_str() == Some("legacy::spare")),
+            "{census:?}"
+        );
+    }
+    assert_eq!(
+        last.get("site_ladders").unwrap().get("placement_missing"),
+        Some(&Value::Bool(mode == "gate_missing"))
+    );
 }
 
 fn assert_outcome(mode: &str, definition: &str, result: &Value, patch: &str) {
@@ -348,6 +445,7 @@ fn assert_retirement(
         assert!(rows(sides, "movers").is_empty());
         let census = result.get("stayer_census").unwrap();
         assert_eq!(census.get("by_rule").unwrap().get("-:unexplained").unwrap().as_u64(), Some(1));
+        assert_eq!(census.get("unexplained").unwrap().as_u64(), Some(1));
     } else {
         assert_eq!(rows(sides, "movers").len(), usize::from(!stopped));
         if !stopped {

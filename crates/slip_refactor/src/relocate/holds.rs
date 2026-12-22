@@ -7,7 +7,7 @@
 //! rows. S6 also reads each direct ordinary route in Kiln's dependent
 //! definition-time found set. The two facts keep their own requirements.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
@@ -17,7 +17,7 @@ use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, ParamData, Tem
 use slip_kiln::kiln::ast::ids::{DeclId, ListId};
 use slip_kiln::kiln::ast::names::OverloadedOperator;
 use slip_kiln::kiln::ast::written_refs::{
-    AdlSet, QualLink, REF_BUILTIN, REF_GROUP, RefLookup, RefQualifier, RefRole, Route as KilnRoute,
+    AdlSet, QualLink, REF_BUILTIN, RefLookup, RefQualifier, RefRole, Route as KilnRoute,
     RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::source::{ExpansionKind, FileOrigin, Loc, SourceManager, Span};
@@ -29,7 +29,9 @@ use slip_model::migrate::{
 };
 use slip_model::transform::FileClass;
 
-use super::keyless::{Holder, holder_of, unit_holding};
+use super::holder::{
+    Holder, HolderCache, RowHolders, definition_holders, unit_holding, using_directive_in,
+};
 use super::{FileCache, FriendTies, NsCache, is_synthetic_or_invalid, unit_key_why};
 
 /// Maximum macro-argument unwrapping steps (mirrors `slip_kiln::sites::MAX_STEPS`).
@@ -56,10 +58,9 @@ struct RawRow<'a> {
     /// Route-set state (`NotInScope | Complete | Incomplete`; WP-3959) and routes slice.
     route_state: RouteState,
     routes: &'a [KilnRoute],
-    /// `Some(holders)` when Kiln gives holder(s) (entries, `SpecRef`, `SubstRef`, and
-    /// token-less rows with `holder = Some(h)` from WP-3957); `None` for token-less rows
-    /// where Kiln gives no holder (Design 227r §2.6 rule 5).
-    holders: Option<&'a [DeclId]>,
+    /// Opaque handle to the row's holder(s) (entries, `SpecRef`, `SubstRef`, and
+    /// token-less rows), resolved exclusively through `relocate::holder`.
+    holders: RowHolders,
     site_loc: Loc,
     token_span: Option<Span>,
 }
@@ -143,7 +144,7 @@ fn collect_from_refs(
     file_cache: &mut FileCache<'_>,
     ties: &mut FriendTies,
 ) -> Result<LookupFacts, String> {
-    let mut params: Option<HashMap<DeclId, DeclId>> = None;
+    let mut params = HolderCache::default();
     let mut per_file: BTreeMap<Vec<u8>, Vec<HoldRow>> = BTreeMap::new();
     let mut ordinary = BTreeMap::new();
     let mut paired_reach = PairedReach {
@@ -174,8 +175,6 @@ fn collect_from_refs(
         let how = if e.how == RefLookup::None { e.default_how() } else { e.how };
         let route_state = refs.route_state(id);
         let routes = refs.routes(id);
-        let holders =
-            if e.flags & REF_GROUP != 0 { refs.holders(id) } else { e.enclosing.as_slice() };
         let row = RawRow {
             source: RowSource::Entry,
             role: Some(e.role),
@@ -185,7 +184,7 @@ fn collect_from_refs(
             adl: refs.adl_set(id),
             route_state,
             routes,
-            holders: Some(holders),
+            holders: RowHolders::for_entry(id),
             site_loc: e.range.lo,
             token_span: Some(e.range),
         };
@@ -214,11 +213,6 @@ fn collect_from_refs(
             if spec_row.how == RefLookup::None { spec_row.default_how(e) } else { spec_row.how };
         let route_state = refs.spec_route_state(spec_row);
         let routes = refs.spec_routes(spec_row);
-        let holders = if e.flags & REF_GROUP != 0 {
-            refs.holders(spec_row.entry)
-        } else {
-            e.enclosing.as_slice()
-        };
         let row = RawRow {
             source: RowSource::Spec,
             role: Some(e.role),
@@ -228,7 +222,7 @@ fn collect_from_refs(
             adl: refs.spec_adl_set(spec_row),
             route_state,
             routes,
-            holders: Some(holders),
+            holders: RowHolders::for_entry(spec_row.entry),
             site_loc: e.range.lo,
             token_span: Some(e.range),
         };
@@ -261,11 +255,6 @@ fn collect_from_refs(
             };
             let route_state = refs.subst_route_state(subst_row);
             let routes = refs.subst_routes(subst_row);
-            let holders = if e.flags & REF_GROUP != 0 {
-                refs.holders(subst_row.entry)
-            } else {
-                e.enclosing.as_slice()
-            };
             let row = RawRow {
                 source: RowSource::Subst,
                 role: Some(e.role),
@@ -275,7 +264,7 @@ fn collect_from_refs(
                 adl: refs.subst_adl_set(subst_row),
                 route_state,
                 routes,
-                holders: Some(holders),
+                holders: RowHolders::for_entry(subst_row.entry),
                 site_loc: e.range.lo,
                 token_span: Some(e.range),
             };
@@ -310,7 +299,7 @@ fn collect_from_refs(
             adl: refs.token_less_adl_set(tl),
             route_state,
             routes,
-            holders: tl.holder.as_ref().map(std::slice::from_ref),
+            holders: RowHolders::for_token_less(tl),
             site_loc: tl.loc,
             token_span: None,
         };
@@ -399,7 +388,7 @@ fn collect_adl_bringers(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ties: &mut FriendTies,
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
 ) -> Result<(), String> {
@@ -605,7 +594,7 @@ fn collect_ordinary_definition(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ties: &mut FriendTies,
     id: WrittenRefId,
     row: &WrittenRef,
@@ -665,22 +654,17 @@ fn collect_ordinary_definition(
     // through a block-scope directive under `--from` (`holds_block_route`, WP-346).
     let requalifiable =
         row.role == RefRole::Expr && !found.adl() && is_editable_token(sm, file_cache, row.range);
-    let holders =
-        if row.flags & REF_GROUP != 0 { refs.holders(id) } else { row.enclosing.as_slice() };
-    if holders.is_empty() {
+    let holder_values = definition_holders(ast, refs, keys, params, id);
+    if holder_values.is_empty() {
         return Err(refuses("definition lookup has no holder"));
     }
     let (file, site) = resolve_site(sm, main_file, file_cache, row.range.lo)
         .map_err(|_| refuses("definition lookup has no file location"))?;
-    let holder_units = holders
-        .iter()
-        .map(|&decl| {
-            let owner = if row.role == RefRole::Operator { refs.text_owner(decl) } else { decl };
-            let holder = holder_of(ast, keys, params, Some(owner));
-            match resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, &holder) {
-                ResolvedUnit::Ref(unit) => Ok(unit),
-                _ => Err(refuses("definition lookup endpoint has no canonical namespace unit")),
-            }
+    let holder_units = holder_values
+        .into_iter()
+        .map(|holder| match resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, holder) {
+            ResolvedUnit::Ref(unit) => Ok(unit),
+            _ => Err(refuses("definition lookup endpoint has no canonical namespace unit")),
         })
         .collect::<Result<Vec<_>, _>>()?;
     for (candidate, udirs) in candidates {
@@ -769,6 +753,50 @@ fn collect_ordinary_definition(
     Ok(())
 }
 
+/// Whether a written reference row falls inside kind-7 route-based holds
+/// (`holds.rs`) rather than WJ2's keyless holder ties (`keyless.rs`).
+///
+/// Both [`process_row`] and `keyless::use_tie` call this single predicate, so no
+/// row with a Kiln route set is refused by kind 7 for its family and also left
+/// untied by WJ2 for having routes (WP-557). True says that kind 7 decides the
+/// row, not that a hold comes of it: [`process_row`] still emits none for an
+/// empty complete set, for a row with an `AdlFriend`, `Qualified` or `Member`
+/// route, or when [`classify_hold`] answers `None` (Design 227r §2.3, §2.4), and
+/// WJ2 does not tie such a row either.
+pub(super) fn row_held_by_routes(
+    ast: &Ast,
+    qualified: bool,
+    how: RefLookup,
+    role: Option<RefRole>,
+    has_adl: bool,
+    token_less: bool,
+    entity: Option<DeclId>,
+) -> bool {
+    // Design 227r kind 7 holds cover unqualified / ADL function, operator,
+    // literal-operator, and token-less selections only. Skip:
+    // - Kiln WP-4142: namespace-qualified rows (`qualified` or `how == Qualified`),
+    //   including entity-less/dependent qualified rows whose `how` is `None`;
+    // - Kiln WP-4163: unqualified namespace and namespace-alias rows
+    //   (`Nns`, `UsingDirective`, `NamespaceAlias`);
+    // - Kiln WP-4536 / WP-5497: unqualified non-function rows without ADL
+    //   (those written names go to P0 and WJ2, not kind 7).
+    if qualified
+        || how == RefLookup::Qualified
+        || matches!(role, Some(RefRole::Nns | RefRole::UsingDirective | RefRole::NamespaceAlias))
+    {
+        return false;
+    }
+    if how == RefLookup::Unqualified
+        && !has_adl
+        && !token_less
+        && !matches!(role, Some(RefRole::Operator | RefRole::UdSuffix))
+        && entity.is_some_and(|ent| !is_non_member_function(ast, ent))
+    {
+        return false;
+    }
+    true
+}
+
 #[allow(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -783,37 +811,21 @@ fn process_row(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ties: &mut FriendTies,
     row: &RawRow<'_>,
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
     paired_reach: &mut PairedReach,
 ) -> Result<(), String> {
-    // Design 227r kind 7 holds cover unqualified / ADL function, operator,
-    // literal-operator, and token-less selections only. Skip the two new
-    // Kiln route-set families added at `89a60edbe`:
-    // - Kiln WP-4142: namespace-qualified rows (`qualified` or `how == Qualified`),
-    //   including entity-less/dependent qualified rows whose `how` is `None`;
-    // - Kiln WP-4163: unqualified namespace and namespace-alias rows
-    //   (`Nns`, `UsingDirective`, `NamespaceAlias`).
-    if row.qualified
-        || row.how == RefLookup::Qualified
-        || matches!(
-            row.role,
-            Some(RefRole::Nns | RefRole::UsingDirective | RefRole::NamespaceAlias)
-        )
-    {
-        return Ok(());
-    }
-    // WP-4536 also records ordinary routes for types and values. Those
-    // written names go to P0. Kind 7 holds non-member function selections,
-    // with the existing separate rules for operators and implicit uses.
-    if row.how == RefLookup::Unqualified
-        && row.adl.is_none()
-        && row.source != RowSource::TokenLess
-        && !matches!(row.role, Some(RefRole::Operator | RefRole::UdSuffix))
-        && row.entity.is_some_and(|ent| !is_non_member_function(ast, ent))
-    {
+    if !row_held_by_routes(
+        ast,
+        row.qualified,
+        row.how,
+        row.role,
+        row.adl.is_some(),
+        row.source == RowSource::TokenLess,
+        row.entity,
+    ) {
         return Ok(());
     }
     // Design 227r §2.6 rules 1–4.
@@ -1019,7 +1031,7 @@ fn process_row(
 
     // At least one ordinary route survived holder-independent checks: a holder is needed.
     // Rule 5: token-less row needing a holder that Kiln does not give.
-    let Some(raw_holders) = row.holders else {
+    let Some(holder_values) = row.holders.resolve_holders(ast, refs, keys, params) else {
         return Err(format!(
             "lookup_unknown: token-less {} has an ordinary route but Kiln gives no holder \
              (`spec/migrate.md` §2.2, kind 7)",
@@ -1027,15 +1039,9 @@ fn process_row(
         ));
     };
 
-    let holder_values: Vec<Holder> = if raw_holders.is_empty() {
-        vec![Holder::Text]
-    } else {
-        raw_holders.iter().map(|&h| holder_of(ast, keys, params, Some(h))).collect()
-    };
-
     for holder_val in holder_values {
         let mut pin_holder: Option<Option<DeclId>> = None;
-        let h = match resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, &holder_val) {
+        let h = match resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, holder_val) {
             ResolvedUnit::Ref(u) => u,
             ResolvedUnit::ContentKeyed(w) => {
                 // Design 227r §2.5: content-keyed holder.
@@ -1292,12 +1298,8 @@ fn writable_nominees(
     file_cache: &mut FileCache<'_>,
 ) -> BTreeSet<DeclId> {
     let mut all = BTreeMap::new();
-    for (id, written) in refs.iter().filter(|(_, written)| written.role == RefRole::UsingDirective)
-    {
-        let Some(directive) = written.enclosing else { continue };
-        if ast.decls.get(directive).kind() != DeclKind::UsingDirective {
-            continue;
-        }
+    for (id, _) in refs.iter() {
+        let Some(directive) = using_directive_in(ast, refs, id) else { continue };
         let plain = |loc: Loc| loc.is_valid() && !loc.is_macro();
         let mut cur = id;
         let accepted = loop {
@@ -1404,7 +1406,7 @@ fn classify_hold(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ties: &mut FriendTies,
     row: &RawRow<'_>,
     routes: &[KilnRoute],
@@ -1516,7 +1518,7 @@ fn is_hidden_friend(ast: &Ast, d: DeclId) -> bool {
 
 /// True iff `ent` is a non-member function (not a class method / constructor / destructor /
 /// conversion / compiler built-in; mirrors Kiln C1).
-fn is_non_member_function(ast: &Ast, ent: DeclId) -> bool {
+pub(super) fn is_non_member_function(ast: &Ast, ent: DeclId) -> bool {
     if ast.decls.builtin_id(ent).is_some() {
         return false;
     }
@@ -1586,7 +1588,7 @@ fn resolve_found(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ties: &mut FriendTies,
     found: DeclId,
 ) -> Result<UnitRef, String> {
@@ -1617,7 +1619,7 @@ fn resolve_bringer(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ties: &mut FriendTies,
     bringer: DeclId,
 ) -> Result<UnitRef, String> {
@@ -1639,12 +1641,12 @@ fn resolve_decl_unit(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-    params: &mut Option<HashMap<DeclId, DeclId>>,
+    params: &mut HolderCache,
     ties: &mut FriendTies,
     d: DeclId,
 ) -> ResolvedUnit {
     let h = unit_holding(ast, keys, params, d);
-    resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, &h)
+    resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, h)
 }
 
 /// Maps a [`Holder`] to a [`ResolvedUnit`] (Design 227r §2.2).
@@ -1655,9 +1657,9 @@ fn resolve_holder(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     ties: &mut FriendTies,
-    holder: &Holder,
+    holder: Holder,
 ) -> ResolvedUnit {
-    match *holder {
+    match holder {
         Holder::Outside => ResolvedUnit::Ref(UnitRef::Fixed),
         Holder::Text => ResolvedUnit::Text,
         Holder::Unit(w) => {
@@ -2013,6 +2015,107 @@ mod tests {
     }
 
     #[test]
+    fn wp484_prototype_rows_belong_to_the_writing_unit_with_and_without_keys() {
+        use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+        let source = include_str!("../../../../tests/common/wp484_prototypes.cpp");
+        let snippet =
+            Snippet { files: &[("m.cpp", source)], main: "m.cpp", include: &[], std: "c++17" };
+        for off in [false, true] {
+            let extra = Extra { subst_keys_off: off, ..Extra::default() };
+            parse_with_tables(&snippet, &extra, |parsed| {
+                assert_eq!(parsed.errors, 0, "{}", parsed.diagnostics);
+                let ast = parsed.ast;
+                let sm = parsed.sm;
+                let refs = &ast.written_refs;
+                let path = b"/src/m.cpp";
+                let subject_path = |_| path.to_vec();
+                let input =
+                    slip_digest::Input { ast, sm, subject_path: &subject_path, inclusions: None };
+                let mut keys = Keys::new(&input);
+                let rule = MigrateRule::parse("legacy", "acme").unwrap();
+                let ownership =
+                    Ownership { owned: vec![path.to_vec()], readonly: vec![], rebuilt: vec![] };
+                let facts = collect_from_refs(
+                    ast,
+                    sm,
+                    refs,
+                    Some(path),
+                    &rule,
+                    &mut keys,
+                    &mut NsCache::new(&rule),
+                    &mut FileCache::new(&ownership, &subject_path),
+                    &mut FriendTies::default(),
+                )
+                .unwrap();
+                let ordinary = &facts.ordinary[path.as_slice()].rows;
+                let expected = [
+                    "by_ptr",
+                    "by_ref",
+                    "by_member",
+                    "nested",
+                    "Class",
+                    "fun",
+                    "Alias",
+                    "var",
+                    "Member",
+                    "Host",
+                ];
+                assert_eq!(ordinary.len(), expected.len());
+                let lines: Vec<_> = source
+                    .lines()
+                    .enumerate()
+                    .filter(|(_, line)| line.contains("legacy::Tag"))
+                    .map(|(i, _)| i + 1)
+                    .collect();
+                let mut seen = [(false, false); 10];
+                for (id, row) in refs.iter() {
+                    let tag = row.role == RefRole::Type
+                        && row
+                            .entity
+                            .is_some_and(|d| slip_digest::display_name(ast, d) == "legacy::Tag");
+                    let call = row.role == RefRole::Expr && refs.found_at_definition(id).is_some();
+                    if !tag && !call {
+                        continue;
+                    }
+                    let line = sm.line_col(row.range.lo).unwrap().line as usize;
+                    let index = lines.iter().position(|&l| l == line).unwrap();
+                    let param = row.enclosing.unwrap();
+                    let owner = refs.prototype_param_owner(param).expect("prototype owner");
+                    assert_ne!(Some(owner), ast.decls.get(param).ctx());
+                    let Holder::Unit(unit) = crate::relocate::holder::of_ref(
+                        ast,
+                        refs,
+                        &keys,
+                        &mut HolderCache::default(),
+                        id,
+                    ) else {
+                        panic!("prototype attributed to namespace text at {index}");
+                    };
+                    assert_eq!(
+                        slip_digest::display_name(ast, unit),
+                        format!("legacy::{}", expected[index])
+                    );
+                    if call {
+                        let site = u64::from(sm.offset_of(row.range.lo).unwrap().1);
+                        let hold = ordinary.iter().find(|h| h.site == site).unwrap();
+                        assert_eq!(hold.class, HoldClass::HDep);
+                        assert_eq!(hold.holder, Some(UnitRef::Keyed(keys.unit_id(unit).unwrap())));
+                    }
+                    seen[index].0 |= tag;
+                    seen[index].1 |= call;
+                }
+                assert_eq!(
+                    seen,
+                    [(true, true); 10],
+                    "both the owned type and dependent call in every prototype"
+                );
+            })
+            .unwrap();
+        }
+    }
+
+    #[test]
     fn wp321_definition_time_operator_without_a_prototype_owner_fails_closed() {
         use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 
@@ -2074,7 +2177,7 @@ template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool 
                     &mut keys,
                     &mut ns,
                     &mut files,
-                    &mut None,
+                    &mut HolderCache::default(),
                     &mut ties,
                     entry,
                     row,

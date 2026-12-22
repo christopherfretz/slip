@@ -293,6 +293,10 @@ pub use rule_use::{CutDetail, Declares, RebuiltOutput};
 pub use walk::STACK_SIZE;
 
 /// A finished translation unit (`spec/digest.md` §1 rule 4).
+///
+/// Callers computing a digest must first exclude units with error
+/// diagnostics. The AST alone cannot establish that a recovered
+/// constructor's initializer list is complete (Kiln AST §8.6).
 pub struct Input<'a> {
     pub ast: &'a kiln::ast::Ast,
     pub sm: &'a kiln::source::SourceManager,
@@ -455,6 +459,9 @@ pub struct Output {
     pub named: Vec<slip_model::agreement::Named>,
     /// Per how (`How::index`), how many more than `named` lists.
     pub named_more: [u64; 3],
+    /// Imports contributing direct names, before sampling. The job
+    /// retains only those whose keys are in the actual created set.
+    pub imports: Vec<slip_model::agreement::CreatedImport>,
     /// The names digests (`spec/digest.md` §9 "The names digest", WP-112):
     /// one per key whose units hold a name-derived string written
     /// symbolically, sorted by key; empty when the translation unit holds
@@ -576,9 +583,13 @@ pub struct Output {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutcomeKey {
     pub key: Digest,
+    /// For a declared function indeterminate only on its deferred
+    /// defaults, the parameter positions with no expression and a pending bit.
+    pub pending_defaults: Vec<u16>,
     /// The key kind of every unit of the key, determinate or not,
     /// ascending, each once: more than one only for a collision.
     pub kinds: Vec<slip_model::keys::KeyKind>,
+    /// For matched pending defaults, `default_argument`.
     /// For a key with a substitution unit (key kind 34), Kiln's key kind
     /// of its first (`partial_match`, `satisfaction`, `default_arg`,
     /// `alias`, `deduction`, `nttp_type`), or `sentinel`; else, for a key
@@ -586,11 +597,12 @@ pub struct OutcomeKey {
     /// empty otherwise, `<order>`'s operand unit included (it has no
     /// entity, so the tier never admits it, `spec/verify.md` §4 step 5 R2).
     pub subst_kind: &'static str,
+    /// For matched pending defaults, the function.
     /// For a key with a substitution unit, the template substituted into,
     /// as a person would write it (a sentinel's cause and subject); for
     /// an operand unit's key whose every cause is the discarded spec-row
-    /// miss (the only one the tier can waive), the entity whose operands
-    /// it holds; empty otherwise.
+    /// miss, the entity whose operands it holds. Empty otherwise, including
+    /// inherited pending defaults, where the tier takes the parent's name.
     pub template: String,
 }
 
@@ -801,5 +813,21 @@ pub fn digest_relaxed(
     kept: &[Digest],
     relax: Relax<'_>,
 ) -> Output {
-    walk::run_relaxed(input, options, kept, Some(relax), |_, _, o| o)
+    walk::run_relaxed(input, options, kept, Some(relax), None, |_, _, o| o)
+}
+
+/// The post-image walk of a verify job: [`digest_relaxed`] when `relax` is
+/// given, else [`digest_kept`], with the unit's preprocessing record. Only
+/// [`Output::imports`] reads the record: with it, Kiln says which names are
+/// looked up in the class of a dependent object, so that their routes are no
+/// evidence that an import is used (`spec/verify.md` §9.2). Without it no
+/// unqualified qualifier or type name is such evidence.
+pub fn digest_post(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    kept: &[Digest],
+    relax: Option<Relax<'_>>,
+    pp: Option<&kiln::pp::PpRecord>,
+) -> Output {
+    walk::run_relaxed(input, options, kept, relax, pp, |_, _, o| o)
 }

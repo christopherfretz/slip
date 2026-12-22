@@ -143,6 +143,7 @@ void yaml::IO::set(int x) { (void)x; }
         &["m.cpp"],
         &patch,
     );
+    wp463_ladders::wp489_stepback::pre_pinned_twin(&root, "10", source, &FILES, "", &summary);
 }
 
 #[test]
@@ -223,12 +224,13 @@ fn wp471_carried_ownership_lists_the_read_only_opener_and_publishes() {
 
 #[test]
 fn wp471_terminal_merge_is_unresolved_until_another_choice_is_available() {
-    // The first image cannot parse the stringized call. Pinning f
+    // The first image cannot parse the pasted call. Pinning f
     // exposes the hook merge only on the following comparison.
     let src = r"namespace legacy { int hook(int x){return x;} }
 namespace legacy { int spare(){return 0;} }
 namespace legacy { int f() { return 0; } }
-#define XX(x) (#x, x)
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 int main() { return XX(legacy::f()); }
 ";
     let files =
@@ -275,7 +277,8 @@ fn wp471_terminal_spelling_with_confirmed_readers_is_unresolved() {
     let header = "namespace legacy { inline int f(int){return 0;} inline int f(double){return 1;} }
 static int g(){return legacy::f(ARG);}
 namespace legacy { inline int myfunc() { return 0; } }
-#define XX(x) (#x, x)
+#define DISCARD_PASTE(...)
+#define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
 inline int useIt() { return XX(legacy::myfunc()); }
 ";
     let src = "#define ARG 0\n#include \"shared.h\"\nnamespace legacy { int spare(){return 0;} }\n";

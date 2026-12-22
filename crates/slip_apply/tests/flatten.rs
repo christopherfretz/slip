@@ -499,7 +499,7 @@ fn m4_cond3_mixed_same_offset_insertions_deterministic_order() {
 
 #[test]
 fn m4_cond3_zero_width_meeting_replace_merges_over_union() {
-    let t0 = MemFiles::from_pairs(&[(b"/s/a.cc", b"0123456789")]);
+    let t0 = MemFiles::from_pairs(&[(b"/s/a.cc", b"0 234 6789")]);
     // Pass 1 replaces [2, 5) ("234") -> "XX".
     let es1 = make_set(
         1,
@@ -508,20 +508,22 @@ fn m4_cond3_zero_width_meeting_replace_merges_over_union() {
         Vec::new(),
     );
     let f1 = settle_to_flat(&es1, 1, &t0).unwrap();
-    // T1 = "01XX56789". Pass 2 has zero-width flat edits right before 2 and right after 4.
-    let es2 = make_flat_set(
+    // T1 = "0 XX 6789". Pass 2 binds insertions to both edges of XX.
+    let token = TokenRange { lo: 2, hi: 4 };
+    let es2 = make_set(
         2,
         post_file_refs(&f1, &t0).unwrap(),
+        vec![],
         vec![
-            make_edit(0, 2, 2, vec![Piece::Literal(b"(".to_vec())]),
-            make_edit(0, 4, 4, vec![Piece::Literal(b")".to_vec())]),
+            make_insert(0, 2, Side::Before, 0, token, vec![Piece::Literal(b"(".to_vec())]),
+            make_insert(0, 4, Side::After, 0, token, vec![Piece::Literal(b")".to_vec())]),
         ],
     );
     let f2 = flatten(&f1, &es2, 2, &t0).unwrap();
     assert_i4(&f1, &es2, &f2, &t0).unwrap();
     assert_eq!(f2.edits.len(), 1, "zero-width edits meeting replace merge into one flat edit");
     assert_eq!((f2.edits[0].lo, f2.edits[0].hi), (2, 5));
-    assert_eq!(apply_map(&f2, &t0)[b"/s/a.cc".as_slice()], b"01(XX)56789");
+    assert_eq!(apply_map(&f2, &t0)[b"/s/a.cc".as_slice()], b"0 ( XX ) 6789");
 }
 
 #[test]
@@ -617,9 +619,10 @@ fn m4_cond6_empty_file_and_delete_then_repopulate() {
             make_edit(1, 7, 7, vec![Piece::Literal(b"int b;\n".to_vec())]),
         ],
     );
-    let f2 = flatten(&f1, &es2, 2, &t0).unwrap();
-    assert_i4(&f1, &es2, &f2, &t0).unwrap();
-    let t2_out = apply_map(&f2, &t0);
+    // A raw insertion must bind a real token. An empty file has none,
+    // so this second image is independently flat, outside flatten's domain.
+    let t2_out = apply_map(&es2, &MemFiles(t1_out));
+    assert!(matches!(flatten(&f1, &es2, 2, &t0), Err(slip_apply::ApplyError::Invalid(_))));
     assert_eq!(t2_out[b"/s/clear.h".as_slice()], b"int fresh;\n");
     assert_eq!(t2_out[b"/s/empty.h".as_slice()], b"int a;\nint b;\n");
 }
@@ -1228,3 +1231,11 @@ fn m4_property_invariant_i4_deterministic_with_shrinker() {
 
 #[path = "flatten/wide.rs"]
 mod wide;
+
+mod common;
+#[path = "flatten/normal.rs"]
+mod normal;
+#[path = "flatten/record_controls.rs"]
+mod record_controls;
+#[path = "flatten/set_records.rs"]
+mod set_records;

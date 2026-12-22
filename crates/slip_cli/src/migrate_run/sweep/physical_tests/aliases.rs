@@ -161,3 +161,32 @@ fn wp511_moving_name_must_be_a_subject_of_the_refuted_site() {
     assert!(p.trials.alias_slots().is_empty());
     assert_eq!(p.pins, BTreeSet::from([OTHER]));
 }
+
+#[test]
+fn wp511_ledger_settles_an_import_like_every_other_trial_write() {
+    // The import has no pending pin, so only its kind tells the ledger
+    // that a rejection or a replan before judgment ends the trial.
+    for (judged, state) in [(true, "refuted"), (false, "reverted")] {
+        let (mut p, mut table) = fixture();
+        table.anchors.clear();
+        assert_eq!(trial(&mut p, &table, "diagnostic"), "old_spelling_alias");
+        assert!(p.trials.pending.is_empty());
+        let element = |p: &Projection| {
+            let Value::Array(mut rows) = p.trace.ledger.audit.json() else { panic!() };
+            assert_eq!(rows.len(), 1);
+            rows.remove(0)
+        };
+        assert_eq!(element(&p).get("kind").unwrap().as_str(), Some("old_spelling_alias"));
+        assert_eq!(element(&p).get("state").unwrap().as_str(), Some("trial"));
+        if judged {
+            let slot = p.trials.alias_slots().first().unwrap().clone();
+            let failed = BTreeMap::from([(slot, "diagnostic")]);
+            let origins = p.trials.rejected_origins(&p.ladders, &failed);
+            assert_eq!(origins, BTreeSet::from([site(FILE, 42, 43)]));
+            p.trace.ledger.audit.refuted_trials(origins, &p.ladders);
+        } else {
+            p.trace.ledger.audit.remove_unjudged();
+        }
+        assert_eq!(element(&p).get("state").unwrap().as_str(), Some(state));
+    }
+}

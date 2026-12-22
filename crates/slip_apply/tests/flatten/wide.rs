@@ -305,6 +305,27 @@ fn gen_wide(
     for (index, edit) in edits.iter_mut().enumerate() {
         edit.subjects = vec![d((round as u8) * 40 + index as u8)];
     }
+    // Keep the byte stream and its RNG intact. Every origin has a
+    // distinguishable witness and note, even when counts coincide.
+    for (i, e) in edits.iter_mut().enumerate() {
+        let key = (round as u8) * 40 + i as u8;
+        e.observers = 1 + i as u64;
+        e.votes = e.observers + u64::from(key % 5);
+        e.first = vec![d(key)];
+        e.tiers = [tiers::T0, tiers::T1, tiers::T2][i % 3];
+        if e.tiers != tiers::T0 {
+            e.macro_site = Some(MacroSite { name_start: 0, name: format!("M{key}").into_bytes() });
+        }
+        e.notes = vec![format!("note{key}").into_bytes()];
+    }
+    for (i, e) in inserts.iter_mut().enumerate() {
+        let key = (round as u8) * 40 + (edits.len() + i) as u8;
+        e.subjects = vec![d(key)];
+        e.observers = 1 + (edits.len() + i) as u64;
+        e.votes = e.observers + u64::from(key % 5);
+        e.first = vec![d(key)];
+        e.notes = vec![format!("insert{key}").into_bytes()];
+    }
     make_set(round, files.to_vec(), edits, inserts)
 }
 
@@ -402,76 +423,129 @@ fn m4_copy_of_pass1_text_keeps_writer_provenance() {
     }
 }
 
-/// For each copied byte identify the prior root which wrote it. Inspect the
-/// destination's own provenance, even when the writer is still live elsewhere.
-/// A carried replacement supplies its own text, so skip its input bytes.
-fn check_copy_writers(base: &EditSet, set: &EditSet, flat: &EditSet) -> Result<(), String> {
-    use slip_model::landings::layout;
-    let before = layout(base).unwrap();
-    let after = layout(set).unwrap();
-    let mut writers = BTreeMap::new();
-    for (file, input) in base.files.iter().enumerate() {
-        let mut bytes = Vec::new();
-        let mut cursor = 0;
-        for &index in &before.children[before.root(file)] {
-            let e = before.edit(index);
-            bytes.extend(std::iter::repeat_n(None, (e.lo - cursor) as usize));
-            bytes.extend(std::iter::repeat_n(Some(index), before.lengths[index] as usize));
-            cursor = e.hi;
-        }
-        bytes.extend(std::iter::repeat_n(None, (input.size - cursor) as usize));
-        writers.insert(&input.path, bytes);
+#[test]
+fn m4_carried_overwrite_does_not_name_the_replaced_writer() {
+    let t0 = MemFiles::from_pairs(&[(b"/s/a.cc", b"aa bb cc dd\n"), (b"/s/b.cc", b"zz\n")]);
+    let mut e1 = make_edit(0, 3, 5, vec![Piece::Literal(b"NN".to_vec())]);
+    e1.subjects = vec![d(0x55)];
+    let es1 = make_set(1, vec![t0.file_ref(b"/s/a.cc")], vec![e1], vec![]);
+    let f1 = settle_to_flat(&es1, 1, &t0).unwrap();
+    let t1 = MemFiles(image(&f1, &t0));
+    assert_eq!(t1.0[b"/s/a.cc".as_slice()], b"aa NN cc dd\n");
+    let insert = make_insert(
+        1,
+        0,
+        Side::Before,
+        0,
+        TokenRange { lo: 0, hi: 2 },
+        vec![Piece::Literal(b"int ".to_vec())],
+    );
+    // Exercise slicing and the path where settlement materializes every copy.
+    for inserts in [vec![], vec![insert]] {
+        let mut nested = make_edit(0, 3, 5, vec![Piece::Literal(b"QQ".to_vec())]);
+        nested.subjects = vec![d(0x66)];
+        let mut dest = make_edit(0, 9, 11, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 8 })]);
+        dest.subjects = vec![d(0x77)];
+        let es2 = make_set(
+            2,
+            vec![t1.file_ref(b"/s/a.cc"), t1.file_ref(b"/s/b.cc")],
+            vec![nested, dest],
+            inserts,
+        );
+        let f2 = check_stage(&t0, Some(&f1), &es2, &t1, &mut laws::Comparisons::default()).unwrap();
+        assert_eq!(image(&f2, &t0)[b"/s/a.cc".as_slice()], b"aa QQ cc aa QQ cc\n");
+        let i = f2
+            .edits
+            .iter()
+            .position(|e| e.file == 0 && e.lo == 9 && e.hi == 11)
+            .expect("destination edit");
+        let prov = &f2.flat.as_ref().unwrap().provenance[i];
+        assert_eq!(
+            prov.origins.iter().map(|o| (o.pass, o.lo, o.hi)).collect::<Vec<_>>(),
+            [(2, 3, 5), (2, 9, 11)]
+        );
+        assert_eq!(prov.subjects, [d(0x66), d(0x77)]);
+        assert_eq!(f2.edits[i].subjects, prov.subjects);
+
+        // Check each field independently. The writer survives in the
+        // source file, but none of its bytes reached this destination.
+        let writer = &f1.flat.as_ref().unwrap().provenance[0];
+        let mut wrong = f2.clone();
+        wrong.flat.as_mut().unwrap().provenance[i].origins.insert(0, writer.origins[0]);
+        assert!(labels::check(&f1, &es2, &wrong, &t1).is_err());
+        let mut wrong = f2.clone();
+        wrong.flat.as_mut().unwrap().provenance[i].subjects.insert(0, d(0x55));
+        assert!(labels::check(&f1, &es2, &wrong, &t1).is_err());
+        let mut wrong = f2;
+        wrong.edits[i].subjects.insert(0, d(0x55));
+        assert!(labels::check(&f1, &es2, &wrong, &t1).is_err());
     }
-    let remap: Vec<_> = base.files.iter().map(|f| flat.file_index(&f.path).unwrap()).collect();
-    for (dest, prov) in flat.edits.iter().zip(&flat.flat.as_ref().unwrap().provenance) {
-        for site in prov.origins.iter().filter(|s| s.pass == set.round) {
-            let path = &flat.files[site.file as usize].path;
-            let file = set.file_index(path).unwrap();
-            let node = match site.insertion {
-                None => set
-                    .edits
-                    .iter()
-                    .position(|e| (e.file, e.lo, e.hi) == (file, site.lo, site.hi))
-                    .unwrap(),
-                Some(i) => {
-                    after.edits()
-                        + set
-                            .insertions
-                            .edits
-                            .iter()
-                            .position(|e| {
-                                (e.file, e.at, e.side, e.rank) == (file, site.lo, i.side, i.rank)
-                            })
-                            .unwrap()
-                }
-            };
-            for c in after.copies_of(node) {
-                let Some(bytes) = writers.get(&set.files[c.file].path) else { continue };
-                for at in c.lo..c.hi {
-                    let Some(index) = bytes[at as usize] else { continue };
-                    if after.carried(c).iter().any(|&idx| {
-                        let e = after.edit(idx);
-                        e.lo <= at && at < e.hi
-                    }) {
-                        continue;
-                    }
-                    let writer = base.flat.as_ref().unwrap().provenance[index].remap_files(&remap);
-                    if !writer.origins.iter().all(|o| prov.origins.contains(o))
-                        || !writer
-                            .subjects
-                            .iter()
-                            .all(|k| prov.subjects.contains(k) && dest.subjects.contains(k))
-                    {
-                        return Err(format!(
-                            "destination {dest:?} lost writer {index} at {at} through {site:?}"
-                        ));
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
 }
+
+/// A copied insertion has its own (offset, side, rank) identity. Read
+/// through two carried edits, one of which supplies a third file's writer.
+#[test]
+fn m4_insert_copy_keeps_only_the_writers_of_surviving_runs() {
+    let t0 = MemFiles::from_pairs(&[
+        (b"/s/0.h", b"un\n"),
+        (b"/s/a.cc", b"AA BB CC DD EE FF GG\n"),
+        (b"/s/b.cc", b"zz\n"),
+        (b"/s/c.cc", b"HH\n"),
+    ]);
+    let mut edits = Vec::new();
+    for (i, word) in
+        [b"aa", b"bb", b"cc", b"dd", b"ee", b"ff", b"gg", b"hh"].into_iter().enumerate()
+    {
+        let lo = if i == 7 { 0 } else { 3 * i as u64 };
+        let pieces = if i == 4 { vec![] } else { vec![Piece::Literal(word.to_vec())] };
+        let mut edit = make_edit(u64::from(i == 7), lo, lo + 2, pieces);
+        edit.subjects = vec![d(0x10 + i as u8)];
+        edits.push(edit);
+    }
+    let es1 = make_set(1, vec![t0.file_ref(b"/s/a.cc"), t0.file_ref(b"/s/c.cc")], edits, vec![]);
+    let f1 = settle_to_flat(&es1, 1, &t0).unwrap();
+    let t1 = MemFiles(image(&f1, &t0));
+    assert_eq!(t1.0[b"/s/a.cc".as_slice()], b"aa bb cc dd  ff gg\n");
+    let mut first = make_edit(1, 6, 8, vec![Piece::Literal(b"yy".to_vec())]);
+    first.subjects = vec![d(0x21)];
+    let mut second = make_edit(1, 9, 11, vec![Piece::Copy(Place { file: 3, lo: 0, hi: 2 })]);
+    second.subjects = vec![d(0x22)];
+    for (side, at) in [(Side::After, 2), (Side::Before, 0)] {
+        let insertion = make_insert(
+            2,
+            at,
+            side,
+            3,
+            TokenRange { lo: 0, hi: 2 },
+            vec![
+                // Settlement prunes the unedited source /s/0.h from the file table.
+                Piece::Copy(Place { file: 0, lo: 0, hi: 2 }),
+                // Exclude the writers ending at 2 and starting at 16.
+                Piece::Copy(Place { file: 1, lo: 2, hi: 16 }),
+            ],
+        );
+        let es2 = make_set(
+            2,
+            t1.0.keys().map(|p| t1.file_ref(p)).collect(),
+            vec![first.clone(), second.clone()],
+            vec![insertion],
+        );
+        let flat =
+            check_stage(&t0, Some(&f1), &es2, &t1, &mut laws::Comparisons::default()).unwrap();
+        assert!(flat.file_index(b"/s/0.h").is_none());
+        let dst = flat.file_index(b"/s/b.cc").unwrap();
+        let edit = flat.edits.iter().find(|e| e.file == dst).unwrap();
+        // bb, the deletion seam of ee, ff, the hh carried by the second edit, both children and the insertion.
+        assert_eq!(edit.subjects, [d(0x11), d(0x14), d(0x15), d(0x17), d(0x21), d(0x22), d(0x99)]);
+    }
+}
+
+#[path = "wide/empty.rs"]
+mod empty;
+#[path = "wide/labels.rs"]
+mod labels;
+#[path = "wide/laws.rs"]
+mod laws;
 
 fn round_trip(flat: &EditSet) -> Result<(), String> {
     let decoded = EditSet::from_bytes(&flat.to_bytes()).map_err(|e| e.to_string())?;
@@ -488,6 +562,7 @@ fn check_stage(
     base: Option<&EditSet>,
     set: &EditSet,
     previous: &MemFiles,
+    counts: &mut laws::Comparisons,
 ) -> Result<EditSet, String> {
     let flat = match base {
         None => settle_to_flat(set, 1, t0),
@@ -526,7 +601,6 @@ fn check_stage(
         }
     }
     if let Some(f) = base {
-        check_copy_writers(f, set, &flat)?;
         let prior = f.flat.as_ref().unwrap();
         for p in prior.provenance.iter().chain(&prior.cancelled) {
             for o in &p.origins {
@@ -542,6 +616,14 @@ fn check_stage(
             }
         }
     }
+    let empty = empty_base();
+    let input = base.unwrap_or(&empty);
+    laws::normal(&flat, t0)?;
+    labels::check(input, set, &flat, previous)?;
+    laws::routes(input, set, &flat, t0)?;
+    laws::irrelevant(input, set, &flat, t0, previous, counts)?;
+    set_records::check(base, set, &flat)?;
+    laws::unit(&flat, t0)?;
     Ok(flat)
 }
 
@@ -552,6 +634,8 @@ fn shrink_stage(
     base: Option<&EditSet>,
     previous: &MemFiles,
     mut set: EditSet,
+    trial: usize,
+    failure: &str,
 ) -> EditSet {
     loop {
         let mut smaller = None;
@@ -563,8 +647,16 @@ fn shrink_stage(
             } else {
                 inserts.remove(i - edits.len());
             }
-            let candidate = make_set(set.round, set.files.clone(), edits, inserts);
-            if usable(&candidate, previous) && check_stage(t0, base, &candidate, previous).is_err()
+            let mut candidate = make_set(set.round, set.files.clone(), edits, inserts);
+            if !usable(&candidate, previous) {
+                continue;
+            }
+            set_records::generate(&mut candidate, trial, previous);
+            if candidate.validate().is_ok()
+                && check_stage(t0, base, &candidate, previous, &mut laws::Comparisons::default())
+                    .is_err_and(|e| {
+                        e.split_whitespace().next() == failure.split_whitespace().next()
+                    })
             {
                 smaller = Some(candidate);
                 break;
@@ -578,10 +670,19 @@ fn shrink_stage(
 fn exercise_wide(insertions: bool) {
     let trials: usize = std::env::var("SLIP_I4_TRIALS").map_or(4000, |s| s.parse().unwrap());
     let mut rng = Rng(0x5eed);
+    let mut counts = laws::Comparisons::default();
     let mut tested = [0usize; 3];
     let mut copied = [0usize; 3];
     let mut nested = [0usize; 3];
     for trial in 0..trials {
+        // Exercise empty copy expansions on an independent stream. Keep
+        // the original three-file trial stream and admission counts fixed.
+        if trial.is_multiple_of(1024) {
+            set_records::exercise_records((trial / 1024) as u64);
+        }
+        if insertions && trial.is_multiple_of(1024) {
+            empty::exercise(trial / 1024);
+        }
         let mut original = BTreeMap::new();
         for (i, path) in [b"/s/a.cc".as_slice(), b"/s/b.cc", b"/s/c.h"].iter().enumerate() {
             let bytes = if (trial + i) % 11 == 0 { Vec::new() } else { rand_source(&mut rng, 8) };
@@ -594,12 +695,14 @@ fn exercise_wide(insertions: bool) {
             let files: Vec<_> = previous.0.keys().map(|p| previous.file_ref(p)).collect();
             let bytes: Vec<_> = previous.0.values().cloned().collect();
             let ins = rng.range(3) == 0 && insertions;
-            let set = gen_wide(&mut rng, pass as u64 + 1, &files, &bytes, ins);
+            let mut set = gen_wide(&mut rng, pass as u64 + 1, &files, &bytes, ins);
             if !usable(&set, &previous) {
                 break;
             }
-            let flat = check_stage(&t0,base.as_ref(),&set,&previous).unwrap_or_else(|err|{
-                let small = shrink_stage(&t0,base.as_ref(),&previous,set.clone());
+            set_records::generate(&mut set, trial, &previous);
+            set.validate().unwrap();
+            let flat = check_stage(&t0,base.as_ref(),&set,&previous,&mut counts).unwrap_or_else(|err|{
+                let small = shrink_stage(&t0,base.as_ref(),&previous,set.clone(),trial,&err);
                 panic!("I4 seed 0x5eed trial {trial} pass {} insertions {insertions}: {err}\nT0 {:?}\nbase {base:?}\nshrunk {small:?}",pass+1,t0.0);
             });
             tested[pass] += 1;
@@ -615,6 +718,10 @@ fn exercise_wide(insertions: bool) {
     }
     eprintln!(
         "I4 trials {trials}, insertions {insertions}, valid {tested:?}, copies {copied:?}, nested {nested:?}"
+    );
+    eprintln!(
+        "R3 insertions {insertions}, untouched compared {}, touched A {}, touched B {}",
+        counts.untouched, counts.touched_a, counts.touched_b
     );
     assert!(copied.iter().chain(&nested).all(|&n| n > 0));
 }
@@ -685,4 +792,13 @@ fn m4_cancelled_insertion_keeps_both_passes_and_rungs() {
     let history = &f3.flat.as_ref().unwrap().cancelled;
     assert_eq!(history.len(), 1);
     assert!(history[0].origins.iter().all(|o| f3.files[o.file as usize].path == b"/s/a.cc"));
+}
+
+#[path = "wide/candidates.rs"]
+mod candidates;
+
+fn empty_base() -> EditSet {
+    let mut base = make_flat_set(0, vec![], vec![]);
+    base.basis = slip_model::editset::basis_id(&[]);
+    base
 }

@@ -400,6 +400,38 @@ pub fn fill(findings: &mut [Finding], locate: usize, pre: Option<&Side>, post: &
     }
 }
 
+/// Diagnostic only. The first changed byte can point inside an allowed
+/// site. Also name changed reference targets from the two existing traces
+/// so a later change of overload remains visible.
+pub(crate) fn site_difference(f: &mut Finding, pre: &Side, post: &Side, reason: &str) {
+    let (Some(key), Some(a), Some(b), Some(location)) = (f.key, f.pre, f.post, &mut f.location)
+    else {
+        return;
+    };
+    let mut detail = format!("declared site refused ({reason})");
+    if let (Some(left), Some(right)) = (pre.trace_of(&key, &a), post.trace_of(&key, &b)) {
+        let mut changes = std::collections::BTreeMap::<Digest, i64>::new();
+        for r in &left.refs {
+            *changes.entry(r.key).or_default() -= 1;
+        }
+        for r in &right.refs {
+            *changes.entry(r.key).or_default() += 1;
+        }
+        for (target, count) in changes {
+            if count != 0
+                && let Some(name) = pre.name(&target).or_else(|| post.name(&target))
+            {
+                detail.push_str(if count < 0 { " - " } else { " + " });
+                detail.push_str(name);
+                if detail.len() >= NAME_MAX {
+                    break;
+                }
+            }
+        }
+    }
+    cut(&detail).clone_into(&mut location.pre.what);
+}
+
 /// The `Where` of finding `f` of key `key` (§6.1 "The site of a
 /// difference", "Other findings"); `None` when a unit it needs has no
 /// trace in its image.
@@ -510,7 +542,7 @@ fn first_mark(t: &Trace, what: &str) -> Site {
 
 /// The first offset at which `a` and `b` differ; the length of the
 /// shorter if one is a prefix of the other.
-fn first_difference(a: &[u8], b: &[u8]) -> u64 {
+pub(crate) fn first_difference(a: &[u8], b: &[u8]) -> u64 {
     let n = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     n as u64
 }

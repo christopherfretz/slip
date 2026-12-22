@@ -9,7 +9,7 @@ mod app;
 use app::{
     args, case_scratch, commands, declare, enumerate, image, locate, migrate_run, migrate_survey,
     negatives, ownership_fold, run, status, survey_key, transform, units, verify_cmd,
-    verify_diagnostics, verify_job, version_line, worker,
+    verify_diagnostics, verify_job, verify_sites, version_line, worker,
 };
 
 #[path = "../../../tests/common/oracle.rs"]
