@@ -195,6 +195,7 @@ impl Engine<'_, '_> {
             retry.map(|r| r.0),
         );
         if whole {
+            self.directive_forms.note_macros(p);
             for o in self.basis.selected {
                 readers.entry(o.id.0).or_default();
             }
@@ -216,7 +217,8 @@ impl Engine<'_, '_> {
         }
         let frame = Frame::cached(p, &self.initial);
         share_inputs(&mut readers, &mut self.input_sets);
-        let missing_roots = new_only::refuted(&verdict, overlay, &evidence.diagnosed);
+        let old = new_only::old_name(self.context.rule);
+        let missing_roots = new_only::refuted(&verdict, overlay, &evidence.diagnosed, old);
         let evidence = placement(evidence);
         let evidence = Measured {
             missing_roots,

@@ -149,6 +149,24 @@ impl Projection {
         cx: Context<'_>,
         request: &mut Request,
     ) -> std::result::Result<(Site, Anchor), &'static str> {
+        self.place_anchor(at, cx, request, false)
+    }
+
+    pub(super) fn file_anchor(
+        &mut self,
+        at: &Site,
+        cx: Context<'_>,
+    ) -> std::result::Result<(Site, Anchor), &'static str> {
+        self.place_anchor(at, cx, &mut Request::default(), true)
+    }
+
+    fn place_anchor(
+        &mut self,
+        at: &Site,
+        cx: Context<'_>,
+        request: &mut Request,
+        file_scope: bool,
+    ) -> std::result::Result<(Site, Anchor), &'static str> {
         let Site::Range(r) = at else { return Err("uneditable") };
         let (&extent, owners) = cx
             .table
@@ -166,6 +184,10 @@ impl Projection {
             .get(&r.path)
             .and_then(|rows| rows.get(&extent))
             .ok_or("opening_unknown")?;
+        // The opening is shared by all readers of the written directive.
+        if file_scope {
+            request.readers.extend(rows.keys().copied());
+        }
         let mut keys = BTreeMap::<_, BTreeSet<Digest>>::new();
         for id in &request.readers {
             for row in rows.get(id).ok_or("opening_unknown")? {
@@ -188,7 +210,7 @@ impl Projection {
         let mut records = request.readers.iter().flat_map(|id| &rows[id]);
         let first = records.next().ok_or("opening_unknown")?;
         for row in std::iter::once(first).chain(records) {
-            if !row.skip.is_empty() {
+            if !(row.skip.is_empty() || file_scope && row.skip == "enclosing_scope") {
                 return Err(match row.skip.as_str() {
                     "block_scope" => "block_scope",
                     "enclosing_scope" => "enclosing_scope",
@@ -197,7 +219,10 @@ impl Projection {
                     _ => "opening_unknown",
                 });
             }
-            if row.token_end != first.token_end || row.inline != first.inline {
+            if row.token_end != first.token_end
+                || row.inline != first.inline
+                || (file_scope && row.file_anchor != first.file_anchor)
+            {
                 return Err("different_openings");
             }
         }
@@ -223,8 +248,13 @@ impl Projection {
         }
         text.push_str(&"} ".repeat(path.len()));
         text.pop();
-        let slot = Insertion { path: r.path.clone(), at: extent.0, side: Side::Before, rank: 2 };
-        let token = TokenRange { lo: extent.0, hi: first.token_end };
+        let (lo, hi) = if file_scope {
+            first.file_anchor.ok_or("uneditable")?
+        } else {
+            (extent.0, first.token_end)
+        };
+        let slot = Insertion { path: r.path.clone(), at: lo, side: Side::Before, rank: 2 };
+        let token = TokenRange { lo, hi };
         if !self.ladders.insert_repair(&[(slot.clone(), token, text.as_bytes().to_vec())], key) {
             return Err("no_free_anchor");
         }

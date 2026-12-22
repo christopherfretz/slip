@@ -84,6 +84,7 @@ pub(super) fn write(
                         Vec::new(),
                         None,
                         Some((path.clone(), lo)),
+                        None,
                     ));
                 }
                 skip = "uneditable";
@@ -94,10 +95,11 @@ pub(super) fn write(
                 None
             }
         };
-        rows.insert((path, lo, hi, after, skip, inline, keys, None));
+        let anchor = file_anchor(unit, d, file, lo, after);
+        rows.insert((path, lo, hi, after, skip, inline, keys, None, anchor));
     }
     e.count(rows.len());
-    for (file, lo, hi, after, skip, inline, keys, expansion) in rows {
+    for (file, lo, hi, after, skip, inline, keys, expansion, anchor) in rows {
         e.bytes(&file).uv(lo.into()).uv(hi.into()).uv(after.into()).str(skip).count(inline.len());
         for flag in inline {
             e.bool(flag);
@@ -106,12 +108,53 @@ pub(super) fn write(
         if let Some((path, at)) = expansion {
             e.bytes(&path).uv(at.into());
         }
+        write_anchor(e, anchor);
         e.bool(keys.is_some());
         if let Some(keys) = keys {
             e.count(keys.len());
             for key in keys {
                 e.digest(&key);
             }
+        }
+    }
+}
+
+// This is the private .written scratch stream. The same executable writes
+// and folds it once per migrate pass. It is never part of a survey shard.
+fn write_anchor(e: &mut slip_model::wire::Encoder, anchor: Option<(u32, u32)>) {
+    e.bool(anchor.is_some());
+    if let Some((start, end)) = anchor {
+        e.uv(start.into()).uv(end.into());
+    }
+}
+
+// Use the opening that lexically contains this occurrence, not the
+// canonical namespace's first declaration, which can be in another file.
+fn file_anchor(
+    unit: &Unit<'_>,
+    directive: DeclId,
+    file: FileId,
+    lo: u32,
+    after: u32,
+) -> Option<(u32, u32)> {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let mut parent = ast.decls.lexical_ctx(directive)?;
+    if parent == ast.tu {
+        return Some((lo, after));
+    }
+    loop {
+        let opening = ast.namespace_def(parent)?;
+        parent = opening.parent;
+        if parent == ast.tu {
+            let first = opening.inline_kw.unwrap_or(opening.namespace_kw);
+            if first.is_macro() {
+                return None;
+            }
+            let (at, begin) = sm.offset_of(first)?;
+            let (end_file, end) = sm.offset_of(unit.token_end(first)?)?;
+            return (at == file && end_file == file && begin < end && end <= lo)
+                .then_some((begin, end));
         }
     }
 }

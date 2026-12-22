@@ -7,13 +7,20 @@ use slip_model::edits::Side;
 use slip_model::migrate::MigrateRule;
 use slip_reduce::ladder::{Insertion, Ladder, Piece, Proposal};
 
-/// The first identifier in the generated rooted pair starts after `::`.
+/// Byte position in the generated rooted pair of the old terminal
+/// identifier. A qualified target includes its written parent path.
+pub(super) fn old_name(rule: &MigrateRule) -> u64 {
+    rule.from.iter().rev().skip(1).fold(2, |n, c| n + c.len() as u64 + 2)
+}
+
+/// The opening position is measured in the actual judged replacement.
 /// Kiln resolves that namespace at this token in translation-unit order.
 /// An opening later in another header cannot satisfy its lookup.
 pub(super) fn refuted(
     verdict: &publication::Verdict,
     overlay: &Overlay,
     evidence: &Diagnostics,
+    old: u64,
 ) -> BTreeSet<Site> {
     let mut sites = BTreeSet::new();
     for id in verdict.rejected.keys() {
@@ -29,7 +36,7 @@ pub(super) fn refuted(
                 let pos = u64::from(point.lo);
                 let index = file.spans.partition_point(|s| s.post_hi <= pos);
                 if let Some(span) = file.spans.get(index)
-                    && pos.checked_sub(span.post_lo) == Some(2)
+                    && pos.checked_sub(span.post_lo) == Some(old)
                 {
                     sites.insert(site(path, span.pre_lo, span.pre_hi));
                 }
@@ -57,7 +64,10 @@ impl Engine<'_, '_> {
         let p = &self.p;
         let rule = self.context.rule;
         let l = p.ladders.sites.get(at)?;
-        if !p.ladders.nominations.contains_key(r) || rule.from.len() != 1 || l.number() != 1 {
+        if !p.ladders.nominations.contains_key(r)
+            || (self.context.table.anchors_disabled && rule.from.len() != 1)
+            || l.number() != 1
+        {
             return None;
         }
         let (&(start, end), owners) =
@@ -114,7 +124,7 @@ impl Engine<'_, '_> {
     }
 }
 
-fn duplicate(rung: &Rung, end: u64, name: &str) -> bool {
+pub(super) fn duplicate(rung: &Rung, end: u64, name: &str) -> bool {
     let Rung::Write { pieces, token: Some(token) } = rung else { return false };
     if token.hi != end || token.lo.checked_add(1) != Some(end) {
         return false;
@@ -137,13 +147,35 @@ fn duplicate(rung: &Rung, end: u64, name: &str) -> bool {
 pub(super) struct Forms {
     pub blocked: BTreeMap<Site, &'static str>,
     pub tried: BTreeMap<Delta, Site>,
+    failed: BTreeSet<Site>,
+    pub anchored: BTreeMap<Site, Site>,
+    served: BTreeSet<Site>,
 }
 
 impl Forms {
+    pub(super) fn note_macros(&mut self, p: &Projection) {
+        self.blocked.extend(p.directive_skips.keys().cloned().map(|s| (s, "uneditable")));
+    }
+
     // A step can advance the control while a reader still rejects this
     // very site. Keep that evidence distinct from the admission checks.
     pub(super) fn observe(&mut self, control: &Control) {
         let m = &control.judgment.evidence;
+        if !self.anchored.is_empty() {
+            let active: BTreeSet<_> = control
+                .image
+                .frame
+                .trials
+                .live_anchors(&control.image.set)
+                .map(|(slot, _)| slot)
+                .collect();
+            self.served = self
+                .anchored
+                .iter()
+                .filter(|(_, slot)| active.contains(*slot))
+                .map(|(at, _)| at.clone())
+                .collect();
+        }
         for (delta, site) in &self.tried {
             // Terminal withdrawal can retain forward-search membership
             // while replacing these bytes. Only observe the trial itself.
@@ -154,26 +186,35 @@ impl Forms {
             if m.requests.get(site).is_some_and(|readers| {
                 readers.keys().any(|id| m.verdict.rejected.contains_key(&Digest(*id)))
             }) {
-                self.blocked.insert(site.clone(), "no_common_directive_form");
+                self.failed.insert(site.clone());
             } else {
-                self.blocked.remove(site);
+                self.failed.remove(site);
             }
         }
     }
 
-    pub(super) fn report(self, out: &mut Value, ledger: &protocol::Ledger) {
-        let mut skips = self.blocked;
-        for (d, site) in self.tried {
+    pub(super) fn rejected(&self, ledger: &protocol::Ledger) -> BTreeSet<Site> {
+        let mut failed = self.failed.clone();
+        for (d, site) in &self.tried {
             let result = ledger.history.iter().rev().find(|(unit, decision)| {
-                unit.contains(&d)
+                unit.contains(d)
                     && matches!(
                         decision,
                         protocol::Decision::Accepted | protocol::Decision::Refuted { .. }
                     )
             });
             if matches!(result, Some((_, protocol::Decision::Refuted { .. }))) {
-                skips.insert(site, "no_common_directive_form");
+                failed.insert(site.clone());
             }
+        }
+        failed
+    }
+
+    pub(super) fn report(self, out: &mut Value, ledger: &protocol::Ledger) {
+        let failed = self.rejected(ledger);
+        let mut skips = self.blocked;
+        for site in failed.difference(&self.served) {
+            skips.entry(site.clone()).or_insert("no_common_directive_form");
         }
         if !skips.is_empty()
             && let Value::Object(fields) = out
@@ -232,7 +273,7 @@ mod tests {
         let mut verdict = publication::Verdict::default();
         verdict.rejected.entry(reader).or_default();
         let hits = |v: &publication::Verdict, u: &UnitEvidence| {
-            refuted(v, &image, &BTreeMap::from([(reader, u.clone())]))
+            refuted(v, &image, &BTreeMap::from([(reader, u.clone())]), 2)
         };
         assert!(hits(&verdict, &unit).is_empty());
         unit.namespace_misses.insert(0);
