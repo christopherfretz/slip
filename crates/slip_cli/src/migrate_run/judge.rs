@@ -76,9 +76,12 @@ impl Driver {
     /// The judge and the gate let an image through with readers verify
     /// does not accept. The pin which repairs a split can be what changes
     /// such a reader, so after one the run publishes only an image of
-    /// which verify accepts them all.
-    pub fn publishes(&self, image: Option<Digest>) -> bool {
-        !self.split || image.is_some_and(|id| self.accepted.contains(&id))
+    /// which verify accepts them all. A set refused in `state` keeps its
+    /// own stop.
+    pub fn withholds(&self, state: SetState, image: Option<Digest>) -> bool {
+        state == SetState::Accepted
+            && self.split
+            && !image.is_some_and(|id| self.accepted.contains(&id))
     }
 
     pub fn pair_origins(&self) -> impl Iterator<Item = &judge_pairs::Origin> {
@@ -860,13 +863,16 @@ mod tests {
         let mut driver = Driver::default();
         let mut verdict = publication::Verdict::default();
         driver.observe(refused, &verdict);
-        assert!(driver.publishes(Some(refused)) && driver.publishes(None));
+        let withholds = |driver: &Driver, id| driver.withholds(SetState::Accepted, id);
+        assert!(!withholds(&driver, Some(refused)) && !withholds(&driver, None));
         verdict.issues.push(Issue::new(SPLIT, Source::Missing, vec![]));
         driver.observe(refused, &verdict);
         let clean = publication::Verdict { all_accepted: true, ..Default::default() };
         driver.observe(accepted, &clean);
-        assert!(driver.publishes(Some(accepted)));
-        assert!(!driver.publishes(Some(refused)) && !driver.publishes(None));
+        assert!(!withholds(&driver, Some(accepted)));
+        assert!(withholds(&driver, Some(refused)) && withholds(&driver, None));
+        // A refused set publishes nothing already, for a reason of its own.
+        assert!(!driver.withholds(SetState::Refused, None));
     }
 
     /// WP-006's golden map shard (status `diagnosed`), set to `status`.

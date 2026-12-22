@@ -26,12 +26,13 @@ use slip_model::{
     json::{self, Value},
 };
 
-const CASES: [(&str, &str); 9] = [
+const CASES: [(&str, &str); 10] = [
     ("wp530_unreconciled_pass_publishes_the_first_bank", "abandon"),
     ("wp530_second_frame_rebuild_carries_or_refuses_the_forwarder", "rebuild"),
     ("wp530_replay_drops_the_first_pass_forwarder", "drop"),
     ("wp571_the_ordinary_gate_refutes_a_split", "ordinary"),
     ("wp571_the_ordinary_judge_refutes_a_split", "judge"),
+    ("wp571_the_ordinary_gate_accepts_the_repair_of_a_split", "repair"),
     ("wp571_the_last_gate_refutes_a_split", "last"),
     ("wp571_the_last_gate_knows_a_mover_the_report_lacks", "unplaced"),
     ("wp571_a_replay_declares_what_it_left_behind", "declared"),
@@ -59,6 +60,7 @@ fn main() -> ExitCode {
             println!("running {name}");
             match case {
                 "ordinary" | "judge" | "last" | "unplaced" => check_split(case),
+                "repair" => check_repair(),
                 "declared" => check_declared(),
                 "unedited" => check_unedited(),
                 _ => check(case),
@@ -224,6 +226,28 @@ fn check_split(mode: &str) {
         let passes = summary.get("judge_passes").map_or(0, |p| p.as_array().unwrap().len());
         assert_eq!(passes > 0, mode == "judge", "{summary:?}");
     }
+}
+
+/// The judge refutes the image that splits `pick`. With the pin the plan
+/// offers no call, so the gate alone checks the next image.
+fn check_repair() {
+    let main = format!(
+        "{PLAIN}namespace legacy {{ template<class T> int pick(T t); }}\n\
+         template<class T> int call(T t) {{ return legacy::pick(t); }}\n\
+         int instantiate() {{ return call(42); }}\n\
+         namespace legacy {{ template<class T> int pick(T t) {{ return int(t); }} }}\n"
+    );
+    let from = main.rfind("namespace").unwrap().to_string();
+    let root = run_with("repair", ("WP571_LOSE", &from), &main, &["--judge-rounds", "3"]);
+    let summary = summary(&root);
+    let [split] = rows(&summary, "refutations") else { panic!("{summary:?}") };
+    assert_eq!((field(split, "cause"), field(split, "name")), ("split", "legacy::pick"));
+    assert_eq!(rows(&summary, "judge_passes").len(), 1, "{summary:?}");
+    assert_eq!(field(&summary, "stop_reason"), "refusal_free");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("acme::other()"), "{patch}");
+    let edited = |l: &str| l.starts_with('+') && l.contains("pick");
+    assert!(!patch.lines().any(edited), "{patch}");
 }
 
 fn run_with(

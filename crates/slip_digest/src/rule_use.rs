@@ -1221,6 +1221,14 @@ mod tests {
         assert_eq!(total, 40);
         assert_eq!(counts(&run(2, 70)), [(name(0), 1), (name(1), 1)]);
         assert!(run(0, 70).rowless.is_empty());
+        // An unfit kept key's `rule` is an index of `kept`, not a rule.
+        let mut c = Counting::default();
+        for i in 1..=70 {
+            c.set(DeclId::new(i), 0, Entry { kept: Some(0), unfit: true, ..Entry::default() });
+        }
+        let unfit = finish(Some(c), &|_| String::new(), &|_| true);
+        assert_eq!(unfit.named_more, [0, 0, 6]);
+        assert!(unfit.rowless.is_empty());
     }
 
     // The trace is the one of least rank, whatever the order (WP-208 fix

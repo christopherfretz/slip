@@ -2068,9 +2068,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             write_round_record(a.rounds_dir.as_deref(), last)?;
         }
     }
-    if final_edit_set.as_ref().is_some_and(|(_, set)| set.state == SetState::Accepted)
-        && !judge_driver.publishes(final_judged.as_ref().map(|(id, ..)| *id))
-    {
+    let judged = final_judged.as_ref().map(|(id, ..)| *id);
+    if final_edit_set.as_ref().is_some_and(|(_, set)| judge_driver.withholds(set.state, judged)) {
         (final_edit_set, final_judged) = (None, None);
         "split_unverified".clone_into(&mut final_stop_reason);
         for track in &mut tracks {
