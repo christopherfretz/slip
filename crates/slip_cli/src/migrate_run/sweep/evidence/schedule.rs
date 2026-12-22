@@ -9,6 +9,7 @@ const BURST: u64 = 2;
 pub(super) struct Group {
     pub ids: Vec<usize>,
     pub split: u64,
+    retry: bool,
     queued: u64,
     latest: u64,
 }
@@ -42,7 +43,13 @@ impl Schedule {
         let ahead = self.waiting.len() as u64;
         let fresh = (self.consecutive + ahead) / BURST;
         let latest = pass + u64::from(self.rollback) + 2 * ahead + 3 * fresh + 1;
-        self.waiting.push_back(Group { ids: ids.to_vec(), split: pass, queued: pass, latest });
+        self.waiting.push_back(Group {
+            ids: ids.to_vec(),
+            split: pass,
+            retry: false,
+            queued: pass,
+            latest,
+        });
     }
 
     pub(super) fn rollback(&mut self) {
@@ -97,7 +104,10 @@ impl Schedule {
     pub(super) fn reserve_solo(&mut self, pass: u64, id: usize) {
         debug_assert!(self.waiting.is_empty() && self.running.is_none());
         self.consecutive = 0;
-        self.dispatch(Group { ids: vec![id], split: pass, queued: pass, latest: pass + 1 });
+        // A rollback still due can take one judgment. A restored map
+        // has already observed it and needs only the solo judgment.
+        let latest = pass + 1 + u64::from(self.rollback);
+        self.dispatch(Group { ids: vec![id], split: pass, retry: true, queued: pass, latest });
     }
 
     pub(super) fn dispatch(&mut self, group: Group) {
@@ -128,7 +138,7 @@ impl Schedule {
             let reason = if budget {
                 "judge_budget"
             } else if group.queued == pass {
-                "split"
+                if group.retry { "deferred" } else { "split" }
             } else {
                 self.previous
             };

@@ -27,6 +27,24 @@ fn offer(run: &mut Run, at: &Site, bytes: &[u8]) {
     run.p.ladders.sites.extend(props.reduce(|_, _| Base { rank: u32::MAX, start: false }).sites);
 }
 
+#[test]
+fn wp523_split_keeps_its_own_deadline_when_a_step_survives() {
+    for retained in [false, true] {
+        let (mut run, _) = pairs(2, false);
+        let at = retained.then(|| fresh_site(&mut run));
+        assert!(run.judge_at(&[THIRD], at).1);
+        assert_eq!(run.round, 2);
+        let rows = run.p.trace.decisions.schedule.report(run.round, false).unwrap();
+        let [first, second] = rows.as_array().unwrap() else { panic!("{rows:?}") };
+        for (row, slot, latest) in [(first, 4, 4), (second, 5, 6)] {
+            assert_eq!(row.get("reason").unwrap().as_str(), Some("split"));
+            assert_eq!(row.get("split_pass"), Some(&json_u64(2)));
+            assert_eq!(row.get("scheduled_pass"), Some(&json_u64(slot)));
+            assert_eq!(row.get("latest_pass"), Some(&json_u64(latest + u64::from(retained))));
+        }
+    }
+}
+
 // A new reader and the same reader with an unchanged rejection both
 // require a stripped comparison. Neither blames the retained step yet.
 #[test]

@@ -285,6 +285,20 @@ fn wp522_ordinary_solo_checkpoint_starts_at_the_deferring_judgment() {
 }
 
 #[test]
+fn wp523_observed_rollback_does_not_extend_an_ordinary_retry() {
+    let mut schedule = schedule::Schedule::default();
+    schedule.rollback();
+    schedule.observed();
+    schedule.reserve_solo(3, 0);
+    let rows = schedule.report(3, false).unwrap();
+    let [row] = rows.as_array().unwrap() else { panic!("{rows:?}") };
+    assert_eq!(row.get("split_pass"), Some(&json_u64(3)));
+    assert_eq!(row.get("scheduled_pass"), Some(&json_u64(4)));
+    assert_eq!(row.get("latest_pass"), Some(&json_u64(4)));
+    assert_eq!(row.get("reason"), Some(&Value::Str("deferred".into())));
+}
+
+#[test]
 fn wp522_ordinary_costly_solo_gets_no_second_deferral() {
     let mut p = deferred_solo();
     let (table, _) = fixture();

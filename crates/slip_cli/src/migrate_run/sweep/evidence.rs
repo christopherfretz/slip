@@ -712,6 +712,9 @@ impl Audit {
             }
         }
         decisions.removed += pins.difference(&remaining).count();
+        if remaining != *pins {
+            decisions.schedule.rollback();
+        }
         (remaining != *pins).then_some(remaining)
     }
 
