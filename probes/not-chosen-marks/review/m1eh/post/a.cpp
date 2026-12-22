@@ -1,0 +1,15 @@
+#include "dep/dep.h"
+namespace mason {
+namespace json {
+int quote(::llvm::raw_ostream &OS, char S) {
+  unsigned char C = S;
+  OS << C;
+  return OS.last;
+}
+} }
+#include "dep/fwd.h"
+namespace mason { namespace json {
+int later() { return ::llvm::complete_v<::llvm::Fwd>; }
+} // namespace json
+} // namespace mason
+int main() { ::llvm::raw_ostream OS; mason::json::quote(OS, (char)120); return mason::json::later(); }
