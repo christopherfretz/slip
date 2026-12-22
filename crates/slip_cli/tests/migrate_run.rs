@@ -2683,6 +2683,34 @@ fn wp343_run_image(
     on_image: &dyn Fn(&Path, &Path),
 ) -> (String, Value, Value) {
     let root = test_root(&format!("wp343-{tag}"));
+    wp343_run_in(&root, tag, files, tus, every_edited, rebuilt, options, on_image)
+}
+
+/// Keep the migrate store available to tests that inspect the map decisions.
+fn wp343_run_at(
+    root: &Path,
+    tag: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+    every_edited: bool,
+    rebuilt: Option<&str>,
+) -> (String, Value, Value) {
+    wp343_run_in(root, tag, files, tus, every_edited, rebuilt, &[], &|_, _| ())
+}
+
+/// The body of [`wp343_run_image`] and [`wp343_run_at`]: the run in `root`, with
+/// the options and the call on the image of the first.
+#[allow(clippy::too_many_arguments, reason = "the inputs of both callers")]
+fn wp343_run_in(
+    root: &Path,
+    tag: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+    every_edited: bool,
+    rebuilt: Option<&str>,
+    options: &[&str],
+    on_image: &dyn Fn(&Path, &Path),
+) -> (String, Value, Value) {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
@@ -3086,6 +3114,9 @@ mod wp351_relative_directive;
 #[path = "migrate_run/wp361_dir_residue.rs"]
 mod wp361_dir_residue;
 
+#[path = "migrate_run/wp492_directives.rs"]
+mod wp492_directives;
+
 #[path = "migrate_run/wp366_tier1_gstr.rs"]
 mod wp366_tier1_gstr;
 
@@ -3148,6 +3179,9 @@ mod wp256_observed_unit;
 
 #[path = "migrate_run/split_moving_declarators.rs"]
 mod split_moving_declarators;
+
+#[path = "migrate_run/unwritten_roots.rs"]
+mod unwritten_roots;
 
 #[path = "migrate_run/closure_gap.rs"]
 mod closure_gap;
@@ -3317,6 +3351,9 @@ mod wp474_rollback;
 
 #[path = "migrate_run/wp474_gate.rs"]
 mod wp474_gate;
+
+#[path = "migrate_run/wp553_changed.rs"]
+mod wp553_changed;
 
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {
