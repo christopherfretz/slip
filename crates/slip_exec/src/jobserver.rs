@@ -39,6 +39,10 @@ use std::time::Duration;
 
 #[cfg(test)]
 mod exit_tests;
+#[cfg(target_os = "linux")]
+mod refill;
+#[cfg(all(test, target_os = "linux"))]
+mod refill_tests;
 #[cfg(test)]
 use exit_tests::at;
 
@@ -689,7 +693,7 @@ impl Drop for Token {
 pub struct RefillReport {
     /// Idle tokens found.
     pub idle: usize,
-    /// Tokens written on top of the ones put back.
+    /// Tokens written.
     pub added: usize,
 }
 
@@ -701,15 +705,28 @@ pub fn status(fifo: &Path) -> io::Result<usize> {
     sys::unread(&open_fifo(fifo)?)
 }
 
-/// Tops the pool up to `jobs` idle tokens without blocking (a pool above
-/// `jobs` is left alone). Only correct while no client holds tokens: tokens
-/// in use come back on top of the refill.
-pub fn refill(fifo: &Path, jobs: usize) -> io::Result<RefillReport> {
-    let mut f = open_fifo(fifo)?;
-    let idle = sys::unread(&f)?;
-    let added = jobs.saturating_sub(idle);
-    f.write_all(&vec![b'+'; added])?;
-    Ok(RefillReport { idle, added })
+/// What [`refill`] cannot see, in one line for the person who runs it.
+pub const REFILL_LIMITS: &str = "Not seen by the check: a client in another container that had \
+     the fifo open before, a client that closed the fifo and kept its token, and an open fifo \
+     passed over a socket.";
+
+/// Tops the pool up to `jobs` idle tokens (a pool above `jobs` is left alone)
+/// if no client holds a token. Otherwise, and wherever that cannot be told,
+/// it is an error that says why and names the processes that have the fifo
+/// open. `holder` is the process that only keeps the pool open: the caller
+/// promises that it never takes a token. It must have the fifo open. Takes no
+/// token, does not wait for one, and does not see the [`REFILL_LIMITS`].
+///
+/// Needs Linux and the right to see the open files of every process.
+#[cfg(target_os = "linux")]
+pub fn refill(fifo: &Path, jobs: usize, holder: Option<u32>) -> io::Result<RefillReport> {
+    refill::refill(fifo, jobs, holder, Path::new("/proc"), &mut |_| ())
+}
+
+/// Always an error: only Linux shows which processes have the fifo open.
+#[cfg(not(target_os = "linux"))]
+pub fn refill(_: &Path, _: usize, _: Option<u32>) -> io::Result<RefillReport> {
+    Err(io::Error::other("refused: this system does not show which processes have the fifo open"))
 }
 
 fn open_fifo(path: &Path) -> io::Result<File> {

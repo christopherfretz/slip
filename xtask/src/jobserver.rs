@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! cargo xtask jobserver status [--fifo <path>] [--jobs <n>]
-//! cargo xtask jobserver refill [--fifo <path>] [--jobs <n>]
+//! cargo xtask jobserver refill [--fifo <path>] [--jobs <n>] [--holder <pid>]
 //! ```
 //!
 //! The fifo is `--fifo`, else the `fifo:` path of `MAKEFLAGS`, else
@@ -20,12 +20,17 @@ use std::process::ExitCode;
 
 const USAGE: &str = "\
 usage: cargo xtask jobserver status [--fifo <path>] [--jobs <n>]
-       cargo xtask jobserver refill [--fifo <path>] [--jobs <n>]
+       cargo xtask jobserver refill [--fifo <path>] [--jobs <n>] [--holder <pid>]
 
 status prints how many of the <n> tokens are idle in the pool; it changes
 nothing. refill tops the pool up to <n> idle tokens. refill is only correct
-while no client holds a token: a token in use comes back on top of the
-refill, and this command cannot know whether one is in use.
+while no client holds a token, as a token in use comes back on top of the
+refill. So it refuses while any process has the fifo open, and names it.
+--holder names the one process that keeps the pool alive. Whoever names it
+promises that it never takes a token: naming a client makes the count wrong,
+and refill cannot tell. It must have the fifo open, and any other process
+that has it open is still a reason to refuse. refill also refuses where it cannot see the open files of every
+process; on most hosts it must run as root.
 
 The fifo is --fifo, else MAKEFLAGS' --jobserver-auth=fifo:<path>, else
 $SLIP_JOBSERVER_FIFO, else /run/slip/jobserver.fifo. <n> is --jobs, else
@@ -47,14 +52,20 @@ pub struct Request {
     pub refill: bool,
     pub fifo: PathBuf,
     pub jobs: usize,
+    /// The process that keeps the pool open and is no client (`refill`).
+    pub holder: Option<u32>,
 }
 
 /// `cargo xtask jobserver …`: [`run`], its line on stdout, an error as
-/// `xtask jobserver: <message>` on stderr.
+/// `xtask jobserver: <message>` on stderr. A `refill` that went ahead says
+/// on stderr what its check does not see.
 pub fn main(args: &[String], env: &dyn Fn(&str) -> Option<OsString>) -> ExitCode {
     match run(args, env) {
         Ok(line) => {
             println!("{line}");
+            if args.first().is_some_and(|a| a == "refill") {
+                eprintln!("xtask jobserver: {}", jobserver::REFILL_LIMITS);
+            }
             ExitCode::SUCCESS
         }
         Err(Failure::Usage(e)) => {
@@ -65,6 +76,36 @@ pub fn main(args: &[String], env: &dyn Fn(&str) -> Option<OsString>) -> ExitCode
             eprintln!("xtask jobserver: {e}");
             ExitCode::from(1)
         }
+    }
+}
+
+/// The hidden command `jobserver-held end|panic`: a detached thread holds a
+/// token of `MAKEFLAGS`' pool when the command returns or panics. No real
+/// command does that on purpose; the test of `main`'s own release needs it.
+///
+/// # Panics
+///
+/// As asked.
+pub fn held_main(args: &[String]) -> ExitCode {
+    // The pool of `MAKEFLAGS` or none: never the default fifo.
+    let fifo = std::env::var("MAKEFLAGS").ok().and_then(|f| jobserver::fifo_from_makeflags(&f));
+    let Some(Ok(pool)) = fifo.map(|f| jobserver::Pool::from_fifo(&f)) else {
+        eprintln!("xtask jobserver-held: MAKEFLAGS names no pool");
+        return ExitCode::from(2);
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _tokens = [pool.acquire(), pool.acquire()];
+        let _ = tx.send(());
+        loop {
+            std::thread::park();
+        }
+    });
+    let held = rx.recv();
+    match args {
+        [how] if how == "end" && held.is_ok() => ExitCode::SUCCESS,
+        [how] if how == "panic" => panic!("asked to panic"),
+        _ => ExitCode::from(2),
     }
 }
 
@@ -86,6 +127,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<OsString>) -> Result<
     };
     let mut fifo: Option<PathBuf> = None;
     let mut jobs: Option<usize> = None;
+    let mut holder: Option<u32> = None;
     let mut rest = args[1..].iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
@@ -108,6 +150,18 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<OsString>) -> Result<
                     jobs = Some(positive(value).map_err(|e| usage(format!("--jobs: {e}")))?);
                 }
             }
+            "--holder" if refill => {
+                let Some(value) = rest.next() else {
+                    return Err(usage("`--holder` needs a value".to_owned()));
+                };
+                if holder.is_some() {
+                    return Err(usage("`--holder` given twice".to_owned()));
+                }
+                let pid = positive(value).ok().and_then(|pid| u32::try_from(pid).ok());
+                holder = Some(pid.ok_or_else(|| {
+                    usage(format!("--holder: `{value}` is not a process number"))
+                })?);
+            }
             other => return Err(usage(format!("unknown option `{other}`"))),
         }
     }
@@ -129,7 +183,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<OsString>) -> Result<
             }
         },
     };
-    Ok(Request { refill, fifo, jobs })
+    Ok(Request { refill, fifo, jobs, holder })
 }
 
 /// A positive decimal integer: ASCII digits only (no sign, no spaces), not
@@ -151,7 +205,7 @@ pub fn inspect(request: &Request) -> Result<String, String> {
     check_fifo(fifo)?;
     let shown = fifo.display();
     if request.refill {
-        let r = jobserver::refill(fifo, request.jobs)
+        let r = jobserver::refill(fifo, request.jobs, request.holder)
             .map_err(|e| format!("{shown}: cannot refill: {e}"))?;
         Ok(format!("jobserver: {shown}: {} idle, {} added", r.idle, r.added))
     } else {

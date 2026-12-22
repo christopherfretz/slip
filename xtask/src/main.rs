@@ -78,6 +78,8 @@ fn run() -> ExitCode {
         Some("ci-env") => xtask::ci::print_env_main(rest),
         Some("corpus") => xtask::corpus::main(&root, rest),
         Some("jobserver") => xtask::jobserver::main(rest, &|name| std::env::var_os(name)),
+        // Hidden: `main` ends while a thread holds a token (`spec/harness.md` §5).
+        Some("jobserver-held") => xtask::jobserver::held_main(rest),
         Some("perf") => xtask::perf::main(&root, rest),
         Some("transform") => xtask::transform::main(&root, rest),
         Some("invariants") => xtask::invariants::main(&root, rest),

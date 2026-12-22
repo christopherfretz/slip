@@ -1189,7 +1189,7 @@ argument is a usage error, exit 2.
 
 ```
 cargo xtask jobserver status [--fifo <path>] [--jobs <n>]
-cargo xtask jobserver refill [--fifo <path>] [--jobs <n>]
+cargo xtask jobserver refill [--fifo <path>] [--jobs <n>] [--holder <pid>]
 ```
 
 As `spec/exec.md` §3 "Inspection". Neither command blocks.
@@ -1197,15 +1197,19 @@ As `spec/exec.md` §3 "Inspection". Neither command blocks.
 - `status` prints `jobserver: <fifo>: <idle> of <n> tokens idle` and exits
   0. It changes nothing.
 - `refill` tops the pool up to `<n>` idle tokens and prints
-  `jobserver: <fifo>: <idle> idle, <added> added`. It is only correct while
-  no client holds a token; the command cannot know that and says so in its
-  usage text.
+  `jobserver: <fifo>: <idle> idle, <added> added`, and
+  `xtask jobserver: ` with `REFILL_LIMITS` on standard error. It is only
+  correct while no client holds a token, and refuses wherever it cannot tell
+  (`spec/exec.md` §3.2). `--holder` names the process that only keeps the
+  pool open; without it, that process is named in the refusal.
 
-The line goes to standard output, the fifo's path as given or resolved
+The result goes to standard output, the fifo's path as given or resolved
 (`Path::display`).
 
-- **Options.** `--fifo <path>` and `--jobs <n>`, each at most once, in any
-  order, value as the next argument. A missing value, an empty `--fifo`, a
+- **Options.** `--fifo <path>`, `--jobs <n>` and, for `refill`, `--holder
+  <pid>` (a positive number of 32 bits, else ``--holder: `<v>` is not a
+  process number``), each at most once, in any order, value as the next
+  argument. A missing value, an empty `--fifo`, a
   repeated option, any other argument, and a missing or unknown command are
   usage errors: `xtask jobserver: <message>` and the usage text on standard
   error, exit 2.
@@ -1234,12 +1238,18 @@ The line goes to standard output, the fifo's path as given or resolved
 
 ```rust
 pub enum Failure { Usage(String), Error(String) }               // exit 2, exit 1
-pub struct Request { pub refill: bool, pub fifo: PathBuf, pub jobs: usize }
+pub struct Request { pub refill: bool, pub fifo: PathBuf, pub jobs: usize, pub holder: Option<u32> }
 pub fn main(args: &[String], env: &dyn Fn(&str) -> Option<OsString>) -> ExitCode;
 pub fn run(args: &[String], env: &dyn Fn(&str) -> Option<OsString>) -> Result<String, Failure>;
 pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<OsString>) -> Result<Request, Failure>;
 pub fn inspect(request: &Request) -> Result<String, String>;
+pub fn held_main(args: &[String]) -> ExitCode;   // hidden: `xtask jobserver-held end|panic`
 ```
+
+The hidden command returns, or panics, while a detached thread holds a token
+of `MAKEFLAGS`' pool: the executable must return it (`spec/exec.md` §3.1).
+It is not in the help. Without a usable pool in `MAKEFLAGS` it touches none
+and exits 2.
 
 The environment is a parameter, so tests never read the host's own.
 
@@ -4158,7 +4168,12 @@ such tests prints which kind each root is, and fails in the same case.
   `--fifo` > `MAKEFLAGS` > `$SLIP_JOBSERVER_FIFO` (and the descriptor form
   falling through), the default resolved without opening it, `<n>` precedence, bad
   `<n>` from either source, a missing path, a regular file and a directory,
-  the usage errors, and the executable with the host's variables cleared.
+  the usage errors, and the executable with the host's variables cleared;
+  `refill` through the executable beside a client, without a watch and
+  without the right to look; the tokens a thread holds when the executable
+  returns or panics.
+- `xtask/tests/transform_stop.rs` — `xtask transform` stopped by a signal
+  returns its tokens and ends its children.
 - `xtask/tests/perf.rs` — §7, over stores the test writes (plan, shards,
   run record built with `slip_model`), with golden output in
   `xtask/tests/golden/perf/`: path shapes, records disagreeing with their

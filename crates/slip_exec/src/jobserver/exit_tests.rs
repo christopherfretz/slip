@@ -13,7 +13,7 @@
 mod oracle;
 #[path = "../../../../tests/common/proc.rs"]
 #[allow(dead_code)]
-mod proc;
+pub(super) mod proc;
 
 use super::*;
 use crate::signals::{self, Timing};

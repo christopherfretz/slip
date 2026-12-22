@@ -504,6 +504,61 @@ helper takes no byte for a request nobody waits for any more.
 - **`status`** is the kernel's count of unread bytes (`FIONREAD`). Nothing is
   read, so no token is missing from the pool for a moment or lost with the
   command, and clients may read and write meanwhile.
+
+### 3.2 `refill`
+
+`refill(fifo, n, holder)` writes the tokens a pool lacks, and only if it can
+tell that no client holds one: a token in use comes back on top of the
+refill, and the host is oversubscribed for good. A client has the fifo open
+for as long as it holds a token. The steps, in this order:
+
+1. Open the fifo, then set an inotify watch for opens on that open file (so
+   its own open is no event).
+2. Look at the open files of every process in `/proc`, comparing device and
+   inode. A process is a number and a start time. List the processes again
+   until a listing has none that was not looked at, at most 200 times.
+3. Count the idle tokens (`FIONREAD`).
+4. Read the queue of the watch.
+5. Write `n` minus the count, if that is positive.
+
+It is **refused**, with the reason in the error, when a process has the fifo
+open (the error names each one), when a process opened it before step 4,
+when the watch cannot be set or its queue overflowed, when the processes
+cannot be listed, one of them cannot be looked at or process 1 is not shown, when the named
+holder does not have the fifo open, when 200 listings do not suffice, and on
+every system but Linux. A process
+that ends before its turn is no reason. There is no way to override it. As
+an ordinary user cannot see the open files of others, `refill` is for root
+on most hosts.
+
+Why this is enough: a token that is out when the watch is set is held by a
+process that has the fifo open. If nobody opens the fifo, no process can
+come to have it open except as the child of one that has. So at the last
+listing the holder of the token either is a process that was looked at and
+had the fifo open, or has returned the token before it closed the fifo, and
+then the token is counted. Looking at the processes alone, however often, is
+not enough: one client returns its token and closes just before its turn,
+and another, already looked at, opens the fifo and takes it. A child that
+gets the fifo from a parent that ends is in the next listing. Nothing is
+taken from the pool, so a `refill` killed at any moment leaves it as it was.
+Two at once see each other's open fifo, or the count includes what the other
+one wrote.
+
+`holder` names the one process that keeps the pool open. By naming it the
+caller promises that it never takes a token, not even now and then: if it has
+one, the refill is one too many, and nothing can tell. It is no override. The
+holder must have the fifo open, or the refill is refused; any other process
+that has it open, a child of the holder included, is a reason to refuse as
+without a holder; and the holder is one process, by number and start time, so
+a client that gets its number during the check is named. What the check cannot see is in `REFILL_LIMITS`,
+which is part of every refusal and printed by `cargo xtask jobserver refill`
+when it goes ahead: a client in another container that had the fifo open
+before the watch, a client that closed the fifo and kept its token, and an
+open fifo passed over a socket.
+
+`refill` is a repair by a person after clients were killed. A routine caller
+(a script before a build, a timer) would be refused whenever the pool is in
+use, and uses `status`.
 - The helper thread ends once only it still refers to the pool (checked
   every second while idle), after `release_all`, or on a fifo error.
 
@@ -543,7 +598,8 @@ pub fn release_all() -> usize;                    // every pool of the process
 pub struct ReleaseAtExit;                         // Drop calls release_all
 pub struct RefillReport { pub idle: usize, pub added: usize }
 pub fn status(fifo: &Path) -> io::Result<usize>;
-pub fn refill(fifo: &Path, jobs: usize) -> io::Result<RefillReport>;
+pub fn refill(fifo: &Path, jobs: usize, holder: Option<u32>) -> io::Result<RefillReport>;
+pub const REFILL_LIMITS: &str;
 ```
 
 ## 4. Child processes
@@ -2151,6 +2207,11 @@ to standard output, exiting with status 0.
   hands (a read, a delivery, a drop, `release_all` itself) and ends normally,
   by a panic or by a signal; the end on an empty pool, a token returned at the
   last moment, and the processor time of eight waiting clients.
+- `crates/slip_exec/src/jobserver/refill_tests.rs` — §3.2: clients that move
+  at a given step of the check (a token that changes hands behind it, one
+  handed to a child, opens by other names, one blocked in a read), an
+  overflowed watch, processes that cannot be read, a number used again, the
+  bound, and two refills at once.
 - `crates/slip_cli/tests/parse_returns_its_tokens.rs` — §3.1, with the real
   `slip parse`.
 - `crates/slip_exec/tests/process.rs` — §4, §4.1: the process group, a kill

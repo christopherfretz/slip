@@ -151,9 +151,76 @@ fn status_of_an_empty_pool() {
 fn refill_tops_up_a_short_pool() {
     let f = Fixture::empty("js-short");
     let fifo = Fifo::new(&f, "pool", 3);
-    let line = run(&["refill", "--fifo", &fifo.shown(), "--jobs", "5"], &[]).unwrap();
+    let line =
+        run(&["refill", "--fifo", &fifo.shown(), "--jobs", "5", "--holder", &me()], &[]).unwrap();
     assert_eq!(line, format!("jobserver: {}: 3 idle, 2 added", fifo.shown()));
     assert_eq!(fifo.count(), 5);
+}
+
+/// The test holds its fifos open itself.
+fn me() -> String {
+    // test-scratch: names no file: the number is the argument of `--holder`.
+    std::process::id().to_string()
+}
+
+/// §5 `refill` through the executable refuses, naming the process, while one
+/// that is not the holder has the fifo open, and changes nothing.
+#[test]
+fn refill_beside_a_client_refuses() {
+    let f = Fixture::empty("js-client");
+    let fifo = Fifo::new(&f, "pool", 1);
+    let (code, out, err) = xtask(&["refill", "--fifo", &fifo.shown(), "--jobs", "4"], &[]);
+    assert_eq!((code, out.as_str()), (Some(1), ""), "{err}");
+    let start = format!("xtask jobserver: {}: cannot refill: refused, ", fifo.shown());
+    assert!(err.starts_with(&start) && err.contains(&format!("{} (", me())), "{err}");
+    assert!(err.contains(slip_exec::jobserver::REFILL_LIMITS), "{err}");
+    assert_eq!(fifo.count(), 1);
+}
+
+/// §5 `refill` that cannot watch the fifo refuses. With four descriptors the
+/// fifo is the last one that can be opened; a system out of watch queues
+/// gives the same error.
+#[test]
+fn refill_without_a_watch_refuses() {
+    let f = Fixture::empty("js-watch");
+    let fifo = Fifo::new(&f, "pool", 1);
+    let line = "ulimit -n 4; exec \"$0\" jobserver refill --fifo \"$1\" --jobs 4 --holder \"$2\"";
+    let out = Command::new("sh")
+        .args(["-c", line, env!("CARGO_BIN_EXE_xtask"), &fifo.shown(), &me()])
+        .env_remove("MAKEFLAGS")
+        .output()
+        .unwrap();
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("cannot watch the fifo for clients that open it now"), "{err}");
+    assert_eq!(fifo.count(), 1);
+}
+
+/// §5 `refill` that may not see the open files of every process refuses. An
+/// ordinary user may not, and neither may root without its capabilities.
+#[test]
+fn refill_without_the_right_to_look_refuses() {
+    let f = Fixture::empty("js-right");
+    let fifo = Fifo::new(&f, "pool", 1);
+    let id = Command::new("id").arg("-u").output().unwrap();
+    let xtask = env!("CARGO_BIN_EXE_xtask");
+    let mut command = if id.stdout == b"0\n" {
+        let mut c = Command::new("setpriv");
+        c.args(["--inh-caps=-all", "--bounding-set=-all", xtask]);
+        c
+    } else {
+        Command::new(xtask)
+    };
+    let out = command
+        .args(["jobserver", "refill", "--fifo", &fifo.shown(), "--jobs", "4", "--holder", &me()])
+        .env_remove("MAKEFLAGS")
+        .output()
+        .unwrap();
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("cannot see which files process "), "{err}");
+    assert!(err.contains("Permission denied"), "{err}");
+    assert_eq!(fifo.count(), 1);
 }
 
 /// §5 `refill` of a full pool adds nothing.
@@ -161,7 +228,8 @@ fn refill_tops_up_a_short_pool() {
 fn refill_of_a_full_pool_adds_nothing() {
     let f = Fixture::empty("js-full");
     let fifo = Fifo::new(&f, "pool", 5);
-    let line = run(&["refill", "--fifo", &fifo.shown(), "--jobs", "5"], &[]).unwrap();
+    let line =
+        run(&["refill", "--fifo", &fifo.shown(), "--jobs", "5", "--holder", &me()], &[]).unwrap();
     assert_eq!(line, format!("jobserver: {}: 5 idle, 0 added", fifo.shown()));
     assert_eq!(fifo.count(), 5);
 }
@@ -172,7 +240,8 @@ fn refill_of_a_full_pool_adds_nothing() {
 fn refill_of_a_pool_above_n_leaves_it() {
     let f = Fixture::empty("js-above");
     let fifo = Fifo::new(&f, "pool", 7);
-    let line = run(&["refill", "--fifo", &fifo.shown(), "--jobs", "5"], &[]).unwrap();
+    let line =
+        run(&["refill", "--fifo", &fifo.shown(), "--jobs", "5", "--holder", &me()], &[]).unwrap();
     assert_eq!(line, format!("jobserver: {}: 7 idle, 0 added", fifo.shown()));
     assert_eq!(fifo.count(), 7);
 }
@@ -182,9 +251,10 @@ fn refill_of_a_pool_above_n_leaves_it() {
 fn refill_takes_n_from_slip_jobs_then_8() {
     let f = Fixture::empty("js-refill-n");
     let fifo = Fifo::new(&f, "pool", 1);
-    let line = run(&["refill", "--fifo", &fifo.shown()], &[("SLIP_JOBS", "3")]).unwrap();
+    let line = run(&["refill", "--fifo", &fifo.shown(), "--holder", &me()], &[("SLIP_JOBS", "3")])
+        .unwrap();
     assert_eq!(line, format!("jobserver: {}: 1 idle, 2 added", fifo.shown()));
-    let line = run(&["refill", "--fifo", &fifo.shown()], &[]).unwrap();
+    let line = run(&["refill", "--fifo", &fifo.shown(), "--holder", &me()], &[]).unwrap();
     assert_eq!(line, format!("jobserver: {}: 3 idle, 5 added", fifo.shown()));
     assert_eq!(fifo.count(), 8);
 }
@@ -219,7 +289,12 @@ fn fifo_default_is_resolved_not_opened() {
     let r = parse(&["status"], &[]).unwrap();
     assert_eq!(
         r,
-        Request { refill: false, fifo: PathBuf::from("/run/slip/jobserver.fifo"), jobs: 8 }
+        Request {
+            refill: false,
+            fifo: PathBuf::from("/run/slip/jobserver.fifo"),
+            jobs: 8,
+            holder: None
+        }
     );
     // An empty `$SLIP_JOBSERVER_FIFO` counts as unset.
     let r = parse(&["refill"], &[("SLIP_JOBSERVER_FIFO", "")]).unwrap();
@@ -284,12 +359,53 @@ fn usage_errors() {
     assert_eq!(usage(&["drain"], &[]), "unknown command `drain`");
     assert_eq!(usage(&["status", "--fifo"], &[]), "`--fifo` needs a value");
     assert_eq!(usage(&["refill", "--jobs"], &[]), "`--jobs` needs a value");
+    assert_eq!(usage(&["refill", "--holder"], &[]), "`--holder` needs a value");
+    assert_eq!(usage(&["status", "--holder", "1"], &[]), "unknown option `--holder`");
+    assert_eq!(usage(&["refill", "--holder", "1", "--holder", "2"], &[]), "`--holder` given twice");
+    for bad in ["0", "-1", "x", "", "4294967296"] {
+        let e = format!("--holder: `{bad}` is not a process number");
+        assert_eq!(usage(&["refill", "--holder", bad], &[]), e);
+    }
     assert_eq!(usage(&["status", "--fifo", ""], &[]), "`--fifo` needs a non-empty path");
     assert_eq!(usage(&["status", "--fifo", "a", "--fifo", "b"], &[]), "`--fifo` given twice");
     assert_eq!(usage(&["status", "--jobs", "1", "--jobs", "2"], &[]), "`--jobs` given twice");
 }
 
 // ------------------------------------------------------- the executable
+
+/// `spec/exec.md` §3.1: the executable returns what a thread still holds
+/// when `main` returns, and when it panics.
+#[test]
+fn executable_returns_its_tokens_on_every_end() {
+    let f = Fixture::empty("js-held");
+    for (how, code) in [("end", 0), ("panic", 101)] {
+        let fifo = Fifo::new(&f, how, 1);
+        let auth = format!("-j --jobserver-auth=fifo:{}", fifo.shown());
+        let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["jobserver-held", how])
+            .env("MAKEFLAGS", auth)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(code), "{how}: {err}");
+        assert_eq!(fifo.count(), 1, "{how}: {err}");
+    }
+    // It knows no pool but the one of `MAKEFLAGS`, and is not in the help.
+    let fifo = Fifo::new(&f, "other", 1);
+    let (code, _, err) = xtask(&["jobserver-held", "end"], &[("SLIP_JOBSERVER_FIFO", &fifo.path)]);
+    assert_eq!(
+        (code, err.as_str()),
+        (
+            Some(2),
+            "xtask jobserver-held: MAKEFLAGS names no pool
+"
+        )
+    );
+    assert_eq!(fifo.count(), 1);
+    let (code, help, _) = xtask(&["help"], &[]);
+    assert!(code == Some(0) && help.contains("jobserver status|refill"), "{help}");
+    assert!(!help.contains("jobserver-held"), "{help}");
+}
 
 /// §5 through the built executable, with the host's jobserver variables
 /// cleared: the line on stdout, exit 0; errors as `xtask jobserver: …` on
@@ -302,9 +418,12 @@ fn through_the_executable() {
     assert_eq!(code, Some(0), "{err}");
     assert_eq!(out, format!("jobserver: {}: 2 of 8 tokens idle\n", fifo.shown()));
     assert_eq!(fifo.count(), 2);
-    let (code, out, err) =
-        xtask(&["refill", "--jobs", "4"], &[("SLIP_JOBSERVER_FIFO", &fifo.path)]);
+    let (code, out, err) = xtask(
+        &["refill", "--jobs", "4", "--holder", &me()],
+        &[("SLIP_JOBSERVER_FIFO", &fifo.path)],
+    );
     assert_eq!(code, Some(0), "{err}");
+    assert_eq!(err, format!("xtask jobserver: {}\n", slip_exec::jobserver::REFILL_LIMITS));
     assert_eq!(out, format!("jobserver: {}: 2 idle, 2 added\n", fifo.shown()));
     assert_eq!(fifo.count(), 4);
     let (code, out, err) = xtask(&["status", "--fifo", &f.path("nope").display().to_string()], &[]);

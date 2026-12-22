@@ -408,10 +408,13 @@ fn s3_status_beside_a_client() {
 #[test]
 fn s3_status_and_refill() {
     let f = fifo("refill", 3);
+    // The fifos are held open by this process.
+    // test-scratch: names no file: the number is the argument of `refill`.
+    let holder = Some(std::process::id());
     assert_eq!(jobserver::status(&f.path).unwrap(), 3);
-    assert_eq!(jobserver::refill(&f.path, 5).unwrap(), RefillReport { idle: 3, added: 2 });
-    assert_eq!(jobserver::refill(&f.path, 5).unwrap(), RefillReport { idle: 5, added: 0 });
-    assert_eq!(jobserver::refill(&f.path, 4).unwrap(), RefillReport { idle: 5, added: 0 });
+    assert_eq!(jobserver::refill(&f.path, 5, holder).unwrap(), RefillReport { idle: 3, added: 2 });
+    assert_eq!(jobserver::refill(&f.path, 5, holder).unwrap(), RefillReport { idle: 5, added: 0 });
+    assert_eq!(jobserver::refill(&f.path, 4, holder).unwrap(), RefillReport { idle: 5, added: 0 });
     assert_eq!(jobserver::status(&f.path).unwrap(), 5);
     let empty = fifo("refill-empty", 0);
     let empty_path = empty.path.clone();
@@ -421,7 +424,7 @@ fn s3_status_and_refill() {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let s = jobserver::status(&empty_path).unwrap();
-        let r = jobserver::refill(&empty_path, 2).unwrap();
+        let r = jobserver::refill(&empty_path, 2, holder).unwrap();
         let _ = tx.send((s, r));
     });
     let (s, r) =
@@ -430,7 +433,7 @@ fn s3_status_and_refill() {
     assert_eq!(r, RefillReport { idle: 0, added: 2 });
     let p = empty.dir.join("plain");
     std::fs::write(&p, "").unwrap();
-    assert!(jobserver::refill(&p, 1).is_err(), "not a fifo");
+    assert!(jobserver::refill(&p, 1, holder).is_err(), "not a fifo");
     assert!(jobserver::status(&p).is_err());
     assert!(jobserver::status(Path::new("/nonexistent/slip-fifo")).is_err());
 }
