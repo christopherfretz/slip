@@ -611,3 +611,4 @@ fn wp574_tu_local_functions_of_one_name_are_two_entities() {
 }
 
 mod wp574_ties;
+mod zz_tie_changes_overload;
