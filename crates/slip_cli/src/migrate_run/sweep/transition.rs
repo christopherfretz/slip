@@ -38,7 +38,6 @@ pub(super) struct Batch {
 struct Before {
     ladders: Ladders,
     pins: BTreeSet<Digest>,
-    shared_writes: BTreeSet<Digest>,
     trials: Trials,
     evidence: usize,
     explain: usize,
@@ -145,7 +144,6 @@ impl Transition {
         }
         p.ladders = before.ladders;
         p.pins = before.pins;
-        p.shared_writes = before.shared_writes;
         p.trials = before.trials;
         p.evidence.truncate(before.evidence);
         p.explain.truncate(before.explain);
@@ -176,7 +174,6 @@ impl Transition {
         .then(|| Before {
             ladders: p.ladders.clone(),
             pins: p.pins.clone(),
-            shared_writes: p.shared_writes.clone(),
             trials: p.trials.clone(),
             evidence: p.evidence.len(),
             explain: p.explain.len(),
@@ -193,11 +190,7 @@ impl Transition {
         let unit = p.repair_units(&batch.units, round, context, movers);
         let site = p.step(&batch.failures, round, batch.limit, movers, Some(context));
         if site && !batch.limit && !batch.failures.is_empty() {
-            let live = movers
-                .difference(&p.pins)
-                .filter(|k| !p.shared_writes.contains(k))
-                .copied()
-                .collect();
+            let live = p.unheld_movers(movers).collect();
             p.skip_known(context.table, &live, batch.failures.keys());
         }
         p.trace.ledger.audit.replay = None;

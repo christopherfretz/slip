@@ -97,6 +97,7 @@ use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invoca
 use crate::relocate::chains::{self, Link, Outcome, Step};
 use crate::relocate::fates::{self, Account, Block};
 use crate::relocate::harness::{LOOKUP_BLOCKER_NOTE, STRINGIZED_SPLIT_NOTE, lookup_blocker_id};
+use crate::relocate::holder;
 use crate::relocate::{FileCache, NsCache, namespace_scope_unit};
 
 /// Where a claim is: its file range, tier bits and outermost invocation.
@@ -557,6 +558,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         let mut bodies_at: HashMap<Site, BodySite> = HashMap::new();
         let mut body_edits: HashSet<Site> = HashSet::new();
         let mut judge_offers = HashMap::new();
+        let mut argument_offers = HashMap::new();
         for row in &rows {
             if let Some(site) = row.landing
                 && !matches!(row.proposal, Proposal::Prefix | Proposal::Tail)
@@ -703,9 +705,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             if matches!(row.proposal, Proposal::Prefix | Proposal::Tail) {
                 continue;
             }
-            let target = ast.written_refs.get(row.terminal);
-            if target.role == RefRole::UsingDirective
-                && target.enclosing.and_then(|d| after_image.get(&d)).is_some_and(|applied| {
+            if holder::using_directive_of(ast, row.terminal)
+                .and_then(|d| after_image.get(&d))
+                .is_some_and(|applied| {
                     matches!(applied.edit, udir::UdirEdit::Retarget { pair: Some(_), .. })
                 })
             {
@@ -856,7 +858,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     let refusal_pins = |row: &Row, keys: &mut Keys<'_>| match row.unseen {
                         // 253r2 §2.6: every declaration on the routes read, and
                         // the holder.
-                        Some(Cause::ShadowDead | Cause::StepDisagree) => route_pins(ast, keys, row),
+                        Some(Cause::ShadowDead | Cause::StepDisagree) => {
+                            route_pins(&classifier, ast, keys, row)
+                        }
                         _ => holder_and_found(&classifier, ast, keys, row.id, false),
                     };
                     let stance = match decision {
@@ -947,11 +951,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             // Pinning a pair now could stop an unrelated mover in
                             // every subsequent round.
                             let wrapped_fallback = wrapped && !matches!(retained, Some(Ok(_)));
-                            let judge_target = if collect && rung == spell::Rung::Reroot {
-                                judge_views.get(&row.id).copied()
-                            } else {
-                                Some((view_side, view))
-                            };
                             let mut ask = Ask {
                                 unit,
                                 rule,
@@ -1024,7 +1023,27 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             if lookup_deferred || declarator_deferred {
                                 lookup_blockers.clone_from(&split_blockers);
                             }
+                            // WP-513. Only a direct spelling has a lookup prediction
+                            // to relax. A reroot already uses the written path and
+                            // the same token and splice checks as the offer.
+                            if builder.site_ladders
+                                && builder.judge_sites.is_some()
+                                && let Err(why) = &planned
+                                && let Proposal::Spell { side, view } = row.proposal
+                                && site_reads
+                                    .get(&site)
+                                    .is_some_and(|s| s.argument_offer(tier, side))
+                                && let Some(candidate) =
+                                    spell::argument_offer(&ask, keys, rung, view, *why)
+                            {
+                                argument_offers.insert(row.id, candidate);
+                            }
                             if collect {
+                                let judge_target = if rung == spell::Rung::Reroot {
+                                    judge_views.get(&row.id).copied()
+                                } else {
+                                    Some((view_side, view))
+                                };
                                 offer = if matches!(
                                     planned,
                                     Err(Why::Spell(SpellRejected::AnchorUnnamed))
@@ -1070,7 +1089,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 // declaration on it, and the holder, as `shadow_dead`.
                                 Err(Why::Other(Reason::InlineView)) => Stance::Refuse {
                                     reason: Reason::InlineView.into(),
-                                    pins: route_pins(ast, keys, row),
+                                    pins: route_pins(&classifier, ast, keys, row),
                                 },
                                 Err(reason @ Why::Other(Reason::DeclaratorPlacementUnknown))
                                     if retained_declarator =>
@@ -1329,13 +1348,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     let pins = holder_and_found(&classifier, ast, keys, row.id, written_rooted);
                     let family = row.head.map(|_| {
                         let mut family = holder_and_found(&classifier, ast, keys, row.id, true);
-                        family.holders = ast
-                            .written_refs
-                            .get(row.id)
-                            .enclosing
-                            .map(|h| namespace_scope_unit(ast, keys, h))
-                            .into_iter()
-                            .collect();
+                        family.holders =
+                            classifier.writer_unit_of(keys, row.id).into_iter().collect();
                         family
                     });
                     landings_at.entry(site).or_default().push(Landing {
@@ -1478,9 +1492,24 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             } else {
                 Stage::T1
             };
-            if let Some(c) =
+            if let Some(mut c) =
                 combine_landings(landings, site_reads.get(site), stage, &mut t1_counters)?
             {
+                if c.at.tier == tiers::T1
+                    && matches!(c.stance, Stance::Refuse { .. })
+                    && let Some(anchor) = landings
+                        .iter()
+                        .map(|l| l.anchor)
+                        .find(|id| argument_offers.contains_key(id))
+                {
+                    if argument_agrees(landings, &argument_offers, &argument_offers[&anchor]) {
+                        if let Some(offer) = argument_offers.remove(&anchor) {
+                            judge_offers.insert(c.anchor, offer);
+                        }
+                    } else {
+                        note_cause("t1", "uses_disagree", &mut t1_counters, &mut c.notes);
+                    }
+                }
                 claims.push(c);
             }
         }
@@ -1737,8 +1766,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         };
         let offer = judge_offers.remove(&c.anchor).filter(|_| {
             !taken
-                && tier == tiers::T0
-                && votes == 1
+                && ((tier == tiers::T0 && votes == 1) || tier == tiers::T1)
                 && !matches!(
                     &c.stance,
                     Stance::Refuse { reason: Why::Other(Reason::ShadowDeclined), .. }
@@ -2215,9 +2243,9 @@ fn kept_rooted_site(
     kept_rooted: &[(DeclId, Vec<DeclId>)],
     sites: &udir::DirectiveSites,
 ) -> Option<u64> {
-    let r = ast.written_refs.get(row.id);
-    let d = r.enclosing.filter(|d| kept_rooted.iter().any(|(k, _)| k == d))?;
-    (r.role == RefRole::UsingDirective).then(|| sites.get(&d).map(|(_, off)| *off))?
+    let d = holder::using_directive_of(ast, row.id)
+        .filter(|d| kept_rooted.iter().any(|(k, _)| k == d))?;
+    sites.get(&d).map(|(_, off)| *off)
 }
 
 /// Both the initial and the rooted landing query must record a stringized
@@ -2412,11 +2440,11 @@ fn anchor_name(ast: &Ast, anchor: WrittenRefId) -> Option<Symbol> {
 ///
 /// Only units are pins (WP-300): a namespace on a route is no unit of the members
 /// fact, so it is left out (`non_units`), never pinned.
-fn route_pins(ast: &Ast, keys: &Keys<'_>, row: &Row) -> Pins {
+fn route_pins(classifier: &Classifier<'_, '_>, ast: &Ast, keys: &Keys<'_>, row: &Row) -> Pins {
     let mut units: Vec<DeclId> =
         row.route_decls.iter().map(|&d| namespace_scope_unit(ast, keys, d)).collect();
-    if let Some(hd) = ast.written_refs.get(row.id).enclosing {
-        units.push(namespace_scope_unit(ast, keys, hd));
+    if let Some(u) = classifier.writer_unit_of(keys, row.id) {
+        units.push(u);
     }
     let (units, non_units) =
         units.into_iter().partition(|&u| ast.decls.get(u).kind() != DeclKind::Namespace);
@@ -2639,12 +2667,8 @@ fn rooted_target_pins(
     after_image: &udir::AfterImage,
     mut stance: Stance,
 ) -> Stance {
-    let r = ast.written_refs.get(row.id);
-    if r.role != RefRole::UsingDirective {
-        return stance;
-    }
     let Some(udir::UdirEdit::Pair { subjects, rooted: true, .. }) =
-        r.enclosing.and_then(|d| after_image.get(&d)).map(|a| &a.edit)
+        holder::using_directive_of(ast, row.id).and_then(|d| after_image.get(&d)).map(|a| &a.edit)
     else {
         return stance;
     };
@@ -2667,9 +2691,8 @@ fn kept_rooted_pins(
     kept_rooted: &[(DeclId, Vec<DeclId>)],
     mut stance: Stance,
 ) -> Stance {
-    let r = ast.written_refs.get(row.id);
-    if r.role != RefRole::UsingDirective
-        || !r.enclosing.is_some_and(|d| kept_rooted.iter().any(|(k, _)| *k == d))
+    if !holder::using_directive_of(ast, row.id)
+        .is_some_and(|d| kept_rooted.iter().any(|(k, _)| *k == d))
     {
         return stance;
     }
@@ -2701,8 +2724,8 @@ fn holder_and_found(
         .iter()
         .map(|&d| namespace_scope_unit(ast, keys, d))
         .collect();
-    if !rooted && let Some(h) = r.enclosing {
-        units.push(namespace_scope_unit(ast, keys, h));
+    if !rooted && let Some(u) = classifier.writer_unit_of(keys, id) {
+        units.push(u);
     }
     Pins { units, names: row_names(ast, id), ..Pins::default() }
 }
@@ -3099,6 +3122,18 @@ struct SiteFates {
     notes: BTreeSet<Vec<u8>>,
 }
 
+impl SiteFates {
+    // Both arguments and replacement-list tokens can carry a stringizer.
+    // Only argument records with all copies accounted for can supply a write.
+    fn argument_offer(&self, tier: Tier, side: Side) -> bool {
+        tier == Tier::MacroArgument && side == Side::M && self.guard.is_none() && self.stringized()
+    }
+
+    fn stringized(&self) -> bool {
+        self.notes.iter().any(|n| n.starts_with(b"stringized "))
+    }
+}
+
 /// The fates of every written token of a tier-1 site: each component (leader
 /// through anchor) of each landing `anchors` names is a location the parser
 /// received; Kiln's `spelled_in` gives the argument token it was written as,
@@ -3161,6 +3196,29 @@ fn site_fates(unit: &Unit<'_>, ast: &Ast, anchors: &[WrittenRefId]) -> SiteFates
         None => None,
     };
     out
+}
+
+/// Compare the entire keyed spelling across deliveries. A keep, an
+/// unrecorded landing or a refusal without the same offer cannot vote
+/// for this write. A successful landing already has its one obligation.
+fn argument_agrees(
+    landings: &[Landing],
+    offers: &HashMap<WrittenRefId, Offer>,
+    proposed: &Offer,
+) -> bool {
+    let first = &proposed.candidates[0];
+    landings.iter().all(|l| match &l.want {
+        Want::Claim(Stance::Refuse { .. }) => offers.get(&l.anchor).is_some_and(|offer| {
+            let other = &offer.candidates[0];
+            other.expected == first.expected && other.action == first.action
+        }),
+        Want::Claim(Stance::Replace { pieces, .. }) => matches!(
+            (pieces.as_slice(), &first.action),
+            ([Piece::Spelled { key, text }], super::judge::JudgeAction::Replace(bytes))
+                if *key == first.expected.key && text == bytes
+        ),
+        _ => false,
+    })
 }
 
 /// A tier-1 respelling as one spelled piece: the whole name's text, keyed by
@@ -3585,11 +3643,7 @@ fn a_applied(
     };
     let mut declarator_of: HashMap<WrittenRefId, DeclId> = HashMap::new();
     for row in rows {
-        let r = wr.get(row.id);
-        if r.role != RefRole::UsingDecl {
-            continue;
-        }
-        let Some(u) = r.enclosing else { continue };
+        let Some(u) = holder::using_decl_of(ast, row.id) else { continue };
         let mut cur = row.id;
         for _ in 0..MAX_NS_DEPTH {
             if proposal_of(cur) != Proposal::Tail {
@@ -3985,6 +4039,25 @@ using namespace legacy::fs;
             row.class = RowClass::N;
             assert!(!independent_nomination(&[row], id));
         });
+    }
+
+    #[test]
+    fn wp513_only_a_recorded_stringized_argument_can_offer() {
+        let mut fates = SiteFates::default();
+        assert!(!fates.argument_offer(Tier::MacroArgument, Side::M));
+        fates.notes.insert(b"stringized CHECK".to_vec());
+        assert!(fates.argument_offer(Tier::MacroArgument, Side::M));
+        assert!(!fates.argument_offer(Tier::MacroBody, Side::M));
+        assert!(!fates.argument_offer(Tier::File, Side::M));
+        for side in [Side::S, Side::Out] {
+            assert!(!fates.argument_offer(Tier::MacroArgument, side));
+        }
+        for block in [Block::Pasted, Block::Invoked, Block::Directive, Block::Unrecorded] {
+            fates.guard = Some(Guard::of_block(block));
+            assert!(!fates.argument_offer(Tier::MacroArgument, Side::M), "{block:?}");
+        }
+        fates.guard = Some(Guard::USE_UNRECORDED);
+        assert!(!fates.argument_offer(Tier::MacroArgument, Side::M));
     }
 
     // Each chain fault's refusal and cause (design macro-sites §6 A1). A record

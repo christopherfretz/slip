@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_digest::spelling::Requirement;
-use slip_model::edits::{Piece, Place, Stance};
+use slip_model::edits::{Piece, Place, Stance, tiers};
 use slip_model::editset::{Cause, EditSet};
 use slip_model::overlay::{Obligation, Overlay, SpellingRole};
 use slip_model::transform::is_file_path;
@@ -88,7 +88,10 @@ fn wire_error(error: slip_model::wire::Error) -> String {
     format!("migration judge offers: {error}")
 }
 
-pub(super) fn decode(bytes: &[u8]) -> Result<Vec<Offer>, String> {
+fn decode(
+    bytes: &[u8],
+    pasted: &mut BTreeMap<Vec<u8>, BTreeSet<u32>>,
+) -> Result<Vec<Offer>, String> {
     let mut d = Decoder::new(bytes);
     let n = d.count().map_err(wire_error)?;
     let mut offers = Vec::new();
@@ -148,6 +151,18 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Vec<Offer>, String> {
         }
         offers.push(Offer { site, original, start, candidates });
     }
+    while d.remaining() != 0 {
+        let path = d.bytes().map_err(wire_error)?;
+        if !is_file_path(path) {
+            return Err("invalid paste evidence path".into());
+        }
+        let offsets = pasted.entry(path.to_vec()).or_default();
+        for _ in 0..d.count().map_err(wire_error)? {
+            let offset = u32::try_from(d.uv().map_err(wire_error)?)
+                .map_err(|_| "paste offset exceeds u32")?;
+            offsets.insert(offset);
+        }
+    }
     d.finish().map_err(wire_error)?;
     Ok(offers)
 }
@@ -169,6 +184,8 @@ fn checked_keys(
 
 #[derive(Default)]
 pub(super) struct Offers {
+    pasted: BTreeMap<Vec<u8>, BTreeSet<u32>>,
+    arguments: BTreeSet<(Site, Digest)>,
     readers: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
     shards: BTreeMap<Digest, Digest>,
     by_site: BTreeMap<Site, BTreeMap<Digest, Offer>>,
@@ -227,7 +244,7 @@ impl Offers {
         for file in inputs {
             self.readers.entry(file.path.clone()).or_default().insert(shard.observer);
         }
-        for offer in decode(raw)? {
+        for offer in decode(raw, &mut self.pasted)? {
             let Ok(file) = edits.files.binary_search(&offer.site.file) else {
                 return Err("a judge offer names a file outside its map claims".into());
             };
@@ -238,12 +255,21 @@ impl Offers {
             let at = edits.claims.partition_point(|c| (c.file, c.lo, c.hi) < range);
             let mut claims =
                 edits.claims[at..].iter().take_while(|c| (c.file, c.lo, c.hi) == range);
-            if !claims.next().is_some_and(|c| c.stance == offer.original && c.tiers == 1)
+            let Some(claim) = claims.next() else { continue };
+            // The mapper emits a T1 offer only for a refused stringized
+            // argument after checking every landing. Still match the
+            // original stance and unique range against this shard.
+            let argument = claim.tiers == tiers::T1;
+            if claim.stance != offer.original
+                || (claim.tiers != tiers::T0 && !argument)
                 || claims.next().is_some()
             {
                 // A later claim with this site's coordinates won or added a
                 // second reading. Keep ordinary agreement for that site.
                 continue;
+            }
+            if argument {
+                self.arguments.insert((offer.site.clone(), shard.observer));
             }
             self.by_site.entry(offer.site.clone()).or_default().insert(shard.observer, offer);
         }
@@ -585,7 +611,17 @@ impl Offers {
     pub(super) fn propose(&self, proposals: &mut slip_reduce::ladder::Proposals) {
         use slip_reduce::ladder::{Piece as Part, Proposal, Rung};
         for (site, readers) in &self.by_site {
-            for offer in readers.values() {
+            let pasted = self
+                .pasted
+                .get(&site.file.path)
+                .is_some_and(|offsets| offsets.range(site.lo..site.hi).next().is_some());
+            for (&reader, offer) in readers {
+                // Exclude only the additional T1 offer. An existing mapped
+                // write or a file spelling still goes to the full judge.
+                if pasted && self.arguments.contains(&(site.clone(), reader)) {
+                    proposals.observe(site.physical(), &[], slip_model::edits::Reason::Pasted);
+                    continue;
+                }
                 if offer.original == Stance::Keep && !proposals.refused(&site.physical()) {
                     // Uncontested keeps are comparison points. A refused
                     // site may also use another reader's alternatives.
@@ -710,6 +746,13 @@ impl Offers {
             }
         }
         Ok(None)
+    }
+
+    /// A retirement consumes a candidate-only slot. Such a slot requires
+    /// an offer from that observer at the site. Rechecking definitions
+    /// changes expected keys, never the set of offers.
+    pub(super) fn offered_readings(&self) -> u64 {
+        self.by_site.values().fold(0, |n, offers| n.saturating_add(offers.len() as u64))
     }
 
     pub(super) fn sweep_choices<'a>(

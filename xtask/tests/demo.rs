@@ -1033,6 +1033,7 @@ fn job(s: &Shard, rss: u64) -> Job {
         attempt: 1,
         end: End::Completed,
         shard: Some(slip_model::formats::content_id(&s.to_bytes()).unwrap()),
+        verify: None,
         queued_ns: 0,
         wall_ns: 1_000_000_000,
         cpu_ns: 1_250_000_000,

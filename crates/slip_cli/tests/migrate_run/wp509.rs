@@ -69,6 +69,9 @@ fn wp509_pasted_argument_is_refuted_at_the_write() {
         .unwrap();
     assert_eq!(get_u64(call, "rung"), Some(0));
     assert_eq!(get_u64(&rows(call, "refutations")[0], "rung"), Some(1));
+    let [pin] = rows(ladder, "pins") else { panic!("{ladder:?}") };
+    assert_eq!(get_u64(pin.get("origin").unwrap(), "lo"), Some(at));
+    assert_eq!(pin.get("direct"), Some(&Value::Bool(true)));
     assert!(!fs::read_to_string(root.join("final.patch")).unwrap().contains("EXPECT_EQ(acme::f"));
     let passes = rows(ladder, "blame");
     assert!(passes.len() >= 2);
@@ -334,6 +337,11 @@ fn assertion(source: &str, via: &str, expected: &[(&str, &str)]) -> String {
     let first = &rows(map, "blame")[0];
     let errors = rows(first, "refutations");
     assert_eq!(errors.len(), expected.len(), "{errors:?}");
+    for e in errors {
+        let detail = e.get("evidence").unwrap();
+        let count = errors.iter().filter(|r| r.get("evidence") == Some(detail)).count();
+        assert_eq!(get_u64(detail, "hit_count"), Some(count as u64));
+    }
     let ledger = rows(map.get("ledger").unwrap(), "refuted");
     for &(name, quality) in expected {
         let offset = Some(source.find(name).unwrap() as u64);
@@ -400,13 +408,65 @@ CHECK(legacy::f(1),legacy::g(1));
 }
 
 #[test]
-fn wp509_two_stringized_writes_get_votes_without_a_unique_root() {
+fn wp509_first_diagnostic_is_root_at_both_stringized_writes() {
     let source = format!(
         r#"{F}{G}#define CHECK(x,y) static_assert(((void)(x),(void)(y), sizeof(#x) + sizeof(#y) == 26), "")
 CHECK(legacy::f(1),legacy::g(1));
 {MAIN}"#
     );
-    assertion(&source, "stringized_tokens", &[("legacy::f", "vote"), ("legacy::g", "vote")]);
+    assertion(&source, "stringized_tokens", &[("legacy::f", "root"), ("legacy::g", "root")]);
+}
+
+#[test]
+fn wp509_follow_with_two_hits_stays_follow() {
+    let source = format!(
+        r#"{F}{G}namespace legacy {{ constexpr int h(int x) {{ return x+3; }} }}
+#define ONE(x) static_assert(((void)(x), sizeof(#x) == 13), "")
+#define TWO(x,y) static_assert(((void)(x),(void)(y), sizeof(#x) + sizeof(#y) == 26), "")
+ONE(legacy::f(1));
+TWO(legacy::g(1),legacy::h(1));
+{MAIN}"#
+    );
+    // Inspect the first judgment before a subsequent retry can promote
+    // a follow to a root on different evidence.
+    let root = test_root("wp509-follow-two-hits");
+    let dir = root.join("rounds");
+    let summary = run_with_options(
+        &root,
+        "6",
+        &source,
+        "",
+        &[],
+        &["--site-ladders", "--rounds-dir", dir.to_str().unwrap()],
+    );
+    let path = dir.join(format!("site-ladders-{}.json", 1_u64 << 63));
+    let doc = json::parse(&fs::read(path).unwrap()).unwrap();
+    let map = doc.get("site_ladders").unwrap();
+    let [pass] = rows(map, "blame") else { panic!() };
+    let errors = rows(pass, "refutations");
+    assert_eq!(errors.len(), 3);
+    let ledger = rows(map.get("ledger").unwrap(), "refuted");
+    for (name, first, count) in
+        [("legacy::f", true, 1), ("legacy::g", false, 2), ("legacy::h", false, 2)]
+    {
+        let offset = source.find(name).unwrap() as u64;
+        let error = errors
+            .iter()
+            .find(|e| get_u64(e.get("target").unwrap(), "lo") == Some(offset))
+            .unwrap();
+        let detail = error.get("evidence").unwrap();
+        assert_eq!(get_str(detail, "via"), Some("stringized_tokens"));
+        assert_eq!(detail.get("first"), Some(&Value::Bool(first)));
+        assert_eq!(get_u64(detail, "hit_count"), Some(count));
+        let entry = ledger.iter().find(|v| v.get("site") == error.get("target")).unwrap();
+        assert_eq!(get_str(entry, "quality"), Some(if first { "root" } else { "follow" }));
+    }
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert!(
+        fs::read_to_string(root.join("final.patch"))
+            .unwrap()
+            .contains("+namespace acme { int spare; }")
+    );
 }
 
 #[test]
@@ -453,4 +513,39 @@ namespace legacy {{ int spare; }}
     assert!(rows(summary.get("sides").unwrap(), "movers").is_empty());
     assert!(rows(&summary, "changed_files").is_empty());
     assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+}
+
+#[test]
+fn wp509_stringization_outside_the_failed_condition_gets_no_vote() {
+    let source = format!(
+        r#"{F}{G}#define CHECK(x,y) static_assert(((void)(x),(void)(y), sizeof(#x) == 13), ""); constexpr const char* label = #y
+CHECK(legacy::f(1),legacy::g(1));
+{MAIN}"#
+    );
+    let patch = assertion(&source, "stringized_tokens", &[("legacy::f", "root")]);
+    assert!(patch.contains("+CHECK(legacy::f(1),acme::g(1));"), "{patch}");
+}
+
+#[test]
+fn wp509_stringization_before_the_failed_condition_gets_no_vote() {
+    let source = format!(
+        r#"{F}{G}#define CHECK(x,y) constexpr const char* label = #y; static_assert(((void)(x),(void)(y), sizeof(#x) == 13), "")
+CHECK(legacy::f(1),legacy::g(1));
+{MAIN}"#
+    );
+    let patch = assertion(&source, "stringized_tokens", &[("legacy::f", "root")]);
+    assert!(patch.contains("+CHECK(legacy::f(1),acme::g(1));"), "{patch}");
+}
+
+#[test]
+fn wp509_stringization_in_sibling_nested_expansion_gets_no_vote() {
+    let source = format!(
+        r#"{F}{G}constexpr bool check_s(const char *s, bool ok) {{ return ok || s[0] == 'l'; }}
+#define STEP(x,ok) static_assert(((void)(x), check_s(#x, ok)), "")
+#define CHECK(x,y) STEP(x,false); STEP(y,true)
+int run() {{ CHECK(legacy::f(1),legacy::g(1)); return 0; }}
+{MAIN}"#
+    );
+    let patch = assertion(&source, "stringized_tokens", &[("legacy::f", "root")]);
+    assert!(patch.contains("+namespace acme { int spare; }"), "{patch}");
 }

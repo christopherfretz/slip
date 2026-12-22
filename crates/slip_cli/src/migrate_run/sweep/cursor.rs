@@ -362,6 +362,56 @@ mod tests {
     }
 
     #[test]
+    fn wp510_undone_trial_retries_only_in_the_restored_hold_context() {
+        let [held, pin, retired, spare] = [7, 8, 9, 10].map(|n| Digest([n; 32]));
+        let movers = BTreeSet::from([held, pin, retired, spare]);
+        let table = Physical::default();
+        let at = site(b"/a", 0, 1);
+        let mut p = proposal(1, held);
+        p.pins.insert(pin);
+        p.withdrawal.entities.insert(retired);
+        p.held.insert(held, Hold::shared(&at, pin));
+        let top = p.ladders.sites[&at].chosen().clone();
+        let c = Identities::new(&p.ladders, &table, &movers).choice(&p.ladders, &at, &top);
+        p.trace.ledger.refuted.insert(c, Refutation { verify_round: 1, quality: Quality::Root });
+        p.ladders.undo(&at);
+        let live = p.live_after_undo(&movers);
+        assert_eq!(live, BTreeSet::from([spare]));
+        let mut blame = blame::Round::default();
+        blame.failures.insert(at.clone(), "diagnostic");
+        // The old vote concerned a mover. It cannot retire this held reading.
+        assert!(p.prepare_retries(&mut blame, &table, &live));
+        assert_eq!(p.ladders.sites[&at].chosen(), &top);
+    }
+
+    #[test]
+    fn wp510_step_does_not_retire_a_held_choice_using_a_moving_vote() {
+        let key = Digest([7; 32]);
+        let movers = BTreeSet::from([key]);
+        let table = Physical::default();
+        let rule = slip_model::migrate::MigrateRule::parse("legacy", "acme").unwrap();
+        let cx = Context { table: &table, rule: &rule };
+        let at = site(b"/a", 0, 1);
+        for held in [false, true] {
+            let mut p = proposal(2, key);
+            if held {
+                p.held.insert(key, Hold::shared(&at, Digest([8; 32])));
+            }
+            let next = &p.ladders.sites[&at].rungs()[1].1;
+            let c = Identities::new(&p.ladders, &table, &movers).choice(&p.ladders, &at, next);
+            let vote = Refutation { verify_round: 1, quality: Quality::Root };
+            p.trace.ledger.refuted.insert(c, vote);
+            let batch = Batch {
+                failures: BTreeMap::from([(at.clone(), "diagnostic")]),
+                ..Batch::default()
+            };
+            assert!(Transition::default().apply(&mut p, &batch, 2, cx, &movers));
+            assert_eq!(p.ladders.sites[&at].number(), if held { 2 } else { 0 });
+            assert_eq!(p.trace.cursor.skipped.contains(&at), !held);
+        }
+    }
+
+    #[test]
     fn wp510_only_equal_context_retires_the_first_write() {
         let key = Digest([7; 32]);
         let table = Physical::default();

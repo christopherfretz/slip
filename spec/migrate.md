@@ -942,6 +942,20 @@ ExistingEntry := key:  digest
 
 At least one of `program_wide` or `local` must be non-empty.
 
+Use the individual resident candidates of [verify §2.1](verify.md) for
+every owned declaration under the destination (WP-532). Record the digest
+and kind of its determinate pre-image key. This includes an implicit
+declaration with its own key and a declaration keyed by content. For
+example, a using-declaration and each shadow that it introduces are
+separate candidates. Record a local key in each file that declares it.
+A change to its content or target must still pass the usual comparison.
+
+Only a non-namespace entity keyed directly under a namespace can have
+an individual entry. Members keyed under a class and specializations
+keyed under a template follow that owner. An entity made entirely by
+instantiation follows the instantiating class as specified in verify
+§2.1. No opening is listed as a whole by this fact.
+
 #### Kind 6 — `used_declared_only` (`FACT_KIND_USED_DECLARED_ONLY`)
 
 Legacy record of declared-only class member uses. Existing observers may
@@ -1053,6 +1067,28 @@ Invariants checked by `LookupHoldsFact::from_bytes` and `LookupHoldsFact::valida
 **Extraction (WP-P1, design 227r).** The extract writes kind 7 from Kiln's written-reference tables only: entries, per-specialisation rows (`specs()`), substitution rows and token-less selections, each with its route set (`routes`, `spec_routes`, `subst_routes`, `token_less_routes`; `spec/ast.md` §18.16) and its ADL set's bringers. It performs no lookup and reads no definition-context found set.
 The ordinary type and value routes supplied by WP-4536 stay with P0's written-name walk. The kind-7 eligibility check reads the selected declaration kind.
 
+**Written-reference holders (WP-484).** For every role, relocation resolves
+each holder through one canonical accessor (`relocate::holder`) that calls
+Kiln's `WrittenRefs::text_owner` (Kiln `spec/ast.md` §18.3.2) and projects real
+parameters to their declaring function or template before asking which
+declaration owns the text or which unit moves it. This applies to `enclosing`,
+every member of a holder group, token-less holders, and the owner of a closure.
+A nested function-prototype parameter's lexical `ctx` may be a namespace or a
+class. Kiln's link gives the writing declaration, including a template pattern
+when the prototype occurs in a default argument. Slip uses that single accessor
+for holds, ties, surveys, requalification, and linkage attribution (including
+direct function parameters as well as nested prototypes); raw `enclosing` and
+holder-group reads stay inside that module. Directive, using-declaration,
+namespace-alias, and friend-declarator identities come from dedicated
+role-checked accessors in the same module.
+
+Real function parameters and template parameters retain their own IDs under
+`text_owner`. The accessor projects them to their declaring function or
+template (leaving an unattached parameter, such as an explicit instantiation
+declarator's parameter, as unattached for callers that need its lexical scope)
+without inferring a prototype owner from context. The existing rules for
+missing endpoints apply.
+
 - *Rows.* A row whose route set is complete and non-empty gets a hold unless it is a named call in editable text outside a macro body, `how` `Unqualified` or `Both`, no route through an explicit block-scope using-directive under `from` to a `found` in editable text (WP-346), every route's `found` a declaration of the entity itself (otherwise failing closed with `lookup_unknown`), and the entity a keyed fold unit under `from` (`09` R2–R6a and R9 decide it). A `c_linkage`-keyed entity under `from` that is not owned has no fold entity (and no requalifier currently rewrites calls to it), so `uref` treats it as `pinned` and the row is classified `h_ent` (fail closed; narrowed back when the requalification engine handles `c_linkage` rows). Classes: `h_op` (role `Operator`, `UdSuffix`), `h_imp` (token-less), `h_ro` (read-only text or a macro body), `h_ent` (a route found a using-shadow, or the entity is keyless, a hidden friend, an unowned `c_linkage` entity, or outside `from`, or a named call's route passes through a block-scope using-directive under `from` to a `found` in editable text), `h_dep` (a per-specialisation or substitution row found by `Adl` alone), `h_named` (an entry found by `Adl` alone); the first that applies.
 - *Units.* `found` is the unit of the declaration lookup returned (a using-shadow's using-declaration); bringers are `AdlSet::bringers(ns)`; the holder is the entry's (`holders`, `enclosing`), the pattern entry's for a per-specialisation or substitution row, and the token-less row's `holder`. A declaration outside `from` is `fixed`, a keyless unit or an unowned declaration under `from` with no fold entity (a dependency `c_linkage` entity, using-declaration, or namespace alias) is `pinned`, a content-keyed holder `pinned` with an `unkeyed` entry at the site (when the row has an `adl_ns` route its ordinary routes are dropped instead and it has no holder). An explicit namespace-scope using-directive under `from` is content-keyed and recorded `pinned` with an `unkeyed` entry at its span (dropping its ordinary route when an `adl_ns` route is present); an implicit using-directive of an unnamed namespace (`DeclFlags::IMPLICIT`) has no separate declaration and is translated as `ord_ns`.
 - *Routes.* `AdlFriend` and a block-scope `Ordinary` route are always alive. `AdlNamespace { ns }` is `adl_ns(found, bringers)`. `Ordinary { scope, udir }` is `ord_ns(found, holder)` or `ord_udir(found, directives, holder)`, `directives` the units of **every** directive on the route's using-directive path (`route_udirs`, Kiln `spec/ast.md` §18.16.4; WP-245: a path of more than one directive no longer fails closed), deduplicated and ascending; when `found` is `fixed` it is always alive iff `scope` is the translation unit or a namespace whose path is `to` or a proper prefix of it, and with directives it is then `ord_ns(directive, holder)` when the path has exactly one directive (counted **before** deduplication: two directives of one unit give `ord_udir(d, {d}, holder)`), else `ord_udir(d, directives, holder)` with `d` the least directive unit standing in for `found`. A route whose units are all constant (`fixed`, `pinned`) or all one unit is always alive, as is an `adl_ns` route whose `found` is one of its bringers. A row with an always-alive route is not written.
@@ -1083,10 +1119,8 @@ The payload uses `LookupHoldsFact` with class `h_dep`, a holder and exactly
 one `ord_ns` route per row. Rows are separate requirements, so every
 recorded pair must stay on one side. An unavailable route record or
 canonical endpoint for an applicable candidate fails closed as
-`ordinary_lookup_unknown`. For an operator held by a function-prototype
-parameter, the extract uses the canonical text owner from Kiln's
-`WrittenRefs::text_owner` (WP-4702). A missing canonical endpoint uses the
-same `ordinary_lookup_unknown` refusal for every prototype parameter.
+`ordinary_lookup_unknown`. Operators and id-expressions use the same
+canonical holder rule as kind 7, including in function prototypes.
 The extract reads Kiln's facts without performing lookup or comparing
 names. The fold checks the units and enforces the pairs in S6 (§4.3).
 
@@ -2840,11 +2874,63 @@ combines their pin sets per site as a commutative, associative join:
 A `pin none` site does not end the pin loop while other sites of the round
 still offer new pins (WP-295, R-loop; design 09 §11.3).
 
+**Bounded rollback (WP-474).** At a fixed point (`pin_none` or
+`stuck`), the run first pins any live mover the refusal names as its
+subject. If none is available and no explicit residue budget applies,
+the run withholds the reporting readers. A complete observer list
+identifies them. For a sampled list or one without an observer, the
+recorded inputs identify every reader of the refused physical file.
+This applies to range and insertion refusals and to unproved guarded
+pairs and stringized splits. A choice deferred by the judge remains
+available once the hard refusal is repaired.
+
+For a file-less subject refusal whose reporting set is sampled, read
+the contributing maps again. A mixed follower uses every record of the
+subject, including an unselected follower. A flag refusal uses the
+records carrying that flag. The recovered population must match the
+recorded observer count. A discrepancy loses the bound and withholds the
+whole selection, even if every sampled observer was recovered. The set's
+sample and bytes are unchanged.
+
+For `header_units`, withdraw the selected G1 readers and the insertion
+writers. G1 remains in force for the plan, so even an unrelated writer
+cannot insert. A global refusal without a narrower bound, or a refused
+file with no known reader, covers the whole selection. The result still
+requires a complete verify of the base. The round records the original
+cause. A withheld reader is frozen by S8 and contributes no claims.
+No edit may survive in any of its inputs, even through another reader.
+A shared write pins its live subjects, or withholds its remaining readers
+if no subject is left. The run re-folds and checks the surviving image.
+The pin and round limits apply before joining a repair.
+
+With no surviving mover or write, a bounded repair can leave only
+`no_edit`, plus `no_observer` if the run withheld every selected reader.
+The run may then offer the base itself to the publication gate. The base
+overlay binds the selected main files to their plan content and changes
+no bytes. The refused edit set stays refused and is never applied.
+A successful check of that candidate gives `base_verified`. Both the
+identity candidate and any image after a fixed-point withdrawal require
+a checked verdict without a rejected reader, a pre-image gap or an
+unverified reader. If the ordinary gate would publish and this stricter
+check fails, withdraw the still-contributing readers that verify marked
+unverified, including those with only a cleared nomination. Their causes
+are `unverified` and `nomination_only` respectively. Re-fold and verify the
+remainder, including the inputs of every withdrawn reader. Only a new
+withdrawal earns another gate round. A reader already withheld may still
+see a shared write, so try the shared-write repair above before concluding
+there is no repair. A repeated unverified result alone cannot release the
+image or earn another round. Readers without a pre-image remain separate.
+
+An ordinary publication-gate repair alone does not impose that requirement
+on later non-identity images. A nomination-only reader on such an image
+continues to be reported as unverified.
+
 **D-3, residue budget.** After the ordinary pin and directive fallback loop
 settles, `slip migrate run --residue-budget N` may accept the remaining image
-with up to N distinct incurable physical sites. The default is 0. Corpus
-targets may set the same budget. With zero, or if the list exceeds the budget,
-the ordinary refusal and withheld image are returned. Sites that can still
+with up to N distinct incurable physical sites. With no option the run
+admits no residue and can withhold readers as above. Corpus targets may
+set a positive budget. With explicit zero, or if the list exceeds the
+explicit budget, the ordinary refusal and withheld image are returned. Sites that can still
 grow the pin or directive fallback set are processed before this decision.
 
 A residue site is a located final site refusal for which the migration has no
@@ -2893,8 +2979,8 @@ Its findings are *cleared* when Kiln's answer for every post-image
 directive of the key is exact and has no witness reaching a moved
 declaration (an owned entity whose key a declared rule made): nothing in
 the reader looks a moved declaration up through it.
-A reader whose only direct findings are cleared nominations is not verified,
-but it is not rejected: it is published unverified, and counted as
+A reader whose only direct findings are cleared nominations is unverified.
+Outside the strict rollback above, it may be published and is counted as
 `nomination_only` (`verify.md` §7.1 `nominations_clear`). Every other
 nomination is rejected like any other finding: a directive whose nominee
 changed (a removed and an added directive of two nominees), a namespace alias, a directive with witnesses
@@ -2902,17 +2988,30 @@ reaching a moved declaration, and one Kiln cannot answer exactly
 (`revisit7/s2`..`s9`). For each rejected reader, in order:
 
 1. The edits whose applied spans hold one of its primary error points name the
-   subjects to pin, except those already pinned or staying.
+   subjects to pin, except those already pinned or staying. For a parsed
+   mismatch, a failed ordinary spelling with a recorded answering key in
+   the bound post-image also supplies such a point. When no point identifies
+   a subject, intersect the direct finding keys with subjects of edits in
+   files the reader read. These repairs use an existing rejection. Missing
+   coverage or a displayed source location alone supplies no such evidence.
 2. With no such subject, a reader whose listed direct findings name a unit
    holding a name P0 kept past a bringer (§11.3, WP-264), not yet a bringer
    holder, makes that unit one. The next round walks its names as WP-398
    did: the name is spelled first, and only a refused spelling pins the
    bringer, through its refusal.
 3. With no subject left, the reader is frozen with cause `verify_rejected`:
-   its shards are read as unparsed, so its own unvouched files keep their text.
+   its shards are read as unparsed and the bounded rollback above protects
+   all of its inputs.
 4. A reader that is frozen and still rejected was broken through a file it
    shares: the subjects of every edit in the files it read are pinned.
 5. In the last round, a reader not yet frozen is frozen instead of pinned.
+
+A gate pin for an active reader is a trial. If the next check still rejects
+that reader, withdraw the trial before freezing the reader. A key also
+needed by a repaired reader or an already frozen reader remains pinned.
+The gate records the withdrawn keys in `pins_withdrawn`. The earlier
+`pins_added` counts and pin explanations remain historical, while the
+round's `pins_total` counts the keys still in force.
 
 Verify reads a reader against its unruled pre-image map. A reader with no
 usable pre-image (its pre-image map job published no shard, as on a failure,
@@ -2922,8 +3021,8 @@ reader is checked, it is frozen with cause `pre_image_unavailable`, so it
 claims nothing and its own unvouched files keep their text, and it is listed
 under `no_pre_image`. This holds too for a reader frozen earlier for a failed
 round map: that freeze keeps its unvouched files, but it is mapped every round
-and a recovered map contributes claims, so only a gate cause (`verify_rejected`,
-`pre_image_unavailable`) withholds it. Verify reads the image only when every
+and a recovered map contributes claims unless the gate or a bounded rollback
+has also withheld it. Verify reads the image only when every
 reader without a pre-image is withheld, and the image publishes only when
 verify read it, rejected no reader and found no outstanding ownership
 or ordinary spelling refutation. The gate decides before and after verify. Every other reader is checked as above. A reader that cannot be
@@ -3246,7 +3345,50 @@ runs, in order, stopping at the first failure:
   by the runs); a failure is a map **error**, never a refusal.
 
 **Placement assumptions.** A closed-world corpus target may opt into
-`--placement-assumptions` for its complete compilation database. Before
+`--placement-assumptions` for its complete compilation database. Placement
+assumptions are enabled only when the plan is closed-world, has at least one
+observer, every observer is selected, every observer's round-0 survey status is
+`Ok`, and no excluded database entry leaves the placement population incomplete
+under the per-entry predicate (`excluded_entry_makes_population_incomplete`).
+For each excluded command, a survey worker asks Kiln to preprocess it
+without parsing. A missing, refused, cut or incomplete record leaves the
+population incomplete for the entire run. This includes an unresolved skipped
+inclusion or a partial condition read. A resolved negative lookup supplies
+evidence of absence. The language comes from Kiln's driver.
+
+A complete record narrows the assumptions by file and macro. The command's
+main file, entered files, consulted files, successful lookups (including
+`__has_include`) and resolved skipped inclusions all count. At any such
+owned file, a direct or session cut must hold without assumptions. No
+observed-unit cut (A8) or conditional arm (A6, including a macro neutrality
+waiver) in the file can close. No external-macro waiver (A5) can close for
+a name this command tests or expands and an owned file defines. A name
+tested while undefined, or supplied from the command line, still matches.
+The definition census uses the selected commands' preprocessing records,
+including their recorded skipped definitions, plus the actual defining
+file of each excluded read. Headers no command enters supply no invented
+definitions. Other cuts and names keep the ordinary closure rules.
+
+`assumptions.excluded` lists each excluded entry by path and class. The
+text report repeats these entries after the migration line. Complete entries
+name the stored record, with `clear` for no ties or `touches_run` listing
+the withheld files and macro names with their defining files. Entries classed
+`not_preprocessable` or `incomplete` include their reason. Excluded entries
+never become semantic observers or receive edits.
+
+When enabled, the migration report line reads
+`assumptions=on(withheld <n> files, <n> macros)`. These counts are the
+distinct owned paths and macro names withheld across all entries, including
+zero when none are tied. When `--placement-assumptions` is requested but
+disabled, `slip migrate run` emits a single diagnostic on stderr at the
+point of decision naming every disabling cause (each excluded entry's path and
+language/reason, the number of unselected observers, each round-0 failure, and
+any missing closed-world premise or empty plan), records the same list under
+`assumptions.disabled_by` (`[{kind, path, reason}]`) alongside
+`assumptions.requested` and `assumptions.enabled` in `summary.json`, and prints
+`assumptions=off(<n> excluded, <n> unselected, <n> failed)`
+on the migration report line. When `--placement-assumptions` is not requested,
+no diagnostic is emitted. Before
 the first fold, a provisional survey discovers the placement assumptions
 needed by member and envelope facts. The fold uses a survey that re-extracts
 those facts under the closed policy. Every planning map uses that same fixed
@@ -4335,6 +4477,11 @@ component the name wrote below a namespace that is not the view's (the leader
 plan is uncertified (`m4.rq.uncertified`); clang 19 and `slip verify` judge the
 applied image. A spelling §11.5 does not admit is `refuse` with §11.5's reason.
 
+With `--site-ladders`, [WP-513](landed/migrate/WP-463.md#stringized-argument-offers-wp-513)
+also offers a refused moving argument's spelling when its stringized
+copies and all its landings are accounted for. The ordinary claim remains
+unchanged.
+
 **D-1, certify the selected spelling.** The table still fixes P0's initial
 choice. Read a site's candidates in the order below. Begin with P0's choice
 and continue with later candidates if needed. A numeric rung in the J0 table
@@ -4686,10 +4833,9 @@ nomination (`respell_admissible_projected` over all written components),
 rooted. A nomination that is not contiguous tier-0 file text has no such
 edit. A directive written by a macro, whole or in part, never reaches this
 point: the directive classification refuses it first (`macro_body`, or
-`crossing` for a macro argument), before any projected session forms. That
-refusal currently pins nothing, so the run stops `pin_none` rather than
-ending as an ordinary refusal. This is a known defect that predates WP-263
-and is tracked as a follow-up; it is not the intended outcome.
+`crossing` for a macro argument), before any projected session forms. When
+the refusal pins nothing, the run can withhold its readers under §8.3.
+The macro keeps its written spelling.
 
 The plan must deliver the edit as this directive's own claim. The claim
 writes the same certified path over the same range and keeps the written

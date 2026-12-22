@@ -519,6 +519,31 @@ fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> 
     })
 }
 
+/// A refused argument has no mapped write. Ask for P0's physical form
+/// without its lookup prediction. The judge checks the anchor at every
+/// delivery of the resulting range, including the stringized copy.
+pub(super) fn argument_offer(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    rung: Rung,
+    view: DeclId,
+    why: Why,
+) -> Option<super::judge::Offer> {
+    let expected = exact_binding(ask, keys)?;
+    let (components, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
+    let anchor = anchor_piece(ask, keys, false).ok()?;
+    let form = Form::from(rung);
+    let image = image_path(ask, Side::M, view).ok()?;
+    let (lead, path) =
+        image_spelling(ask, form, !global && components.len() > 1, &image.components).ok()?;
+    let spelling = JudgeSpelling {
+        spelling: Spelled::Replace(spelled(lead, path, anchor, if lead { 3 } else { 1 })),
+        check: SpellingCheck::Post { expected, reason: PostReason::LookupRefused(why) },
+    };
+    let rank = if lead { JudgeRung::Rooted } else { form.rung() };
+    super::judge::Offer::from_edit(vec![(rank, checked(ask, spelling))], expected)
+}
+
 /// WP-471. A refused lookup or placement is evidence about the order
 /// of proposals. It says nothing about the post-parse binding. Keep the
 /// same token, key, role and splice requirements as the ordinary offers.
@@ -1257,9 +1282,8 @@ pub(super) fn operator_using(ast: &Ast, row: &WrittenRef) -> bool {
 pub(super) fn checked_using(ast: &Ast, row: &WrittenRef, body: bool) -> bool {
     operator_using(ast, row)
         || body
-            && row.role == RefRole::UsingDecl
             && matches!(row.qualifier.link(), QualLink::Entry(_))
-            && row.enclosing.is_some_and(|decl| ast.decls.get(decl).kind() == DeclKind::Using)
+            && super::super::holder::using_decl_of_row(ast, row).is_some()
             && row
                 .found
                 .or(row.entity)
@@ -1396,12 +1420,9 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
 /// members of its set). A using-declaration of one class, variable or
 /// enumerator, a `using enum` and a using-directive are not one.
 fn names_overload_set(ast: &Ast, row: &WrittenRef) -> bool {
-    let Some(using) = row.enclosing.filter(|_| row.role == RefRole::UsingDecl) else {
+    let Some(using) = super::super::holder::using_decl_of_row(ast, row) else {
         return false;
     };
-    if ast.decls.get(using).kind() != DeclKind::Using {
-        return false;
-    }
     let mut targets = ast.using_named(using);
     targets.len() > 1
         || targets.any(|named| {

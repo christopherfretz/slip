@@ -155,3 +155,19 @@ fn wp510_atomic_terminal_uses_only_the_saved_declarations_and_closure() {
         assert_eq!(select(p, &later), delivers.then(|| BTreeSet::from([DECL, FAMILY])));
     }
 }
+
+#[test]
+fn wp510_restoring_the_baseline_restores_the_shared_hold_and_its_origin() {
+    let mut p = atomic(b"x");
+    let at = member(0);
+    p.held.insert(OTHER, Hold::shared(&at, DECL));
+    judge(&mut p, failure(at.clone(), Root), &Physical::default(), &BTreeSet::from([KEY]));
+    p.held.clear();
+    p.held.insert(FAMILY, Hold::shared(&member(1), KEY));
+    assert!(p.select_best(&BTreeSet::new()));
+    assert_eq!(p.held.len(), 1);
+    let restored = &p.held[&OTHER];
+    assert_eq!(restored.site, at);
+    assert_eq!(restored.pin, Some(DECL));
+    assert_eq!(restored.reason, "shared_write");
+}
