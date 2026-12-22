@@ -155,7 +155,7 @@ struct Use {
     /// Kiln's using-directive path of the row (`spec/ast.md` §18.16.4; WP-245).
     udir: DirectivePath,
     /// True iff the Kiln row carries a lookup-route set (`spec/ast.md` §18.16).
-    /// Such rows are held by `holds.rs` (fact kind 7) instead of WJ2's holder tie
+    /// Such rows are decided by `holds.rs` (fact kind 7) instead of WJ2's holder tie
     /// only when `holds::row_held_by_routes` is true.
     has_routes: bool,
     /// True iff the Kiln row carries an ADL candidate set (`spec/ast.md` §18.16).
@@ -332,9 +332,17 @@ fn use_tie(
         alias_ties(ast, sm, keys, ns_cache, file_cache, params, redecls, out, r, e.qualifier)?;
     }
     // Design 227r §2.7 & WP-557: uses whose Kiln row carries a lookup-route set
-    // are skipped here only when `holds.rs` holds them through those routes.
-    // Rows outside kind 7 (qualified namespace routes, unqualified Nns/directive
-    // rows, and unqualified non-function rows without ADL) keep WJ2's tie.
+    // are skipped here only when kind 7 decides them (`holds.rs`). Rows outside
+    // kind 7 (qualified namespace routes, unqualified Nns/directive rows, and
+    // unqualified non-function rows without ADL) keep WJ2's tie.
+    //
+    // Here the qualifier, the ADL set and the role decide nothing that `how` and the
+    // entity do not. Of the rows that get this far, Kiln finds a qualified one by
+    // `Qualified` alone (§18.7.2), and one found by `Unqualified` that has an ADL set
+    // or is an operator selected a non-member function (§18.7.4, §18.13.6 of
+    // `kiln/spec/ast.md`: a member operator is `Member`). They are passed so that both
+    // readers ask one question; `wp557_routed_row_arguments_rest_on_kiln_records` pins
+    // those records.
     if u.has_routes
         && super::holds::row_held_by_routes(
             ast,
@@ -1598,12 +1606,64 @@ mod tests {
         );
     }
 
-    #[test]
-    fn wp557_unqualified_nns_and_type_with_routes_keep_wj2_tie() {
+    /// The kind-7 hold rows `holds.rs` makes of `src` (`main.cpp`, C++20, `legacy` =>
+    /// `acme`) and the ties WJ2 makes of it, after `check` has read its AST.
+    fn holds_and_wj2_ties(tag: &str, src: &str, check: impl FnOnce(&Ast) + Send) -> (usize, usize) {
         use slip_model::migrate::{FACT_KIND_LOOKUP_HOLDS, MigrateRule};
         use slip_model::transform::Ownership;
         use std::collections::BTreeSet;
 
+        let exe = std::env::current_exe().unwrap();
+        let tree = Tree::new(exe.parent().unwrap(), tag, &[("main.cpp", src.as_bytes())]).unwrap();
+        let obs = tree.observer("main.cpp", "c++20", &[]);
+        let mut o = ParseOptions::default();
+        o.written = true;
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let (_, got) = tree
+            .parse(&obs, &o, |unit| {
+                assert_eq!(unit.errors(), 0, "{tag}: parse errors");
+                let ast = unit.ast();
+                check(ast);
+                let sp = |f: slip_kiln::kiln::source::FileId| {
+                    unit.real_path(f).unwrap_or_default().to_vec()
+                };
+                let inp =
+                    slip_digest::Input { ast, sm: unit.sm(), subject_path: &sp, inclusions: None };
+                let mut keys = Keys::new(&inp);
+                let mut ns_cache = NsCache::new(&rule);
+                let owned: Vec<Vec<u8>> = vec![tree.root().as_os_str().as_encoded_bytes().to_vec()];
+                let ownership = Ownership { owned, readonly: vec![], rebuilt: vec![] };
+                let mut file_cache = FileCache::new(&ownership, &sp);
+                let mut hold_ties = FriendTies::default();
+                let facts = super::super::holds::collect(
+                    unit,
+                    &rule,
+                    &mut keys,
+                    &mut ns_cache,
+                    &mut file_cache,
+                    &mut hold_ties,
+                )
+                .unwrap();
+                let holds =
+                    facts.into_rows().filter(|(_, row)| row.kind == FACT_KIND_LOOKUP_HOLDS).count();
+                let mut wj2 = FriendTies::default();
+                use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut wj2).unwrap();
+                (holds, wj2.by_keyless_unit.values().map(BTreeSet::len).sum())
+            })
+            .unwrap();
+        got.unwrap()
+    }
+
+    /// Whether `src`'s table has a routed unqualified row of role `role`.
+    fn routed_unqualified(ast: &Ast, role: RefRole) -> bool {
+        let refs = &ast.written_refs;
+        refs.iter().any(|(id, e)| {
+            e.qualifier == RefQualifier::NONE && e.role == role && refs.route_set_id(id).is_some()
+        })
+    }
+
+    #[test]
+    fn wp557_unqualified_nns_and_type_with_routes_keep_wj2_tie() {
         let src = r"
 namespace legacy {
 template <class T> requires ([] { return true; }()) struct C { using Inner = int; };
@@ -1611,133 +1671,158 @@ struct NnsUser { C<int>::Inner v; };
 struct TypeUser { C<int> c; };
 }
 ";
-        let exe = std::env::current_exe().unwrap();
-        let tree =
-            Tree::new(exe.parent().unwrap(), "wp557-nns-type", &[("main.cpp", src.as_bytes())])
-                .unwrap();
-        let obs = tree.observer("main.cpp", "c++20", &[]);
-        let mut o = ParseOptions::default();
-        o.written = true;
-        let rule = MigrateRule::parse("legacy", "acme").unwrap();
-        let (_, res) = tree
-            .parse(&obs, &o, |unit| {
-                assert_eq!(unit.errors(), 0);
-                let ast = unit.ast();
-                let refs = &ast.written_refs;
-                let mut saw_nns_routes = false;
-                let mut saw_template_routes = false;
-                for (id, e) in refs.iter() {
-                    if e.qualifier == RefQualifier::NONE && refs.route_set_id(id).is_some() {
-                        if e.role == RefRole::Nns {
-                            saw_nns_routes = true;
-                        }
-                        if e.role == RefRole::Template {
-                            saw_template_routes = true;
-                        }
-                    }
-                }
-                assert!(saw_nns_routes, "WP-5497 must record routes on unqualified Nns row");
-                assert!(
-                    saw_template_routes,
-                    "WP-5497 must record routes on unqualified Template row"
-                );
+        let (holds, tied) = holds_and_wj2_ties("wp557-nns-type", src, |ast| {
+            assert!(
+                routed_unqualified(ast, RefRole::Nns),
+                "WP-5497 must record routes on unqualified Nns row"
+            );
+            assert!(
+                routed_unqualified(ast, RefRole::Template),
+                "WP-5497 must record routes on unqualified Template row"
+            );
+        });
+        assert_eq!(holds, 0, "holds.rs must skip unqualified non-function Nns/Type rows");
+        assert_eq!(tied, 2, "both NnsUser and TypeUser must be WJ2-tied to keyless C");
+    }
 
-                let sp = |f: slip_kiln::kiln::source::FileId| {
-                    unit.real_path(f).unwrap_or_default().to_vec()
-                };
-                let inp =
-                    slip_digest::Input { ast, sm: unit.sm(), subject_path: &sp, inclusions: None };
-                let mut keys = Keys::new(&inp);
-                let mut ns_cache = NsCache::new(&rule);
-                let owned: Vec<Vec<u8>> = vec![tree.root().as_os_str().as_encoded_bytes().to_vec()];
-                let ownership = Ownership { owned, readonly: vec![], rebuilt: vec![] };
-                let mut file_cache = FileCache::new(&ownership, &sp);
-                let mut hold_ties = FriendTies::default();
-                let facts = super::super::holds::collect(
-                    unit,
-                    &rule,
-                    &mut keys,
-                    &mut ns_cache,
-                    &mut file_cache,
-                    &mut hold_ties,
-                )
-                .unwrap();
-                let hold_rows: usize =
-                    facts.into_rows().filter(|(_, row)| row.kind == FACT_KIND_LOOKUP_HOLDS).count();
-                assert_eq!(
-                    hold_rows, 0,
-                    "holds.rs must skip unqualified non-function Nns/Type rows"
-                );
-                let mut wj2_ties = FriendTies::default();
-                use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut wj2_ties).unwrap();
-                let tied: usize = wj2_ties.by_keyless_unit.values().map(BTreeSet::len).sum();
-                assert_eq!(
-                    tied, 2,
-                    "both NnsUser and TypeUser must be WJ2-tied to keyless C: {:?}",
-                    wj2_ties.by_keyless_unit
-                );
-            })
-            .unwrap();
-        res.unwrap();
+    /// Kiln records a route set on a type found through a written using-directive since
+    /// its WP-4536; such a use was neither held nor tied until the two readers shared
+    /// `holds::row_held_by_routes`.
+    #[test]
+    fn wp557_type_found_through_a_using_directive_keeps_wj2_tie() {
+        let src = r"
+namespace legacy {
+namespace in {
+template <class T> requires ([] { return true; }()) struct C { int v = 0; };
+}
+using namespace in;
+struct TypeUser { C<int> c; };
+}
+";
+        let (holds, tied) = holds_and_wj2_ties("wp557-udir", src, |ast| {
+            let refs = &ast.written_refs;
+            assert!(
+                refs.iter().any(|(id, e)| e.qualifier == RefQualifier::NONE
+                    && e.role == RefRole::Template
+                    && refs.routes(id).iter().any(|r| !refs.route_udirs(r).is_empty())),
+                "C's row must carry a route through the using-directive"
+            );
+        });
+        assert_eq!(holds, 0, "a type is outside kind 7");
+        assert_eq!(tied, 1, "TypeUser must be WJ2-tied to keyless C");
     }
 
     #[test]
     fn wp557_unqualified_non_member_function_with_routes_is_held_and_skips_wj2() {
-        use slip_model::migrate::{FACT_KIND_LOOKUP_HOLDS, MigrateRule};
-        use slip_model::transform::Ownership;
-
         let src = r"
 namespace legacy {
 template <class T> requires ([] { return true; }()) int rf(T x) { return x; }
 int caller() { return rf(1); }
 }
 ";
-        let exe = std::env::current_exe().unwrap();
-        let tree =
-            Tree::new(exe.parent().unwrap(), "wp557-fn", &[("main.cpp", src.as_bytes())]).unwrap();
-        let obs = tree.observer("main.cpp", "c++20", &[]);
-        let mut o = ParseOptions::default();
-        o.written = true;
-        let rule = MigrateRule::parse("legacy", "acme").unwrap();
-        let (_, res) = tree
-            .parse(&obs, &o, |unit| {
-                assert_eq!(unit.errors(), 0);
-                let ast = unit.ast();
-                let sp = |f: slip_kiln::kiln::source::FileId| {
-                    unit.real_path(f).unwrap_or_default().to_vec()
-                };
-                let inp =
-                    slip_digest::Input { ast, sm: unit.sm(), subject_path: &sp, inclusions: None };
-                let mut keys = Keys::new(&inp);
-                let mut ns_cache = NsCache::new(&rule);
-                let owned: Vec<Vec<u8>> = vec![tree.root().as_os_str().as_encoded_bytes().to_vec()];
-                let ownership = Ownership { owned, readonly: vec![], rebuilt: vec![] };
-                let mut file_cache = FileCache::new(&ownership, &sp);
-                let mut hold_ties = FriendTies::default();
-                let facts = super::super::holds::collect(
-                    unit,
-                    &rule,
-                    &mut keys,
-                    &mut ns_cache,
-                    &mut file_cache,
-                    &mut hold_ties,
-                )
-                .unwrap();
-                let hold_rows: usize =
-                    facts.into_rows().filter(|(_, row)| row.kind == FACT_KIND_LOOKUP_HOLDS).count();
-                assert!(
-                    hold_rows > 0,
-                    "holds.rs must hold unqualified non-member function call rf(1)"
-                );
-                let mut wj2_ties = FriendTies::default();
-                use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut wj2_ties).unwrap();
-                assert!(
-                    wj2_ties.by_keyless_unit.is_empty(),
-                    "WJ2 must skip unqualified non-member function rows held by holds.rs: {:?}",
-                    wj2_ties.by_keyless_unit
-                );
+        let (holds, tied) = holds_and_wj2_ties("wp557-fn", src, |_| {});
+        assert!(holds > 0, "holds.rs must hold unqualified non-member function call rf(1)");
+        assert_eq!(tied, 0, "WJ2 must skip unqualified non-member function rows held by holds.rs");
+    }
+
+    /// Each routed family is decided by exactly one reader: a relatively qualified use by
+    /// WJ2, a call found by argument-dependent lookup and an operator by kind 7.
+    #[test]
+    fn wp557_qualified_adl_and_operator_rows_have_one_reader() {
+        let keyless = "template <class T> requires ([] { return true; }())";
+        let routed_how = |ast: &Ast, role: RefRole, hows: &[RefLookup]| {
+            written_uses(ast).any(|u| {
+                u.has_routes && hows.contains(&u.how) && ast.written_refs.get(u.entry).role == role
             })
-            .unwrap();
-        res.unwrap();
+        };
+
+        let src = format!(
+            "namespace legacy {{\nnamespace in {{ {keyless} struct C {{ int v = 0; }}; }}\n\
+             struct User {{ in::C<int> c; }};\n}}\n"
+        );
+        let (holds, tied) = holds_and_wj2_ties("wp557-qualified", &src, |ast| {
+            assert!(routed_how(ast, RefRole::Template, &[RefLookup::Qualified]));
+        });
+        assert_eq!((holds, tied), (0, 1), "in::C<int>: WJ2 alone");
+
+        let src = format!(
+            "namespace legacy {{\nstruct A {{}};\n{keyless} int rf(T) {{ return 0; }}\n\
+             int caller() {{ return rf(A{{}}); }}\n}}\n"
+        );
+        let (holds, tied) = holds_and_wj2_ties("wp557-adl", &src, |ast| {
+            assert!(routed_how(ast, RefRole::Expr, &[RefLookup::Adl, RefLookup::Both]));
+        });
+        assert!(holds > 0, "rf(A{{}}): kind 7 holds it");
+        assert_eq!(tied, 0, "rf(A{{}}): not WJ2's");
+
+        let src = format!(
+            "namespace legacy {{\nstruct A {{}};\n{keyless} int operator+(A, T) {{ return 0; }}\n\
+             int caller() {{ return A{{}} + 1; }}\n}}\n"
+        );
+        let (holds, tied) = holds_and_wj2_ties("wp557-operator", &src, |ast| {
+            assert!(routed_how(ast, RefRole::Operator, &[RefLookup::Adl, RefLookup::Both]));
+        });
+        assert!(holds > 0, "A{{}} + 1: kind 7 holds it");
+        assert_eq!(tied, 0, "A{{}} + 1: not WJ2's");
+    }
+
+    /// The Kiln records by which three arguments of `use_tie`'s
+    /// `holds::row_held_by_routes` call decide nothing (see the comment there), on every
+    /// written use of either table: a qualified name is found by `Qualified` or
+    /// `Member`; an ADL set beside `Unqualified` is a non-member function's; and an
+    /// operator that is not a non-member function is `Member`.
+    #[test]
+    fn wp557_routed_row_arguments_rest_on_kiln_records() {
+        let src = r#"
+namespace legacy {
+namespace in {
+struct A { int v = 0; };
+int f(A);
+template <class T> int g(T);
+int operator+(A, int);
+int operator""_x(unsigned long long);
+}
+namespace alias = in;
+using namespace in;
+int h(int);
+struct M { M operator+(M) const; int operator()(in::A) const; int m(in::A); int k() { return m({}); } };
+extern M obj;
+template <class T> int dep(T t) { return in::f(t) + f(t) + g(t) + (t + 1) + h(t.v); }
+int call(in::A a, M m) {
+  (void)(m + m);
+  return in::f(a) + legacy::alias::g(a) + ::legacy::in::f(a) + f(a) + g<in::A>(a) + (a + 1)
+       + operator+(a, 1) + in::operator+(a, 1) + 1_x + obj(a) + m.M::m(a) + h(1) + dep(a);
+}
+}
+"#;
+        with_ast("wp557-records", src, |ast| {
+            let refs = &ast.written_refs;
+            let non_member = |d| super::super::holds::is_non_member_function(ast, d);
+            let (mut qualified, mut adl, mut free_oper, mut member_oper) = (0, 0, 0, 0);
+            for u in written_uses(ast) {
+                let e = refs.get(u.entry);
+                let at = format!("{:?} {:?} {:?}", e.role, u.how, ast.decls.get(u.entity).kind());
+                if e.qualifier != RefQualifier::NONE {
+                    qualified += 1;
+                    assert!(matches!(u.how, RefLookup::Qualified | RefLookup::Member), "{at}");
+                }
+                if u.has_adl && u.how == RefLookup::Unqualified {
+                    adl += 1;
+                    assert!(non_member(u.entity), "{at}");
+                }
+                if matches!(e.role, RefRole::Operator | RefRole::UdSuffix) {
+                    if non_member(u.entity) {
+                        free_oper += 1;
+                    } else {
+                        member_oper += 1;
+                        assert_eq!(u.how, RefLookup::Member, "{at}");
+                    }
+                }
+            }
+            assert!(
+                qualified > 0 && adl > 0 && free_oper > 0 && member_oper > 0,
+                "every family is written: {qualified} {adl} {free_oper} {member_oper}"
+            );
+        });
     }
 }

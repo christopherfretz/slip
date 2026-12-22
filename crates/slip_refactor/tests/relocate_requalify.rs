@@ -3676,9 +3676,9 @@ fn rq_same_header_forward_decl_uncontested_on_refused_round() {
 /// `w.h`'s is renamed. A third header `u.h` (`void use(W &w);`) is included
 /// after `s.h` and `w.h` in opposite orders across `a.cpp` and `b.cpp`, so
 /// unqualified lookup of `W` in `u.h` finds the latest visible declaration:
-/// `s.h:3` (refused root, π `S`: `keep`) in `a.cpp` (`w.h` then `s.h`), and
-/// `w.h:3` (renamed root, π `M`: `spell_m legacy`) in `b.cpp` (`s.h` then
-/// `w.h`). One entity on two sides, and the contest is the refused round's:
+/// `s.h:3` (refused root, π `S`: `spell_s legacy`) in `a.cpp` (`w.h` then
+/// `s.h`), and `w.h:3` (renamed root, π `M`, like `u.h` itself: `keep`) in
+/// `b.cpp` (`s.h` then `w.h`). One entity on two sides, and the contest is the refused round's:
 /// `contested_refused == 1`, not `contested_side`.
 #[test]
 fn rq_contested_refused_round_redeclaration() {
