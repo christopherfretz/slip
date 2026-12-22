@@ -4251,6 +4251,7 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         .ok_or_else(|| Failure::Input(format!("{}: not a file path", path.display())))?;
     let mut tmp_name = std::ffi::OsString::from(".");
     tmp_name.push(name);
+    // test-scratch: one case owner: the CLI test supplies a private output tree.
     tmp_name.push(format!(".slip-tmp.{}", std::process::id()));
     let tmp = path.with_file_name(tmp_name);
     fs::write(&tmp, bytes).map_err(|e| Failure::Input(format!("{}: {e}", tmp.display())))?;

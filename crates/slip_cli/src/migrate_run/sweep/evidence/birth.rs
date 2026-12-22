@@ -129,6 +129,19 @@ impl Projection {
         blame: &mut blame::Round,
     ) {
         let audit = &self.trace.ledger.audit;
+        // Test executable only. Omit one scheduled opening immediately
+        // before admission, leaving the dependent and all other writes intact.
+        #[cfg(test)]
+        if self.trace.scheduled_without_context == 0
+            && std::env::var_os("WP528_OMIT_OPENING").is_some()
+            && let Some(slot) = audit
+                .pending
+                .iter()
+                .flat_map(|&id| &audit.elements[id].birth)
+                .find_map(|&id| audit.elements[id].change.as_ref())
+        {
+            self.ladders.undo(slot);
+        }
         let present: Parents =
             audit.elements.iter().filter(|e| e.present(self, pins)).map(|e| e.id).collect();
         let mut edits: BTreeMap<&[u8], Parents> = BTreeMap::new();

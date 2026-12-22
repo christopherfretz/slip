@@ -538,3 +538,99 @@ fn wp528_driver_rechecks_the_exact_scheduled_pair_after_a_missing_opening() {
 fn wp528_driver_retires_a_permanently_missing_opening_after_one_recheck() {
     check_schedule(2);
 }
+
+#[test]
+fn wp528_retiring_a_parked_step_keeps_the_newer_step_on_a_restored_control() {
+    let (mut run, _, at, _) = opening();
+    run.p.splits.clear();
+    let control = Frame::capture(&run.p);
+    let prior = run.writes()[&at].clone();
+    assert!(run.judge_at(&[THIRD], Some(at.clone())).1);
+    let parked = run.round;
+    assert!(run.judge(&[]).1);
+    let mut isolation = run.p.trace.isolation.take().unwrap();
+    assert_eq!(isolation.dependents.len(), 1);
+    assert_eq!(isolation.dependents[0].site, at);
+    assert_eq!(run.p.trace.predecessors[&at][0].round, parked);
+
+    // A frame restore discards the parked cursor. A fresh comparison
+    // steps the same site with the opening present, before retirement.
+    control.restore(&mut run.p);
+    assert!(!run.p.trace.predecessors.contains_key(&at));
+    let (blame, more) = run.judge_at(&[], Some(at.clone()));
+    assert!(!more && blame.context_missing.is_empty());
+    let p = &mut run.p;
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &run.table, rule: &rule };
+    assert!(p.step(&blame.failures, run.round, false, &BTreeSet::from([KEY]), Some(cx)));
+    assert_eq!(p.trace.ledger.audit.present, BTreeSet::from([0]));
+    isolation.retire_dependents(p, false);
+    let steps = &p.trace.predecessors[&at];
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0].round, run.round);
+    assert_eq!(steps[0].rung, prior);
+    assert_eq!(p.trace.required[&at], BTreeSet::from([0]));
+    assert_eq!(p.ladders.sites[&at].chosen(), &Rung::Base);
+    assert_eq!(p.history[&at].last(), Some(&(run.round, 1, "binding")));
+}
+
+#[test]
+fn wp528_pin_chooser_requires_the_parent_even_with_an_exact_best_vote() {
+    for present in [false, true] {
+        let (mut run, _, at, _) = opening();
+        run.p.splits.clear();
+        let (blame, more) = run.judge_at(&[], Some(at.clone()));
+        assert!(!more && blame.context_missing.is_empty());
+        let p = &mut run.p;
+        let live = BTreeSet::from([KEY]);
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let cx = Context { table: &run.table, rule: &rule };
+        assert!(p.step(&blame.failures, run.round, false, &live, Some(cx)));
+        assert_eq!(p.ladders.sites[&at].chosen(), &Rung::Base);
+        assert_eq!(p.trace.required[&at], BTreeSet::from([0]));
+        assert!(p.can_pin(&at, &run.table, &live));
+
+        // A later batch has no exclusion of its own. The best spelling
+        // was refuted with the parent, so only its continued presence varies.
+        let next = run.round + 1;
+        if !present {
+            assert!(p.trace.ledger.audit.present.remove(&0));
+        }
+        assert!(p.trace.ledger.audit.eligible(next, &Source::Site(at.clone()), &p.ladders));
+        p.step(&blame.failures, next, false, &live, Some(cx));
+        assert_eq!(p.history[&at].last(), Some(&(next, 0, "binding")));
+        assert_eq!(p.pins.contains(&KEY), present);
+        assert_eq!(p.trace.ledger.audit.elements.iter().any(Element::is_pin), present);
+    }
+}
+
+#[test]
+fn wp528_replay_skips_a_recorded_context_whose_opening_left() {
+    let (mut run, _, at, _) = opening();
+    run.p.splits.clear();
+    let (blame, more) = run.judge_at(&[], Some(at.clone()));
+    assert!(!more && blame.context_missing.is_empty());
+    let p = &mut run.p;
+    let vote = (run.round, Origin::of(&Source::Site(at.clone()), &p.ladders));
+    let audit = &mut p.trace.ledger.audit;
+    assert!(!audit.excluded.contains(&vote));
+    assert_eq!(audit.contexts[&vote], BTreeSet::from([0]));
+    audit.replay = Some(run.round);
+    assert!(audit.present.remove(&0));
+    let next = run.round + 1;
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &run.table, rule: &rule };
+    let before = p.ladders.sites[&at].chosen().clone();
+    let (changed, repairs) = p.step_sites(&blame.failures, next, false, Some(cx));
+    assert!(!changed && repairs.is_empty());
+    assert!(!p.history.contains_key(&at));
+    assert_eq!(p.ladders.sites[&at].chosen(), &before);
+    assert_eq!(p.trace.ledger.audit.spent(), json_u64(0));
+
+    // Only the parent changes. Replay still consults the same earlier vote.
+    p.trace.ledger.audit.present.insert(0);
+    assert!(p.step_sites(&blame.failures, next, false, Some(cx)).0);
+    assert_eq!(p.history[&at], [(next, 1, "binding")]);
+    assert_eq!(p.ladders.sites[&at].chosen(), &Rung::Base);
+    assert_eq!(p.trace.required[&at], BTreeSet::from([0]));
+}

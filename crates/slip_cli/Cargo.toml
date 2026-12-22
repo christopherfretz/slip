@@ -36,3 +36,8 @@ harness = false
 name = "wp463_retirement"
 path = "tests/wp463_retirement.rs"
 harness = false
+
+[[test]]
+name = "wp528_driver"
+path = "src/wp528_driver.rs"
+harness = false
