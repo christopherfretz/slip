@@ -138,6 +138,35 @@ fn wp471_a_staying_declaration_cannot_take_a_wrap() {
 }
 
 #[test]
+fn wp471_a_policy_stayer_cannot_take_a_wrap_in_a_renamed_opening() {
+    let table = repairs_at_origin();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let at = site(FILE, 42, 43);
+    // The ordinary step filters subjects through the mover set. Give the
+    // selector the full refuted site to exercise its own eligibility check.
+    for moving in [false, true] {
+        let mut p = plan(Reason::SpellRejected);
+        let mut movers = BTreeSet::from([OTHER]);
+        if moving {
+            movers.insert(MOVING);
+        }
+        let subjects = p.ladders.sites[&at].subjects.clone();
+        assert_eq!(subjects, BTreeSet::from([MOVING]));
+        assert_eq!(p.ladders.sites[&site(FILE, 10, 16)].number(), 1);
+        assert!(p.pins.is_empty());
+        let choice = p.trials.choose(cx, &mut p.ladders, &at, subjects, &movers, &p.pins, 1);
+        let [record] = p.trials.records.as_slice() else { panic!() };
+        let kind = if moving { "wrap" } else { "no_subject" };
+        assert_eq!(record.get("kind").unwrap().as_str(), Some(kind));
+        assert_eq!(choice.trial, moving);
+        assert_eq!(choice.keys.contains(&MOVING), moving);
+        let cuts = p.ladders.sites.keys().filter(|s| matches!(s, Site::Insert(_))).count();
+        assert_eq!(cuts, if moving { 2 } else { 0 });
+    }
+}
+
+#[test]
 fn wp471_no_candidate_hard_pin_count_requires_a_new_pin() {
     let table = Physical::default();
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
@@ -149,8 +178,139 @@ fn wp471_no_candidate_hard_pin_count_requires_a_new_pin() {
             p.pins.insert(MOVING);
         }
         p.step(&failures, 1, false, &BTreeSet::from([MOVING]), Some(cx));
-        let report = p.report(1, None);
+        let report = p.report(1, None, &p.held);
         let counts = report.get("hard_pin_no_candidate_by_class").unwrap();
         assert_eq!(counts.get("spell_rejected"), (!already_pinned).then(|| json_u64(1)).as_ref());
+    }
+}
+
+#[test]
+fn wp471_unit_pin_is_undone_once_for_a_found_key_or_adl_bringer() {
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let movers = BTreeSet::from([MOVING, OTHER]);
+    for (found, kind, linked) in [
+        (MOVING, RouteKind::OrdNs, true),
+        (HELD, RouteKind::AdlNs { bringers: vec![UnitRef::Keyed(MOVING)] }, true),
+        (HELD, RouteKind::OrdNs, false),
+    ] {
+        // Neither the written subject nor the holder names the pinned unit.
+        // Its only possible link to the previously confirmed site is the route.
+        let mut table = repairs_at_origin();
+        let row = &mut table.lookups.get_mut(FILE).unwrap().get_mut(&123).unwrap()[0];
+        row.holder = Some(UnitRef::Keyed(OTHER));
+        row.routes = vec![HoldRoute { found: UnitRef::Keyed(found), kind }];
+        let cx = Context { table: &table, rule: &rule };
+        let mut p = plan(Reason::None);
+        let mut transition = Transition::default();
+        let victim = site(FILE, 120, 126);
+        p.checked_slots.insert(victim.clone(), SiteAnswer::Confirmed);
+        let batch = Batch {
+            units: BTreeMap::from([(MOVING, "ownership_merge")]),
+            evidence_round: Some(1),
+            ..Batch::default()
+        };
+        transition.compare(&mut p, &batch.failures, &table, true);
+        assert!(transition.apply(&mut p, &batch, 1, cx, &movers));
+        assert_eq!(p.pins, BTreeSet::from([MOVING]));
+        p.last_round = 2;
+        p.checked_slots.insert(victim.clone(), SiteAnswer::Refuted);
+        p.blame.push(json_obj(vec![]));
+        let failures = BTreeMap::from([(victim, "binding")]);
+        let replay = transition.compare(&mut p, &failures, &table, true);
+        assert_eq!(p.blame[0].get("implicated_pins"), Some(&json_u64(u64::from(linked))));
+        if !linked {
+            assert!(replay.is_none());
+            assert_eq!(p.pins, BTreeSet::from([MOVING]));
+            continue;
+        }
+        let replay = replay.expect("restore the image before the unit pin");
+        assert_eq!(replay.units, batch.units);
+        assert!(replay.failures.is_empty());
+        assert!(!transition.apply(&mut p, &replay, 2, cx, &movers));
+        assert!(p.pins.is_empty() && p.evidence.is_empty() && p.explain.is_empty());
+        assert_eq!(p.ladders.sites[&site(FILE, 10, 16)].number(), 1);
+    }
+}
+
+#[test]
+fn wp471_two_refused_spellings_in_one_cut_keep_one_pending_wrap() {
+    let mut p = plan(Reason::SpellRejected);
+    let first = site(FILE, 42, 43);
+    let second = site(FILE, 45, 46);
+    p.ladders.sites.insert(second.clone(), p.ladders.sites[&first].clone());
+    let table = repairs_at_origin();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let failures = BTreeMap::from([(first, "diagnostic"), (second, "diagnostic")]);
+    let movers = BTreeSet::from([MOVING, OTHER]);
+    assert!(p.step(&failures, 1, false, &movers, Some(Context { table: &table, rule: &rule })));
+    // The second spelling is already covered. A hard pin here would
+    // cancel the first cut before the judge ever saw it.
+    assert!(p.trials.pending.contains_key(&MOVING));
+    assert!(p.evidence.is_empty());
+    assert_eq!(p.ladders.sites[&site(FILE, 10, 16)].number(), 1);
+}
+
+#[test]
+fn wp471_unrelated_refutation_leaves_both_wrap_halves_live() {
+    let (mut p, table) = shared_opening();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let cx = Context { table: &table, rule: &rule };
+    let mut origin = BTreeMap::from([(site(FILE, 42, 43), "diagnostic")]);
+    assert!(p.step(&origin, 1, false, &BTreeSet::from([MOVING, OTHER]), Some(cx)));
+    // The independent refutation must be outside the trial opening.
+    // The WP-466 control exercises an unrelated subject inside it at 60.
+    let mut other = BTreeMap::from([(site(FILE, 120, 126), "binding")]);
+    assert!(!p.trials.rejected_trials(&mut p.ladders, &mut other, &mut p.pins));
+    let halves: Vec<_> = p
+        .ladders
+        .sites
+        .iter()
+        .filter_map(|(at, l)| matches!(at, Site::Insert(_)).then_some(l.number()))
+        .collect();
+    assert_eq!(halves, [1, 1]);
+    assert_eq!(p.pins, BTreeSet::from([MOVING]));
+    assert!(p.trials.rejected_trials(&mut p.ladders, &mut origin, &mut p.pins));
+    assert!(p.pins.is_empty());
+}
+
+#[test]
+fn wp471_unobserved_only_advances_an_independent_write_with_budget() {
+    let [trial, confirmed, left, right] = [1, 3, 5, 7].map(|lo| site(FILE, lo, lo + 1));
+    for (limit, next) in [(false, 2), (true, 0)] {
+        let mut pass = Sweep::default();
+        pass.proposals.tie([&left, &right]);
+        for at in [&trial, &confirmed, &left, &right] {
+            pass.proposals.add(Proposal {
+                site: at.clone(),
+                rungs: [b'x', b'y']
+                    .into_iter()
+                    .map(|b| (0, Rung::replace(vec![Piece::Literal(vec![b])])))
+                    .collect(),
+                subjects: vec![MOVING],
+                unit: vec![],
+            });
+        }
+        let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+        p.blame.push(json_obj(vec![]));
+        p.checked_slots.insert(confirmed.clone(), SiteAnswer::Confirmed);
+        p.checked_slots.insert(left.clone(), SiteAnswer::Unobserved);
+        // No independent unobserved write yet. In particular the last
+        // choice must not undo both members of an atomic unit.
+        assert!(!p.discard_unobserved(limit));
+        p.checked_slots.insert(trial.clone(), SiteAnswer::Unobserved);
+        let discarded = p.ladders.sites[&trial].chosen().clone();
+        assert!(p.discard_unobserved(limit));
+        // Only the final choice must retain the exact independent write
+        // to suppress it if the planner returns the same proposal.
+        let resets = limit.then_some((trial.clone(), discarded)).into_iter().collect();
+        assert_eq!(p.trace.terminal_resets, resets);
+        assert_eq!(p.steps, 1);
+        assert_eq!(p.ladders.sites[&trial].number(), next);
+        for at in [&confirmed, &left, &right] {
+            assert_eq!(p.ladders.sites[at].number(), 1);
+        }
+        let expected = Value::Array(vec![blame::location(&trial)]);
+        assert_eq!(p.blame[0].get("unobserved_writes"), Some(&expected));
+        assert!(p.pins.is_empty() && p.history.is_empty());
     }
 }

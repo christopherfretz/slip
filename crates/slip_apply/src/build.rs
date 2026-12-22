@@ -334,7 +334,13 @@ pub(crate) fn read_checked(
     f: usize,
     files: &dyn Files,
 ) -> Result<Vec<u8>, ApplyError> {
-    let file = &set.files[f];
+    read_file_checked(&set.files[f], files)
+}
+
+pub(crate) fn read_file_checked(
+    file: &slip_model::FileRef,
+    files: &dyn Files,
+) -> Result<Vec<u8>, ApplyError> {
     match files.read(&file.path) {
         Ok(bytes) if bytes.len() as u64 == file.size && content_digest(&bytes) == file.content => {
             Ok(bytes)

@@ -4,8 +4,11 @@ use super::wp463_ladders::{report, rows};
 use super::*;
 
 fn fixture(tag: &str, src: &str, extra: &[(&str, &str)]) -> (Value, String) {
-    let root = test_root(tag);
-    let summary = run_with_options(&root, "5", src, "", extra, &["--site-ladders"]);
+    fixture_at(&test_root(tag), tag, src, extra)
+}
+
+fn fixture_at(root: &Path, tag: &str, src: &str, extra: &[(&str, &str)]) -> (Value, String) {
+    let summary = run_with_options(root, "5", src, "", extra, &["--site-ladders"]);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     let mut files = vec!["m.cpp"];
     files.extend(extra.iter().filter_map(|(f, _)| {
@@ -38,11 +41,14 @@ fn wp468_yaml() {
     assert_eq!(defs.len(), 1);
     assert_eq!(get_u64(&defs[0], "owned_entities"), Some(2));
     let census = get_field(&s, "stayer_census").unwrap();
-    assert_eq!(get_u64(census, "stayers"), Some(0), "{census:?}");
-    assert!(
-        get_u64(get_field(census, "written_declarations").unwrap(), "movers").unwrap() >= 4,
-        "{census:?}"
-    );
+    // WP-501 must count the two macro deliveries as moves too. At this
+    // layer the patch moves all four but the census holds both deliveries.
+    assert_eq!(get_str(&s, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(census.get("by_rule").unwrap(), "-:include_split"), Some(2));
+    for counts in [census, census.get("written_declarations").unwrap()] {
+        assert_eq!(get_u64(counts, "movers"), Some(2), "{census:?}");
+        assert_eq!(get_u64(counts, "stayers"), Some(2), "{census:?}");
+    }
     let names: Vec<_> = rows(report(&s), "sites")
         .iter()
         .filter(|r| {
@@ -149,19 +155,34 @@ namespace legacy { struct Independent {}; }
         p.contains("namespace acme { struct Independent") && !p.contains("#define"),
         "{report:?}"
     );
-    let at = rows(report, "sites")
-        .iter()
-        .find(|r| {
-            get_u64(r, "lo") == Some(26)
-                && get_str(r, "path").is_some_and(|f| f.ends_with("decl.h"))
-        })
-        .unwrap();
-    assert_eq!(get_u64(at, "rung"), Some(0));
-    assert!(!rows(at, "refutations").is_empty(), "{report:?}");
-    assert_eq!(get_u64(&rows(at, "refutations")[0], "rung"), Some(1));
+    // WP-502 must carry the diagnostic back to the edited macro body.
+    // This layer attributes the declaration to the unit, then pins both
+    // invocations and replans without offering the definition again.
+    assert_eq!(get_str(&s, "stop_reason"), Some("refusal_free"));
+    let [def] = rows(report, "macro_definitions") else { panic!("{report:?}") };
+    assert_eq!(get_str(def, "name"), Some("DECL"));
+    assert_eq!(get_u64(def, "lo"), Some(26));
+    assert!(get_str(def, "path").unwrap().ends_with("decl.h"));
+    assert_eq!(get_str(def, "reason"), Some("physical_stay"));
+    assert_eq!(rows(def, "subjects").len(), 2);
+    assert_eq!(rows(def, "invocations").len(), 2);
+    assert!(rows(report, "sites").iter().all(|r| r.get("path") != def.get("path")));
+    let [trial, last] = rows(report, "blame") else { panic!("{report:?}") };
+    let [hit] = rows(trial, "refutations") else { panic!("{trial:?}") };
+    assert_eq!(get_str(hit, "reason"), Some("diagnostic"));
+    assert_eq!(get_str(hit, "blame"), Some("unit"));
+    assert_eq!(get_u64(trial, "units_refuted"), Some(1));
+    assert_eq!(get_u64(trial, "sites_refuted"), Some(0));
+    assert!(rows(def, "subjects").contains(hit.get("target").unwrap()));
+    let [step] = rows(report, "replans") else { panic!("{report:?}") };
+    assert_eq!(rows(step, "pins"), rows(def, "subjects"));
     assert_eq!(rows(report, "pins").len(), 2);
-    assert_eq!(get_str(&rows(at, "refutations")[0], "reason"), Some("diagnostic"));
-    assert!(rows(&rows(report, "blame")[1], "refutations").is_empty());
+    for pin in rows(report, "pins") {
+        assert_eq!(get_str(pin, "repair"), Some("hard_pin"));
+        assert_eq!(pin.get("target"), hit.get("target"));
+        assert_eq!(pin.get("verify_round"), trial.get("verify_round"));
+    }
+    assert!(rows(last, "refutations").is_empty());
     assert_eq!(get_u64(report, "judge_rounds"), Some(2));
 }
 
@@ -264,23 +285,41 @@ int use(){return TAKE(1)+KIND;}
 
 #[test]
 fn wp468_definition_refuted() {
-    let (s, p) = fixture(
-        "wp468-body-collision",
-        r"namespace acme { struct Conflict {}; }
+    let tag = "wp468-body-collision";
+    let root = test_root(tag);
+    let source = r"namespace acme { struct Conflict {}; }
 #define DECL(T) namespace legacy { struct Conflict { T field; }; }
 DECL(int)
-",
-        &[],
-    );
-    assert!(p.is_empty(), "{p}");
+";
+    let s = run_with_options(&root, "5", source, "", &[], &["--site-ladders"]);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    // WP-502 must restore a checked Keep on the fresh map. Today the
+    // definition stays and the pass ends without a publishable image.
+    assert_eq!(get_str(&s, "stop_reason"), Some("pass_abandoned"));
+    assert_eq!(s.get("overlay"), Some(&Value::Null));
+    assert!(rows(&s, "rounds")[0].get("publication").is_none());
+    assert!(patch.is_empty(), "{patch}");
     let result = report(&s);
-    let def = &rows(result, "macro_definitions")[0];
-    let at = rows(result, "sites").iter().find(|r| get_u64(r, "lo") == get_u64(def, "lo")).unwrap();
-    assert_eq!(get_u64(at, "rung"), Some(0));
-    assert_eq!(get_u64(&rows(at, "refutations")[0], "rung"), Some(1));
-    assert_eq!(get_u64(&rows(result, "blame")[0], "sites_refuted"), Some(1), "{result:?}");
-    assert_eq!(get_u64(result, "judge_rounds"), Some(2));
-    assert_eq!(get_str(&rows(result, "pins")[0], "repair"), Some("macro_body"));
+    let [def] = rows(result, "macro_definitions") else { panic!("{result:?}") };
+    assert_eq!(get_str(def, "reason"), Some("physical_stay"));
+    assert!(rows(result, "sites").is_empty());
+    assert_eq!(get_u64(result, "judge_rounds"), Some(1));
+    let [trial] = rows(result, "blame") else { panic!("{result:?}") };
+    assert_eq!(get_u64(trial, "sites_refuted"), Some(1));
+    let [hit] = rows(trial, "refutations") else { panic!("{trial:?}") };
+    assert_eq!(get_str(hit, "blame"), Some("edited"));
+    assert_eq!(get_str(hit, "reason"), Some("diagnostic"));
+    let [pin] = rows(result, "pins") else { panic!("{result:?}") };
+    assert_eq!(get_str(pin, "repair"), Some("macro_body"));
+    assert_eq!(get_u64(pin, "rung"), Some(1));
+    for field in ["path", "lo", "hi"] {
+        assert_eq!(hit.get("target").unwrap().get(field), def.get(field));
+        assert_eq!(pin.get(field), def.get(field));
+    }
+    let [step] = rows(result, "replans") else { panic!("{result:?}") };
+    assert_eq!(step.get("verify_round"), trial.get("verify_round"));
+    assert_eq!(rows(step, "pins"), std::slice::from_ref(pin.get("key").unwrap()));
+    wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
 }
 
 #[test]
@@ -460,9 +499,9 @@ fn wp468_begin_end_pair_is_not_a_definition_write() {
 
 #[test]
 fn wp468_yaml_specialisation_collision_refutes_the_definition() {
-    let (s, patch) = fixture(
-        "wp468-yaml-collision",
-        r"namespace acme { namespace yaml {
+    let tag = "wp468-yaml-collision";
+    let root = test_root(tag);
+    let source = r"namespace acme { namespace yaml {
 template<class T> struct Traits;
 template<> struct Traits<int> {};
 } }
@@ -470,20 +509,37 @@ namespace legacy { namespace yaml { template<class T> struct Traits {}; } }
 #define IMPL(T) namespace legacy { namespace yaml { template<> struct Traits<T> {}; } }
 #define SPEC(T) IMPL(T)
 SPEC(int)
-",
-        &[],
-    );
+";
+    let (s, patch) = fixture_at(&root, tag, source, &[]);
     let result = report(&s);
     let def = &rows(result, "macro_definitions")[0];
-    assert_eq!(get_str(def, "reason"), Some("proposed"));
+    // The proposal lives on map zero. Replanning with the whole
+    // definition pinned records a physical stay and offers no such site.
+    assert_eq!(get_str(&s, "stop_reason"), Some("base_verified"));
+    assert_eq!(get_str(def, "reason"), Some("physical_stay"));
     assert_eq!(rows(def, "subjects").len(), 2);
     assert!(patch.is_empty(), "{patch}");
-    let at = rows(result, "sites").iter().find(|r| get_u64(r, "lo") == get_u64(def, "lo")).unwrap();
-    assert_eq!(get_u64(at, "rung"), Some(0));
-    assert_eq!(get_u64(&rows(at, "refutations")[0], "rung"), Some(1), "{result:?}");
+    assert!(rows(result, "sites").iter().all(|r| get_u64(r, "lo") != get_u64(def, "lo")));
+    let [trial, last] = rows(result, "blame") else { panic!() };
+    let [collision] = rows(trial, "refutations") else { panic!() };
+    assert_eq!(get_str(collision, "blame"), Some("edited"));
+    let at = collision.get("target").unwrap();
+    for field in ["path", "lo", "hi"] {
+        assert_eq!(at.get(field), def.get(field));
+    }
+    assert!(rows(last, "refutations").is_empty());
+    let [replan] = rows(result, "replans") else { panic!() };
+    assert_eq!(rows(replan, "pins"), rows(def, "subjects"));
     let pins = rows(result, "pins");
-    assert_eq!(pins.len(), 2, "{result:?}");
-    assert!(pins.iter().all(|pin| get_str(pin, "repair") == Some("macro_body")), "{result:?}");
+    assert_eq!(pins.len(), 2);
+    for pin in pins {
+        assert_eq!(get_str(pin, "repair"), Some("macro_body"));
+        assert_eq!(get_u64(pin, "rung"), Some(1));
+        assert_eq!(get_u64(pin, "lo"), get_u64(def, "lo"));
+        assert_eq!(rows(pin, "classes")[0].as_str(), Some("proposed"));
+        assert_eq!(pin.get("verify_round"), trial.get("verify_round"));
+    }
+    wp463_ladders::wp489_stepback::pre_pinned_twin(&root, "5", source, &[], "", &s);
 }
 
 #[test]

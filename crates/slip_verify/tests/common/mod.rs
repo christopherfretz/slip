@@ -300,6 +300,7 @@ impl Run {
         inputs.sort_by(|a, b| a.path.cmp(&b.path));
         if !self.declared.rules().is_empty() {
             s.rule_use = Some(RuleUse {
+                created: Vec::new(),
                 rules: self.declared.rules().id(),
                 uses: uses.to_vec(),
                 kept: vec![],

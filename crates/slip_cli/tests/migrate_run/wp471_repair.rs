@@ -11,8 +11,32 @@ fn repair(tag: &str, source: &str, policy: &str, name: &str, kinds: &[&str]) -> 
     assert!(rows(&summary, "frozen_observers").is_empty());
     let lo = source.find(name).unwrap() as u64;
     let site = rows(result, "sites").iter().find(|s| get_u64(s, "lo") == Some(lo)).unwrap();
-    assert_eq!(rows(site, "classes"), [Value::Str("spell_rejected".into())]);
-    assert_eq!(get_u64(site, "candidates"), Some(2));
+    if kinds.last() == Some(&"co_location") {
+        // After the pinned family is replanned, the original is the
+        // only spelling. Both failed candidates belong to the first map.
+        let [step] = rows(result, "replans") else { panic!("{result:?}") };
+        let [pin] = rows(result, "pins") else { panic!("{result:?}") };
+        assert_eq!(step.get("verify_round"), pin.get("verify_round"));
+        assert_eq!(rows(step, "pins"), std::slice::from_ref(pin.get("key").unwrap()));
+        assert_eq!(get_u64(step.get("counts").unwrap(), "spell_rejected"), Some(1));
+        assert_eq!(rows(pin, "classes"), [Value::Str("spell_rejected".into())]);
+        assert_eq!(rows(site, "classes"), [Value::Str("unedited".into())]);
+        assert_eq!(get_u64(site, "candidates"), Some(0));
+        // The original lookup failed too. It works only after the family
+        // is held. An unedited site on the new map is not a retraction.
+        let [failure] = rows(&rows(result, "blame")[2], "refutations") else {
+            panic!("{result:?}")
+        };
+        assert_eq!(get_str(failure, "reason"), Some("diagnostic"));
+        assert_eq!(get_str(failure, "blame"), Some("unedited"));
+        for field in ["path", "lo", "hi", "slot"] {
+            assert_eq!(pin.get(field), site.get(field));
+            assert_eq!(failure.get("target").unwrap().get(field), site.get(field));
+        }
+    } else {
+        assert_eq!(rows(site, "classes"), [Value::Str("spell_rejected".into())]);
+        assert_eq!(get_u64(site, "candidates"), Some(2));
+    }
     assert_eq!(get_str(site, "comparison"), Some("confirmed"));
     assert_eq!(get_u64(site, "rung"), Some(0));
     let failures = rows(site, "refutations");
@@ -32,11 +56,17 @@ fn repair(tag: &str, source: &str, policy: &str, name: &str, kinds: &[&str]) -> 
     }
     let [pin] = rows(result, "pins") else { panic!("{result:?}") };
     let last = repairs.last().unwrap();
+    if kinds.last() != Some(&"co_location") {
+        assert_eq!(pin.get("classes"), site.get("classes"));
+    }
     assert_eq!(pin.get("repair"), last.get("kind"));
     assert_eq!(pin.get("verify_round"), last.get("verify_round"));
     assert_eq!(rows(last, "keys"), std::slice::from_ref(pin.get("key").unwrap()));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
+    if kinds.last() == Some(&"co_location") {
+        wp463_ladders::wp489_stepback::pre_pinned_twin(&root, "10", source, &[], policy, &summary);
+    }
     (summary, patch)
 }
 
@@ -60,6 +90,34 @@ int main(){return legacy::other()-5;}
     assert!(words.contains("namespace legacy { template<class T> int pick"));
     assert!(words.contains("} namespace acme {"));
     assert!(patch.contains("return acme::other()-5"));
+}
+
+#[test]
+fn wp471_refused_call_wraps_both_declarations_around_an_independent_mover() {
+    // The refused call forces a single repair for both writers of pick.
+    // Each needs a separate cut on its own side of other.
+    let source = "namespace missing {}
+namespace legacy {
+template<class T> int pick(T t); int other(){return 5;} template<class T> int pick(T t) {
+#define acme missing
+return t ? legacy::pick(t-1) : 0;
+#undef acme
+}
+}
+int main(){return legacy::other()-5;}
+";
+    let (_, patch) = repair("wp471-separated", source, "", "legacy::pick", &["wrap"]);
+    let words = patch.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(
+        words.matches("} namespace legacy { template<class T> int pick").count(),
+        2,
+        "{patch}"
+    );
+    assert!(
+        words.contains("} namespace acme { int other(){return 5;} } namespace legacy {"),
+        "{patch}"
+    );
+    assert!(patch.contains("return acme::other()-5"), "{patch}");
 }
 
 #[test]

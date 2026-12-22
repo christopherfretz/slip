@@ -37,6 +37,9 @@ use slip_model::overlay::Overlay;
 use slip_model::{Digest, Language, Observer, Phase, Plan, RunRecord};
 
 use crate::corpus::asked::{self, KeptCounts, PolicyCounts, Sides, Witness, WitnessResult};
+use crate::corpus::iteration::{
+    self, AUDIT_SKIPPED, SurveyReuse, SurveySnapshot, VERIFY_SOURCE_TOOL_JUDGE,
+};
 use crate::corpus::{self, Corpus, Layout, judge, rename, rows};
 use crate::slip_run;
 use crate::transform::run::{Bounded, Finished, run_measured, run_sampled};
@@ -46,7 +49,7 @@ usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--unobserved <path>]… [--only <substring>]… [--max-rounds <n>]
                [--residue-budget <n>] [--site-ladders] [--judge-rounds <n>] [--passes <n>] [-j <n>] [--slip <path>]
-               [--verify-timeout <seconds>] [--assert-flatten-i4] [--keep]";
+               [--verify-timeout <seconds>] [--iteration] [--reuse-store <dir>] [--assert-flatten-i4] [--keep]";
 
 /// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1). WP-295
 /// (conv-plan-2 §2): 8, so that a run reaches its fixed point; a run that stops on
@@ -107,7 +110,7 @@ pub struct Options {
     /// Forward `--assert-flatten-i4` to `slip migrate run` (M4 I4 check).
     pub assert_flatten_i4: bool,
     pub max_rounds: u64,
-    pub residue_budget: u64,
+    pub residue_budget: Option<u64>,
     pub site_ladders: bool,
     pub passes: Option<u64>,
     pub judge_rounds: Option<u64>,
@@ -128,6 +131,14 @@ pub struct Options {
     /// Stop after the pin loop (`slip migrate run`): no judge runs, and every
     /// unit a judge would decide is `unjudged`.
     pub plan_only: bool,
+    /// Iteration mode (`spec/harness.md` §6.6, WP-480): skip independent step
+    /// 2b (`slip parse` + `slip verify`), label all outputs `audit=skipped`
+    /// with `met=false`, and write no run-of-record result or history line.
+    pub iteration: bool,
+    /// Persistent migrate store directory (`spec/harness.md` §6.6, WP-480):
+    /// kept across runs so `slip migrate run` reuses valid round-0 survey
+    /// shards through its own keys. Step 2b still uses a clean store.
+    pub reuse_store: Option<PathBuf>,
 }
 
 /// The compilation database a run reads (`spec/harness.md` §6.6.1).
@@ -490,7 +501,7 @@ pub fn tally_outcomes(units: &[UnitResult]) -> Result<OutcomeTotals, String> {
 }
 
 /// Parses arguments after `corpus migrate`.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, reason = "flat flag parser for corpus migrate")]
 pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let (corpus, rest) = match args {
         [c, rest @ ..] if !c.starts_with('-') => (c.clone(), rest),
@@ -511,6 +522,8 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut jobs: Option<usize> = None;
     let mut slip: Option<PathBuf> = None;
     let mut verify_timeout: Option<Duration> = None;
+    let mut iteration = false;
+    let mut reuse_store: Option<PathBuf> = None;
     let mut keep = false;
     let mut assert_flatten_i4 = false;
 
@@ -559,6 +572,14 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
                     .ok_or_else(|| format!("{arg}: `{v}` is not a positive 32-bit second count"))?;
                 verify_timeout = Some(Duration::from_secs(u64::from(n)));
             }
+            "--iteration" if !iteration => iteration = true,
+            "--reuse-store" if reuse_store.is_none() => {
+                let v = value()?;
+                if v.is_empty() {
+                    return Err("`--reuse-store` must not be empty".to_owned());
+                }
+                reuse_store = Some(PathBuf::from(v));
+            }
             "--keep" if !keep => keep = true,
             "--assert-flatten-i4" if !assert_flatten_i4 => assert_flatten_i4 = true,
             "--site-ladders"
@@ -571,6 +592,8 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             | "-j"
             | "--slip"
             | "--verify-timeout"
+            | "--iteration"
+            | "--reuse-store"
             | "--keep"
             | "--assert-flatten-i4" => {
                 return Err(twice());
@@ -598,7 +621,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             unobserved,
             only,
             max_rounds: max_rounds.unwrap_or(DEFAULT_MAX_ROUNDS),
-            residue_budget: residue_budget.unwrap_or(0),
+            residue_budget,
             site_ladders,
             passes,
             judge_rounds,
@@ -612,6 +635,8 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             closed_world: false,
             assert_flatten_i4,
             plan_only: false,
+            iteration,
+            reuse_store,
         },
     ))
 }
@@ -833,6 +858,23 @@ pub fn run_recorded(
     let run_tag = run_tag(&opts.from, &opts.to, std::process::id());
     let (work_dir, work_parent) =
         make_work_dir(repo, &layout, &c.name, &run_tag, env).map_err(e)?;
+    let migrate_store_dir = match &opts.reuse_store {
+        Some(dir) => {
+            let store_dir = iteration::resolve_reuse_store(repo, dir);
+            // Initialise or validate the store before placing any filtered
+            // database inside it so `Store::open` never sees an uninitialised
+            // non-empty directory.
+            if let Err(err) = Store::open(&store_dir, Access::Shared) {
+                let _ = slip_run::remove_tree(&work_parent, &work_dir);
+                return Err(Failure::Error(format!(
+                    "--reuse-store {}: {err}",
+                    store_dir.display()
+                )));
+            }
+            store_dir
+        }
+        None => work_dir.join("migrate-store"),
+    };
     let sliced;
     let database =
         if opts.closed_world && !opts.only.is_empty() && opts.database == Database::Corpus {
@@ -847,10 +889,18 @@ pub fn run_recorded(
     let database = match database {
         Database::Corpus => layout.database(),
         Database::Filtered(bytes) => {
-            let path = work_dir.join("compile_commands.json");
-            let written = fs::write(&path, bytes)
-                .map_err(|err| format!("cannot write {}: {err}", path.display()))
-                .and_then(|()| rename::check_database(&path));
+            let path = if opts.reuse_store.is_some() {
+                let dir = migrate_store_dir.join("filtered-dbs");
+                if let Err(err) = fs::create_dir_all(&dir) {
+                    let _ = slip_run::remove_tree(&work_parent, &work_dir);
+                    return Err(Failure::Error(format!("cannot create {}: {err}", dir.display())));
+                }
+                dir.join(format!("{}.json", content_digest(bytes)))
+            } else {
+                work_dir.join("compile_commands.json")
+            };
+            let written =
+                write_file_atomic(&path, bytes).and_then(|()| rename::check_database(&path));
             if let Err(err) = written {
                 let _ = slip_run::remove_tree(&work_parent, &work_dir);
                 return Err(Failure::Error(err));
@@ -863,7 +913,7 @@ pub fn run_recorded(
         selection_json(repo, &layout, opts, &owned, &readonly, &rebuilt, &unobserved);
     let commit = git_head(repo);
     let kiln_pin = git_kiln_pin(repo);
-    let (result, history, target) = match record {
+    let (mut result, mut history, target) = match record {
         Record::Curve => (
             result_path(repo, &c.name, &opts.from, &opts.to),
             Some(history_path(repo, &c.name)),
@@ -877,6 +927,10 @@ pub fn run_recorded(
             (t.result.clone(), Some(t.history.clone()), Some(&**t))
         }
     };
+    if opts.iteration {
+        result = iteration::iteration_result_path(&result);
+        history = None;
+    }
     let exec_result = execute_run(
         repo,
         &result,
@@ -895,10 +949,18 @@ pub fn run_recorded(
         &commit,
         &kiln_pin,
         &work_dir,
+        &migrate_store_dir,
         env,
         total_start,
         out,
     );
+
+    // On SIGTERM/SIGINT, wait for the forwarding signal thread to exit with
+    // 128 + sig without deleting the stopped run's store/rounds or appending a
+    // bogus error row to the history file of record (WP-524).
+    if slip_exec::signals::interrupted().is_some() {
+        slip_exec::signals::exit_interrupted();
+    }
 
     let keep = if exec_result.is_ok() { opts.keep } else { opts.keep_failed };
     let kept = if keep {
@@ -957,6 +1019,8 @@ pub fn run_recorded(
         && !target.is_some_and(|t| t.defer_history)
     {
         write_history(repo, history, &point, out).map_err(Failure::Error)?;
+    } else if opts.iteration && !target.is_some_and(|t| t.defer_history) {
+        say(out, &format!("history skipped (audit={AUDIT_SKIPPED})"));
     }
     Ok(Migrated { passed, result, kept, point })
 }
@@ -1112,11 +1176,11 @@ fn execute_run(
     commit: &str,
     kiln_pin: &str,
     work_dir: &Path,
+    migrate_store_dir: &Path,
     env: &Env,
     total_start: Instant,
     out: &mut dyn Write,
 ) -> Result<(bool, RunFields), ExecuteFailure> {
-    let migrate_store_dir = work_dir.join("migrate-store");
     let verify_store_dir = work_dir.join("verify-store");
     let rounds_dir = work_dir.join("rounds");
     let patch_path = work_dir.join("final.patch");
@@ -1124,6 +1188,8 @@ fn execute_run(
     let decl_path = work_dir.join("declared.decl");
     let summary_path = work_dir.join("summary.json");
     let verify_report_path = work_dir.join("verify-report.json");
+    let survey_snapshot =
+        opts.reuse_store.is_some().then(|| SurveySnapshot::capture(migrate_store_dir));
 
     // ----- Step 1: run hidden harness-only `slip migrate run` (SLIP_HARNESS=1)
     let mut m_args: Vec<OsString> = vec![
@@ -1136,7 +1202,7 @@ fn execute_run(
         "--to".into(),
         (&opts.to).into(),
         "--store".into(),
-        migrate_store_dir.clone().into(),
+        migrate_store_dir.as_os_str().to_owned(),
         "--max-rounds".into(),
         opts.max_rounds.to_string().into(),
         "--patch".into(),
@@ -1188,8 +1254,8 @@ fn execute_run(
     if let Some(n) = opts.judge_rounds {
         m_args.extend(["--judge-rounds".into(), n.to_string().into()]);
     }
-    if opts.residue_budget > 0 {
-        m_args.extend(["--residue-budget".into(), opts.residue_budget.to_string().into()]);
+    if let Some(budget) = opts.residue_budget {
+        m_args.extend(["--residue-budget".into(), budget.to_string().into()]);
     }
 
     say(
@@ -1206,7 +1272,8 @@ fn execute_run(
     if std::env::var_os("SLIP_REQUAL_CENSUS").is_none() {
         m_cmd.env("SLIP_REQUAL_CENSUS", "1");
     }
-    let m_out = m_cmd.output().map_err(|e| format!("cannot run {}: {e}", slip.display()))?;
+    let m_out = slip_run::output_child(&mut m_cmd)
+        .map_err(|e| format!("cannot run {}: {e}", slip.display()))?;
     let stderr = String::from_utf8_lossy(&m_out.stderr);
     if m_out.status.code() == Some(2)
         && stderr.starts_with("slip: migrate run: fold: unlisted_declaring_file:")
@@ -1223,7 +1290,15 @@ fn execute_run(
         .map_err(|e| format!("cannot read {}: {e}", summary_path.display()))?;
     let summary_val = json::parse(&summary_bytes)
         .map_err(|e| format!("{}: invalid JSON: {e}", summary_path.display()))?;
-    let summary = parse_migrate_summary(&summary_val, opts.residue_budget)?;
+    let mut summary = parse_migrate_summary(&summary_val, opts.residue_budget.unwrap_or(0))?;
+    // Older workers reported the attempted fold even with no overlay.
+    // Both corpus commands request an actual patch.
+    let published = summary.overlay_id.is_some()
+        && !summary.changed_files.is_empty()
+        && fs::metadata(&patch_path).is_ok_and(|m| m.is_file() && m.len() > 0);
+    if !published {
+        summary.withhold_moves()?;
+    }
     let used = judge_usage(opts, &summary_val)?;
     let judge_label = used.map_or_else(String::new, |n| {
         format!(" site_ladders={} judge_rounds={n}", opts.site_ladders)
@@ -1256,7 +1331,7 @@ fn execute_run(
     // Load the plan from `migrate-store` so clang runs exact compile commands.
     let plan_id = Digest::from_hex(&summary.plan_id)
         .ok_or_else(|| format!("invalid plan digest in summary: {}", summary.plan_id))?;
-    let plan = read_store_plan(&migrate_store_dir, plan_id, "migrate")?;
+    let plan = read_store_plan(migrate_store_dir, plan_id, "migrate")?;
     if plan.closed_world != opts.closed_world {
         return Err("the migration plan does not record the requested closed-world premise"
             .to_owned()
@@ -1269,6 +1344,22 @@ fn execute_run(
 
     let selected: BTreeSet<_> =
         selected_observers(&plan, &opts.only).map(|obs| obs.id.to_string()).collect();
+    let survey_reuse: Option<SurveyReuse> = match &survey_snapshot {
+        Some(snap) => {
+            let selected_digests: BTreeSet<Digest> =
+                selected_observers(&plan, &opts.only).map(|obs| obs.id).collect();
+            let counts = snap.measure(migrate_store_dir, plan_id, &selected_digests)?;
+            say(
+                out,
+                &format!(
+                    "step survey reuse: reused={} recomputed={}",
+                    counts.reused, counts.recomputed
+                ),
+            );
+            Some(counts)
+        }
+        None => None,
+    };
     let summarized: BTreeSet<_> = summary.units.iter().map(|unit| unit.observer.clone()).collect();
     if summarized != selected || summarized.len() != summary.units.len() {
         return Err("migration summary units do not match the plan's selected observers"
@@ -1289,9 +1380,12 @@ fn execute_run(
         && !t.witnesses.is_empty()
         && !fold_failed
     {
-        let sides = Sides::from_summary(&summary_val)?.ok_or_else(|| {
+        let mut sides = Sides::from_summary(&summary_val)?.ok_or_else(|| {
             "the migration summary has no `sides` to check the witnesses against".to_owned()
         })?;
+        if !published {
+            sides.stayers.append(&mut sides.movers);
+        }
         let mains: Vec<Vec<u8>> =
             selected_observers(&plan, &opts.only).map(|o| o.main.path.clone()).collect();
         let pool = Pool::from_env();
@@ -1299,7 +1393,7 @@ fn execute_run(
         say(out, &format!("step witnesses: started ({} witness(es))", t.witnesses.len()));
         let bound = asked::bind_witnesses(
             slip,
-            &migrate_store_dir,
+            migrate_store_dir,
             &summary.plan_id,
             &mains,
             &t.witnesses,
@@ -1410,9 +1504,83 @@ fn execute_run(
     let mut verify_blame_totals: Option<VerifyBlame> = None;
     let has_residue = !summary.residue.sites.is_empty();
     let has_judge_sites = summary.certified_sites > 0;
-    if (!judged_units.is_empty() || ((has_residue || has_judge_sites) && !opts.plan_only))
-        && let Some(ov_hex) = &summary.overlay_id
-    {
+    let needs_verify = (!judged_units.is_empty()
+        || ((has_residue || has_judge_sites) && !opts.plan_only))
+        && summary.overlay_id.is_some();
+    if opts.iteration {
+        if let (true, Some(ov_hex)) = (needs_verify, &summary.overlay_id) {
+            let ov_id = Digest::from_hex(ov_hex)
+                .ok_or_else(|| format!("invalid overlay digest: {ov_hex}"))?;
+            let Some(verify_round) =
+                iteration::tool_judge_verify_round(&summary.rounds_raw, ov_hex)
+            else {
+                return Err(ExecuteFailure::UnlistedFiles(
+                    "--iteration: the migration driver produced no tool judge verify results for \
+                     the published overlay; run without --iteration"
+                        .to_owned(),
+                ));
+            };
+            let selected_obs: Vec<&Observer> = selected_observers(&plan, &opts.only).collect();
+            let all_units: Vec<&SummaryUnit> = summary.units.iter().collect();
+            let report = iteration::read_tool_judge_report(
+                migrate_store_dir,
+                &plan,
+                plan_id,
+                ov_id,
+                &decl_path,
+                verify_round,
+                &selected_obs,
+            )
+            .map_err(ExecuteFailure::UnlistedFiles)?;
+            let verdicts =
+                parse_verify_verdicts(&report, &all_units, plan_id, verify_round, ov_id)?
+                    .ok_or_else(|| {
+                        ExecuteFailure::UnlistedFiles(
+                            "--iteration: tool judge verify report did not cover the selected \
+                             observers"
+                                .to_owned(),
+                        )
+                    })?;
+            verify_verdicts = verdicts;
+            let judged: BTreeSet<_> = judged_units.iter().map(|u| u.observer.as_str()).collect();
+            verify_verdicts
+                .retain(|id, verdict| judged.contains(id.as_str()) || verdict.is_residue());
+            kept = Some(asked::kept_counts(&report)?);
+            verify_cause_totals = Some(verify_causes(&report)?);
+            verify_blame_totals = Some(verify_blame(&report)?);
+            if has_residue
+                && summary
+                    .residue
+                    .observers
+                    .iter()
+                    .any(|id| !verify_verdicts.get(id).is_some_and(VerifyVerdict::is_residue))
+            {
+                return Err(
+                    "--iteration: tool judge verify report does not account for the migration's \
+                     residue observers"
+                        .to_owned()
+                        .into(),
+                );
+            }
+            if !has_residue && verify_verdicts.values().any(VerifyVerdict::is_residue) {
+                return Err(
+                    "--iteration: tool judge verify reported residue without any admitted \
+                     migration site"
+                        .to_owned()
+                        .into(),
+                );
+            }
+            say(
+                out,
+                &format!(
+                    "step verify: skipped (audit={AUDIT_SKIPPED}; verify_source={VERIFY_SOURCE_TOOL_JUDGE}, round {verify_round}, {} unit(s))",
+                    verify_verdicts.len()
+                ),
+            );
+        } else {
+            say(out, &format!("step verify: skipped (audit={AUDIT_SKIPPED})"));
+        }
+    } else if needs_verify && let Some(ov_hex) = &summary.overlay_id {
         let ov_id =
             Digest::from_hex(ov_hex).ok_or_else(|| format!("invalid overlay digest: {ov_hex}"))?;
         // Post-image readers can be affected even if the pre-image did not
@@ -1428,7 +1596,7 @@ fn execute_run(
         let mut parse_args: Vec<OsString> =
             vec!["parse".into(), "--store".into(), verify_store_dir.clone().into()];
         if plan.closed_world {
-            let store = Store::open(&migrate_store_dir, Access::Shared)
+            let store = Store::open(migrate_store_dir, Access::Shared)
                 .map_err(|err| format!("cannot open migration store: {err}"))?;
             parse_args.extend(["--plan".into(), store.plan_path(&plan_id).into_os_string()]);
         } else {
@@ -1476,7 +1644,7 @@ fn execute_run(
         .rss;
 
         // Copy overlay + post-image blobs from migrate-store into verify-store.
-        copy_overlay_between_stores(&migrate_store_dir, &verify_store_dir, ov_id)?;
+        copy_overlay_between_stores(migrate_store_dir, &verify_store_dir, ov_id)?;
 
         // Run `slip verify --declared <decl> --overlay <ov_id> --report <rep.json>`.
         let verify_selection = work_dir.join("verify-observers");
@@ -1692,29 +1860,56 @@ fn execute_run(
         let detail = u.cause.as_deref().unwrap_or("");
         say(out, &format!("  BROKEN {}: {detail}", u.main));
     }
-    say(
-        out,
-        &format!(
-            "outcomes (total={}): moved={} wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
-             refused={} verify_rejected={} clang_rejected={} unchanged={} indeterminate={} \
-             clang_failed={clang_failed} wrong_by_outcome={wrong_by_outcome} unobserved={} unread_headers={} {}{judge_label}",
-            totals.total,
-            summary.pins.moved_text(),
-            totals.wrong,
-            totals.broken,
-            totals.frozen,
-            totals.verified,
-            totals.verified_by_outcome,
-            totals.refused,
-            totals.verify_rejected,
-            totals.clang_rejected,
-            totals.unchanged,
-            totals.indeterminate,
-            summary.unobserved_files.len(),
-            summary.unread_owned_headers.len(),
-            premise_text(opts.closed_world, Some(selection)),
-        ),
+    let assumptions_status = assumptions_status_text(summary.assumptions.as_ref());
+    let mut outcomes_line = format!(
+        "outcomes (total={}): moved={} wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
+         refused={} verify_rejected={} clang_rejected={} unchanged={} indeterminate={} \
+         clang_failed={clang_failed} wrong_by_outcome={wrong_by_outcome} unobserved={} unread_headers={} {}{judge_label}",
+        totals.total,
+        summary.pins.moved_text(),
+        totals.wrong,
+        totals.broken,
+        totals.frozen,
+        totals.verified,
+        totals.verified_by_outcome,
+        totals.refused,
+        totals.verify_rejected,
+        totals.clang_rejected,
+        totals.unchanged,
+        totals.indeterminate,
+        summary.unobserved_files.len(),
+        summary.unread_owned_headers.len(),
+        premise_text(opts.closed_world, Some(selection)),
     );
+    if let Some(tag) = &assumptions_status {
+        outcomes_line.push(' ');
+        outcomes_line.push_str(tag);
+    }
+    if let Some(reuse) = survey_reuse {
+        let _ = write!(
+            outcomes_line,
+            " survey_reused={} survey_recomputed={}",
+            reuse.reused, reuse.recomputed
+        );
+    }
+    if opts.iteration {
+        let _ = write!(
+            outcomes_line,
+            " verify_source={VERIFY_SOURCE_TOOL_JUDGE} audit={AUDIT_SKIPPED} met=false"
+        );
+    }
+    say(out, &outcomes_line);
+    if let Some(rows) =
+        summary.assumptions.as_ref().and_then(|a| a.get("excluded")).and_then(members)
+    {
+        for row in rows {
+            if let (Some(path), Some(class)) = (get_str(row, "path"), get_str(row, "class")) {
+                let complete =
+                    if matches!(class, "clear" | "touches_run") { " (complete)" } else { "" };
+                say(out, &format!("  excluded {path}: {class}{complete}"));
+            }
+        }
+    }
     if totals.unjudged > 0 {
         say(out, &format!("unjudged={} (plan only: no judge ran)", totals.unjudged));
     }
@@ -1728,13 +1923,13 @@ fn execute_run(
             say(out, &line);
         }
     }
-    let residue_fields = if opts.residue_budget > 0 {
+    let residue_fields = if let Some(budget) = opts.residue_budget.filter(|&n| n > 0) {
         say(
             out,
             &format!(
                 "residue: {} site(s) of budget {}, {} unverified observer(s)",
                 summary.residue.sites.len(),
-                opts.residue_budget,
+                budget,
                 totals.unverified,
             ),
         );
@@ -1751,7 +1946,7 @@ fn execute_run(
             );
         }
         vec![
-            ("residue_budget", u64_val(opts.residue_budget)),
+            ("residue_budget", u64_val(budget)),
             ("residue_count", u64_val(summary.residue.sites.len() as u64)),
             (
                 "residue",
@@ -1949,6 +2144,23 @@ fn execute_run(
         }
         fields.extend(judge_fields(opts, used).into_iter().map(|(k, v)| (k.to_owned(), v)));
         fields.extend(residue_fields.iter().map(|(key, value)| ((*key).to_owned(), value.clone())));
+        if let Some(reuse) = survey_reuse {
+            fields.push((
+                "survey_reuse".to_owned(),
+                obj(vec![
+                    ("reused", u64_val(reuse.reused)),
+                    ("recomputed", u64_val(reuse.recomputed)),
+                ]),
+            ));
+        }
+        if opts.iteration {
+            fields.push(("audit".to_owned(), Value::Str(AUDIT_SKIPPED.to_owned())));
+            fields.push((
+                "verify_source".to_owned(),
+                Value::Str(VERIFY_SOURCE_TOOL_JUDGE.to_owned()),
+            ));
+            fields.push(("met".to_owned(), Value::Bool(false)));
+        }
     }
     if let Some(parent) = res_path.parent() {
         fs::create_dir_all(parent)
@@ -2005,19 +2217,41 @@ fn execute_run(
     if let Some(b) = &verify_blame_totals {
         history.push(("verify_blame", verify_blame_json(b)));
     }
+    if let Some(tag) = assumptions_status {
+        history.push(("assumptions_status", Value::Str(tag)));
+    }
+    if let Some(reuse) = survey_reuse {
+        history.push(("survey_reused", u64_val(reuse.reused)));
+        history.push(("survey_recomputed", u64_val(reuse.recomputed)));
+    }
+    if opts.iteration {
+        history.push(("audit", Value::Str(AUDIT_SKIPPED.to_owned())));
+        history.push(("verify_source", Value::Str(VERIFY_SOURCE_TOOL_JUDGE.to_owned())));
+        history.push(("met", Value::Bool(false)));
+    }
 
-    if fold_failed {
-        say(out, "corpus migrate: FAILED (fold_error)");
-    } else if totals.wrong > 0 {
-        say(out, &format!("corpus migrate: FAILED (wrong={})", totals.wrong));
-    } else if broken_plan {
-        say(out, &format!("corpus migrate: FAILED (broken={})", totals.broken));
-    } else if vacuous {
-        say(out, "corpus migrate: FAILED (vacuous: a witness did not end on its side)");
-    } else if status == "unfinished" {
-        say(out, "corpus migrate: unfinished (max_rounds; not a result)");
+    let iter_suffix = if opts.iteration {
+        format!(" (audit={AUDIT_SKIPPED} verify_source={VERIFY_SOURCE_TOOL_JUDGE} met=false)")
     } else {
-        say(out, "corpus migrate: ok");
+        String::new()
+    };
+    if fold_failed {
+        say(out, &format!("corpus migrate: FAILED (fold_error){iter_suffix}"));
+    } else if totals.wrong > 0 {
+        say(out, &format!("corpus migrate: FAILED (wrong={}){iter_suffix}", totals.wrong));
+    } else if broken_plan {
+        say(out, &format!("corpus migrate: FAILED (broken={}){iter_suffix}", totals.broken));
+    } else if vacuous {
+        say(
+            out,
+            &format!(
+                "corpus migrate: FAILED (vacuous: a witness did not end on its side){iter_suffix}"
+            ),
+        );
+    } else if status == "unfinished" {
+        say(out, &format!("corpus migrate: unfinished (max_rounds; not a result){iter_suffix}"));
+    } else {
+        say(out, &format!("corpus migrate: ok{iter_suffix}"));
     }
     Ok((!matches!(status, "error" | "vacuous"), history))
 }
@@ -2655,6 +2889,76 @@ pub(super) fn premise_text(closed: bool, selection: Option<&Value>) -> String {
     premise
 }
 
+/// Formats the distinct file and macro counts or the disabling causes
+/// from a `summary.json` `assumptions` object when placement assumptions were
+/// requested (WP-481). Returns `None` when absent or not requested.
+pub(super) fn assumptions_status_text(assumptions: Option<&Value>) -> Option<String> {
+    let assumptions = assumptions?;
+    if matches!(assumptions, Value::Null) {
+        return None;
+    }
+    let bool_field = |obj: &Value, key: &str| match get_field(obj, key) {
+        Some(Value::Bool(b)) => Some(*b),
+        _ => None,
+    };
+    let requested = bool_field(assumptions, "requested")
+        .or_else(|| get_field(assumptions, "a5").and_then(|a5| bool_field(a5, "requested")))?;
+    if !requested {
+        return None;
+    }
+    let enabled = bool_field(assumptions, "enabled")
+        .or_else(|| get_field(assumptions, "a5").and_then(|a5| bool_field(a5, "enabled")))
+        .unwrap_or(false);
+    if enabled {
+        let mut files = BTreeSet::new();
+        let mut macros = BTreeSet::new();
+        for row in assumptions.get("excluded").and_then(members).unwrap_or_default() {
+            if let Some(paths) = row.get("files").and_then(members) {
+                files.extend(paths.iter().filter_map(Value::as_str));
+            }
+            if let Some(defs) = row.get("macros").and_then(members) {
+                macros.extend(defs.iter().filter_map(|d| get_str(d, "name")));
+            }
+        }
+        return Some(format!(
+            "assumptions=on(withheld {} files, {} macros)",
+            files.len(),
+            macros.len(),
+        ));
+    }
+    let mut excluded = 0u64;
+    let mut unselected = 0u64;
+    let mut failed = 0u64;
+    let mut not_closed_world = false;
+    let mut no_observers = false;
+    if let Some(rows) = get_field(assumptions, "disabled_by").and_then(members) {
+        for row in rows {
+            match get_str(row, "kind").unwrap_or("") {
+                "excluded" => excluded += 1,
+                "unselected" => {
+                    let count = get_str(row, "reason")
+                        .and_then(|r| r.split_whitespace().next())
+                        .and_then(|n| n.parse::<u64>().ok())
+                        .unwrap_or(1);
+                    unselected += count;
+                }
+                "round0_failed" => failed += 1,
+                "not_closed_world" => not_closed_world = true,
+                "no_observers" => no_observers = true,
+                _ => {}
+            }
+        }
+    }
+    let mut detail = format!("{excluded} excluded, {unselected} unselected, {failed} failed");
+    if not_closed_world {
+        detail.push_str(", not_closed_world");
+    }
+    if no_observers {
+        detail.push_str(", no_observers");
+    }
+    Some(format!("assumptions=off({detail})"))
+}
+
 fn members(value: &Value) -> Option<&[Value]> {
     match value {
         Value::Array(items) => Some(items),
@@ -2674,9 +2978,14 @@ pub fn parse_verify_verdicts(
     if !matches!(report, Value::Object(_)) {
         return Err("slip verify report is not an object".to_owned());
     }
+    let expected_round_val = if expected_round < 1 << 53 {
+        Value::Int(i128::from(expected_round))
+    } else {
+        Value::Str(expected_round.to_string())
+    };
     for (field, expected) in [
         ("plan", Value::Str(expected_plan.to_string())),
-        ("round", Value::Int(i128::from(expected_round))),
+        ("round", expected_round_val),
         ("overlay", Value::Str(expected_overlay.to_string())),
     ] {
         check_report_field(field, get_field(report, field), &expected)?;
@@ -3109,6 +3418,69 @@ struct MigrateSummary {
     coordinator: PhaseMetrics,
     units: Vec<SummaryUnit>,
     residue: Residue,
+}
+
+impl MigrateSummary {
+    /// WP-496. A legacy summary or an empty patch must not credit the
+    /// attempted fold in results, history, or either command's text.
+    fn withhold_moves(&mut self) -> Result<(), String> {
+        let p = &mut self.pins;
+        let written = p.stayer_census.get("written_declarations").and_then(movement);
+        if p.movers == 0 && written.is_none_or(|(m, _)| m == 0) {
+            return Ok(());
+        }
+        let owned = p
+            .movers
+            .checked_add(p.stayers)
+            .ok_or_else(|| "migration summary owned count exceeds u64".to_owned())?;
+        if let Value::Array(rounds) = &mut self.rounds_raw
+            && let Some(Value::Object(fields)) = rounds.last_mut()
+        {
+            if !fields.iter().any(|(k, _)| k == "attempted") {
+                fields.push((
+                    "attempted".into(),
+                    obj(vec![("movers", u64_val(p.movers)), ("stayers", u64_val(p.stayers))]),
+                ));
+            }
+            for (name, value) in fields {
+                match name.as_str() {
+                    "movers" => *value = u64_val(0),
+                    "stayers" => *value = u64_val(owned),
+                    _ => {}
+                }
+            }
+        }
+        p.movers = 0;
+        p.stayers = owned;
+        if self.rounds_run == 1 {
+            p.movers_round1 = 0;
+        }
+        let mut census = vec![
+            ("movers", u64_val(0)),
+            ("stayers", u64_val(owned)),
+            ("moved_pct", moved_pct(0, owned).map_or(Value::Null, Value::Float)),
+            (
+                "by_rule",
+                Value::Object(vec![(format!("stop:{}", self.stop_reason), u64_val(owned))]),
+            ),
+            ("pinned_by_class", Value::Object(Vec::new())),
+        ];
+        if let Some((movers, stayers)) = written {
+            let all = movers
+                .checked_add(stayers)
+                .ok_or_else(|| "migration summary written count exceeds u64".to_owned())?;
+            census.push((
+                "written_declarations",
+                obj(vec![
+                    ("movers", u64_val(0)),
+                    ("stayers", u64_val(all)),
+                    ("moved_pct", moved_pct(0, all).map_or(Value::Null, Value::Float)),
+                ]),
+            ));
+        }
+        p.stayer_census = obj(census);
+        Ok(())
+    }
 }
 
 #[derive(Default)]

@@ -893,7 +893,7 @@ fn rejects_wrong_kind() {
 #[test]
 fn rejects_wrong_version() {
     let payload = raw_payload(&[], [&[], &[], &[]]);
-    for version in [0u32, 7] {
+    for version in [0u32, 8] {
         let mut bytes = file(*b"DECL", 1, &[(1, &payload)]);
         bytes[12..16].copy_from_slice(&version.to_le_bytes());
         let e = Declared::from_bytes(&bytes).unwrap_err();
@@ -1893,4 +1893,16 @@ fn declared_v6_rejects_each_existing_openings_check() {
     // Version 5 JSON with an `existing_openings` member is rejected.
     set(&mut json, &["version"], Value::Int(5));
     assert!(Declared::from_json(&json).is_err());
+}
+
+#[test]
+fn wp470_site_scope_survives_storage_and_json() {
+    let whole = Declared::new(vec![], vec![d(1)], vec![], vec![]).unwrap();
+    let site = whole.clone().at_edit_sites();
+    assert_ne!(whole.to_bytes(), site.to_bytes());
+    assert!(!Declared::from_bytes(&whole.to_bytes()).unwrap().site_scoped());
+    let bytes = site.to_bytes();
+    assert_eq!(Declared::from_bytes(&bytes).unwrap(), site);
+    assert_eq!(undump(&parse(&dump(&bytes).unwrap())).unwrap(), bytes);
+    assert_eq!(Declared::none().at_edit_sites(), Declared::none());
 }
