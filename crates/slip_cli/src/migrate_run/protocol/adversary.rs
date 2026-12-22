@@ -165,6 +165,9 @@ fn wp583_a_fresh_answer_that_contradicts_the_cached_one_is_never_published() {
             assert!(!out.states.contains(&State::Publish));
             let last = out.generations.last().unwrap().trials.last().unwrap();
             assert_eq!(last.declined, Some("judgments_disagreed"));
+            let entry = out.ledger.history.last().unwrap();
+            let unit = fresh(out.generations.len()).deltas;
+            assert_eq!(*entry, (unit, Decision::Declined("judgments_disagreed")));
         }
     }
 }
@@ -188,6 +191,8 @@ fn wp583_the_same_answer_twice_ends_nothing() {
     let (out, script) = play(shot(id(0, 0), &[true]), vec![shot(id(1, 0), &[true]), again]);
     assert_eq!(script.judged.len(), 3);
     assert_eq!(out.generations[1].trials[0].declined, Some("unchanged"));
+    let declined = (fresh(2).deltas, Decision::Declined("unchanged"));
+    assert_eq!(out.ledger.history.last(), Some(&declined));
     assert_eq!(out.stop, Stop::Published);
     assert_eq!(out.control.unwrap().id, id(1, 0));
 }
