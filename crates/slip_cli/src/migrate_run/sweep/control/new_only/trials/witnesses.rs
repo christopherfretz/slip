@@ -285,3 +285,6 @@ fn wp558_a_dependency_never_certifies_a_moving_namespace() {
     dependency.ever_dependency = true;
     namespace_trial(vec![entity(KEY, "legacy::detail"), dependency], None, false);
 }
+
+#[path = "zz_review_r3.rs"]
+mod zz_review_r3;
