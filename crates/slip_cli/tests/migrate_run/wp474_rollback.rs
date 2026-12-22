@@ -194,3 +194,32 @@ fn wp474_no_competitor_still_moves() {
     assert!(patch.contains("acme::f;"), "{patch}");
     assert_eq!(get_u64(&summary, "pins_added"), Some(0));
 }
+
+fn judged_capture(tag: &str, options: &[&str]) {
+    let (root, summary, _) =
+        migrate(tag, &[("n.h", EXISTING), ("t.h", USING), ("a.cpp", MAIN)], options);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{summary:?}");
+    assert!(get_str(&summary, "overlay").is_some());
+    let round = &rounds_of(&summary)[0];
+    let passes = round.get("judge_passes").unwrap().as_array().unwrap();
+    let first = &passes[0];
+    assert!(get_u64(first, "m4.rq.judge.refuted").unwrap_or(0) > 0, "{first:?}");
+    let exe = root.join("run");
+    let src = root.join("check.cpp");
+    fs::write(
+        &src,
+        "#include \"a.cpp\"\nint main() { return (client::g() == 1 && use_a() == 3) ? 0 : 1; }\n",
+    )
+    .unwrap();
+    assert_eq!(clang_runs_fixture(&src, &exe, Some(&root.join("vfs.json"))), 0);
+}
+
+#[test]
+fn wp532_same_named_function_is_refuted_with_site_ladders() {
+    judged_capture("wp532-ladders", &["--site-ladders"]);
+}
+
+#[test]
+fn wp532_same_named_function_is_refuted_with_ten_judge_rounds() {
+    judged_capture("wp532-ladders-ten", &["--site-ladders", "--judge-rounds", "10"]);
+}
