@@ -5293,6 +5293,26 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   (`known_wrong_a_split_namespace_can_rebind_a_defaulted_comparison`,
   `known_wrong_a_split_namespace_rebinds_a_defaulted_comparison`.)
 
+- **A block-scope directive into a namespace that a dependency also opens**
+  (WP-602). A lost move, never a wrong result. A read-only header that opens
+  the destination namespace keeps its part there, so that namespace has two
+  keys in the image: the rule's, which is the old name's, for the part that
+  moved, and its own for the dependency's part. A using-directive or a
+  namespace alias at block scope writes one reference, the own key. The
+  original wrote the old name's key. When the edit redirects such a
+  declaration to the destination, its function is `changed` although the
+  image is right, also when nothing is found through the declaration.
+  Neither tier accepts it. At namespace scope the declaration's unit has
+  alternates for this (`digest.md` §3.4); a function's unit has none.
+
+  What is lost is more than the function. The ordinary loop and site ladders
+  freeze each compile command that sees it, with everything the command would
+  have moved. When it is defined in a header, that is every command that
+  includes the header and the dependency's. A run whose loop has no such
+  fallback, as the judged search has none, publishes nothing at all because
+  of one such function.
+  (`lost_move_*`, `rules/views/b1-block-scope`.)
+
 - **An array bound that is no constant expression** (WP-602). Its type is
   unsupported (`VariableArray`), so its function is indeterminate, and
   verify answers `not_verified` for a right image and a wrong one alike.
