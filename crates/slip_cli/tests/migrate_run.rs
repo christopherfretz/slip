@@ -3523,3 +3523,6 @@ fn wp496_patch_failure_preserves_the_last_round() {
     assert_eq!(get_str(&last, "stop_reason"), Some("refusal_free"));
     assert_eq!(get_u64(&last, "movers"), Some(1));
 }
+
+#[path = "migrate_run/zz_lambda_with_no_recorded_owner.rs"]
+mod zz_lambda_with_no_recorded_owner;
