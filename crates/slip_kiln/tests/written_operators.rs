@@ -4815,8 +4815,9 @@ fn sf5_check(src: &str, mac: bool) {
 /// width, which no AST node kept until the pin `76435783a` (reported as
 /// `Unknown(operator/unwalked-main-row)`), is kept as written from Kiln
 /// WP-3784 (`BitInt.width_expr`), so its call operator is walked and
-/// matched to Kiln's member row (WP-218); the unresolved `->` of Error.h's
-/// `(*getErrorStorage())->template isA<ErrT>()` gets its own token.
+/// matched to Kiln's member row (WP-218); the `->` of Error.h's
+/// `(*getErrorStorage())->template isA<ErrT>()` gets its own token and
+/// resolves to `UP::operator->()` since Kiln WP-5475.
 #[test]
 fn wp191_fr3_mf1_positions_walked_or_reported() {
     for add in [false, true] {
@@ -4871,7 +4872,19 @@ fn wp191_fr3_mf1_positions_walked_or_reported() {
             assert!(unknown.is_empty(), "add={add}: the _BitInt widths are walked: {unknown:#?}");
             let arrow = at(src.find(")->template isA").unwrap() + 1);
             assert_eq!(arrow.len(), 1, "add={add}: {main:#?}");
-            assert_eq!(arrow[0].callee, OperatorCallee::Dependent);
+            // Kiln WP-5475 (2fc858672): `(*getS())` has non-dependent type `UP&`,
+            // so `operator->` resolves to `UP::operator->()` on the pattern node
+            // even though the member `isA<E>` is a dependent template-id.
+            let up = find_decl(u, DeclKind::CXXRecord, "UP");
+            let OperatorCallee::Function { decl, how: Lookup::Member, .. } = arrow[0].callee else {
+                panic!("add={add}: expected resolved UP::operator->(): {:?}", arrow[0].callee)
+            };
+            assert_eq!(
+                ast.decls.get(decl).ctx().map(|c| ast.primary_context(c)),
+                Some(ast.primary_context(up)),
+                "add={add}: expected UP::operator->(): {:?}",
+                arrow[0]
+            );
             assert_eq!(arrow[0].kind, OperatorKind::Arrow);
             assert_eq!(span_text(u, &src, arrow[0].op_range), "->");
         });
@@ -4984,7 +4997,8 @@ unsigned _BitInt(L{}()) bw1 = 0;
 _BitInt([] { return 8; }()) bw2 = 0;
 void fbw() { unsigned _BitInt(L{}()) bw3 = 0; _BitInt([] { return 8; }()) bw4 = 0; (void)bw3; (void)bw4; }
 static_assert(sizeof(bw1) == 1);
-// the Error.h shape: an unresolved `->` whose member is a dependent template
+// the Error.h shape: `->` on non-dependent `UP` whose member is a dependent
+// template-id (Kiln WP-5475 keeps the resolved `UP::operator->()` callee)
 struct EB { template <class T> bool isA() const { return true; } };
 struct UP { EB* operator->() const { return nullptr; } };
 template <class T> struct Exp { UP s; UP* getS() { return &s; } template <class E> bool f() { return (*getS())->template isA<E>(); } };
