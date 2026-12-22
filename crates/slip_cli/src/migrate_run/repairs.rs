@@ -245,21 +245,22 @@ impl Trials {
             ]));
             fresh
         };
+        // A second diagnostic inside the same cut can name a definition
+        // in a macro body too. Judge it with the pending wrap first.
         if let Site::Range(r) = at
+            && !keys.is_empty()
+            && self.wraps.values().any(|w| {
+                w.round == round
+                    && keys.is_subset(&w.closed)
+                    && keys.iter().all(|k| self.pending.contains_key(k))
+                    && w.contains(r)
+            })
+        {
+            keys.clear();
+        } else if let Site::Range(r) = at
             && !ladders.bodies.contains_key(r)
         {
-            // A second diagnostic inside the same cut can name the
-            // definition as well as the declaration. Judge both together.
-            if !keys.is_empty()
-                && self.wraps.values().any(|w| {
-                    w.round == round
-                        && keys.is_subset(&w.closed)
-                        && keys.iter().all(|k| self.pending.contains_key(k))
-                        && w.contains(r)
-                })
-            {
-                keys.clear();
-            } else if attempt("wrap", "no_single_moving_declaration_or_free_cut")
+            if attempt("wrap", "no_single_moving_declaration_or_free_cut")
                 && let Some((key, mut trial, slots)) = wrap(cx, r, &keys, ladders, round)
                 && movers.contains(&key)
                 && (!pins.contains(&key) || self.pending.contains_key(&key))
