@@ -83,6 +83,11 @@ impl Sweep {
                             .or_default()
                             .insert(at.clone());
                     }
+                    // A spelling refusal precedes the landing join. Keep
+                    // both causes visible in the no-candidate tally.
+                    if c.notes.iter().any(|n| n == b"cause uses_disagree") {
+                        self.proposals.observe(at.clone(), &[], Reason::UsesDisagree);
+                    }
                     self.stringized.insert(at);
                 }
             }
