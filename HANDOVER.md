@@ -305,3 +305,12 @@ Round 4 changed tests and specification only. In `crates/slip_cli/src/migrate_ru
 
 `crates/slip_cli/tests/migrate_run/wp560.rs:369–388,452` covers the qualified late reopening with the switch on and off, plus reader disagreement in both source orders. Keep `wp560_readers_must_agree_on_the_file_anchor_in_either_order`, the wrong companion write and the exact skip until the opening is live. F2/F11–13 mutants all died, F2 in both CLI and engine. 758 tests passed, none ignored. F14–16 unchanged.
 
+
+## WP-556 · offer evidence and placement
+
+`handover/wp556` **5a815b9eb3b20ef19ded002cc3dbd138441651b7** · experiment 54 on top of `66ab55769`. Keep the measurement join separate from a review delta on #410. The single-judgment offer capture is `probes/556-job50-site-offers` at `3ef2add80`, with lookup evidence at `probes/556-job50-unlocated` (`d1b8d90fc`). All 426 unattributed rows had locations. The 424 generated carets overlapped none of 9,137 recorded sites. Both Function.cpp carets mapped to unchanged bytes without a covering site. Never extract names from diagnostic text.
+
+**Part 1 ran.** `crates/slip_refactor/src/relocate/requalify/alias_cuts.rs:58,89` checks real visible closes and recorded local cuts before the use. `crates/slip_cli/src/migrate_run/repairs.rs` joins requesters. Keep `tests/migrate_run/wp556_placement.rs:11,49,80` for a private cut before an include, a close visible to both readers and a stringized argument before its containing member. Experiment 54 established placement at J2, with subsequent losses described above.
+
+**Part 2 held.** The 60 FEAT diagnostics concern unqualified unscoped enumerators in generated text inside a qualified definition. The old 107764d22 probe missed the enclosing route. At ec5500e90 the written reference for Feature is Unqualified / Complete / EnumConstant legacy::sub::Feature, first_path Absent, directives empty. The co-located tokenless Builtin / NotInScope row is a different record. If resumed, use one judged using-declaration per unscoped name. Keep scoped, qualified and explicit-directive controls. Wait for the generated-output ownership decision and the corrected pin before building this.
+
