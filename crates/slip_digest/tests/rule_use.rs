@@ -556,6 +556,17 @@ fn check_import_with(source: &str, record: bool, resolved: bool) {
                 assert_eq!(on.imports.len(), 1);
                 assert_eq!(on.imports[0].resolved, resolved, "{source}");
                 same_but_rule_use(&on, &walk(&input, &rules, false)).unwrap();
+                // The walk of a site-ladders judge has the same evidence.
+                let ladder = slip_digest::records::digest_with_creations(
+                    &input,
+                    &options(&rules, true),
+                    &[],
+                    None,
+                    pp,
+                    &mut Default::default(),
+                    (&[], &mut Default::default()),
+                );
+                assert_eq!(ladder.imports, on.imports, "{source}");
             },
         )
         .unwrap();

@@ -1,0 +1,68 @@
+//! Evidence supplied by the `wp530_driver` test executable only.
+use super::*;
+use crate::migrate_run::judge::Basis;
+
+pub(in super::super) fn challenge(
+    basis: &Basis<'_>,
+    frames: &mut [Frame],
+    current: &Bank,
+    checked: &mut Gate,
+    rule: &MigrateRule,
+    survey: &KeyedShards<'_>,
+) -> Result<()> {
+    let Ok(case) = std::env::var("WP530_CASE") else { return Ok(()) };
+    let [first, second] = frames else { panic!("expected two banked passes") };
+    let units = first.creations.units();
+    assert_eq!(units.len(), 2);
+    assert_eq!(second.creations.units(), units);
+    if case == "drop" {
+        // Reject the ADL changes at the final gate. Replay must drop their
+        // pass-1 insertion, keeping the independent edits to the other file.
+        let (i, file) = current
+            .overlay
+            .files
+            .iter()
+            .enumerate()
+            .find(|(_, f)| f.path.ends_with(b"/b.cpp"))
+            .unwrap();
+        checked.clean = false;
+        checked.points = file.spans.iter().map(|s| (i, s.post_lo, true)).collect();
+        assert!(!checked.points.is_empty());
+        return Ok(());
+    }
+    assert_eq!(case, "rebuild");
+    let mut reason = String::new();
+    let rebuild =
+        |frame: &Frame, reason: &mut String| frame.rebuild(basis, 2, rule, survey, reason);
+    // These post-image unit ids cannot be looked up in the original survey.
+    let saved = second.stayed.clone();
+    second.stayed.extend(units);
+    let carried = rebuild(second, &mut reason)?.unwrap();
+    assert!(reason.is_empty(), "{reason}");
+    assert_eq!(carried.declared.created(), second.declared.created());
+    assert_eq!(carried.image.files, current.overlay.files);
+    let previous = second.base.as_ref().unwrap();
+    assert_ne!(carried.image.files, previous.overlay.files);
+
+    // An unknown original stayer must instead abandon this replay frame.
+    let missing = Digest([0xf5; 32]);
+    second.stayed.insert(missing);
+    let refused = rebuild(second, &mut reason)?.unwrap();
+    assert!(reason.starts_with("unreconciled_declaration in pass 2 over bank 1:"), "{reason}");
+    assert!(reason.contains(&missing.to_string()), "{reason}");
+    assert_eq!(refused.image, previous.overlay);
+    assert_eq!(refused.declared, previous.declared);
+    second.stayed = saved;
+
+    // The local reading is still present, but its insertion identity is lost.
+    let saved = second.creations.clone();
+    second.creations.lose_insertion_rank();
+    reason.clear();
+    let refused = rebuild(second, &mut reason)?.unwrap();
+    assert_eq!(reason, saved.unprojectable(2));
+    assert_eq!(refused.image, previous.overlay);
+    assert_eq!(refused.declared, previous.declared);
+    second.creations = saved;
+    eprintln!("checked second-frame rebuilds");
+    Ok(())
+}

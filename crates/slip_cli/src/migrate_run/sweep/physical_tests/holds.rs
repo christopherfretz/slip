@@ -23,6 +23,34 @@ fn refuted(key: Digest) -> withdraw::Refuted {
 }
 
 #[test]
+fn wp506_same_side_pin_replaces_only_its_hold_and_skips_a_withdrawn_key() {
+    let (mut p, mut table) = shared_opening();
+    let sibling = Digest([4; 32]);
+    let movers = BTreeSet::from([MOVING, OTHER, HELD, sibling]);
+    p.survey.openings.insert(opening());
+    p.ladders.sites.get_mut(&opening()).unwrap().subjects.insert(sibling);
+    p.pins.insert(MOVING);
+    p.hold_ties(&table, &movers, 1);
+    assert_eq!(shared_writes(&p.held).collect::<Vec<_>>(), [OTHER, sibling]);
+
+    // Exercise the full mover set that undo_pinned passes to hold_ties.
+    // The new identity tie reaches an old reset and a withdrawn key.
+    // Only the former becomes a pin. The independent reset keeps its cause.
+    table.tie(MOVING, OTHER);
+    table.tie(OTHER, HELD);
+    p.withdrawal.entities.insert(HELD);
+    p.hold_ties(&table, &movers, 2);
+    assert_eq!(p.pins, BTreeSet::from([MOVING, OTHER]));
+    assert_eq!(p.withdrawal.entities, BTreeSet::from([HELD]));
+    assert_eq!(p.held.keys().copied().collect::<Vec<_>>(), [sibling]);
+    assert_eq!(p.held[&sibling].pin, Some(MOVING));
+    assert_eq!(p.held[&sibling].site, opening());
+    assert_eq!(p.evidence.len(), 1);
+    assert_eq!(p.evidence[0].get("key"), Some(&Value::Str(OTHER.to_string())));
+    assert_eq!(p.evidence[0].get("reason").and_then(Value::as_str), Some("same_side"));
+}
+
+#[test]
 fn wp465_later_pin_replaces_a_shared_hold_even_at_base_verified() {
     let (mut p, _) = shared_opening();
     p.survey.openings.insert(opening());

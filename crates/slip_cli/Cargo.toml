@@ -41,3 +41,8 @@ harness = false
 name = "wp495_status"
 path = "tests/wp495_status.rs"
 harness = false
+
+[[test]]
+name = "wp530_driver"
+path = "tests/wp530_driver.rs"
+harness = false

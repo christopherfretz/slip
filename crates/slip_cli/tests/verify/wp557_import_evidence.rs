@@ -48,7 +48,7 @@ fn verdict_with(
 }
 
 /// The outcome of `move.txt` through the tree form, which the overlay form must repeat.
-fn both_forms(f: &Fixture, plan: &str, path: &str, pre: &str, post: &str) -> (String, u64) {
+fn both_forms(f: &Fixture, plan: &str, path: &Path, pre: &str, post: &str) -> (String, u64) {
     let mut dirs = Vec::new();
     let mut args = image(f, &mut dirs);
     let mut options = args.clone();
