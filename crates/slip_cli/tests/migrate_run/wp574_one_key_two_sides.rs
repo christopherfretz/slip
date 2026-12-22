@@ -42,7 +42,18 @@ fn link_and_run(root: &Path, src: &Path, tus: &[&str], vfs: Option<&Path>) -> i3
     proc::program(&program).status().unwrap().code().unwrap()
 }
 
-fn run(tag: &str, mode: &[&str], files: &[(&str, &str)], policy: &str) -> Image {
+/// What `slip migrate run` left under `root` for a program that ran `before`.
+struct Migrated {
+    root: case_scratch::Scratch,
+    cdb: PathBuf,
+    before: i32,
+    /// The exit code, stdout and stderr.
+    ended: (i32, String, String),
+    summary: Value,
+}
+
+/// Links and runs the program, then migrates it.
+fn migrate(tag: &str, mode: &[&str], files: &[(&str, &str)], policy: &str) -> Migrated {
     let root = test_root(&format!("wp574-{tag}{}", if mode.is_empty() { "" } else { "-ladders" }));
     let src = root.join("src");
     let dep = src.join("dep");
@@ -51,17 +62,11 @@ fn run(tag: &str, mode: &[&str], files: &[(&str, &str)], policy: &str) -> Image 
     for (name, text) in files {
         fs::write(src.join(name), format!("#include \"dep/dep.h\"\n{text}")).unwrap();
     }
-    let tus: Vec<&str> = files
-        .iter()
-        .map(|(name, _)| *name)
-        .filter(|name| name.strip_suffix(".cpp").is_some())
-        .collect();
+    let tus = tus(files);
     let before = link_and_run(&root, &src, &tus, None);
     let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &tus);
     let at = |name: &str| root.join(name);
-    let (store, vstore) = (at("migrate-store"), at("verify-store"));
-    let (patch, vfs, decl, summary, report) =
-        (at("final.patch"), at("vfs.json"), at("d.decl"), at("summary.json"), at("report.json"));
+    let summary = at("summary.json");
     fs::write(at("policy"), policy).unwrap();
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
     args.extend(os(mode));
@@ -69,20 +74,37 @@ fn run(tag: &str, mode: &[&str], files: &[(&str, &str)], policy: &str) -> Image 
         ("--db", &cdb),
         ("--owned", &src),
         ("--readonly", &dep),
-        ("--store", &store),
-        ("--patch", &patch),
-        ("--vfs", &vfs),
-        ("--declared", &decl),
+        ("--store", &at("migrate-store")),
+        ("--patch", &at("final.patch")),
+        ("--vfs", &at("vfs.json")),
+        ("--declared", &at("d.decl")),
         ("--summary", &summary),
         ("--relative-to", &src),
         ("--policy", &at("policy")),
     ] {
         args.extend([flag.into(), path.into()]);
     }
-    let (code, stdout, err) = run_slip_env(&args, Some("1"));
-    assert_eq!(code, 0, "{tag}: {stdout}\n{err}");
+    let ended = run_slip_env(&args, Some("1"));
     let summary = json::parse(&fs::read(&summary).unwrap()).unwrap();
-    let patch = fs::read_to_string(&patch).unwrap();
+    Migrated { root, cdb, before, ended, summary }
+}
+
+/// The translation units of `files`.
+fn tus<'a>(files: &[(&'a str, &str)]) -> Vec<&'a str> {
+    let names = files.iter().map(|(name, _)| *name);
+    names.filter(|name| name.strip_suffix(".cpp").is_some()).collect()
+}
+
+fn run(tag: &str, mode: &[&str], files: &[(&str, &str)], policy: &str) -> Image {
+    let Migrated { root, cdb, before, ended, summary } = migrate(tag, mode, files, policy);
+    let (code, stdout, err) = ended;
+    assert_eq!(code, 0, "{tag}: {stdout}\n{err}");
+    let (src, tus) = (root.join("src"), tus(files));
+    let dep = src.join("dep");
+    let at = |name: &str| root.join(name);
+    let (store, vstore) = (at("migrate-store"), at("verify-store"));
+    let (vfs, decl, report) = (at("vfs.json"), at("d.decl"), at("report.json"));
+    let patch = fs::read_to_string(at("final.patch")).unwrap();
     let runs = link_and_run(&root, &src, &tus, Some(&vfs));
     assert_eq!(runs, before, "{tag}: {patch}");
 
@@ -587,3 +609,5 @@ fn wp574_tu_local_functions_of_one_name_are_two_entities() {
         assert_eq!(image.verdict, "not_verified");
     });
 }
+
+mod wp574_ties;
