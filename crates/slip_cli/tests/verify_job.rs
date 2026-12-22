@@ -6277,3 +6277,6 @@ mod wp487;
 
 #[path = "verify_job/wp539.rs"]
 mod wp539;
+
+#[path = "verify_job/wp540.rs"]
+mod wp540;

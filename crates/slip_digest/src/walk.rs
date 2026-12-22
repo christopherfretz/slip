@@ -57,7 +57,7 @@ pub(crate) type FastSet<K> = HashSet<K, BuildHasherDefault<NodeHasher>>;
 /// The state of the unit being written (`spec/digest.md` §4.3).
 #[derive(Debug, Default)]
 pub(crate) struct UnitState {
-    /// Ordinals of the parameters, variables, bindings and labels met.
+    /// Ordinals of the parameters, variables, bindings, labels and aliases met.
     pub locals: FastMap<DeclId, u64>,
     pub next_local: u64,
     /// Bumped whenever a stream writes a reference to a local entity of
