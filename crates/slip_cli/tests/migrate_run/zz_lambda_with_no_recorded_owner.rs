@@ -122,3 +122,28 @@ fn zz_a_function_declared_only_at_block_scope() {
         ran("block-only", "namespace legacy { inline int f() { int g(int); return 1; } }");
     assert_eq!(stop, "refusal_free", "{lines:?}");
 }
+
+/// Found on the way, no lambda: a name a `using enum` brings, in a function
+/// that stays, ends the run with `unit_unknown`.
+#[test]
+fn zz_a_name_a_using_enum_brings_in_a_function_that_stays() {
+    let (stop, _, lines) = ran(
+        "using-enum",
+        "namespace legacy { enum class E { a = 4 }; using enum E; }\n// apart\n// apart\n\
+         namespace legacy { inline int g() { return DEPK() + int(a); } }",
+    );
+    assert_eq!(stop, "refusal_free", "{lines:?}");
+}
+
+/// Found on the way, no held name: Kiln rejects `friend R;` in a class local to
+/// a lambda in a template parameter's default. Clang accepts it.
+#[test]
+fn zz_a_class_befriended_in_a_template_parameter_default() {
+    let (stop, _, lines) = ran(
+        "friend-default",
+        "namespace legacy { struct R { static constexpr int v = 0; }; }\n// apart\n// apart\n\
+         namespace legacy { template <int N = [] { struct L { friend R; int v = 4; }; \
+         return L().v; }()> int nf() { return N; } }",
+    );
+    assert_eq!(stop, "refusal_free", "{lines:?}");
+}
