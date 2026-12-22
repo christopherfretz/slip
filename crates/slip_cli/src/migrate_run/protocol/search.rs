@@ -4,6 +4,9 @@ use super::{
     Ledger, Outcome, Rc, Reader, Readers, Retry, State, Stop, Trial, Unit, UnitId,
 };
 
+#[path = "retreat.rs"]
+mod retreat;
+
 type Judged<E> = (ImageId, Rc<Judgment<E>>);
 type Current<D> = Control<<D as Driver>::Image, <D as Driver>::Evidence>;
 type ResultOf<D> =
@@ -56,6 +59,7 @@ pub fn run<D: Driver>(
         forward_stop: "reserve",
         failure_readers: Readers::new(),
         withdrawal_trial: None,
+        retreat_trials: vec![],
     };
     let advertised = driver.identity(&first);
     let mut search = Search {
@@ -257,48 +261,6 @@ impl<D: Driver> Search<'_, D> {
         *answer = Rc::new(updated);
         self.cache.insert(id, Rc::clone(answer));
         Ok(None)
-    }
-
-    fn retreat(&mut self, control: &mut Current<D>) -> Result<(), D::Error> {
-        self.out.states.push(State::Retreat);
-        self.out.failure_readers = control.rejected();
-        if !self.out.failure_readers.is_empty() {
-            if self.out.judgments >= self.budget {
-                return Ok(());
-            }
-            self.out.stop = Stop::Rejected;
-            let Some(image) = self.driver.retreat(control)? else { return Ok(()) };
-            let advertised = self.driver.identity(&image);
-            let (id, answer) = self.judgment(&image, advertised)?;
-            self.out.failure_readers =
-                answer.readers.iter().filter_map(|(&id, r)| (!r.accepted).then_some(id)).collect();
-            self.out.withdrawal_trial = Some(super::WithdrawalTrial {
-                control: control.id,
-                image: id,
-                before: control.rejected(),
-                after: self.out.failure_readers.clone(),
-            });
-            if !self.out.failure_readers.is_empty() {
-                return Ok(());
-            }
-            if id.plan != control.id.plan
-                || self.driver.identity(&image) != advertised
-                || !self.driver.gate(&answer)
-            {
-                self.out.stop = Stop::GateRejected;
-                return Ok(());
-            }
-            self.advertised = advertised;
-            replace(control, image, id, answer);
-        }
-        let actual = self.driver.identity(&control.image);
-        if actual != self.advertised || !self.driver.gate(&control.judgment) {
-            self.out.stop = Stop::GateRejected;
-            return Ok(());
-        }
-        self.out.states.push(State::Publish);
-        self.out.stop = Stop::Published;
-        Ok(())
     }
 }
 

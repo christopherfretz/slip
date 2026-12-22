@@ -181,17 +181,39 @@ impl protocol::Driver for Engine<'_, '_> {
         }
         self.prepare(None)
     }
-    fn retreat(&mut self, c: &Control) -> Result<Option<Prepared>> {
+    fn site_retreat(&mut self, c: &Control) -> Vec<Unit> {
+        self.retreat_report.begin(c, &self.owned);
+        self.site_offers(c)
+    }
+
+    fn keep_retreat(&mut self) {
+        self.retreat_report.keep();
+    }
+
+    fn retreat(
+        &mut self,
+        c: &Control,
+        sites: &[Unit],
+        readers: &BTreeSet<protocol::Digest>,
+    ) -> Result<Option<Prepared>> {
         self.retreat_report.begin(c, &self.owned);
         let m = &c.judgment.evidence;
         if !m.verdict.missing.is_empty() || !m.verdict.no_pre_image.is_empty() {
             return Ok(None);
         }
         m.frame.restore(self.p);
+        self.retreat_report.reset(sites);
+        if !self.apply_units(c, sites) {
+            return Ok(None);
+        }
+        if readers.is_empty() {
+            return self.prepare(None);
+        }
         // A binding failure can reject an otherwise clean reader. Use the
         // protocol's full rejection set for this single file withdrawal.
         let mut verdict = m.verdict.clone();
-        for id in c.rejected() {
+        verdict.rejected.retain(|id, _| readers.contains(&id.0));
+        for &id in readers {
             verdict.rejected.entry(Digest(id)).or_default();
         }
         self.p.withdrawal.cost_files = Some(BTreeMap::new());

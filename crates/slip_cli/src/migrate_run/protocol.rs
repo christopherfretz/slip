@@ -147,11 +147,19 @@ pub trait Driver {
     ) -> Result<Option<Unit>, Self::Error> {
         Ok(None)
     }
-    /// Whole-image withdrawal for the readers still rejected. None if unavailable.
+    /// Only named imports or namespace anchors from measured request rows.
+    fn site_retreat(&mut self, _control: &Control<Self::Image, Self::Evidence>) -> Vec<Unit> {
+        vec![]
+    }
+    /// Project all selected retreat units afresh from the forward control.
+    /// Empty readers means a site-only projection.
     fn retreat(
         &mut self,
         control: &Control<Self::Image, Self::Evidence>,
+        sites: &[Unit],
+        readers: &Readers,
     ) -> Result<Option<Self::Image>, Self::Error>;
+    fn keep_retreat(&mut self) {}
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -216,8 +224,19 @@ pub struct Generation {
     pub untargeted: u64,
 }
 
-/// File withdrawal is tried once against the last forward control. Keep
-/// its measured result even when it cannot replace the control.
+#[derive(Debug)]
+pub struct RetreatTrial {
+    pub stage: &'static str,
+    pub sites: Vec<Unit>,
+    pub files: Readers,
+    pub control: ImageId,
+    pub image: Option<ImageId>,
+    pub before: Readers,
+    pub after: Readers,
+    pub decision: &'static str,
+}
+
+/// Keep the result of the joint file withdrawal even when it cannot replace the control.
 #[derive(Debug)]
 pub struct WithdrawalTrial {
     pub control: ImageId,
@@ -243,6 +262,7 @@ pub struct Outcome<I, E> {
     pub forward_stop: &'static str,
     pub failure_readers: Readers,
     pub withdrawal_trial: Option<WithdrawalTrial>,
+    pub retreat_trials: Vec<RetreatTrial>,
 }
 
 #[cfg(test)]

@@ -194,6 +194,45 @@ pub fn report<I, E>(result: &Outcome<I, E>) -> Value {
         ("reuses", json_u64(result.reuses)),
         ("failure_readers", readers(&result.failure_readers)),
         (
+            "retreat_trials",
+            Value::Array(
+                result
+                    .retreat_trials
+                    .iter()
+                    .map(|t| {
+                        json_obj(vec![
+                            ("stage", text(t.stage)),
+                            ("control", image(t.control)),
+                            ("image", t.image.map_or(Value::Null, image)),
+                            (
+                                "sites",
+                                Value::Array(
+                                    t.sites
+                                        .iter()
+                                        .map(|u| {
+                                            json_obj(vec![
+                                                (
+                                                    "deltas",
+                                                    Value::Array(
+                                                        u.deltas.iter().map(delta).collect(),
+                                                    ),
+                                                ),
+                                                ("requesters", by_reader(&u.requesters, readers)),
+                                            ])
+                                        })
+                                        .collect(),
+                                ),
+                            ),
+                            ("files", readers(&t.files)),
+                            ("rejected_before", readers(&t.before)),
+                            ("rejected_after", readers(&t.after)),
+                            ("decision", text(t.decision)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+        (
             "withdrawal_trial",
             result.withdrawal_trial.as_ref().map_or(Value::Null, |t| {
                 json_obj(vec![
