@@ -2,6 +2,8 @@ Wrong images that `slip verify` must not accept (docs/wp/WP-220.md). The test is
 crates/slip_cli/tests/verify_wrong_images.rs, and its header gives the format.
 
 Units:
+- wp474: a using-declaration gains a competing overload in the new root.
+  The call in client::g changes its selection and verify must reject it.
 - wp193, wp194, wp195: images the reviews of WP-193, WP-194 and WP-195 found. The
   first letter of a wp193 probe's name is the re-check (a, then b to j), and so is the
   `e-` prefix in wp194. Each probe's README names its finding.

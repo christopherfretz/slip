@@ -231,6 +231,21 @@ impl<'a> TreeContext<'a> {
         self.build_definition_tree(entity, Some(place_map))
     }
 
+    /// The bases `(file, offset)` [`Self::entity_tree`] and
+    /// [`Self::definition_tree`] would give `entity`'s trees (the second
+    /// `None` when it has no definition tree), without building them: what
+    /// a caller maps local places relative to (Rule S, WP-291).
+    pub(crate) fn bases(&mut self, entity: DeclId) -> (TreeBase, Option<TreeBase>) {
+        let e = self.walk.entity(entity);
+        let read = crate::local::stream_source(&mut self.walk, e);
+        let ent = ExtentCtx::entity_base(self.walk.ast, self.walk.sm, read);
+        let def = crate::demand::definition_class(&self.walk, e)
+            .then(|| crate::demand::defining_declaration(&self.walk, e))
+            .flatten()
+            .map(|d| ExtentCtx::entity_base(self.walk.ast, self.walk.sm, d));
+        (ent, def)
+    }
+
     fn build_entity_tree(
         &mut self,
         entity: DeclId,
@@ -317,6 +332,10 @@ impl<'a> TreeContext<'a> {
         Some(EntityTree::new(root, base_file, base_offset, ident, cause))
     }
 }
+
+/// Where a tree's extents are relative to: its file and offset
+/// ([`TreeContext::bases`]).
+pub(crate) type TreeBase = (Option<slip_kiln::kiln::source::FileId>, u32);
 
 /// The cause of a constructor definition in a template, whose
 /// mem-initializers Kiln does not resolve ([`crate::decl_class::ctor_lists`]).
@@ -4662,7 +4681,7 @@ fn write_local_place(s: &mut Stream, place: LocalPlace) {
     }
 }
 
-fn children_bounds_of(children: &[TreeNode]) -> Option<(u32, u32)> {
+pub(super) fn children_bounds_of(children: &[TreeNode]) -> Option<(u32, u32)> {
     let mut bounds: Option<(u32, u32)> = None;
     for c in children {
         bounds = union_bounds(bounds, c.bounds);

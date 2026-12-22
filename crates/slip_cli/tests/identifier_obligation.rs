@@ -201,6 +201,7 @@ fn edit_set(out: &RunOutput, path: &[u8], pre: &str) -> EditSet {
         insertions: slip_model::editset::SetInsertions::default(),
         pins: Vec::new(),
         residue: Vec::new(),
+        flat: None,
     };
     set.validate().unwrap_or_else(|e| panic!("the edit set is invalid: {e}"));
     set

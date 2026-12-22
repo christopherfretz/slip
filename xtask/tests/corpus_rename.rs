@@ -330,6 +330,7 @@ fn edit_set(plan: Digest, counters: Vec<Counter>) -> EditSet {
         insertions: slip_model::editset::SetInsertions::default(),
         pins: Vec::new(),
         residue: Vec::new(),
+        flat: None,
     }
 }
 
@@ -646,6 +647,7 @@ impl World {
                             causes: None,
                             blame: None,
                             one_sided_derived: None,
+                            base_image: None,
                         };
                         let sh_bytes = sh.to_bytes();
                         let sh_id = id(&sh_bytes);
@@ -655,6 +657,7 @@ impl World {
                             attempt: 1,
                             end: End::Completed,
                             shard: Some(sh_id),
+                            verify: None,
                             queued_ns: 0,
                             wall_ns: 1_000,
                             cpu_ns: if i == 0 { 7_000 } else { 0 },
@@ -669,6 +672,7 @@ impl World {
                     attempt: 1,
                     end: End::Completed,
                     shard: None,
+                    verify: None,
                     queued_ns: 0,
                     wall_ns: 1_000,
                     cpu_ns: 7_000,
@@ -823,6 +827,7 @@ impl World {
                 causes: None,
                 blame: None,
                 one_sided_derived: None,
+                base_image: None,
             };
             let bytes = sh.to_bytes();
             let sid = id(&bytes);
@@ -832,6 +837,7 @@ impl World {
                 attempt: 1,
                 end: End::Completed,
                 shard: Some(sid),
+                verify: None,
                 queued_ns: 0,
                 wall_ns: 1_000,
                 cpu_ns: 1_000,
@@ -2094,6 +2100,7 @@ fn s6_5_coverage_lists_at_most_ten() {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            base_image: None,
         };
         let bytes = sh.to_bytes();
         let sid = id(&bytes);
@@ -2103,6 +2110,7 @@ fn s6_5_coverage_lists_at_most_ten() {
             attempt: 1,
             end: End::Completed,
             shard: Some(sid),
+            verify: None,
             queued_ns: 0,
             wall_ns: 1,
             cpu_ns: 1,
@@ -2409,6 +2417,7 @@ fn ok_shard(observer: Digest, warnings: u64) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 
@@ -2580,6 +2589,7 @@ fn s6_5_coverage_excluded() {
         attempt: 1,
         end: End::Completed,
         shard: Some(sid),
+        verify: None,
         queued_ns: 0,
         wall_ns: 1,
         cpu_ns: 1,
@@ -2640,6 +2650,7 @@ fn s6_5_coverage_store_failure_paths() {
         attempt: 1,
         end,
         shard,
+        verify: None,
         queued_ns: 0,
         wall_ns: 1,
         cpu_ns: 1,

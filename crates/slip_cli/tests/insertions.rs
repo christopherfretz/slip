@@ -230,6 +230,7 @@ fn map_shard(
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     };
     shard.validate().unwrap();
     shard
@@ -506,6 +507,7 @@ fn insert_spelled_obligation_unseen_fails() {
             cpu_ns: 1,
             peak_rss: 0,
             estimate: 0,
+            verify: None,
         }],
     };
     store.publish_run(&plan_id, Phase::Map, 1, started, &run_rec.to_bytes()).unwrap();
@@ -812,6 +814,7 @@ fn insert_at_directive_refused_by_slip_check() {
             cpu_ns: 1,
             peak_rss: 0,
             estimate: 0,
+            verify: None,
         }],
     };
     store.publish_run(&plan_id, Phase::Map, 1, started, &run_rec.to_bytes()).unwrap();

@@ -34,10 +34,11 @@ fn d(n: u8) -> Digest {
     Digest([n; 32])
 }
 
-const ALL: [Object; 4] = [Object::Transform, Object::EditSet, Object::Overlay, Object::Result];
+const ALL: [Object; 5] =
+    [Object::Transform, Object::EditSet, Object::Overlay, Object::Result, Object::Image];
 
-/// A valid file of `kind` (`TRFM`, `EDTS`, `OVLY` or `RSLT`), one for each
-/// `n`, from its JSON rendering (`spec/model.md` §10): the store validates
+/// A valid file of `kind` (`TRFM`, `EDTS`, `OVLY`, `RSLT`, or `IMAG`), one for
+/// each `n`, from its JSON rendering (`spec/model.md` §10): the store validates
 /// an object in full (`spec/exec.md` §2.2).
 fn valid(kind: [u8; 4], n: u8) -> Vec<u8> {
     let h = |b: u8| format!("\"{}\"", Digest([b; 32]));
@@ -94,11 +95,22 @@ fn valid(kind: [u8; 4], n: u8) -> Vec<u8> {
                 h(5)
             ),
         ),
+        b"IMAG" => (
+            "IMAG",
+            format!(
+                "\"image\": {{\"plan\": {}, \"pass\": 1, \"flat\": {}, \"overlay\": {}, \
+                 \"base\": null, \"declared\": {}, \"residue\": []}}",
+                h(1),
+                h(n.saturating_add(10)),
+                h(4),
+                h(5)
+            ),
+        ),
         _ => panic!("no object of this kind"),
     };
-    // RSLT is at version 2 (WP-111), TRFM at 2 (WP-139), EDTS at 3 (WP-160), OVLY at 1.
+    // RSLT is at version 2 (WP-111), TRFM at 2 (WP-139), EDTS at 3 (WP-160), OVLY/IMAG at 1.
     let version = match &kind {
-        b"OVLY" => 1,
+        b"OVLY" | b"IMAG" => 1,
         b"EDTS" => 3,
         _ => 2,
     };

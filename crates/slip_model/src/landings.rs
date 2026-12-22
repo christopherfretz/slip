@@ -702,11 +702,32 @@ pub fn has_dependent(set: &EditSet) -> bool {
     reason = "the names of the definitions"
 )]
 pub fn layout(set: &EditSet) -> Result<Layout<'_>, LayoutError> {
+    layout_inner(set, false)
+}
+
+/// Builds the layout of an accepted edit set for single-pass settling into a
+/// flat edit set (`spec/edits.md` §8, M4; WP-464). Unlike [`layout`], permits
+/// combining `InsertEdit` with [`Piece::Dependent`] because the settler runs
+/// with the base image's file bytes and eliminates `InsertEdit`s before any
+/// landing query runs on the resulting flat set.
+pub fn layout_for_settle(set: &EditSet) -> Result<Layout<'_>, LayoutError> {
+    layout_inner(set, true)
+}
+
+#[allow(
+    clippy::many_single_char_names,
+    clippy::too_many_lines,
+    reason = "the names of the definitions"
+)]
+fn layout_inner(
+    set: &EditSet,
+    allow_dependent_with_insertions: bool,
+) -> Result<Layout<'_>, LayoutError> {
     if set.state != SetState::Accepted {
         return Err(LayoutError::NotAccepted);
     }
     set.validate().map_err(LayoutError::Invalid)?;
-    if !set.insertions.edits.is_empty() && has_dependent(set) {
+    if !allow_dependent_with_insertions && !set.insertions.edits.is_empty() && has_dependent(set) {
         return Err(LayoutError::DependentWithInsertions);
     }
     let n = set.edits.len();
@@ -783,7 +804,9 @@ pub fn layout(set: &EditSet) -> Result<Layout<'_>, LayoutError> {
             let container = open.last().copied().unwrap_or(root);
             if take_edit {
                 children[container].push(pre[i]);
-                open.push(pre[i]);
+                if ed[pre[i]].lo < ed[pre[i]].hi {
+                    open.push(pre[i]);
+                }
                 i += 1;
             } else {
                 copies[by_target[j]].container = container;
@@ -1161,6 +1184,7 @@ mod tests {
             insertions: crate::editset::SetInsertions::default(),
             pins: Vec::new(),
             residue: Vec::new(),
+            flat: None,
         };
         let lay = layout(&set).unwrap();
         let mut spelled = 0usize;
