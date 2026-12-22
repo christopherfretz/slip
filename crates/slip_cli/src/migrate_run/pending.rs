@@ -481,6 +481,27 @@ mod tests {
     }
 
     #[test]
+    fn wp553_touched_group_missing_from_post_is_charged_beside_a_surviving_sibling() {
+        let reader = Digest([2; 32]);
+        let sibling = Group {
+            directive: (b"/a.h".to_vec(), 44, 52),
+            line: 5,
+            definitions: vec![(b"/a.h".to_vec(), 60, 70)],
+            ..group()
+        };
+        let pre = [group(), sibling.clone()];
+        // A same-length edit touches only the first definition. Its opener
+        // still projects, but the only post group is at the other opener.
+        let overlay = image(8, 10, 2);
+        let mut out = Comparison::default();
+        out.observe(reader, &overlay, &pre, 2, std::slice::from_ref(&sibling), true);
+        assert_eq!(out.carried, [sibling.issue(reader, &overlay).evidence]);
+        assert_eq!(out.issues.len(), 1);
+        assert!(matches!(out.issues[0].source, Source::Pending { file: 0, lo: 8, hi: 10 }));
+        assert!(out.restored.is_empty());
+    }
+
+    #[test]
     fn wp553_a_later_rollback_reintroducing_the_edit_must_refute_again() {
         let reader = Digest([2; 32]);
         let row = group();
