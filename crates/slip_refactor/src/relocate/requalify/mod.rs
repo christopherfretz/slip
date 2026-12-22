@@ -40,7 +40,7 @@ use slip_model::{Counter, Digest, FileRef};
 
 pub use claims::{write_claims, write_claims_declining};
 pub use judge::{
-    ExpectedBinding, JudgeAction, JudgeCandidate, JudgeCertificate, JudgeRung, JudgeSite,
+    ExpectedBinding, JudgeAction, JudgeCandidate, JudgeCertificate, JudgeRung, JudgeSite, NextRung,
     PostReason,
 };
 pub use propose::Judge;
