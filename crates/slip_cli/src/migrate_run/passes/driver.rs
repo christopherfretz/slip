@@ -44,6 +44,12 @@ pub(in super::super) fn lose_banked(store: &Store, bank: &mut Bank) -> Result<()
     Ok(())
 }
 
+/// The placement records of a sweep's last image are lost. The pass then
+/// reports none of its movers as moved.
+pub(in super::super) fn unplaced(evidence: &mut crate::verify_diagnostics::Evidence) {
+    evidence.missing |= std::env::var_os("WP571_UNPLACED").is_some();
+}
+
 pub(in super::super) fn challenge(
     basis: &Basis<'_>,
     frames: &mut [Frame],

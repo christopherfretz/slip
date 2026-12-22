@@ -72,8 +72,9 @@ pub struct RuleUse {
     pub kept: Vec<KeptUse>,
     /// The entities the counts stand for (WP-220 fix round 2): per
     /// [`How`], the first [`RuleUse::NAMED_MAX`] by `(how, rule, key,
-    /// keyed, name)`, ascending (one row per entity: two of one key and
-    /// name are two rows).
+    /// keyed, name)`, those with no ownership row last (WP-571), then
+    /// ascending (one row per entity: two of one key and name are two
+    /// rows).
     pub named: Vec<Named>,
     /// Per [`How`] (indexed by [`How::index`]), how many more there were
     /// than `named` lists; not 0 only when `named` lists
@@ -89,6 +90,11 @@ impl RuleUse {
     /// The most bytes of a [`Named::name`] (as a finding's name is clipped,
     /// `spec/verify.md` §9.6).
     pub const NAME_MAX: usize = 4096;
+    /// The counter `<UNLISTED_ROWLESS>.<rule>`, written when it is not 0:
+    /// the entities of the rule's `direct` and `kept_via` that `named` does
+    /// not list and that have no ownership row, so no plan moves them
+    /// (`spec/verify.md` §9.1, WP-571).
+    pub const UNLISTED_ROWLESS: &'static str = "digest.rule_use.unlisted_rowless";
 
     /// The entities `named` lists of `how`.
     pub fn named_of(&self, how: How) -> impl Iterator<Item = &Named> {

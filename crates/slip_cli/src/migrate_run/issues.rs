@@ -53,6 +53,13 @@ pub(super) fn unplaced(classes: &BTreeSet<&'static str>) -> Option<&'static str>
     }
 }
 
+/// The stop of a publication gate which has no repair for `issues`. One
+/// with an entity is a refutation whose pin did not help.
+pub(super) fn gate_stop(issues: &[Issue]) -> &'static str {
+    let open = issues.iter().filter(|i| i.entity.is_none());
+    unplaced(&open.map(Issue::class).collect()).unwrap_or("unresolved_refutation")
+}
+
 fn digest(key: &Digest) -> Value {
     Value::Str(key.to_string())
 }
@@ -595,6 +602,16 @@ pub(super) mod tests {
         assert_eq!(pins(&[row(How::Direct, POST)], 0), Some(vec![]), "a stayer");
         let unkeyed = Named { keyed: false, ..row(How::Direct, PRE) };
         assert_eq!(pins(&[unkeyed], 0), Some(vec![]));
+    }
+
+    #[test]
+    fn wp571_a_split_the_pin_did_not_repair_is_unresolved() {
+        let mut split = Issue::new(SPLIT, Source::Unit(PRE), vec![]);
+        assert_eq!(gate_stop(std::slice::from_ref(&split)), "unattributed_split");
+        split.entity = Some(PRE);
+        assert_eq!(gate_stop(std::slice::from_ref(&split)), "unresolved_refutation");
+        let open = Issue::new(SPLIT, Source::Missing, vec![]);
+        assert_eq!(gate_stop(&[split, open]), "unattributed_split");
     }
 
     #[test]

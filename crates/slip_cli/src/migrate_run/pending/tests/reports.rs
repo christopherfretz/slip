@@ -1,8 +1,8 @@
 //! WP-553. Route the survey and the post-image record through the
 //! migration report. A group may exist without a pending finding or
 //! disappear without leaving any record on the post side.
-use super::super::super::issues::tests::fold_with_movers;
 use super::*;
+use crate::migrate_run::issues::tests::fold_with_movers;
 use slip_model::declared::Declared;
 use slip_model::digests::{Digests, SCHEME, tu_digest};
 use slip_model::keys::{KeyKind, Name, Parent, Rule};
@@ -408,6 +408,7 @@ fn wp553_pass_one_gives_the_same_verdict_from_both_survey_lookups() {
             udir_witness: BTreeMap::new(),
             rounds: vec![],
         }];
+        let fold = fold_with_movers(&[]);
         for image in [image(16, 16, 0), image(8, 10, 2)] {
             let mut report = report(std::slice::from_ref(&reader), &image);
             report.set_ownership(OwnershipFoldResult { folded_observers: 1, ..Default::default() });
@@ -419,7 +420,7 @@ fn wp553_pass_one_gives_the_same_verdict_from_both_survey_lookups() {
                     overlay: IMAGE,
                     sites: &[],
                 };
-                let plan = (&fold_with_movers(&[]), original.as_slice());
+                let plan = (&fold, original.as_slice());
                 judge(store, lookup, &report, &image, input, BTreeSet::new(), plan).unwrap()
             };
             let (ordinary, from_tracks) = check(&survey(&original));

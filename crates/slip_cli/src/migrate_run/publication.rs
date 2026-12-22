@@ -23,6 +23,7 @@ use slip_model::migrate::StaySetPart;
 use slip_model::overlay::Overlay;
 use slip_reduce::fold::FrozenMapFailure;
 use slip_verify::run::Report;
+use slip_verify::run::acceptance::Tier;
 use slip_verify::run::migration::{JudgeInput, MigrationReport, MigrationTier};
 
 use super::judge::{Basis, Driver, FIRST_JUDGE_ROUND};
@@ -111,6 +112,8 @@ pub(super) struct Verdict {
     /// Retain the exact readers for a strict rollback. An ordinary image
     /// reports their count without withdrawing them.
     pub unverified: BTreeSet<Digest>,
+    /// Whether verify accepts every reader (`spec/verify.md` §7.4).
+    pub all_accepted: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -231,6 +234,7 @@ impl Basis<'_> {
             no_pre_image,
             (self.fold, self.tracks),
         )?;
+        driver.observe(overlay_id, &verdict);
         Ok(Publication { image, verdict })
     }
 }
@@ -288,6 +292,7 @@ pub(super) fn verdict_of(
         rejected,
         nomination_only: definite.nomination_only,
         unverified,
+        all_accepted: report.acceptance().observers.iter().all(|o| o.tier != Tier::NotAccepted),
     }
 }
 

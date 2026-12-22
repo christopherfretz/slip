@@ -1381,7 +1381,7 @@ impl Projection {
             // A later pass edits the banked input. Its pending groups
             // already include any shifts made by the preceding passes.
             let (report, checked, verdict, cpu) = basis.compare(
-                round,
+                (&mut *driver, round),
                 (overlay_id, &image),
                 (&declared, declared_id),
                 (&sites, |id| self.survey.pending(id)),
@@ -1613,6 +1613,8 @@ impl Projection {
             census.account_wraps(&self.trials, &w.set, image);
         }
         census.applied.retain(|k| owned.contains(k));
+        #[cfg(test)]
+        super::passes::driver::unplaced(&mut self.placement);
         if winner.is_some() && stop != "base_verified" {
             census.reconcile(&self.placement, owned, &self.ladders, &self.history);
         }

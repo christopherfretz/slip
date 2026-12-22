@@ -172,7 +172,7 @@ impl Engine<'_, '_> {
         // The search counts its retries by itself.
         self.judges += u64::from(only.is_none());
         let (report, checked, verdict, cpu) = basis.compare(
-            round,
+            (&mut *self.driver, round),
             (overlay_id, &Image::overlay(overlay_id, Arc::clone(&image.overlay))),
             (&image.declared, Digest(image.id.declared)),
             (&image.sites, |id| self.p.survey.pending(id)),
