@@ -352,3 +352,6 @@ fn wp558_a_member_with_two_units_needs_both_to_move() {
     member.units.extend([KEY, Digest([99; 32])]);
     namespace_trial(vec![member], None, false);
 }
+
+#[path = "zz_review_r4.rs"]
+mod zz_review_r4;
