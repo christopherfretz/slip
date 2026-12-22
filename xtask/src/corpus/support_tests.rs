@@ -663,11 +663,26 @@ impl Run<'_> {
         n: usize,
         what: &str,
     ) -> Result<(), String> {
+        self.apply_at(side, &side.layout().src, patch, n, what, false)
+    }
+
+    pub(crate) fn apply_at(
+        &self,
+        side: &Side,
+        root: &Path,
+        patch: &Path,
+        n: usize,
+        what: &str,
+        exact: bool,
+    ) -> Result<(), String> {
         let log = side.file(&format!("patch{n}.log"));
+        let mut cmd = Command::new(&self.tools.patch);
+        if exact {
+            cmd.args(["--unified", "--fuzz=0"]);
+        }
         let status = run_to_log(
-            Command::new(&self.tools.patch)
-                .args(["-p0", "--forward", "--batch", "--no-backup-if-mismatch", "-d"])
-                .arg(side.layout().src)
+            cmd.args(["-p0", "--forward", "--batch", "--no-backup-if-mismatch", "-d"])
+                .arg(root)
                 .arg("-i")
                 .arg(patch),
             "patch",
@@ -690,9 +705,18 @@ impl Run<'_> {
     /// Configures `side` as the corpus row says, with a file API query, and
     /// reads its codemodel.
     pub(crate) fn configure(&self, side: &Side) -> Result<BTreeMap<String, TargetInfo>, String> {
+        self.configure_with(side, &[])
+    }
+
+    pub(crate) fn configure_with(
+        &self,
+        side: &Side,
+        extra: &[String],
+    ) -> Result<BTreeMap<String, TargetInfo>, String> {
         let layout = side.layout();
         closure::write_query(&layout.build)?;
-        let args = corpus::cmake_args(self.corpus, &layout, &self.tools.cc, &self.tools.cxx);
+        let mut args = corpus::cmake_args(self.corpus, &layout, &self.tools.cc, &self.tools.cxx);
+        args.extend_from_slice(extra);
         let log = side.file("configure.log");
         let env = self.env(&side.file("tmp"))?;
         let status = run_to_log(

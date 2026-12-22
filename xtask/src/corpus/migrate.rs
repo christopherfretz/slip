@@ -16,6 +16,8 @@
 //! (`spec/harness.md` §6.6). A `wrong` outcome always fails the run.
 //! A `broken` observer fails a complete, partial or residue plan.
 
+mod generated;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
@@ -853,7 +855,8 @@ pub fn run_recorded(
         )));
     }
     rename::check_database(&layout.database()).map_err(e)?;
-    let (owned, readonly, rebuilt) = resolve_ownership(&c.name, &layout, opts).map_err(e)?;
+    let (mut owned, readonly, rebuilt) = resolve_ownership(&c.name, &layout, opts).map_err(e)?;
+    let experiment = generated::load(record, &c.name, &layout, &mut owned, &readonly).map_err(e)?;
     let unobserved = resolve_unobserved(&c.name, &layout, opts);
     let slip = env.find_slip(repo, opts.slip.as_deref()).map_err(e)?;
     let slip_bytes =
@@ -911,6 +914,7 @@ pub fn run_recorded(
         }
     };
     let exec_result = execute_run(
+        experiment.as_ref(),
         repo,
         &result,
         target,
@@ -1133,6 +1137,7 @@ type RunFields = Vec<(&'static str, Value)>;
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn execute_run(
+    experiment: Option<&generated::Experiment>,
     repo: &Path,
     res_path: &Path,
     target: Option<&TargetRecord>,
@@ -1188,7 +1193,7 @@ fn execute_run(
         "--summary".into(),
         summary_path.clone().into(),
         "--relative-to".into(),
-        layout.src.clone().into(),
+        if experiment.is_some() { layout.dir.clone().into() } else { layout.src.clone().into() },
     ];
     if opts.closed_world {
         m_args.extend(["--closed-world".into(), "--placement-assumptions".into()]);
@@ -1248,6 +1253,9 @@ fn execute_run(
     );
     let mut m_cmd = Command::new(slip);
     m_cmd.args(&m_args).env("SLIP_HARNESS", "1").stdin(Stdio::null());
+    if let Some(probe) = experiment {
+        m_cmd.env("SLIP_GENERATED_ROOT", &layout.dir).env("SLIP_GENERATED_INPUTS", &probe.manifest);
+    }
     // The refusal-chain census (`requal-chains.<round>`, `spec/harness.md` §6.6)
     // is on in corpus runs unless the caller set it.
     if std::env::var_os("SLIP_REQUAL_CENSUS").is_none() {
@@ -1345,6 +1353,22 @@ fn execute_run(
         return Err("the migration plan does not record the requested closed-world premise"
             .to_owned()
             .into());
+    }
+    let mut measurement = Vec::new();
+    if let Some(probe) = experiment {
+        let inventory = probe.verify(
+            layout,
+            work_dir,
+            &migrate_store_dir,
+            plan_id,
+            selected_observers(&plan, &opts.only),
+            summary.overlay_id.as_deref(),
+        )?;
+        let census = summary_val.get("generated_census").ok_or_else(|| {
+            "measurement needs a matching slip binary with generated_census".to_owned()
+        })?;
+        measurement.push(("generated_census", census.clone()));
+        measurement.push(("generated_inventory", inventory));
     }
     let mut excluded_entries = excluded_entry_counts(&plan);
 
@@ -2044,6 +2068,7 @@ fn execute_run(
             fields.push(("written_declarations".to_owned(), written.clone()));
         }
         fields.extend(aliases.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
+        fields.extend(measurement.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
         fields.extend(judge_fields(opts, used).into_iter().map(|(k, v)| (k.to_owned(), v)));
         fields.extend(residue_fields.iter().map(|(key, value)| ((*key).to_owned(), value.clone())));
         if let Some(tag) = &left_out_tag {
@@ -2102,6 +2127,7 @@ fn execute_run(
         ("unobserved_count", u64_val(summary.unobserved_files.len() as u64)),
         ("unread_owned_headers_count", u64_val(summary.unread_owned_headers.len() as u64)),
     ];
+    history.extend(measurement);
     history.extend(judge_fields(opts, used));
     history.extend(aliases);
     history.extend(residue_fields);
