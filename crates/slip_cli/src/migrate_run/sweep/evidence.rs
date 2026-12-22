@@ -209,7 +209,8 @@ impl Audit {
         // Several repairs may name the same already-staying family.
         // Only movement introduced in this transition can harm a reader.
         let adopted: BTreeSet<_> = current.pins.difference(&previous.pins).copied().collect();
-        for &reader in current.rejected.intersection(&previous.accepted) {
+        let unrejected = &previous.accepted | &previous.no_verdict;
+        for &reader in current.rejected.intersection(&unrejected) {
             let first = blame.first.get(&reader);
             let (target, participants) = match first {
                 Some(blame::Target::Edited(at) | blame::Target::Unedited(at)) => {
@@ -289,6 +290,7 @@ mod tests {
             chosen: BTreeMap::new(),
             rejected: BTreeSet::new(),
             accepted: BTreeSet::from([reader]),
+            no_verdict: BTreeSet::new(),
             base_readers: BTreeSet::new(),
             refuted: BTreeSet::new(),
             overlay: Digest([4; 32]),
@@ -298,6 +300,7 @@ mod tests {
         let current = Baseline {
             pins: BTreeSet::from([staying, moved]),
             accepted: BTreeSet::new(),
+            no_verdict: BTreeSet::new(),
             rejected: BTreeSet::from([reader]),
             overlay: Digest([5; 32]),
             verify_round: 2,
