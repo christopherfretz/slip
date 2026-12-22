@@ -28,10 +28,13 @@ fn right(name: &str, pre: &str, dep: Option<&str>) {
     assert!(found.is_empty(), "{name}: {found:?}");
 }
 
-/// The image is refused by a definite row, never by an indeterminate one.
+/// The image is refused by a definite row of the declaration that holds the
+/// `using enum` (`f`, `S`, or the declaration itself), never by an
+/// indeterminate one.
 fn wrong(name: &str, pre: &str, post: &str, dep: Option<&str>) {
     let found = findings(name, pre, post, dep);
-    assert!(found.iter().any(|(kind, _)| kind == "changed"), "{name}: {found:?}");
+    let user = |at: &str| ["::f", "::S", "using_enum"].iter().any(|n| at.contains(n));
+    assert!(found.iter().any(|(k, at)| k == "changed" && user(at)), "{name}: {found:?}");
     assert!(found.iter().all(|(kind, _)| !kind.contains("indeterminate")), "{name}: {found:?}");
 }
 
