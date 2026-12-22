@@ -307,3 +307,6 @@ fn wp545_hard_link_of_a_covered_header_is_an_edited_main() {
     let report = header_change(&t).check(Some("main_edited"), &[HEADER]);
     assert_eq!(field(&report, "observers.verified").as_u64(), Some(1));
 }
+
+#[path = "zz_review_wp545_r5.rs"]
+mod zz_r5;
