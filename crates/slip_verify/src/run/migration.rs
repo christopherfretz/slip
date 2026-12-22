@@ -413,11 +413,12 @@ impl MigrationReport {
 /// The publication gate's reading of a report (WP-250).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DefiniteRejections {
-    /// Readers whose post-image did not parse, or with a changed, removed or
-    /// added unit other than a dropped nomination Kiln clears. Derived and
-    /// indeterminate findings are evidence, not a rejection.
+    /// Readers whose post-image did not parse, or with a definite finding
+    /// (`super::Definite`, WP-609) other than a dropped nomination Kiln
+    /// clears. Indeterminate findings and changed lookup records are
+    /// evidence, not a rejection.
     pub rejected: BTreeSet<Digest>,
-    /// Readers whose only direct findings are dropped nominations Kiln
+    /// Readers whose only definite findings are dropped nominations Kiln
     /// clears (WP-255): a directive whose post-image reading names a part of
     /// its namespace (its removed and added keys, paired by scope and
     /// nominee) and whose post-image directives have no witness reaching a
@@ -442,10 +443,10 @@ impl Report {
                 State::NotParsed => {
                     out.rejected.insert(entry.observer);
                 }
-                State::Mismatch if entry.direct > entry.nominations_clear => {
+                State::Mismatch if entry.definite > entry.nominations_clear => {
                     out.rejected.insert(entry.observer);
                 }
-                State::Mismatch if entry.direct > 0 => {
+                State::Mismatch if entry.definite > 0 => {
                     out.nomination_only.insert(entry.observer);
                 }
                 _ => {}
@@ -521,9 +522,9 @@ impl Report {
         out
     }
 
-    /// The keys of each `mismatch` reader's listed direct findings (a
-    /// changed, removed or added unit), by reader (WP-264): the units its
-    /// rejection names when its post-image parsed.
+    /// The keys of each `mismatch` reader's listed definite findings, by
+    /// reader (WP-264): the units its rejection names when its post-image
+    /// parsed.
     pub fn migration_finding_keys(&self) -> BTreeMap<Digest, BTreeSet<Digest>> {
         self.migration_findings.clone()
     }
@@ -547,14 +548,14 @@ impl Report {
         self.migration_observers.get_or_insert_with(BTreeMap::new);
     }
 
-    /// Preserve the direct findings with both physical locations for each
+    /// Preserve the definite findings with both physical locations for each
     /// reader. Used by the site ladders before adding any observers.
     pub fn enable_ladder_findings(&mut self) {
         self.enable_migration_verdicts();
         self.ladder_findings.get_or_insert_with(BTreeMap::new);
     }
 
-    /// Listed direct findings of a mismatching reader. The caller must
+    /// Listed definite findings of a mismatching reader. The caller must
     /// still apply the ordinary by-outcome and publication rules.
     pub fn ladder_findings(&self, reader: &Digest) -> &[slip_model::verdict::Finding] {
         self.ladder_findings.as_ref().and_then(|m| m.get(reader)).map_or(&[], Vec::as_slice)
