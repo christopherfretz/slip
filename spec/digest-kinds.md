@@ -428,6 +428,8 @@ says so in its note.
   function's meaning even when nothing uses the alias;
 - a using-declaration, a using-directive and an empty declaration write
   nothing: their effect is in the references resolved through them;
+- a `using enum` writes the enumeration it names, as a `ref`, then what
+  its qualifier holds as written (§4.4 "Spellings", rule 11);
 - a block-scope declaration of a function or of a variable with linkage
   (`DeclMisc` `misc-local-extern`) is written as a `ref`: the entity is a
   unit of the namespace it belongs to. A function's `ref` is followed by a

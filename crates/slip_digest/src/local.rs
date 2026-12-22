@@ -1043,7 +1043,8 @@ fn direct_param(w: &Walk<'_>, o: DeclId, d: DeclId) -> Option<u64> {
 /// `static_assert`, a `consteval` block, a template parameter and a
 /// lifetime-extended temporary their stream, with no ordinal (§9, §5.2
 /// "parent"); a typedef or alias its ordinal and stream; a
-/// using-declaration, using-directive or empty declaration nothing. A local class, enumeration or closure type
+/// using-declaration, using-directive or empty declaration nothing; a
+/// `using enum` a `ref` to the enumeration. A local class, enumeration or closure type
 /// its number and its stream ([`local_type`]); a member of one its key
 /// and its stream ([`member`]). A kind §2.4 does not name is
 /// `Unaccounted`.
