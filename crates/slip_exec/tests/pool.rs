@@ -1688,8 +1688,9 @@ fn s7_sigterm_while_the_pool_runs() {
 /// WP-524: a worker killed directly with `SIGKILL` mid-job cannot return a
 /// jobserver token itself; because the coordinator holds the token for each
 /// worker and releases it on reap/finish, the private FIFO is whole again
-/// when the coordinator exits. Synchronises on a ready file + FIFO token
-/// drop (no sleeps for ordering).
+/// when the coordinator exits. The tokens in use are read once, with all
+/// three workers in their gated jobs: nothing is asking for a token then,
+/// and [`jobserver::status`] takes the idle ones out to count them.
 #[test]
 fn wp524_worker_sigkill_mid_job_returns_jobserver_tokens() {
     let dir = scratch("wp524-worker-sigkill");
@@ -1710,7 +1711,7 @@ fn wp524_worker_sigkill_mid_job_returns_jobserver_tokens() {
         let start = Instant::now();
         // Wait deterministically for this test's own workers (identified by
         // `<pid>.d` inside this test's private `<store>/tmp`, avoiding any
-        // parallel test's workers) and at least 1 checked-out FIFO token.
+        // parallel test's workers), which each hold a token before they start.
         let victim = loop {
             let pids: Vec<u32> = fs::read_dir(&tmp_dir)
                 .into_iter()
@@ -1723,16 +1724,17 @@ fn wp524_worker_sigkill_mid_job_returns_jobserver_tokens() {
                     worker_alive(pid).then_some(pid)
                 })
                 .collect();
-            let idle = jobserver::status(&fifo_for_killer).unwrap();
-            if pids.len() >= 2 && idle < POOL_TOKENS {
+            if pids.len() == 3 {
                 break pids[0];
             }
-            assert!(
-                start.elapsed() < DEADLINE,
-                "timed out waiting for workers ({pids:?}) and checked-out tokens (idle={idle})"
-            );
+            assert!(start.elapsed() < DEADLINE, "timed out waiting for three workers ({pids:?})");
             std::thread::sleep(Duration::from_millis(10));
         };
+        assert_eq!(
+            jobserver::status(&fifo_for_killer).unwrap(),
+            POOL_TOKENS - 2,
+            "three workers hold the implicit token and 2 of the pool"
+        );
         let status = proc::program("kill")
             .args(["-KILL", &victim.to_string()])
             .status()

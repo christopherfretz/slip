@@ -318,9 +318,12 @@ fn s3_request_with_a_dead_receiver_returns_its_token() {
     let _implicit = c.acquire();
     let (tx, rx) = mpsc::channel::<Token>();
     drop(rx);
-    let _r = c.request(move |t| {
+    let r = c.request(move |t| {
         let _ = tx.send(t);
     });
+    // Before the helper has read the byte the pool is whole as well, and
+    // counting takes the byte out from under that read.
+    eventually("the request served", || !r.is_pending());
     eventually("the byte back", || idle(&f) == 1);
 }
 
@@ -336,10 +339,13 @@ fn s3_release_all_returns_each_byte_once() {
     // Delivered into a channel but never received.
     let (tx, rx) = mpsc::channel::<Token>();
     let tx2 = tx.clone();
-    let _ra = c.request(move |t| {
+    let ra = c.request(move |t| {
         let _ = tx.send(t);
     });
-    eventually("the second byte delivered", || idle(&f) == 0);
+    // The pool's own record: the fifo is empty as soon as the helper has read
+    // the byte, before it is in the bytes held that `release_all` returns.
+    eventually("the second byte delivered", || !ra.is_pending());
+    assert_eq!(idle(&f), 0);
     let (txp, rxp) = mpsc::channel::<Token>();
     let rp = c.request(move |t| {
         let _ = txp.send(t);
