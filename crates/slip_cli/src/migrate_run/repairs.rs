@@ -293,26 +293,26 @@ impl Trials {
             ]));
             fresh
         };
+        // A second diagnostic inside the same cut can name a definition
+        // in a macro body too. Judge it with the pending wrap first.
         if let Site::Range(r) = at
+            && !keys.is_empty()
+            && self.wraps.values().any(|w| {
+                w.round == round
+                    && keys.is_subset(&w.closed)
+                    && keys.iter().all(|k| self.pending.contains_key(k))
+                    && w.contains(r)
+            })
+        {
+            keys.clear();
+            skipped.push(json_obj(vec![
+                ("kind", Value::Str("wrap".into())),
+                ("reason", Value::Str("covered_by_same_round_wrap".into())),
+            ]));
+        } else if let Site::Range(r) = at
             && !ladders.bodies.contains_key(r)
         {
-            // Several diagnostics in one comparison can name the same
-            // declaration and its definitions. A cut already enclosing this
-            // site leaves no additional subject to repair until rejudged.
-            if !keys.is_empty()
-                && self.wraps.values().any(|w| {
-                    w.round == round
-                        && keys.is_subset(&w.closed)
-                        && keys.iter().all(|k| self.pending.contains_key(k))
-                        && w.contains(r)
-                })
-            {
-                keys.clear();
-                skipped.push(json_obj(vec![
-                    ("kind", Value::Str("wrap".into())),
-                    ("reason", Value::Str("covered_by_same_round_wrap".into())),
-                ]));
-            } else if attempt("wrap", "no_single_moving_declaration_or_free_cut")
+            if attempt("wrap", "no_single_moving_declaration_or_free_cut")
                 && let Some((key, mut trial, slots)) = wrap(cx, r, &keys, ladders, round)
                 // Separate openings need separate cuts for a key whose
                 // pin is still tentative. A settled pin cannot take one.

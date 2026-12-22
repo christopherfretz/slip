@@ -117,7 +117,7 @@ pub mod directive_witnesses;
 pub mod observed_arms;
 pub mod openings;
 pub mod placement_checks;
-pub use parse::{PlacementDiscovery, PlacementPolicy, diagnostics};
+pub use parse::{PlacementDiscovery, PlacementPolicy, diagnostics, preprocess};
 pub mod readings;
 pub mod scan;
 pub mod session;
@@ -132,8 +132,9 @@ mod written_ops;
 pub use check::KilnCheck;
 pub use lookups::Lookups;
 pub use parse::{
-    ParseOptions, Tokens, Unit, parse_observer, parse_observer_with, parse_with_diagnostics,
-    parse_with_migration_diagnostics,
+    EffectiveRecording, ParseOptions, Tokens, Unit, observer_frontend_runs, parse_observer,
+    parse_observer_with, parse_with_diagnostics, parse_with_migration_diagnostics,
+    with_verify_snapshot,
 };
 pub use toolchain::{GccInstallInfo, HostToolchain, PROBE_FLAG_SETS, SearchProbe, host_toolchain};
 

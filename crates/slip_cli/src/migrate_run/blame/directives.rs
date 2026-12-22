@@ -97,7 +97,7 @@ impl Round {
     /// The new directive can change a use far from the edit, including in
     /// another reader. Judge this trial before taking any hard pins from
     /// the trial image. A failed reader only rolls back pairs it read.
-    pub(in crate::migrate_run) fn rejected_pairs(
+    pub(in super::super) fn rejected_pairs(
         &mut self,
         pairs: BTreeSet<Site>,
         tracks: &[UnitTrack],

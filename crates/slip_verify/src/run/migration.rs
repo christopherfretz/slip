@@ -283,6 +283,19 @@ impl ObserverRow {
         SiteAnswer::Unobserved
     }
 
+    fn refuted_spellings<'a>(
+        &'a self,
+        slots: &'a [slip_model::overlay::Obligation],
+    ) -> impl Iterator<Item = (usize, u64)> + 'a {
+        self.spellings.iter().flat_map(|s| &s.failed).filter_map(|failure| {
+            if self.state != State::Mismatch || failure.found.is_none() {
+                return None;
+            }
+            let slot = slots.get(failure.index as usize)?;
+            self.post_files.contains(&(slot.file as usize)).then_some((slot.file as usize, slot.lo))
+        })
+    }
+
     fn saw_spelling(&self, slots: &OrdinarySlots) -> bool {
         self.spellings.as_ref().is_some_and(|s| {
             slots.indices.keys().any(|&index| {
@@ -481,6 +494,20 @@ impl Report {
             .filter(|row| row.state == State::NotParsed)
             .filter_map(|row| Some((row.id, row.diagnostics.as_ref()?.points.clone())))
             .collect()
+    }
+
+    /// Definite failed ordinary spellings in each mismatching reader's
+    /// bound post-image. These are repair locations, never a reason to
+    /// reject a reader. Missing coverage and an unresolved slot give none.
+    pub fn migration_refuted_spellings(&self) -> BTreeMap<Digest, Vec<(usize, u64)>> {
+        let mut out = BTreeMap::<Digest, Vec<(usize, u64)>>::new();
+        let Some(overlay) = &self.overlay else { return out };
+        for row in self.migration_observers.iter().flat_map(BTreeMap::values) {
+            for point in row.refuted_spellings(&overlay.overlay.spellings) {
+                out.entry(row.id).or_default().push(point);
+            }
+        }
+        out
     }
 
     /// The keys of each `mismatch` reader's listed direct findings (a
@@ -1062,4 +1089,36 @@ fn provisional_tier(state: State, reasons: &mut BTreeSet<MigrationReason>) -> Mi
     };
     reasons.insert(reason);
     MigrationTier::Unverified
+}
+
+#[cfg(test)]
+mod repair_tests {
+    use super::*;
+    use slip_model::overlay::Obligation;
+    use slip_model::spellings::Failed;
+
+    #[test]
+    fn wp474_refuted_spellings_require_a_bound_answer() {
+        let key = Digest([1; 32]);
+        let other = Digest([2; 32]);
+        let slots = [Obligation { file: 3, lo: 42, hi: 44, key }];
+        let mut row = ObserverRow::new(key, State::Mismatch, None, None);
+        row.post_files.insert(3);
+        let points = |row: &ObserverRow| row.refuted_spellings(&slots).collect::<Vec<_>>();
+        assert!(points(&row).is_empty());
+        row.spellings = Some(Spellings {
+            seen: 1,
+            held: vec![],
+            incomplete: vec![],
+            failed: vec![Failed { index: 0, name: String::new(), found: None }],
+        });
+        assert!(points(&row).is_empty());
+        row.spellings.as_mut().unwrap().failed[0].found = Some(other);
+        assert_eq!(points(&row), [(3, 42)]);
+        row.state = State::Verified;
+        assert!(points(&row).is_empty());
+        row.state = State::Mismatch;
+        row.post_files.clear();
+        assert!(points(&row).is_empty());
+    }
 }

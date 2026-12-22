@@ -19,8 +19,11 @@ use slip_model::{Digest, FileRef, Observer};
 
 use crate::commands::Failure;
 
+pub(crate) mod excluded;
+
 #[derive(Clone, Debug)]
 pub(crate) enum Pass {
+    Preprocess,
     Discover,
     Rediscover(BTreeSet<String>),
     /// The A5 names, A6 arms and A8 cuts every command answers for.
@@ -36,7 +39,7 @@ impl Pass {
             }
             Self::Rediscover(names) => PlacementOptions::with_a5_allowlist(names.iter().cloned())
                 .with_a6_observed_configurations(true),
-            Self::Check(..) => PlacementOptions::off(),
+            Self::Check(..) | Self::Preprocess => PlacementOptions::off(),
             Self::Plan(names, closed) => PlacementOptions::with_a5_allowlist(names.iter().cloned())
                 .with_a6_observed_configurations(!closed.arms.is_empty()),
         }
@@ -49,8 +52,10 @@ impl Pass {
             // direct cuts. They stay out of `options`, which requalification
             // sessions receive too: a session must not certify on A8 before
             // the database closes what it observed.
-            Self::Plan(_, closed) if !closed.is_empty() => Some(Policy::Checked(closed)),
-            Self::Check(..) | Self::Plan(..) => None,
+            Self::Plan(_, closed) if !closed.is_empty() || !closed.withheld_files.is_empty() => {
+                Some(Policy::Checked(closed))
+            }
+            Self::Check(..) | Self::Plan(..) | Self::Preprocess => None,
         }
     }
 
@@ -61,6 +66,9 @@ impl Pass {
     fn write(&self, dir: &Path) -> Result<(), Failure> {
         let mut enc = Encoder::new();
         match self {
+            Self::Preprocess => {
+                enc.u8(4);
+            }
             Self::Discover => {
                 enc.u8(0);
             }
@@ -91,12 +99,13 @@ impl Pass {
                     encode_witness(&mut enc, witness);
                 }
                 encode_groups(&mut enc, &closed.groups);
+                enc.count(closed.withheld_files.len());
+                for path in &closed.withheld_files {
+                    enc.bytes(path);
+                }
             }
         }
-        let path = dir.join("placement-request");
-        fs::write(&path, enc.into_bytes())
-            .map_err(|err| Failure::Input(format!("{}: {err}", path.display())))?;
-        Ok(())
+        publish_file(dir, "placement-request", enc.into_bytes()).map_err(Failure::Input)
     }
 
     pub(crate) fn read(dir: &Path) -> Result<Option<Self>, String> {
@@ -136,9 +145,13 @@ impl Pass {
                     }
                 }
                 closed.groups = decode_groups(&mut dec)?;
+                for _ in 0..decode(dec.count())? {
+                    closed.withheld_files.insert(decode(dec.bytes())?.to_vec());
+                }
                 Self::Plan(names, closed)
             }
             3 => Self::Rediscover(decode_names(&mut dec)?),
+            4 => Self::Preprocess,
             _ => return Err("invalid placement pass".to_owned()),
         };
         dec.finish().map_err(|err| err.to_string())?;
@@ -148,6 +161,7 @@ impl Pass {
     pub(crate) fn evidence(&self, unit: &Unit<'_>) -> Evidence {
         let input = input_digest(unit.inputs());
         match self {
+            Self::Preprocess => unreachable!("excluded readers have no semantic evidence"),
             Self::Discover | Self::Rediscover(_) => {
                 let discovery = unit.take_placement_discovery();
                 Evidence {
@@ -556,6 +570,7 @@ fn create(dir: &Path, pass: &Pass) -> Result<(), Failure> {
 
 fn publish_file(dir: &Path, name: &str, bytes: Vec<u8>) -> Result<(), String> {
     let path = dir.join(name);
+    // test-scratch: one case owner: the CLI test supplies a private output tree.
     let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
     fs::write(&tmp, bytes).map_err(|err| format!("{}: {err}", tmp.display()))?;
     fs::rename(&tmp, &path).map_err(|err| format!("{}: {err}", path.display()))
@@ -735,10 +750,134 @@ impl Prepared {
     }
 }
 
+pub(crate) use excluded::ExcludedEvidence;
+
+/// A complete reader closes the population but cannot license assumptions
+/// on the files and macros it reads. An unknown reader disables them all.
+pub(crate) fn excluded_entry_makes_population_incomplete(
+    _entry: &slip_model::Excluded,
+    evidence: &ExcludedEvidence,
+) -> bool {
+    match evidence {
+        ExcludedEvidence::None | ExcludedEvidence::Incomplete(_) | ExcludedEvidence::Refused(_) => {
+            true
+        }
+        ExcludedEvidence::Complete { .. } => false,
+    }
+}
+
+/// One cause that disabled requested placement assumptions (`spec/migrate.md`
+/// §9.2, WP-481).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DisabledCause {
+    pub(crate) kind: &'static str,
+    pub(crate) path: String,
+    pub(crate) reason: String,
+}
+
+/// Result of checking whether a run's placement population is complete
+/// (`spec/migrate.md` §9.2, WP-481).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PopulationCheck {
+    pub(crate) complete: bool,
+    pub(crate) excluded_count: usize,
+    pub(crate) unselected_count: usize,
+    pub(crate) failed_count: usize,
+    pub(crate) not_closed_world: bool,
+    pub(crate) no_observers: bool,
+    pub(crate) disabled_by: Vec<DisabledCause>,
+    entries: Vec<(String, ExcludedEvidence)>,
+    withheld_files: BTreeSet<Vec<u8>>,
+    withheld_macros: BTreeSet<String>,
+}
+
+/// Evaluates whether the placement population is complete and collects every
+/// disabling cause by name (`spec/migrate.md` §9.2, WP-481).
+///
+/// This is the single caller of [`excluded_entry_makes_population_incomplete`].
+pub(crate) fn evaluate_population(
+    plan: &slip_model::Plan,
+    selected_count: usize,
+    round0_statuses: &[(&[u8], slip_model::Status)],
+    evidence_for: impl Fn(&slip_model::Excluded) -> ExcludedEvidence,
+) -> PopulationCheck {
+    let mut check = PopulationCheck::default();
+    if !plan.closed_world {
+        check.not_closed_world = true;
+        check.disabled_by.push(DisabledCause {
+            kind: "not_closed_world",
+            path: String::new(),
+            reason: "plan is not closed-world".to_owned(),
+        });
+    }
+    if plan.observers.is_empty() {
+        check.no_observers = true;
+        check.disabled_by.push(DisabledCause {
+            kind: "no_observers",
+            path: String::new(),
+            reason: "plan has no observers".to_owned(),
+        });
+    }
+    for entry in &plan.excluded {
+        let evidence = evidence_for(entry);
+        if let ExcludedEvidence::Complete { files, macros, .. } = &evidence {
+            check.withheld_files.extend(files.iter().cloned());
+            check.withheld_macros.extend(macros.iter().map(|(name, _)| name.clone()));
+        }
+        check.entries.push((String::from_utf8_lossy(&entry.file).into_owned(), evidence.clone()));
+        if excluded_entry_makes_population_incomplete(entry, &evidence) {
+            check.excluded_count += 1;
+            check.disabled_by.push(DisabledCause {
+                kind: "excluded",
+                path: String::from_utf8_lossy(&entry.file).into_owned(),
+                reason: format_excluded_reason(entry),
+            });
+        }
+    }
+    if selected_count < plan.observers.len() {
+        let unselected = plan.observers.len() - selected_count;
+        check.unselected_count = unselected;
+        check.disabled_by.push(DisabledCause {
+            kind: "unselected",
+            path: String::new(),
+            reason: format!("{unselected} observer(s) not selected"),
+        });
+    }
+    for &(main_path, status) in round0_statuses {
+        if status != slip_model::Status::Ok {
+            check.failed_count += 1;
+            check.disabled_by.push(DisabledCause {
+                kind: "round0_failed",
+                path: String::from_utf8_lossy(main_path).into_owned(),
+                reason: format!("round-0 survey {}", status.name()),
+            });
+        }
+    }
+    check.entries.sort();
+    check
+        .disabled_by
+        .sort_by(|a, b| (&a.kind, &a.path, &a.reason).cmp(&(&b.kind, &b.path, &b.reason)));
+    check.complete = check.disabled_by.is_empty();
+    check
+}
+
+fn format_excluded_reason(entry: &slip_model::Excluded) -> String {
+    let label = match entry.reason {
+        slip_model::Reason::NotACompile => "not_a_compile",
+        slip_model::Reason::MalformedEntry => "malformed_entry",
+        slip_model::Reason::UnsupportedCompiler => "unsupported_compiler",
+        slip_model::Reason::UnsupportedLanguage => "unsupported_language",
+        slip_model::Reason::UnsupportedFlag => "unsupported_flag",
+        slip_model::Reason::MissingFile => "missing_file",
+    };
+    if entry.detail.is_empty() { label.to_owned() } else { format!("{label}: {}", entry.detail) }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Report {
     requested: bool,
     enabled: bool,
+    population: PopulationCheck,
     allowed: BTreeSet<String>,
     refused: BTreeMap<String, (Digest, String)>,
     unknown_dependencies: u64,
@@ -762,12 +901,69 @@ pub(super) struct Report {
 }
 
 impl Report {
-    pub(super) fn new(requested: bool, complete_population: bool) -> Self {
-        Self { requested, enabled: requested && complete_population, ..Self::default() }
+    pub(super) fn write_excluded(&self, out: &mut dyn std::io::Write) {
+        for (path, evidence) in &self.population.entries {
+            evidence.write(path, out);
+        }
+    }
+
+    pub(super) fn new(requested: bool, population: PopulationCheck) -> Self {
+        let enabled = requested && population.complete;
+        Self { requested, enabled, population, ..Self::default() }
     }
 
     pub(super) fn enabled(&self) -> bool {
         self.enabled
+    }
+
+    /// Short report tag when placement assumptions were requested:
+    /// count distinct withheld files and names, or the disabling causes.
+    /// Returns `None` when placement assumptions were not requested.
+    pub(super) fn status_tag(&self) -> Option<String> {
+        if !self.requested {
+            return None;
+        }
+        if self.enabled {
+            return Some(format!(
+                "assumptions=on(withheld {} files, {} macros)",
+                self.population.withheld_files.len(),
+                self.population.withheld_macros.len(),
+            ));
+        }
+        let mut detail = format!(
+            "{} excluded, {} unselected, {} failed",
+            self.population.excluded_count,
+            self.population.unselected_count,
+            self.population.failed_count,
+        );
+        if self.population.not_closed_world {
+            detail.push_str(", not_closed_world");
+        }
+        if self.population.no_observers {
+            detail.push_str(", no_observers");
+        }
+        Some(format!("assumptions=off({detail})"))
+    }
+
+    /// Writes a one-time diagnostic to `err` at the point of decision whenever
+    /// placement assumptions were requested and disabled. Silent when enabled
+    /// or not requested.
+    pub(super) fn write_disabled_notice(&self, err: &mut dyn std::io::Write) {
+        if !self.requested || self.enabled {
+            return;
+        }
+        let tag = self.status_tag().unwrap_or_else(|| "assumptions=off".to_owned());
+        let _ = writeln!(
+            err,
+            "slip: migrate run: placement assumptions requested but disabled ({tag}):"
+        );
+        for cause in &self.population.disabled_by {
+            if cause.path.is_empty() {
+                let _ = writeln!(err, "  {}: {}", cause.kind, cause.reason);
+            } else {
+                let _ = writeln!(err, "  {}: {} ({})", cause.kind, cause.path, cause.reason);
+            }
+        }
     }
 
     /// Discovers proposals and closes them over the same physical inputs.
@@ -861,7 +1057,12 @@ impl Report {
         let arm_cuts = self.close_arms(&discovered, &checked, observers, &names);
         let observed = self.close_observed(&discovered, &checked, observers, &cuts);
         let groups = self.close_groups(&discovered, &checked, observers, &cuts, &observed);
-        let closed = Closed { arms: arm_cuts, observed, groups };
+        let closed = Closed {
+            arms: arm_cuts,
+            observed,
+            groups,
+            withheld_files: self.population.withheld_files.clone(),
+        };
         if names.is_empty() && closed.is_empty() {
             return Ok(Prepared::default());
         }
@@ -992,6 +1193,9 @@ impl Report {
                 1 => None,
                 _ => Some((None, "witness_mismatch".to_owned())),
             };
+            if self.population.withheld_files.contains(&cut.path) {
+                refusal = Some((None, "excluded_reader".to_owned()));
+            }
             let reference = witnesses.first().copied();
             for observer in observers {
                 if refusal.is_some() {
@@ -1100,6 +1304,11 @@ impl Report {
         groups.retain(|key, arms| {
             let mut closed = true;
             for arm in arms.iter() {
+                if self.population.withheld_files.contains(arm.file.as_bytes()) {
+                    self.refused_cuts.insert(*key);
+                    closed = false;
+                    continue;
+                }
                 let blocker = observers.iter().find(|observer| {
                     let id = observer.id;
                     !checked.get(&id).is_some_and(|evidence| {
@@ -1132,6 +1341,15 @@ impl Report {
         names: &BTreeSet<String>,
     ) -> BTreeSet<String> {
         let mut allowed = names.clone();
+        allowed.retain(|name| {
+            !self.population.withheld_macros.contains(name)
+                && !checked.values().any(|ev| {
+                    ev.macro_waivers.get(name).is_some_and(|arms| {
+                        arms.iter()
+                            .any(|arm| self.population.withheld_files.contains(arm.file.as_bytes()))
+                    })
+                })
+        });
         for observer in observers {
             let evidence = checked.get(&observer.id).filter(|ev| ev.names == *names);
             for name in names {
@@ -1150,9 +1368,41 @@ impl Report {
         allowed
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "serializes top-level assumptions and a5/a6/a8 blocks"
+    )]
     pub(super) fn json(&self) -> Value {
         use super::{json_obj, json_u64};
+        let disabled_by = if self.requested && !self.enabled {
+            self.population
+                .disabled_by
+                .iter()
+                .map(|cause| {
+                    json_obj(vec![
+                        ("kind", Value::Str(cause.kind.to_owned())),
+                        ("path", Value::Str(cause.path.clone())),
+                        ("reason", Value::Str(cause.reason.clone())),
+                    ])
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         json_obj(vec![
+            ("requested", Value::Bool(self.requested)),
+            ("enabled", Value::Bool(self.enabled)),
+            ("disabled_by", Value::Array(disabled_by)),
+            (
+                "excluded",
+                Value::Array(
+                    self.population
+                        .entries
+                        .iter()
+                        .map(|(path, evidence)| evidence.json(path))
+                        .collect(),
+                ),
+            ),
             (
                 "a5",
                 json_obj(vec![
@@ -1453,7 +1703,8 @@ mod tests {
         checked.insert(ob1.id, chk1);
         checked.insert(ob2.id, Evidence::default());
 
-        let mut report = Report::new(true, true);
+        let mut report =
+            Report::new(true, PopulationCheck { complete: true, ..PopulationCheck::default() });
         let closed = report.close_arms(&discovered, &checked, &observers, &allowed_names);
         assert!(closed.is_empty(), "refused A5 name on active reader must block arm: {closed:?}");
         assert_eq!(report.refused_arms.get(&arm), Some(&ob2.id));
@@ -1469,7 +1720,8 @@ mod tests {
                 ..Check::default()
             },
         );
-        let mut report2 = Report::new(true, true);
+        let mut report2 =
+            Report::new(true, PopulationCheck { complete: true, ..PopulationCheck::default() });
         let closed2 = report2.close_arms(&discovered, &checked, &observers, &allowed_names);
         assert!(
             closed2.is_empty(),
@@ -1486,7 +1738,8 @@ mod tests {
                 ..Check::default()
             },
         );
-        let mut report3 = Report::new(true, true);
+        let mut report3 =
+            Report::new(true, PopulationCheck { complete: true, ..PopulationCheck::default() });
         let closed3 = report3.close_arms(&discovered, &checked, &observers, &allowed_names);
         assert_eq!(closed3.get(&cut), Some(&BTreeSet::from([arm])));
     }
@@ -1505,7 +1758,8 @@ mod tests {
         checked.insert(ob1.id, Evidence { names: names.clone(), ..Evidence::default() });
         // ob2 intentionally omitted (missing Check shard).
 
-        let mut report = Report::new(true, true);
+        let mut report =
+            Report::new(true, PopulationCheck { complete: true, ..PopulationCheck::default() });
         let allowed = report.close_names(&checked, &observers, &names);
         assert!(allowed.is_empty(), "missing Check shard must refuse name: {allowed:?}");
         assert_eq!(
@@ -1515,7 +1769,8 @@ mod tests {
 
         // Also when ob2's shard exists but checked a different name set -> refused.
         checked.insert(ob2.id, Evidence::default());
-        let mut report2 = Report::new(true, true);
+        let mut report2 =
+            Report::new(true, PopulationCheck { complete: true, ..PopulationCheck::default() });
         let allowed2 = report2.close_names(&checked, &observers, &names);
         assert!(allowed2.is_empty(), "incomplete Check shard must refuse name: {allowed2:?}");
         assert_eq!(
@@ -1551,6 +1806,78 @@ mod tests {
         Liveness::Read { len: 100, hash: 7, live: vec![live != 0] }
     }
 
+    #[test]
+    fn a5_only_plan_checks_withheld_files() {
+        let closed = Closed {
+            withheld_files: BTreeSet::from([b"/src/edit.h".to_vec()]),
+            ..Closed::default()
+        };
+        let plan = Pass::Plan(BTreeSet::from(["PATH_MAX".to_owned()]), closed.clone());
+        assert_eq!(plan.policy(), Some(Policy::Checked(&closed)));
+    }
+
+    #[test]
+    fn excluded_reader_withholds_its_arm_macro_waiver_and_observed_cut() {
+        let ob = dummy_observer(1);
+        let at = cut(40);
+        let arm = dummy_arm();
+        let key = at.key();
+        let mut proof = Evidence::default();
+        proof.names.insert("WRAP".to_owned());
+        proof.macro_waivers.insert("WRAP".to_owned(), BTreeSet::from([arm.clone()]));
+        proof.inactive.insert(arm.clone());
+        proof.liveness.insert(at.clone(), read(1));
+        proof.checks.insert(
+            key,
+            Check {
+                cut: Some(at.clone()),
+                arms: BTreeSet::from([arm.clone()]),
+                witnesses: BTreeSet::from([witness(&[])]),
+                fleet: true,
+                ..Check::default()
+            },
+        );
+        let readers = [ob.clone()];
+        let names = proof.names.clone();
+        let evidence = BTreeMap::from([(ob.id, proof)]);
+        let cuts = BTreeMap::from([(key, at.clone())]);
+        for withheld in [false, true] {
+            let mut population = PopulationCheck { complete: true, ..PopulationCheck::default() };
+            if withheld {
+                population.withheld_files.insert(at.path.clone());
+                population.withheld_files.insert(arm.file.as_bytes().to_owned());
+            }
+            let mut report = Report::new(true, population);
+            assert_eq!(report.close_names(&evidence, &readers, &names).is_empty(), withheld);
+            assert_eq!(
+                report.close_arms(&evidence, &evidence, &readers, &names).is_empty(),
+                withheld
+            );
+            assert_eq!(
+                report.close_observed(&evidence, &evidence, &readers, &cuts).is_empty(),
+                withheld
+            );
+        }
+    }
+
+    #[test]
+    fn wp499_withheld_macro_name_leaves_a5_allowlist() {
+        let ob = dummy_observer(1);
+        let mut proof = Evidence::default();
+        proof.names.insert("PATH_MAX".to_owned());
+        let readers = [ob.clone()];
+        let names = proof.names.clone();
+        let evidence = BTreeMap::from([(ob.id, proof)]);
+        for withheld in [false, true] {
+            let mut population = PopulationCheck { complete: true, ..PopulationCheck::default() };
+            if withheld {
+                population.withheld_macros.insert("PATH_MAX".to_owned());
+            }
+            let mut report = Report::new(true, population);
+            assert_eq!(report.close_names(&evidence, &readers, &names).is_empty(), withheld);
+        }
+    }
+
     /// One A8 candidate cut, two commands. `admitted[i]` is the witness
     /// command `i` admitted the cut with in discovery, `liveness[i]` its
     /// Kiln liveness answer in the check pass (`None`: no check shard).
@@ -1581,7 +1908,8 @@ mod tests {
             }
         }
         let cuts = BTreeMap::from([(key, at)]);
-        let mut report = Report::new(true, true);
+        let mut report =
+            Report::new(true, PopulationCheck { complete: true, ..PopulationCheck::default() });
         let closed = report.close_observed(&discovered, &checked, &observers, &cuts);
         (closed, report)
     }
@@ -1663,12 +1991,14 @@ mod tests {
             BTreeMap::from([(observers[0].id, one), (observers[1].id, two)])
         };
 
-        let mut report = Report::new(true, true);
+        let mut report =
+            Report::new(true, PopulationCheck { complete: true, ..PopulationCheck::default() });
         let checked = checked_with([read(0), read(0)]);
         let closed = report.close_groups(&discovered, &checked, &observers, &cuts, &observed);
         assert!(closed.contains(&group), "{:?}", report.groups_refused);
 
-        let mut report = Report::new(true, true);
+        let mut report =
+            Report::new(true, PopulationCheck { complete: true, ..PopulationCheck::default() });
         let checked = checked_with([read(1), read(0)]);
         let closed = report.close_groups(&discovered, &checked, &observers, &cuts, &observed);
         assert!(closed.is_empty());
@@ -1676,18 +2006,177 @@ mod tests {
 
         // The file is entered twice: each cut is live in one entry. A count
         // of live entries cannot tell this from a whole wrap live in both.
-        let mut report = Report::new(true, true);
+        let mut report =
+            Report::new(true, PopulationCheck { complete: true, ..PopulationCheck::default() });
         let twice = |live: [bool; 2]| Liveness::Read { len: 100, hash: 7, live: live.to_vec() };
         let checked = checked_with([twice([true, false]), twice([false, true])]);
         let closed = report.close_groups(&discovered, &checked, &observers, &cuts, &observed);
         assert!(closed.is_empty());
         assert_eq!(report.groups_refused.get(&group).map(String::as_str), Some("half_live"));
 
-        let mut report = Report::new(true, true);
+        let mut report =
+            Report::new(true, PopulationCheck { complete: true, ..PopulationCheck::default() });
         let partial = BTreeMap::from([(lo.key(), witness(&["legacy"]))]);
         let checked = checked_with([read(1), read(1)]);
         let closed = report.close_groups(&discovered, &checked, &observers, &cuts, &partial);
         assert!(closed.is_empty());
         assert_eq!(report.groups_refused.get(&group).map(String::as_str), Some("cut_not_closed"));
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "exercises all six population-predicate clauses and mutants"
+    )]
+    fn wp481_population_predicate_clauses_disabled_list_and_diagnostic_mutants() {
+        use slip_model::{Excluded, Plan, Reason, Status};
+
+        let make_plan =
+            |closed_world: bool, observers: Vec<Observer>, excluded: Vec<Excluded>| Plan {
+                closed_world,
+                tool_slip: "0.0.0".to_owned(),
+                tool_kiln: "1.4.0".to_owned(),
+                configurations: Vec::new(),
+                observers,
+                excluded,
+            };
+        let obs1 = dummy_observer(1);
+        let obs2 = dummy_observer(2);
+        let ok_statuses =
+            [(obs1.main.path.as_slice(), Status::Ok), (obs2.main.path.as_slice(), Status::Ok)];
+
+        // Complete population: enabled, empty disabled_by, `assumptions=on`, silent stderr.
+        let complete = evaluate_population(
+            &make_plan(true, vec![obs1.clone(), obs2.clone()], Vec::new()),
+            2,
+            &ok_statuses,
+            |_| ExcludedEvidence::None,
+        );
+        assert!(complete.complete);
+        assert!(complete.disabled_by.is_empty());
+        let rep_on = Report::new(true, complete);
+        assert!(rep_on.enabled());
+        assert_eq!(
+            rep_on.status_tag().as_deref(),
+            Some("assumptions=on(withheld 0 files, 0 macros)")
+        );
+        let mut err_buf = Vec::new();
+        rep_on.write_disabled_notice(&mut err_buf);
+        assert!(err_buf.is_empty(), "enabled run must not emit disabled notice");
+        let rep_json = rep_on.json();
+        assert_eq!(rep_json.get("requested"), Some(&Value::Bool(true)));
+        assert_eq!(rep_json.get("enabled"), Some(&Value::Bool(true)));
+        assert_eq!(rep_json.get("disabled_by"), Some(&Value::Array(Vec::new())));
+
+        // Mutant guard on each clause of the population predicate:
+        // 1) Excluded entry with no evidence disables assumptions and names path + reason.
+        let excl = Excluded {
+            configuration: 0,
+            entry: 0,
+            file: b"/src/blake3_sse2_x86-64_unix.S".to_vec(),
+            reason: Reason::UnsupportedLanguage,
+            detail: ".S".to_owned(),
+        };
+        assert!(excluded_entry_makes_population_incomplete(&excl, &ExcludedEvidence::None));
+        let pop_excl = evaluate_population(
+            &make_plan(true, vec![obs1.clone(), obs2.clone()], vec![excl]),
+            2,
+            &ok_statuses,
+            |_| ExcludedEvidence::None,
+        );
+        assert!(!pop_excl.complete);
+        assert_eq!(pop_excl.excluded_count, 1);
+        assert!(!pop_excl.disabled_by.is_empty());
+        let rep_excl = Report::new(true, pop_excl);
+        assert!(!rep_excl.enabled());
+        assert_eq!(
+            rep_excl.status_tag().as_deref(),
+            Some("assumptions=off(1 excluded, 0 unselected, 0 failed)")
+        );
+        let mut err_buf = Vec::new();
+        rep_excl.write_disabled_notice(&mut err_buf);
+        let err_str = String::from_utf8(err_buf).unwrap();
+        assert!(
+            err_str.contains("assumptions=off(1 excluded, 0 unselected, 0 failed)"),
+            "{err_str}"
+        );
+        assert!(err_str.contains("/src/blake3_sse2_x86-64_unix.S"), "{err_str}");
+        assert!(err_str.contains("unsupported_language: .S"), "{err_str}");
+        let j = rep_excl.json();
+        assert_eq!(j.get("requested"), Some(&Value::Bool(true)));
+        assert_eq!(j.get("enabled"), Some(&Value::Bool(false)));
+        let disabled_rows = j.get("disabled_by").and_then(Value::as_array).unwrap();
+        assert_eq!(disabled_rows.len(), 1);
+        assert_eq!(disabled_rows[0].get("kind").and_then(Value::as_str), Some("excluded"));
+        assert_eq!(
+            disabled_rows[0].get("path").and_then(Value::as_str),
+            Some("/src/blake3_sse2_x86-64_unix.S")
+        );
+        assert_eq!(
+            disabled_rows[0].get("reason").and_then(Value::as_str),
+            Some("unsupported_language: .S")
+        );
+
+        // 2) Unselected observer clause.
+        let pop_unsel = evaluate_population(
+            &make_plan(true, vec![obs1.clone(), obs2.clone()], Vec::new()),
+            1,
+            &[(obs1.main.path.as_slice(), Status::Ok)],
+            |_| ExcludedEvidence::None,
+        );
+        assert!(!pop_unsel.complete);
+        assert_eq!(pop_unsel.unselected_count, 1);
+        let rep_unsel = Report::new(true, pop_unsel);
+        assert_eq!(
+            rep_unsel.status_tag().as_deref(),
+            Some("assumptions=off(0 excluded, 1 unselected, 0 failed)")
+        );
+
+        // 3) Round-0 failure clause.
+        let pop_fail = evaluate_population(
+            &make_plan(true, vec![obs1.clone(), obs2.clone()], Vec::new()),
+            2,
+            &[
+                (obs1.main.path.as_slice(), Status::Ok),
+                (obs2.main.path.as_slice(), Status::Diagnosed),
+            ],
+            |_| ExcludedEvidence::None,
+        );
+        assert!(!pop_fail.complete);
+        assert_eq!(pop_fail.failed_count, 1);
+        let rep_fail = Report::new(true, pop_fail);
+        assert_eq!(
+            rep_fail.status_tag().as_deref(),
+            Some("assumptions=off(0 excluded, 0 unselected, 1 failed)")
+        );
+
+        // 4) Not closed-world clause.
+        let pop_open = evaluate_population(
+            &make_plan(false, vec![obs1.clone()], Vec::new()),
+            1,
+            &[(obs1.main.path.as_slice(), Status::Ok)],
+            |_| ExcludedEvidence::None,
+        );
+        assert!(!pop_open.complete);
+        assert!(pop_open.not_closed_world);
+        assert!(!pop_open.disabled_by.is_empty());
+
+        // 5) Empty observers clause.
+        let pop_empty =
+            evaluate_population(&make_plan(true, Vec::new(), Vec::new()), 0, &[], |_| {
+                ExcludedEvidence::None
+            });
+        assert!(!pop_empty.complete);
+        assert!(pop_empty.no_observers);
+        assert!(!pop_empty.disabled_by.is_empty());
+
+        // 6) Not requested: silent stderr, no status tag, empty disabled_by.
+        let rep_unreq = Report::new(false, pop_empty);
+        assert!(!rep_unreq.enabled());
+        assert_eq!(rep_unreq.status_tag(), None);
+        let mut err_buf = Vec::new();
+        rep_unreq.write_disabled_notice(&mut err_buf);
+        assert!(err_buf.is_empty());
+        assert_eq!(rep_unreq.json().get("disabled_by"), Some(&Value::Array(Vec::new())));
     }
 }

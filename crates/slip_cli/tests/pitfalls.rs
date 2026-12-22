@@ -107,6 +107,7 @@ struct WantedOwnership {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Line {
     Verified,
+    VerifiedByOutcome,
     NotParsed,
     /// `mismatch` alone when empty; else every line of the tree.
     Mismatch(Vec<Wanted>),
@@ -120,6 +121,7 @@ impl std::fmt::Display for Line {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Line::Verified => f.write_str("verified"),
+            Line::VerifiedByOutcome => f.write_str("verified_by_outcome"),
             Line::NotParsed => f.write_str("not_parsed"),
             Line::None(r) => write!(f, "none {r}"),
             Line::Mismatch(ws) if ws.is_empty() => f.write_str("mismatch"),
@@ -184,6 +186,7 @@ fn number(s: &str) -> Option<u32> {
 fn parse_line(what: &str) -> Result<Line, String> {
     match what {
         "verified" => return Ok(Line::Verified),
+        "verified_by_outcome" => return Ok(Line::VerifiedByOutcome),
         "not_parsed" => return Ok(Line::NotParsed),
         "mismatch" => return Ok(Line::Mismatch(Vec::new())),
         "none" => return Err("`none` needs a reason".to_owned()),
@@ -407,8 +410,8 @@ fn read_row(dir: &Path) -> Result<Row, String> {
             Some(Line::None(_)) => {
                 return Err(format!("`{tree}: none` beside a {tree}/ directory"));
             }
-            Some(Line::Verified) if tree.starts_with("bad") => {
-                return Err(format!("`{tree}: verified`: a bad tree that verifies is a FAIL"));
+            Some(line @ (Line::Verified | Line::VerifiedByOutcome)) if tree.starts_with("bad") => {
+                return Err(format!("`{tree}: {line}`: a bad tree that verifies is a FAIL"));
             }
             Some(_) => {}
         }
@@ -577,6 +580,7 @@ struct OwnershipFound {
 struct Found {
     /// `verified`, `not_verified` or `incomplete`.
     verdict: String,
+    by_outcome: bool,
     /// The observer's state (`spec/verify.md` §7).
     state: String,
     message: String,
@@ -587,6 +591,9 @@ struct Found {
 impl Found {
     fn describe(&self) -> String {
         let mut s = format!("verdict {}, {}", self.verdict, self.state);
+        if self.by_outcome {
+            s.push_str(" (verified_by_outcome)");
+        }
         if !self.message.is_empty() {
             let _ = write!(s, " ({})", first_line(&self.message));
         }
@@ -706,7 +713,9 @@ fn read_found(report: &Value, roots: &[&Path], expected_observers: usize) -> Res
                 .collect()
         })
         .unwrap_or_default();
-    Ok(Found { verdict, state, message, groups, ownership })
+    let by_outcome =
+        report.get("outcome_verdict").and_then(Value::as_str) == Some("verified_by_outcome");
+    Ok(Found { verdict, by_outcome, state, message, groups, ownership })
 }
 
 // ----- lines against what was found ---------------------------------------------------
@@ -763,6 +772,10 @@ fn meets(
 ) -> Option<usize> {
     match line {
         Line::Verified => (found.verdict == "verified" && found.state == "verified").then_some(0),
+        Line::VerifiedByOutcome => {
+            (found.verdict == "not_verified" && found.by_outcome && found.state == "verified")
+                .then_some(0)
+        }
         Line::NotParsed => (found.state == "not_parsed").then_some(0),
         Line::None(_) => None,
         Line::Mismatch(ws) => {
@@ -1389,7 +1402,8 @@ fn evaluate(
     let mut ask = |name: &str| step4(p, &real_s, name);
     let met = meets(line, &found, places, &mut ask);
     r.skipped = met.unwrap_or(0);
-    r.outcome = outcome(tree.bad, found.verdict == "verified", met.is_some(), xfail);
+    r.outcome =
+        outcome(tree.bad, found.verdict == "verified" || found.by_outcome, met.is_some(), xfail);
     Ok(())
 }
 
@@ -1603,11 +1617,28 @@ fn group(kind: &str, name: &str, pre: Option<Site>, post: Option<Site>) -> Group
 fn found(verdict: &str, state: &str, groups: Vec<Group>) -> Found {
     Found {
         verdict: verdict.to_owned(),
+        by_outcome: false,
         state: state.to_owned(),
         message: String::new(),
         groups,
         ownership: Vec::new(),
     }
+}
+
+#[test]
+fn wp470_exact_acceptance_tier_is_required() {
+    let strict = line("verified");
+    let declared = line("verified_by_outcome");
+    let check = |line: &Line, report: &Found| meets(line, report, Places::Mandatory, &mut never);
+    let mut report = found("not_verified", "verified", Vec::new());
+    assert_eq!(check(&declared, &report), None);
+    report.by_outcome = true;
+    assert_eq!(check(&declared, &report), Some(0));
+    assert_eq!(check(&strict, &report), None);
+    report.verdict = "verified".into();
+    assert_eq!(check(&declared, &report), None);
+    report.by_outcome = false;
+    assert_eq!(check(&strict, &report), Some(0));
 }
 
 fn line(text: &str) -> Line {
@@ -2054,7 +2085,7 @@ fn malformed_expect() {
 fn malformed_layout() {
     let root = work_dir("malformed");
     let m = "int f() { return 1; }\n";
-    let layouts: [Layout<'_>; 9] = [
+    let layouts: [Layout<'_>; 10] = [
         ("y01-no-pre", &[("good/main.cpp", m), ("expect.txt", "good: verified\n")], "no pre/"),
         (
             "y02-no-line",
@@ -2103,6 +2134,15 @@ fn malformed_layout() {
                 ("pre/main.cpp", m),
                 ("bad/main.cpp", m),
                 ("expect.txt", "good: none x\nbad: verified\n"),
+            ],
+            "a bad tree that verifies",
+        ),
+        (
+            "y10-bad-outcome",
+            &[
+                ("pre/main.cpp", m),
+                ("bad/main.cpp", m),
+                ("expect.txt", "good: none x\nbad: verified_by_outcome\n"),
             ],
             "a bad tree that verifies",
         ),

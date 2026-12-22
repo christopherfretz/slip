@@ -980,6 +980,8 @@ struct Tally {
     /// With `SLIP_RANGES_DETAIL` set: each span with no range or not
     /// checked, and why.
     notes: Vec<String>,
+    /// Expression ids whose pending ranges were checked by [`property_of_sharded`].
+    checked_pending: Vec<u32>,
 }
 
 impl Tally {
@@ -1001,6 +1003,7 @@ impl Tally {
         self.refs_split += o.refs_split;
         self.failures.extend(o.failures);
         self.notes.extend(o.notes);
+        self.checked_pending.extend(o.checked_pending);
     }
 
     fn report(&self) -> String {
@@ -1438,25 +1441,82 @@ fn diff(what: &str, want: &[String], got: &[String]) -> String {
     )
 }
 
+/// Partition of one large unit's expression-range checks (`pending`) across
+/// `LARGE_PAIR_SHARDS` dedicated tests so one large fixture does not pin a
+/// single shard while being parsed only `LARGE_PAIR_SHARDS` times (WP-488).
+/// Only the `owner` shard runs the unit's non-`pending` checks (tier-2 `body`,
+/// test 6 references/names, front-end errors, and `none` tallies), so the union
+/// across all shards matches an unsharded run exactly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ExprShard {
+    shard: usize,
+    total: usize,
+    owner: bool,
+}
+
+/// Number of dedicated tests that partition each large pair-test directory
+/// (`>= LARGE_PAIR_DIR_BYTES`), keeping each test under 4 minutes on the hosted
+/// runner while parsing the large unit only `LARGE_PAIR_SHARDS` times (WP-488).
+const LARGE_PAIR_SHARDS: usize = 8;
+
+fn expr_shard_for(shard: usize) -> ExprShard {
+    ExprShard { shard, total: LARGE_PAIR_SHARDS, owner: shard == 0 }
+}
+
+fn expr_shard_takes_pending(expr_shard: Option<ExprShard>, idx: usize) -> bool {
+    expr_shard.is_none_or(|s| idx % s.total == s.shard)
+}
+
+/// Pure partition of `0..total_pending` across `ACTIVE_LARGE_PAIR_SHARDS` using
+/// the exact [`expr_shard_for`] and [`expr_shard_takes_pending`] rules.
+fn partition_large_pending(total_pending: usize) -> (Vec<Vec<usize>>, Vec<usize>) {
+    let mut per_shard = Vec::with_capacity(ACTIVE_LARGE_PAIR_SHARDS.len());
+    let mut owners = Vec::new();
+    for &s in ACTIVE_LARGE_PAIR_SHARDS {
+        let spec = expr_shard_for(s);
+        if spec.owner {
+            owners.push(s);
+        }
+        let taken: Vec<usize> =
+            (0..total_pending).filter(|&idx| expr_shard_takes_pending(Some(spec), idx)).collect();
+        per_shard.push(taken);
+    }
+    (per_shard, owners)
+}
+
 /// Test 4 over one unit: every expression's span (its first and last
 /// token, `Ast::begin_loc`, `Ast::end_loc`), each distinct span once; and
 /// test 6 over every written reference and declaration name.
 fn property(src: &Source, label: &str) -> Tally {
-    property_of(src, label, None, 1)
+    property_of_sharded(src, label, None, 1, None)
 }
 
 /// [`property`] over the expressions of the kinds `only` accepts when
 /// given, else every expression.
-#[allow(clippy::too_many_lines, reason = "one pass over a unit: tests 4 and 6")]
 fn property_of(
     src: &Source,
     label: &str,
     only: Option<fn(ExprKind) -> bool>,
     threads: usize,
 ) -> Tally {
+    property_of_sharded(src, label, only, threads, None)
+}
+
+/// [`property_of`] with optional [`ExprShard`] partitioning of `pending`
+/// expression checks across the existing `PAIR_SHARDS` shards.
+#[allow(clippy::too_many_lines, reason = "one pass over a unit: tests 4 and 6")]
+fn property_of_sharded(
+    src: &Source,
+    label: &str,
+    only: Option<fn(ExprKind) -> bool>,
+    threads: usize,
+    expr_shard: Option<ExprShard>,
+) -> Tally {
+    let is_owner = expr_shard.is_none_or(|s| s.owner);
     let mut tally = Tally::default();
     let res = with_unit(src, |u| {
-        let mut t = Tally { errors: u64::from(u.p.errors), ..Tally::default() };
+        let mut t =
+            Tally { errors: if is_owner { u64::from(u.p.errors) } else { 0 }, ..Tally::default() };
         let ast = u.p.ast;
         let sm = u.sm();
         let parsed_toks = parsed_tokens(u);
@@ -1467,12 +1527,15 @@ fn property_of(
         let before = Seq::of(sm, &plain_toks, |f| u.paths.get(&f).cloned(), u.pp_errors);
         let progress = only.is_some();
         let mut pending: Vec<(ExprId, FileRange, usize, usize)> = Vec::new();
+        let mut pending_idx: usize = 0;
         let mut body: Vec<(ExprId, FileRange)> = Vec::new();
         let exprs = (1..=ast.exprs.len())
             .filter_map(|k| ExprId::try_new(u32::try_from(k).ok()?))
             .filter(|&e| only.is_none_or(|f| f(ast.exprs.get(e).kind())));
         for e in exprs {
-            t.exprs += 1;
+            if is_owner {
+                t.exprs += 1;
+            }
             let (first, last) = (ast.begin_loc(e), ast.end_loc(e));
             if !seen.insert((first, last)) {
                 continue;
@@ -1480,38 +1543,51 @@ fn property_of(
             let detail = std::env::var_os("SLIP_RANGES_DETAIL").is_some();
             let kind = ast.exprs.get(e).kind();
             let Some(r) = file_range(u.p.unit(), first, last) else {
-                let why = none_reason(u, first, last);
-                *t.none.entry(why).or_default() += 1;
-                if detail && why != "invalid location" && !why.starts_with("kiln: within") {
-                    t.notes.push(format!(
-                        "{label}: no range, {why}: {kind:?} {:?}..{:?}",
-                        sm.span_text(Span::new(first, first.with_offset(8))),
-                        sm.span_text(Span::new(last, last.with_offset(8)))
-                    ));
+                if is_owner {
+                    let why = none_reason(u, first, last);
+                    *t.none.entry(why).or_default() += 1;
+                    if detail && why != "invalid location" && !why.starts_with("kiln: within") {
+                        t.notes.push(format!(
+                            "{label}: no range, {why}: {kind:?} {:?}..{:?}",
+                            sm.span_text(Span::new(first, first.with_offset(8))),
+                            sm.span_text(Span::new(last, last.with_offset(8)))
+                        ));
+                    }
                 }
                 continue;
             };
             // A range is given only for tokens: one the property cannot
             // check is a failure.
             let (Some(&i), Some(&j)) = (index.get(&first), index.get(&last)) else {
-                t.failures.push(format!(
-                    "{label}: a range for a span whose ends are no tokens of the sequence: {kind:?} `{}`",
-                    u.text(r)
-                ));
+                if is_owner {
+                    t.failures.push(format!(
+                        "{label}: a range for a span whose ends are no tokens of the sequence: {kind:?} `{}`",
+                        u.text(r)
+                    ));
+                }
                 continue;
             };
             if i > j {
-                t.failures.push(format!(
-                    "{label}: a range for tokens out of order ({i} > {j}): {}",
-                    u.text(r)
-                ));
+                if is_owner {
+                    t.failures.push(format!(
+                        "{label}: a range for tokens out of order ({i} > {j}): {}",
+                        u.text(r)
+                    ));
+                }
                 continue;
             }
-            t.ranges[r.tier as usize] += 1;
             if r.tier == Tier::MacroBody {
-                body.push((e, r));
+                if is_owner {
+                    t.ranges[r.tier as usize] += 1;
+                    body.push((e, r));
+                }
             } else {
-                pending.push((e, r, i, j));
+                let idx = pending_idx;
+                pending_idx += 1;
+                if expr_shard_takes_pending(expr_shard, idx) {
+                    t.ranges[r.tier as usize] += 1;
+                    pending.push((e, r, i, j));
+                }
             }
         }
         // A tier-2 range edits every expansion: Kiln's W1, by the tier-2
@@ -1545,6 +1621,7 @@ fn property_of(
                 par_map(&edits, threads, |m| marked_by(src, m.as_ref().map_err(Clone::clone)?))
             };
             for (&(e, r, i, j), after) in batch.iter().zip(&afters) {
+                t.checked_pending.push(e.index());
                 if let Err(why) = check_range(u, &parsed_toks, &before, after, r, i, j) {
                     let toks: Vec<String> =
                         parsed_toks[i..=j].iter().map(|&(t, _)| spelling(sm, &t)).collect();
@@ -1568,29 +1645,31 @@ fn property_of(
         }
         // Test 6: file_range against file_range_of_span for every
         // reference and every declaration name.
-        let ends: HashMap<Loc, Loc> =
-            parsed_toks.iter().map(|&(t, _)| (t.span.hi, t.span.lo)).collect();
-        let spans = ast
-            .written_refs
-            .iter()
-            // The roles `slip_kiln::written` leaves out (WP-163: Kiln
-            // records them since WP-2820 F1; a ud-suffix is part of a
-            // token) are no reference a consumer is given.
-            .filter(|(_, w)| !slip_kiln::written::left_out(w.role))
-            .map(|(_, w)| (w.range, false))
-            .chain(ast.decl_extents.iter().map(|(_, d)| (d.name, true)))
-            .filter(|(s, _)| s.lo.is_valid());
-        for (s, name) in spans {
-            t.refs += 1;
-            t.names += u64::from(name);
-            let Some(&last) = ends.get(&s.hi) else {
-                t.refs_unchecked += 1;
-                continue;
-            };
-            let a = file_range(u.p.unit(), s.lo, last);
-            let b = file_range_of_span_in(&u.p.unit().tokens(), s);
-            if a != b {
-                t.failures.push(format!("{label}: test 6: {a:?} != {b:?} for {s:?}"));
+        if is_owner {
+            let ends: HashMap<Loc, Loc> =
+                parsed_toks.iter().map(|&(t, _)| (t.span.hi, t.span.lo)).collect();
+            let spans = ast
+                .written_refs
+                .iter()
+                // The roles `slip_kiln::written` leaves out (WP-163: Kiln
+                // records them since WP-2820 F1; a ud-suffix is part of a
+                // token) are no reference a consumer is given.
+                .filter(|(_, w)| !slip_kiln::written::left_out(w.role))
+                .map(|(_, w)| (w.range, false))
+                .chain(ast.decl_extents.iter().map(|(_, d)| (d.name, true)))
+                .filter(|(s, _)| s.lo.is_valid());
+            for (s, name) in spans {
+                t.refs += 1;
+                t.names += u64::from(name);
+                let Some(&last) = ends.get(&s.hi) else {
+                    t.refs_unchecked += 1;
+                    continue;
+                };
+                let a = file_range(u.p.unit(), s.lo, last);
+                let b = file_range_of_span_in(&u.p.unit().tokens(), s);
+                if a != b {
+                    t.failures.push(format!("{label}: test 6: {a:?} != {b:?} for {s:?}"));
+                }
             }
         }
         t
@@ -1598,12 +1677,14 @@ fn property_of(
     match res {
         Ok(t) => tally.add(t),
         Err(e) => {
-            let reason = if e.contains("differ") || e.contains("expansion entries") {
-                "the parse and the preprocessing disagree".to_owned()
-            } else {
-                e.lines().next().unwrap_or_default().to_owned()
-            };
-            *tally.skipped.entry(reason).or_default() += 1;
+            if is_owner {
+                let reason = if e.contains("differ") || e.contains("expansion entries") {
+                    "the parse and the preprocessing disagree".to_owned()
+                } else {
+                    e.lines().next().unwrap_or_default().to_owned()
+                };
+                *tally.skipped.entry(reason).or_default() += 1;
+            }
         }
     }
     tally
@@ -1964,15 +2045,63 @@ fn pair_shard_of(rel: &str) -> usize {
     (stable_hash(rel.as_bytes()) as usize) % PAIR_SHARDS
 }
 
-fn pair_shard_dirs(tests: &Path, shard: usize) -> Vec<(String, PathBuf)> {
-    digest_pair_dirs(tests).into_iter().filter(|(rel, _)| pair_shard_of(rel) == shard).collect()
+struct PairDirPartition {
+    all: Vec<(String, PathBuf)>,
+    regular: Vec<(String, PathBuf)>,
+    large: Vec<(String, PathBuf)>,
 }
 
-/// Test 4 (and 6) over every expression of every snippet in `shard` of the
-/// digest's pair tests, both sides. Libtest's threads run the 16 shards in
-/// parallel.
-fn run_digest_pair_shard(shard: usize) {
-    let tests = digest_tests_dir();
+fn pair_dir_partition(tests: &Path) -> &'static PairDirPartition {
+    static PARTITION: std::sync::OnceLock<PairDirPartition> = std::sync::OnceLock::new();
+    PARTITION.get_or_init(|| {
+        let all = digest_pair_dirs(tests);
+        let mut regular = Vec::with_capacity(all.len());
+        let mut large = Vec::new();
+        for (rel, dir) in &all {
+            if is_large_pair_dir(dir) {
+                large.push((rel.clone(), dir.clone()));
+            } else {
+                regular.push((rel.clone(), dir.clone()));
+            }
+        }
+        PairDirPartition { all, regular, large }
+    })
+}
+
+fn pair_shard_dirs(tests: &Path, shard: usize) -> Vec<(String, PathBuf)> {
+    pair_dir_partition(tests)
+        .regular
+        .iter()
+        .filter(|(rel, _)| pair_shard_of(rel) == shard)
+        .cloned()
+        .collect()
+}
+
+fn large_pair_dirs(tests: &Path) -> Vec<(String, PathBuf)> {
+    pair_dir_partition(tests).large.clone()
+}
+
+/// Total file size threshold above which a pair-test directory is excluded from
+/// the 16 directory shards and given its own `LARGE_PAIR_SHARDS` dedicated
+/// expression-partitioned tests (WP-488).
+const LARGE_PAIR_DIR_BYTES: u64 = 16 * 1024;
+
+fn pair_dir_bytes(dir: &Path) -> u64 {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.metadata().ok())
+        .filter(std::fs::Metadata::is_file)
+        .map(|m| m.len())
+        .sum()
+}
+
+fn is_large_pair_dir(dir: &Path) -> bool {
+    pair_dir_bytes(dir) >= LARGE_PAIR_DIR_BYTES
+}
+
+fn load_pair_support(tests: &Path) -> Vec<(String, String)> {
     let mut support: Vec<(String, String)> = Vec::new();
     for e in std::fs::read_dir(tests.join("support")).into_iter().flatten().flatten() {
         if let (Some(n), Ok(t)) =
@@ -1982,6 +2111,46 @@ fn run_digest_pair_shard(shard: usize) {
         }
     }
     support.sort();
+    support
+}
+
+/// Counts the unsharded `pending` expression-check count of one `Source`
+/// without running `marked_by`, used by `shards_cover_all` to pin the large
+/// directory partition against the real expression count.
+fn count_unsharded_pending(src: &Source) -> usize {
+    with_unit(src, |u| {
+        let ast = u.p.ast;
+        let parsed_toks = parsed_tokens(u);
+        let index: HashMap<Loc, usize> =
+            parsed_toks.iter().enumerate().map(|(k, &(t, _))| (t.span.lo, k)).collect();
+        let mut seen: HashSet<(Loc, Loc)> = HashSet::new();
+        let mut pending = 0usize;
+        for k in 1..=ast.exprs.len() {
+            let Some(e) = u32::try_from(k).ok().and_then(ExprId::try_new) else { continue };
+            let (first, last) = (ast.begin_loc(e), ast.end_loc(e));
+            if !seen.insert((first, last)) {
+                continue;
+            }
+            let Some(r) = file_range(u.p.unit(), first, last) else { continue };
+            let (Some(&i), Some(&j)) = (index.get(&first), index.get(&last)) else { continue };
+            if i <= j && r.tier != Tier::MacroBody {
+                pending += 1;
+            }
+        }
+        pending
+    })
+    .unwrap_or(0)
+}
+
+/// Test 4 (and 6) over every expression of every non-large snippet in `shard`
+/// of the digest's pair tests, both sides. Large directories
+/// (`>= LARGE_PAIR_DIR_BYTES`) are run exclusively by the `LARGE_PAIR_SHARDS`
+/// dedicated tests below so they are parsed `LARGE_PAIR_SHARDS` times instead
+/// of `PAIR_SHARDS` times (WP-488).
+fn run_digest_pair_shard(shard: usize, test_name: &str) {
+    let started = std::time::Instant::now();
+    let tests = digest_tests_dir();
+    let support = load_pair_support(&tests);
     let dirs = pair_shard_dirs(&tests, shard);
     let mut tally = Tally::default();
     for (label, dir) in &dirs {
@@ -1990,7 +2159,49 @@ fn run_digest_pair_shard(shard: usize) {
         }
     }
     tally.failures.sort();
+    let _ = std::io::Write::write_all(
+        &mut std::io::stderr(),
+        format!("wp488_timing test={test_name} elapsed_s={:.2}\n", started.elapsed().as_secs_f64())
+            .as_bytes(),
+    );
     eprintln!("shard {shard:02}: {} pair-test directories", dirs.len());
+    for n in &tally.notes {
+        eprintln!("{n}");
+    }
+    eprint!("{}", tally.report());
+    assert!(tally.failures.is_empty(), "{}\n{}", tally.failures.join("\n"), tally.report());
+}
+
+/// Dedicated expression-partitioned test for all large pair-test directories
+/// (`>= LARGE_PAIR_DIR_BYTES`, WP-488).
+fn run_digest_pair_large_shard(shard: usize, part: ExprShard, test_name: &str) {
+    assert_eq!(part.shard, shard, "{test_name}: ExprShard::shard must match shard index {shard}");
+    assert_eq!(
+        part.total, LARGE_PAIR_SHARDS,
+        "{test_name}: ExprShard::total must equal LARGE_PAIR_SHARDS"
+    );
+    assert_eq!(part.owner, shard == 0, "{test_name}: ExprShard::owner must match shard == 0");
+    let started = std::time::Instant::now();
+    let tests = digest_tests_dir();
+    let support = load_pair_support(&tests);
+    let dirs = large_pair_dirs(&tests);
+    let mut tally = Tally::default();
+    for (label, dir) in &dirs {
+        for (n, side) in pair_sides(dir, &support).iter().enumerate() {
+            tally.add(property_of_sharded(side, &format!("{label} side {n}"), None, 1, Some(part)));
+        }
+    }
+    tally.failures.sort();
+    let _ = std::io::Write::write_all(
+        &mut std::io::stderr(),
+        format!("wp488_timing test={test_name} elapsed_s={:.2}\n", started.elapsed().as_secs_f64())
+            .as_bytes(),
+    );
+    eprintln!(
+        "large shard {shard:02}/{LARGE_PAIR_SHARDS}: {} large pair-test directories (owner={})",
+        dirs.len(),
+        part.owner
+    );
     for n in &tally.notes {
         eprintln!("{n}");
     }
@@ -2004,7 +2215,19 @@ macro_rules! digest_pair_shards {
         $(
             #[test]
             fn $name() {
-                run_digest_pair_shard($idx);
+                run_digest_pair_shard($idx, stringify!($name));
+            }
+        )+
+    };
+}
+
+macro_rules! digest_large_pair_shards {
+    ($($name:ident => $idx:expr),+ $(,)?) => {
+        const ACTIVE_LARGE_PAIR_SHARDS: &[usize] = &[$($idx),+];
+        $(
+            #[test]
+            fn $name() {
+                run_digest_pair_large_shard($idx, expr_shard_for($idx), stringify!($name));
             }
         )+
     };
@@ -2029,12 +2252,38 @@ digest_pair_shards! {
     s5_4_test4_property_over_digest_pair_tests_shard_15 => 15,
 }
 
-/// WP-206 item 2: the union of all digest pair-test shards covers every
-/// snippet of the unsharded walk exactly once.
+digest_large_pair_shards! {
+    s5_4_test4_property_over_digest_pair_tests_large_00 => 0,
+    s5_4_test4_property_over_digest_pair_tests_large_01 => 1,
+    s5_4_test4_property_over_digest_pair_tests_large_02 => 2,
+    s5_4_test4_property_over_digest_pair_tests_large_03 => 3,
+    s5_4_test4_property_over_digest_pair_tests_large_04 => 4,
+    s5_4_test4_property_over_digest_pair_tests_large_05 => 5,
+    s5_4_test4_property_over_digest_pair_tests_large_06 => 6,
+    s5_4_test4_property_over_digest_pair_tests_large_07 => 7,
+}
+
+/// WP-206 item 2 & WP-488 (F2, F4): the union of the `PAIR_SHARDS` regular
+/// shards and `large_pair_dirs` covers every snippet of the unsharded walk
+/// exactly once; for every large directory's actual pending count (and edge
+/// sizes), `partition_large_pending` sums to the unsharded count with disjoint
+/// full coverage of `0..pending` and has exactly one owner shard.
 #[test]
 fn s5_4_test4_property_over_digest_pair_tests_shards_cover_all() {
+    let expected_shards: Vec<usize> = (0..PAIR_SHARDS).collect();
+    assert_eq!(
+        ACTIVE_PAIR_SHARDS,
+        expected_shards.as_slice(),
+        "ACTIVE_PAIR_SHARDS must cover every residue 0..PAIR_SHARDS exactly once"
+    );
+    let expected_large: Vec<usize> = (0..LARGE_PAIR_SHARDS).collect();
+    assert_eq!(
+        ACTIVE_LARGE_PAIR_SHARDS,
+        expected_large.as_slice(),
+        "ACTIVE_LARGE_PAIR_SHARDS must cover every residue 0..LARGE_PAIR_SHARDS exactly once"
+    );
     let tests = digest_tests_dir();
-    let all = digest_pair_dirs(&tests);
+    let all = &pair_dir_partition(&tests).all;
     assert!(all.len() > 1000, "found only {} pair-test directories", all.len());
     let mut seen: HashSet<String> = HashSet::new();
     let mut total = 0usize;
@@ -2046,9 +2295,147 @@ fn s5_4_test4_property_over_digest_pair_tests_shards_cover_all() {
             assert!(seen.insert(rel.clone()), "snippet `{rel}` landed in more than one shard");
         }
     }
-    assert_eq!(total, all.len(), "sum of shard counts must equal unsharded walk");
-    let expected: HashSet<String> = all.into_iter().map(|(rel, _)| rel).collect();
+    let large = large_pair_dirs(&tests);
+    assert!(!large.is_empty(), "expected at least one large pair-test directory");
+    for (rel, _) in &large {
+        total += 1;
+        assert!(
+            seen.insert(rel.clone()),
+            "large snippet `{rel}` also landed in a regular directory shard"
+        );
+    }
+    assert_eq!(total, all.len(), "sum of regular + large counts must equal unsharded walk");
+    let expected: HashSet<String> = all.iter().map(|(rel, _)| rel.clone()).collect();
     assert_eq!(seen, expected, "union of shards must equal unsharded walk");
+
+    // Verify pure large-dir partition: exact sum, disjoint full coverage, and
+    // single owner across edge sizes and each real large dir's unsharded count.
+    let check_partition = |what: &str, count: usize| {
+        let (per_shard, owners) = partition_large_pending(count);
+        assert_eq!(
+            owners.len(),
+            1,
+            "{what}: expected exactly one owner shard across ACTIVE_LARGE_PAIR_SHARDS, got {owners:?}"
+        );
+        let sum: usize = per_shard.iter().map(Vec::len).sum();
+        assert_eq!(
+            sum, count,
+            "{what}: sum of shard pending counts ({sum}) != unsharded ({count})"
+        );
+        let mut combined: Vec<usize> = per_shard.into_iter().flatten().collect();
+        combined.sort_unstable();
+        let want: Vec<usize> = (0..count).collect();
+        assert_eq!(combined, want, "{what}: union of shard indices != 0..{count}");
+    };
+    for n in [0, 1, 2, 3, 4, 5, 7, 16, 17, 100] {
+        check_partition(&format!("edge n={n}"), n);
+    }
+    let support = load_pair_support(&tests);
+    for (label, dir) in &large {
+        for (n, side) in pair_sides(dir, &support).iter().enumerate() {
+            let pending = count_unsharded_pending(side);
+            assert!(pending > 0, "{label} side {n} had 0 pending ranges");
+            check_partition(&format!("{label} side {n}"), pending);
+            eprintln!(
+                "large_dir={label} side={n} pending={pending} shards={LARGE_PAIR_SHARDS} owners=1"
+            );
+        }
+    }
+
+    let mut list_buf = String::new();
+    for (rel, _) in all {
+        let _ = writeln!(list_buf, "{rel}");
+    }
+    let list_hash = stable_hash(list_buf.as_bytes());
+    eprintln!(
+        "pair-test union: dirs={} large_dirs={} fnv1a={list_hash:016x}",
+        all.len(),
+        large.len()
+    );
+}
+
+/// WP-488 F8: call-site equivalence of [`property_of_sharded`] across
+/// `ACTIVE_LARGE_PAIR_SHARDS`. Summing `property_of_sharded(..., Some(expr_shard_for(s)))`
+/// over every `s` in `ACTIVE_LARGE_PAIR_SHARDS` must match the unsharded
+/// `property_of(..., None)` `Tally` across every counter (`exprs`, `errors`,
+/// `ranges` per tier, `refs`, `names`, `refs_unchecked`, `refs_split`, `none`,
+/// `skipped`) and check a pairwise-disjoint partition of the exact same pending
+/// expression ids. Kills owner-flag drops (`MD`) and call-site pending skips
+/// (`ME2`).
+#[test]
+fn s5_4_test4_property_over_digest_pair_tests_large_shards_sum_to_unsharded() {
+    let cases = [
+        ("macro_snippet_0", Source::new(PROPERTY_SNIPPETS[0], &[]), false),
+        (
+            "diagnosed_snippet",
+            Source::new("int ok(int a) { return a + 1; }\nint bad = missing_sym + ok(2);\n", &[]),
+            true,
+        ),
+    ];
+    for (label, src, expect_errors) in cases {
+        let unsharded = property_of(&src, label, None, 1);
+        assert!(
+            unsharded.failures.is_empty(),
+            "{label}: unsharded failed: {:?}",
+            unsharded.failures
+        );
+        assert!(unsharded.exprs > 0, "{label}: expected expressions");
+        assert!(unsharded.refs > 0 && unsharded.names > 0, "{label}: expected refs and names");
+        if expect_errors {
+            assert!(unsharded.errors > 0, "{label}: expected front-end errors");
+        } else {
+            assert!(
+                unsharded.ranges[0] > 0 && unsharded.ranges[1] > 0 && unsharded.ranges[2] > 0,
+                "{label}: expected all three range tiers: {:?}",
+                unsharded.ranges
+            );
+            assert!(!unsharded.none.is_empty(), "{label}: expected non-empty none tallies");
+            assert!(
+                unsharded.checked_pending.len() >= LARGE_PAIR_SHARDS * 2,
+                "{label}: expected enough pending expressions to exercise every shard"
+            );
+        }
+
+        let mut summed = Tally::default();
+        let mut seen_ids = std::collections::BTreeSet::new();
+        for &s in ACTIVE_LARGE_PAIR_SHARDS {
+            let part = expr_shard_for(s);
+            let t = property_of_sharded(&src, &format!("{label} shard {s}"), None, 1, Some(part));
+            assert!(t.failures.is_empty(), "{label} shard {s}: {:?}", t.failures);
+            for &id in &t.checked_pending {
+                assert!(
+                    seen_ids.insert(id),
+                    "{label}: pending expression id {id} checked in more than one shard (dup in shard {s})"
+                );
+            }
+            summed.add(t);
+        }
+
+        assert_eq!(summed.exprs, unsharded.exprs, "{label}: exprs mismatch");
+        assert_eq!(summed.errors, unsharded.errors, "{label}: errors mismatch");
+        assert_eq!(summed.ranges, unsharded.ranges, "{label}: ranges per tier mismatch");
+        assert_eq!(summed.refs, unsharded.refs, "{label}: refs mismatch");
+        assert_eq!(summed.names, unsharded.names, "{label}: names mismatch");
+        assert_eq!(
+            summed.refs_unchecked, unsharded.refs_unchecked,
+            "{label}: refs_unchecked mismatch"
+        );
+        assert_eq!(summed.refs_split, unsharded.refs_split, "{label}: refs_split mismatch");
+        assert_eq!(summed.none, unsharded.none, "{label}: none tallies mismatch");
+        assert_eq!(summed.skipped, unsharded.skipped, "{label}: skipped mismatch");
+
+        let want_ids: std::collections::BTreeSet<u32> =
+            unsharded.checked_pending.iter().copied().collect();
+        assert_eq!(
+            seen_ids, want_ids,
+            "{label}: union of sharded checked expression ids != unsharded"
+        );
+        assert_eq!(
+            summed.checked_pending.len(),
+            unsharded.checked_pending.len(),
+            "{label}: total checked pending count != unsharded"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -2099,6 +2486,7 @@ fn llvm_source(corpus: &Path, unit: &str) -> Result<Source, String> {
         }
     }
     let mut options = FrontEndOptions::default();
+    options.discard_marks = Some(false);
     options.record_lookups = true;
     options.working_directory = Some(PathBuf::from(&entry.directory));
     let report = run_front_end("kiln", &line, options, |fe| {
