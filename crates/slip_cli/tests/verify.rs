@@ -72,6 +72,8 @@ mod wp484_prototypes;
 mod wp504_ctor_errors;
 #[path = "verify/wp512_created.rs"]
 mod wp512_created;
+#[path = "verify/zz_review_wp545_r4.rs"]
+mod zz_review_wp545_r4;
 #[path = "verify/wp545.rs"]
 mod wp545;
 

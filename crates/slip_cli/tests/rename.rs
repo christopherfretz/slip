@@ -12,6 +12,8 @@ mod common;
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
 mod proc;
+#[path = "rename/zz_review_wp545_r4.rs"]
+mod zz_review_wp545_r4;
 #[path = "rename/wp545.rs"]
 mod wp545;
 
