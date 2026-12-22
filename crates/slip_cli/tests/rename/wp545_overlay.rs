@@ -189,7 +189,8 @@ fn wp545_overlay_entry_with_identical_bytes_is_not_an_uncovered_edit() {
 
 // spec/verify.md §7.4: a.cpp compiled read.h before the edits, and never
 // only.h. The first case becomes accepted when readers state what they
-// compiled. In the others each header is compiled on one side at most.
+// compiled. In the others a.cpp compiles each header on one side at most: it
+// changes one include for the other, or does not parse any more.
 #[test]
 fn wp545_reader_of_one_side_does_not_cover() {
     const BEFORE: &str = "/*inc*/\n#include \"read.h\"";
@@ -197,17 +198,16 @@ fn wp545_reader_of_one_side_does_not_cover() {
     inputs(&t, BEFORE, &format!("#include \"read.h\"\n{GAP}"));
     t.write(READ, "/*gap*/\n");
     let prepared = Pair::prepare(&t, &[BAD]);
-    for (header, before, after, parses) in [
-        (READ, "/*inc*/", "/*ok*/ ", 1),
-        (READ, "/*inc*/", "missing_type2 oops;", 0),
-        (READ, BEFORE, "/*removed*/", 1),
-        (HEADER, "/*inc*/", "#include \"only.h\"", 1),
-        (HEADER, "/*inc*/", "#include \"only.h\"\nmissing_type2 oops;", 0),
+    for (headers, before, after, parses) in [
+        (&[READ][..], "/*inc*/", "/*ok*/ ", 1),
+        (&[HEADER, READ], BEFORE, "#include \"only.h\"", 1),
+        (&[HEADER, READ], "/*inc*/", "#include \"only.h\"\nmissing_type2 oops;", 0),
     ] {
         let mut pair = prepared.clone();
-        pair.other(header, "/*ok!*/");
+        headers.iter().for_each(|header| pair.other(header, "/*ok!*/"));
         pair.prefix(before, after);
-        let (report, _) = pair.check(Some("uncovered_edit"), &[GOOD, header]);
+        let uncovered = [&[GOOD], headers].concat();
+        let (report, _) = pair.check(Some("uncovered_edit"), &uncovered);
         assert_eq!(field(&report, "observers.verified").as_u64(), Some(parses), "{after}");
         assert_eq!(field(&report, "observers.not_parsed").as_u64(), Some(1 - parses));
     }
