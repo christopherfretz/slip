@@ -1512,6 +1512,9 @@ fn pre_image(
     let mut parse_opts = pre_image_parse_options(&params.declared, edits);
     parse_opts.overlay = &entries;
     parse_opts.decl_extents_only |= !declared_sites.pre.is_empty();
+    // Macro bodies are compared by `written::recorded` rows, which need both
+    // records of the original too (WP-549).
+    parse_opts.decl_extents_only |= body.is_some();
     directive_recording(&mut parse_opts, ladder, Side::Pre)?;
     let parsed = pre_cache::run(
         store,
