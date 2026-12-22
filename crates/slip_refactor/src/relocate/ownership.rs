@@ -225,6 +225,7 @@ impl<'u> Bindings<'u> {
         file_cache: &mut FileCache<'_>,
     ) -> BoundRows {
         let refs = &ast.written_refs;
+        let mut holders = super::holder::HolderCache::default();
         let mut out = BoundRows::default();
         for (id, r) in refs.iter() {
             match r.role {
@@ -278,7 +279,7 @@ impl<'u> Bindings<'u> {
             // 2. The root `--from` opening that lexically encloses the row, when the
             // row's entity is under `--from`.
             let entity = r.entity.filter(|&e| ns_cache.under_from(ast, e));
-            let opening = match (entity, r.enclosing) {
+            let opening = match (entity, super::holder::lexical_writer_of(ast, id, &mut holders)) {
                 (Some(_), Some(enc)) => Self::enclosing_root(ast, enc, ns_cache),
                 _ => None,
             };
@@ -312,7 +313,7 @@ impl<'u> Bindings<'u> {
                 && let Some(t) = entity
             {
                 let t = keys.entity(t);
-                for &h in refs.holders(id) {
+                for &h in super::holder::spec_target_holders(refs, id) {
                     let template = ast
                         .spec_info(h)
                         .map(|(_, si)| si.template)

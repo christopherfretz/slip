@@ -1559,3 +1559,322 @@ fn wp267_module_image_without_keys_is_recorded() {
         assert_eq!(observe("r", &pcm), (true, vec![], 1), "replayed {out}: keys from the source");
     }
 }
+
+/// WP-525 (Kiln WP-5473): `ParseOptions::discard_marks` always passes explicit
+/// `Some(bool)` to Kiln so the migrated codebase's command line cannot flip
+/// marks on or off; switching marks off drops discarded-only marks while
+/// keeping substitution keys, rows, and `spec_misses` (including
+/// `DiscardedNoKey`) identical.
+const WP525_SPEC_MISS_SHAPES: &str = r"
+struct S { struct X { int m; }; };
+template <class T> inline int inst_body(T) {
+  auto l = [] { return requires(typename T::X p) { p.m; }; };
+  typename T::X o{};
+  return l() + o.m;
+}
+inline int r_inst = inst_body(S{});
+
+namespace rep_ns { struct Tag {}; }
+template <class T>
+auto rep_probe(T t) -> decltype(first_fn(t), second_fn(t), 0) { return 1; }
+inline int rep_probe(...) { return 0; }
+inline int r_rep_a = rep_probe(rep_ns::Tag{});
+namespace rep_ns { int first_fn(Tag); }
+inline int r_rep_b = rep_probe(rep_ns::Tag{});
+
+struct DnkTag {};
+template <class T, class L = decltype([]{})>
+auto dnk_miss_fn(int) -> typename T::missing;
+template <class T> long dnk_miss_fn(...);
+inline int r_dnk = sizeof(dnk_miss_fn<DnkTag>(0));
+";
+
+type Wp525Seen = (usize, String, String, Vec<bool>, usize);
+
+fn wp525_snapshot(unit: &Unit<'_>) -> Wp525Seen {
+    let refs = &unit.ast().written_refs;
+    let keys: Vec<String> = refs
+        .subst_keys()
+        .map(|(id, k)| {
+            format!(
+                "{k:?} rows={:?} root={:?} places={:?}",
+                refs.subst_rows(id),
+                refs.subst_root(id),
+                refs.subst_attempt_places(id)
+            )
+        })
+        .collect();
+    let misses = format!("{:?}", refs.spec_misses());
+    let dnk =
+        refs.spec_misses().iter().filter(|m| format!("{:?}", m.frame) == "DiscardedNoKey").count();
+    (
+        refs.subst_discard_marked_len(),
+        keys.join("\n"),
+        misses,
+        refs.subst_certified(unit.ast()),
+        dnk,
+    )
+}
+
+#[test]
+fn wp525_discard_marks_overrides_command_line_and_keeps_keys_identical() {
+    let base_src = r#"
+struct Str { Str(const char *); };
+struct Meta {};
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <class F> using result_t = decltype(static_cast<F &>(*(F *)0)());
+template <class From, class To> struct is_convertible {
+  static constexpr bool value = __is_convertible_to(From, To);
+};
+template <class F> class fn_ref;
+template <class R> class fn_ref<R()> {
+public:
+  template <class C, class = enable_if_t<is_convertible<result_t<C>, R>::value>>
+  fn_ref(C &&) {}
+};
+template <class T> concept ConvertibleToStr = is_convertible<T, Str>::value;
+inline void dispatch(const char *, fn_ref<Str()>) {}
+inline void dispatch(const char *, fn_ref<Meta()>) {}
+template <class T> requires ConvertibleToStr<T> int pick(T) { return 0; }
+inline int pick(...) { return 1; }
+void use_trials() { dispatch("a", [] { return Str("x"); }); }
+int picked_meta = pick(Meta{});
+int picked_str = pick(Str("y"));
+"#;
+    let src = format!("{base_src}{WP525_SPEC_MISS_SHAPES}");
+    let fx = Fixture::new("wp525-discard-marks");
+    fx.write("u.cpp", &src);
+
+    let run = |extra_flag: Option<&str>, discard_marks: bool| -> Wp525Seen {
+        let mut argv = vec!["c++", "-std=c++20"];
+        if let Some(f) = extra_flag {
+            argv.push(f);
+        }
+        argv.push("u.cpp");
+        let obs = fx.observer(".", &argv);
+        let mut opts = ParseOptions::default();
+        opts.written = true;
+        opts.discard_marks = discard_marks;
+        let (shard, seen) = parse_observer_with(&obs, Phase::Map, 1, opts, wp525_snapshot)
+            .expect("parse_observer_with");
+        assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
+        seen.expect("unit")
+    };
+
+    let (on_marks, on_keys, on_misses, on_cert, on_dnk) = run(None, true);
+    assert!(on_marks > 0, "fixture must produce at least one discarded-only mark when on");
+    assert!(on_dnk > 0, "fixture must produce at least one DiscardedNoKey miss: {on_misses}");
+
+    let (off_marks, off_keys, off_misses, off_cert, off_dnk) = run(None, false);
+    assert_eq!(off_marks, 0, "discard_marks=false must record zero discarded-only marks");
+    assert_eq!(off_dnk, on_dnk, "DiscardedNoKey miss count must be identical with marks off");
+    assert_eq!(off_keys, on_keys, "keys/rows/roots/places must be identical with marks off");
+    assert_eq!(off_misses, on_misses, "full spec_misses must be identical with marks off");
+    assert_eq!(off_cert, on_cert, "subst_certified must be identical with marks off");
+
+    // Command-line override checks (kills `discard_marks: None` mutant end to end).
+    let (cli_on_but_off, cli_on_keys, cli_on_misses, cli_on_cert, cli_on_dnk) =
+        run(Some("-fkiln-discard-marks=on"), false);
+    assert_eq!(
+        cli_on_but_off, 0,
+        "Some(false) must override -fkiln-discard-marks=on on the command line"
+    );
+    assert_eq!(cli_on_dnk, on_dnk);
+    assert_eq!(cli_on_keys, on_keys);
+    assert_eq!(cli_on_misses, on_misses);
+    assert_eq!(cli_on_cert, on_cert);
+
+    let (cli_off_but_on, cli_off_keys, cli_off_misses, cli_off_cert, cli_off_dnk) =
+        run(Some("-fkiln-discard-marks=off"), true);
+    assert_eq!(
+        cli_off_but_on, on_marks,
+        "Some(true) must override -fkiln-discard-marks=off on the command line"
+    );
+    assert_eq!(cli_off_dnk, on_dnk);
+    assert_eq!(cli_off_keys, on_keys);
+    assert_eq!(cli_off_misses, on_misses);
+    assert_eq!(cli_off_cert, on_cert);
+}
+
+/// WP-525 (F1): by-outcome verify reads `SpecMissFrame::DiscardedNoKey`. Verify
+/// non-vacuously (`dnk > 0`) that keys, rows, roots, attempt places, full
+/// `spec_misses`, and `subst_certified` are identical with `discard_marks` on
+/// vs off in both `written` and `written_refs` table modes.
+#[test]
+fn wp525_discarded_no_key_and_keys_identical_marks_on_off() {
+    let base_src = r#"
+struct Str { Str(const char *); };
+struct Meta {};
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <class F> using result_t = decltype(static_cast<F &>(*(F *)0)());
+template <class From, class To> struct is_convertible {
+  static constexpr bool value = __is_convertible_to(From, To);
+};
+template <class F> class fn_ref;
+template <class R> class fn_ref<R()> {
+public:
+  template <class C, class = enable_if_t<is_convertible<result_t<C>, R>::value>>
+  fn_ref(C &&) {}
+};
+template <class T> concept ConvertibleToStr = is_convertible<T, Str>::value;
+inline void dispatch(const char *, fn_ref<Str()>) {}
+inline void dispatch(const char *, fn_ref<Meta()>) {}
+template <class T> requires ConvertibleToStr<T> int pick(T) { return 0; }
+inline int pick(...) { return 1; }
+void use_trials() { dispatch("a", [] { return Str("x"); }); }
+int picked_meta = pick(Meta{});
+int picked_str = pick(Str("y"));
+"#;
+    let src = format!("{base_src}{WP525_SPEC_MISS_SHAPES}");
+    let fx = Fixture::new("wp525-dnk");
+    fx.write("u.cpp", &src);
+
+    let run = |written: bool, written_refs: bool, marks: bool| -> Wp525Seen {
+        let obs = fx.observer(".", &["c++", "-std=c++20", "u.cpp"]);
+        let mut opts = ParseOptions::default();
+        opts.written = written;
+        opts.written_refs = written_refs;
+        opts.discard_marks = marks;
+        let (shard, seen) = parse_observer_with(&obs, Phase::Map, 1, opts, wp525_snapshot)
+            .expect("parse_observer_with");
+        assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
+        seen.expect("unit")
+    };
+
+    for (written, written_refs) in [(true, false), (false, true)] {
+        let on = run(written, written_refs, true);
+        let off = run(written, written_refs, false);
+        assert!(on.0 > 0, "marks on must record discarded-only marks");
+        assert_eq!(off.0, 0, "marks off must record zero discarded-only marks");
+        assert!(on.4 > 0, "fixture must produce a DiscardedNoKey miss: {}", on.2);
+        assert_eq!(on.1, off.1, "keys/rows/roots/places");
+        assert_eq!(on.2, off.2, "spec_misses");
+        assert_eq!(on.3, off.3, "subst_certified");
+    }
+}
+
+/// WP-525 (Kiln WP-5473): a module declaration image built with discard marks
+/// on is consumed unchanged by `parse_observer_with` with `discard_marks: false`
+/// (and vice versa), producing identical substitution keys, full `spec_misses`
+/// (including `DiscardedNoKey`), and `subst_certified` with zero `Unrecorded`
+/// gaps or warnings.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "precompiles two module images and cross-checks all four marks on/off combinations"
+)]
+fn wp525_module_image_cross_consumes_between_marks_on_and_off() {
+    let iface = r"
+export module dm_cross;
+export struct Str { Str(const char *); };
+export struct Meta {};
+export template <bool B, class T = void> struct enable_if {};
+export template <class T> struct enable_if<true, T> { using type = T; };
+export template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+export template <class F> using result_t = decltype(static_cast<F &>(*(F *)0)());
+export template <class From, class To> struct is_convertible {
+  static constexpr bool value = __is_convertible_to(From, To);
+};
+export template <class F> class fn_ref;
+export template <class R> class fn_ref<R()> {
+public:
+  template <class C, class = enable_if_t<is_convertible<result_t<C>, R>::value>>
+  fn_ref(C &&) {}
+};
+export template <class T> concept ConvertibleToStr = is_convertible<T, Str>::value;
+export inline void dispatch(const char *, fn_ref<Str()>) {}
+export inline void dispatch(const char *, fn_ref<Meta()>) {}
+export template <class T> requires ConvertibleToStr<T> int pick(T) { return 0; }
+export inline int pick(...) { return 1; }
+";
+    let tu = format!(
+        r#"
+import dm_cross;
+void use_trials() {{ dispatch("a", [] {{ return Str("x"); }}); }}
+int picked_meta = pick(Meta{{}});
+int picked_str = pick(Str("y"));
+{WP525_SPEC_MISS_SHAPES}
+"#
+    );
+    let fx = Fixture::new("wp525-mod-cross");
+    let iface_path = fx.write("dm_cross.cppm", iface);
+    fx.write("u.cpp", &tu);
+    let pcm_on = fx.root.join("dm_cross-on.pcm");
+    let pcm_off = fx.root.join("dm_cross-off.pcm");
+
+    for (out, flag) in
+        [(&pcm_on, "-fkiln-discard-marks=on"), (&pcm_off, "-fkiln-discard-marks=off")]
+    {
+        let args = vec![
+            "-std=c++20".to_owned(),
+            "-fkiln-bmi-image".to_owned(),
+            "-fkiln-written-refs".to_owned(),
+            "-fkiln-written-ref-keys".to_owned(),
+            flag.to_owned(),
+            "-x".to_owned(),
+            "c++-module".to_owned(),
+            "--precompile".to_owned(),
+            iface_path.to_str().unwrap().to_owned(),
+            "-o".to_owned(),
+            out.to_str().unwrap().to_owned(),
+        ];
+        let io = kiln_driver::Io {
+            stdout: Box::new(std::io::sink()),
+            stderr: kiln_driver::SharedWriter::new(std::io::sink()),
+            stdin: Box::new(std::io::empty()),
+        };
+        assert_eq!(kiln_driver::run_as("kiln++", &args, io), 0, "precompiling module with {flag}");
+    }
+
+    let observe = |pcm: &Path, discard_marks: bool| -> Wp525Seen {
+        let fmod = format!("-fmodule-file=dm_cross={}", pcm.display());
+        let obs = fx.observer(".", &["c++", "-std=c++20", "-fkiln-bmi-image", &fmod, "u.cpp"]);
+        let mut opts = ParseOptions::default();
+        opts.written = true;
+        opts.discard_marks = discard_marks;
+        let (shard, seen) = parse_observer_with(&obs, Phase::Map, 1, opts, |unit| {
+            let refs = &unit.ast().written_refs;
+            assert!(
+                refs.unrecorded().is_empty(),
+                "unexpected unrecorded gaps: {:?}",
+                refs.unrecorded()
+            );
+            wp525_snapshot(unit)
+        })
+        .expect("parse_observer_with");
+        assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
+        seen.expect("unit")
+    };
+
+    let (on_on_marks, on_on_keys, on_on_misses, on_on_cert, on_on_dnk) = observe(&pcm_on, true);
+    assert!(on_on_marks > 0, "on->on must record discarded-only marks");
+    assert!(on_on_dnk > 0, "module-image fixture must produce DiscardedNoKey miss: {on_on_misses}");
+
+    let (on_off_marks, on_off_keys, on_off_misses, on_off_cert, on_off_dnk) =
+        observe(&pcm_on, false);
+    assert_eq!(on_off_marks, 0, "on->off must record zero discarded-only marks");
+    assert_eq!(on_off_dnk, on_on_dnk);
+    assert_eq!(on_off_keys, on_on_keys);
+    assert_eq!(on_off_misses, on_on_misses);
+    assert_eq!(on_off_cert, on_on_cert);
+
+    let (off_on_marks, off_on_keys, off_on_misses, off_on_cert, off_on_dnk) =
+        observe(&pcm_off, true);
+    assert_eq!(off_on_marks, on_on_marks, "off->on must match on->on marks");
+    assert_eq!(off_on_dnk, on_on_dnk);
+    assert_eq!(off_on_keys, on_on_keys);
+    assert_eq!(off_on_misses, on_on_misses);
+    assert_eq!(off_on_cert, on_on_cert);
+
+    let (off_off_marks, off_off_keys, off_off_misses, off_off_cert, off_off_dnk) =
+        observe(&pcm_off, false);
+    assert_eq!(off_off_marks, 0);
+    assert_eq!(off_off_dnk, on_on_dnk);
+    assert_eq!(off_off_keys, on_on_keys);
+    assert_eq!(off_off_misses, on_on_misses);
+    assert_eq!(off_off_cert, on_on_cert);
+}

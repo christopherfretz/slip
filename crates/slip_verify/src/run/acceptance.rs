@@ -67,10 +67,14 @@ pub enum Reason {
     /// `tier_rule` applies to the observer, and the tier would waive every
     /// other finding (`verify.outcome.consequence_only`). A label: it never
     /// accepts, and the observer stays `not_accepted`; the build and the
-    /// tests judge the candidate (`--candidate-patch`). Its limit: it
-    /// names the entity, not the edit, so an undeclared change in the
-    /// same entity as a declared one is labelled too.
+    /// tests judge the candidate (`--candidate-patch`).
     Consequence { n: u64, only: bool },
+    /// Rule S (§4.5) accepted `n` direct or derived changes after
+    /// comparing everything outside the sites (`verify.sites.accepted`).
+    /// The build and tests judge the new expressions at those sites.
+    DeclaredSite { n: u64 },
+    /// The observer used `n` whole-entity changed exemptions (§2.2).
+    DeclaredEntity { n: u64 },
     /// `n` strict findings from notes (`--strict-names`, `--strict-strings`).
     Notes { n: u64 },
     /// The tier refused the observer: its rule (`r1` to `r5`, or `inputs`,
@@ -113,6 +117,8 @@ impl Reason {
         match self {
             Reason::Finding { .. } => "finding",
             Reason::Consequence { .. } => "consequence",
+            Reason::DeclaredSite { .. } => "declared_site",
+            Reason::DeclaredEntity { .. } => "declared_entity",
             Reason::Notes { .. } => "notes",
             Reason::TierRule { .. } => "tier_rule",
             Reason::Coverage { .. } => "coverage",
@@ -137,7 +143,12 @@ impl Reason {
                 m.push(("n", uv(*n)));
                 m.push(("only", Value::Bool(*only)));
             }
-            Reason::Notes { n } | Reason::StringsChanged { n } => m.push(("n", uv(*n))),
+            Reason::Notes { n }
+            | Reason::StringsChanged { n }
+            | Reason::DeclaredSite { n }
+            | Reason::DeclaredEntity { n } => {
+                m.push(("n", uv(*n)));
+            }
             Reason::TierRule { rule } => m.push(("rule", Value::Str(rule.clone()))),
             Reason::Coverage { state } => m.push(("state", Value::Str(state.name().to_owned()))),
             Reason::Stale { rule } => m.push(("rule", uv(*rule))),
@@ -391,7 +402,8 @@ impl Report {
     /// - An observer is `by_outcome` when it is in the tier of §4 step 5
     ///   or its unwitnessed pattern sites are all waived (§9.3), or when
     ///   it is `verified` and, without a namespace rule, step 2r accepted
-    ///   a changed string literal in it (`strings_changed`, WP-285);
+    ///   a changed string literal in it (`strings_changed`, WP-285), or it
+    ///   used a whole-entity change (`declared_entity`, WP-470);
     ///   `strict` when it is `verified` or `unchanged` with neither an
     ///   unwitnessed pattern site nor such a literal; else `not_accepted`.
     /// - The run is `strict` when [`Report::verdict`] is `verified`;
@@ -407,19 +419,7 @@ impl Report {
     pub fn acceptance(&self) -> Acceptance {
         let outcome = self.outcome_observers();
         let residue = self.pattern_residue();
-        let mut extra: BTreeMap<u64, Vec<Reason>> = BTreeMap::new();
-        for &(rule, pos) in self.stale.keys() {
-            extra.entry(pos).or_default().push(Reason::Stale { rule });
-        }
-        for (i, o) in (0u64..).zip(self.spellings()) {
-            if let Outcome::DenotesOther { first, .. } = o {
-                extra.entry(*first as u64).or_default().push(Reason::Spelling { obligation: i });
-            }
-        }
-        // §9.3 (WP-290): a reason only under a namespace rule; else a limit.
-        for &pos in self.ownership_pending.keys().filter(|_| self.pending_blocks) {
-            extra.entry(pos).or_default().push(Reason::OwnershipPending);
-        }
+        let mut extra = self.observer_reasons();
         let limits = self.limits();
         let positions = self.accepted.keys().chain(self.not_verified.keys());
         let mut positions: Vec<u64> = positions.copied().collect();
@@ -441,18 +441,22 @@ impl Report {
                 };
                 let strict = matches!(state, State::Verified | State::Unchanged);
                 let strings = self.strings_by_outcome.get(&pos).copied();
+                let entities = self.entities_by_outcome.get(&pos).copied();
                 let tier = if in_outcome {
                     Tier::ByOutcome
                 } else if strict && pattern.is_none() {
-                    // A changed string literal without a namespace rule is
-                    // accepted by outcome, never strict (WP-285).
-                    if strings.is_some() { Tier::ByOutcome } else { Tier::Strict }
+                    if strings.is_some() || entities.is_some() {
+                        Tier::ByOutcome
+                    } else {
+                        Tier::Strict
+                    }
                 } else {
                     Tier::NotAccepted
                 };
-                if let Some(n) = strings {
-                    reasons.push(Reason::StringsChanged { n });
-                }
+                reasons.extend(strings.map(|n| Reason::StringsChanged { n }));
+                let sites = self.sites_by_outcome.get(&pos).filter(|_| in_outcome);
+                reasons.extend(sites.map(|&n| Reason::DeclaredSite { n }));
+                reasons.extend(entities.map(|n| Reason::DeclaredEntity { n }));
                 if tier == Tier::NotAccepted
                     && let Some(&sites) = self.string_qualified.get(&pos)
                 {
@@ -520,6 +524,25 @@ impl Report {
 }
 
 impl Report {
+    /// Reasons attributed by the run-wide agreement, spelling and
+    /// ownership checks, in report order.
+    fn observer_reasons(&self) -> BTreeMap<u64, Vec<Reason>> {
+        let mut extra: BTreeMap<u64, Vec<Reason>> = BTreeMap::new();
+        for &(rule, pos) in self.stale.keys() {
+            extra.entry(pos).or_default().push(Reason::Stale { rule });
+        }
+        for (i, o) in (0u64..).zip(self.spellings()) {
+            if let Outcome::DenotesOther { first, .. } = o {
+                extra.entry(*first as u64).or_default().push(Reason::Spelling { obligation: i });
+            }
+        }
+        // §9.3 (WP-290): a reason only under a namespace rule; else a limit.
+        for &pos in self.ownership_pending.keys().filter(|_| self.pending_blocks) {
+            extra.entry(pos).or_default().push(Reason::OwnershipPending);
+        }
+        extra
+    }
+
     /// The limits of the run (§9.3, WP-290), in plan order: one
     /// `open_configuration` per observer whose section 44 does not bar
     /// the run ([`Report::open_configurations`]).

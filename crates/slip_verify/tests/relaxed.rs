@@ -1559,6 +1559,7 @@ fn verify_shard_with_relaxed(
         edits: None,
         binding: Some(Binding { overlay: None, declared: declared_id, pre: 0 }),
         rule_use: has_rules.then_some(RuleUse {
+            created: Vec::new(),
             rules: rules_id,
             uses,
             kept: Vec::new(),
@@ -1589,6 +1590,7 @@ fn verify_shard_with_relaxed(
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     };
     shard.validate().expect("valid shard");
     (header, shard, pre_id)

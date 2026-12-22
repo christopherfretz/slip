@@ -341,16 +341,20 @@ fn run_captured(
     kill: &Path,
     mut sample: Option<&mut dyn FnMut(u32) -> slip_exec::process::Sample>,
 ) -> Result<Finished, Bounded> {
+    use slip_exec::process::{Child, Io, Killed, Limits};
     use std::io::Read as _;
-    use std::os::unix::process::CommandExt as _;
-    cmd.process_group(0).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let spawned_at = std::time::SystemTime::now();
-    let mut child = cmd.spawn().map_err(Bounded::Spawn)?;
+    let mut child = Child::spawn_command(
+        &mut cmd,
+        Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::piped() },
+        &Limits::default(),
+    )
+    .map_err(Bounded::Spawn)?;
     let pid = child.id();
     let (tx, rx) = std::sync::mpsc::channel::<(usize, Vec<u8>)>();
     let pipes: [Option<Box<dyn std::io::Read + Send>>; 2] = [
-        child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
-        child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+        child.take_stdout().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+        child.take_stderr().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
     ];
     for (k, pipe) in pipes.into_iter().enumerate() {
         let tx = tx.clone();
@@ -398,7 +402,7 @@ fn run_captured(
                 .is_ok_and(|s| s.success());
             if status.is_none() {
                 if !group {
-                    let _ = child.kill();
+                    child.kill(Killed::Time);
                 }
                 let _ = child.wait();
             }

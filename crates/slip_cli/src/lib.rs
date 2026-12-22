@@ -31,6 +31,7 @@ mod unparsed;
 pub mod verify_cmd;
 mod verify_diagnostics;
 pub mod verify_job;
+pub mod verify_sites;
 pub mod worker;
 
 use std::ffi::OsString;

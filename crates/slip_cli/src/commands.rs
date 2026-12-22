@@ -179,6 +179,7 @@ pub(crate) fn token_pool(jobs: Option<usize>) -> Pool {
 
 fn plan(a: &PlanArgs, out: &mut dyn Write, _err: &mut dyn Write) -> Result<u8> {
     let store = open_store(&a.store, Access::Shared)?;
+    signals::install(Box::new(slip_exec::store::cleanup_on_signal(&store)));
     let (_, _, code) = build_and_publish(&a.dbs, a.closed_world, a.jobs, &store, out)?;
     Ok(code)
 }
@@ -225,7 +226,8 @@ fn parse(a: &ParseArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> 
         Some(o) => {
             let files_id =
                 store.publish_blob(&o.to_bytes()).map_err(|e| store_failure(store.root(), &e))?;
-            let extra = JobExtra { transform: None, post: None, files: Some(files_id) };
+            let extra =
+                JobExtra { transform: None, post: None, files: Some(files_id), base_image: None };
             pool::run_with(
                 &store,
                 &id,
@@ -597,10 +599,13 @@ pub(crate) fn worker_command(a: &RunArgs) -> Result<WorkerCommand> {
         },
         Ok,
     )?;
-    let env_remove = std::env::vars_os()
+    let mut env_remove: Vec<OsString> = std::env::vars_os()
         .map(|(name, _)| name)
         .filter(|name| args::os_bytes(name).starts_with(b"KILN_"))
         .collect();
+    // Workers never acquire jobserver tokens (the coordinator owns the slot);
+    // removing MAKEFLAGS prevents any worker or descendant from touching the FIFO.
+    env_remove.push(OsString::from("MAKEFLAGS"));
     Ok(WorkerCommand {
         program,
         args: vec![

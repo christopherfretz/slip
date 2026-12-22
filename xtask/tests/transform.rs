@@ -215,6 +215,7 @@ fn empty_set() -> EditSet {
         insertions: slip_model::editset::SetInsertions::default(),
         pins: Vec::new(),
         residue: Vec::new(),
+        flat: None,
     }
 }
 

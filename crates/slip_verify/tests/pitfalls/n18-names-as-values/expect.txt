@@ -18,4 +18,4 @@ bad-5:  mismatch changed legacy::where() @ main.cpp:4
 # changed legacy::where(): the change of the consumed length is exactly
 # what that line exempts. Against a declared changed that covers less (the
 # function's unit) or more (its callers).
-good-6: verified
+good-6: verified_by_outcome

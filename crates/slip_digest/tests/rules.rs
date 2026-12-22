@@ -851,6 +851,7 @@ fn post_side(
                 kept: Vec::new(),
                 named: Vec::new(),
                 named_more: [0; 3],
+                imports: Vec::new(),
                 made: Vec::new(),
                 fixed: Vec::new(),
                 rebuilt: RebuiltOutput::default(),

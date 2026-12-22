@@ -323,6 +323,7 @@ fn verify(
             image: PostImage::Overlay(overlay.0),
         }),
         files: None,
+        base_image: None,
     };
     let run = pool::run_with(
         store,
@@ -444,6 +445,26 @@ fn guard_g1(input: &CheckInput<'_>) -> Result<(), CommandError> {
     }
 }
 
+/// The effective declaration published to workers, including the origin
+/// of changed keys. Even a caller-supplied subset is bound to the set.
+fn check_declaration(input: &CheckInput<'_>) -> Result<Option<(Digest, Declared)>, CommandError> {
+    let store = input.store;
+    let set = input.set;
+    Ok(match (&input.declared, set.state) {
+        (_, SetState::Refused) => None,
+        // A supplied list may narrow the edit set. It must never turn
+        // its remaining site declarations into whole-entity exemptions.
+        (Some((_, d)), _) if !d.changed().is_empty() && !d.site_scoped() => {
+            let scoped = d.clone().at_edit_sites();
+            let id =
+                store.publish_declared(&scoped.to_bytes()).map_err(|e| store_error(store, &e))?;
+            Some((id, scoped))
+        }
+        (Some(d), _) => Some(d.clone()),
+        (None, _) => derived_declared(store, set, input.transform)?,
+    })
+}
+
 /// The result `check` stores (`spec/edits.md` §8.5): the request's ids
 /// and options, and what conclude decided over the run.
 fn stored_result(
@@ -535,11 +556,7 @@ pub fn check(
     let store = input.store;
     let set = input.set;
     guard_g1(input)?;
-    let declared = match (&input.declared, set.state) {
-        (_, SetState::Refused) => None,
-        (Some(d), _) => Some(d.clone()),
-        (None, _) => derived_declared(store, set, input.transform)?,
-    };
+    let declared = check_declaration(input)?;
     record.declared = declared.as_ref().map(|d| d.0);
 
     let mut overlay: Option<(Digest, Overlay)> = None;

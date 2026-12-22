@@ -387,12 +387,17 @@ pub(crate) fn run_logged(
         .open(log)
         .map_err(|e| format!("cannot open {}: {e}", log.display()))?;
     let err = file.try_clone().map_err(|e| format!("cannot open {}: {e}", log.display()))?;
-    let status = cmd
-        .stdin(Stdio::null())
-        .stdout(file)
-        .stderr(err)
-        .status()
-        .map_err(|e| format!("cannot run {what}: {e}"))?;
+    let mut child = slip_exec::process::Child::spawn_command(
+        cmd,
+        slip_exec::process::Io {
+            stdin: Stdio::null(),
+            stdout: Stdio::from(file),
+            stderr: Stdio::from(err),
+        },
+        &slip_exec::process::Limits::default(),
+    )
+    .map_err(|e| format!("cannot run {what}: {e}"))?;
+    let status = child.wait().map_err(|e| format!("cannot run {what}: {e}"))?;
     if status.success() {
         return Ok(());
     }
@@ -784,45 +789,57 @@ pub fn render_list(corpora: &[Corpus]) -> String {
     o
 }
 
+/// Default bound `xtask corpus` waits after forwarding `SIGTERM`/`SIGINT` to a
+/// child process group before escalating to `SIGKILL` (WP-524). Exceeds
+/// `slip`'s own 15 s signal cleanup bound so `slip` finishes returning its
+/// jobserver tokens and releasing `<store>/lock` cleanly.
+pub const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Optional test override (in milliseconds) for [`STOP_GRACE`].
+pub const STOP_GRACE_MS_ENV: &str = "SLIP_CORPUS_STOP_GRACE_MS";
+
+/// Active stop grace: `$SLIP_CORPUS_STOP_GRACE_MS` when set to a valid
+/// millisecond count, else [`STOP_GRACE`].
+pub fn stop_grace() -> std::time::Duration {
+    std::env::var(STOP_GRACE_MS_ENV)
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map_or(STOP_GRACE, std::time::Duration::from_millis)
+}
+
 /// `cargo xtask corpus …` for the repository at `repo`.
 pub fn main(repo: &Path, args: &[String]) -> ExitCode {
-    if args.first().map(String::as_str) == Some("rename") {
-        return rename::main(repo, &args[1..]);
-    }
-    if args.first().map(String::as_str) == Some("survey") {
-        return survey::main(repo, &args[1..]);
-    }
-    if args.first().map(String::as_str) == Some("migrate") {
-        return migrate::main(repo, &args[1..]);
-    }
-    if args.first().map(String::as_str) == Some("migrate-plot") {
-        return migrate_plot::main(repo, &args[1..]);
-    }
-    if args.first().map(String::as_str) == Some("script") {
-        return script::main(repo, &args[1..]);
-    }
-    if args.first().map(String::as_str) == Some("support-tests") {
-        return support_tests::main(repo, &args[1..]);
-    }
-    if args.first().map(String::as_str) == Some("target") {
-        return targets::main(repo, &args[1..]);
-    }
-    match run(repo, args, std::env::var_os("SLIP_CORPUS_DIR").as_deref(), std::env::var_os("PATH"))
-    {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(Failure::Usage(e)) => {
-            eprintln!("xtask corpus: {e}\n{USAGE}");
-            ExitCode::from(2)
-        }
-        Err(Failure::Jobserver(e)) => {
-            eprintln!("xtask corpus: {e}");
-            ExitCode::from(2)
-        }
-        Err(Failure::Error(e)) => {
-            eprintln!("xtask corpus: {e}");
-            ExitCode::from(1)
-        }
-    }
+    slip_exec::signals::install_forwarding(stop_grace(), "xtask corpus", Box::new(|_| {}));
+    let code = match args.first().map(String::as_str) {
+        Some("rename") => rename::main(repo, &args[1..]),
+        Some("survey") => survey::main(repo, &args[1..]),
+        Some("migrate") => migrate::main(repo, &args[1..]),
+        Some("migrate-plot") => migrate_plot::main(repo, &args[1..]),
+        Some("script") => script::main(repo, &args[1..]),
+        Some("support-tests") => support_tests::main(repo, &args[1..]),
+        Some("target") => targets::main(repo, &args[1..]),
+        _ => match run(
+            repo,
+            args,
+            std::env::var_os("SLIP_CORPUS_DIR").as_deref(),
+            std::env::var_os("PATH"),
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(Failure::Usage(e)) => {
+                eprintln!("xtask corpus: {e}\n{USAGE}");
+                ExitCode::from(2)
+            }
+            Err(Failure::Jobserver(e)) => {
+                eprintln!("xtask corpus: {e}");
+                ExitCode::from(2)
+            }
+            Err(Failure::Error(e)) => {
+                eprintln!("xtask corpus: {e}");
+                ExitCode::from(1)
+            }
+        },
+    };
+    slip_exec::signals::finish(code)
 }
 
 enum Failure {
