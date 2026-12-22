@@ -523,6 +523,7 @@ pub struct MigrateRunArgs {
     pub judge_rounds: u64,
     pub site_ladders: bool,
     pub judged_control: bool,
+    pub retreat_pin_cap: Option<u64>,
     pub ladder_ledger: Option<PathBuf>,
     pub no_old_spelling_aliases: bool,
     pub no_namespace_anchors: bool,
@@ -1575,6 +1576,9 @@ fn with_pass_default(args: &[OsString]) -> Vec<OsString> {
 
 fn ladder_options(values: &Values) -> Result<(bool, Option<PathBuf>, u64, u64), UsageError> {
     let site_ladders = values.flag("--site-ladders") || values.flag("--judged-control");
+    if values.one("--retreat-pin-cap").is_some() && !values.flag("--judged-control") {
+        return usage("`--retreat-pin-cap` requires `--judged-control`");
+    }
     let ladder_ledger = values.one("--ladder-ledger").map(PathBuf::from);
     if ladder_ledger.is_some() && !site_ladders {
         return usage("`--ladder-ledger` requires `--site-ladders`");
@@ -1614,6 +1618,7 @@ const MIGRATE_OPTIONS: &[&str] = &[
     "--residue-budget",
     "--passes",
     "--judge-rounds",
+    "--retreat-pin-cap",
     "--site-ladders",
     "--judged-control",
     "--ladder-ledger",
@@ -1688,6 +1693,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         judge_rounds,
         site_ladders,
         judged_control: values.flag("--judged-control"),
+        retreat_pin_cap: values.number("--retreat-pin-cap", 0)?,
         ladder_ledger,
         no_old_spelling_aliases,
         no_namespace_anchors,

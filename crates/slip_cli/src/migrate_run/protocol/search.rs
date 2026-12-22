@@ -80,11 +80,41 @@ pub fn run<D: Driver>(
         search.forward(&mut control)?;
         // A failed retry invalidates the trial, never the earlier whole
         // judgment. Only that control can supply the retreat's input.
-        search.retreat(&mut control)?;
+        search.retreat(&mut control, true)?;
         search.out.control = Some(control);
     } else {
         search.out.failure_readers = search.readers;
     }
+    if search.out.stop != Stop::Published {
+        search.out.states.push(State::Stopped);
+    }
+    Ok(search.out)
+}
+
+/// Continue on the map selected by tier 2. Never replay forward
+/// generations or reuse judgments from another map.
+pub fn resume_files<D: Driver>(
+    driver: &mut D,
+    mut out: Outcome<D::Image, D::Evidence>,
+    budget: u64,
+) -> ResultOf<D> {
+    let mut control = out.control.take().expect("pin trial requires a control");
+    if out.states.last() == Some(&State::Stopped) {
+        out.states.pop();
+    }
+    let mut search = Search {
+        advertised: driver.identity(&control.image),
+        driver,
+        readers: control.judgment.readers.keys().copied().collect(),
+        budget,
+        reserve: 1,
+        cache: BTreeMap::from([(control.id, Rc::clone(&control.judgment))]),
+        observed: BTreeSet::new(),
+        compounds: vec![],
+        out,
+    };
+    search.retreat(&mut control, false)?;
+    search.out.control = Some(control);
     if search.out.stop != Stop::Published {
         search.out.states.push(State::Stopped);
     }

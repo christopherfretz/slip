@@ -18,6 +18,8 @@ pub(super) struct Measured {
     pub(super) ready: bool,
     pub(super) requests: Requests,
     pub(super) declared_id: Digest,
+    pub(super) generated: BTreeMap<protocol::Digest, pins::Generated>,
+    pub(super) unit_votes: BTreeMap<Digest, BTreeSet<Digest>>,
 }
 
 struct Comparison {
@@ -148,17 +150,7 @@ impl Engine<'_, '_> {
             if whole {
                 refuted = record_bindings(p, image, &checked, &base_readers, &mut blame);
             }
-            p.survey.alias_slots = p.trials.alias_slots();
-            blame.attribute(
-                &p.survey,
-                overlay,
-                &p.ladders,
-                &self.movers,
-                &verdict,
-                &report,
-                &evidence,
-            );
-            p.splits.clone_from(&blame.splits);
+            attribute(p, overlay, &self.movers, &verdict, &report, &evidence, &mut blame);
         }
         let mut ready = whole
             && gate(
@@ -204,9 +196,12 @@ impl Engine<'_, '_> {
         }
         let frame = Frame::cached(p, &self.initial);
         share_inputs(&mut readers, &mut self.input_sets);
+        let generated = pins::Generated::record(&evidence.diagnosed, &p.survey);
         let evidence = placement(evidence);
         let evidence = Measured {
             frame,
+            generated,
+            unit_votes: votes(&mut blame),
             failures: blame.failures,
             refutations: blame.refutations,
             verdict,
@@ -218,6 +213,27 @@ impl Engine<'_, '_> {
         };
         Ok(protocol::Judgment { evidence, readers })
     }
+}
+
+fn attribute(
+    p: &mut Projection,
+    overlay: &Overlay,
+    movers: &BTreeSet<Digest>,
+    verdict: &publication::Verdict,
+    report: &Report,
+    evidence: &Evidence,
+    blame: &mut blame::Round,
+) {
+    p.survey.alias_slots = p.trials.alias_slots();
+    blame.attribute(&p.survey, overlay, &p.ladders, movers, verdict, report, evidence);
+    p.splits.clone_from(&blame.splits);
+}
+
+fn votes(blame: &mut blame::Round) -> BTreeMap<Digest, BTreeSet<Digest>> {
+    std::mem::take(&mut blame.declarations)
+        .into_iter()
+        .filter_map(|(key, sig)| blame.units.contains_key(&key).then_some((key, sig.readers)))
+        .collect()
 }
 
 fn record_bindings(

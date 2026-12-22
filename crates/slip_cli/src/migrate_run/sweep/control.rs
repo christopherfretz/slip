@@ -5,7 +5,9 @@ use crate::migrate_run::protocol;
 use protocol::{Delta, Unit};
 use std::rc::Rc;
 mod compare;
+mod pins;
 mod prepare;
+pub(super) use pins::Paused;
 mod proposals;
 pub(in crate::migrate_run) mod retreat_report;
 use compare::Measured;
@@ -126,6 +128,7 @@ struct Engine<'a, 'b> {
     movers: BTreeSet<Digest>,
     owned: BTreeSet<Digest>,
     retreat_report: retreat_report::Report,
+    pins: pins::Queue,
     counts: Counts,
     judges: u64,
     discovered: BTreeMap<Digest, BTreeSet<Digest>>,
@@ -186,6 +189,9 @@ impl protocol::Driver for Engine<'_, '_> {
         self.site_offers(c)
     }
 
+    fn queue_pins(&mut self, answer: &protocol::Judgment<Measured>, _sites: &[Unit]) -> bool {
+        self.start_pins(answer)
+    }
     fn keep_retreat(&mut self) {
         self.retreat_report.keep();
     }
@@ -232,6 +238,27 @@ impl protocol::Driver for Engine<'_, '_> {
     }
 }
 
+impl Engine<'_, '_> {
+    fn forward(&mut self, first: Prepared) -> Result<protocol::Outcome<Prepared, Measured>> {
+        protocol::run(
+            self,
+            first,
+            self.basis.selected.iter().map(|o| o.id.0).collect(),
+            self.basis.args.judge_rounds,
+            6,
+        )
+    }
+}
+
+fn complete_map(basis: &Basis<'_>, driver: &mut Driver, err: &mut dyn Write) -> Result<bool> {
+    Ok(basis.selected.len() == basis.plan.observers.len()
+        && basis
+            .tracks
+            .iter()
+            .all(|t| t.round0_status == Status::Ok && t.final_map_failure().is_none())
+        && basis.pre_image_gaps(driver, err)?.is_empty())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
     mut p: Projection,
@@ -246,13 +273,9 @@ pub(super) fn run(
 ) -> Result<Outcome> {
     let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
     let owned: BTreeSet<_> = movers.iter().chain(&plan.stayer_units).copied().collect();
-    let complete = basis.selected.len() == basis.plan.observers.len()
-        && basis
-            .tracks
-            .iter()
-            .all(|t| t.round0_status == Status::Ok && t.final_map_failure().is_none())
-        && basis.pre_image_gaps(driver, err)?.is_empty();
+    let complete = complete_map(basis, driver, err)?;
     let counts = Counts { joined: p.ladders.sites.len() as u64, ..Counts::default() };
+    let pause = p.trace.pin_retreat.take();
     let mut engine = Engine {
         initial: Rc::new(p.ladders.sites.clone()),
         input_sets: BTreeMap::new(),
@@ -266,35 +289,43 @@ pub(super) fn run(
         movers,
         owned: owned.clone(),
         retreat_report: retreat_report::Report::default(),
+        pins: pins::Queue::default(),
         counts,
         judges: 0,
         discovered: BTreeMap::new(),
         changes: BTreeMap::new(),
     };
-    let first = engine.prepare(Some(first_id))?;
-    let Some(first) = first.filter(|_| complete) else {
-        let why = if complete { "pass_abandoned" } else { "incomplete_verification" };
-        let counts = engine.counts;
-        return Ok(Outcome::Done(Box::new(p.finish(
-            None,
-            why,
-            counts,
-            None,
-            None,
-            context.table,
-            &owned,
-            0,
-            1,
-            vec![],
-        ))));
+    let mut result = if let Some(state) = pause {
+        match engine.resume_pins(*state, complete)? {
+            pins::Next::Replan(state, keys) => return Ok(engine.pause(*state, keys)),
+            pins::Next::Finish(state) => {
+                protocol::resume_files(&mut engine, *state, basis.args.judge_rounds)?
+            }
+        }
+    } else {
+        let first = engine.prepare(Some(first_id))?;
+        let Some(first) = first.filter(|_| complete) else {
+            let why = if complete { "pass_abandoned" } else { "incomplete_verification" };
+            let counts = engine.counts;
+            return Ok(Outcome::Done(Box::new(p.finish(
+                None,
+                why,
+                counts,
+                None,
+                None,
+                context.table,
+                &owned,
+                0,
+                1,
+                vec![],
+            ))));
+        };
+        let result = engine.forward(first)?;
+        if let Some(keys) = engine.pins.target() {
+            return Ok(engine.pause(result, keys));
+        }
+        result
     };
-    let mut result = protocol::run(
-        &mut engine,
-        first,
-        basis.selected.iter().map(|o| o.id.0).collect(),
-        basis.args.judge_rounds,
-        6,
-    )?;
     let mut report = protocol::report(&result);
     let Engine { counts, judges, mut retreat_report, .. } = engine;
     if let Some(c) = &result.control {

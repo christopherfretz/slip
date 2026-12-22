@@ -1,0 +1,188 @@
+//! The family is decided by one comparison of the complete replanned image.
+use super::wp438_judge::run_with_options;
+use super::wp463_ladders::{report, rows};
+use super::*;
+
+fn tier(summary: &Value) -> &Value {
+    report(summary).get("judged_control").unwrap().get("retreat").unwrap()
+}
+
+fn operators(tag: &str, header: &str, cap: &str) -> (Value, String) {
+    run_operators(
+        tag,
+        header,
+        &["--judged-control", "--no-old-spelling-aliases", "--retreat-pin-cap", cap],
+    )
+}
+
+fn run_operators(tag: &str, header: &str, options: &[&str]) -> (Value, String) {
+    let root = test_root(tag);
+    let main = r#"#include "foo.h"
+namespace legacy { int spare; }
+#define DROP(...)
+#define XX(x) DROP(prefix_ ## x) x
+int main(){return sizeof(XX(legacy::T));}
+"#;
+    let readers = [0, 1, 2]
+        .map(|i| format!("#include \"foo.h\"\nbool check{i}(legacy::T a){{ return a == a; }}\n"));
+    let s = run_with_options(
+        &root,
+        "12",
+        main,
+        "",
+        &[
+            ("foo.h", header),
+            ("b0.cpp", &readers[0]),
+            ("b1.cpp", &readers[1]),
+            ("b2.cpp", &readers[2]),
+        ],
+        options,
+    );
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    (s, patch)
+}
+
+const OP: &str = "namespace legacy { struct T {}; }\nnamespace legacy { inline bool operator==(T,T){return true;} }\n";
+
+fn check_two(s: &Value, patch: &str) {
+    let t = tier(s);
+    let [family] = rows(t, "tier2") else { panic!("{t:?}") };
+    assert_eq!(get_str(family, "decision"), Some("kept"), "{t:?}");
+    assert_eq!(rows(family, "keys").len(), 2);
+    assert_eq!(rows(family, "keys"), rows(s.get("sides").unwrap(), "stayers"));
+    assert!(rows(family, "regressed").is_empty());
+    assert_eq!(get_str(s, "stop_reason"), Some("refusal_free"));
+    assert!(rows(t.get("tier3").unwrap(), "readers").is_empty());
+    assert!(
+        patch.contains("+namespace acme { int spare; }") && !patch.contains("operator=="),
+        "{patch}"
+    );
+}
+
+#[test]
+fn wp552_type_and_operator_stay_in_one_trial() {
+    let (summary, patch) = operators("wp552-operator", OP, "2");
+    check_two(&summary, &patch);
+}
+
+#[test]
+fn wp552_hidden_friend_never_splits() {
+    let (summary, patch) = operators(
+        "wp552-friend",
+        "namespace legacy { struct T {friend bool operator==(T,T){return true;}}; }\n",
+        "2",
+    );
+    check_two(&summary, &patch);
+    assert_eq!(get_u64(&summary, "judge_rounds"), Some(2));
+    assert_eq!(rows(&summary, "units").len(), 4);
+}
+
+#[test]
+fn wp552_hidden_friend_old_driver_is_unchanged() {
+    let (summary, patch) = run_operators(
+        "wp552-old-friend",
+        "namespace legacy { struct T {friend bool operator==(T,T){return true;}}; }\n",
+        &["--site-ladders", "--no-old-spelling-aliases"],
+    );
+    assert_eq!(get_u64(&summary, "judge_rounds"), Some(2));
+    assert_eq!(rows(&summary, "units").len(), 4);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert!(patch.contains("+namespace acme { int spare; }") && !patch.contains("operator=="));
+}
+
+#[test]
+fn wp552_decline_the_whole_family_above_cap() {
+    let (summary, _) = operators("wp552-cap", OP, "1");
+    let t = tier(&summary);
+    let [family] = rows(t, "tier2") else { panic!("{t:?}") };
+    assert_eq!(get_str(family, "decision"), Some("closure_over_cap"));
+    assert_eq!(get_u64(family, "size"), Some(2));
+    assert_eq!(family.get("verify_round"), Some(&Value::Null));
+    assert_eq!(rows(t.get("tier3").unwrap(), "readers").len(), 1);
+}
+
+#[test]
+fn wp552_relocated_declaration_grows_once_on_the_new_diagnostic() {
+    let root = test_root("wp552-location");
+    let src = r#"#include "dep/fix.h"
+#define DROP(...)
+#define XX(x) DROP(prefix_ ## x) x
+namespace legacy { struct T {}; inline int aux(){return 3;} }
+namespace legacy { template<class A> int g(A a){ XX(T) t; return fx(a);} template int g<int>(int); }
+namespace legacy { int spare(){return 4;} }
+"#;
+    let dep = "namespace legacy { extern \"C\" inline int fx(int x){return x;} }\n";
+    let s = run_with_options(
+        &root,
+        "12",
+        src,
+        "",
+        &[("dep/fix.h", dep)],
+        &["--judged-control", "--retreat-pin-cap", "2"],
+    );
+    let t = tier(&s);
+    let [first, grown] = rows(t, "tier2") else { panic!("{t:?}") };
+    assert_eq!(get_u64(first, "size"), Some(1));
+    assert_eq!(get_str(first, "decision"), Some("regression"));
+    assert_eq!(get_u64(grown, "size"), Some(2));
+    assert_eq!(get_str(grown, "decision"), Some("kept"));
+    assert_eq!(grown.get("grown"), Some(&Value::Bool(true)));
+    assert_eq!(rows(s.get("sides").unwrap(), "movers").len(), 2);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert_eq!(patch.len(), 467, "{patch}");
+}
+
+fn generated(tag: &str, header: &str, generated: &str, main: &str, cause: &str) {
+    let root = test_root(tag);
+    let rebuilt = root.join("src/gen.inc");
+    let s = run_with_options(
+        &root,
+        "12",
+        main,
+        "",
+        &[("def.h", header), ("gen.inc", generated)],
+        &[
+            "--judged-control",
+            "--no-old-spelling-aliases",
+            "--retreat-pin-cap",
+            "8",
+            "--rebuilt",
+            rebuilt.to_str().unwrap(),
+        ],
+    );
+    let t = tier(&s);
+    assert!(
+        rows(t, "tier2")
+            .iter()
+            .any(|event| rows(event, "causes").contains(&Value::Str(cause.into()))),
+        "{t:?}"
+    );
+    assert_eq!(get_str(&s, "stop_reason"), Some("refusal_free"), "{t:?}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(
+        patch.contains("+namespace acme { int spare; }") && !patch.contains("+++ gen.inc"),
+        "{patch}"
+    );
+}
+
+#[test]
+fn wp552_generated_definition_keeps_the_enum_in_scope() {
+    generated(
+        "wp552-definition",
+        "namespace legacy::cpu { enum Features { AES }; struct Info { int n; }; Info get(); }\nnamespace legacy { int spare; }\n",
+        "legacy::cpu::Info legacy::cpu::get() { return {AES}; }\n",
+        "#include \"def.h\"\n#include \"gen.inc\"\n",
+        "uneditable_declaration",
+    );
+}
+
+#[test]
+fn wp552_generated_opening_keeps_both_parts_of_the_namespace() {
+    generated(
+        "wp552-opening",
+        "namespace legacy::ops { using ID = unsigned; ID f(); }\nnamespace legacy { int spare; }\n",
+        "namespace legacy { namespace ops { enum { first }; } }\nusing namespace legacy;\nops::ID ops::f(){return first;}\n",
+        "#include \"def.h\"\n#include \"gen.inc\"\n",
+        "uneditable_namespace_opening",
+    );
+}

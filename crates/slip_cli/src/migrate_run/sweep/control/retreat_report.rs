@@ -11,6 +11,7 @@ use std::io::Write;
 #[derive(Default)]
 pub(super) struct Report {
     control: Option<Value>,
+    pub(super) pins: Vec<Value>,
     tier3: Option<Value>,
     kept: Option<Value>,
     offers: BTreeMap<super::Delta, Vec<Value>>,
@@ -172,6 +173,7 @@ impl Report {
             ("published", movement(moved, owned)),
             ("published_image", Value::Bool(published)),
             ("tier1", Value::Array(self.sites)),
+            ("tier2", Value::Array(self.pins)),
             ("tier3", tier3),
         ]);
         fields.push(("retreat".into(), retreat));
@@ -217,6 +219,18 @@ pub(in crate::migrate_run) fn text(out: &mut dyn Write, report: &Value) {
                 field(row, "text")
             );
         }
+    }
+    for row in rows(retreat, "tier2") {
+        let _ = writeln!(
+            out,
+            "retreat tier=2 decision={} keys={} cap={} requesters={} regressed={} not_reapplied={}",
+            field(row, "decision"),
+            count(row, "size"),
+            count(row, "cap"),
+            rows(row, "requesters").len(),
+            rows(row, "regressed").len(),
+            rows(row, "not_reapplied").len()
+        );
     }
     if let Some(tier) = retreat.get("tier3") {
         let kept = tier.get("kept").and_then(Value::as_bool).unwrap_or(false);

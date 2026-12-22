@@ -7434,6 +7434,9 @@ fn check_ladder_harness(control: bool) {
             "--judge-rounds",
             "7",
         ]);
+        if control {
+            flags.extend(strs(&["--retreat-pin-cap", "13"]));
+        }
         if !target {
             flags.push("--no-old-spelling-aliases".into());
         }
@@ -7475,6 +7478,7 @@ fn check_ladder_harness(control: bool) {
         let cmd = args.lines().find(|l| l.starts_with("migrate run ")).unwrap();
         assert_eq!(cmd.contains(" --no-old-spelling-aliases"), !target, "{cmd}");
         assert_eq!(cmd.contains(" --judged-control"), control);
+        assert_eq!(cmd.contains(" --retreat-pin-cap 13"), control);
         assert!(cmd.contains(" --site-ladders") && cmd.contains(" --judge-rounds 7"), "{cmd}");
         let aliases =
             format!("old_spelling_aliases={target} alias_count={}", if target { 3 } else { 0 });
@@ -7516,6 +7520,9 @@ fn wp463_judge_budget_and_switch_are_checked_in_either_order() {
         "--judge-rounds 1 --judge-rounds 2",
         "--site-ladders --site-ladders",
         "--judged-control --judged-control",
+        "--retreat-pin-cap 1",
+        "--judged-control --retreat-pin-cap -1",
+        "--judged-control --retreat-pin-cap 1 --retreat-pin-cap 2",
         "--no-old-spelling-aliases",
         "--site-ladders --no-old-spelling-aliases --no-old-spelling-aliases",
         "--site-ladders --judge-rounds 0",

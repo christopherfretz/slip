@@ -46,7 +46,7 @@ pub const HISTORY_DIR: &str = "bench/history/targets";
 
 pub const USAGE: &str = "\
 usage: cargo xtask corpus target list
-       cargo xtask corpus target run <target> [--site-ladders] [--judged-control] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>] [--plan-only] [--no-tests] [--keep] [-j <n>]
+       cargo xtask corpus target run <target> [--site-ladders] [--judged-control [--retreat-pin-cap <n>]] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>] [--plan-only] [--no-tests] [--keep] [-j <n>]
                [--slip <path>] [--verify-timeout <seconds>] [--history-dir <dir>]
                [--test-timeout <seconds>] [--fresh-baseline] [--assert-flatten-i4]
        cargo xtask corpus target sweep --tier <tier> [-j <n>] [--slip <path>]
@@ -1103,6 +1103,7 @@ pub struct RunOptions {
     pub plan_only: bool,
     pub site_ladders: bool,
     pub judged_control: bool,
+    pub retreat_pin_cap: Option<u64>,
     pub no_old_spelling_aliases: bool,
     pub passes: Option<u64>,
     pub judge_rounds: Option<u64>,
@@ -1150,6 +1151,9 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
                 o.passes =
                     Some(if bare_passes { 2 } else { migrate::parse_limit(arg, &value()?, 1)? });
             }
+            "--retreat-pin-cap" if o.retreat_pin_cap.is_none() => {
+                o.retreat_pin_cap = Some(migrate::parse_limit(arg, &value()?, 0)?);
+            }
             "--judge-rounds" if o.judge_rounds.is_none() => {
                 o.judge_rounds = Some(migrate::parse_limit(arg, &value()?, 0)?);
             }
@@ -1176,6 +1180,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             | "--judged-control"
             | "--no-old-spelling-aliases"
             | "--passes"
+            | "--retreat-pin-cap"
             | "--judge-rounds"
             | "--plan-only"
             | "--no-tests"
@@ -1193,6 +1198,9 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             a if o.target.is_empty() => a.clone_into(&mut o.target),
             a => return Err(format!("unexpected argument `{a}`")),
         }
+    }
+    if o.retreat_pin_cap.is_some() && !o.judged_control {
+        return Err("--retreat-pin-cap requires --judged-control".into());
     }
     o.site_ladders |= o.judged_control;
     if o.no_old_spelling_aliases && !o.site_ladders {
@@ -1375,6 +1383,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         residue_budget: t.residue_budget,
         site_ladders: o.site_ladders,
         judged_control: o.judged_control,
+        retreat_pin_cap: o.retreat_pin_cap,
         no_old_spelling_aliases: o.no_old_spelling_aliases,
         passes: o.passes,
         judge_rounds: o.judge_rounds,

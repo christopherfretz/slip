@@ -28,11 +28,19 @@ use crate::verify_diagnostics::{Diagnostic, Diagnostics as Evidence, Kind};
 
 type DirectivePaths = BTreeMap<(Vec<u8>, u64), BTreeSet<Vec<Vec<u8>>>>;
 
+#[derive(Default)]
+pub(super) struct GeneratedUnits {
+    pub declarations: BTreeSet<Digest>,
+    pub referenced: BTreeSet<Digest>,
+    pub openings: BTreeSet<Vec<Vec<u8>>>,
+}
+
 /// Facts from the adopted survey, including unchanged files omitted from
 /// the overlay. A declaration note can name a unit even when its name
 /// needed no edit. Only Kiln's declaration records supply that relation.
 #[derive(Default)]
 pub(super) struct Survey {
+    pub generated: BTreeMap<Vec<u8>, GeneratedUnits>,
     pub stringized: BTreeMap<(Vec<u8>, u64), BTreeSet<Site>>,
     pub directives: DirectivePaths,
     pub alias_slots: BTreeSet<Site>,
@@ -73,17 +81,33 @@ impl Survey {
                         .insert(d.nominated);
                 }
             }
+            let mut generated =
+                if let Some(row) = blob.row(slip_model::migrate::FACT_KIND_GENERATED) {
+                    let fact =
+                        slip_model::migrate::GeneratedFact::from_bytes(row).map_err(malformed)?;
+                    let recorded = self.generated.entry(blob.file.clone()).or_default();
+                    recorded.referenced.extend(fact.referenced_keys);
+                    Some(recorded)
+                } else {
+                    None
+                };
             if let Some(row) = blob.row(FACT_KIND_MEMBERS) {
                 let members = self.members.entry(blob.file.clone()).or_default();
                 for opening in MembersFact::from_bytes(row).map_err(malformed)?.openings {
                     if let Some((lo, hi)) = opening.name {
                         self.openings.insert(super::sweep::site(&blob.file, lo, hi));
                     }
+                    if let Some(recorded) = generated.as_mut() {
+                        recorded.openings.insert(opening.namespace_path);
+                    }
                     members.extend(opening.members);
                 }
             }
             if let Some(row) = blob.row(FACT_KIND_ROOT_ENTITIES) {
                 for e in RootEntitiesFact::from_bytes(row).map_err(malformed)?.entities {
+                    if let Some(recorded) = generated.as_mut() {
+                        recorded.declarations.insert(e.unit);
+                    }
                     self.units.entry(e.key).or_default().insert(e.unit);
                 }
             }

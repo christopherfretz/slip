@@ -20,8 +20,10 @@ struct Candidate<D: Driver> {
 }
 
 impl<D: Driver> Search<'_, D> {
-    pub(super) fn retreat(&mut self, base: &mut Current<D>) -> Result<(), D::Error> {
-        self.out.states.push(State::Retreat);
+    pub(super) fn retreat(&mut self, base: &mut Current<D>, start: bool) -> Result<(), D::Error> {
+        if start {
+            self.out.states.push(State::Retreat);
+        }
         self.out.failure_readers = base.rejected();
         let mut remaining = base.rejected();
         if !remaining.is_empty() && self.out.judgments < self.budget {
@@ -29,16 +31,23 @@ impl<D: Driver> Search<'_, D> {
             let mut kept = Vec::<Repair>::new();
             let mut best = None;
             let mut units = Vec::new();
-            if self.out.judgments + 1 < self.budget {
+            if start && self.out.judgments + 1 < self.budget {
                 for u in self.driver.site_retreat(base) {
                     Ledger::merge(&mut units, u);
                 }
             }
             let sites: Vec<_> = units.into_iter().map(Repair::Site).collect();
-            // Tier 2, family-closed pins, belongs between these two trials.
+
             for (stage, reserve) in [("site", 1), ("file", 0)] {
                 if remaining.is_empty() {
                     break;
+                }
+                if start
+                    && stage == "file"
+                    && self.out.judgments + 1 < self.budget
+                    && self.pause_for_pins(base, &mut best, &kept)
+                {
+                    return Ok(());
                 }
                 let batch: Vec<Repair> = if reserve == 1 {
                     Vec::clone(&sites)
@@ -109,6 +118,30 @@ impl<D: Driver> Search<'_, D> {
         self.out.states.push(State::Publish);
         self.out.stop = Stop::Published;
         Ok(())
+    }
+
+    fn pause_for_pins(
+        &mut self,
+        base: &mut Current<D>,
+        best: &mut Option<Candidate<D>>,
+        kept: &[Repair],
+    ) -> bool {
+        let current = best.as_ref().map_or(&base.judgment, |c: &Candidate<D>| &c.judgment);
+        let accepted: Vec<_> = kept
+            .iter()
+            .filter_map(|r| match r {
+                Repair::Site(u) => Some(u.clone()),
+                Repair::File(_) => None,
+            })
+            .collect();
+        if self.driver.queue_pins(current, &accepted) {
+            if let Some(c) = best.take() {
+                replace(base, c.image, c.id, c.judgment);
+                base.accepted.extend(accepted.into_iter().map(|u| u.deltas));
+            }
+            return true;
+        }
+        false
     }
 
     fn try_retreat(

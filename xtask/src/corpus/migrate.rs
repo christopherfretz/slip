@@ -45,7 +45,7 @@ pub const USAGE: &str = "\
 usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--unobserved <path>]… [--only <substring>]… [--max-rounds <n>]
-               [--residue-budget <n>] [--site-ladders] [--judged-control] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>] [-j <n>] [--slip <path>]
+               [--residue-budget <n>] [--site-ladders] [--judged-control [--retreat-pin-cap <n>]] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>] [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--assert-flatten-i4] [--keep]";
 
 /// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1). WP-295
@@ -110,6 +110,7 @@ pub struct Options {
     pub residue_budget: u64,
     pub site_ladders: bool,
     pub judged_control: bool,
+    pub retreat_pin_cap: Option<u64>,
     pub no_old_spelling_aliases: bool,
     pub passes: Option<u64>,
     pub judge_rounds: Option<u64>,
@@ -512,6 +513,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut residue_budget: Option<u64> = None;
     let mut site_ladders = false;
     let mut judged_control = false;
+    let mut retreat_pin_cap = None;
     let mut no_old_spelling_aliases = false;
     let mut passes = None;
     let mut judge_rounds = None;
@@ -545,6 +547,9 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--passes" if passes.is_none() => {
                 passes = Some(if bare_passes { 2 } else { parse_limit(arg, &value()?, 1)? });
             }
+            "--retreat-pin-cap" if retreat_pin_cap.is_none() => {
+                retreat_pin_cap = Some(parse_limit(arg, &value()?, 0)?);
+            }
             "--judge-rounds" if judge_rounds.is_none() => {
                 judge_rounds = Some(parse_limit(arg, &value()?, 0)?);
             }
@@ -576,6 +581,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             | "--judged-control"
             | "--no-old-spelling-aliases"
             | "--passes"
+            | "--retreat-pin-cap"
             | "--judge-rounds"
             | "--from"
             | "--to"
@@ -592,6 +598,9 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
         }
     }
 
+    if retreat_pin_cap.is_some() && !judged_control {
+        return Err("--retreat-pin-cap requires --judged-control".into());
+    }
     site_ladders |= judged_control;
     if no_old_spelling_aliases && !site_ladders {
         return Err("--no-old-spelling-aliases requires --site-ladders".into());
@@ -618,6 +627,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             residue_budget: residue_budget.unwrap_or(0),
             site_ladders,
             judged_control,
+            retreat_pin_cap,
             no_old_spelling_aliases,
             passes,
             judge_rounds,
@@ -1211,6 +1221,9 @@ fn execute_run(
         m_args.push("--site-ladders".into());
         if opts.judged_control {
             m_args.push("--judged-control".into());
+            if let Some(cap) = opts.retreat_pin_cap {
+                m_args.extend(["--retreat-pin-cap".into(), cap.to_string().into()]);
+            }
         }
         if opts.no_old_spelling_aliases {
             m_args.push("--no-old-spelling-aliases".into());

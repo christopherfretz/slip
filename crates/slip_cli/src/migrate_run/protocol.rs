@@ -7,13 +7,14 @@ use std::rc::Rc;
 
 #[path = "protocol/search.rs"]
 mod search;
-pub use search::run;
+pub use search::{resume_files, run};
 #[path = "protocol/ledger.rs"]
 mod ledger;
 pub use ledger::{Decision, Ledger};
 #[path = "protocol/report.rs"]
 mod report;
 pub use report::report;
+pub(super) use report::unit_id;
 
 pub type Digest = [u8; 32];
 pub type UnitId = BTreeSet<Delta>;
@@ -160,6 +161,10 @@ pub trait Driver {
         readers: &Readers,
     ) -> Result<Option<Self::Image>, Self::Error>;
     fn keep_retreat(&mut self) {}
+    /// Suspend at a map boundary only when a trial fits before tier 3.
+    fn queue_pins(&mut self, _answer: &Judgment<Self::Evidence>, _sites: &[Unit]) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -362,6 +362,7 @@ struct Predecessor {
 
 #[derive(Default)]
 pub(super) struct Trace {
+    pin_retreat: Option<Box<control::Paused>>,
     // The latest rejected alternatives at a site waiting for a pin.
     // No cursor or repair decision reads this reporting state.
     unserved: BTreeMap<Site, Value>,

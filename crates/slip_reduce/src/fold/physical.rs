@@ -10,6 +10,8 @@ use slip_model::edits::TokenRange;
 use slip_model::migrate::{BarrierKind, HoldClass, HoldRow, ReadingFact};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod family;
+
 type ByExtent<T> = BTreeMap<Vec<u8>, BTreeMap<(u64, u64), T>>;
 type DirectiveRoutes = BTreeMap<Digest, BTreeSet<(Vec<u8>, u64)>>;
 type Links = BTreeMap<Digest, BTreeSet<Digest>>;

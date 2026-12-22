@@ -43,7 +43,7 @@ fn encode(e: &mut Encoder, d: &Delta) {
     }
 }
 
-fn unit_id(deltas: &UnitId) -> Value {
+pub(in crate::migrate_run) fn unit_id(deltas: &UnitId) -> Value {
     let mut e = Encoder::new();
     e.count(deltas.len());
     for d in deltas {
