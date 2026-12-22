@@ -183,10 +183,7 @@ impl Engine<'_, '_> {
             retry.map(|r| r.0),
         );
         if whole {
-            for o in self.basis.selected {
-                readers.entry(o.id.0).or_default();
-            }
-            ready &= readers.values().all(|r| r.accepted);
+            ready &= all_readers_accepted(self.basis, &mut readers);
             let id = Digest(image.id.overlay);
             record(&mut self.counts, &checked, round, cpu, id, &blame);
             p.blame.push(blame.json(round, &id, &checked, &report));
@@ -219,6 +216,16 @@ impl Engine<'_, '_> {
         };
         Ok(protocol::Judgment { evidence, readers })
     }
+}
+
+fn all_readers_accepted(
+    basis: &Basis<'_>,
+    readers: &mut BTreeMap<protocol::Digest, protocol::Reader>,
+) -> bool {
+    for o in basis.selected {
+        readers.entry(o.id.0).or_default();
+    }
+    readers.values().all(|r| r.accepted)
 }
 
 fn record_bindings(

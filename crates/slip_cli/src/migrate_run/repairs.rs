@@ -78,6 +78,22 @@ impl Wrap {
     }
 }
 
+fn covered_by_same_round_wrap(
+    wraps: &BTreeMap<Site, Wrap>,
+    pending: &BTreeMap<Digest, (Value, String)>,
+    r: &Range,
+    round: u64,
+    keys: &BTreeSet<Digest>,
+) -> bool {
+    !keys.is_empty()
+        && wraps.values().any(|w| {
+            w.round == round
+                && keys.is_subset(&w.closed)
+                && keys.iter().all(|k| pending.contains_key(k))
+                && w.contains(r)
+        })
+}
+
 pub(super) struct Choice {
     pub direct: BTreeSet<Digest>,
     pub kind: &'static str,
@@ -642,14 +658,7 @@ impl Trials {
             // Several diagnostics in one comparison can name the same
             // declaration and its definitions. A cut already enclosing this
             // site leaves no additional subject to repair until rejudged.
-            if !keys.is_empty()
-                && self.wraps.values().any(|w| {
-                    w.round == round
-                        && keys.is_subset(&w.closed)
-                        && keys.iter().all(|k| self.pending.contains_key(k))
-                        && w.contains(r)
-                })
-            {
+            if covered_by_same_round_wrap(&self.wraps, &self.pending, r, round, &keys) {
                 keys.clear();
                 for name in REPAIR_ORDER {
                     attempt(name, "covered_by_same_round_wrap");
