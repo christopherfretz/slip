@@ -392,3 +392,151 @@ fn wp511_banked_alias_survives_a_second_pass() {
         &patch,
     );
 }
+
+fn run_replay_discarded_alias(tag: &str) -> (case_scratch::Scratch, PathBuf, Value) {
+    let root = test_root(tag);
+    let declared = root.join("declared");
+    let rebuilt = root.join("src/gen.inc");
+    let wrap = "namespace acme { using S=int; }\n\
+                namespace legacy { struct S; int other(){return 0;} }\n\
+                int main(){return legacy::other();}\n";
+    let reader = |shadow: &str, with_gen: bool| {
+        let inc = if with_gen { "#include \"gen.inc\"\n" } else { "" };
+        format!(
+            "#include \"defs.h\"\nnamespace legacy {{ inline int* h(){{return nullptr;}} }}\n\
+             namespace sub {{ namespace acme {{{shadow}}}\n#include \"shared.h\"\n}}\n{inc}"
+        )
+    };
+    let result = run_with_options(
+        &root,
+        "5",
+        &reader("", true),
+        "",
+        &[
+            ("b.cpp", &reader("int h();", false)),
+            ("defs.h", "namespace legacy { template<class T> int f(T*){return 0;} }\n"),
+            (
+                "shared.h",
+                "#define FUN f\nstatic int use(){using namespace legacy; return FUN(legacy::h());}\n",
+            ),
+            ("gen.inc", "int gen_use(){return legacy::f((int*)0);}\n"),
+            ("replay.cpp", wrap),
+        ],
+        &[
+            "--site-ladders",
+            "--passes",
+            "2",
+            "--rebuilt",
+            rebuilt.to_str().unwrap(),
+            "--declared",
+            declared.to_str().unwrap(),
+        ],
+    );
+    (root, declared, result)
+}
+
+/// WP-511 (F5): `--site-ladders --passes 2` where pass 2 banks an
+/// `old_spelling_alias` that replay (`step_back`) subsequently discards.
+/// At publication, `rounds.last().site_ladders.aliases` must retain only
+/// published insertions (empty here), the discarded alias must be listed apart
+/// under `site_ladders.dropped_aliases` with its pass and replay, `passes[1]`
+/// must report `state: "stepped_back"`, and `alias_count` must equal the
+/// published `DECL` import pair count (0). Kills the call-site mutants on
+/// `retain_published_aliases` and the publication reconciliation mutant
+/// (`reconcile_published_aliases`).
+#[test]
+fn wp511_replay_discarded_alias_is_excluded_from_alias_count() {
+    let (root, declared, result) = run_replay_discarded_alias("wp511-replay-drop-alias");
+    let rounds = rounds_of(&result);
+    assert_eq!(rounds.len(), 2, "expected two passes: {result:?}");
+    assert!(
+        rows(rounds[0].get("site_ladders").unwrap(), "aliases").is_empty(),
+        "pass 1 (the surviving frame) must have no alias in its report: {rounds:?}"
+    );
+    let publishing = rounds[1].get("site_ladders").unwrap();
+    assert!(rounds[1].get("publication").is_some(), "round 2 carries publication: {rounds:?}");
+    assert!(
+        rows(publishing, "aliases").is_empty(),
+        "publishing round must not list replay-discarded alias in site_ladders.aliases: {publishing:?}"
+    );
+    let [dropped_alias] = rows(publishing, "dropped_aliases") else {
+        panic!("discarded alias must be listed apart in dropped_aliases: {publishing:?}");
+    };
+    assert_eq!(
+        get_str(dropped_alias, "text").map(str::trim),
+        Some("namespace legacy { using ::acme::f; }")
+    );
+    assert_eq!(get_u64(dropped_alias, "pass"), Some(2));
+    assert_eq!(get_u64(dropped_alias, "replay"), Some(1));
+    assert_eq!(get_str(dropped_alias, "action"), Some("step_back"));
+    let ins = dropped_alias.get("insertion").unwrap();
+    assert_eq!(get_str(ins, "slot"), Some("After/2"));
+    assert!(get_str(ins, "path").unwrap().ends_with("/defs.h"));
+    assert_eq!(rows(dropped_alias, "created").len(), 2);
+
+    let [pass1, pass2] = rows(&result, "passes") else {
+        panic!("expected two pass records: {result:?}");
+    };
+    assert_eq!(get_str(pass1, "state"), Some("banked"));
+    assert_eq!(get_str(pass2, "state"), Some("stepped_back"));
+
+    let [step] = rows(&result, "replays") else {
+        panic!("expected a single replay discarding pass 2 edits: {result:?}");
+    };
+    assert_eq!(get_str(step, "action"), Some("step_back"));
+    assert!(
+        rows(step, "dropped").iter().any(|row| {
+            let at = row.get("site").unwrap();
+            get_u64(row, "pass") == Some(2)
+                && get_str(at, "slot") == Some("After/2")
+                && get_str(at, "path").unwrap().ends_with("/defs.h")
+        }),
+        "replay must drop pass 2's defs.h alias insertion: {step:?}"
+    );
+    let decl_bytes = fs::read(&declared).unwrap();
+    let decl = Declared::from_bytes(&decl_bytes).unwrap();
+    let published_import_pairs = (decl.created().len() / 2) as u64;
+    assert_eq!(
+        published_import_pairs,
+        0,
+        "dropped alias keys must be absent from published DECL: {:?}",
+        decl.created()
+    );
+    assert_eq!(
+        get_u64(&result, "alias_count"),
+        Some(published_import_pairs),
+        "alias_count must match published DECL import pairs (0 for dropped alias): {result:?}"
+    );
+    assert!(
+        result.get("created_units").is_none_or(|v| v.as_array().unwrap().is_empty()),
+        "dropped alias must not appear in published created_units: {result:?}"
+    );
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(
+        !patch.contains("using ::acme::f;"),
+        "dropped alias must not appear in final.patch:\n{patch}"
+    );
+}
+
+#[test]
+fn wp511_publishing_round_omits_replay_discarded_alias() {
+    let (_root, _declared, result) = run_replay_discarded_alias("wp511-pub-omits-dropped-alias");
+    let rounds = rows(&result, "rounds");
+    let last = rounds.last().unwrap();
+    assert!(last.get("publication").is_some());
+    assert_eq!(get_u64(&result, "alias_count"), Some(0));
+    let ladders = last.get("site_ladders").unwrap();
+    let listed = rows(ladders, "aliases");
+    assert!(
+        listed.is_empty(),
+        "the publishing round lists an alias the replay dropped: {listed:?}"
+    );
+    let [dropped] = rows(ladders, "dropped_aliases") else {
+        panic!("expected one dropped_aliases entry: {ladders:?}");
+    };
+    assert_eq!(get_u64(dropped, "pass"), Some(2));
+    assert_eq!(get_u64(dropped, "replay"), Some(1));
+    assert_eq!(get_str(dropped, "action"), Some("step_back"));
+    let [_, pass2] = rows(&result, "passes") else { panic!("{result:?}") };
+    assert_eq!(get_str(pass2, "state"), Some("stepped_back"));
+}

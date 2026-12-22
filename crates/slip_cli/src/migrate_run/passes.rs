@@ -675,6 +675,18 @@ fn respond(
     for o in hits.iter().take_while(|o| o.pass == pass) {
         undone.extend(step(frame, &o.site, force));
     }
+    let dropped_state = if force { "undone" } else { "stepped_back" };
+    for row in &mut log.rows {
+        if let Value::Object(fields) = row
+            && fields.iter().any(|(k, v)| k == "pass" && v.as_u64().is_some_and(|p| p > pass))
+        {
+            for (k, v) in fields.iter_mut() {
+                if k == "state" && v.as_str() == Some("banked") {
+                    *v = Value::Str(dropped_state.into());
+                }
+            }
+        }
+    }
     log.replays.push(json_obj(vec![
         ("action", Value::Str(if force { "undo" } else { "step_back" }.into())),
         ("refuted", Value::Array(hits.iter().map(Origin::json).collect())),

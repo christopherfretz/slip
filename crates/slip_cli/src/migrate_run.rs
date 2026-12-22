@@ -1897,6 +1897,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 last.movers = fold.mover_units.len() as u64;
                 last.stayers = fold.stayer_units.len() as u64;
             }
+            if let Some(report) = last.ladder_report.as_mut() {
+                reconcile_published_aliases(
+                    report,
+                    final_edit_set.is_some(),
+                    final_declared.as_ref(),
+                    &sweep_created,
+                    &pass_log.replays,
+                    last.round,
+                );
+            }
             write_round_record(a.rounds_dir.as_deref(), last)?;
         }
     }
@@ -2178,6 +2188,17 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
 }
 
+fn alias_key_published(
+    key: &Digest,
+    final_declared: Option<&Declared>,
+    sweep_created: &BTreeSet<Digest>,
+) -> bool {
+    final_declared.map_or_else(
+        || sweep_created.contains(key),
+        |decl| decl.created().binary_search(key).is_ok(),
+    )
+}
+
 // A replay may discard a previously banked insertion. Count only
 // imports in the declaration of the published image.
 fn retain_published_aliases(
@@ -2185,14 +2206,79 @@ fn retain_published_aliases(
     final_declared: Option<&Declared>,
     sweep_created: &BTreeSet<Digest>,
 ) {
-    aliases.retain(|keys| {
-        keys.iter().all(|k| {
-            final_declared.map_or_else(
-                || sweep_created.contains(k),
-                |decl| decl.created().binary_search(k).is_ok(),
-            )
-        })
-    });
+    aliases
+        .retain(|keys| keys.iter().all(|k| alias_key_published(k, final_declared, sweep_created)));
+}
+
+// At publication, keep only insertions present in the published declared set in
+// the publishing round's `site_ladders.aliases`. Any alias dropped by a later
+// replay is listed apart under `site_ladders.dropped_aliases` with the pass and
+// replay that dropped it.
+fn reconcile_published_aliases(
+    ladder_report: &mut Value,
+    published: bool,
+    final_declared: Option<&Declared>,
+    sweep_created: &BTreeSet<Digest>,
+    replays: &[Value],
+    round: u64,
+) {
+    let Value::Object(fields) = ladder_report else { return };
+    let Some((_, Value::Array(listed))) = fields.iter_mut().find(|(k, _)| k == "aliases") else {
+        return;
+    };
+    let mut kept = Vec::with_capacity(listed.len());
+    let mut dropped = Vec::new();
+    for entry in std::mem::take(listed) {
+        let keys = entry.get("created").and_then(Value::as_array).and_then(|arr| {
+            arr.iter().map(|v| v.as_str().and_then(Digest::from_hex)).collect::<Option<Vec<_>>>()
+        });
+        let live = published
+            && keys.as_deref().is_some_and(|ks| {
+                !ks.is_empty()
+                    && ks.iter().all(|k| alias_key_published(k, final_declared, sweep_created))
+            });
+        if live {
+            kept.push(entry);
+            continue;
+        }
+        let mut item = entry;
+        let (pass, replay_num, action) = find_alias_drop(item.get("insertion"), replays, round);
+        if let Value::Object(obj) = &mut item {
+            obj.push(("pass".into(), json_u64(pass)));
+            if let Some(num) = replay_num {
+                obj.push(("replay".into(), json_u64(num)));
+            }
+            if let Some(act) = action {
+                obj.push(("action".into(), Value::Str(act.into())));
+            }
+        }
+        dropped.push(item);
+    }
+    *listed = kept;
+    if !dropped.is_empty() {
+        fields.push(("dropped_aliases".into(), Value::Array(dropped)));
+    }
+}
+
+fn find_alias_drop<'a>(
+    insertion: Option<&Value>,
+    replays: &'a [Value],
+    default_pass: u64,
+) -> (u64, Option<u64>, Option<&'a str>) {
+    if let Some(slot) = insertion {
+        for (idx, replay) in replays.iter().enumerate() {
+            if let Some(drops) = replay.get("dropped").and_then(Value::as_array) {
+                for d in drops {
+                    if d.get("site") == Some(slot) {
+                        let pass = d.get("pass").and_then(Value::as_u64).unwrap_or(default_pass);
+                        let action = replay.get("action").and_then(Value::as_str);
+                        return (pass, Some(idx as u64 + 1), action);
+                    }
+                }
+            }
+        }
+    }
+    (default_pass, None, None)
 }
 
 fn record_replayed_stayers(
