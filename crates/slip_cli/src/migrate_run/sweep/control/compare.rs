@@ -193,7 +193,7 @@ impl Engine<'_, '_> {
             }
         }
         let splits = issues::split_movers(report, self.basis.fold, self.basis.tracks);
-        let parts = self.split_sites(splits.values().flatten().copied().collect());
+        let parts = self.split_sites(&splits.values().flatten().copied().collect());
         let mut answers = Answers::new();
         for o in &checked.observers {
             let id = o.observer;
@@ -265,13 +265,13 @@ impl Engine<'_, '_> {
     }
 
     /// The sites that still have a choice to offer a split entity.
-    fn split_sites(&self, units: BTreeSet<Digest>) -> BTreeMap<Digest, Vec<Site>> {
+    fn split_sites(&self, units: &BTreeSet<Digest>) -> BTreeMap<Digest, Vec<Site>> {
         let mut out = BTreeMap::<_, Vec<_>>::new();
         if units.is_empty() {
             return out;
         }
         for (at, l) in self.p.ladders.sites.iter().filter(|(_, l)| l.rungs().len() > 1) {
-            for &unit in l.subjects.intersection(&units) {
+            for &unit in l.subjects.intersection(units) {
                 out.entry(unit).or_default().push(at.clone());
             }
         }

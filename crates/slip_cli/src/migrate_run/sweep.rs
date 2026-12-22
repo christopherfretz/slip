@@ -1386,10 +1386,10 @@ impl Projection {
                 slots: &slots,
                 sites: &sites,
             };
-            let judged = self.judge(basis, context, &movers, &compared)?;
-            let clean = judged.publishes();
+            let read = self.judge(basis, context, &movers, &compared)?;
+            let clean = read.publishes();
             let gate::Judged { verdict, mut blame, refuted, base_readers, undo, stop: cut, .. } =
-                judged;
+                read;
             let live = movers.difference(applied).copied().collect();
             if let Some(why) = cut {
                 self.observe_judgment(
