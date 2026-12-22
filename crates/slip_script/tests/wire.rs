@@ -1041,7 +1041,7 @@ fn s3_2_extent_of() {
     assert_eq!(text_of(&mut h, &e), b"lib::foo(3, 4)");
     assert_eq!(status(&mut h, wire::OP_EXTENT_OF, &[foo], &[]), errc(Errc::WrongKind));
     let d = ints(&mut h, wire::OP_DECLARATIONS_OF, &[foo], &[])[0];
-    assert_eq!(ints(&mut h, wire::OP_EXTENT_OF, &[d], &[]), [0, 0], "no exact extent: null");
+    assert!(ints(&mut h, wire::OP_EXTENT_OF, &[d], &[]).is_empty(), "no exact extent: null");
 }
 
 /// §6.9: the operations of the written tree, their sorts and their errors.
@@ -1081,7 +1081,7 @@ fn s6_9_the_written_tree() {
     assert_eq!(v(&mut h, wire::OP_PARENT_NODE_OF, &[body]), f);
     assert_eq!(v(&mut h, wire::OP_PARENT_NODE_OF, &[f]), 0);
     assert_eq!(v(&mut h, wire::OP_PART_OF, &[f]), 0);
-    assert_eq!(ints(&mut h, wire::OP_EXTENT_OF, &[body], &[]), [0, 0]);
+    assert!(ints(&mut h, wire::OP_EXTENT_OF, &[body], &[]).is_empty());
     let calls = ints(&mut h, wire::OP_CHILDREN_OF, &[body], &[]);
     let foo = one(&mut h, "lib::foo");
     assert_eq!(calls[0], ints(&mut h, wire::OP_CALLS_TO, &[foo], &[])[0]);
