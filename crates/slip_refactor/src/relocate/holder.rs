@@ -1145,64 +1145,57 @@ template struct Q<[] { return 1; }()>;
         .unwrap();
     }
 
-    /// WP-569 (`spec/landed/migrate/WP-569.md`, "Kiln names the namespace"): every
-    /// position found where `closure_owner` gives the namespace (or the linkage
-    /// block) for a lambda that a declaration holds. A name written beside the
-    /// lambda shows the missing answer: Kiln records that declaration as the
-    /// name's holder. In the last two the name's holder is the namespace too. A
-    /// form that fails here has got its answer: move it to
-    /// `wp569_text_unit_is_never_a_closure`, and see the `namespace_owned` tests
-    /// of `migrate_run`.
-    #[test]
-    fn wp569_lambdas_kiln_gives_to_the_namespace_though_a_unit_holds_them() {
-        // `$` is the name and the lambda. Each declaration is one line.
-        let forms = [
-            // An enumeration's underlying type and head.
-            ("enum E1 : Int<$>::type { e1 };", Some("E1")),
-            ("enum class E2 : Int<$>::type { e };", Some("E2")),
-            ("enum E3 : Int<$>::type;", Some("E3")),
-            ("enum class E4 : Int<$>::type;", Some("E4")),
-            ("enum class Outer::E : Int<$>::type { e };", Some("Outer")),
-            ("template <> enum class Of<int>::E : Int<$>::type { e };", Some("Of")),
-            ("enum __attribute__((aligned($))) E5 { e5 };", Some("E5")),
-            // A class head.
-            ("struct alignas($) A1 { int v; };", Some("A1")),
-            ("struct __attribute__((aligned($))) A2 { int v; };", Some("A2")),
-            ("struct [[gnu::aligned($)]] A3 { int v; };", Some("A3")),
-            ("struct alignas($) A4;", Some("A4")),
-            ("union alignas($) A5 { int v; };", Some("A5")),
-            ("struct alignas($) Outer::I { int v; };", Some("Outer")),
-            ("template <class T> struct alignas($) Of<T>::I { int v; };", Some("Of")),
-            ("template <> struct alignas($) Of<char> { int v; };", Some("Of")),
-            ("extern \"C\" { struct alignas($) A6 { int v; }; }", Some("A6")),
-            // The arguments of an explicit specialization of a class, and those in
-            // the name of a member of one.
-            ("template <> struct Q1<$> { int v; };", Some("Q1")),
-            ("template <> struct Q2<$>;", Some("Q2")),
-            ("template <> struct Q3<$>::I { int v; };", Some("Q3")),
-            ("template <> enum class Q3<$>::E : int { e };", Some("Q3")),
-            ("template <> template <> struct Q3<$>::R<3> { int v; };", Some("Q3")),
-            // An explicit instantiation, all but a function's parameters.
-            ("template struct Q4<$>;", Some("Q4")),
-            ("extern template struct Q5<$>;", Some("Q5")),
-            ("template struct Q6<$>::I;", Some("Q6")),
-            ("template struct __attribute__((annotate(\"a\", $))) Q7<1>;", Some("Q7")),
-            ("template int f1<$>();", Some("f1")),
-            ("extern template int f2<$>();", Some("f2")),
-            ("template Arg<$> f3();", Some("f3")),
-            ("template auto f4() -> Arg<$>;", Some("f4")),
-            ("template int f5<4>() noexcept($ == 4);", Some("f5")),
-            ("template __attribute__((annotate(\"a\", $))) int f6<4>();", Some("f6")),
-            ("template int Q8<$>::m();", Some("Q8")),
-            ("template int v1<$>;", Some("v1")),
-            ("extern template int v2<$>;", Some("v2")),
-            ("template Arg<$> v3<Arg<4>>;", Some("v3")),
-            ("template int Q9<$>::m;", Some("Q9")),
-            // Here the written name's record names the namespace as well.
-            ("enum : Int<$>::type { e6 };", None),
-            ("using A7 __attribute__((aligned($))) = int;", None),
-        ];
-        let setup = "\
+    /// Where Kiln names the namespace for a lambda that a unit holds, and the unit it
+    /// records for a name written there. `$` is the name and the lambda.
+    const NAMESPACE_OWNED: &[(&str, Option<&str>)] = &[
+        // An enumeration's underlying type and head.
+        ("enum E1 : Int<$>::type { e1 };", Some("E1")),
+        ("enum class E2 : Int<$>::type { e };", Some("E2")),
+        ("enum E3 : Int<$>::type;", Some("E3")),
+        ("enum class E4 : Int<$>::type;", Some("E4")),
+        ("enum class Outer::E : Int<$>::type { e };", Some("Outer")),
+        ("template <> enum class Of<int>::E : Int<$>::type { e };", Some("Of")),
+        ("enum __attribute__((aligned($))) E5 { e5 };", Some("E5")),
+        // A class head.
+        ("struct alignas($) A1 { int v; };", Some("A1")),
+        ("struct __attribute__((aligned($))) A2 { int v; };", Some("A2")),
+        ("struct [[gnu::aligned($)]] A3 { int v; };", Some("A3")),
+        ("struct alignas($) A4;", Some("A4")),
+        ("union alignas($) A5 { int v; };", Some("A5")),
+        ("struct alignas($) Outer::I { int v; };", Some("Outer")),
+        ("template <class T> struct alignas($) Of<T>::I { int v; };", Some("Of")),
+        ("template <> struct alignas($) Of<char> { int v; };", Some("Of")),
+        ("extern \"C\" { struct alignas($) A6 { int v; }; }", Some("A6")),
+        // The arguments of an explicit specialization of a class, and those in
+        // the name of a member of one.
+        ("template <> struct Q1<$> { int v; };", Some("Q1")),
+        ("template <> struct Q2<$>;", Some("Q2")),
+        ("template <> struct Q3<$>::I { int v; };", Some("Q3")),
+        ("template <> enum class Q3<$>::E : int { e };", Some("Q3")),
+        ("template <> template <> struct Q3<$>::R<3> { int v; };", Some("Q3")),
+        // An explicit instantiation, all but a function's parameters.
+        ("template struct Q4<$>;", Some("Q4")),
+        ("extern template struct Q5<$>;", Some("Q5")),
+        ("template struct Q6<$>::I;", Some("Q6")),
+        ("template struct __attribute__((annotate(\"a\", $))) Q7<1>;", Some("Q7")),
+        ("template int f1<$>();", Some("f1")),
+        ("extern template int f2<$>();", Some("f2")),
+        ("template Arg<$> f3();", Some("f3")),
+        ("template auto f4() -> Arg<$>;", Some("f4")),
+        ("template int f5<4>() noexcept($ == 4);", Some("f5")),
+        ("template __attribute__((annotate(\"a\", $))) int f6<4>();", Some("f6")),
+        ("template int Q8<$>::m();", Some("Q8")),
+        ("template int v1<$>;", Some("v1")),
+        ("extern template int v2<$>;", Some("v2")),
+        ("template Arg<$> v3<Arg<4>>;", Some("v3")),
+        ("template int Q9<$>::m;", Some("Q9")),
+        // Here the written name's record names the namespace as well.
+        ("enum : Int<$>::type { e6 };", None),
+        ("using A7 __attribute__((aligned($))) = int;", None),
+    ];
+
+    /// What [`NAMESPACE_OWNED`] names.
+    const NAMESPACE_OWNED_SETUP: &str = "\
 namespace legacy {
 constexpr int k() { return 4; }
 template <int N> struct Int { using type = int; };
@@ -1225,6 +1218,18 @@ template <int N> inline int v1 = N;
 template <int N> inline int v2 = N;
 template <class T> inline T v3 = T();
 ";
+
+    /// WP-569 (`spec/landed/migrate/WP-569.md`, "Kiln names the namespace"): every
+    /// position found where `closure_owner` gives the namespace (or the linkage
+    /// block) for a lambda that a declaration holds. A name written beside the
+    /// lambda shows the missing answer: Kiln records that declaration as the
+    /// name's holder. In the last two the name's holder is the namespace too. A
+    /// form that fails here has got its answer: move it to
+    /// `wp569_text_unit_is_never_a_closure`, and see the `namespace_owned` tests
+    /// of `migrate_run`.
+    #[test]
+    fn wp569_lambdas_kiln_gives_to_the_namespace_though_a_unit_holds_them() {
+        let (forms, setup) = (NAMESPACE_OWNED, NAMESPACE_OWNED_SETUP);
         let first = setup.lines().count();
         let lines: Vec<String> =
             forms.iter().map(|(f, _)| f.replace('$', "k() + [] { return 0; }()")).collect();

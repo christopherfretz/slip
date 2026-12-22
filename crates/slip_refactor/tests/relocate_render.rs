@@ -5640,7 +5640,7 @@ fn render_mfh1_writers() {
     // The class has a unit, but Kiln records the lambda in its head as the namespace's
     // (`spec/landed/migrate/WP-569.md`, "Kiln names the namespace"). Once `closure_owner`
     // names the class, this case belongs among those above.
-    let u = "#include \"x.h\"\nnamespace legacy {\nint u() { return 0; }\n}\n";
+    let user = "#include \"x.h\"\nnamespace legacy {\nint u() { return 0; }\n}\n";
     for (tag, holder) in [
         ("static_assert", "static_assert([] { extern int aa; return sizeof(aa) == 4; }());"),
         ("class_head", "struct alignas([] { extern int aa; return 8; }()) A { int v; };"),
@@ -5648,7 +5648,7 @@ fn render_mfh1_writers() {
         let x = format!("{k}int u();\n{holder}\n}}\n");
         let (_tree, _scratch, e) = fold_error(
             &format!("mfh1_writer_{tag}"),
-            &[("x.h", &x), ("u.cpp", u), ("d.cpp", d)],
+            &[("x.h", &x), ("u.cpp", user), ("d.cpp", d)],
             &[("u.cpp", &[]), ("d.cpp", &[])],
             "",
         );
