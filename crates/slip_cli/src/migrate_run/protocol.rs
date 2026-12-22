@@ -259,5 +259,8 @@ pub struct Outcome<I, E> {
 #[path = "protocol/adversary.rs"]
 mod adversary;
 #[cfg(test)]
+#[path = "protocol/model.rs"]
+mod model;
+#[cfg(test)]
 #[path = "protocol/tests.rs"]
 mod tests;
