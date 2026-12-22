@@ -233,7 +233,8 @@ fn wp553_classify_leaves_an_uncompared_readers_finding_open() {
 fn gate(store: &Store, image: &Overlay, survey: Survey, readers: &[Reader]) -> Verdict {
     let mut report = report(readers, image);
     report.set_ownership(OwnershipFoldResult {
-        folded_observers: readers.iter().filter(|r| r.kind != VerdictKind::Unverifiable).count() as u64,
+        folded_observers: readers.iter().filter(|r| r.kind != VerdictKind::Unverifiable).count()
+            as u64,
         ..Default::default()
     });
     let lookup = |d: Digest| (d == Digest([1; 32])).then_some(survey);
@@ -250,7 +251,8 @@ fn wp553_judge_lists_no_carry_while_a_reader_is_missing() {
                 Reader { sites: Some(id), pending: Some("skipped"), ..VERIFIED },
                 Reader { id: 2, kind, ..VERIFIED },
             ];
-            let verdict = gate(store, &image(16, 16, 0), Survey { sites: id, applied: 1 }, &readers);
+            let verdict =
+                gate(store, &image(16, 16, 0), Survey { sites: id, applied: 1 }, &readers);
             assert_eq!(verdict.missing.is_empty(), !lost);
             assert_eq!(verdict.carried.len(), usize::from(!lost));
             assert_eq!(verdict.accepts(), !lost);
@@ -262,7 +264,12 @@ fn wp553_judge_lists_no_carry_while_a_reader_is_missing() {
 fn wp553_judge_keeps_an_unmatched_finding_and_charges_a_vanished_group() {
     with_sites(|store, id| {
         for pending in [Some("skipped"), None] {
-            let verdict = gate(store, &image(8, 10, 2), Survey { sites: id, applied: 1 }, &[Reader { pending, ..VERIFIED }]);
+            let verdict = gate(
+                store,
+                &image(8, 10, 2),
+                Survey { sites: id, applied: 1 },
+                &[Reader { pending, ..VERIFIED }],
+            );
             assert!(verdict.checked && !verdict.accepts());
             let [issue] = verdict.issues.as_slice() else { panic!("{:?}", verdict.issues) };
             assert_eq!(issue.cause, "ownership_pending");
@@ -305,10 +312,16 @@ fn wp553_judge_restores_only_a_previously_applied_matching_group() {
     with_sites(|store, id| {
         let reader = Reader { sites: Some(id), pending: Some("skipped"), ..VERIFIED };
         for applied in [0, 1] {
-            let verdict = gate(store, &image(16, 16, 0), Survey { sites: id, applied }, std::slice::from_ref(&reader));
+            let verdict = gate(
+                store,
+                &image(16, 16, 0),
+                Survey { sites: id, applied },
+                std::slice::from_ref(&reader),
+            );
             assert!(verdict.accepts());
             assert_eq!(verdict.carried.len(), 1);
-            let expected = if applied == 0 { BTreeSet::from([Digest([1; 32])]) } else { BTreeSet::new() };
+            let expected =
+                if applied == 0 { BTreeSet::from([Digest([1; 32])]) } else { BTreeSet::new() };
             assert_eq!(verdict.unverified, expected);
         }
     });
