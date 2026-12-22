@@ -486,8 +486,8 @@ fn s4_step5_stage2_no_miss_is_waived_beside_a_relaxed_pair() {
 }
 
 /// WP-250: a difference on a using-directive or namespace alias key, by
-/// Kiln's key kind, is counted (`verify.findings.nominations`). It is never
-/// waived: `revisit7/s2-using-directive` changes meaning through one with no
+/// Kiln's key kind, is counted (`verify.findings.nominations`). Counting alone never
+/// waives one: `revisit7/s2-using-directive` changes meaning through one with no
 /// other finding in the unit.
 #[test]
 fn wp250_nomination_differences_are_counted_by_key_kind() {
@@ -850,6 +850,45 @@ fn wp299_r4_refuses_a_listed_key_that_is_no_one_sided_attempt() {
     assert_eq!(c.run().map_err(|r| r.rule()), Err("r4"));
 }
 
+#[test]
+fn wp492_clear_pair_preserves_preconditions_and_each_other_finding() {
+    use slip_model::verdict::{ClearedNomination, DirectiveSite};
+    let pair = ClearedNomination {
+        removed: d(8),
+        added: d(9),
+        sites: vec![DirectiveSite { file: b"a.h".to_vec(), line: 1, column: 1 }],
+    };
+    let run = |c: &Case| {
+        let pre = Image { keys: &c.pre, groups: &[&c.pre_group], counters: &c.pre_counters };
+        let post = Image { keys: &c.post, groups: &[&c.post_group], counters: &c.post_counters };
+        outcome::by_outcome_with_nominations(
+            &c.findings,
+            &pre,
+            &post,
+            0,
+            &[],
+            std::slice::from_ref(&pair),
+        )
+    };
+    let mut c = Case::good();
+    c.findings.extend([finding(FindingKind::Removed, 8), finding(FindingKind::Added, 9)]);
+    let b = run(&c).unwrap();
+    assert_eq!((b.keys, b.nominations.len(), b.templates.len()), (4, 1, 2));
+    c.pre_counters = counters(1);
+    assert_eq!(run(&c).unwrap_err().rule(), "r5");
+    c.pre_counters = counters(0);
+    c.post_group = group(&[(1, 10), (2, 21)]);
+    assert_eq!(run(&c).unwrap_err().rule(), "r4");
+    c.post_group = c.pre_group.clone();
+    c.findings.push(finding(FindingKind::Changed, 10));
+    assert_eq!(run(&c), Err(Refused::Finding(FindingKind::Changed)));
+    c.findings.pop();
+    c.findings.extend([finding(FindingKind::Removed, 10), finding(FindingKind::Added, 11)]);
+    assert_eq!(run(&c), Err(Refused::Finding(FindingKind::Removed)));
+    c.findings.truncate(3);
+    assert_eq!(run(&c), Err(Refused::Inconsistent { key: d(9) }));
+}
+
 fn pending_default() -> Case {
     let mut c = Case::good();
     let mut k = facts(1, &["unaccounted ParamData/flags-default-arg-pending"], "f<int>");
@@ -1062,4 +1101,78 @@ fn wp508_both_operand_units_must_be_present_exact_and_only_pending() {
             assert!(c.not_waived().iter().any(|n| n.rule == "r2"), "{pre} {change}");
         }
     }
+}
+
+/// R1 admits a clear pair and a matched pending default side by side.
+/// Neither can stand for the other, nor for a finding of its own keys.
+#[test]
+fn wp492_clear_pair_and_pending_default_each_need_their_own_rule() {
+    use slip_model::verdict::{ClearedNomination, DirectiveSite};
+    let pair = ClearedNomination {
+        removed: d(8),
+        added: d(9),
+        sites: vec![DirectiveSite { file: b"a.h".to_vec(), line: 1, column: 1 }],
+    };
+    let sides = |c: &Case, pairs: &[ClearedNomination]| {
+        let (pre, post) = ([&c.pre_group], [&c.post_group]);
+        let pre = Image { keys: &c.pre, groups: &pre, counters: &c.pre_counters };
+        let post = Image { keys: &c.post, groups: &post, counters: &c.post_counters };
+        (
+            outcome::by_outcome_with_nominations(&c.findings, &pre, &post, 0, &[], pairs),
+            outcome::not_waived_with_nominations(&c.findings, &pre, &post, 0, &[], pairs),
+        )
+    };
+    let pairs = std::slice::from_ref(&pair);
+    let joint = || {
+        let mut c = pending_default();
+        c.findings.extend([finding(FindingKind::Removed, 8), finding(FindingKind::Added, 9)]);
+        c
+    };
+    let (tier, left) = sides(&joint(), pairs);
+    let tier = tier.unwrap();
+    assert!(left.is_empty(), "{left:?}");
+    assert_eq!((tier.keys, tier.nominations.as_slice()), (3, pairs));
+    let rows: Vec<_> =
+        tier.waived.iter().map(|w| (w.cause.as_str(), w.kind.as_str(), w.keys)).collect();
+    assert_eq!(
+        rows,
+        [
+            (outcome::DEFAULT_PENDING, "default_argument", 1),
+            ("nomination/clear", "using_directive", 2)
+        ]
+    );
+    assert_eq!(tier.templates, [WaivedTemplate { name: "f<int>".into(), keys: 1 }]);
+
+    // The pair is not clear.
+    let (tier, left) = sides(&joint(), &[]);
+    assert_eq!(tier, Err(Refused::Finding(FindingKind::Removed)));
+    assert_eq!(left.iter().map(|w| w.keys).sum::<u64>(), 2, "{left:?}");
+
+    // The default does not match: other positions, then no pending cause.
+    let mut c = joint();
+    c.post[0].pending_defaults = vec![1];
+    let (tier, left) = sides(&c, pairs);
+    assert_eq!(tier, Err(Refused::Finding(FindingKind::Indeterminate)));
+    assert_eq!(left.iter().map(|w| w.keys).sum::<u64>(), 1, "{left:?}");
+    let mut c = joint();
+    for k in [&mut c.pre[0], &mut c.post[0]] {
+        k.causes = vec![UNACC.into()];
+    }
+    assert_eq!(sides(&c, pairs).0, Err(Refused::Finding(FindingKind::Indeterminate)));
+
+    // A change beside the two has no rule of its own here.
+    let mut c = joint();
+    c.findings.push(finding(FindingKind::Changed, 10));
+    assert_eq!(sides(&c, pairs).0, Err(Refused::Finding(FindingKind::Changed)));
+
+    // One key claimed by both. The pair does not consume the default's
+    // finding, and the default's key cannot serve as a pair's side.
+    let claimed = ClearedNomination { removed: d(1), ..pair.clone() };
+    let mut c = joint();
+    c.findings[1].key = Some(d(1));
+    let (tier, _) = sides(&c, std::slice::from_ref(&claimed));
+    assert!(tier.is_ok(), "two findings of one key, one per rule: {tier:?}");
+    c.findings.remove(0);
+    let (tier, _) = sides(&c, std::slice::from_ref(&claimed));
+    assert_eq!(tier, Err(Refused::Inconsistent { key: d(1) }));
 }

@@ -359,23 +359,42 @@ fn direct_kind(kind: FindingKind) -> bool {
     matches!(kind, FindingKind::Changed | FindingKind::Removed | FindingKind::Added)
 }
 
-/// Rule S and pending defaults account for disjoint kinds. Check the
-/// uncapped counts even when the verdict lists only a few findings.
-fn waiver_counts_agree(counts: &[u64; 8], defaults: u64, sites: u64, total: u64) -> bool {
-    let derived = counts[kind_index(FindingKind::DerivedIndeterminate)];
-    let changes = counts[kind_index(FindingKind::Changed)]
-        .checked_add(counts[kind_index(FindingKind::DerivedChanged)]);
-    counts[kind_index(FindingKind::Indeterminate)] == defaults
-        && changes == Some(sites)
-        && derived.checked_add(defaults).and_then(|n| n.checked_add(sites)) == Some(total)
+/// The finding kinds the outcome tier admits, one source each. A cleared
+/// nomination accounts for one removal and one addition. Matched pending
+/// defaults account for the direct indeterminacies, and Rule S for the
+/// direct and derived changes. The shard stores no count of their own for
+/// the substitutions R2 to R4 waive, so they are the rest of the total.
+/// Each other source has to match its own kinds exactly. A sum alone would
+/// let a surplus of one source hide a finding that no rule covers. Only
+/// the uncapped counters cover findings beyond the verdict's limit.
+fn waiver_counts_agree(
+    counts: &[u64; 8],
+    defaults: u64,
+    sites: u64,
+    pairs: u64,
+    total: u64,
+) -> bool {
+    let n = |kind| counts[kind_index(kind)];
+    let derived = n(FindingKind::DerivedIndeterminate);
+    n(FindingKind::Removed) == pairs
+        && n(FindingKind::Added) == pairs
+        && n(FindingKind::Indeterminate) == defaults
+        && n(FindingKind::Changed).checked_add(n(FindingKind::DerivedChanged)) == Some(sites)
+        && n(FindingKind::DerivedOnlyPre) == 0
+        && n(FindingKind::DerivedOnlyPost) == 0
+        && derived.checked_add(defaults).and_then(|n| waived_total(n, sites, pairs)) == Some(total)
 }
 
-/// §7.1, §7.2 (WP-342, WP-291, WP-486). Section 49 covers every finding.
-/// Only matched pending defaults can waive direct indeterminacies and
-/// only Rule S can waive direct or derived changes. The waived count must be the
-/// section's key count. Without the section there is no waived count,
-/// though Rule S may still have accepted sites. The decoder checks
-/// section 49 against the mismatch verdict and its total.
+fn waived_total(indeterminate: u64, sites: u64, pairs: u64) -> Option<u64> {
+    indeterminate.checked_add(sites)?.checked_add(pairs.checked_mul(2)?)
+}
+
+/// §7.1, §7.2 (WP-342, WP-291, WP-486, WP-492). Section 49 covers every
+/// finding exactly once, each through the one rule that admits its kind
+/// ([`waiver_counts_agree`]). The waived count must be the section's key
+/// count. Without the section there is no waived count, though Rule S may
+/// still have accepted sites. The decoder checks section 49 against the
+/// mismatch verdict and its total.
 fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Result<(), String> {
     let waived = counter(shard, "verify.outcome.waived");
     let Some(b) = &shard.by_outcome else {
@@ -386,17 +405,39 @@ fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Res
                 .to_owned()),
         };
     };
+    let pairs = b.nominations.len() as u64;
     let defaults = b
         .waived
         .iter()
         .find(|w| w.cause == crate::outcome::DEFAULT_PENDING && w.kind == "default_argument")
         .map_or(0, |w| w.keys);
     let sites = counter(shard, SITES_ACCEPTED_COUNTER).unwrap_or(0);
-    if !waiver_counts_agree(counts, defaults, sites, verdict.total) {
-        return Err(
-            "the shard's by_outcome section disagrees with its indeterminate or accepted site counts"
-                .to_owned(),
-        );
+    if !waiver_counts_agree(counts, defaults, sites, pairs, verdict.total) {
+        return Err("the shard's by_outcome section disagrees with its findings by kind".into());
+    }
+    if pairs > 0 {
+        let pair_kinds: BTreeMap<_, _> = b
+            .nominations
+            .iter()
+            .flat_map(|n| [(n.removed, FindingKind::Removed), (n.added, FindingKind::Added)])
+            .collect();
+        for f in &verdict.findings {
+            let side = f.key.and_then(|k| pair_kinds.get(&k));
+            let paired = matches!(f.kind, FindingKind::Removed | FindingKind::Added);
+            if side.copied() != paired.then_some(f.kind) {
+                return Err("the shard's nomination pairs disagree with its listed findings".into());
+            }
+        }
+        if counter(shard, NOMINATIONS_COUNTER) != Some(2 * pairs)
+            || counter(shard, NOMINATIONS_CLEAR_COUNTER) != Some(2 * pairs)
+            || counter(shard, NOMINATIONS_WITNESSED_COUNTER).unwrap_or(0) != 0
+            || shard
+                .counters
+                .iter()
+                .any(|c| c.name.starts_with(NOMINATION_GAP_COUNTER_PREFIX) && c.value != 0)
+        {
+            return Err("the shard's nomination pairs disagree with its witness counters".into());
+        }
     }
     if waived != Some(b.keys) {
         return Err(format!(
@@ -763,8 +804,7 @@ struct NotVerified {
     direct: u64,
     /// Of `direct`, the differences on a nomination: a key whose every
     /// unit is a using-directive or a namespace alias (counter
-    /// `verify.findings.nominations`). Counted, never waived; a mismatch
-    /// with no other direct finding is not a definite rejection.
+    /// `verify.findings.nominations`). R1 checks a dropped pair separately.
     nominations: u64,
     /// Of `nominations`, the dropped nominations Kiln clears (counter
     /// `verify.findings.nominations_clear`, WP-255): a mismatch whose direct
@@ -934,7 +974,7 @@ pub const PREDEFINE_SKIPPED_COUNTER: &str = "verify.ownership.predefine_skipped_
 pub const CMDLINE_ONCE_GUARD_COUNTER: &str = "verify.ownership.cmdline_once_guard_skips";
 
 /// §7.2 (WP-250): of a shard's findings, the differences on a nomination
-/// (a using-directive or namespace alias key); counted, never waived;
+/// (a using-directive or namespace alias key),
 /// written only when not 0.
 pub const NOMINATIONS_COUNTER: &str = "verify.findings.nominations";
 
@@ -4055,6 +4095,27 @@ impl Report {
                     ("templates", Value::Array(templates)),
                     ("templates_more", uv(section.map_or(0, |s| s.templates_more))),
                 ];
+                if let Some(s) = section
+                    && !s.nominations.is_empty()
+                {
+                    let directives = s
+                        .nominations
+                        .iter()
+                        .flat_map(|pair| {
+                            pair.sites.iter().map(|site| {
+                                obj(vec![
+                                    ("removed", digest(&pair.removed)),
+                                    ("added", digest(&pair.added)),
+                                    ("file", bytes(&site.file)),
+                                    ("line", uv(site.line)),
+                                    ("column", uv(site.column)),
+                                    ("witnesses", uv(0)),
+                                ])
+                            })
+                        })
+                        .collect();
+                    fields.push(("nominations", Value::Array(directives)));
+                }
                 if sites > 0 {
                     fields.push(("pattern_sites", uv(sites)));
                 }
@@ -4106,6 +4167,24 @@ impl Report {
         }
         if outcome.len() > TEXT_MAX {
             let _ = writeln!(out, "verified_by_outcome: {} more", outcome.len() - TEXT_MAX);
+        }
+        // The template summary is capped. Every accepted directive is
+        // listed, even when the observer is beyond that cap.
+        for (waiver, _) in outcome.values() {
+            if let Some(w) = waiver {
+                for pair in &w.section.nominations {
+                    for site in &pair.sites {
+                        let _ = writeln!(
+                            out,
+                            "nomination {} {}:{}:{} witnesses 0",
+                            path(&w.main),
+                            path(&site.file),
+                            site.line,
+                            site.column
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -5998,6 +6077,14 @@ fn format_cut_files(files: &BTreeSet<Vec<u8>>, more: u64, unknown: bool) -> Stri
 mod tests {
     use super::*;
 
+    #[test]
+    fn wp492_mixed_waived_total_checks_each_overflow() {
+        assert_eq!(waived_total(u64::MAX - 3, 1, 1), Some(u64::MAX));
+        assert_eq!(waived_total(u64::MAX, 1, 0), None);
+        assert_eq!(waived_total(u64::MAX - 2, 1, 1), None);
+        assert_eq!(waived_total(0, 0, u64::MAX / 2 + 1), None);
+    }
+
     // Counts by kind already rejects an impossible sum over all eight
     // kinds. Exercise each independent tier check directly as well.
     fn waiver_counts(defaults: u64, sites: u64, derived: u64) -> [u64; 8] {
@@ -6007,14 +6094,14 @@ mod tests {
     #[test]
     fn wp486_mixed_default_count_must_match_in_both_directions() {
         for found in [1, 3] {
-            assert!(!waiver_counts_agree(&waiver_counts(found, 3, 4), 2, 3, 9));
+            assert!(!waiver_counts_agree(&waiver_counts(found, 3, 4), 2, 3, 0, 9));
         }
     }
 
     #[test]
     fn wp486_mixed_site_count_must_match_in_both_directions() {
         for found in [2, 4] {
-            assert!(!waiver_counts_agree(&waiver_counts(2, found, 4), 2, 3, 9));
+            assert!(!waiver_counts_agree(&waiver_counts(2, found, 4), 2, 3, 0, 9));
         }
     }
 
@@ -6023,14 +6110,14 @@ mod tests {
         for (direct, derived) in [(1, 2), (0, 3), (3, 0)] {
             let mut counts = waiver_counts(2, derived, 4);
             counts[0] = direct;
-            assert!(waiver_counts_agree(&counts, 2, 3, 9));
+            assert!(waiver_counts_agree(&counts, 2, 3, 0, 9));
             for index in [0, 4] {
                 let mut wrong = counts;
                 wrong[index] += 1;
-                assert!(!waiver_counts_agree(&wrong, 2, 3, 9));
+                assert!(!waiver_counts_agree(&wrong, 2, 3, 0, 9));
                 if counts[index] > 0 {
                     wrong[index] -= 2;
-                    assert!(!waiver_counts_agree(&wrong, 2, 3, 9));
+                    assert!(!waiver_counts_agree(&wrong, 2, 3, 0, 9));
                 }
             }
         }
@@ -6040,26 +6127,43 @@ mod tests {
     fn wp486_changed_sum_must_not_saturate_or_wrap() {
         let mut counts = waiver_counts(0, 1, 0);
         counts[0] = u64::MAX;
-        assert!(!waiver_counts_agree(&counts, 0, u64::MAX, u64::MAX));
-        assert!(!waiver_counts_agree(&counts, 0, 0, 0));
+        assert!(!waiver_counts_agree(&counts, 0, u64::MAX, 0, u64::MAX));
+        assert!(!waiver_counts_agree(&counts, 0, 0, 0, 0));
     }
 
     #[test]
     fn wp486_mixed_waiver_total_must_match_in_both_directions() {
         let counts = waiver_counts(2, 3, 4);
-        assert!(waiver_counts_agree(&counts, 2, 3, 9));
+        assert!(waiver_counts_agree(&counts, 2, 3, 0, 9));
         for total in [8, 10] {
-            assert!(!waiver_counts_agree(&counts, 2, 3, total));
+            assert!(!waiver_counts_agree(&counts, 2, 3, 0, total));
         }
     }
 
     #[test]
     fn wp486_mixed_waiver_total_checks_each_addition() {
         let max = u64::MAX;
-        assert!(waiver_counts_agree(&waiver_counts(1, 2, max - 3), 1, 2, max));
+        assert!(waiver_counts_agree(&waiver_counts(1, 2, max - 3), 1, 2, 0, max));
         // The first addition wraps to zero or the second wraps to one.
-        assert!(!waiver_counts_agree(&waiver_counts(1, 1, max), 1, 1, 1));
-        assert!(!waiver_counts_agree(&waiver_counts(1, 2, max - 1), 1, 2, 1));
+        assert!(!waiver_counts_agree(&waiver_counts(1, 1, max), 1, 1, 0, 1));
+        assert!(!waiver_counts_agree(&waiver_counts(1, 2, max - 1), 1, 2, 0, 1));
+    }
+
+    /// Each kind has its own check. None relies on another to notice.
+    #[test]
+    fn wp492_each_kind_of_finding_is_exact_on_its_own() {
+        let counts = [1, 5, 5, 2, 3, 4, 0, 0];
+        assert!(waiver_counts_agree(&counts, 2, 4, 5, 20));
+        for index in 0..counts.len() {
+            let mut wrong = counts;
+            wrong[index] += 1;
+            assert!(!waiver_counts_agree(&wrong, 2, 4, 5, 20), "{index}");
+        }
+        for (defaults, sites, pairs, total) in
+            [(3, 4, 5, 21), (2, 5, 5, 21), (2, 4, 6, 22), (1, 5, 5, 20)]
+        {
+            assert!(!waiver_counts_agree(&counts, defaults, sites, pairs, total));
+        }
     }
 
     fn finding(kind: FindingKind, key: Option<Digest>) -> Finding {
