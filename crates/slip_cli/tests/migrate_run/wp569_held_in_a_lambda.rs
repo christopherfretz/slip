@@ -274,12 +274,14 @@ fn wp569_holders_verify_does_not_account_for_stay_too() {
     }
 }
 
-/// Kiln records a lambda in an enumeration's underlying type, or in an explicit
-/// instantiation's argument, as the namespace's, so no unit holds the name and
-/// there is nothing to pin. Today the reader's image is then rejected and the
-/// run ends without one, with no error and nothing edited.
+/// A limit, not the wanted result. The enumeration, and the explicit
+/// instantiation, are units whose text holds the lambda, but Kiln's
+/// `closure_owner` names the namespace, so nothing is pinned
+/// (`spec/landed/migrate/WP-569.md`, "Kiln names the namespace"). The reader's
+/// image is then rejected and the run ends without one, with no error and
+/// nothing edited. [`owner_is_the_namespace`] has each form with its control.
 #[test]
-fn wp569_a_lambda_no_declaration_holds_pins_nothing() {
+fn wp569_a_lambda_kiln_gives_to_the_namespace_pins_nothing() {
     let null = "static_cast<S *>(nullptr)";
     let (body, result) = program(&[
         (format!("enum E : decltype({HELD}({null})) {{ e = 4 }};"), "legacy::e", 4),
@@ -292,15 +294,129 @@ fn wp569_a_lambda_no_declaration_holds_pins_nothing() {
             4,
         ),
     ]);
-    let run = ran("no-unit", &body, &[], result, &[]);
+    let run = ran("namespace-owned", &body, &[], result, &[]);
     assert_eq!(run.stop(), "verify_rejected", "{:?}", run.summary);
     assert_eq!(run.lines, [] as [&str; 0]);
     assert_eq!(run.refused("spell_rejected:dependent_member_qualifier"), Some(2));
     assert_eq!(get_u64(&rounds_of(&run.summary)[0], "pins_added"), Some(0));
 }
 
-/// The same in an `extern "C"` block. Verify finds nothing wrong in the unit
-/// and still withholds the run as a whole, as it does with no lambda there.
+/// Migrates [`DEP`]'s held name `DEPK()` at `$` in `declaration`, beside an
+/// unrelated function here and one in another translation unit. The stop
+/// reason, the refusals of the first round that pinned nothing, and the lines.
+fn beside_unrelated(
+    tag: &str,
+    declaration: &str,
+    name: &str,
+) -> (String, Option<u64>, Vec<String>) {
+    let body = format!("{}\nint main() {{ return 0; }}", declaration.replace('$', name));
+    let other = "namespace legacy { int elsewhere() { return 0; } }\n";
+    let run = ran(tag, &body, &[("b.cpp", other)], 0, &[]);
+    assert_eq!(run.refused("macro_body"), Some(1), "{tag}: {:?}", run.summary);
+    let unpinned = get_u64(&rounds_of(&run.summary)[0], "macro_pin_none");
+    if !run.lines.is_empty() {
+        wp343_verified(tag, &run.report, &run.lines.join("\n"));
+    }
+    (run.stop().to_owned(), unpinned, run.lines)
+}
+
+/// What a held name gives that pins the declaration around it: all else moves.
+fn only_the_holder_stays() -> (String, Option<u64>, Vec<String>) {
+    let lines = [MOVED, "namespace acme { int elsewhere() { return 0; } }"];
+    ("refusal_free".to_owned(), Some(0), lines.map(str::to_owned).to_vec())
+}
+
+const LAMBDA: &str = "[] { return DEPK(); }()";
+
+/// A declaration that holds a lambda Kiln's `closure_owner` gives to the
+/// namespace (`spec/landed/migrate/WP-569.md`, "Kiln names the namespace"). The
+/// name alone at `$` pins the declaration and all else moves. In a lambda it
+/// pins nothing, and the run ends without an image, for the other translation
+/// unit too. The missing answer is the declaration, which Kiln does record as
+/// the written name's holder. Once `closure_owner` gives it, the lambda pins the
+/// declaration as the name does.
+fn owner_is_the_namespace(tag: &str, declaration: &str) {
+    let plain = beside_unrelated(&format!("{tag}-plain"), declaration, "DEPK()");
+    assert_eq!(plain, only_the_holder_stays(), "{tag}");
+    let lambda = beside_unrelated(&format!("{tag}-lambda"), declaration, LAMBDA);
+    assert_eq!(lambda, ("verify_rejected".to_owned(), Some(1), vec![]), "{tag}");
+}
+
+/// Missing answer: the enumeration.
+#[test]
+fn wp569_namespace_owned_lambda_in_an_enumeration_base() {
+    for (tag, declaration) in [
+        ("base-plain", "enum E : Int<$>::type { e = 4 };"),
+        ("base-scoped", "enum class E : Int<$>::type { e = 4 };"),
+        ("base-opaque", "enum E : Int<$>::type;"),
+    ] {
+        let int = "template <int N> struct Int { using type = int; };";
+        owner_is_the_namespace(tag, &format!("{int}\nnamespace legacy {{ {declaration} }}"));
+    }
+}
+
+/// Missing answer: the specialization the directive names.
+#[test]
+fn wp569_namespace_owned_lambda_in_an_explicit_instantiation() {
+    for (tag, template, instantiation) in [
+        ("class", "template <int N> struct Q {};", "template struct Q<$>;"),
+        ("function", "template <int N> int q() { return N; }", "template int q<$>();"),
+        ("variable", "template <int N> inline int q = N;", "template int q<$>;"),
+    ] {
+        owner_is_the_namespace(
+            &format!("instantiation-{tag}"),
+            &format!(
+                "namespace legacy {{ {template} }}\n// apart\n// apart\n\
+                 namespace legacy {{ {instantiation} }}"
+            ),
+        );
+    }
+}
+
+/// Missing answer: the class.
+#[test]
+fn wp569_namespace_owned_lambda_in_a_class_alignment() {
+    owner_is_the_namespace(
+        "alignas",
+        "namespace legacy { struct alignas($) Aligned { int v = 4; }; }",
+    );
+}
+
+/// Missing answer: the class.
+#[test]
+fn wp569_namespace_owned_lambda_in_a_class_attribute() {
+    owner_is_the_namespace(
+        "attribute",
+        "namespace legacy { struct __attribute__((aligned($))) Aligned { int v = 4; }; }",
+    );
+}
+
+/// Missing answer: the explicit specialization.
+#[test]
+fn wp569_namespace_owned_lambda_in_a_specialization_argument() {
+    owner_is_the_namespace(
+        "specialization",
+        "namespace legacy { template <int N> struct Q {}; }\n// apart\n// apart\n\
+         namespace legacy { template <> struct Q<$> { int v = 1; }; }",
+    );
+}
+
+/// Two owners up: the innermost lambda is a default argument of a lambda that
+/// is itself a default argument of the variable's lambda. After the first owner
+/// the unit is still a closure, and pinning that one stops the run
+/// (`unit_unknown`).
+#[test]
+fn wp569_a_lambda_two_owners_deep_keeps_the_variable() {
+    let declaration = "namespace legacy { inline auto deep = \
+                       [](int v = [](int w = $) { return w; }()) { return v; }; }";
+    for (tag, name) in [("two-owners-plain", "DEPK()"), ("two-owners-lambda", LAMBDA)] {
+        assert_eq!(beside_unrelated(tag, declaration, name), only_the_holder_stays(), "{tag}");
+    }
+}
+
+/// A held name in a lambda in an `extern "C"` block. Verify finds nothing wrong
+/// in the unit and still withholds the run as a whole, as it does with no lambda
+/// there.
 #[test]
 fn wp569_a_holder_in_a_linkage_block_stays_too() {
     let body = format!(
@@ -509,10 +625,11 @@ fn wp569_a_held_lambda_keeps_the_function_it_befriends() {
     }
 }
 
-/// Where no unit holds the lambda (a `static_assert`, an underlying type, an
-/// explicit instantiation's argument) the closure has no key. Its class's
-/// friends stay, as those of any class with no key do, and the text around
-/// them moves and names them where they are.
+/// Where Kiln names no unit for the lambda (none holds a `static_assert`; for an
+/// underlying type and an explicit instantiation's argument it names the
+/// namespace) the closure has no key. Its class's friends stay, as those of any
+/// class with no key do, and the text around them moves and names them where
+/// they are.
 #[test]
 fn wp569_a_friend_of_a_class_no_unit_holds_stays() {
     let lambda =
@@ -743,10 +860,10 @@ fn wp569_ladder_limit_a_using_enum_beside_a_kept_end() {
     a_ladder_limit("using-enum-apart", &apart, "stay legacy::make\n", &[G_KEPT, MOVED], false);
 }
 
-/// The same tie where no unit holds the lambda (an explicit instantiation's
-/// argument, whose type a friend function carries out to the alias): the
-/// using-declaration stays, as one of any entity with no key does, and the
-/// run goes on.
+/// The same tie where Kiln names no unit for the lambda (an explicit
+/// instantiation's argument, whose type a friend function carries out to the
+/// alias): the using-declaration stays, as one of any entity with no key does,
+/// and the run goes on.
 #[test]
 fn wp569_a_macro_written_using_declaration_of_an_enumeration_no_unit_holds() {
     let source = format!(
