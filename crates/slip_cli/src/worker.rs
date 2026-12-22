@@ -1440,6 +1440,7 @@ fn map_shard_migrate_plan(
     let directory = &observer.command.directory;
     let transform_id = mp.transform_id;
     let mut written = mp.physical.then(Vec::new);
+    let mut pasted = Vec::new();
     let mut loaded = base.map(|(_, id, overlay)| post::Loaded::new(overlay, *id));
     if let Some(l) = &mut loaded {
         l.index()?;
@@ -1497,6 +1498,9 @@ fn map_shard_migrate_plan(
                     &classify_path,
                     written.as_mut(),
                 )?;
+                if mp.physical && mp.judge_sites {
+                    pasted = slip_refactor::relocate::harness::pasted_arguments(unit);
+                }
                 let (plan, rq) = slip_refactor::relocate::harness::plan_unit_with_census(
                     unit,
                     rule,
@@ -1596,9 +1600,11 @@ fn map_shard_migrate_plan(
 
         if let Some(dir) = &mp.sites_dir {
             let regular = ("sites", encode_site_proposals(&rq.sites, &rq.brought));
-            let judge = mp
-                .judge_sites
-                .then(|| ("judge", crate::migrate_run::judge_sites::encode(&plan.judge_sites)));
+            let judge = mp.judge_sites.then(|| {
+                let mut raw = crate::migrate_run::judge_sites::encode(&plan.judge_sites);
+                raw.extend(pasted);
+                ("judge", raw)
+            });
             let census =
                 mp.census.then(|| ("chains", slip_refactor::relocate::chains::encode(&rq.chains)));
             for (kind, encoded) in std::iter::once(regular)
