@@ -756,8 +756,13 @@ fn collect_ordinary_definition(
 /// Whether a written reference row falls inside kind-7 route-based holds
 /// (`holds.rs`) rather than WJ2's keyless holder ties (`keyless.rs`).
 ///
-/// Both [`process_row`] and `keyless::use_tie` call this single predicate so a
-/// row that carries a Kiln route set can never be skipped by both (WP-557).
+/// Both [`process_row`] and `keyless::use_tie` call this single predicate, so no
+/// row with a Kiln route set is refused by kind 7 for its family and also left
+/// untied by WJ2 for having routes (WP-557). True says that kind 7 decides the
+/// row, not that a hold comes of it: [`process_row`] still emits none for an
+/// empty complete set, for a row with an `AdlFriend`, `Qualified` or `Member`
+/// route, or when [`classify_hold`] answers `None` (Design 227r §2.3, §2.4), and
+/// WJ2 does not tie such a row either.
 pub(super) fn row_held_by_routes(
     ast: &Ast,
     qualified: bool,
@@ -1513,7 +1518,7 @@ fn is_hidden_friend(ast: &Ast, d: DeclId) -> bool {
 
 /// True iff `ent` is a non-member function (not a class method / constructor / destructor /
 /// conversion / compiler built-in; mirrors Kiln C1).
-fn is_non_member_function(ast: &Ast, ent: DeclId) -> bool {
+pub(super) fn is_non_member_function(ast: &Ast, ent: DeclId) -> bool {
     if ast.decls.builtin_id(ent).is_some() {
         return false;
     }
