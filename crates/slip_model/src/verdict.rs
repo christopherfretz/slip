@@ -64,6 +64,10 @@ pub struct SourcePoint {
     /// The flag says this image names only the moved part of the nominee.
     pub directive: Option<(u64, bool)>,
     pub offset: u64,
+    /// Where Kiln says the token itself was written, if a macro delivered it
+    /// and it was written in this same buffer. A pasted or stringized token
+    /// is written in none.
+    pub spelled: Option<u64>,
     pub buffer: crate::overlay::Content,
 }
 

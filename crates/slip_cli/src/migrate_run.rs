@@ -389,6 +389,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     // Initialise per-observer tracking from round-0 shards.
     let mut ladder_survey = blame::Survey::default();
+    ladder_survey.place_spelled = a.judged_control;
     let mut definitions = (!plan.excluded.is_empty()).then(BTreeSet::new);
     let mut tracks: Vec<UnitTrack> = Vec::with_capacity(selected.len());
     for (pos, obs) in selected.iter().enumerate() {

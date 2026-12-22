@@ -33,6 +33,9 @@ pub(super) struct Survey {
     pub stringized: BTreeMap<(Vec<u8>, u64), BTreeSet<Site>>,
     pub directives: DirectivePaths,
     pub alias_slots: BTreeSet<Site>,
+    /// The judged search alone also places a finding where its token was
+    /// written, inside a macro's argument or body.
+    pub place_spelled: bool,
     pub old_components: BTreeMap<slip_reduce::ladder::Range, BTreeSet<(u64, u64)>>,
     pub directive_sites: BTreeMap<(Vec<u8>, u64), Site>,
     pending_sites: BTreeMap<Digest, Option<super::pending::Survey>>,
@@ -462,7 +465,16 @@ impl<'a> Index<'a> {
                 }
             }
             located = true;
-            self.add(&mut found, Address { path, lo: point.offset, hi: point.offset, post }, 0);
+            // The written token is the nearer place: a site that only holds
+            // the start of the invocation is not charged beside it.
+            let mut rank = 0;
+            if self.survey.place_spelled
+                && let Some(at) = point.spelled
+            {
+                self.add(&mut found, Address { path, lo: at, hi: at, post }, rank);
+                rank = 1;
+            }
+            self.add(&mut found, Address { path, lo: point.offset, hi: point.offset, post }, rank);
         }
         if !located {
             return Target::Unattributed;
@@ -1027,6 +1039,7 @@ mod tests {
             column: 999,
             source: column.checked_sub(1).map(|offset| SourcePoint {
                 offset,
+                spelled: None,
                 buffer: content(bytes),
                 directive: None,
             }),

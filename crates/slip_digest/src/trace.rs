@@ -601,7 +601,12 @@ fn source_point(
         let bytes = sm.text(file).as_bytes();
         Content { size: bytes.len() as u64, content: slip_model::hash::content_digest(bytes) }
     });
-    Some((file, SourcePoint { offset: u64::from(offset), buffer, directive: None }))
+    let spelled = (loc.is_macro())
+        .then(|| sm.offset_of(sm.spelling_loc(loc)))
+        .flatten()
+        .filter(|&(written, _)| written == file)
+        .map(|(_, at)| u64::from(at));
+    Some((file, SourcePoint { offset: u64::from(offset), spelled, buffer, directive: None }))
 }
 
 /// The names of node kinds met in one trace, as Kiln's `Debug` prints the
