@@ -294,7 +294,7 @@ fn wp583_missing_verdict_is_rejected_and_no_proposal_spends_nothing() {
 }
 
 #[test]
-fn wp583_unexplained_regression_reruns_that_reader_once_or_stops() {
+fn wp583_unexplained_regression_reruns_that_reader_once_and_never_publishes_on_it() {
     for fixed in [false, true] {
         let mut lab = Lab::new(|bits| one(reader(bits == 0, 2, 0)), vec![vec![unit(1)]]);
         lab.retry_answer = Some(if fixed {
@@ -306,12 +306,14 @@ fn wp583_unexplained_regression_reruns_that_reader_once_or_stops() {
         assert_eq!(out.reader_retries, 1);
         assert_eq!(out.judgments, 2);
         assert_eq!(lab.judged.len(), 2);
-        assert_eq!(out.stop, Stop::Published);
+        // The trial may become the control. Its whole judgment still rejected
+        // a reader, and a check of that reader alone publishes nothing.
+        assert_eq!(out.stop, if fixed { Stop::Rejected } else { Stop::Published });
         assert_eq!(
             out.forward_stop,
             if fixed { "nothing_to_propose" } else { "regression_without_difference" }
         );
-        assert!(out.failure_readers.is_empty());
+        assert_eq!(out.failure_readers.contains(&digest(0)), fixed);
         assert_eq!(out.control.unwrap().image.bits, if fixed { 2 } else { 0 });
     }
 }
@@ -723,5 +725,129 @@ fn wp583_publication_rechecks_plan_overlay_and_declaration_after_judgment() {
         assert_eq!(out.stop, Stop::GateRejected);
         assert!(!out.states.contains(&State::Publish));
         assert_eq!(out.control.unwrap().id, lab.judged[0]);
+    }
+}
+
+/// Two rejected readers change their rows in every trial. That is `changed`
+/// and passes. A third reader that such a trial breaks is still a regression.
+#[test]
+fn wp583_a_chain_of_changed_trials_cannot_hide_another_readers_regression() {
+    for breaks_at in 0..4_u32 {
+        let mut lab = Lab::new(
+            move |bits| {
+                BTreeMap::from([
+                    (digest(0), reader(false, 0, bits)),
+                    (digest(1), reader(false, 0, bits + 100)),
+                    (digest(2), reader(bits & (1 << breaks_at) == 0, 0, 0)),
+                ])
+            },
+            (0..4).map(|n| vec![unit(n)]).collect(),
+        );
+        let out = lab.go();
+        let trace = report(&out);
+        for (n, g) in out.generations.iter().enumerate() {
+            let trial = &g.trials[0];
+            assert_eq!(trial.changed, Readers::from([digest(0), digest(1)]));
+            let listed = array(&array(&array(&trace, "generations")[n], "trials")[0], "changed");
+            assert_eq!(listed.len(), 2);
+            let broken = n as u32 == breaks_at;
+            assert_eq!(trial.regressed.contains(&digest(2)), broken);
+            assert_eq!(g.control == trial.image, !broken);
+        }
+        assert_eq!(out.control.unwrap().image.bits, 15 ^ (1 << breaks_at));
+        // The rows never publish anything: both readers are still rejected.
+        assert_eq!(out.stop, Stop::Rejected);
+        assert_eq!(out.failure_readers, Readers::from([digest(0), digest(1)]));
+    }
+}
+
+/// Every verdict table of two readers over four images, offered at once or
+/// one by one, under every budget that matters. A trial in which one reader
+/// gets worse is never the control, whatever the other one gains.
+#[test]
+fn wp583_a_trial_in_which_one_reader_gets_worse_is_never_the_control() {
+    let verdict = |table: u32, bits: u32, r: u32| table & (1 << (2 * bits + r)) != 0;
+    let mut mixed = 0;
+    for table in 0..256_u32 {
+        for (at_once, budget) in
+            [true, false].into_iter().flat_map(|o| (1..=6).map(move |b| (o, b)))
+        {
+            let mut lab = Lab::new(
+                move |bits| {
+                    (0..2).map(|r| (digest(r), reader(verdict(table, bits, r), 0, bits))).collect()
+                },
+                if at_once {
+                    vec![vec![unit(0), unit(1)]]
+                } else {
+                    vec![vec![unit(0)], vec![unit(1)]]
+                },
+            );
+            let first = lab.image(0);
+            let set = Readers::from([digest(0), digest(1)]);
+            let out = run(&mut lab, first, set, budget).unwrap();
+            assert!(out.judgments <= budget);
+            let bits_of = |id: ImageId| u32::from(id.overlay[0]);
+            let worse = |a: ImageId, b: ImageId| {
+                (0..2).any(|r| verdict(table, bits_of(a), r) && !verdict(table, bits_of(b), r))
+            };
+            let last = out.control.as_ref().unwrap();
+            for g in &out.generations {
+                for t in &g.trials {
+                    let (Some(from), Some(image)) = (t.control, t.image) else { unreachable!() };
+                    assert_eq!(!t.regressed.is_empty(), worse(from, image), "{table:08b}");
+                    mixed += u32::from(!t.regressed.is_empty() && !t.improved.is_empty());
+                }
+                for pair in g.trials.windows(2) {
+                    let next = pair[1].control.unwrap();
+                    let kept =
+                        if pair[0].regressed.is_empty() { pair[0].image } else { pair[0].control };
+                    assert_eq!(Some(next), kept, "{table:08b}");
+                }
+            }
+            assert!(!worse(lab.image(0).id, last.id), "{table:08b}");
+            let whole = (0..2).all(|r| verdict(table, last.image.bits, r));
+            assert_eq!(out.stop == Stop::Published, whole, "{table:08b}");
+            assert!(lab.judged.contains(&last.id));
+        }
+    }
+    assert!(mixed > 0, "a gain beside a loss was tried");
+}
+
+/// A budget that ends at every point of a bisection: five units, every set
+/// of harmful ones, a reader each half can fix or break.
+#[test]
+fn wp583_every_budget_ends_the_search_on_a_control_judged_whole() {
+    for harm in 0..32_u32 {
+        for cure in [0, 1, 16] {
+            let accepts = move |bits: u32| [bits & harm == 0, cure == 0 || bits & cure != 0];
+            let mut cut_short = 0;
+            for budget in 0..=14 {
+                let mut lab = Lab::new(
+                    move |bits| {
+                        let both = accepts(bits);
+                        (0..2).map(|r| (digest(r), reader(both[r as usize], 0, bits))).collect()
+                    },
+                    vec![(0..5).map(unit).collect()],
+                );
+                let first = lab.image(0);
+                let set = Readers::from([digest(0), digest(1)]);
+                let out = run(&mut lab, first, set, budget).unwrap();
+                assert!(out.judgments <= budget);
+                assert_eq!(out.judgments, lab.judged.len() as u64);
+                let Some(control) = out.control else {
+                    assert_eq!((budget, out.stop), (0, Stop::BudgetExhausted));
+                    continue;
+                };
+                assert!(lab.judged.contains(&control.id));
+                assert_eq!(control.image.bits & harm, 0);
+                let whole = accepts(control.image.bits) == [true; 2];
+                assert_eq!(out.stop == Stop::Published, whole, "{harm:b} {cure} {budget}");
+                if out.forward_stop == "budget" {
+                    assert_eq!(whole, out.stop != Stop::BudgetExhausted);
+                    cut_short += u32::from(out.states.contains(&State::Bisect));
+                }
+            }
+            assert!(harm.count_ones() < 2 || cut_short > 0, "{harm:b} {cure}");
+        }
     }
 }

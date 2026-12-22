@@ -21,6 +21,7 @@ struct Useful {
 
 struct Search<'a, D: Driver> {
     driver: &'a mut D,
+    // Every judgment must answer for these. Missing answers are rejections.
     readers: Readers,
     cache: BTreeMap<ImageId, Rc<Judgment<D::Evidence>>>,
     observed: BTreeSet<(Digest, Digest)>,
@@ -29,6 +30,13 @@ struct Search<'a, D: Driver> {
     // Discovery may expand a declaration during verification. Keep the
     // immutable input as well as the authoritative judged identity.
     advertised: ImageId,
+    // Identities whose whole judgment rejected a reader that a one-reader
+    // check then accepted. Good enough to go on from, never to publish.
+    reconciled: BTreeMap<ImageId, Readers>,
+    // Two whole judgments of one identity gave different answers.
+    contradicted: bool,
+    // Generations that spent no judgment. See `idle`.
+    free: u64,
     out: Outcome<D::Image, D::Evidence>,
 }
 
@@ -36,6 +44,8 @@ struct Search<'a, D: Driver> {
 /// are normalized to rejection before any comparison. Only fresh whole-image
 /// judgments consume budget. A one-reader consistency check is counted apart.
 /// The first image is judged whenever the budget is not zero.
+/// Generations that spend no judgment are bounded by the same number, so the
+/// search ends after at most twice `budget` generations whatever is proposed.
 pub fn run<D: Driver>(
     driver: &mut D,
     first: D::Image,
@@ -63,11 +73,17 @@ pub fn run<D: Driver>(
         cache: BTreeMap::new(),
         observed: BTreeSet::new(),
         compounds: vec![],
+        reconciled: BTreeMap::new(),
+        contradicted: false,
+        free: 0,
         out,
     };
     if budget > 0 {
         let (id, judgment) = search.judgment(&first, advertised)?;
         search.observe(&judgment);
+        // A reader outside the set that rejects the first image has to
+        // accept a later one like any other.
+        search.readers.extend(judgment.readers.keys());
         let mut control = Control { image: first, id, judgment, accepted: BTreeSet::new() };
         search.forward(&mut control)?;
         // A failed retry invalidates the trial, never the earlier whole
@@ -90,7 +106,8 @@ impl<D: Driver> Search<'_, D> {
             return Ok((id, Rc::clone(old)));
         }
         let mut answer = self.driver.judge(image)?;
-        answer.readers.retain(|id, _| self.readers.contains(id));
+        // A rejection outside the set is kept. The compare step charges it.
+        answer.readers.retain(|id, r| !r.accepted || self.readers.contains(id));
         for &reader in &self.readers {
             answer.readers.entry(reader).or_default();
         }
@@ -98,8 +115,33 @@ impl<D: Driver> Search<'_, D> {
         // advertisement is never an alias for this cache entry.
         let id = ImageId { declared: self.driver.judged_id(id, &answer).declared, ..id };
         self.out.judgments += 1;
-        let saved = self.cache.entry(id).or_insert_with(|| Rc::new(answer));
-        Ok((id, Rc::clone(saved)))
+        let answer = Rc::new(answer);
+        if let Some(old) = self.cache.insert(id, Rc::clone(&answer)) {
+            self.contradict(&old, &answer);
+        }
+        Ok((id, answer))
+    }
+
+    /// Discovery can end on an identity that was judged before. If the two
+    /// judgments differ, neither is evidence for the image, and evidence of
+    /// the caller cannot be merged. The search ends without publication.
+    fn contradict(&mut self, old: &Judgment<D::Evidence>, new: &Judgment<D::Evidence>) {
+        let differ: Readers = old
+            .readers
+            .keys()
+            .chain(new.readers.keys())
+            .filter(|id| old.readers.get(*id) != new.readers.get(*id))
+            .copied()
+            .collect();
+        if !differ.is_empty() {
+            self.out.stop = Stop::Rejected;
+        } else if self.driver.gate(old) != self.driver.gate(new) {
+            self.out.stop = Stop::GateRejected;
+        } else {
+            return;
+        }
+        self.contradicted = true;
+        self.out.failure_readers.extend(differ);
     }
 
     fn observe(&mut self, judgment: &Judgment<D::Evidence>) -> u64 {
@@ -114,8 +156,19 @@ impl<D: Driver> Search<'_, D> {
         self.out.judgments >= self.budget
     }
 
+    /// The driver may answer a declined unit with the next one, so a
+    /// generation without a judgment is no reason to stop. As many of them
+    /// as there are judgments in the budget is.
+    fn idle(&self) -> bool {
+        self.free >= self.budget
+    }
+
     fn forward(&mut self, control: &mut Current<D>) -> Result<(), D::Error> {
         while !self.spent() {
+            if self.idle() {
+                self.out.forward_stop = "idle";
+                break;
+            }
             self.out.states.push(State::Generation);
             let offered = self.driver.propose(control, &self.out.ledger)?;
             let compounds = self.offer_compounds(control)?;
@@ -127,13 +180,19 @@ impl<D: Driver> Search<'_, D> {
             let before = self.out.judgments;
             let mut generation = Generation { proposed: units.clone(), ..Generation::default() };
             let mut halves = vec![units];
+            let mut stopped = false;
             while let Some(batch) = halves.pop() {
                 if self.spent() {
                     self.out.ledger.decline(&batch, "budget");
                     continue;
                 }
                 if !self.trial(control, &batch, &mut halves, &mut generation)? {
-                    self.out.forward_stop = self.out.stop.as_str();
+                    stopped = true;
+                    self.out.forward_stop = if self.contradicted {
+                        "judgments_disagreed"
+                    } else {
+                        self.out.stop.as_str()
+                    };
                     for pending in &halves {
                         self.out.ledger.decline(pending, self.out.forward_stop);
                     }
@@ -141,24 +200,30 @@ impl<D: Driver> Search<'_, D> {
                 }
             }
             generation.judgments = self.out.judgments - before;
+            self.free += u64::from(generation.judgments == 0);
             generation.rejected = control.rejected();
             generation.control = Some(control.id);
             generation.accepted.clone_from(&control.accepted);
             self.out.generations.push(generation);
-            if matches!(
-                self.out.stop,
-                Stop::RegressionWithoutDifference | Stop::ReaderRetryDisagreed
-            ) {
+            if stopped {
                 break;
             }
         }
         Ok(())
     }
 
-    /// Publish the control or nothing. It was judged whole, so no judgment
-    /// is spent here.
+    /// Publish the control or nothing. No judgment is spent here: the control
+    /// can be published only if a whole judgment of exactly this image, not
+    /// one put right by a one-reader check, accepted every reader.
     fn finish(&mut self, control: &Current<D>) {
+        if self.contradicted {
+            self.out.failure_readers.extend(control.rejected());
+            return;
+        }
         self.out.failure_readers = control.rejected();
+        if let Some(readers) = self.reconciled.get(&control.id) {
+            self.out.failure_readers.extend(readers);
+        }
         if !self.out.failure_readers.is_empty() {
             if self.out.forward_stop == "nothing_to_propose" {
                 self.out.stop = Stop::Rejected;
@@ -207,6 +272,11 @@ impl<D: Driver> Search<'_, D> {
         let advertised = id;
         let (id, mut judgment) = self.judgment(&image, advertised)?;
         trial.image = Some(id);
+        if self.contradicted {
+            trial.declined = Some("judgments_disagreed");
+            self.out.ledger.decline(batch, "judgments_disagreed");
+            return Ok(false);
+        }
         if id == control.id {
             trial.declined = Some("unchanged");
             self.out.ledger.decline(batch, "unchanged");
@@ -214,11 +284,9 @@ impl<D: Driver> Search<'_, D> {
         }
         let previous = self.driver.files(&control.image);
         let current = self.driver.files(&image);
-        for (&reader, before) in &control.judgment.readers {
-            let after = &judgment.readers[&reader];
-            if before.accepted
-                && !after.accepted
-                && !changed_input(&after.inputs, previous, current)
+        let answered = Rc::clone(&judgment);
+        for (reader, after) in regressions(&control.judgment, &answered) {
+            if !changed_input(&after.inputs, previous, current)
                 && let Some(stop) = self.retry_reader(&image, id, reader, &mut judgment)?
             {
                 self.out.stop = stop;
@@ -263,31 +331,44 @@ impl<D: Driver> Search<'_, D> {
         // Never replace other readers or index a changed declaration under
         // the old key. A successful correction also fixes the cached answer.
         let mut readers = answer.readers.clone();
-        readers.insert(reader, corrected);
+        if self.readers.contains(&reader) {
+            readers.insert(reader, corrected);
+        } else {
+            readers.remove(&reader);
+        }
         let updated = Judgment { evidence, readers };
         if self.driver.judged_id(id, &updated).declared != id.declared {
             return Ok(Some(Stop::ReaderRetryDisagreed));
         }
+        self.reconciled.entry(id).or_default().insert(reader);
         *answer = Rc::new(updated);
         self.cache.insert(id, Rc::clone(answer));
         Ok(None)
     }
 }
 
+/// The readers that `new` rejects and `old` did not reject: accepted there, or
+/// outside the set and not heard of.
+fn regressions<'a, E>(
+    old: &'a Judgment<E>,
+    new: &'a Judgment<E>,
+) -> impl Iterator<Item = (Digest, &'a Reader)> {
+    new.readers
+        .iter()
+        .filter(|(id, after)| !after.accepted && old.readers.get(*id).is_none_or(|r| r.accepted))
+        .map(|(&id, after)| (id, after))
+}
+
+/// A reader that stays rejected with other rows is `changed`, not regressed:
+/// a step may fix one error and uncover the next.
 fn compare<E>(old: &Judgment<E>, new: &Judgment<E>, trial: &mut Trial) {
+    trial.regressed.extend(regressions(old, new).map(|(id, _)| id));
     for (&id, before) in &old.readers {
         let after = &new.readers[&id];
-        match (before.accepted, after.accepted) {
-            (true, false) => {
-                trial.regressed.insert(id);
-            }
-            (false, true) => {
-                trial.improved.insert(id);
-            }
-            (false, false) if before.rows != after.rows => {
-                trial.changed.insert(id);
-            }
-            _ => (),
+        if !before.accepted && after.accepted {
+            trial.improved.insert(id);
+        } else if !before.accepted && before.rows != after.rows {
+            trial.changed.insert(id);
         }
     }
 }
