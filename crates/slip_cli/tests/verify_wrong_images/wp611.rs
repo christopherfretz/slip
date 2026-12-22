@@ -78,22 +78,32 @@ fn image(tag: &str, head: &str, right: bool, uses: &str) -> Run {
         (false, false) => "char f(target::E&&, long);",
         (false, true) => "char f(target::E&&, long, int);",
     };
-    let tag = format!("wp611-{tag}{}", if right { "-right" } else { "" });
-    let work = Scratch::from_root(common::work_root, &tag).unwrap().canonicalized().unwrap();
     let using = if compared { "using namespace target;\n" } else { "" };
-    for (side, name) in [("pre", "old"), ("post", "target")] {
+    let [pre, post] = ["old", "target"].map(|name| {
+        format!(
+            "{head}namespace {name} {{ {moved} }}\n{using}{uses}\nint main() {{ return g(); }}\n"
+        )
+    });
+    let tag = format!("{tag}{}", if right { "-right" } else { "" });
+    judge(&tag, &rule(compared), (&pre, 7), (&post, if right { 7 } else { 50 }))
+}
+
+/// Clang builds and runs each image, which returns its value; verify
+/// compares them under `rule`.
+fn judge(tag: &str, rule: &str, pre: (&str, i32), post: (&str, i32)) -> Run {
+    let work = Scratch::from_root(common::work_root, &format!("wp611-{tag}"))
+        .unwrap()
+        .canonicalized()
+        .unwrap();
+    for (side, (text, value)) in [("pre", pre), ("post", post)] {
         let root = work.join(side);
         fs::create_dir_all(&root).unwrap();
-        let text = format!(
-            "{head}namespace {name} {{ {moved} }}\n{using}{uses}\nint main() {{ return g(); }}\n"
-        );
         fs::write(root.join("a.cpp"), text).unwrap();
-        let value = if side == "post" && !right { 50 } else { 7 };
         let mut clang = oracle::oracle().link();
         clang.env("TMPDIR", &*work);
         link_run(&mut clang, &root.join("a.cpp"), &work.join(format!("{side}.out")), value);
     }
-    fs::write(work.join("rule"), rule(compared)).unwrap();
+    fs::write(work.join("rule"), rule).unwrap();
     let r = run(path_str(&work), &work.join("verify"));
     assert!(r.refused.is_empty() && r.declare_error.is_none(), "{tag}: {r:?}");
     r
@@ -233,5 +243,60 @@ fn wp611_default_arguments() {
             "{tag}: no row on {name}: {wrong:?}"
         );
         accepted(tag, &image(tag, MEMBER, true, uses));
+    }
+}
+
+/// The class no unit can hold (`digest.bodies.unnumbered`, digest §4.3): the
+/// closure of a lambda in a concept, a template's signature or a default
+/// template argument has no number, so its body is in no unit. What uses the
+/// closure is indeterminate, and the image is refused. The two users change
+/// places around the function that decides which constructor `M()` selects.
+#[test]
+fn wp611_a_body_in_an_unnumbered_closure_is_refused() {
+    const HEAD: &str = "\
+namespace e { struct E { }; }
+template<bool C> struct en { }; template<> struct en<true> { using t = int; };
+struct M {
+    int v;
+    template<class U = e::E, typename en<sizeof(f(U{}, 0)) == 1>::t = 0> constexpr M() : v(7) { }
+    template<class U = e::E, typename en<sizeof(f(U{}, 0)) != 1>::t = 0> constexpr M() : v(50) { }
+    M(const M&) = default;
+};
+namespace e { template<class T> char f(const T&, ...); }
+";
+    const BETWEEN: &str = "namespace e { template<class T> int f(const T&, long); }\n";
+    for (tag, user, row) in [
+        (
+            "concept",
+            "struct T# { using N = M; };\n\
+             template<class T> concept C# = [] { typename T::N m; return m.v == 7; }();\n\
+             int u#() { return C#<T#> ? 7 : 50; }\n",
+            ("derived_indeterminate", "bindings in the satisfaction of C1<T1>"),
+        ),
+        (
+            "signature",
+            "struct T# { using N = M; };\n\
+             template<class T> auto r#() -> decltype([](int) { typename T::N m; return m.v; }) \
+             { return {}; }\n\
+             int u#() { return r#<T#>()(0); }\n",
+            ("indeterminate", "template <class> decltype(...) r1()"),
+        ),
+        (
+            "template-argument",
+            "struct T# { using N = M; };\n\
+             template<class T, class F = decltype([](int) { typename T::N m; return m.v; })> \
+             struct D# { static int v() { return F{}(0); } };\n\
+             int u#() { return D#<T#>::v(); }\n",
+            ("indeterminate", "D1"),
+        ),
+    ] {
+        let [one, two] = ["1", "2"].map(|n| user.replace('#', n));
+        let end = "int main() { return u1(); }\n";
+        let pre = format!("{HEAD}{one}{BETWEEN}{two}{end}");
+        let post = format!("{HEAD}{two}{BETWEEN}{one}{end}");
+        let r = judge(tag, "", (&pre, 7), (&post, 50));
+        assert_eq!((r.verdict.as_str(), r.tier.0), ("not_verified", 0), "{tag}: {r:?}");
+        let row = (row.0.to_owned(), row.1.to_owned());
+        assert!(r.findings.contains(&row), "{tag}: no row {row:?}: {r:?}");
     }
 }
