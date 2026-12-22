@@ -505,3 +505,27 @@ CHECK(legacy::f(1),legacy::g(1));
     let patch = assertion(&source, "stringized_tokens", &[("legacy::f", "root")]);
     assert!(patch.contains("+CHECK(legacy::f(1),acme::g(1));"), "{patch}");
 }
+
+#[test]
+fn wp509_stringization_before_the_failed_condition_gets_no_vote() {
+    let source = format!(
+        r#"{F}{G}#define CHECK(x,y) constexpr const char* label = #y; static_assert(((void)(x),(void)(y), sizeof(#x) == 13), "")
+CHECK(legacy::f(1),legacy::g(1));
+{MAIN}"#
+    );
+    let patch = assertion(&source, "stringized_tokens", &[("legacy::f", "root")]);
+    assert!(patch.contains("+CHECK(legacy::f(1),acme::g(1));"), "{patch}");
+}
+
+#[test]
+fn wp509_stringization_in_sibling_nested_expansion_gets_no_vote() {
+    let source = format!(
+        r#"{F}{G}constexpr bool check_s(const char *s, bool ok) {{ return ok || s[0] == 'l'; }}
+#define STEP(x,ok) static_assert(((void)(x), check_s(#x, ok)), "")
+#define CHECK(x,y) STEP(x,false); STEP(y,true)
+int run() {{ CHECK(legacy::f(1),legacy::g(1)); return 0; }}
+{MAIN}"#
+    );
+    let patch = assertion(&source, "stringized_tokens", &[("legacy::f", "root")]);
+    assert!(patch.contains("+namespace acme { int spare; }"), "{patch}");
+}

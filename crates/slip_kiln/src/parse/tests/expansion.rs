@@ -114,3 +114,25 @@ fn wp509_ordinary_diagnostics_collect_no_expansion_sites() {
         }
     }
 }
+
+#[test]
+fn wp509_stringization_in_another_nested_expansion_chain_is_not_attached() {
+    // Both STEP(x, 0) and STEP(y, 1) share the outermost CHECK invocation and
+    // spell `#x` at the exact same offsets inside STEP's body, but under
+    // distinct expansion chains. Only the failing chain's operand token may
+    // attach to the diagnostic.
+    let main = concat!(
+        "#define STEP(x, ok) static_assert((ok) || sizeof(#x) == 0, \"\")\n",
+        "#define CHECK(x, y) STEP(x, 0); STEP(y, 1)\n",
+        "CHECK(first_arg, second_arg);\n",
+    );
+    let (_, evidence) = capture(main, "", true);
+    let [diag] = evidence.diagnostics.as_slice() else { panic!("{:?}", evidence.diagnostics) };
+    let tokens: Vec<usize> = diag
+        .sites
+        .iter()
+        .filter(|s| s.kind == Kind::StringizedToken)
+        .map(|s| s.lo as usize)
+        .collect();
+    assert_eq!(tokens, vec![main.find("first_arg").unwrap()], "{:?}", diag.sites);
+}
