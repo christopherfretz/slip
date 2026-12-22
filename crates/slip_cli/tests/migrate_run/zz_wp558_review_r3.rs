@@ -325,3 +325,17 @@ fn zz_wp558_r3_a_staying_namespace_beside_a_moving_one_holds() {
     assert_eq!(stop, "base_verified");
     assert_eq!(reason.as_deref(), Some("old_directive_view_in_use"));
 }
+
+// The dependency keeps the witnessed namespace open with nothing keyed in
+// it. No lookup needs those contents. Prints what the run decides.
+#[test]
+fn zz_wp558_r3_a_reopening_without_keyed_contents() {
+    for (label, inner) in [
+        ("zz-r3-u-empty", ""),
+        ("zz-r3-u-using", "using other::q;"),
+        ("zz-r3-u-alias", "namespace O = other;"),
+    ] {
+        let old = format!("namespace legacy {{ int spare(); namespace detail {{ {inner} }} }}\n");
+        between(label, DEEP, &old, "", "namespace other { int q(int); }\n");
+    }
+}
