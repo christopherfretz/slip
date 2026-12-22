@@ -366,6 +366,7 @@ pub(super) fn summary(gate: Option<&GateRecord>) -> Vec<(&'static str, Value)> {
 
 #[cfg(test)]
 mod tests {
+    mod files;
     mod reports;
 
     use super::*;

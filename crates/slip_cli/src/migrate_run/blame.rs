@@ -46,6 +46,7 @@ impl Survey {
 
     /// The adopted survey and the pending lookup must describe the same
     /// observer in the same pass, even when that reader has no groups.
+    #[cfg(test)]
     pub(super) fn check_pending(&self, adopted: &Shard) {
         assert_eq!(
             self.pending_sites.get(&adopted.observer),

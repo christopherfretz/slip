@@ -98,7 +98,6 @@ impl Bank {
                 )));
             }
             survey.observe(store, &row)?;
-            survey.check_pending(&row);
             ids.push(Some(id));
         }
         Ok(KeyedShards::new(store, self.flat.plan, plan, selection, ids).with_observations(dir))

@@ -218,6 +218,30 @@ fn wp553_classify_with_inconsistent_causes_cannot_clear_a_finding() {
 }
 
 #[test]
+fn wp553_section_52_must_hold_exactly_the_causes_of_section_44() {
+    with_sites(|store, _| {
+        let overlay = image(16, 16, 0);
+        let one = &["skipped"][..];
+        let both = &["other", "skipped"][..];
+        for (held, reported) in [(one, both), (both, one)] {
+            let group = Group { causes: held.iter().map(ToString::to_string).collect(), ..group() };
+            let sites = store.publish_blob(&encode(&[group])).unwrap();
+            let survey = Survey { sites, applied: 1 };
+            let reader = Reader { sites: Some(sites), pending: Some("skipped"), ..VERIFIED };
+            let mut row = shard(&reader, declared().rules_id());
+            row.ownership_pending.as_mut().unwrap().causes =
+                reported.iter().map(ToString::to_string).collect();
+            row.validate().unwrap();
+            let mut report = report(&[], &overlay);
+            let pre = Some(MapShard::Read { status: Status::Ok, id: PRE });
+            report.add_at(0, &row.observer, b"/a.cpp", Some(&row), pre);
+            let out = classify(store, |_| Some(survey), &report, &overlay).unwrap();
+            assert!(out.is_none(), "52 {held:?}, 44 {reported:?}");
+        }
+    });
+}
+
+#[test]
 fn wp553_classify_leaves_an_uncompared_readers_finding_open() {
     let out = compare(&image(16, 16, 0), &[1, 2], |id| {
         let sites = Some(id);
@@ -339,8 +363,8 @@ fn wp553_adoption_checks_the_reader_sites_and_applied_count() {
         survey.check_pending(&row);
         assert_eq!(survey.pending(row.observer), Some(Survey { sites, applied: 1 }));
 
-        // An internal mismatch must reach the coordinator's status 70
-        // boundary, never become an absent or deferred group.
+        // Compare against an independently perturbed row. In production
+        // the pending lookup is populated from the adopted row itself.
         let rejects = |adopted: &Shard| {
             assert!(std::panic::catch_unwind(|| survey.check_pending(adopted)).is_err());
         };
