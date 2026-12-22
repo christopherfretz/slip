@@ -57,7 +57,7 @@ pub(crate) type FastSet<K> = HashSet<K, BuildHasherDefault<NodeHasher>>;
 /// The state of the unit being written (`spec/digest.md` §4.3).
 #[derive(Debug, Default)]
 pub(crate) struct UnitState {
-    /// Ordinals of the parameters, variables, bindings and labels met.
+    /// Ordinals of the parameters, variables, bindings, labels and aliases met.
     pub locals: FastMap<DeclId, u64>,
     pub next_local: u64,
     /// Bumped whenever a stream writes a reference to a local entity of
@@ -2151,6 +2151,7 @@ fn run_decided<R>(
     );
     let existing_use = existing_use(&w, options);
     let token_homes = w.token_homes(&written);
+    let imports = crate::rule_use::imports(counting.as_ref(), &w);
     let finished = crate::rule_use::finish(counting, &|e| crate::names::display_name(w.ast, e));
     // The decision: no route below maps a key (`Walk::note_match` asserts it).
     w.rule_decided.set(true);
@@ -2189,6 +2190,7 @@ fn run_decided<R>(
         kept,
         named,
         named_more,
+        imports,
         name_strings,
         namespace_parts,
         namespace_openings,
@@ -2433,10 +2435,38 @@ fn causes(written: &[Written]) -> (Vec<(Digest, Cause)>, Vec<(Digest, Vec<Cause>
     (first, all)
 }
 
+/// Hold every field of a real pending specialisation fixed except its
+/// group. Only the declared unit may carry default-argument evidence.
+#[test]
+fn wp486_derived_group_does_not_inherit_a_declared_waiver() {
+    use crate::decl_func::tests::{named, with_walk};
+    use slip_kiln::kiln::ast::decl::DeclKind;
+    use slip_model::digests::GroupClass;
+    let src = "template<class T> int f(T, bool b = false) { return b; }
+        template<> int f<int>(int, bool b) { return b; }";
+    with_walk(src, |w| {
+        let f = named(w, "f", DeclKind::Function)
+            .into_iter()
+            .find(|&d| w.ast.spec_info(d).is_some())
+            .unwrap();
+        let mut unit = crate::units::write(w, f, UnitClass::Declared).unwrap();
+        assert_eq!(unit.causes(), [crate::decl_func::DEFAULT_ARG_MISSING]);
+        assert_eq!(unit.class, GroupClass::Declared);
+        let all = [(unit.key, unit.causes().to_vec())];
+        let get = |u: &Written| outcome_keys(w, std::slice::from_ref(u), &all).remove(0);
+        assert_eq!(get(&unit).pending_defaults, [1]);
+        unit.class = GroupClass::Derived;
+        let derived = get(&unit);
+        assert!(derived.pending_defaults.is_empty());
+        assert!(derived.subst_kind.is_empty());
+    });
+}
+
 /// `Output::outcome_keys` (WP-342): for each key of `all_causes`, the
 /// kinds of all its units and, for a substitution unit, Kiln's key kind
 /// and the template; else, for an operand unit (WP-350), `operands` and
-/// its entity.
+/// its entity. For a declared function pending only on default arguments,
+/// keep the parameter positions and the function's name (WP-486).
 fn outcome_keys(
     w: &Walk<'_>,
     written: &[Written],
@@ -2446,6 +2476,7 @@ fn outcome_keys(
         .iter()
         .map(|(key, _)| crate::OutcomeKey {
             key: *key,
+            pending_defaults: Vec::new(),
             kinds: Vec::new(),
             subst_kind: "",
             template: String::new(),
@@ -2457,6 +2488,17 @@ fn outcome_keys(
         if let Err(i) = o.kinds.binary_search(&u.kind) {
             o.kinds.insert(i, u.kind);
         }
+        if u.class == slip_model::digests::GroupClass::Declared
+            && !u.collided
+            && u.causes() == [crate::decl_func::DEFAULT_ARG_MISSING]
+            && let Some(d) = u.read
+        {
+            o.pending_defaults = crate::decl_func::pending_defaults(w, d);
+            if !o.pending_defaults.is_empty() {
+                o.subst_kind = "default_argument";
+                o.template = crate::names::display_name(w.ast, d);
+            }
+        }
         if let Some(part) = u.substitution() {
             if o.subst_kind.is_empty() || o.subst_kind == OPERANDS_WORD {
                 (o.subst_kind, o.template) = crate::subst::outcome_facts(w, part);
@@ -2465,13 +2507,10 @@ fn outcome_keys(
             && u.kind == slip_model::keys::KeyKind::Operands
             && let Some(e) = u.read.or(u.entity)
         {
-            // WP-350: an operand unit's census names its entity, but only
-            // on a key the tier can waive (every cause it owes is the
-            // discarded spec-row miss); the census shows no other key. A
-            // name prints the entity's signature, which nested alias
-            // templates can make exponential in the source (`depth_dag`
-            // `mf1_alias_cold_first`), so a key any other cause keeps
-            // indeterminate is never named here.
+            // WP-350 names an entity here only for a discarded spec-row
+            // miss. WP-508 uses the matched parent's name directly. Avoid
+            // rendering other signatures, which nested alias templates can
+            // make exponential in the source (`depth_dag` `mf1_alias_cold_first`).
             o.subst_kind = OPERANDS_WORD;
             let causes = &all_causes[at].1;
             if causes.iter().all(|c| *c == crate::operands::SPEC_MISS_DISCARDED) {

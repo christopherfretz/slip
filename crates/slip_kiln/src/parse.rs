@@ -4,6 +4,7 @@
 //! WP-025; the preprocessing record on request, WP-101; an overlay, WP-066.
 
 pub mod diagnostics;
+pub mod preprocess;
 use diagnostics::Capture;
 mod verify_snapshot;
 pub use verify_snapshot::with_verify_snapshot;
@@ -762,6 +763,14 @@ impl<'r> Unit<'r> {
         self.placement_at(file, offset, options, checks)
     }
 
+    /// A session supplies one combined proof for its cuts. A cut in an
+    /// excluded reader's file must be valid without placement assumptions.
+    pub fn placement_withheld(&self, at: Loc) -> bool {
+        matches!(self.placement_checks, Some(crate::placement_checks::Policy::Checked(closed)) if
+            !closed.withheld_files.is_empty() && self.sm.offset_of(at).and_then(|(file,_)|self.real_path(file))
+                .is_none_or(|p|closed.withheld_files.contains(p)))
+    }
+
     fn placement_at(
         &self,
         file: FileId,
@@ -770,6 +779,15 @@ impl<'r> Unit<'r> {
         checks: Option<&crate::placement_checks::Policy<'_>>,
     ) -> Result<kiln_driver::PlacementEvidence, PlacementRefusal> {
         let Some(pp) = self.pp_record else { return Err(PlacementReason::NoRecord.into()) };
+        let off;
+        let (options, checks) = if matches!(checks, Some(crate::placement_checks::Policy::Checked(closed)) if
+            !closed.withheld_files.is_empty() && self.real_path(file).is_none_or(|p|closed.withheld_files.contains(p)))
+        {
+            off = PlacementOptions::off();
+            (&off, None)
+        } else {
+            (options, checks)
+        };
         let fleet = kiln_driver::placement_admissible_with_options(
             self.ast, self.sm, pp, file, offset, options,
         )
@@ -1737,7 +1755,16 @@ fn collect_inputs(
     overlay: Option<&Overlay>,
     overlaid_real: &[(Vec<u8>, Arc<[u8]>)],
 ) -> Result<(Vec<FileRef>, Buffers, u64), String> {
-    let sm = fe.sm;
+    collect_record_inputs(fe.sm, fe.consulted, directory, overlay, overlaid_real)
+}
+
+fn collect_record_inputs(
+    sm: &SourceManager,
+    consulted: &[kiln_driver::front_end::Consulted],
+    directory: &Path,
+    overlay: Option<&Overlay>,
+    overlaid_real: &[(Vec<u8>, Arc<[u8]>)],
+) -> Result<(Vec<FileRef>, Buffers, u64), String> {
     let mut found: Vec<Candidate> = Vec::new();
     let mut respelled_paths = BTreeSet::<Vec<u8>>::new();
     for file in sm.file_ids() {
@@ -1760,7 +1787,7 @@ fn collect_inputs(
         found.push((real, bytes.len() as u64, content_digest(&bytes), Some(file)));
     }
     let buffers_end = found.len();
-    for c in fe.consulted {
+    for c in consulted {
         let (real, respelled) = real_path(directory, &c.path)?;
         if respelled {
             respelled_paths.insert(real.clone());
@@ -1938,6 +1965,19 @@ mod tests {
     use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
 
     use super::{ParseOptions, merge_inputs, parse_observer_hooked, path_bytes, read_consulted};
+
+    // The outcome tier reads only Ok images. Kiln withholds an
+    // incomplete result even if its error count happens to be zero.
+    #[test]
+    fn wp486_incomplete_without_errors_is_not_an_ok_image() {
+        assert!(super::parse_outcome(0, 0, None, false).is_err());
+    }
+
+    #[test]
+    fn wp486_complete_with_errors_is_not_an_ok_image() {
+        let report = super::parse_outcome(1, 0, None, true).unwrap();
+        assert_ne!(report.status, Status::Ok);
+    }
 
     fn test_dir(name: &str) -> super::case_scratch::Scratch {
         super::case_scratch::Scratch::in_test_root_or_temp(&format!("slip-kiln-parse-unit-{name}"))

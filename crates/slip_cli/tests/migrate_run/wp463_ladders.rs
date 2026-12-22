@@ -1277,7 +1277,14 @@ namespace legacy { int operator+(T,T) { return 3; } }
 namespace legacy { int other(); int other() { return 2; } }
 int main() { legacy::T t; return t + t - legacy::other() - 1; }
 ";
-    let summary = run_with_options(&root, "4", src, "stay legacy::T\n", &[], &["--site-ladders"]);
+    let summary = run_with_options(
+        &root,
+        "4",
+        src,
+        "stay legacy::T\n",
+        &[],
+        &["--site-ladders", "--declared", root.join("declared").to_str().unwrap()],
+    );
     let result = report(&summary);
     let census = get_field(&summary, "stayer_census").unwrap();
     let written = get_field(census, "written_declarations").unwrap();
@@ -1294,6 +1301,7 @@ int main() { legacy::T t; return t + t - legacy::other() - 1; }
     assert_eq!(repairs.len(), 1);
     assert_eq!(get_str(&repairs[0], "kind"), Some("forwarder"));
     assert_eq!(rows(&repairs[0], "created").len(), 2);
+    wp512_created::verify(&root, &summary, 2);
     wp343_compile_image(
         "wp466-repair",
         &root.join("src"),
@@ -1332,7 +1340,14 @@ int main() {return f(legacy::C<int>{}) + f(legacy::C<long>{}); }
         ),
     ] {
         let root = test_root(&format!("wp466-{tag}"));
-        let summary = run_with_options(&root, "4", src, policy, &[], &["--site-ladders"]);
+        let summary = run_with_options(
+            &root,
+            "4",
+            src,
+            policy,
+            &[],
+            &["--site-ladders", "--declared", root.join("declared").to_str().unwrap()],
+        );
         let result = report(&summary);
         let census = get_field(&summary, "stayer_census").unwrap();
         let patch = fs::read_to_string(root.join("final.patch")).unwrap();
@@ -1340,6 +1355,7 @@ int main() {return f(legacy::C<int>{}) + f(legacy::C<long>{}); }
         let repairs = rows(result, "repairs");
         match tag {
             "ordinary" => {
+                wp512_created::verify(&root, &summary, 2);
                 assert_eq!(get_u64(result, "judge_rounds"), Some(2));
                 assert_eq!(repairs.len(), 1);
                 assert_eq!(get_str(&repairs[0], "kind"), Some("forwarder"));
@@ -1377,6 +1393,7 @@ int main() { return legacy::call(3) - legacy::unrelated(); }
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     let repairs = rows(result, "repairs");
     assert_eq!(get_str(&repairs[0], "kind"), Some("forwarder"));
+    wp512_created::rejected_call(&root, &summary, &rows(result, "blame")[1]);
     // WP-465 locates the changed binding in the caller. The bad import
     // is withdrawn and only the unrelated declaration can still move.
     assert_eq!(get_u64(result, "judge_rounds"), Some(3));

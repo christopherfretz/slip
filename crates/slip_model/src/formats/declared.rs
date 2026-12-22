@@ -86,6 +86,7 @@ fn sort_what(e: SortError) -> &'static str {
 /// Where a check of [`violation`] failed.
 #[derive(Clone, Copy, Debug)]
 enum Loc {
+    Changed,
     /// The first rule.
     FirstRule,
     KeptAt(usize),
@@ -118,6 +119,7 @@ impl Loc {
     fn path(self) -> String {
         const S: &str = "sections.declared";
         match self {
+            Loc::Changed => format!("{S}.changed"),
             Loc::FirstRule => format!("{S}.rules[0]"),
             Loc::KeptAt(i) => format!("{S}.kept[{i}]"),
             Loc::Files => format!("{S}.files"),
@@ -185,6 +187,9 @@ fn paths_not_ascending(list: &[Vec<u8>]) -> Option<usize> {
 /// (WP-144); a rule in a version 1 container; `files` present exactly
 /// when the rules are not empty; `tokens` (rows 7–9, WP-154).
 fn violation(x: &Declared, version: u32) -> Option<(Loc, &'static str)> {
+    if version >= 7 && x.changed().is_empty() {
+        return Some((Loc::Changed, "a site-scoped declaration needs changed keys"));
+    }
     if let Some(v) = kept_violation(x) {
         return Some(v);
     }
@@ -276,7 +281,11 @@ fn violation(x: &Declared, version: u32) -> Option<(Loc, &'static str)> {
     if version < 5 && !tokens.is_empty() {
         return Some((Loc::TokenAt(0), V4_TOKEN));
     }
-    // Row 10 (WP-223, version 6): `existing_openings`.
+    openings_violation(x, version)
+}
+
+/// Row 10 (WP-223, version 6 and later).
+fn openings_violation(x: &Declared, version: u32) -> Option<(Loc, &'static str)> {
     let openings = x.existing_openings();
     if let Some(i) = first_opening_not_ascending(openings) {
         return Some((Loc::ExistingOpeningAt(i), EXISTING_OPENINGS_UNSORTED));
@@ -360,13 +369,16 @@ fn ownership_violation(o: &Ownership) -> Option<(Loc, &'static str)> {
     None
 }
 
-/// The version a value is written in: 6 exactly when `existing_openings` is
+/// Version 7 uses the v6 layout and binds changed keys to edit-set
+/// sites. Earlier versions denote whole entities. Otherwise 6 when `existing_openings` is
 /// not empty (WP-223), else 5 when `tokens` is not empty (WP-154 §5.1),
 /// else 4 when `existing` or `existing_local` is not empty (WP-144), else 3
 /// when its files have a `rebuilt` entry (WP-118 R5.4), else 2.
 pub(super) fn version_of(x: &Declared) -> u32 {
-    if !x.existing_openings().is_empty() {
-        Declared::VERSION
+    if x.site_scoped() {
+        7
+    } else if !x.existing_openings().is_empty() {
+        6
     } else if !x.tokens().is_empty() {
         5
     } else if !x.existing().is_empty() || !x.existing_local().is_empty() {
@@ -477,10 +489,12 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Declared, Vec<Extra<'_>>
     let rules = dec_list(&mut d, Some(&mut rule_at), Rule::decode)?;
     let mut list_at: [Vec<usize>; 3] = Default::default();
     let [a0, a1, a2] = &mut list_at;
+    let changed_at = d.offset();
     let changed = dec_list(&mut d, Some(a0), Decoder::digest)?;
     let created = dec_list(&mut d, Some(a1), Decoder::digest)?;
     let removed = dec_list(&mut d, Some(a2), Decoder::digest)?;
     let mut o = Offsets {
+        changed: changed_at,
         files: opened.end,
         tokens: opened.end,
         existing_openings: opened.end,
@@ -563,6 +577,7 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Declared, Vec<Extra<'_>>
         tokens,
         existing_openings,
     );
+    let x = if opened.version >= 7 { x.at_edit_sites() } else { x };
     if let Some((l, what)) = violation(&x, opened.version) {
         return Err(malformed(o.of(l), what));
     }
@@ -573,6 +588,7 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Declared, Vec<Extra<'_>>
 #[derive(Default)]
 struct Offsets {
     first_rule: usize,
+    changed: usize,
     kept_at: Vec<usize>,
     files: usize,
     owned: usize,
@@ -595,6 +611,7 @@ struct Offsets {
 impl Offsets {
     fn of(&self, l: Loc) -> usize {
         match l {
+            Loc::Changed => self.changed,
             Loc::FirstRule => self.first_rule,
             Loc::KeptAt(i) => self.kept_at[i],
             Loc::Files => self.files,
@@ -1019,6 +1036,7 @@ pub(super) fn read_versioned(v: &Value) -> JResult<(Declared, OwnedExtras, u32)>
         tokens,
         existing_openings,
     );
+    let x = if s.version >= 7 { x.at_edit_sites() } else { x };
     if let Some((l, what)) = violation(&x, s.version) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
     }

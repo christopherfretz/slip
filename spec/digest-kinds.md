@@ -421,8 +421,9 @@ says so in its note.
   Implicit members and the specialisations of member templates are not
   written here: one that is used is a derived unit. A closure met a
   second time writes `n` alone;
-- a local typedef or alias is written as its rows (its aliased type with
-  the list that type's spelling holds, §4.4 "Spellings", rule 4): it has no
+- a local typedef or alias writes its ordinal ([WP-540](landed/digest/WP-540.md))
+  then its rows (its aliased type with the list that type's spelling
+  holds, §4.4 "Spellings", rule 4). It has no
   unit of its own, and what lookup found in its aliased type is the
   function's meaning even when nothing uses the alias;
 - a using-declaration, a using-directive and an empty declaration write
