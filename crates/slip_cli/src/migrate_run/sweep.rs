@@ -23,6 +23,7 @@ use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 use slip_verify::run::migration::{MigrationReport, MigrationTier, SiteAnswer};
 
 mod census;
+mod directives;
 mod transition;
 mod withdraw;
 use transition::{Batch, Impact, Source, Transition};
@@ -318,7 +319,7 @@ pub(super) struct ResultOfPass {
     pub judges: u64,
     pub withdrawal_bound: u64,
     pub ladders: Ladders,
-    census: census::Census,
+    pub(super) census: census::Census,
     pub winner: Option<Winner>,
     pub created: BTreeSet<Digest>,
     pub stop: String,
@@ -330,6 +331,7 @@ pub(super) struct ResultOfPass {
     pub refutations: Vec<super::issues::Issue>,
     pub frozen: Vec<slip_reduce::fold::FrozenObserver>,
     pub withdrawn: BTreeSet<Digest>,
+    pub withdrawal_start: Option<u64>,
     pub held: BTreeMap<Digest, Hold>,
 }
 
@@ -400,6 +402,11 @@ impl Progress {
 
 #[derive(Default)]
 pub(super) struct Projection {
+    splits: BTreeMap<Site, BTreeSet<blame::directives::Split>>,
+    paired: BTreeSet<Site>,
+    nominations: BTreeMap<Site, BTreeSet<directives::Choice>>,
+    guards: BTreeMap<Site, (Digest, String)>,
+    placement: crate::verify_diagnostics::Evidence,
     declarations: census::Declarators,
     trace: Trace,
     pub ladders: Ladders,
@@ -577,7 +584,7 @@ impl Projection {
         table: &Physical,
         verdict: &publication::Verdict,
         overlay: &Overlay,
-        evidence: &crate::verify_diagnostics::Evidence,
+        evidence: &crate::verify_diagnostics::Diagnostics,
         blame: &mut blame::Round,
     ) {
         use crate::verify_diagnostics::Kind;
@@ -642,9 +649,13 @@ impl Projection {
         let mut changed = false;
         let mut repairs = BTreeSet::new();
         for (at, &why) in failures {
-            let l = &self.ladders.sites[at];
-            let number = l.number();
+            let number = self.ladders.sites[at].number();
             self.history.entry(at.clone()).or_default().push((round, number, why));
+            if self.step_nomination(at, number, limit, context) {
+                changed = true;
+                continue;
+            }
+            let l = &self.ladders.sites[at];
             if l.unit.is_some() || number == 0 {
                 repairs.insert(at);
             } else if limit {
@@ -1074,7 +1085,10 @@ impl Projection {
                 ])
             })
             .collect();
+        let guards = self.live_guards();
         json_obj(vec![
+            ("guard_count", json_u64(guards.len() as u64)),
+            ("guards", Value::Array(guards)),
             ("judge_rounds", json_u64(passes)),
             ("terminal_verify_round", terminal.map_or(Value::Null, json_u64)),
             ("pins", Value::Array(self.evidence.clone())),
@@ -1101,14 +1115,14 @@ impl Projection {
         basis: &Basis<'_>,
         first_id: Digest,
         offers: &mut Offers,
-        movers: &[Digest],
+        plan: &FoldOutput,
         context: Context<'_>,
         declare: impl Fn(&BTreeSet<Digest>, &BTreeSet<Digest>) -> Result<Declared>,
         driver: &mut Driver,
         basis_id: Digest,
         err: &mut dyn Write,
     ) -> Result<Outcome> {
-        let movers: BTreeSet<_> = movers.iter().copied().collect();
+        let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
         let mut previous_stays = BTreeSet::new();
         let mut counts = std::mem::take(&mut self.trace.counts);
         counts.joined = self.ladders.sites.len() as u64;
@@ -1348,7 +1362,14 @@ impl Projection {
                 stop = "pass_abandoned";
                 break;
             }
-            self.tag_diagnostics(context.table, &verdict, &overlay, &evidence, &mut blame);
+            self.tag_diagnostics(
+                context.table,
+                &verdict,
+                &overlay,
+                &evidence.diagnosed,
+                &mut blame,
+            );
+            self.directive_diagnostics(context, &verdict, &overlay, &evidence.diagnosed);
             let mut refuted = withdraw::Refuted::default();
             self.checked_slots.clear();
             let bindings = report.migration_refuted_bindings();
@@ -1372,9 +1393,16 @@ impl Projection {
                 &movers,
                 &verdict,
                 &report,
-                &evidence,
+                &evidence.diagnosed,
             );
-            self.attribute(&verdict, &overlay, &evidence, &mut blame.failures);
+            self.splits = std::mem::take(&mut blame.splits);
+            let undo = blame.rejected_pairs(
+                std::mem::take(&mut self.paired),
+                basis.tracks,
+                &verdict,
+                &self.ladders,
+            );
+            self.attribute(&verdict, &overlay, &evidence.diagnosed, &mut blame.failures);
             // A rejected spelling steps first. On exhaustion, keep the
             // split entity together in the fresh plan. Missing readings
             // and unkeyed stale counts never constitute a diagnosis.
@@ -1394,6 +1422,23 @@ impl Projection {
             self.last_round = round;
             self.blame.push(blame.json(round, &overlay_id, &checked, &report));
             refutations.append(&mut blame.refutations);
+            if choosing && !undo.is_empty() && blame.issue_stop().is_none() {
+                for at in undo {
+                    self.history.entry(at.clone()).or_default().push((
+                        round,
+                        self.ladders.sites[&at].number(),
+                        "directive_pair",
+                    ));
+                    self.ladders.undo(&at);
+                }
+                self.steps += 1;
+                gate = Some(verdict);
+                if choosing {
+                    record(&mut counts, &checked, round, cpu, overlay_id, &blame);
+                }
+                self.summarize(self.evidence.len(), self.trials.records.len());
+                continue;
+            }
             let fresh = progress.observe(&self.ladders, &blame, &verdict);
             let replay = transition.compare(&mut self, &blame.failures, context.table, choosing);
             let decision = gate.insert(verdict);
@@ -1405,6 +1450,7 @@ impl Projection {
                 break;
             }
             if clean {
+                self.placement = evidence;
                 self.summarize(self.evidence.len(), self.trials.records.len());
                 basis.publish(&set, id)?;
                 winning_holds = holds;
@@ -1502,7 +1548,7 @@ impl Projection {
             terminal,
             (gate, refutations),
             context.table,
-            &movers,
+            &movers.iter().chain(&plan.stayer_units).copied().collect(),
             held,
             judges,
             withdrawal_bound,
@@ -1518,7 +1564,7 @@ impl Projection {
         terminal: Option<u64>,
         (gate, refutations): (Option<publication::Verdict>, Vec<super::issues::Issue>),
         table: &Physical,
-        movers: &BTreeSet<Digest>,
+        owned: &BTreeSet<Digest>,
         held: BTreeMap<Digest, Hold>,
         judges: u64,
         withdrawal_bound: u64,
@@ -1536,14 +1582,18 @@ impl Projection {
         // An abandoned attempt still reports its shared resets alongside
         // its pins. It contributes no holds to the published census.
         let observed = if winner.is_some() { &held } else { &self.held };
-        let report = self.report(counts.passes.len() as u64, terminal, observed);
+        let mut report = self.report(counts.passes.len() as u64, terminal, observed);
         let image =
             winner.as_ref().and_then(|w| w.final_image.as_ref()).map(|(_, o, _)| o.as_ref());
         let mut census = census::Census::measure(table, &self.declarations, &self.ladders, image);
         if let (Some(w), Some(image)) = (&winner, image) {
             census.account_wraps(&self.trials, &w.set, image);
         }
-        census.applied.retain(|k| movers.contains(k));
+        census.applied.retain(|k| owned.contains(k));
+        if winner.is_some() && stop != "base_verified" {
+            census.reconcile(&self.placement, owned, &self.ladders, &self.history);
+        }
+        census.report(&mut report);
         #[cfg(test)]
         if std::env::var_os("WP495_DROP_APPLIED").is_some() {
             census.applied.pop_first().expect("the census probe needs an applied mover");
@@ -1561,6 +1611,7 @@ impl Projection {
             ladders: self.ladders,
             pins: self.pins,
             withdrawn: std::mem::take(&mut self.withdrawal.entities),
+            withdrawal_start: self.withdrawal.start,
             held,
             frozen: self.withdrawal.frozen(),
             explain: self.explain,
@@ -1575,7 +1626,7 @@ impl Projection {
         &self,
         verdict: &publication::Verdict,
         overlay: &Overlay,
-        evidence: &crate::verify_diagnostics::Evidence,
+        evidence: &crate::verify_diagnostics::Diagnostics,
         failures: &mut BTreeMap<Site, &'static str>,
     ) {
         let mut points = BTreeMap::<usize, BTreeSet<u64>>::new();
@@ -1780,9 +1831,23 @@ pub(super) fn record_sides(
 ) -> std::result::Result<FoldOutput, u8> {
     let pins = &result.pins;
     let withdrawn = &result.withdrawn;
+    let cascade: BTreeSet<_> = result
+        .frozen
+        .iter()
+        .filter(|reader| reader.failure.cause == publication::WITHDRAWAL_CASCADE)
+        .flat_map(|reader| reader.units.keys().copied())
+        .collect();
     let identity = result.stop == "base_verified";
-    let moved = result.winner.is_some() && !identity;
-    let owned = fold.mover_units.iter().chain(&fold.stayer_units).copied().collect();
+    let applied = result.census.published(result.winner.is_some(), &result.stop);
+    let owned: BTreeSet<_> = fold.mover_units.iter().chain(&fold.stayer_units).copied().collect();
+    // Report the judged partition independently of the reconciled image audit.
+    let reported: BTreeSet<_> = owned
+        .iter()
+        .filter(|key| {
+            result.winner.is_some() && !identity && !result.census.held.contains_key(*key)
+        })
+        .copied()
+        .collect();
     let label = |key: &Digest| {
         fold.physical.as_ref().and_then(|t| t.label(key)).unwrap_or_default().to_owned()
     };
@@ -1791,7 +1856,7 @@ pub(super) fn record_sides(
         let frozen = withdrawn.contains(&key);
         let cause = result.held.get(&key);
         let held = result.census.held.get(&key);
-        if moved && !pinned && !frozen && cause.is_none() && held.is_none() {
+        if reported.contains(&key) {
             continue;
         }
         if pinned {
@@ -1807,11 +1872,22 @@ pub(super) fn record_sides(
                 pinned.then_some(slip_model::migrate::StayReason::S6Pin)
             },
             arm: if let Some(h) = cause {
-                h.reason
+                // Refine only the label. Preserve the recorded hold and its provenance.
+                if h.reason == "base"
+                    && h.pin.is_none()
+                    && !pinned
+                    && result.census.findings.contains_key(&key)
+                {
+                    "rung_zero"
+                } else {
+                    h.reason
+                }
             } else if pinned {
                 "pin"
+            } else if cascade.contains(&key) {
+                publication::WITHDRAWAL_CASCADE
             } else if frozen {
-                "verify_rejected"
+                publication::FROZEN_CAUSE
             } else if result.winner.is_none() {
                 "abandoned"
             } else if identity {
@@ -1828,24 +1904,18 @@ pub(super) fn record_sides(
             }),
         });
     }
+    fold.stayer_units.retain(|key| !reported.contains(key));
     fold.stayer_units.sort_unstable();
+    fold.stay_why.retain(|w| !reported.contains(&w.key));
     fold.stay_why.sort_unstable_by_key(|w| w.key);
-    fold.mover_units.retain(|key| {
-        moved
-            && !pins.contains(key)
-            && !withdrawn.contains(key)
-            && !result.held.contains_key(key)
-            && !result.census.held.contains_key(key)
-    });
+    fold.mover_units = reported.into_iter().collect();
     if let Some(table) = &fold.physical {
         fold.adl_reach_lost = table.reach_lost(&|key| fold.mover_units.binary_search(key).is_err());
     }
-    census::check(&fold.mover_units, &result.census.applied, &fold.stayer_units, &owned).map_err(
-        |problem| {
-            let _ = writeln!(err, "slip: {problem}");
-            crate::status::INTERNAL
-        },
-    )?;
+    census::check(&fold.mover_units, applied, &fold.stayer_units, &owned).map_err(|problem| {
+        let _ = writeln!(err, "slip: {problem}");
+        crate::status::INTERNAL
+    })?;
     Ok(fold)
 }
 
@@ -2942,7 +3012,7 @@ mod physical_tests {
     #[test]
     fn wp465_tag_diagnostics_requires_matching_post_buffer_and_subject_or_caret() {
         use crate::verify_diagnostics::{
-            Diagnostic, Evidence, Kind, Site as DiagSite, UnitEvidence,
+            Diagnostic, Diagnostics as Evidence, Kind, Site as DiagSite, UnitEvidence,
         };
         use slip_model::FileRef;
         use slip_model::hash::content_digest;
@@ -2986,6 +3056,7 @@ mod physical_tests {
             let evidence = Evidence::from([(
                 READER,
                 UnitEvidence {
+                    openings: BTreeMap::new(),
                     cut_short: false,
                     diagnostics: vec![Diagnostic {
                         message: "tag collision".into(),

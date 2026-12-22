@@ -1594,7 +1594,7 @@ template<class T> struct ScalarTraits<packed_endian_specific_integral<T>> {};
 ";
 // Preserve the unedited member case when WP-471 can respell a plain
 // declarator. The file-text twin below exercises the directive failure.
-const TRAITS_MEMBER: &str = r#"#include "traits.h"
+const TRAITS_MACRO_MEMBER: &str = r#"#include "traits.h"
 using namespace legacy;
 using namespace yaml;
 #define MEMBER(x) x
@@ -1613,7 +1613,7 @@ template<class T> int call(T t) { return legacy::pick(t); }
 fn wp471_plain_member_leaves_only_the_two_directive_errors() {
     for separate in [false, true] {
         let root = test_root(if separate { "wp471-plain-two" } else { "wp471-plain-one" });
-        let source = TRAITS_MEMBER.replace(
+        let source = TRAITS_MACRO_MEMBER.replace(
             "#define MEMBER(x) x\nvoid MEMBER(ScalarTraits<bool>)",
             "void ScalarTraits<bool>",
         );
@@ -1634,7 +1634,9 @@ fn wp471_plain_member_leaves_only_the_two_directive_errors() {
             &["--site-ladders"],
         );
         let ladder = report(&summary);
-        let [first, last] = rows(ladder, "blame") else { panic!("{ladder:?}") };
+        let [first, split, last] = rows(ladder, "blame") else {
+            panic!("expected a split and its repair")
+        };
         let failures = rows(first, "refutations");
         assert_eq!(failures.len(), 2);
         assert!(
@@ -1642,33 +1644,37 @@ fn wp471_plain_member_leaves_only_the_two_directive_errors() {
                 == Some("expected namespace name"))
         );
         assert!(rows(ladder, "pins").is_empty());
-        let withdrawal = ladder.get("withdrawal").unwrap();
-        assert_eq!(rows(withdrawal, "readers").len(), 1);
-        assert_eq!(rows(withdrawal, "entities").len(), if separate { 3 } else { 4 });
+        assert!(rows(ladder, "replans").is_empty());
+        assert!(rows(ladder.get("withdrawal").unwrap(), "readers").is_empty());
+        assert_eq!(rows(split, "refutations").len(), 2);
+        assert_eq!(get_u64(ladder, "guard_count"), Some(1));
         assert!(rows(last, "refutations").is_empty());
         assert_eq!(summary.get("overlay"), last.get("overlay"));
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+        assert_eq!(rows(summary.get("sides").unwrap(), "movers").len(), 4);
+        let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
+        assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+        assert!(rows(gate, "rejected").is_empty());
+        assert_eq!(gate.get("verify_round"), last.get("verify_round"));
+        assert_eq!(get_u64(gate, "unverified"), Some(0));
         let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert!(patch.contains("+namespace acme { int spare()"));
+        let mut expected = vec!["+++ m.cpp"];
         if separate {
-            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-            assert!(patch.contains("+namespace acme { int spare()"));
-            assert_eq!(
-                patch.lines().filter(|l| l.starts_with("+++ ")).collect::<Vec<_>>(),
-                ["+++ spare.cpp"]
-            );
-        } else {
-            assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
-            assert!(patch.is_empty());
+            expected.push("+++ spare.cpp");
         }
+        expected.push("+++ traits.h");
+        assert_eq!(patch.lines().filter(|l| l.starts_with("+++ ")).collect::<Vec<_>>(), expected);
     }
 }
 
 #[test]
-fn wp465_out_of_line_member_holds_the_partial_from_its_header() {
+fn wp465_macro_member_holds_the_partial_from_its_header() {
     // The name of the explicit specialization's member is looked up
     // through both using directives. Its unedited declarator refutes
     // the primary and the explicit specialization at that same site.
-    let (source, header) = (TRAITS_MEMBER, TRAITS_HEADER);
-    let root = test_root("wp465-out-of-line");
+    let (source, header) = (TRAITS_MACRO_MEMBER, TRAITS_HEADER);
+    let root = test_root("wp465-macro-out-of-line");
     let summary = run_with_options(
         &root,
         "10",
@@ -1730,6 +1736,94 @@ fn wp465_out_of_line_member_holds_the_partial_from_its_header() {
         "{patch}"
     );
     wp343_compile_image(
+        "wp465-macro-out-of-line",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "spare.cpp"],
+        &patch,
+    );
+}
+
+const TRAITS_MEMBER: &str = r#"#include "traits.h"
+using namespace legacy;
+using namespace yaml;
+void ScalarTraits<bool>::output(bool) {}
+
+namespace legacy {
+template<class T> int pick(T t) { return int(t); }
+int pick(int t) { return t; }
+}
+template<class T> int call(T t) { return legacy::pick(t); }
+"#;
+
+#[test]
+fn wp465_out_of_line_member_holds_the_partial_from_its_header() {
+    // A qualified declarator is now available to the converged ladder.
+    // The actual diagnostic locations are the two unedited directives.
+    // Neither is a reason to pin ScalarTraits or its specializations.
+    let (source, header) = (TRAITS_MEMBER, TRAITS_HEADER);
+    let root = test_root("wp465-out-of-line");
+    let summary = run_with_options(
+        &root,
+        "10",
+        source,
+        "stay legacy::pick\n",
+        &[("traits.h", header), ("spare.cpp", "namespace legacy { int spare() { return 42; } }\n")],
+        &["--site-ladders"],
+    );
+    let ladder = report(&summary);
+    let [first, split, after] = rows(ladder, "blame") else {
+        panic!("expected two directive trials")
+    };
+    let rejected = rows(first, "refutations");
+    assert_eq!(rejected.len(), 2);
+    for name in ["legacy", "yaml"] {
+        let lo = source.find(&format!("namespace {name};")).unwrap() as u64 + 10;
+        assert!(rejected.iter().any(|r| {
+            let at = r.get("target").unwrap();
+            get_str(r, "blame") == Some("unedited")
+                && get_str(r, "reason") == Some("diagnostic")
+                && get_str(at, "path").is_some_and(|path| path.ends_with("/m.cpp"))
+                && get_u64(at, "lo") == Some(lo)
+                && get_u64(at, "hi") == Some(lo + name.len() as u64)
+                && get_str(r.get("evidence").unwrap(), "message") == Some("expected namespace name")
+        }));
+    }
+    let [left, right] = rows(split, "refutations") else { panic!("expected an R1 split") };
+    assert_eq!(left.get("target"), right.get("target"));
+    assert_eq!(
+        get_u64(left.get("target").unwrap(), "lo"),
+        Some(source.find("legacy;").unwrap() as u64)
+    );
+    assert!(rows(after, "refutations").is_empty());
+    assert!(rows(ladder, "pins").is_empty());
+    assert!(rows(ladder, "replans").is_empty());
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(ladder, "guard_count"), Some(1));
+    let [guard] = rows(ladder, "guards") else { panic!("missing guard") };
+    assert_eq!(get_str(guard, "namespace"), Some("legacy"));
+    assert!(get_str(guard, "file").unwrap().ends_with("/m.cpp"));
+    assert_eq!(get_str(guard, "directive").unwrap().len(), 64);
+    assert_eq!(get_u64(guard, "lo"), Some(source.find("legacy;").unwrap() as u64));
+    assert_eq!(rows(summary.get("sides").unwrap(), "movers").len(), 4);
+    let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+    assert!(rows(gate, "rejected").is_empty());
+    assert_eq!(gate.get("verify_round"), after.get("verify_round"));
+    assert_eq!(get_u64(gate, "unverified"), Some(0));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace acme { int spare()"), "{patch}");
+    assert!(
+        patch.contains("+using namespace ::acme; namespace legacy { } using namespace ::legacy;"),
+        "{patch}"
+    );
+    assert!(patch.contains("+using namespace ::acme::yaml;"), "{patch}");
+    assert_eq!(
+        patch.lines().filter(|s| s.starts_with("+++")).collect::<Vec<_>>(),
+        ["+++ m.cpp", "+++ spare.cpp", "+++ traits.h"],
+        "{patch}"
+    );
+    wp343_compile_image(
         "wp465-out-of-line",
         &root.join("src"),
         &root.join("vfs.json"),
@@ -1779,14 +1873,23 @@ fn wp465_macro_opens_namespace_and_specializes_the_pinned_primary() {
     assert_eq!(get_u64(definition, "lo"), Some(at));
     let site = rows(ladder, "sites").iter().find(|s| get_u64(s, "lo") == Some(at)).unwrap();
     assert_eq!(get_u64(site, "rung"), Some(1));
-    // WP-501 restores credit for the expansion. The patch below moves
-    // all five declarations, but this census misses the macro delivery.
+    // The published declaration count includes the macro delivery.
     assert!(rows(ladder, "replans").is_empty());
     assert_eq!(get_u64(site, "candidates"), Some(1));
-    assert_eq!(rows(summary.get("sides").unwrap(), "movers").len(), 4);
-    assert_eq!(rows(summary.get("sides").unwrap(), "stayers").len(), 3);
-    let reasons = summary.get("stayer_census").unwrap().get("by_rule").unwrap();
-    assert_eq!(get_u64(reasons, "-:include_split"), Some(1));
+    assert_eq!(rows(summary.get("sides").unwrap(), "movers").len(), 5);
+    assert_eq!(rows(summary.get("sides").unwrap(), "stayers").len(), 2);
+    let census = summary.get("stayer_census").unwrap();
+    for counts in [census, census.get("written_declarations").unwrap()] {
+        assert_eq!(get_u64(counts, "movers"), Some(5));
+        assert_eq!(get_u64(counts, "stayers"), Some(2));
+    }
+    let reasons = census.get("by_rule").unwrap();
+    assert_eq!(get_u64(reasons, "S3:policy"), Some(2));
+    assert!(reasons.get("-:include_split").is_none());
+    let mut names =
+        rows(census, "rows").iter().map(|row| get_str(row, "name").unwrap()).collect::<Vec<_>>();
+    names.sort_unstable();
+    assert_eq!(names, ["legacy::pick", "legacy::pick(int)"]);
     let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
     assert_eq!(gate.get("verify_round"), first.get("verify_round"));
     assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));

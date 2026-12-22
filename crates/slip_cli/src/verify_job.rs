@@ -177,10 +177,14 @@ pub fn verify_caching<S: BuildHasher>(
         &params.declared,
         params.image.overlay_of().map(|(_, o)| o),
     );
-    verify_caching_diagnostics(store, job, params, &sites, published, None, None)
+    verify_caching_diagnostics(store, job, params, &sites, published, None, None, None)
 }
 
 #[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "declared sites and the optional placement sink are independent verification inputs"
+)]
 pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     store: &Store,
     job: &Job,
@@ -189,6 +193,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     published: &mut HashSet<Digest, S>,
     diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
     observation: Option<crate::worker::Observation<'_>>,
+    placement: Option<&mut BTreeMap<Digest, bool>>,
 ) -> Result<Shard, String> {
     let ladders = matches!(diagnostics, Some(slip_kiln::diagnostics::Capture::Ladder(_)));
     if job.phase != Phase::Verify {
@@ -233,7 +238,8 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         work: &mut work,
     };
     let before = observer_frontend_runs();
-    let (mut shard, judged) = step_1(store, walk, job.round, detail, diagnostics, observation)?;
+    let (mut shard, judged) =
+        step_1(store, walk, job.round, detail, diagnostics, observation, placement)?;
     work.frontend_runs += observer_frontend_runs() - before;
     slip_exec::worker::set_verify_work(work);
     if shard.outcome.status != Status::Ok {
@@ -423,6 +429,7 @@ fn compare_live(
         &edits,
         &post_held,
         declared_sites,
+        walk.ladders,
     )?;
     post.reparsed += 1;
     let (comparison, pre_side, pre_image) = match parsed {
@@ -724,6 +731,34 @@ pub(crate) fn overlay_walk_parse_options<'a>(
     options
 }
 
+// Both halves of a nomination need the written semicolon (WP-500).
+// WP-482's written_refs alone does not request declaration extents.
+// Check the effective recording before admitting either parse, including
+// a pre-image cache hit. An unavailable record is not a missing directive.
+fn directive_recording(
+    options: &mut ParseOptions<'_>,
+    ladder: bool,
+    side: Side,
+) -> Result<(), String> {
+    options.decl_extents_only |= ladder;
+    check_directive_recording(options, ladder, side)
+}
+
+fn check_directive_recording(
+    options: &ParseOptions<'_>,
+    ladder: bool,
+    side: Side,
+) -> Result<(), String> {
+    if ladder && !options.effective_recording().decl_extents {
+        let image = match side {
+            Side::Pre => "pre",
+            Side::Post => "post",
+        };
+        return Err(format!("unknown directive extent: {image} ladder parse lacks decl_extents"));
+    }
+    Ok(())
+}
+
 /// Production [`ParseOptions`] for Step 4 `pre_image` (WP-482).
 pub(crate) fn pre_image_parse_options(
     declared: &Declared,
@@ -918,6 +953,7 @@ fn step_1(
     detail: Detail<'_>,
     diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
     observation: Option<crate::worker::Observation<'_>>,
+    placement: Option<&mut BTreeMap<Digest, bool>>,
 ) -> Result<Step1, String> {
     match walk.params.image.overlay_of() {
         None => post_walk(walk, round, detail),
@@ -929,6 +965,7 @@ fn step_1(
             detail,
             diagnostics,
             observation,
+            placement,
         ),
     }
 }
@@ -983,6 +1020,7 @@ fn overlay_walk(
     detail: Detail<'_>,
     mut diagnostics: Option<&mut slip_kiln::diagnostics::Capture>,
     mut observation: Option<crate::worker::Observation<'_>>,
+    mut placement: Option<&mut BTreeMap<Digest, bool>>,
 ) -> Result<Step1, String> {
     let (params, observer, existing_openings) = (walk.params, walk.observer, walk.active_openings);
     // §5.1: start with the pre shard's inputs, or all overlay files
@@ -1018,6 +1056,9 @@ fn overlay_walk(
             options.odr_uses = true;
             options.pp_record = true;
         }
+        let ladder = matches!(diagnostics, Some(slip_kiln::diagnostics::Capture::Ladder(_)));
+        directive_recording(&mut options, ladder, Side::Post)?;
+        let mut openings = BTreeMap::new();
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
             Side::Post,
@@ -1028,6 +1069,9 @@ fn overlay_walk(
             |unit, subject| {
                 let read = reads(unit);
                 let missing = l.missing(unit.inputs(), &read);
+                if ladder && missing.is_empty() && unit.errors() != 0 {
+                    openings = slip_kiln::diagnostics::namespace_openings(unit);
+                }
                 if (!missing.is_empty() && !stop) || unit.errors() != 0 {
                     return (missing, None);
                 }
@@ -1054,15 +1098,16 @@ fn overlay_walk(
                         tokens: params.declared.tokens(),
                         owned_lists: false,
                     };
-                    let output = match tables {
-                        Some(t) => digest_relaxed(
-                            input,
-                            &options,
-                            kept,
-                            Relax::for_strings(t, RelaxSide::Post, &edits)
-                                .with_main(unit.private_main_file()),
+                    let relax = tables.map(|t| {
+                        Relax::for_strings(t, RelaxSide::Post, &edits)
+                            .with_main(unit.private_main_file())
+                    });
+                    let output = match (placement.as_deref_mut(), relax) {
+                        (Some(rows), relaxed) => slip_digest::records::digest_with_placement(
+                            input, &options, kept, relaxed, rows,
                         ),
-                        None => digest_kept(input, &options, kept),
+                        (None, Some(relaxed)) => digest_relaxed(input, &options, kept, relaxed),
+                        (None, None) => digest_kept(input, &options, kept),
                     };
                     let checked = obligated.then(|| {
                         let (obligations, mut indices) = l.obligations(unit.inputs())?;
@@ -1116,6 +1161,9 @@ fn overlay_walk(
         }
         if shard.outcome.status != Status::Failed {
             shard.binding = Some(binding(params));
+        }
+        if let Some(slip_kiln::diagnostics::Capture::Ladder(unit)) = &mut diagnostics {
+            unit.openings = openings;
         }
         let Some((missing, walked)) = ran else {
             // A stopped parse gives input identities but never runs the
@@ -1389,6 +1437,7 @@ fn pre_image(
     edits: &[MarkableEdit],
     post_held: &HashSet<u64>,
     declared_sites: &crate::verify_sites::Sites,
+    ladder: bool,
 ) -> Result<Result<Compared, String>, String> {
     let in_g = |grp: &&Group| {
         g.binary_search_by(|(c, f)| (*c, f.as_slice()).cmp(&(grp.class, &grp.file))).is_ok()
@@ -1420,8 +1469,15 @@ fn pre_image(
     let mut parse_opts = pre_image_parse_options(&params.declared, edits);
     parse_opts.overlay = &entries;
     parse_opts.decl_extents_only |= !declared_sites.pre.is_empty();
-    let parsed =
-        pre_cache::run(store, observer, params, pre, parse_opts, work, |unit, subject| {
+    directive_recording(&mut parse_opts, ladder, Side::Pre)?;
+    let parsed = pre_cache::run(
+        store,
+        observer,
+        params,
+        pre,
+        pre_cache::Request { options: parse_opts, ladder },
+        work,
+        |unit, subject| {
             (unit.errors() == 0).then(|| {
                 let tables = relax_on.then(|| RelaxTables::from_unit(unit));
                 with_input(unit, subject, |input| {
@@ -1547,7 +1603,8 @@ fn pre_image(
                     (out.digests, comparison, side, keys, sites)
                 })
             })
-        })?;
+        },
+    )?;
     let (pre_parsed, comparison, pre_side, pre_keys, sites) = match parsed {
         Ok(value) => value,
         Err(reason) => return Ok(Err(reason)),
@@ -3270,6 +3327,7 @@ mod tests {
     fn wp465_stopped_parse_discards_provisional_evidence_at_overlay_limit() {
         use slip_kiln::diagnostics::{Diagnostic, UnitEvidence};
         let mut unit = UnitEvidence {
+            openings: BTreeMap::default(),
             cut_short: true,
             diagnostics: vec![Diagnostic { message: "provisional".into(), sites: vec![] }],
         };
@@ -3385,6 +3443,7 @@ mod tests {
                 &mut HashSet::new(),
                 Some(&mut capture),
                 None,
+                None,
             )
             .unwrap();
             assert_eq!(shard.outcome.status, Status::Diagnosed);
@@ -3461,7 +3520,7 @@ mod tests {
             declared_sites: &crate::verify_sites::Sites::default(),
             work: &mut slip_model::VerifyWork::default(),
         };
-        let (shard, judged) = step_1(&store, walk, 0, Detail::None, None, None).unwrap();
+        let (shard, judged) = step_1(&store, walk, 0, Detail::None, None, None, None).unwrap();
         assert_eq!(shard.binding.unwrap().overlay, Some(id));
         assert_eq!(shard.outcome.status, Status::Diagnosed);
         assert_eq!(shard.outcome.errors, 1);
