@@ -2,6 +2,8 @@
 mod creations;
 #[cfg(test)]
 pub(super) mod driver;
+#[cfg(test)]
+mod zz_wp511_r4_review;
 pub(super) use creations::Creations;
 use slip_model::declared::Declared;
 use slip_model::editset::ProvenanceSite;
