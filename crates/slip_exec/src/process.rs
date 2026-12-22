@@ -189,6 +189,18 @@ impl Entry {
         true
     }
 
+    /// Forwards `sig` to the child's process group, unless the child is
+    /// already reaped (preventing pid-reuse signalling). Returns whether it
+    /// signalled.
+    fn signal(&self, sig: i32) -> bool {
+        let st = self.lock();
+        if st.status.is_some() {
+            return false;
+        }
+        let _ = signal_group(self.pid, sig);
+        true
+    }
+
     /// Reaps the child if it has exited; `Ok(true)` if it was reaped by this
     /// call.
     fn reap(&self) -> io::Result<(Option<ExitStatus>, bool)> {
@@ -213,6 +225,53 @@ impl Child {
     /// [`kill_live_children`] has run.
     pub fn spawn(cmd: &Command, io: Io, limits: &Limits) -> io::Result<Self> {
         Self::spawn_in(&TABLE, cmd, io, limits)
+    }
+
+    /// Like [`Self::spawn`], but spawns `cmd` directly (without cloning it)
+    /// when `limits.address_space` is `None`, preserving `Command::env_clear`
+    /// and any other `std::process::Command` state that `get_envs()` cannot
+    /// observe.
+    pub fn spawn_command(cmd: &mut Command, io: Io, limits: &Limits) -> io::Result<Self> {
+        if limits.address_space.is_some() {
+            return Self::spawn_in(&TABLE, cmd, io, limits);
+        }
+        Self::spawn_direct_in(&TABLE, cmd, io, limits)
+    }
+
+    fn spawn_direct_in(
+        table: &'static Table,
+        cmd: &mut Command,
+        io: Io,
+        limits: &Limits,
+    ) -> io::Result<Self> {
+        let Io { stdin, stdout, stderr } = io;
+        let spawning = table.begin_spawn()?;
+        let start = Instant::now();
+        let child = configure(cmd).stdin(stdin).stdout(stdout).stderr(stderr).spawn();
+        let mut child = match child {
+            Ok(c) => c,
+            Err(e) => {
+                spawning.failed();
+                return Err(e);
+            }
+        };
+        let (stdin, stdout, stderr) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take());
+        let entry = Arc::new(Entry {
+            pid: child.id(),
+            state: Mutex::new(EntryState { child, status: None, killed: None }),
+        });
+        spawning.spawned(&entry);
+        Ok(Self {
+            entry,
+            table,
+            limits: *limits,
+            start,
+            peak: Sample::default(),
+            stdin,
+            stdout,
+            stderr,
+        })
     }
 
     fn spawn_in(table: &'static Table, cmd: &Command, io: Io, limits: &Limits) -> io::Result<Self> {
@@ -448,21 +507,59 @@ fn configure(cmd: &mut Command) -> &mut Command {
     cmd
 }
 
-/// `SIGKILL` to the process group led by `pid`. The caller guarantees the
-/// leader is not reaped yet, so the id cannot have been reused. Without a
-/// `kill` executable the shell's builtin does it.
+/// Sends signal `sig` to the process group led by `pid`. The caller
+/// guarantees the leader is not reaped yet, so the id cannot have been
+/// reused. Uses the `kill` executable (safe Rust, `forbid(unsafe_code)`),
+/// falling back to `sh`'s builtin.
 #[cfg(unix)]
-fn kill_group(pid: u32) {
+pub fn signal_group(pid: u32, sig: i32) -> bool {
+    let flag = match sig {
+        1 => "-HUP".to_owned(),
+        2 => "-INT".to_owned(),
+        3 => "-QUIT".to_owned(),
+        9 => "-KILL".to_owned(),
+        15 => "-TERM".to_owned(),
+        n => format!("-{n}"),
+    };
+    let pg = format!("-{pid}");
     let quiet = |c: &mut Command| {
         c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status()
     };
-    if quiet(Command::new("kill").args(["-KILL", "--", &format!("-{pid}")])).is_err() {
-        let _ = quiet(Command::new("sh").args(["-c", &format!("kill -KILL -{pid}")]));
+    let kill_bin = ["/bin/kill", "/usr/bin/kill"]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).is_file())
+        .unwrap_or("kill");
+    match quiet(Command::new(kill_bin).args([flag.as_str(), "--", pg.as_str()])) {
+        Ok(s) => s.success(),
+        Err(_) => quiet(Command::new("sh").args(["-c", &format!("kill {flag} -{pid}")]))
+            .is_ok_and(|s| s.success()),
     }
 }
 
 #[cfg(not(unix))]
+pub fn signal_group(_pid: u32, _sig: i32) -> bool {
+    false
+}
+
+/// `SIGKILL` to the process group led by `pid`. The caller guarantees the
+/// leader is not reaped yet, so the id cannot have been reused.
+#[cfg(unix)]
+fn kill_group(pid: u32) {
+    let _ = signal_group(pid, 9);
+}
+
+#[cfg(not(unix))]
 fn kill_group(_pid: u32) {}
+
+/// What [`forward_signal_and_wait`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForwardReport {
+    /// Live child groups that received the forwarded signal (including spawns
+    /// in flight that registered during the wait).
+    pub forwarded: usize,
+    /// Child pids still running after `grace` that were escalated to `SIGKILL`.
+    pub escalated_pids: Vec<u32>,
+}
 
 // ----- the table ------------------------------------------------------------
 
@@ -479,8 +576,11 @@ struct TableState {
     live: Vec<Arc<Entry>>,
     spawning: usize,
     shutdown: bool,
-    /// Children killed as they registered after the shutdown began (spawns
-    /// that were in flight when it began).
+    /// When `Some(sig)`, a graceful forwarding shutdown is active so late
+    /// spawns receive `sig` instead of immediate `SIGKILL`.
+    forward_signal: Option<i32>,
+    /// Children signalled/killed as they registered after the shutdown began
+    /// (spawns that were in flight when it began).
     killed_late: usize,
 }
 
@@ -499,6 +599,7 @@ impl Table {
                 live: Vec::new(),
                 spawning: 0,
                 shutdown: false,
+                forward_signal: None,
                 killed_late: 0,
             }),
             changed: Condvar::new(),
@@ -543,6 +644,7 @@ impl Table {
         let entries: Vec<Arc<Entry>> = {
             let mut st = self.lock();
             st.shutdown = true;
+            st.forward_signal = None;
             self.changed.notify_all();
             st.live.clone()
         };
@@ -562,6 +664,79 @@ impl Table {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return killed + st.killed_late;
+            }
+            let _ = self
+                .changed
+                .wait_timeout(st, left.min(Duration::from_millis(10)))
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// Sets the shutdown flag, forwards `sig` to the process group of every
+    /// live child (and any spawn in flight that registers during `grace`),
+    /// and waits up to `grace` for all of them to exit and be reaped. Any
+    /// child still alive after `grace` has its group sent `SIGKILL` and is
+    /// reaped (bounded by 2 s).
+    fn forward_and_wait(&self, sig: i32, grace: Duration) -> ForwardReport {
+        let deadline = Instant::now() + grace;
+        let entries: Vec<Arc<Entry>> = {
+            let mut st = self.lock();
+            st.shutdown = true;
+            st.forward_signal = Some(sig);
+            self.changed.notify_all();
+            st.live.clone()
+        };
+        let forwarded = entries.iter().filter(|e| e.signal(sig)).count();
+        loop {
+            let live: Vec<Arc<Entry>> = self.lock().live.clone();
+            for e in &live {
+                if let Ok((_, true)) = e.reap() {
+                    self.remove(e.pid);
+                }
+            }
+            let st = self.lock();
+            if st.live.is_empty() && st.spawning == 0 {
+                return ForwardReport {
+                    forwarded: forwarded + st.killed_late,
+                    escalated_pids: Vec::new(),
+                };
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            let _ = self
+                .changed
+                .wait_timeout(st, left.min(Duration::from_millis(10)))
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        // Grace expired: switch to immediate SIGKILL for all remaining children.
+        let survivors: Vec<Arc<Entry>> = {
+            let mut st = self.lock();
+            st.forward_signal = None;
+            st.live.clone()
+        };
+        let mut escalated_pids = Vec::new();
+        for e in &survivors {
+            if e.kill(Some(Killed::Signal)) {
+                escalated_pids.push(e.pid);
+            }
+        }
+        let kill_deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let live: Vec<Arc<Entry>> = self.lock().live.clone();
+            for e in &live {
+                if let Ok((_, true)) = e.reap() {
+                    self.remove(e.pid);
+                }
+            }
+            let st = self.lock();
+            if st.live.is_empty() && st.spawning == 0 {
+                return ForwardReport { forwarded: forwarded + st.killed_late, escalated_pids };
+            }
+            let left = kill_deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return ForwardReport { forwarded: forwarded + st.killed_late, escalated_pids };
             }
             let _ = self
                 .changed
@@ -610,15 +785,19 @@ impl Spawning<'_> {
         let mut st = table.lock();
         st.live.push(Arc::clone(entry));
         let late = st.shutdown;
+        let forward = st.forward_signal;
         if !late {
             st.spawning -= 1;
         }
         drop(st);
         if late {
-            let killed = entry.kill(Some(Killed::Signal));
+            let acted = match forward {
+                Some(sig) => entry.signal(sig),
+                None => entry.kill(Some(Killed::Signal)),
+            };
             let mut st = table.lock();
             st.spawning -= 1;
-            st.killed_late += usize::from(killed);
+            st.killed_late += usize::from(acted);
         }
         table.changed.notify_all();
     }
@@ -647,6 +826,13 @@ pub fn shutting_down() -> bool {
 /// are returned. Returns how many children were killed.
 pub fn kill_live_children(grace: Duration) -> usize {
     TABLE.shutdown(grace)
+}
+
+/// Forwards `sig` to the process group of every live child, waits up to
+/// `grace` for all of them to exit and be reaped, and escalates any survivor
+/// to `SIGKILL` (WP-524). Every later spawn fails with `Interrupted`.
+pub fn forward_signal_and_wait(sig: i32, grace: Duration) -> ForwardReport {
+    TABLE.forward_and_wait(sig, grace)
 }
 
 /// `SIGKILL` to every live child's group without waiting for anything, and
@@ -723,6 +909,56 @@ mod tests {
 
     fn sleeper() -> Command {
         sh("sleep 30; :")
+    }
+
+    /// WP-524: `forward_and_wait` forwards the signal to the child's process
+    /// group, waits at most `grace`, and escalates to `SIGKILL` for any child
+    /// (and its group descendants) that ignores the forwarded signal. Kills
+    /// the unbounded-wait mutant. Synchronises on a ready line on stdout.
+    #[test]
+    fn wp524_forward_and_wait_escalates_stubborn_group_after_grace() {
+        use std::io::{BufRead as _, BufReader};
+        static T: Table = Table::new();
+        let script = "trap '' TERM; sleep 60 & g=$!; printf '%s %s\\n' \"$$\" \"$g\"; wait";
+        let mut child = Child::spawn_in(&T, &sh(script), Io::piped(), &Limits::default()).unwrap();
+        let child_pid = child.id();
+        let mut reader = BufReader::new(child.take_stdout().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let nums: Vec<u32> =
+            line.split_whitespace().filter_map(|w| w.parse::<u32>().ok()).collect();
+        assert_eq!(nums.len(), 2, "unexpected ready line: {line:?}");
+        let (p1, p2) = (nums[0], nums[1]);
+        assert_eq!(p1, child_pid);
+
+        let started = Instant::now();
+        let report = T.forward_and_wait(15, Duration::from_millis(200));
+        let elapsed = started.elapsed();
+        assert_eq!(report.forwarded, 1, "{report:?}");
+        assert_eq!(report.escalated_pids, vec![child_pid], "{report:?}");
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "forward_and_wait should finish promptly after 200 ms grace, took {elapsed:?}"
+        );
+        let proc_alive = |p: u32| -> bool {
+            let Ok(text) = std::fs::read_to_string(format!("/proc/{p}/stat")) else {
+                return false;
+            };
+            let Some((_, rest)) = text.rsplit_once(')') else {
+                return false;
+            };
+            rest.split_whitespace().next() != Some("Z")
+        };
+        let gone_deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < gone_deadline {
+            if !proc_alive(p1) && !proc_alive(p2) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!proc_alive(p1), "leader {p1} survived");
+        assert!(!proc_alive(p2), "grandchild {p2} survived");
+        drop(child);
     }
 
     /// §4 "Table", §7: the shutdown kills a registered child's whole group

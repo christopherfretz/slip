@@ -1961,7 +1961,7 @@ Wherever a node refers to an entity:
 ```
 Ref := none = 0
      | unit = 1,  id: KeyId                       an entity with a key (mapped, §3.4)
-     | local = 2, ordinal: uv                     a local variable, parameter, binding or label of this unit (§4.3)
+     | local = 2, ordinal: uv                     a local object or alias of this unit (§4.3)
      | template_param = 3, depth: uv, index: uv
      | param = 4, level: uv, index: uv            a function parameter named inside a signature
      | outer = 5, owner: KeyId, index: uv         a local variable, parameter or binding of another unit (§4.3)
@@ -2045,8 +2045,11 @@ is the owner of what its own body or initialiser declares.
   place, writes the parameter's default as absent, as for every
   instantiated declaration; without the unit the expression would be in
   no stream.
-- A local alias or typedef is not digested: the types it names appear
-  canonically wherever it is used.
+- A local alias or typedef is written in place with its ordinal and
+  aliased type. A reference to the alias itself that has no key because
+  the entity is local writes `Ref::local` only for an ordinal already
+  assigned in this unit. Otherwise it remains indeterminate. See
+  [WP-540](landed/digest/WP-540.md) for operand and alignment references.
 
 The walk order is fixed by `digest-kinds.md` (each node lists its children
 in order), so numbering is a function of the program and not of the parse.
@@ -4757,7 +4760,12 @@ every `place` in `places` (the edit sites and every copy source inside a site):
   (WP-191 fix round 5) (the predicates by which the flat walk refuses the
   whole TU, shared, not copied), then `Cause::Error` in an error TU (a
   declaration Kiln found invalid without a substitution-failure mark, or an
-  erroneous expression: `ExprDeps::ERROR` or `RecoveryExpr`). Kiln's
+  erroneous expression reachable from a Kiln AST root, with
+  `ExprDeps::ERROR` or kind `RecoveryExpr`). The tree context checks
+  Kiln’s one-based `Ast::reachable_exprs()` bitmap once for the unit.
+  Its roots include all declarations, even those allocated during a
+  failed trial. Arena-only expressions can be left behind by SFINAE,
+  constraint and type-trait probes (Kiln `spec/ast.md` §5.1). Kiln's
   recovery may change what other declarations mean, and two entities that
   share a key (`struct S { int x; int x; }`) have one flat unit but a tree
   each. Every key whose flat unit is indeterminate has an indeterminate
