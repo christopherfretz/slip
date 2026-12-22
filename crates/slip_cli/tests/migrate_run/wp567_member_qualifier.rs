@@ -1,0 +1,297 @@
+//! WP-567 (`spec/landed/migrate/WP-567.md`): a qualifier or destructor name
+//! after `.` or `->` on a type-dependent object is looked up in the object's
+//! class at instantiation ([basic.lookup.qual.general]/2, /4). A respelling
+//! rooted at the namespace the definition finds can change the program or make
+//! it ill-formed, and Kiln refuses it. Slip asks before it writes any
+//! replacement.
+use super::*;
+
+const DEP: &str = "#pragma once\nnamespace legacy {\n\
+    template <class> struct X { static int k() { return 1; } };\n\
+    template <class> struct TB { static int k() { return 6; } };\n\
+    struct Y {};\n\
+    struct B {\n\
+        static int k() { return 4; }\n\
+        template <class> static int tk() { return 2; }\n\
+        int m() { return 3; }\n\
+        int d = 9;\n\
+    };\n\
+    using A = B;\n\
+    struct S : B {};\n\
+    namespace in { struct Z { static int k() { return 5; } }; }\n\
+}\n\
+namespace other { struct Y {}; }\n";
+/// Moves whatever the case under test does, so every run has an image to
+/// compile, run and verify.
+const MOVER: &str = "namespace legacy { int unrelated() { return 0; } }";
+const MOVED: &str = "namespace acme { int unrelated() { return 0; } }";
+
+/// [`judged`], and verify accepts the image.
+fn migrated(tag: &str, body: &str, result: i32, options: &[&str]) -> (Vec<String>, Value) {
+    let (lines, sites, report) = judged(tag, body, result, options);
+    wp343_verified(tag, &report, &lines.join("\n"));
+    (lines, sites)
+}
+
+/// Runs the migration of `body`. Clang accepts both images and the program
+/// returns `result` before and after. Gives the changed lines after the edit,
+/// without [`MOVED`], the first round's sites by reason and verify's report.
+fn judged(tag: &str, body: &str, result: i32, options: &[&str]) -> (Vec<String>, Value, Value) {
+    let source = format!("#include \"dep/dep.h\"\n{body}\n// apart\n// apart\n{MOVER}\n");
+    let (patch, report, summary) = wp343_run_image(
+        &format!("wp567-{tag}"),
+        &[("a.cpp", &source), ("dep/dep.h", DEP)],
+        &["a.cpp"],
+        true,
+        None,
+        options,
+        &|src, vfs| {
+            let (main, program) = (src.join("a.cpp"), src.join("program"));
+            assert_eq!(clang_runs_fixture(&main, &program, None), result, "{tag}: before");
+            assert_eq!(clang_runs_fixture(&main, &program, Some(vfs)), result, "{tag}: after");
+        },
+    );
+    let mut lines: Vec<String> = patch
+        .lines()
+        .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
+        .map(|l| l[1..].to_owned())
+        .collect();
+    let at = lines.iter().position(|l| l == MOVED).unwrap_or_else(|| panic!("{tag}: {patch}"));
+    lines.remove(at);
+    if options.is_empty() {
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
+    }
+    let sites = get_field(&rounds_of(&summary)[0], "sites_by_reason").unwrap().clone();
+    (lines, sites, report)
+}
+
+/// A template over the object's type, and a `main` that instantiates it.
+fn template(expr: &str, object: &str) -> String {
+    format!(
+        "namespace legacy {{ template <class T> int f(T *p) {{ return {expr}; }} }}\n\
+         int main() {{ {object} s; return legacy::f(&s); }}"
+    )
+}
+
+/// Nothing of `body` is edited: its holder stays, for Kiln's refusal of
+/// `refused` sites in the first round.
+fn held(tag: &str, body: &str, result: i32, refused: u64) {
+    let (lines, sites) = migrated(tag, body, result, &[]);
+    assert_eq!(lines, [] as [&str; 0], "{tag}");
+    assert_eq!(
+        get_u64(&sites, "spell_rejected:dependent_member_qualifier"),
+        Some(refused),
+        "{tag}: {sites:?}"
+    );
+}
+
+/// The object's class has a member template `X` of its own, beside the base
+/// `legacy::X<…>` the definition's lookup finds.
+fn own_template(arg: &str) -> String {
+    format!(
+        "struct Own : legacy::X<{arg}> {{\n    using Arg = {arg};\n\
+         \x20   template <class> struct X {{ static int k() {{ return 2; }} }};\n}};"
+    )
+}
+
+fn over_own(expr: &str, arg: &str) -> String {
+    format!("{}\n{}", own_template(arg), template(expr, "Own"))
+}
+
+const TEMPLATE_KEYWORD: &str = "p->template X<typename T::Arg>::k()";
+
+/// The four forms first found: `p->X<ns::Y>::k()` (the namespace is found in the
+/// template's arguments), the same in a template never instantiated,
+/// `p->template X<…>::k()`, whose respelling Clang rejects, and arguments that
+/// name another namespace or none.
+#[test]
+fn wp567_member_template_qualifier_is_never_respelled() {
+    held("template-id", &over_own("p->X<legacy::Y>::k()", "legacy::Y"), 1, 1);
+    held("keyword", &over_own(TEMPLATE_KEYWORD, "legacy::Y"), 1, 1);
+    held("builtin-arg", &over_own("p->X<int>::k()", "int"), 1, 1);
+    held("other-namespace", &over_own("p->X<other::Y>::k()", "other::Y"), 1, 1);
+    let uninstantiated = "namespace legacy { template <class T> int f(T *p) \
+                          { return p->X<legacy::Y>::k(); } }\nint main() { return 0; }";
+    held("uninstantiated", uninstantiated, 0, 1);
+    held("keyword-found", &template("p->template TB<int>::k()", "legacy::TB<int>"), 6, 1);
+    held("name-in-args", &template("p->template X<B>::k()", "legacy::X<legacy::B>"), 1, 1);
+}
+
+/// Class, alias and namespace qualifiers after `->` and `.`, naming a function,
+/// a function template and a data member.
+#[test]
+fn wp567_member_class_qualifier_is_never_respelled() {
+    held("class", &template("p->B::k()", "legacy::S"), 4, 1);
+    held("alias", &template("p->A::k()", "legacy::S"), 4, 1);
+    held("namespace", &template("p->in::Z::k()", "legacy::in::Z"), 5, 1);
+    held("dot", &template("(*p).B::k()", "legacy::S"), 4, 1);
+    held("function-template", &template("p->B::template tk<int>()", "legacy::S"), 2, 1);
+    held("data", &template("p->B::d", "legacy::S"), 9, 1);
+    held("requires", &template("requires { p->B::k(); } ? 4 : 0", "legacy::S"), 4, 1);
+}
+
+/// The holders of the name other than a function template.
+#[test]
+fn wp567_member_qualifier_is_held_in_every_kind_of_template() {
+    let base = "namespace legacy { template <class T> struct D : T \
+                { int g() { return this->B::m(); } }; }\n\
+                int main() { legacy::D<legacy::B> d; return d.g(); }";
+    held("this-base", base, 3, 1);
+    let abbreviated = "namespace legacy { int f(auto *p) { return p->B::k(); } }\n\
+                       int main() { legacy::S s; return legacy::f(&s); }";
+    held("abbreviated", abbreviated, 4, 1);
+    let variable = "namespace legacy { template <class T> int f = T().B::k(); }\n\
+                    int main() { return legacy::f<legacy::S>; }";
+    held("variable-template", variable, 4, 1);
+    let member = "namespace legacy { struct H { template <class T> int f(T *p) \
+                  { return p->B::k(); } }; }\n\
+                  int main() { legacy::S s; return legacy::H().f(&s); }";
+    held("member-template", member, 4, 1);
+}
+
+/// A destructor name is looked up as its qualifier is, or in the object's class.
+#[test]
+fn wp567_member_destructor_name_is_never_respelled() {
+    let (lines, sites) = migrated("destructor", &template("(p->~B(), 7)", "legacy::B"), 7, &[]);
+    assert_eq!(lines, [] as [&str; 0]);
+    // The spelling is refused before Kiln is asked.
+    assert_eq!(get_u64(&sites, "spell_rejected:anchor_not_at_site_start"), Some(1), "{sites:?}");
+
+    let (lines, sites, report) =
+        judged("qualified-destructor", &template("(p->B::~B(), 7)", "legacy::B"), 7, &[]);
+    assert_eq!(lines, [] as [&str; 0]);
+    assert_eq!(get_u64(&sites, "spell_rejected:dependent_member_qualifier"), Some(1), "{sites:?}");
+    // Verify accounts for no `pseudo-destructor-qualifier`, edited or not: the
+    // template is the same in both images.
+    assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{report:?}");
+    assert!(
+        format!("{report:?}").contains("unaccounted spelling/pseudo-destructor-qualifier"),
+        "{report:?}"
+    );
+}
+
+/// A leading namespace name after `->` is itself looked up in the object's
+/// class first: it is neither renamed nor rooted.
+#[test]
+fn wp567_leading_namespace_name_is_never_renamed() {
+    let body = "namespace legacy { struct M { static int k() { return 8; } };\n\
+                template <class T> int f(T *p) { return p->legacy::M::k(); } }\n\
+                int main() { legacy::M s; return legacy::f(&s); }";
+    held("leading-namespace", body, 8, 1);
+    let outside = "namespace legacy { struct M { static int k() { return 8; } }; }\n\
+                   template <class T> int f(T *p) { return p->legacy::M::k(); }\n\
+                   int main() { legacy::M s; return f(&s); }";
+    held("leading-namespace-outside", outside, 8, 1);
+}
+
+/// The same form written in a macro's argument and in its replacement list.
+#[test]
+fn wp567_member_qualifier_in_a_macro_is_never_respelled() {
+    let argument = format!("#define ID(x) x\n{}", template("ID(p->B::k())", "legacy::S"));
+    held("macro-argument", &argument, 4, 1);
+    let twice =
+        format!("#define TWICE(x) (x) + (x)\n{}", template("TWICE(p->B::k())", "legacy::S"));
+    held("macro-argument-twice", &twice, 8, 1);
+    let body = format!("#define CALL(p) p->B::k()\n{}", template("CALL(p)", "legacy::S"));
+    held("macro-body", &body, 4, 1);
+}
+
+/// The judge's candidates and the site ladders write no respelling either.
+#[test]
+fn wp567_member_qualifier_is_no_judged_candidate() {
+    let cases = [
+        ("template-id", over_own("p->X<legacy::Y>::k()", "legacy::Y"), 1),
+        ("keyword", over_own(TEMPLATE_KEYWORD, "legacy::Y"), 1),
+        ("class", template("p->B::k()", "legacy::S"), 4),
+    ];
+    for (options, mode) in
+        [(&["--judge-rounds", "4"][..], "judged"), (&["--site-ladders"][..], "ladders")]
+    {
+        for (name, body, result) in &cases {
+            let tag = format!("{mode}-{name}");
+            let (lines, _) = migrated(&tag, body, *result, options);
+            assert_eq!(lines, [] as [&str; 0], "{tag}");
+        }
+    }
+}
+
+/// `body` moves, and no site is refused for its object's class.
+fn respelled(tag: &str, body: &str, result: i32, expected: &[&str]) {
+    let (lines, sites) = migrated(tag, body, result, &[]);
+    assert_eq!(lines, expected, "{tag}");
+    assert_eq!(
+        get_u64(&sites, "spell_rejected:dependent_member_qualifier"),
+        None,
+        "{tag}: {sites:?}"
+    );
+}
+
+/// What is still respelled: the qualifier on an object of known class, a
+/// rooted qualifier, and the names in the leading component's arguments.
+#[test]
+fn wp567_other_member_qualifiers_are_still_respelled() {
+    respelled(
+        "concrete",
+        "namespace legacy { int f() { S s; S *p = &s; return p->B::k(); } }\n\
+         int main() { return legacy::f(); }",
+        4,
+        &[
+            "namespace acme { int f() { ::legacy::S s; ::legacy::S *p = &s; \
+             return p->::legacy::B::k(); } }",
+            "int main() { return acme::f(); }",
+        ],
+    );
+    respelled(
+        "rooted-stays",
+        &template("p->::legacy::B::k()", "legacy::S"),
+        4,
+        &[
+            "namespace acme { template <class T> int f(T *p) { return p->::legacy::B::k(); } }",
+            "int main() { legacy::S s; return acme::f(&s); }",
+        ],
+    );
+    respelled(
+        "rooted-moves",
+        "namespace legacy { struct M { static int k() { return 8; } };\n\
+         template <class T> int f(T *p) { return p->::legacy::M::k(); } }\n\
+         int main() { legacy::M s; return legacy::f(&s); }",
+        8,
+        &[
+            "namespace acme { struct M { static int k() { return 8; } };",
+            "template <class T> int f(T *p) { return p->::acme::M::k(); } }",
+            "int main() { acme::M s; return acme::f(&s); }",
+        ],
+    );
+    respelled(
+        "argument",
+        "namespace legacy { struct M {}; }\n\
+         namespace app { using legacy::X;\n\
+         template <class T> int f(T *p) { return p->X<legacy::M>::k(); } }\n\
+         int main() { legacy::X<legacy::M> s; return app::f(&s); }",
+        1,
+        &[
+            "namespace acme { struct M {}; }",
+            "template <class T> int f(T *p) { return p->X<acme::M>::k(); } }",
+            "int main() { legacy::X<acme::M> s; return app::f(&s); }",
+        ],
+    );
+}
+
+/// The refusal holds its holder only: a neighbour that names the same class
+/// moves and is respelled.
+#[test]
+fn wp567_refusal_holds_no_neighbour() {
+    let body = "namespace legacy { template <class T> int f(T *p) { return p->B::k(); } }\n\
+                // apart\n// apart\n\
+                namespace legacy { int g() { return B::k(); } }\n\
+                int main() { legacy::S s; return legacy::f(&s) + legacy::g(); }";
+    let (lines, sites) = migrated("neighbour", body, 8, &[]);
+    assert_eq!(
+        lines,
+        [
+            "namespace acme { int g() { return ::legacy::B::k(); } }",
+            "int main() { legacy::S s; return legacy::f(&s) + acme::g(); }",
+        ]
+    );
+    assert_eq!(get_u64(&sites, "spell_rejected:dependent_member_qualifier"), Some(1));
+}

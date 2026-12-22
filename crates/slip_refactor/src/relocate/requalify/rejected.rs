@@ -49,6 +49,12 @@ codes! {
     // spell()
     /// The pieces would not lex as written where they stand (`spliced`).
     SpliceJoinsTokens = "splice_joins_tokens",
+    /// Kiln refuses any respelling of the name: a qualifier or destructor name
+    /// after `.` or `->` on a type-dependent object, looked up in the object's
+    /// class at instantiation (`RequalReason::DependentMemberQualifier`).
+    DependentMemberQualifier = "dependent_member_qualifier",
+    /// No requalification session to ask whether the name may be respelled.
+    RequalNoSession = "requal_no_session",
     // pieces_of()
     /// The written chain and the classifier's qualifier sets differ in length.
     QualifierCountMismatch = "qualifier_count_mismatch",

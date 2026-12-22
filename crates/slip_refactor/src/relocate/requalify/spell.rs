@@ -353,7 +353,8 @@ impl<'a> Ask<'a> {
 /// allow-list, row 112, or the path derivation, row 111),
 /// [`Reason::CommentInName`] (row 110), [`Reason::UnnamedView`] or
 /// [`Reason::InlineView`] (R4). `spell_rejected` too when the
-/// written pieces would not lex as written where they stand ([`spliced`]).
+/// written pieces would not lex as written where they stand ([`spliced`]), or
+/// when Kiln refuses any respelling of the name ([`respellable`]).
 pub(super) fn spell(
     ask: &Ask<'_>,
     keys: &mut Keys<'_>,
@@ -539,10 +540,11 @@ pub(super) fn judge_unnamed_reroot(
     } else {
         let (lead, full) = reroot(ask, true).ok()?;
         let replacement = spelled(lead, full, anchor.clone(), 3);
-        spliced(ask, &replacement).then_some(replacement)
+        writable(ask, &replacement).ok().map(|()| replacement)
     };
     let replacement = spelled(lead, path, anchor, 1);
-    spliced(ask, &replacement).then_some((expected, replacement, rooted))
+    writable(ask, &replacement).ok()?;
+    Some((expected, replacement, rooted))
 }
 
 pub(super) fn namespace_paths(rule: &MigrateRule) -> Option<(Vec<&str>, Vec<&str>)> {
@@ -571,12 +573,40 @@ fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
 }
 
 fn checked(ask: &Ask<'_>, candidate: JudgeSpelling) -> Result<JudgeSpelling, Why> {
-    if let Spelled::Replace(r) = &candidate.spelling
-        && !spliced(ask, r)
-    {
-        return Err(R::SpliceJoinsTokens.into());
+    if let Spelled::Replace(r) = &candidate.spelling {
+        writable(ask, r)?;
     }
     Ok(candidate)
+}
+
+/// Whether `pieces` may be written over the claim site: the one check every
+/// replacement passes, whichever rung or session built it. Its pieces must lex
+/// as written where they stand ([`spliced`]), and Kiln must admit a respelling
+/// of the name at all ([`respellable`]).
+fn writable(ask: &Ask<'_>, pieces: &Replacement) -> Result<(), Why> {
+    if !spliced(ask, pieces) {
+        return Err(R::SpliceJoinsTokens.into());
+    }
+    respellable(ask)
+}
+
+/// Kiln's requalification answer for the written name, asked before any
+/// respelling of it. An image path shows that the new spelling names the view
+/// from the translation unit; it does not show that the written name was looked
+/// up there. After `.` or `->` on a type-dependent object the qualifier is
+/// looked up in the object's class at instantiation
+/// ([basic.lookup.qual.general]/2, /4), and Kiln refuses every respelling
+/// ([`RequalReason::DependentMemberQualifier`]). Kiln's other reasons say why
+/// the name has no one projected namespace owner, which is no statement about
+/// a respelling (a class member or a dependent call has none), so they decide
+/// nothing here.
+fn respellable(ask: &Ask<'_>) -> Result<(), Why> {
+    let session =
+        ask.requal.or_else(|| ask.retained.and_then(Result::ok)).ok_or(R::RequalNoSession)?;
+    match session.projected_ref_owner(ask.anchor) {
+        Err(RequalReason::DependentMemberQualifier) => Err(R::DependentMemberQualifier.into()),
+        Ok(_) | Err(_) => Ok(()),
+    }
 }
 
 /// Whether `pieces`, written over the claim site, leave every token where
@@ -1944,13 +1974,19 @@ mod judge_tests {
                 let builder = MigrateClaimBuilder::new();
                 let world = World::build(unit, &rule, &own, &builder).unwrap();
                 let sites = Sites::new(unit, &own);
+                let session = RequalSession::new(
+                    ast,
+                    unit.sm(),
+                    unit.pp_record().unwrap(),
+                    &NsCounterfactual::NONE,
+                );
                 let mut ask = Ask {
                     unit,
                     rule: &rule,
                     sites: &sites,
                     world: &world,
                     partial_move: None,
-                    requal: None,
+                    requal: Some(&session),
                     retained: None,
                     keep_verdict: None,
                     split_reference: false,
@@ -2232,6 +2268,24 @@ namespace use_site { ENABLE() }
         );
     }
 
+    /// WP-567: a replacement is written only after Kiln admits a respelling of
+    /// the name, so without a session to ask there is none, in a plan or as a
+    /// judge's candidate.
+    #[test]
+    fn wp567_no_replacement_without_the_requalification_answer() {
+        let source = "namespace n { int v(); } int f() { return n::v(); }";
+        with_name(source, "n::v", "n", "acme", |ask, keys, view| {
+            assert!(matches!(spell(ask, keys, Rung::Full, Side::M, view), Ok(Spelled::Replace(_))));
+            ask.requal = None;
+            assert!(matches!(
+                spell(ask, keys, Rung::Full, Side::M, view),
+                Err(Why::Spell(R::RequalNoSession))
+            ));
+            let rungs = judge_spellings(ask, keys, Rung::Written, Some((Side::M, view)));
+            assert!(!rungs.is_empty() && rungs.iter().all(|(_, c)| c.is_err()));
+        });
+    }
+
     /// The declarator of the WP-252 cases: a return type that ends in a
     /// template argument list, so a new leading `::` before the declarator-id
     /// would continue its nested-name (`legacy::E<int> ::legacy::f()`).
@@ -2247,7 +2301,8 @@ legacy::E<int> legacy::f() { return {1}; }
     #[test]
     fn wp252_retained_rooted_declarator_needs_kiln_proof() {
         with_name(GLUED, "legacy::f", "legacy", "acme", |ask, keys, view| {
-            assert!(ask.retained.is_none() && ask.requal.is_none());
+            ask.requal = None;
+            assert!(ask.retained.is_none());
             let full = spell(ask, keys, Rung::Full, Side::S, view);
             assert!(
                 matches!(full, Err(Why::Other(Reason::DeclaratorPlacementUnknown))),

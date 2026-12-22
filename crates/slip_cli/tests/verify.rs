@@ -72,6 +72,8 @@ mod wp484_prototypes;
 mod wp504_ctor_errors;
 #[path = "verify/wp512_created.rs"]
 mod wp512_created;
+#[path = "verify/wp567_member_qualifier.rs"]
+mod wp567_member_qualifier;
 
 use std::collections::BTreeMap;
 use std::io::Read;
