@@ -127,6 +127,9 @@ struct Engine<'a, 'b> {
     inputs: BTreeMap<Digest, Rc<BTreeSet<Vec<u8>>>>,
     /// Steps that no image can take, with the last reason.
     unavailable: BTreeMap<Delta, String>,
+    /// Readers that some whole image lost only because verify does not
+    /// accept them, with the reasons and rows of the last time.
+    stopped: compare::Stopped,
     /// Rejecting readers that the search did not select.
     outside: BTreeSet<Digest>,
 }
@@ -213,6 +216,7 @@ pub(super) fn run(
         written: BTreeSet::new(),
         inputs: BTreeMap::new(),
         unavailable: BTreeMap::new(),
+        stopped: BTreeMap::new(),
         outside: BTreeSet::new(),
     };
     let first = if complete {
@@ -227,7 +231,7 @@ pub(super) fn run(
         }
         Err(why) => Err(why.stop),
     };
-    let Engine { counts, judges, outside, unavailable, steps, .. } = engine;
+    let Engine { counts, judges, outside, unavailable, steps, stopped, .. } = engine;
     let (mut winner, mut held, mut gate) = (None, BTreeMap::new(), None);
     let mut refutations = Vec::new();
     let mut trace = Value::Null;
@@ -247,6 +251,10 @@ pub(super) fn run(
             let mut stop = result.stop.as_str();
             if let Some(c) = result.control.take() {
                 let rejected = c.rejected();
+                if let Value::Object(fields) = &mut trace {
+                    let m = &c.judgment.evidence;
+                    fields.extend(m.acceptance(stopped, &rejected, basis.tracks));
+                }
                 let answer = Rc::into_inner(c.judgment).expect("the search dropped its cache");
                 let m = answer.evidence;
                 m.frame.restore(&mut p);
