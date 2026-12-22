@@ -281,8 +281,7 @@ mod tests {
         assert!(!p.restored_anchor(&slot, &keys));
     }
 
-    #[test]
-    fn wp518_banked_anchor_rechecks_even_with_empty_opening_members() {
+    fn refused_anchor(banked: bool) -> (Projection, Physical, Site) {
         use slip_reduce::fold::Nominee;
 
         let path = b"/shared.h".to_vec();
@@ -290,7 +289,6 @@ mod tests {
         let key = Digest([3; 32]);
         let extent = (10, 32);
         let at = site(&path, 26, 32);
-        let rule = MigrateRule::parse("legacy", "acme").unwrap();
 
         let mut table = Physical::default();
         table
@@ -298,19 +296,21 @@ mod tests {
             .entry(path.clone())
             .or_default()
             .insert(extent, BTreeSet::from([(26, 32, key, false)]));
-        table.nominees.entry(path.clone()).or_default().insert(
-            extent,
-            BTreeMap::from([(
-                reader,
-                BTreeSet::from([Nominee {
-                    token_end: 15,
-                    skip: String::new(),
-                    inline: vec![false],
-                    expansion: None,
-                    members: Some(BTreeSet::new()),
-                }]),
-            )]),
-        );
+        if banked {
+            table.nominees.entry(path.clone()).or_default().insert(
+                extent,
+                BTreeMap::from([(
+                    reader,
+                    BTreeSet::from([Nominee {
+                        token_end: 15,
+                        skip: String::new(),
+                        inline: vec![false],
+                        expansion: None,
+                        members: Some(BTreeSet::new()),
+                    }]),
+                )]),
+            );
+        }
 
         let mut sweep = Sweep::default();
         sweep.proposals.add(Proposal {
@@ -323,9 +323,13 @@ mod tests {
         p.survey
             .directives
             .insert((path.clone(), extent.0), BTreeSet::from([vec![b"legacy".to_vec()]]));
-        let Parent::Unit(ns_key) = namespace_parent(&[b"legacy".to_vec()]) else { unreachable!() };
-        let slot = Insertion { path: path.clone(), at: extent.0, side: Side::Before, rank: 2 };
-        p.banked_anchors.insert(Site::Insert(slot), (2, BTreeSet::from([ns_key])));
+        if banked {
+            let Parent::Unit(ns_key) = namespace_parent(&[b"legacy".to_vec()]) else {
+                unreachable!()
+            };
+            let slot = Insertion { path: path.clone(), at: extent.0, side: Side::Before, rank: 2 };
+            p.banked_anchors.insert(Site::Insert(slot), (2, BTreeSet::from([ns_key])));
+        }
 
         let mut round_blame = blame::Round::default();
         round_blame.sites.insert(
@@ -351,6 +355,13 @@ mod tests {
         };
         p.trace.ledger.audit.measure(None, &current, &mut round_blame, &p.ladders, &table);
 
+        (p, table, at)
+    }
+
+    #[test]
+    fn wp518_banked_anchor_rechecks_even_with_empty_opening_members() {
+        let (mut p, table, at) = refused_anchor(true);
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
         let cx = Context { table: &table, rule: &rule };
         assert!(
             p.after_nomination(&at, cx, 1),
@@ -366,5 +377,33 @@ mod tests {
             })
             .collect();
         assert_eq!(skipped, vec![(Some("namespace_anchor"), Some("banked_anchor"))]);
+    }
+
+    #[test]
+    fn wp518_unknown_opening_without_a_banked_anchor_skips_the_pin_and_recheck() {
+        let (mut p, table, at) = refused_anchor(false);
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let cx = Context { table: &table, rule: &rule };
+        assert!(
+            !p.after_nomination(&at, cx, 1),
+            "an unknown opening with no banked anchor must not schedule a recheck"
+        );
+        let req = &p.trials.requests[&at];
+        assert!(!req.recheck);
+        assert!(req.members.values().all(|keys| keys.is_empty()));
+        let skipped: Vec<_> = req
+            .skipped
+            .iter()
+            .map(|row| {
+                (row.get("kind").and_then(Value::as_str), row.get("reason").and_then(Value::as_str))
+            })
+            .collect();
+        assert_eq!(
+            skipped,
+            vec![
+                (Some("namespace_anchor"), Some("opening_unknown")),
+                (Some("hard_pin"), Some("opening_unknown"))
+            ]
+        );
     }
 }
