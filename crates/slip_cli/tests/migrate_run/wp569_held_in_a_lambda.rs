@@ -380,3 +380,180 @@ fn wp569_a_call_kept_in_a_lambda_is_spelled_after_verify() {
         split_directive(&run);
     }
 }
+
+/// [`ran`] with the policy `text`.
+fn ran_with_policy(tag: &str, body: &str, result: i32, text: &str) -> Ran {
+    let root = test_root(&format!("wp569-policy-{tag}"));
+    let policy = root.join("policy");
+    fs::write(&policy, text).unwrap();
+    ran(tag, body, &[], result, &["--policy", policy.to_str().unwrap()])
+}
+
+/// The definition of a function `name`, and in an opening of its own `holder`,
+/// where `BODY` is a block that declares the function, befriends it in a local
+/// class and calls it (7). The program links only while the definition and the
+/// lambda are in one namespace.
+fn befriended(name: &str, holder: &str) -> String {
+    let body = format!(
+        "int {name}(); struct L {{ friend int {name}(); int v = 4; }}; return L().v + {name}();"
+    );
+    let holder = holder.replace("BODY", &body);
+    format!("namespace legacy {{ int {name}() {{ return 3; }} }}\n// apart\n// apart\n{holder}\n")
+}
+
+/// WP-569 (`spec/migrate.md` §2.2, kind 3): a class local to a lambda is tied
+/// to its friend through the declaration that holds the lambda, and a friend
+/// that is a closure, or local to a lambda, through the one that holds it. The
+/// closure itself is in no members fact and stopped the run. Judged or not,
+/// everything moves.
+#[test]
+fn wp569_a_friend_tie_names_the_declaration_that_holds_the_lambda() {
+    let body = [
+        "namespace legacy { int h0(); inline auto together = [] { int h0(); \
+         struct L { friend int h0(); int v = 7; }; return L().v; }; int h0() { return 0; } }\n"
+            .to_owned(),
+        befriended("h1", "namespace legacy { inline auto plain = [] { BODY }; }"),
+        befriended("h2", "namespace legacy { inline auto generic = [](auto) { BODY }; }"),
+        befriended("h3", "namespace legacy { inline auto nested = [] { return [] { BODY }; }; }"),
+        befriended("h4", "namespace legacy { template <class T> inline auto of = [] { BODY }; }"),
+        befriended(
+            "h5",
+            "namespace legacy { inline int arg(int v = [] { BODY }()) { return v; } }",
+        ),
+        befriended("h6", "namespace legacy { extern int out; }\nint legacy::out = [] { BODY }();"),
+        "namespace legacy { inline auto closure = [] { return 4; }; }\n// apart\n// apart\n\
+         namespace legacy { struct C { friend decltype(closure); int v = 3; }; }\n"
+            .to_owned(),
+        "namespace legacy { inline auto make = [] { struct M { int v = 4; }; return M(); }; }\n\
+         // apart\n// apart\n\
+         namespace legacy { struct D { friend decltype(make()); int v = 3; }; }\n"
+            .to_owned(),
+        "namespace legacy { inline auto both = \
+         [] { struct Q; struct L { friend struct Q; int v = 7; }; return L().v; }; }\n"
+            .to_owned(),
+    ]
+    .concat()
+        + "int main() { return legacy::plain() + legacy::generic(0) + legacy::nested()() + \
+           legacy::of<int>() + legacy::arg() + legacy::out + legacy::closure() + legacy::C().v + \
+           legacy::make().v + legacy::D().v + legacy::both() + \
+           legacy::together(); }";
+    for (tag, options) in [("friends", &[][..]), ("friends-judged", &JUDGED)] {
+        let run = ran(tag, &body, &[], 10 * 7, options);
+        assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+        let mut moved: Vec<String> = body
+            .lines()
+            .filter(|l| l.contains("legacy"))
+            .map(|l| l.replace("legacy", "acme"))
+            .collect();
+        moved.push(MOVED.to_owned());
+        assert_eq!(run.lines, moved, "{tag}");
+        wp343_verified(tag, &run.report, &run.lines.join("\n"));
+    }
+}
+
+/// Both ends of such a tie stay together, whichever of them the policy keeps.
+/// Apart, the first two programs do not link: the lambda's block would declare
+/// a function of the other namespace.
+#[test]
+fn wp569_a_friend_and_the_lambda_that_befriends_it_stay_together() {
+    let body = befriended("h1", "namespace legacy { inline auto friend_kept = [] { BODY }; }")
+        + &befriended("h2", "namespace legacy { inline auto holder_kept = [] { BODY }; }")
+        + "namespace legacy { inline auto closure_kept = [] { return 4; }; }\n// apart\n// apart\n\
+           namespace legacy { struct C { friend decltype(closure_kept); int v = 3; }; }\n\
+           // apart\n// apart\n\
+           namespace legacy { inline auto make = [] { struct M { int v = 4; }; return M(); }; }\n\
+           // apart\n// apart\n\
+           namespace legacy { struct Kept { friend decltype(make()); int v = 3; }; }\n\
+           int main() { return legacy::friend_kept() + legacy::holder_kept() + \
+           legacy::closure_kept() + legacy::C().v + legacy::make().v + legacy::Kept().v; }";
+    let policy = "stay legacy::h1\nstay legacy::holder_kept\nstay legacy::closure_kept\n\
+                  stay legacy::Kept\n";
+    let run = ran_with_policy("friends-stay", &body, 4 * 7, policy);
+    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+    assert_eq!(run.lines, [MOVED]);
+    wp343_verified("friends-stay", &run.report, &run.lines.join("\n"));
+}
+
+/// A refused name in the lambda keeps its variable, and the tie keeps the
+/// function the lambda befriends with it, judged or not.
+#[test]
+fn wp569_a_held_lambda_keeps_the_function_it_befriends() {
+    let body = befriended("h1", "namespace legacy { inline auto held = [] { BODY }; }")
+        .replace("return L().v", "return DEPK() + L().v")
+        + "int main() { return legacy::held(); }";
+    for (tag, options) in [("friend-held", &[][..]), ("friend-held-judged", &JUDGED)] {
+        let run = ran(tag, &body, &[], 11, options);
+        assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+        assert_eq!(run.lines, [MOVED], "{tag}");
+        wp343_verified(tag, &run.report, &run.lines.join("\n"));
+    }
+}
+
+/// Where no unit holds the lambda (a `static_assert`, an underlying type, an
+/// explicit instantiation's argument) the closure has no key. Its class's
+/// friends stay, as those of any class with no key do, and the text around
+/// them moves and names them where they are.
+#[test]
+fn wp569_a_friend_of_a_class_no_unit_holds_stays() {
+    let lambda =
+        |friend: &str| format!("[] {{ struct L {{ friend {friend}; int v = 4; }}; return 4; }}");
+    let holders = |r1: &str, r2: &str, r3: &str, closure: &str| {
+        [
+            format!("static_assert({}() == 4);", lambda(r1)),
+            format!("enum E : decltype({}()) {{ e = 4 }};", lambda(r2)),
+            format!("template <int N> struct Q {{}}; template struct Q<{}()>;", lambda(r3)),
+            format!("static_assert({}() == 4);", lambda(&format!("decltype({closure})"))),
+        ]
+    };
+    let friends = [
+        "struct R1 { int v = 1; };",
+        "struct R2 { int v = 2; };",
+        "struct R3 { int v = 3; };",
+        "inline auto closure = [] { return 4; };",
+    ]
+    .map(|d| format!("namespace legacy {{ {d} }}"))
+    .join("\n// apart\n// apart\n");
+    let body = format!(
+        "{friends}\n// apart\n// apart\n{}\nint main() {{ return legacy::R1().v + \
+         legacy::R2().v + legacy::R3().v + legacy::closure(); }}",
+        holders("R1", "R2", "R3", "closure")
+            .map(|h| format!("namespace legacy {{ {h} }}"))
+            .join("\n// apart\n// apart\n")
+    );
+    let run = ran("friends-no-unit", &body, &[], 10, &[]);
+    assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+    assert_eq!(run.refused("unkeyed_unit"), Some(4), "{:?}", run.summary);
+    let mut moved = holders("::legacy::R1", "::legacy::R2", "::legacy::R3", "::legacy::closure")
+        .map(|h| format!("namespace acme {{ {h} }}"))
+        .to_vec();
+    moved.push(MOVED.to_owned());
+    assert_eq!(run.lines, moved);
+}
+
+/// A class first named by a friend declaration in a local class belongs to the
+/// block (\[class.friend]/11), so in a lambda it too is tied as the variable. As
+/// a unit of its own the closure stopped the run once the variable stayed. The
+/// verdict is the one the same text in a function gets.
+#[test]
+fn wp569_a_class_first_named_by_a_friend_in_a_lambda_is_no_unit_of_its_own() {
+    let block = |result: &str| {
+        format!("{{ struct L {{ friend struct Q; int v = 4; }}; return {result}; }}")
+    };
+    for (kind, head) in
+        [("lambda", "inline auto holder = []"), ("function", "inline auto holder()")]
+    {
+        for (tag, result, value, policy) in
+            [("held", "DEPK() + L().v", 8, ""), ("stays", "L().v", 4, "stay legacy::holder\n")]
+        {
+            let end = if kind == "lambda" { ";" } else { "" };
+            let body = format!(
+                "namespace legacy {{ {head} {}{end} }}\nint main() {{ return legacy::holder(); }}",
+                block(result)
+            );
+            let run = ran_with_policy(&format!("{tag}-{kind}"), &body, value, policy);
+            assert_eq!(run.stop(), "refusal_free", "{tag} {kind}: {:?}", run.summary);
+            assert_eq!(run.lines, [MOVED], "{tag} {kind}");
+            assert_eq!(run.verdict(), "not_verified", "{tag} {kind}");
+        }
+    }
+}
