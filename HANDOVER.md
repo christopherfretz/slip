@@ -289,3 +289,12 @@ Preserve the pass distinction from round 6. Intermediate comparison reads the ad
 2. At proposal construction, before committing to `Unit::one(d)`, identify every affected observer of the reopened file, including clean readers. Re-evaluate the directive form against the proposed projection. A reader retaining both views needs the original nomination and a destination companion. Use the recorded route and ownership checks at `proposals.rs:191` and `blame/directives.rs:82` and the WP-558/560 form rules. Decline when evidence or a free slot is missing.
 3. Carry all required deltas together through installation (`proposals.rs:63–100`) and exact reapplication (`apply_units:173`). Judge, isolate and undo the entire group. Ensure a bisected trial cannot keep only the alias or only its companions. Preserve the clean-reader regression check and the digest rule. Controls should cover an unaffected observer, a reader gaining a second root, a conflicting slot, and an actual binding change under both nominations.
 
+
+## WP-558 · #413 · destination-only directive trial
+
+`handover/wp558` **aa2f95c320c06c975ccf3ab2f4ecb8b9a565c2ce** · `work/558-review` · round 4 submitted after nine green jobs, run 51053756868. Leave this reviewed tip alone pending the verdict. It builds on #410.
+
+After the typed lookup miss on the old root, require a known moving view for every witness under the **current** projection, excluding pins, withdrawals and shared holds. The stale initial-plan read was reproduced at engine level only. No accepted end-to-end counterexample was found. A missing or ambiguous witness must withhold the proposal.
+
+Round 4 changed tests and specification only. In `crates/slip_cli/src/migrate_run/sweep/control/new_only/trials/witnesses.rs:300–349`, keep F9’s mixed witnesses in wire order with the stayer in either position, and F10’s missing-unit and two-unit cases. F11 distinguishes keyed and keyless reopenings, including five lookup-dependent cases. All seven mutants failed their tests. F12 was accepted unchanged. Preserve the exact companion check when joining the doubled-directive fix.
+
