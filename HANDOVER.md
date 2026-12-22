@@ -51,3 +51,108 @@ Paths below start at `crates/slip_cli`. Each numbered hunk follows file order.
 - `sweep/baseline.rs:47,280` saves and restores the held map including original site, pin and cause. It replaces the obsolete shared-write set. A rejected candidate's hold must not survive restoring the baseline.
 - `blame.rs:515`, `sweep/ledger.rs:306,344`, `sweep/evidence.rs:198,304,330` are the new identity changes. `sweep/evidence/tests.rs` adds the two audit controls. Both synthetic absent choices still compare equal. Production uses the observed choice. Check a missing choice on only one side, storing the wrong evidence round and deleting the observed choice.
 - Persistent complaint recipe for the required comparison. Each of two C++20 mains includes the read-only f(T**) header, defines `namespace legacy { template<class T> int f(T*){return 0;} }` and `namespace legacy { inline int* h(){return nullptr;} }`, then includes shared.h from inside namespace sub after declaring namespace acme there. Only the second reader declares `int h();` inside sub::acme. shared.h defines `#define FUN ::legacy::f` then `static int use(){return FUN(legacy::h());}`. Run with `--from legacy --to acme --site-ladders --judge-rounds 5`, empty policy, one job. Before the Choice edit the same complaint persisted at 12 across two base choices with different contexts. Reversion then another hard pin left one mover at J4. The actual #373 and post-edit comparisons are outstanding.
+
+### Last complete F2 failure inventory
+
+Run `cargo test -p slip_cli --test migrate_run` afresh. This table is from identical inputs on F1 and F2 **before** the Choice edit. Only the first two rows lost movers. Confirm the other changes under the new join before asking to adapt any assertion. Preserve a control for each superseded behavior. A different stop state or a loss of movers must be reported before edits.
+
+| Test or group | F1 to previous F2 and reason |
+| --- | --- |
+| `wp476_replan_at_nine_credits_only_the_written_h` | 1 mover at J9 to 0 at J6, f pin reverted after the error changed |
+| `wp530_forwarder_moves_with_its_caller_and_retains_its_declared_keys` | 3 to 0 at J6, same reversion before forwarder |
+| `wp476_replan_budget_loss_withdraws_h_at_five` | 7 to 6 comparisons, 2 pins to 0, still base. Same f reversion |
+| `wp476_judged_ownership_abandonment_restores_the_complete_bank` | banked/abandoned to banked/no_advance, still 1 at J8. Same reversion. Preserve a real abandonment test |
+| `wp465_known_loss_pasted_kv_with_reference_withdraws_two_movers`, `wp465_known_loss_pasted_kv_without_reference_withdraws_one_mover`, `wp465_shared_reset_matches_the_published_sides_and_declared_keys`, `wp465_selected_declaration_releases_the_reset_use_before_comparison` | J3 to J4, terminal repeat of J2 before base withdrawal. Rerun the remaining variants after the first failing assertion |
+| `wp465_macro_member_holds_the_partial_from_its_header`, `wp489_macro_member_and_mover_in_different_readers`, `wp489_macro_nomination_reader_gets_both_directive_edits` | 1 to 4 movers, 3 to 0 pins, J2 to J3. Retry root at 36 instead of pinning follow at 98. Pre-pinned control stays 1 |
+| `wp468_unit_pin_alone_counts_as_a_step_back_round`, `wp489_second_step_back_replans_at_the_judge_ceiling` | Terminal element from J2 replaces the second repair. Same 0 and 1 movers respectively |
+| `wp468_unpasted_second_call_is_a_site_step` | Terminal from J1 instead of J2. Same base at J4 |
+| `wp468_unpasted_wrap_is_retried_before_the_pin` | No redundant hard pin at 76. Root and unit pin at 26 retained, 2 movers at J3 |
+| `wp489_replan_carries_the_settled_pin_but_retries_the_tentative_wrap`, `wp489_unpasted_replan_follows_the_first_wrap` | Reuse the recorded wrap vote at 58. J3 to J2 and J4 to J3, still 1 mover each |
+| `wp500_diagnostic_without_a_split_pair_skips_the_late_opening_guard` | J4 to J7, J1 terminal baseline repeated at J6 after five choices, no guard, 1 mover |
+| `wp530_each_pass_banks_a_new_forwarder_and_keeps_the_earlier_ones` | banked/banked/banked to banked/banked/no_advance. Four movers in two gains |
+
+Watch `wp476_shared_replan_cannot_spend_a_fifth_choice_at_four` after the Choice edit. It expects the earlier rollback at the same origin. If it changes, measure the new trace before changing assertions.
+
+### F gates and mutation inventory
+
+F1 passed the 591-test migration suite, 284 focused tests, library and driver checks, strict Clippy, lint, formatting and preflight. Only the first four F1 mutations ran and were killed. F2 passed 29 joined cases and the selected unit tests **before** the 19 failures. Rerun the entire sequence on the final trees. Include `wp495_status`, `wp463_retirement` and `wp530_driver`. The list below is a plan except for those first four kills. Run one mutation at a time, require the named assertion failure, restore and rerun.
+
+#### F1 mutations and expected witnesses
+
+- `M-capture` → `wp513_paste_in_another_reader_excludes_the_new_argument_offer_in_both_orders`
+- `cross-reader` → `wp513_paste_in_another_reader_excludes_the_new_argument_offer_in_both_orders`
+- `body-tier` → `wp513_only_a_recorded_stringized_argument_can_offer`
+- `file-tier` → `wp513_only_a_recorded_stringized_argument_can_offer`
+- `staying` → `wp513_staying_stringized_argument_with_refused_spelling_gets_no_offer`
+- `invoked` → `wp513_only_a_recorded_stringized_argument_can_offer`
+- `directive_use` → `wp513_only_a_recorded_stringized_argument_can_offer`
+- `record_gap` → `wp513_only_a_recorded_stringized_argument_can_offer`
+- `use_unrecorded` → `wp513_only_a_recorded_stringized_argument_can_offer`
+- `M5` → `wp513_identical_text_for_different_overloads_is_not_consensus`
+- `M21` → `wp513_paste_on_the_last_argument_token_in_another_reader_excludes_the_offer`
+- `no-record` → `wp513_only_a_recorded_stringized_argument_can_offer`
+- `missing-offer` → `wp513_different_landings_have_no_candidate_and_count_the_cause`
+- `prior-offer` → `wp513_existing_file_offer_is_refuted_via_the_paste_invocation`
+- `no-expansion` → `wp513_existing_file_offer_is_refuted_via_the_paste_invocation`
+- `body-delivery` → `wp513_paste_with_only_a_delivered_body_write_stays_unattributed`
+- `body-unit` → `wp509_expansion_roots_require_live_writes_in_the_exact_buffer`
+- `containment` → `wp513_paste_with_only_a_delivered_body_write_stays_unattributed`
+- `side` → `wp513_only_a_recorded_stringized_argument_can_offer`
+- `mapped` → `wp513_qualified_argument_keeps_its_mapped_reroot`
+- `gap` → `wp513_refused_reroot_cannot_offer_the_same_invalid_tokens`
+- `direct` → `wp513_expect_eq_writes_only_the_moving_argument`
+
+#### F2 mutations and expected witnesses
+
+- `site-alone` → `wp476_replan_at_nine_credits_only_the_written_h, wp530_forwarder_moves_with_its_caller_and_retains_its_declared_keys`
+- `never-revert` → `wp510_useless_pin_releases_its_closure_and_reports_the_unrepaired_origin`
+- `missing-is-equal` → `wp510_a_direct_vote_must_match_the_evidence_round_choice`
+- `wrong-round` → `wp510_a_direct_vote_must_match_the_evidence_round_choice`
+- `drop-observed-choice` → `wp510_a_repeated_binding_after_a_context_change_remains_rejected`
+- `single-key-family` → `wp466_specialisation_shares_the_primary_hard_pin`
+- `no-replay-at-twelve` → `wp476_final_gate_replays_after_withdrawal_rechecks`
+- `lose-baseline-round` → `wp513_existing_file_offer_is_refuted_via_the_paste_invocation, wp513_paste_with_only_a_delivered_body_write_stays_unattributed`
+- `readers-times-sites` → `wp476_pass_one_keeps_the_ladder_withdrawal_rechecks_after_j`
+- `M-held` → `wp510_undone_trial_retries_only_in_the_restored_hold_context`
+- `M-pin` → `wp510_undone_trial_retries_only_in_the_restored_hold_context`
+- `M-undo` → `wp510_undone_trial_retries_only_in_the_restored_hold_context`
+- `M-withdrawn` → `wp510_undone_trial_retries_only_in_the_restored_hold_context`
+- `M-step` → `wp510_step_does_not_retire_a_held_choice_using_a_moving_vote`
+- `M-save` → `wp510_restoring_the_baseline_restores_the_shared_hold_and_its_origin`
+- `M-restore` → `wp510_restoring_the_baseline_restores_the_shared_hold_and_its_origin`
+- `M-stopped` → `wp465_stopped_reader_retries_once_without_a_new_choice`
+- `M-quality` → `wp510_retry_at_the_same_rung_can_supply_the_first_direct_vote`
+- `pending-consume` → `wp510_random_tables_consume_each_choice_once_per_context`
+- `pending-skip` → `wp509_adjacent_invocations_have_separate_causes`
+- `late` → `wp510_tied_baseline_uses_the_later_base_vote_before_terminal_reset`
+- `tie` → `wp510_tied_baseline_uses_the_later_base_vote_before_terminal_reset`
+- `follow` → `wp510_terminal_reset_needs_every_direct_vote_in_the_saved_context`
+- `any` → `wp510_terminal_reset_needs_every_direct_vote_in_the_saved_context`
+- `harm` → `wp510_only_the_newly_adopted_family_can_charge_a_trial`
+- `site` → `wp510_only_the_newly_adopted_family_can_charge_a_trial`
+- `retry-deferred` → `wp510_generated_judgments_obey_controller_bound`
+- `requeue-half` → `wp510_generated_judgments_obey_controller_bound`
+- `retry-base` → `wp510_generated_judgments_obey_controller_bound`
+- `discard-provisional` → `wp510_atomic_terminal_uses_a_later_direct_refutation`
+- `pin-on-follow` → `wp510_atomic_terminal_uses_a_later_direct_refutation`
+- `require-base` → `wp510_atomic_terminal_uses_a_later_direct_refutation`
+- `ignore-peer` → `wp510_atomic_terminal_matches_the_write_peers_and_context`
+- `ignore-context` → `wp510_atomic_terminal_matches_the_write_peers_and_context`
+- `ignore-site` → `wp510_atomic_terminal_needs_a_complete_judgment_at_the_same_site`
+- `accept-incomplete` → `wp510_atomic_terminal_needs_a_complete_judgment_at_the_same_site`
+- `pin-reference` → `wp510_atomic_terminal_uses_only_the_saved_declarations_and_closure`
+- `pin-inactive` → `wp510_atomic_terminal_uses_only_the_saved_declarations_and_closure`
+- `drop-closure` → `wp510_atomic_terminal_uses_only_the_saved_declarations_and_closure`
+
+#### Name audit and final merge messages
+
+The last name audit for both joins found no lost lower-layer test names. The following six from the reviewed side of each join were already superseded below. Recheck names and list the replacements explicitly.
+
+- `wp288_limit_an_undeclared_change_beside_a_declared_one_is_labelled`
+- `wp500_a_withdrawal_can_reject_two_previously_clean_readers`
+- `wp500_ambiguous_directive_pair_is_rolled_back`
+- `wp500_parseable_pair_that_changes_the_callee_is_rolled_back`
+- `wp509_expansion_votes_require_live_writes_in_the_exact_buffer`
+- `wp509_two_stringized_writes_get_votes_without_a_unique_root`
+
+Compare each tree with both parents using `git grep -h 'fn wp' REV -- 'crates/*/tests' 'crates/*/src' | sort` and compare the resulting sets. Include test-only functions in source modules. Build one new merge per layer on the reviewed first parent. Use the actual landed main as F1 second parent and finalized F1 as F2 second parent. List each conflict, each changed expectation with old and new outcomes, and all new logic and killing tests under “supplied by neither parent”. The snapshot messages are intentionally incomplete. Only fast-forward the two approved branches after proof and send both parent pairs for stack submission.
