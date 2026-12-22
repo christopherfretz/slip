@@ -2486,6 +2486,7 @@ fn llvm_source(corpus: &Path, unit: &str) -> Result<Source, String> {
         }
     }
     let mut options = FrontEndOptions::default();
+    options.discard_marks = Some(false);
     options.record_lookups = true;
     options.working_directory = Some(PathBuf::from(&entry.directory));
     let report = run_front_end("kiln", &line, options, |fe| {

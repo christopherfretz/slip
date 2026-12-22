@@ -124,6 +124,15 @@ pub(crate) fn coordinator_image_identity() -> Option<ImageIdentity> {
     }
 }
 
+// Verification never initiates a binary read. The only source of this
+// value is a checked coordinator message, even if a different task has
+// already computed a local digest for its own use.
+static ACCEPTED: OnceLock<Digest> = OnceLock::new();
+
+pub(crate) fn accepted_image() -> Option<Digest> {
+    ACCEPTED.get().copied()
+}
+
 /// Returns the coordinator's [`ImageIdentity`] only if this process has
 /// already computed it via [`coordinator_image_identity`] or [`running_image`]
 /// — never triggers a binary hash (WP-482). Used by pools such as `verify_cmd`
@@ -156,6 +165,10 @@ pub(crate) fn accept_coordinator_image(hint: ImageIdentity) -> bool {
             return false;
         };
         let _ = IMAGE.set(Some(digest));
+        if IMAGE.get() != Some(&Some(digest)) {
+            return false;
+        }
+        let _ = ACCEPTED.set(digest);
         true
     }
     #[cfg(not(target_os = "linux"))]
@@ -592,6 +605,7 @@ mod tests {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            base_image: None,
         }
     }
 
@@ -621,6 +635,7 @@ mod tests {
                 cpu_ns: 0,
                 peak_rss: 0,
                 estimate: 0,
+                verify: None,
             })
             .collect();
         RunRecord { run, jobs }

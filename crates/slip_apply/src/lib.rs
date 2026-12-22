@@ -12,6 +12,7 @@
 
 mod build;
 mod compose;
+pub mod flatten;
 #[cfg(unix)]
 pub mod fs;
 pub mod journal;

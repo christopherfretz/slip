@@ -46,6 +46,7 @@ fn rule_tier_shard(obs: u8, declared: &Declared) -> Shard {
     let mut s = tier_shard(obs, 1, true);
     s.verdict.as_mut().unwrap().rules = declared.rules_id();
     s.rule_use = Some(RuleUse {
+        created: Vec::new(),
         rules: declared.rules_id(),
         uses: vec![],
         kept: vec![],
@@ -529,8 +530,14 @@ fn s7_4_only_is_false_beside_another_reason() {
         vec![finding(FindingKind::DerivedChanged, 5, "/a.h", "lib::each<int>(int)::<definition>")],
     );
     s.verdict.as_mut().unwrap().rules = rules;
-    s.rule_use =
-        Some(RuleUse { rules, uses: vec![], kept: vec![], named: Vec::new(), named_more: [0; 3] });
+    s.rule_use = Some(RuleUse {
+        created: Vec::new(),
+        rules,
+        uses: vec![],
+        kept: vec![],
+        named: Vec::new(),
+        named_more: [0; 3],
+    });
     s.ownership = Some(Vec::new());
     s.ownership_pending = Some(slip_model::ownership::Pending {
         causes: vec!["unsupported ownership/skipped-group-reads-owned-macro".into()],

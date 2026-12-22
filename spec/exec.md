@@ -37,6 +37,7 @@ the **verify** phase with the commands `verify`, `declare` and `units`
   runs/<plan id>/<phase>.<round>.<started_unix_ns>.run
   logs/<plan id>/<phase>.<round>/<observer id>.<attempt>.log     worker stderr, kept only for failed attempts
   tmp/                                      files being written
+  tmp/<pid>.d/verify-pre-<nonce>/<request id>   optional judge pre-image (§5.2 of spec/verify.md)
 ```
 
 Ids are 64 hexadecimal digits (`spec/model.md` §3); `<phase>` is `map` or
@@ -52,6 +53,19 @@ created exclusively under its final name and written and synced there
 (§2.1 "The journal"). A store that holds `write.journal` has an unfinished write of the
 working tree, and a command that opens it exclusively refuses to run
 (`spec/edits.md` §7.3).
+
+Only the exclusive store holder can enable pre-image snapshots. It creates
+the directory under its scratch space with the nonce of the current lock.
+Shared workers read the lock to find that directory. They skip snapshots
+if it is absent. Scratch cleanup on close or on a signal removes the
+entries. After a crash the usual stale scratch cleanup applies. A new
+lock cannot use an old directory by process id alone.
+
+Each entry is private to the producing executable. Its request id is defined by `spec/verify.md` §5.2. Its bytes are the completed Kiln
+snapshot followed by the 32-byte content digest of the raw request id
+and snapshot concatenated in that order. The writer publishes both in
+one rename. Removing any or all entries costs another pre-image parse on
+the next request. The cache is optional and creates no round.
 
 A run of a transform takes a round of its own for both of its phases
 (`spec/edits.md` §8): one more than the greatest round the plan has
@@ -626,12 +640,13 @@ captured to the attempt's log file.
 
 | Direction | Message | Fields |
 |---|---|---|
-| to worker | `Job = 1` | `store: bytes` (path), `plan: digest`, `phase`, `round: uv`, `observer: Observer`, `transform: opt<digest>`, `post: opt<Post>`, `files: opt<digest>` |
+| to worker | `Job = 1` | `store: bytes` (path), `plan: digest`, `phase`, `round: uv`, `observer: Observer`, `transform: opt<digest>`, `post: opt<Post>`, `files: opt<digest>`, `base_image: opt<digest>` |
 | to worker | `Exit = 2` | — |
 | to worker | `Image = 3` | `dev: uv`, `ino: uv`, `digest: digest` |
-| to coordinator | `Ready = 1` | `protocol: uv` (4), `tool: str` |
+| to coordinator | `Ready = 1` | `protocol: uv` (6), `tool: str` |
 | to coordinator | `Done = 2` | `observer: digest`, `shard: digest` (content id), `cpu_ns: uv`, `peak_rss: uv` |
 | to coordinator | `Failed = 3` | `observer: digest`, `message: str` |
+| to coordinator | `Done = 4` | same fields as tag 2, followed by `frontend_runs: uv`, `pre_cached: bool`, `snapshot_bytes: uv` |
 
 Each message starts with its tag as a `uv`.
 
@@ -644,7 +659,21 @@ PostImage := tree = 0:    list<RootMap>     strictly ascending by `subject`; emp
 RootMap   := subject: path, post: path
 ```
 
-**Protocol 4.** The protocol number is 4 since WP-482, which added `Image = 3`
+**Protocol 6.** WP-464 (M4) added `base_image: opt<digest>` after `files` on `Job` (`spec/edits.md` §8.7.3). When present (Map phase only; refused on Verify),
+`base_image` names an `IMAG` container in the job's store (`images/<id>.imag`)
+whose single overlay the map worker parses over `T(0)` without chaining
+`IMAG.base`.
+
+**Protocol 5.** A verify task calls `set_verify_work` on its job thread
+to report its front-end runs, pre-image cache hit and pre-image snapshot
+bytes written including trailers (`spec/model.md` §9). The worker sends
+these on a successful completion using tag 4. The task's
+thread ends after one job, so its measurements cannot pass to another
+job even when the worker is reused. A map job or a task that supplies
+no measurements uses tag 2. Both tags denote `Done` throughout this spec.
+A failed task sends only `Failed`.
+
+**Protocol 4.** WP-482 added `Image = 3`
 (an optional coordinator executable identity hint sent at most once before the
 first `Job`; on Linux the coordinator pins its open `/proc/self/exe` and sends
 `(dev, ino, digest)`, and the worker accepts `digest` only if `fstat` on its
@@ -652,7 +681,8 @@ own `/proc/self/exe` matches `(dev, ino)`, otherwise hashing locally). Protocol
 3 (WP-172) added `files` after `post` on `Job`; protocol 2 (M2) had `transform`
 and `post` only, and protocol 1 (M0, M1 before the verify command) had none of
 the three.
-The three optional fields carry what a job needs beyond its observer:
+
+The four optional fields carry what a job needs beyond its observer:
 
 - `transform`, for a map job that runs a transform after the parse and
   the digest (`spec/edits.md` §8.1): the content id of a `TRFM` container
@@ -827,12 +857,12 @@ record, with its attempt number.
   later is killed. `worker_jobs` must not exceed the worker's own limit in
   `args`, or an idle worker may have exited when it is given a job (that
   job then crashes and is retried).
-- **Messages.** The first message must be `Ready` with protocol 2 (its
+- **Messages.** The first message must be `Ready` with protocol 6 (its
   `tool` is not checked). Violations, each a crash of the job the worker
   holds (if any) with the message `protocol violation: <what>`: a frame
   that does not decode or cannot be read, a second `Ready`, any other
   message first, `Done` or `Failed` with no job or for another observer,
-  a `Done` whose shard is absent from
+  a tag 4 `Done` for a map job, a `Done` whose shard is absent from
   `shards/<plan>/<phase>.<round>/<observer>.shard`, unreadable, not valid,
   of another content id, or for another observer, phase or round. The
   worker is killed and never reused; later messages are ignored. Output
@@ -884,7 +914,9 @@ record, with its attempt number.
   process's first job) and `Done.peak_rss`; `estimate` is the `e` the job
   was admitted with (§6); `cores` is `jobserver::available_cores()`;
   `peak_rss_sum` the largest sum of one sampling round; `memory_budget` is
-  `B`.
+  `B`. A checked tag 4 completion contributes its measurements to the
+  corresponding entry in `verify` (`spec/model.md` §9). All other attempts
+  have no measurement, including attempts with a coordinator-written shard.
 - **Summary.** `Summary::statuses` counts the final shards by status,
   `ends` the run-record entries by end. `Summary::outcomes` has one element
   per observer given to `run`, in that order (plan order), for the final
@@ -906,10 +938,10 @@ record, with its attempt number.
 `slip_exec::worker`:
 
 ```rust
-pub const PROTOCOL: u64 = 4;
+pub const PROTOCOL: u64 = 6;
 pub const FRAME_MAX: usize = 64 << 20;
 pub struct Job { pub store: Vec<u8>, pub plan: Digest, pub phase: Phase, pub round: u64, pub observer: Observer,
-                 pub transform: Option<Digest>, pub post: Option<Post>, pub files: Option<Digest> }
+                 pub transform: Option<Digest>, pub post: Option<Post>, pub files: Option<Digest>, pub base_image: Option<Digest> }
 pub struct Post { pub pre: u64, pub declared: Digest, pub image: PostImage }
 pub enum PostImage { Tree(Vec<(Vec<u8>, Vec<u8>)>), Overlay(Digest) }   // (subject, post), ascending
 impl Job { pub fn store_path(&self) -> &Path; }
@@ -919,8 +951,9 @@ pub trait Task {
     fn run(&mut self, job: &Job) -> Result<Shard, String>;
 }   // §5.1
 pub enum ToWorker { Job(Box<Job>), Exit, Image(ImageIdentity) }
+pub fn set_verify_work(work: VerifyWork);
 pub enum ToCoordinator { Ready { protocol: u64, tool: String },
-                         Done { observer: Digest, shard: Digest, cpu_ns: u64, peak_rss: u64 },
+                         Done { observer: Digest, shard: Digest, cpu_ns: u64, peak_rss: u64, verify: Option<VerifyWork> },
                          Failed { observer: Digest, message: String } }
 // encode(&self) -> Vec<u8>; decode(&[u8]) -> Result<Self, wire::Error>, for both
 pub fn write_frame(w: &mut impl Write, payload: &[u8]) -> io::Result<()>;
@@ -947,7 +980,7 @@ pub fn run(store: &Store, plan_id: &Digest, observers: &[Observer], phase: Phase
            worker: &WorkerCommand, options: &Options, tokens: &jobserver::Pool, sampler: &dyn process::Sampler)
            -> Result<Summary, PoolError>;
 /// `run` with the optional fields of protocol 3, the same for every job of the run. `run` is this with none.
-pub struct JobExtra { pub transform: Option<Digest>, pub post: Option<Post>, pub files: Option<Digest> }
+pub struct JobExtra { pub transform: Option<Digest>, pub post: Option<Post>, pub files: Option<Digest>, pub base_image: Option<Digest> }
 pub fn run_with(store: &Store, plan_id: &Digest, observers: &[Observer], phase: Phase, round: u64, extra: &JobExtra,
                 worker: &WorkerCommand, options: &Options, tokens: &jobserver::Pool, sampler: &dyn process::Sampler)
                 -> Result<Summary, PoolError>;
@@ -2170,6 +2203,10 @@ to standard output, exiting with status 0.
   neither field, with `transform`, with `post` of each image form; a
   `PostImage` tag that is not known; root maps out of order; a `Ready`
   of protocol 1 refused by the coordinator.
+- `crates/slip_exec/tests/worker.rs`, `crates/slip_exec/tests/pool.rs`
+  — §5.2, protocol 5, and §5.6. Hand-written tag 4 bytes, malformed and
+  truncated completions, per-attempt measurements across worker reuse,
+  missing measurements, failures and retries.
 - §8.11 to §8.14 — `spec/edits.md` "Tests".
 
 ## Open questions

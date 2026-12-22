@@ -122,6 +122,7 @@ impl Tree {
             transform: None,
             post: None,
             files: None,
+            base_image: None,
         }
     }
 
@@ -895,6 +896,7 @@ fn synthetic_shard_with(
         binding: Some(Binding { overlay: None, declared, pre: 0 }),
         names: Some(Names { units: Vec::new(), notes: Vec::new() }),
         rule_use: Some(RuleUse {
+            created: Vec::new(),
             rules,
             uses: Vec::new(),
             kept: Vec::new(),
@@ -923,6 +925,7 @@ fn synthetic_shard_with(
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     };
     if status == Status::Ok {
         shard.validate().expect("synthetic ok shard must be valid");
