@@ -35,7 +35,7 @@ pub(super) struct Survey {
     pub alias_slots: BTreeSet<Site>,
     pub old_components: BTreeMap<slip_reduce::ladder::Range, BTreeSet<(u64, u64)>>,
     pub directive_sites: BTreeMap<(Vec<u8>, u64), Site>,
-    pub pending_sites: BTreeMap<Digest, Option<Digest>>,
+    pending_sites: BTreeMap<Digest, Option<super::pending::Survey>>,
     pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
     /// Invocation file, invocation offset and member key for each
     /// declaration delivered by a definition. All in base coordinates.
@@ -48,8 +48,12 @@ pub(super) struct Survey {
 }
 
 impl Survey {
+    pub(super) fn pending(&self, id: Digest) -> Option<super::pending::Survey> {
+        self.pending_sites.get(&id).copied().flatten()
+    }
+
     pub fn observe(&mut self, store: &Store, shard: &Shard) -> Result<()> {
-        self.pending_sites.insert(shard.observer, shard.pending_sites);
+        self.pending_sites.insert(shard.observer, super::pending::Survey::from_shard(shard));
         for f in shard.inputs.iter().flatten() {
             self.files.insert(f.path.clone(), Content { size: f.size, content: f.content });
         }
@@ -1343,6 +1347,25 @@ mod tests {
         assert!(blame.units.is_empty());
         assert_eq!(blame.refutations[0].entity, None);
         assert_eq!(blame.counts["unattributed"], 1);
+    }
+
+    #[test]
+    fn wp553_pending_charges_only_the_changed_definition_not_its_same_key_neighbor() {
+        use crate::migrate_run::issues::{Issue, Source};
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        // The edits at 0 and 4 share KEY. Each changed group names just
+        // one post span. Neither the sibling nor the shared key is blamed.
+        for (lo, hi, at) in [(7, 9, 4), (1, 4, 0)] {
+            let mut blame = Round::default();
+            let issue =
+                Issue::new("ownership_pending", Source::Pending { file: 0, lo, hi }, vec![]);
+            blame.issues(&index, &[issue], 3);
+            assert_eq!(blame.failures, BTreeMap::from([(range(at), "ownership_pending")]));
+            assert!(blame.units.is_empty());
+            assert_eq!(blame.issue_stop(), None);
+            assert!(!blame.can_accept());
+        }
     }
 
     #[test]
