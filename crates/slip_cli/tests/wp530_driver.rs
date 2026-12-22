@@ -1,0 +1,243 @@
+//! Re-exec the coordinator and workers in one test build of the real CLI.
+//! Only this executable supplies controlled evidence. The shipped binary has no hook.
+#![forbid(unsafe_code)]
+
+#[allow(dead_code, unused_imports, reason = "this target does not run the library's unit tests")]
+#[path = "../src/lib.rs"]
+mod app;
+// The library modules address their siblings via crate:: paths.
+use app::{
+    args, case_scratch, commands, declare, enumerate, image, locate, migrate_run, migrate_survey,
+    negatives, ownership_fold, run, status, survey_key, transform, units, verify_cmd,
+    verify_diagnostics, verify_job, verify_sites, version_line, worker,
+};
+
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
+
+use std::{env, fs, process::ExitCode};
+
+use slip_exec::store::{Access, Object, Store};
+use slip_model::{
+    Digest, ImageObject, Overlay, Phase, Shard,
+    declared::Declared,
+    json::{self, Value},
+};
+
+const CASES: [(&str, &str); 3] = [
+    ("wp530_unreconciled_pass_publishes_the_first_bank", "abandon"),
+    ("wp530_second_frame_rebuild_carries_or_refuses_the_forwarder", "rebuild"),
+    ("wp530_replay_drops_the_first_pass_forwarder", "drop"),
+];
+
+fn main() -> ExitCode {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    if env::var_os("WP530_CASE").is_some() {
+        let code = run(&args, &mut std::io::stdout().lock(), &mut std::io::stderr());
+        return slip_exec::signals::finish(code);
+    }
+    let list = args.iter().any(|a| a == "--list");
+    let mut count = 0;
+    for (name, case) in CASES {
+        if args.iter().any(|a| {
+            a == "--ignored"
+                || (!a.as_encoded_bytes().starts_with(b"-") && !name.contains(a.to_str().unwrap()))
+        }) {
+            continue;
+        }
+        if list {
+            println!("{name}: test");
+        } else {
+            println!("running {name}");
+            check(case);
+            println!("test {name} ... ok");
+        }
+        count += 1;
+    }
+    if list {
+        println!("\n{count} tests, 0 benchmarks");
+    } else {
+        println!(
+            "\ntest result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; {} filtered out",
+            CASES.len() - count
+        );
+    }
+    ExitCode::SUCCESS
+}
+
+const WRAP: &str = "namespace acme { using S=int; }\n\
+                    namespace legacy { struct S; int other(){return 0;} }\n\
+                    int main(){return legacy::other();}\n";
+const ADL: &str = "namespace legacy { struct T {}; }\n\
+                   namespace legacy { int operator+(T,T) { return 3; } }\n\
+                   int sum() { legacy::T t; return t + t; }\n";
+const IMPORT: &str = "namespace legacy { using ::acme::operator+; }";
+
+fn rows<'a>(v: &'a Value, k: &str) -> &'a [Value] {
+    v.get(k).unwrap().as_array().unwrap()
+}
+
+fn field<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).unwrap().as_str().unwrap()
+}
+
+fn id(v: &Value, k: &str) -> Digest {
+    Digest::from_hex(field(v, k)).unwrap()
+}
+
+fn run_case(case: &str) -> case_scratch::Scratch {
+    let root = case_scratch::Scratch::in_test_root_or_temp(&format!("wp530-{case}"))
+        .unwrap()
+        .canonicalized()
+        .unwrap();
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("m.cpp"), WRAP).unwrap();
+    fs::write(src.join("b.cpp"), ADL).unwrap();
+    fs::write(root.join("policy"), "stay legacy::T\n").unwrap();
+    let cc = oracle::oracle().as_command_word().display();
+    let dir = src.display();
+    let db = ["m.cpp", "b.cpp"].map(|file| format!(
+        r#"{{"directory":"{dir}","file":"{dir}/{file}","arguments":["{cc}","-std=c++20","-c","{dir}/{file}"]}}"#
+    ));
+    fs::write(root.join("compile_commands.json"), format!("[{}]", db.join(","))).unwrap();
+    let output = proc::program(env::current_exe().unwrap())
+        .env("SLIP_HARNESS", "1")
+        .env("WP530_CASE", case)
+        .args([
+            "migrate",
+            "run",
+            "--from",
+            "legacy",
+            "--to",
+            "acme",
+            "-j",
+            "1",
+            "--site-ladders",
+            "--judge-rounds",
+            "3",
+            "--passes",
+            "2",
+        ])
+        .arg("--db")
+        .arg(root.join("compile_commands.json"))
+        .arg("--policy")
+        .arg(root.join("policy"))
+        .arg("--owned")
+        .arg(&src)
+        .arg("--store")
+        .arg(root.join("store"))
+        .arg("--summary")
+        .arg(root.join("summary.json"))
+        .arg("--rounds-dir")
+        .arg(root.join("rounds"))
+        .arg("--patch")
+        .arg(root.join("final.patch"))
+        .arg("--vfs")
+        .arg(root.join("vfs.json"))
+        .arg("--declared")
+        .arg(root.join("declared"))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{case}: {stderr}");
+    if case == "rebuild" {
+        assert!(stderr.contains("checked second-frame rebuilds"), "{stderr}");
+    }
+    root
+}
+
+fn check(mode: &str) {
+    let root = run_case(mode);
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    let bytes = fs::read(root.join("declared")).unwrap();
+    let declared = Declared::from_bytes(&bytes).unwrap();
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let [first, second] = rows(&summary, "passes") else { panic!("expected two passes") };
+    let bank = |row| {
+        assert_eq!(field(row, "state"), "banked");
+        let raw = store.read_object(Object::Image, &id(row, "image")).unwrap().unwrap();
+        let image = ImageObject::from_bytes(&raw).unwrap();
+        let decl = store.read_declared(&image.declared).unwrap().unwrap();
+        (image, Declared::from_bytes(&decl).unwrap())
+    };
+    let (one, initial) = bank(first);
+    assert_eq!(initial.created().len(), 2);
+    assert_eq!(field(&summary, "stop_reason"), "refusal_free");
+    let rounds = rows(&summary, "rounds");
+    let gate = rounds.last().unwrap().get("publication").unwrap();
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+    for key in ["missing", "rejected", "no_pre_image"] {
+        assert!(rows(gate, key).is_empty());
+    }
+    assert!(patch.contains("acme::other()"), "{patch}");
+    let round = gate.get("verify_round").unwrap().as_u64().unwrap();
+    assert_eq!(rows(&summary, "units").len(), 2);
+    for reader in rows(&summary, "units") {
+        let raw = store
+            .read_shard(&one.plan, Phase::Verify, round, &id(reader, "observer"))
+            .unwrap()
+            .unwrap();
+        let shard = Shard::from_bytes(&raw).unwrap();
+        let binding = shard.binding.unwrap();
+        assert_eq!(binding.overlay, Some(id(&summary, "overlay")));
+        assert_eq!(binding.declared, slip_model::formats::content_id(&bytes).unwrap());
+        assert_eq!(shard.outcome.errors, 0);
+    }
+    if mode == "abandon" {
+        assert_eq!(field(second, "state"), "abandoned");
+        assert_eq!(id(second, "image"), id(first, "image"));
+        let overlay = |oid| {
+            let raw = store.read_object(Object::Overlay, &oid).unwrap().unwrap();
+            Overlay::from_bytes(&raw).unwrap()
+        };
+        // The single-pass publication binds the original edit id. Its
+        // bank binds the flat edit id to those same bytes and obligations.
+        let mut published = overlay(id(&summary, "overlay"));
+        assert_eq!(published.edits, id(&rounds[0], "edit_set_id"));
+        published.edits = one.flat;
+        assert_eq!(published, overlay(one.overlay));
+        assert_eq!(declared, initial);
+        assert_eq!(rounds.len(), 1);
+        for reader in rows(&summary, "units") {
+            assert_eq!(rows(reader, "round_evidence").len(), 1);
+        }
+        let cause = field(second, "cause");
+        assert!(cause.starts_with("unreconciled_declaration in pass 2 over bank 1:"), "{cause}");
+        assert!(cause.contains("no unit of the pre-images has a unit id"), "{cause}");
+        assert!(rows(&summary, "created_units").iter().any(|r| cause.contains(field(r, "unit"))));
+    } else {
+        let (two, next) = bank(second);
+        assert_eq!(two.base, Some(id(first, "image")));
+        assert_eq!(next.created(), initial.created());
+    }
+    if mode == "drop" {
+        let replay = &rows(&summary, "replays")[0];
+        assert!(rows(replay, "refuted").iter().any(|r| r.get("pass") == Some(&Value::Int(1))
+            && r.get("site").unwrap().get("slot").and_then(Value::as_str) == Some("After/2")));
+        assert!(rows(replay, "dropped").iter().any(|r| r.get("pass") == Some(&Value::Int(2))));
+        assert!(
+            patch.contains("+namespace legacy { int operator+(::legacy::T,::legacy::T)"),
+            "{patch}"
+        );
+        assert!(!patch.contains(IMPORT), "{patch}");
+        assert!(declared.created().is_empty());
+        assert!(summary.get("created_units").is_none());
+    } else {
+        assert_eq!(patch.matches(IMPORT).count(), 1, "{patch}");
+        assert_eq!(declared.created(), initial.created());
+        let mut reported: Vec<_> = rows(&summary, "created_units")
+            .iter()
+            .map(|r| {
+                assert_eq!(r.get("pass"), Some(&Value::Int(1)));
+                assert_eq!(field(r, "repair"), "forwarder");
+                id(r, "key")
+            })
+            .collect();
+        reported.sort_unstable();
+        assert_eq!(reported, initial.created());
+    }
+}

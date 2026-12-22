@@ -41,14 +41,13 @@ fn wp468_yaml() {
     assert_eq!(defs.len(), 1);
     assert_eq!(get_u64(&defs[0], "owned_entities"), Some(2));
     let census = get_field(&s, "stayer_census").unwrap();
-    // WP-501 must count the two macro deliveries as moves too. At this
-    // layer the patch moves all four but the census holds both deliveries.
     assert_eq!(get_str(&s, "stop_reason"), Some("refusal_free"));
-    assert_eq!(get_u64(census.get("by_rule").unwrap(), "-:include_split"), Some(2));
-    for counts in [census, census.get("written_declarations").unwrap()] {
-        assert_eq!(get_u64(counts, "movers"), Some(2), "{census:?}");
-        assert_eq!(get_u64(counts, "stayers"), Some(2), "{census:?}");
-    }
+    assert_eq!(get_u64(census, "movers"), Some(4), "{census:?}");
+    assert_eq!(get_u64(census, "stayers"), Some(0), "{census:?}");
+    assert!(rows(report(&s), "moved_without_span").is_empty());
+    let written = get_field(census, "written_declarations").unwrap();
+    assert_eq!(get_u64(written, "movers"), Some(4));
+    assert_eq!(get_u64(written, "stayers"), Some(0));
     let names: Vec<_> = rows(report(&s), "sites")
         .iter()
         .filter(|r| {
