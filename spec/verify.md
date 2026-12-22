@@ -2551,7 +2551,13 @@ finding then stays, and it is `derived_changed`, which step 5's R1
 never waives. An attempt made inside another substitution, linked to
 that substitution's key (`subst:<outer key>`), proves when every such
 outer key is the same in both images or is itself proven, up the chain
-Kiln records (WP-391, `spec/landed/verify/WP-391.md`). The rule needs
+Kiln records (WP-391, `spec/landed/verify/WP-391.md`). A `BaseClause`
+key's `SelectionPlace::Subst(..)` links are never proving places
+(Kiln §18.14.11 Rule B: `BaseClause` place links are placement-only,
+with no accounting reliance): a `BaseClause` key whose only places are
+`Subst(..)` answers `place/incomplete` (and any non-`Subst` place
+answers `place/not-selection`), so nothing chained beneath it proves.
+The rule needs
 step 2r's context (`RelaxedContext`): a comparison without it keeps every
 unmatched attempt a finding. The verify job gives every comparison one,
 with or without a namespace rule (WP-289).
@@ -2586,7 +2592,9 @@ the key's unmatched digests, pre-image first:
   unmatched digest;
 - the walk's own word for why the places prove nothing
   (`slip_digest`'s attempt reasons, which this step neither adds to nor
-  renames): `place/incomplete` (Kiln's `PLACE_INCOMPLETE`),
+  renames): `place/incomplete` (Kiln's `PLACE_INCOMPLETE`, or a
+  `BaseClause` key whose only places are placement-only `Subst(..)`
+  links under Kiln §18.14.11 Rule B),
   `place/unswept` (an `unswept:*` site), `place/none` (no place),
   `place/no-construct` (a specialisation's own entry),
   `place/no-selection` (a row that records no selection: no function
