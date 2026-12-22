@@ -460,14 +460,16 @@ fn wp603_a_second_spelling_of_an_argument_inherits_the_record_of_the_first() {
         let written = vec![Piece::Literal(b"acme::pick".to_vec())];
         chosen_range(ladders.sites.get(&at), vec![(stance, written, row(tiers))])
     };
-    for spelling in [&b"acme::pick"[..], b"::acme::pick"] {
+    for (number, spelling) in [(1, &b"acme::pick"[..]), (2, b"::acme::pick")] {
+        while ladders.sites[&at].number() < number {
+            assert!(ladders.advance(&at));
+        }
         for seen in [tiers::T1, tiers::T0 | tiers::T1] {
             let out = choose(&ladders, Stance::Replace, seen).unwrap();
             let Outcome::Live { pieces, val } = out.outcome else { panic!() };
             assert_eq!(pieces, [Piece::Literal(spelling.to_vec())]);
             assert_eq!((val.tiers, val.macro_site), (seen, Some(invocation.clone())));
         }
-        ladders.advance(&at);
     }
     // No other record vouches for a spelling the map did not write.
     assert_eq!(ladders.sites[&at].number(), 2);
