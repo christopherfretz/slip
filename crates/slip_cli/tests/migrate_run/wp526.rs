@@ -9,12 +9,12 @@ struct S { const char *p; S(const char *q) : p(q) {} };
 }
 ";
 /// `rep` prints the text it was given, so the two programs show it.
-const PRELUDE: &str = r##"#include "a.h"
+const PRELUDE: &str = r#"#include "a.h"
 extern "C" int puts(const char *);
 int rep(const char *text, int x) { puts(text); return x; }
 #define ONE(x) rep(#x, x)
 template <class HE> int hw(legacy::S s) { return s.p[0]; }
-"##;
+"#;
 const CALL: &str = r#"ONE(hw<T>(legacy::S("123")))"#;
 const PATTERN: &str = "template <class T> struct P { int run() { BODY } };\n";
 const USE: &str = "int use() { return P<int>().run(); }\nint main() { return use() - '1'; }\n";
@@ -148,7 +148,7 @@ fn wp526_lost_move_lambda_in_a_pattern() {
 const GTEST: &str = include_str!("../gstr/gtest_llvm19.h");
 /// Bodies for the stand-in classes of the fixture. `Compare` prints both of
 /// its expressions.
-const GTEST_BODIES: &str = r##"#include "dep/gtest_llvm19.h"
+const GTEST_BODIES: &str = r#"#include "dep/gtest_llvm19.h"
 extern "C" int puts(const char *);
 namespace testing {
 inline Message::Message() {}
@@ -169,7 +169,7 @@ AssertionResult EqHelper::Compare(const char *left, const char *right, const T1 
 }
 }
 }
-"##;
+"#;
 
 /// LLVM's HashBuilderTest.cpp:273-274 with the real macros of the test
 /// library, reduced: a call that depends on the type parameter of a typed
@@ -324,14 +324,14 @@ fn closed_world_report(root: &Path) -> Value {
 /// stops with `closure_gap`. So b.cpp lies outside of every owned path.
 #[test]
 fn wp526_a_unit_outside_the_set_can_change_known_limit() {
-    let string = r##"#pragma once
+    let string = r#"#pragma once
 #include "a.h"
 inline int rep(const char *, int) { return 7; }
 template <unsigned long N> int rep(const char (&)[N], long) { return int(N); }
 #define ONE(x) rep(#x, x)
 template <class T> T hw(legacy::S s) { return T(s.p[0]); }
 template <class T> struct P { int run() { return ONE(hw<T>(legacy::S("123"))); } };
-"##;
+"#;
     let lookup = r#"#pragma once
 #include "a.h"
 template <class X, class U> int pick(X, U) { return 7; }
