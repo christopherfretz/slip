@@ -2,7 +2,7 @@
 
 `slip census start-up` counts the units of a compilation database that the start-up rule would refuse IF it were applied
 ([the rule](../spec/landed/exec/WP-651.md)). It is no bound for a move: units that this does not reach make it too high,
-a start-up that it adds too low. There are two classes: refused in any case, or only because of constants that a template
+a start-up that it adds too low. Two classes: refused in any case, or only because of constants that a template
 makes and that are not declared so, as `int X<T>::m = 3;`. The second one will fall, but g++ does run some of these.
 ```bash
 git clone --recurse-submodules https://github.com/christopherfretz/slip.git && cd slip && git rev-parse HEAD
