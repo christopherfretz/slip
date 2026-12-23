@@ -52,9 +52,9 @@ fn wp484_nested_prototypes_move_and_reject_each_wrong_target() {
     args.extend(["--declared", "d.decl"]);
     let check = |source: &str| {
         let path = f.write("post/main.cpp", source);
-        let mut clang = oracle::oracle().compile();
+        let mut clang = oracle::oracle().build();
         clang.args(["-std=c++17", "-fsyntax-only"]).arg(path);
-        let built = run_bounded(clang);
+        let built = outcome(clang.output());
         assert_eq!(built.code(), Some(0), "{built:?}");
         f.verify_report(&plan, &args)
     };
@@ -138,9 +138,9 @@ fn check_closed_world_shapes(name: &str, source: &str) {
     args.extend(["--declared", "d.decl"]);
     let compiles = |src: &str| {
         let path = f.write("post/main.cpp", src);
-        let mut clang = oracle::oracle().compile();
+        let mut clang = oracle::oracle().build();
         clang.args(["-std=c++17", "-fsyntax-only"]).arg(path);
-        run_bounded(clang).code() == Some(0)
+        outcome(clang.output()).code() == Some(0)
     };
     assert!(compiles(&right), "{name}: right image failed to compile:\n{right}");
     let (out, report) = f.verify_report(&plan, &args);
@@ -270,9 +270,9 @@ struct MovesHolder { void m(void (*)(StayTag)) {} };
     let mut args = image(&f, &mut paths);
     args.extend(["--declared", "d.decl"]);
     let post = f.write("post/main.cpp", &right);
-    let mut clang = oracle::oracle().compile();
+    let mut clang = oracle::oracle().build();
     clang.args(["-std=c++17", "-fsyntax-only"]).arg(post);
-    let built = run_bounded(clang);
+    let built = outcome(clang.output());
     assert_eq!(built.code(), Some(0), "post image must compile:\n{right}\n{built:?}");
     let (out, report) = f.verify_report(&plan, &args);
     assert_verdict(&out, &report, "verified");

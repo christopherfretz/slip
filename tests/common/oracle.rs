@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
+#[path = "image.rs"]
+pub mod image;
+
 /// The Clang driver selected on PATH and its resolved installation.
 #[derive(Debug)]
 pub struct Oracle {
@@ -103,18 +106,24 @@ pub enum LlvmTool {
 
 #[allow(dead_code, reason = "test binaries use different oracle processes")]
 impl Oracle {
-    /// Compile with default configuration and crash reproducers disabled.
+    /// Clang alone, with default configuration and crash reproducers disabled.
+    /// An image is built with [`Oracle::build`] or [`Oracle::link`].
     pub fn compile(&self) -> Command {
         let mut command = isolated_command(&self.driver);
         command.args(["--no-default-config", "-fno-crash-diagnostics"]);
         command
     }
 
-    /// Compile and link with the installation's lld.
-    pub fn link(&self) -> Command {
+    /// Compile an image, or check it, with each GCC of the host too.
+    pub fn build(&self) -> image::Build {
+        image::Build::new(self.compile())
+    }
+
+    /// Link an image with the installation's lld, and with each GCC too.
+    pub fn link(&self) -> image::Build {
         let mut command = self.compile();
         command.arg("-fuse-ld=lld");
-        command
+        image::Build::new(command)
     }
 
     /// Launch a named tool from the LLVM installation.

@@ -76,7 +76,7 @@ fn compile_and_link(root: &Path, src: &Path, tus: &[&str], use_vfs: bool) -> i32
         "clang++ link failed (use_vfs={use_vfs}):\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    proc::program(&prog).status().unwrap().code().unwrap()
+    proc::built(&prog).status().unwrap().code().unwrap()
 }
 
 /// Demangle shape: an unused declaration in an owned header whose out-of-line
@@ -339,7 +339,7 @@ fn s2_stayer_reports_decl_file_in_stay_explain() {
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    assert_eq!(proc::program(&prog).status().unwrap().code(), Some(0));
+    assert_eq!(proc::built(&prog).status().unwrap().code(), Some(0));
 }
 
 /// An uncompiled owned `.cc` defining file must refuse the run.

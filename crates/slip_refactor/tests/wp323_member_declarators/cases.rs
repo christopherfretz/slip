@@ -1,6 +1,7 @@
 use super::{
-    BlockDisposition, Done, case_exits, clang_image_exit, converge, engine, engine_text,
-    link_pair_dirs, link_pair_policy, one, pair_verify, test_root, verify_cli, verify_target,
+    BlockDisposition, Done, GCCS, case_exits, clang_image_exit, converge, differs, engine,
+    engine_text, link_pair_dirs, link_pair_policy, one, pair_verify, test_root, verify_cli,
+    verify_target,
 };
 
 const HEADER: &str = "using StringRef = int;
@@ -191,7 +192,8 @@ int main() { return X::Inner{}.value - 7 + stays(); }
     let e = engine(&done);
     assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
     let image = engine_text(&done, "m.cpp");
-    assert!(image.contains("struct ::acme::X::Inner"), "{image}");
+    // GCC rejects a class head with a leading `::` (WP-677).
+    assert!(image.contains("struct acme::X::Inner"), "{image}");
     assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
     if verify_target() {
         assert_eq!(e.verified, Some(true), "{}", done.summary());
@@ -704,6 +706,7 @@ int main() { return detail::v - 7 + stays(); }
 
 #[test]
 fn wp323_named_type_specifiers_use_split_declarator_certification() {
+    let _source = differs(&GCCS, "::detail::v<int>'");
     for (tag, body, expected) in [
         (
             "wp323_qualified_result_type",

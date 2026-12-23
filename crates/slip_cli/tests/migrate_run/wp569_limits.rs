@@ -1,5 +1,6 @@
 //! The limits `spec/landed/migrate/WP-569.md` states, and what the site ladders
 //! make of the same programs. Each test pins what the run does today.
+use super::oracle::image::{GCCS, differs};
 use super::*;
 
 const DEP: &str = "#pragma once\nnamespace legacy {\n\
@@ -121,6 +122,7 @@ fn wp569_a_name_in_a_class_head_keeps_its_whole_file_in_the_ladders() {
 /// equal before and after from withholding a run.
 #[test]
 fn wp569_ladder_limit_the_file_of_an_explicitly_instantiated_function() {
+    let _source = differs(&GCCS, "definition provided for explicit instantiation");
     let body = format!(
         "template <int N> int f() {{ return N; }} }}\n// apart\n// apart\n\
          namespace legacy {{ template int f<{LAMBDA}>();"
@@ -163,6 +165,7 @@ fn wp569_ladder_limit_the_files_that_include_a_refused_name() {
 /// while nothing does. A generic lambda gives the same.
 #[test]
 fn wp569_a_use_not_the_kind_of_lambda_decides_the_verdict_of_a_default() {
+    let _source = differs(&["g++-13"], "'auto' parameter not permitted in this context");
     let generic = "[](auto) { return DEPK(); }(0)";
     for (kind, lambda) in [("plain", LAMBDA), ("generic", generic)] {
         let default = format!("template <int N = {lambda}> int df() {{ return N; }}");

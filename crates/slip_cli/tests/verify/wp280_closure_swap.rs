@@ -40,7 +40,7 @@
 //! (the call inside the closure names another function of the same
 //! signature) is rejected with a finding at that call.
 
-use super::{Fixture, Value, assert_verdict, groups, oracle, proc, run_bounded, u64_at};
+use super::{Fixture, Value, assert_verdict, groups, oracle, outcome, proc, run_bounded, u64_at};
 
 /// What verify says of a shape's twin (the pre-image unchanged).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,9 +81,9 @@ fn witness(f: &Fixture, std: &str, side: &str, source: &str) -> i32 {
     let mut clang = oracle::oracle().link();
     clang.env("TMPDIR", f.path("witness")).arg(format!("-std={std}")).arg(&main);
     clang.arg("-o").arg(&binary);
-    let built = run_bounded(clang);
+    let built = outcome(clang.output());
     assert_eq!(built.code(), Some(0), "{side}: {built:?}");
-    run_bounded(proc::built(&binary)).code().unwrap_or_else(|| panic!("{side}: no status"))
+    outcome(proc::built(&binary).output()).code().unwrap_or_else(|| panic!("{side}: no status"))
 }
 
 /// Verify of the image whose `a.cpp` is `post` against the pre-image

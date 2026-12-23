@@ -288,6 +288,13 @@ fn run_bounded(mut cmd: Command) -> Out {
     Out { status, stdout: stdout.join().unwrap(), stderr: stderr.join().unwrap() }
 }
 
+/// What a compiler or a linked program did, in the form of a run of slip.
+fn outcome(output: std::io::Result<std::process::Output>) -> Out {
+    let output = output.expect("start the oracle");
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    Out { status: output.status, stdout: text(&output.stdout), stderr: text(&output.stderr) }
+}
+
 fn reader(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -3532,12 +3539,12 @@ template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
                 &path,
                 &format!("{source}static_assert(__is_same(decltype(a), W<64>) == {uses_base});\n"),
             );
-            let mut clang = oracle::oracle().compile();
+            let mut clang = oracle::oracle().build();
             clang
                 .env("TMPDIR", f.path("clang"))
                 .args(["-std=c++20", "-fsyntax-only"])
                 .arg(f.path(&path));
-            let out = run_bounded(clang);
+            let out = outcome(clang.output());
             assert_eq!(out.code(), Some(0), "{tag}, {side}: {out:?}");
         }
         f.both("al.h", used_hdr);
@@ -4206,9 +4213,9 @@ fn wp318_verify_compares_complete_failed_matches() {
     for (side, source) in [("pre", pre), ("post", &post), ("rebound", &rebound)] {
         let path = proof.join(format!("{side}.cpp"));
         std::fs::write(&path, source).unwrap();
-        let mut clang = oracle::oracle().compile();
+        let mut clang = oracle::oracle().build();
         clang.env("TMPDIR", proof.path()).args(["-std=c++20", "-fsyntax-only"]).arg(path);
-        let out = run_bounded(clang);
+        let out = outcome(clang.output());
         assert_eq!(out.code(), Some(0), "{side}: {out:?}");
     }
 

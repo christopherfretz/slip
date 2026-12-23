@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Command;
 
+use super::oracle::image::Program;
 use super::oracle::refuse_oracle_program;
 
 /// Start an ordinary test process with the test's environment.
@@ -20,13 +21,14 @@ pub fn tool(name: &str) -> Command {
     program(name)
 }
 
-/// Start a program the oracle linked, with only TMPDIR.
+/// Start a program the oracle linked, with only TMPDIR, and those the GCCs
+/// of the host linked from the same image.
 #[allow(dead_code, reason = "test binaries do not all run linked programs")]
-pub fn built(exe: &Path) -> Command {
+pub fn built(exe: &Path) -> Program {
     let exe = std::path::absolute(exe)
         .unwrap_or_else(|err| panic!("resolve linked program {}: {err}", exe.display()));
-    let mut command = program(exe);
+    let mut command = program(&exe);
     // test-scratch: tool allocates: exe: the linked program handles its own temporary names.
     command.env_clear().env("TMPDIR", std::env::temp_dir());
-    command
+    Program::new(exe, command)
 }

@@ -180,7 +180,7 @@ fn alternate(tag: &str, ladder: bool, caller: &str, expected: i32) {
             .output()
             .unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        let status = proc::program(&program).status().unwrap();
+        let status = proc::built(&program).status().unwrap();
         assert_eq!(status.code(), Some(expected), "published overlay = {image}");
     }
 }

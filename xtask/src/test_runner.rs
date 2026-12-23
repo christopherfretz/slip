@@ -2236,8 +2236,13 @@ fn write_buffered_output(
             let _ = writeln!(out);
         }
     }
-    for skip_line in surfaced_skips {
-        let _ = writeln!(out, "  {skip_line}");
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for line in surfaced_skips {
+        *counts.entry(line).or_insert(0) += 1;
+    }
+    for (line, count) in counts {
+        let times = if count == 1 { String::new() } else { format!("{count}x ") };
+        let _ = writeln!(out, "  {times}{line}");
     }
     if let Some(reason) = result.failure() {
         let _ = writeln!(out, "error: test `{}` {}", result.name, reason);

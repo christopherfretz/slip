@@ -70,7 +70,7 @@ fn link_and_run_with_provider(
         let p_obj = root.join("provider.o");
         fs::write(&p_src, body).unwrap();
         let out = oracle::oracle()
-            .compile()
+            .build()
             .args(["-std=c++20", "-c"])
             .arg(format!("-I{}", src.display()))
             .arg(&p_src)
@@ -88,7 +88,7 @@ fn link_and_run_with_provider(
     for (idx, tu) in client_tus.iter().enumerate() {
         let obj = root.join(format!("client_{idx}.o"));
         let out = oracle::oracle()
-            .compile()
+            .build()
             .args(["-std=c++20", "-c"])
             .arg(format!("-I{}", src.display()))
             .arg("-ivfsoverlay")
@@ -117,7 +117,7 @@ fn link_and_run_with_provider(
         "{tag}: link post-image against provider failed:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let status = proc::program(&bin).status().unwrap();
+    let status = proc::built(&bin).status().unwrap();
     assert_eq!(status.code(), Some(0), "{tag}: linked binary returned {status}");
 }
 

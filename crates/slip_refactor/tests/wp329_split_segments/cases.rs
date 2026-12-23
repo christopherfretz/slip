@@ -271,7 +271,7 @@ inline int k() {{ return {use_expr}; }}
         let image = engine_text(&done, "a.cpp");
         assert!(image.ends_with(&format!("{definition}\n")), "{tag}:\n{image}");
         let pre = oracle::oracle()
-            .compile()
+            .build()
             .args(["-std=c++20", "-fsyntax-only"])
             .arg(done.fx.tree.root().join("a.cpp"))
             .output()

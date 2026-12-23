@@ -377,6 +377,7 @@ fn render_wp245_referent_moved_namespace() {
 /// binding and the complete image verifies.
 #[test]
 fn render_wp245_friend_through_directive() {
+    let _source = differs(&GCCS, "'int legacy::in::S::z' is private within this context");
     for (tag, nominee) in [("wp245_friend", "ea"), ("wp304_friend_anchored", "::legacy::in::ea")] {
         let x = frame(
             "",

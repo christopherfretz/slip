@@ -1125,6 +1125,17 @@ pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
         }
     }
 
+    // The tests build and run every image with them beside clang
+    // (`tests/common/image.rs`).
+    for gcc in ["g++-13", "g++-14"] {
+        if find_on_path(gcc, path_env.as_deref()).is_none() {
+            missing.push(format!(
+                "preflight: missing `{gcc}` on PATH; install apt package: {gcc} \
+                 (or run scripts/provision.sh --full)"
+            ));
+        }
+    }
+
     if find_on_path("patch", path_env.as_deref()).is_none() {
         missing.push(
             "preflight: missing `patch` on PATH; install apt package: patch \

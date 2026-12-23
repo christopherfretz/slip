@@ -853,7 +853,7 @@ pub(super) fn wp361_run_soft(
     let patch_text = fs::read_to_string(&patch).unwrap_or_default();
     for tu in tus {
         let output = clangxx
-            .compile()
+            .build()
             .args(["-std=c++20", "-fsyntax-only"])
             .arg(format!("-I{}", src.display()))
             .arg("-ivfsoverlay")

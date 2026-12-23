@@ -468,7 +468,7 @@ fn check_competing_result(root: &Path, ty: &str) {
             .output()
             .unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        assert!(proc::program(&program).status().unwrap().success(), "after={after}");
+        assert!(proc::built(&program).status().unwrap().success(), "after={after}");
     }
 }
 

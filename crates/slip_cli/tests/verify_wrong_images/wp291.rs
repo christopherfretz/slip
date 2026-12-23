@@ -2,8 +2,8 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
+use super::oracle::image::{Build, GCCS, differs};
 use super::{
     Out, Run, case_scratch::Scratch, common, fixtures, json_string, oracle, path_str, proc, run,
     slip,
@@ -16,7 +16,7 @@ const FRIEND_ACCESS: &str = "wp291/friend-inline-parent-private-access";
 
 pub(super) const FIXTURES: &[&str] = &[VARIABLE, FRIEND, FRIEND_ACCESS];
 
-pub(super) fn link_run(command: &mut Command, source: &Path, exe: &Path, expected: i32) {
+pub(super) fn link_run(command: &mut Build, source: &Path, exe: &Path, expected: i32) {
     let output = command.args(["-std=c++20", "-o"]).arg(exe).arg(source).output().unwrap();
     assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
     let status = proc::built(exe).status().unwrap();
@@ -37,12 +37,13 @@ fn assert_report(run: &Run, code: i32, verdict: &str, state: &str, findings: &[(
 /// declared variable template. Both compilers diagnose the collision.
 #[test]
 fn wp291_wp4543_variable_template_inline_parent_is_not_parsed() {
+    let _source = differs(&GCCS, "undefined reference to `N::I::vt<int>'");
     let work = Scratch::from_root(common::work_root, "wp291-wp4543-variable-parent").unwrap();
     let fixture = fixtures().join(VARIABLE);
     let clang = oracle::oracle();
     link_run(clang.link().env("TMPDIR", &*work), &fixture.join("pre/m.cpp"), &work.join("pre"), 0);
     let post = clang
-        .compile()
+        .build()
         .env("TMPDIR", &*work)
         .args(["-std=c++20", "-fsyntax-only"])
         .arg(fixture.join("post/m.cpp"))
@@ -107,7 +108,7 @@ fn wp291_wp4527_qualified_friend_parent_private_access_is_not_parsed() {
     let clang = oracle::oracle();
     link_run(clang.link().env("TMPDIR", &*work), &fixture.join("pre/m.cpp"), &work.join("pre"), 0);
     let post = clang
-        .compile()
+        .build()
         .env("TMPDIR", &*work)
         .args(["-std=c++20", "-fsyntax-only"])
         .arg(fixture.join("post/m.cpp"))
@@ -291,7 +292,7 @@ fn wp291_qualified_anonymous_union_member_in_emitted_image_is_not_parsed() {
     fs::write(&source, pre).unwrap();
     let clang = oracle::oracle();
     let pre_check = clang
-        .compile()
+        .build()
         .env("TMPDIR", &*work)
         .args(["-std=c++20", "-fsyntax-only"])
         .arg(&source)
@@ -312,7 +313,7 @@ fn wp291_qualified_anonymous_union_member_in_emitted_image_is_not_parsed() {
         "{patch}"
     );
     let post = clang
-        .compile()
+        .build()
         .env("TMPDIR", &*work)
         .args(["-std=c++20", "-fsyntax-only", "-ivfsoverlay"])
         .arg(work.join("image.vfs"))

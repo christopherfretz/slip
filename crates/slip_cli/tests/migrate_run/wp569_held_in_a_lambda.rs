@@ -4,6 +4,7 @@
 //! (`fold: unit_unknown`).
 use std::collections::BTreeSet;
 
+use super::oracle::image::{GCCS, differs};
 use super::*;
 
 const DEP: &str = "#pragma once\nnamespace legacy {\n\
@@ -237,6 +238,7 @@ fn wp569_the_judged_mode_keeps_the_holder_too() {
 /// the pin. A verify that learns one of these must change this test.
 #[test]
 fn wp569_holders_verify_does_not_account_for_stay_too() {
+    let _source = differs(&["g++-13"], "'auto' parameter not permitted in this context");
     let null = "static_cast<S *>(nullptr)";
     let (body, result) = program(&[
         (
@@ -282,6 +284,7 @@ fn wp569_holders_verify_does_not_account_for_stay_too() {
 /// nothing edited. [`owner_is_the_namespace`] has each form with its control.
 #[test]
 fn wp569_a_lambda_kiln_gives_to_the_namespace_pins_nothing() {
+    let _source = differs(&GCCS, "definition provided for explicit instantiation");
     let null = "static_cast<S *>(nullptr)";
     let (body, result) = program(&[
         (format!("enum E : decltype({HELD}({null})) {{ e = 4 }};"), "legacy::e", 4),
@@ -358,6 +361,7 @@ fn wp569_namespace_owned_lambda_in_an_enumeration_base() {
 /// Missing answer: the specialization the directive names.
 #[test]
 fn wp569_namespace_owned_lambda_in_an_explicit_instantiation() {
+    let _source = differs(&GCCS, "definition provided for explicit instantiation");
     for (tag, template, instantiation) in [
         ("class", "template <int N> struct Q {};", "template struct Q<$>;"),
         ("function", "template <int N> int q() { return N; }", "template int q<$>();"),
@@ -405,6 +409,7 @@ fn wp569_namespace_owned_lambda_in_a_specialization_argument() {
 /// class and is no specialization itself (no `template <>`).
 #[test]
 fn wp569_namespace_owned_lambda_in_the_name_of_a_specialized_class_member() {
+    let _source = differs(&GCCS, "cannot add an enumerator list to a template instantiation");
     for (tag, member) in [
         ("member-class", "struct Q<$>::I { int v; };"),
         ("member-enumeration", "enum class Q<$>::E : int { e };"),
@@ -689,6 +694,7 @@ fn wp569_a_held_lambda_keeps_the_function_it_befriends() {
 /// they are.
 #[test]
 fn wp569_a_friend_of_a_class_no_unit_holds_stays() {
+    let _source = differs(&GCCS, "types may not be defined in 'decltype' expressions");
     let lambda =
         |friend: &str| format!("[] {{ struct L {{ friend {friend}; int v = 4; }}; return 4; }}");
     let holders = |r1: &str, r2: &str, r3: &str, closure: &str| {
@@ -776,6 +782,7 @@ const ENUMERATOR: &str = "[] { enum E { a = 4 }; return a; }";
 /// has no id and ended the run before its first round.
 #[test]
 fn wp569_a_macro_written_using_declaration_of_an_enumeration_in_a_lambda() {
+    let _source = differs(&GCCS, "types may not be defined in 'decltype' expressions");
     let variable = format!("inline auto make = {ENUMERATOR}; using FE = decltype(make());");
     let alias = format!("using FE = decltype({ENUMERATOR}());");
     let refused = "PASTE(inl, ine) int k() { return PASTE(DE, PK)(); }";
@@ -929,6 +936,7 @@ fn wp569_ladder_limit_a_using_enum_beside_a_kept_end() {
 /// and the run goes on.
 #[test]
 fn wp569_a_macro_written_using_declaration_of_an_enumeration_no_unit_holds() {
+    let _source = differs(&GCCS, "definition provided for explicit instantiation");
     let source = format!(
         "template <auto V> struct Q {{ friend auto get() {{ return V; }} }}; \
          template struct Q<{ENUMERATOR}()>; auto get(); using FE = decltype(get());"
@@ -964,6 +972,7 @@ fn wp569_a_macro_written_using_declaration_of_an_enumeration_no_unit_holds() {
 /// local/closure-owner`), tie or no tie, so the runs are `not_verified`.
 #[test]
 fn wp569_what_only_the_tie_to_a_closure_no_unit_holds_decides() {
+    let _source = differs(&GCCS, "definition provided for explicit instantiation");
     let carried = |lambda: &str| {
         format!(
             "template <auto V> struct Q {{ friend auto get() {{ return V; }} }}; \

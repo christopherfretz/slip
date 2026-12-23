@@ -21,6 +21,7 @@ mod executable;
 
 use std::path::Path;
 
+use cases::common::oracle::image::{GCCS, differs};
 use cases::common::{self, proc, verify_cli};
 use slip_model::json;
 use verify_cli::{Class, Image, Outcome, Pin, Rejection};
@@ -396,6 +397,7 @@ fn wp340_value_dependent_class_argument_verifies() {
 /// call loses the instantiation-time candidate: verify rejects the pair.
 #[test]
 fn wp340_dependent_base_member_keeps_deferred_adl() {
+    let _source = differs(&GCCS, "static assertion failed");
     let image = |decls: &str, call: &str| {
         format!(
             "namespace assoc {{ struct Arg {{ constexpr operator int() const {{ return 4; }} }}; }}

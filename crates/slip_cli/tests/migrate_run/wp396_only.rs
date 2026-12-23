@@ -35,7 +35,7 @@ fn program_exit(src: &Path, files: &[String], out: &Path, vfs: Option<&Path>) ->
     }
     let output = clang.arg("-o").arg(out).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    proc::program(out).status().unwrap().code().unwrap()
+    proc::built(out).status().unwrap().code().unwrap()
 }
 
 struct Ran {

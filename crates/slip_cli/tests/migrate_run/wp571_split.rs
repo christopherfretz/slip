@@ -90,11 +90,15 @@ pub(super) fn migrate_flags(
         let out = build(vfs);
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{tag} {image}: {err}\n{patch}\n{summary:?}");
-        proc::program(root.join("prog")).status().unwrap().code().unwrap()
+        let program = root.join("prog");
+        let code = proc::built(&program).status().unwrap().code().unwrap();
+        // Where a GCC's program does otherwise, both of its programs do.
+        (code, oracle::image::differences_of_runs(&program))
     });
     assert_eq!(codes[0], codes[1], "{tag}: {patch}");
+    let code = codes[0].0;
     let declared = fs::read(declared).ok().map(|raw| Declared::from_bytes(&raw).unwrap());
-    Run { root, summary, patch, code: codes[0], declared }
+    Run { root, summary, patch, code, declared }
 }
 
 impl Run {

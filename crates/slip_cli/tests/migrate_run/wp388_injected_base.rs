@@ -29,7 +29,7 @@ fn injected_case(name: &str, source: &str, policy: &str, kept: &[&str]) {
         assert_image_contains(&vfs, "value.cpp", text);
     }
     let post = oracle::oracle()
-        .compile()
+        .build()
         .args(["-std=c++20", "-fsyntax-only", "-ivfsoverlay"])
         .arg(&vfs)
         .arg(&file)

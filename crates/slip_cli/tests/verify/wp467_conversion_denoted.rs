@@ -4,7 +4,7 @@
 //! written qualifier of the conversion operand is not part of the key; a
 //! real change of the denoted type stays a finding.
 
-use super::{Fixture, Value, assert_verdict, declare, groups, image, oracle, run_bounded, states};
+use super::{Fixture, Value, assert_verdict, declare, groups, image, oracle, outcome, states};
 
 /// `dep.h`: read-only, it stays in `legacy` under the run's rules.
 const DEP: &str = "#pragma once
@@ -40,9 +40,9 @@ fn verify_moved(name: &str, pre: &str, post: &str) -> (super::Out, Value) {
     fixture.write("post/main.cpp", post);
     fixture.db(&["main.cpp"]);
     for dir in ["s", "post"] {
-        let mut clang = oracle::oracle().compile();
+        let mut clang = oracle::oracle().build();
         clang.current_dir(fixture.path(dir)).args(["-std=c++17", "-fsyntax-only", "main.cpp"]);
-        let built = run_bounded(clang);
+        let built = outcome(clang.output());
         assert_eq!(built.code(), Some(0), "{dir}: {built:?}");
     }
     let plan = fixture.parse();

@@ -104,7 +104,7 @@ fn wp466_separate_using_declaration_preserves_the_call() {
         .output()
         .unwrap();
     assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
-    assert!(proc::program(&program).status().unwrap().success());
+    assert!(proc::built(&program).status().unwrap().success());
 }
 
 #[test]
@@ -659,7 +659,7 @@ namespace legacy { template<class T> inline int call(T x) { return f(x); } }
         .output()
         .unwrap();
     assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
-    assert!(proc::program(&program).status().unwrap().success());
+    assert!(proc::built(&program).status().unwrap().success());
 }
 
 #[test]
@@ -792,7 +792,7 @@ fn withdraw_contested(shared: bool) {
         .output()
         .unwrap();
     assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
-    assert!(proc::program(&program).status().unwrap().success());
+    assert!(proc::built(&program).status().unwrap().success());
 }
 
 #[test]

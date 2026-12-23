@@ -3,6 +3,7 @@
 //! namespace a declaration of its own. A migration leaves its declarations in
 //! the namespaces they share (`spec/landed/migrate/WP-622.md`). A program
 //! returns the same before and after, with Clang and with GCC.
+use super::oracle::image;
 use super::wp463_ladders::rows;
 use super::wp571_split::{LADDERS, Run, migrate_flags};
 use super::*;
@@ -10,59 +11,6 @@ use super::*;
 pub(super) const STANDARDS: [&str; 2] = ["-std=c++20", "-std=c++23"];
 const PICK: &str = "template <class T, int V = legacy::look(T{3})> int pick(int) { return 1; }\n\
                     template <class T> int pick(...) { return 2; }\n";
-
-/// GCC 14, else GCC 13, and its version. The values below were taken with
-/// both, so another version is no substitute.
-fn gcc_tool() -> Option<&'static (oracle::Subject, String)> {
-    static TOOL: std::sync::OnceLock<Option<(oracle::Subject, String)>> =
-        std::sync::OnceLock::new();
-    let version = |gcc: &oracle::Subject| {
-        let out = gcc.command().arg("-dumpfullversion").output().unwrap();
-        String::from_utf8_lossy(&out.stdout).trim().to_owned()
-    };
-    TOOL.get_or_init(|| {
-        let found = |major: &str| {
-            [format!("g++-{major}"), "g++".to_owned()].iter().find_map(|name| {
-                let gcc = oracle::find_subject(&[name])?;
-                let version = version(&gcc);
-                version.starts_with(&format!("{major}.")).then_some((gcc, version))
-            })
-        };
-        found("14").or_else(|| found("13"))
-    })
-    .as_ref()
-}
-
-/// What GCC's programs of `sources` and of `run`'s image return at `-O2`.
-/// GCC is not optional where every tool is required.
-pub(super) fn gcc(run: &Run, tag: &str, standard: &str, units: &[&str]) -> Option<[i32; 2]> {
-    let Some((gcc, version)) = gcc_tool() else {
-        let required = std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1");
-        assert!(!required, "{tag}: neither GCC 14 nor GCC 13 on PATH (SLIP_REQUIRE_ALL=1)");
-        eprintln!("SKIP {tag}, GCC half: neither GCC 14 nor GCC 13 on PATH");
-        return None;
-    };
-    eprintln!("{tag}: GCC {version}, -O2");
-    let src = run.root.join("src");
-    let returned = |image: &str| {
-        let program = run.root.join("gcc-prog");
-        let mut build = gcc.command();
-        // The driver looks for the linker on PATH.
-        build.env("PATH", std::env::var_os("PATH").unwrap()).env("TMPDIR", &*run.root);
-        build.args([standard, "-w", "-O2", "-o"]).arg(&program).args(units).current_dir(&src);
-        let out = build.output().unwrap();
-        let err = String::from_utf8_lossy(&out.stderr);
-        assert!(out.status.success(), "{tag} {image}: {err}\n{}", run.patch);
-        proc::program(program).status().unwrap().code().unwrap()
-    };
-    let before = returned("sources");
-    if !run.patch.is_empty() {
-        let mut patch = proc::tool("patch");
-        patch.args(["-s", "-p0", "-d"]).arg(&src).arg("-i").arg(run.root.join("final.patch"));
-        assert!(patch.status().unwrap().success(), "{tag}: {}", run.patch);
-    }
-    Some([before, returned("image")])
-}
 
 /// The programs in which GCC tells the two names of a split entity apart:
 /// what a header declares, and the file with the definition. Each returns 1.
@@ -199,9 +147,6 @@ fn wp622_an_entity_a_dependency_declares_stays_whole() {
                     let line = form.2.lines().find(|l| l.contains("extern \"C\"")).unwrap();
                     let gone = run.patch.contains(&format!("\n-{line}"));
                     assert_eq!(gone, moves, "{tag}: {}", run.patch);
-                    if let Some(codes) = gcc(&run, &tag, standard, &["m.cpp"]) {
-                        assert_eq!(codes, [1, 1], "{tag}: {}", run.patch);
-                    }
                 }
             }
         }
@@ -231,9 +176,6 @@ fn wp622_the_order_of_the_declarations_does_not_decide() {
                 let run = migrate_flags(&[standard], &tag, &main, &extra, "", options);
                 assert_eq!((run.stop(), run.code), ("refusal_free", 1), "{tag}: {:?}", run.summary);
                 assert!(!run.patch.contains("own.h"), "{tag}: {}", run.patch);
-                if let Some(codes) = gcc(&run, &tag, standard, &["m.cpp"]) {
-                    assert_eq!(codes, [1, 1], "{tag}: {}", run.patch);
-                }
                 run.patch.lines().filter(|l| l.starts_with('+')).collect::<Vec<_>>().join("\n")
             });
             assert_eq!(patches[0], patches[1], "{standard} {mode}");
@@ -306,9 +248,6 @@ fn wp622_a_declaration_at_block_scope_counts_for_its_namespace() {
                         "{tag}: {}",
                         run.patch
                     );
-                    if let Some(codes) = gcc(&run, &tag, standard, &units) {
-                        assert_eq!(codes, [3, 3], "{tag}: {}", run.patch);
-                    }
                 }
             }
         }
@@ -324,17 +263,17 @@ fn wp622_a_declaration_at_block_scope_counts_for_its_namespace() {
 #[test]
 fn wp622_a_definition_does_not_join_a_dependency_in_the_destination() {
     let programs = [
-        ("called", "int", "int go() { return acme::hv(1) * legacy::hv(1); }\n", 1),
-        ("address", "int", "int go() { return &acme::hv == &legacy::hv ? 1 : 2; }\n", 2),
+        ("called", "int", "int go() { return acme::hv(1) * legacy::hv(1); }\n", false),
+        ("address", "int", "int go() { return &acme::hv == &legacy::hv ? 1 : 2; }\n", true),
         (
             "constant",
             "constexpr int",
             "template <class T, int V = acme::look(T{3})> int pick(int) { return 1; }\n\
              template <class T> int pick(...) { return 2; }\nint go() { return pick<int>(0); }\n",
-            2,
+            true,
         ),
     ];
-    for (name, ty, body, with_gcc) in programs {
+    for (name, ty, body, differs) in programs {
         let dep = format!(
             "#pragma once\nnamespace acme {{ extern \"C\" {ty} hv(int);\n\
              template <class T> constexpr int look(T t) {{ return hv(t); }} }}\n"
@@ -346,6 +285,7 @@ fn wp622_a_definition_does_not_join_a_dependency_in_the_destination() {
         );
         for standard in STANDARDS {
             for (mode, options) in [("ordinary", &[][..]), ("ladders", LADDERS)] {
+                let _known = differs.then(|| image::differs(&image::GCCS, "exit status: 2,"));
                 let tag = format!("wp622-join-{name}-{}-{mode}", &standard[5..]);
                 let run =
                     migrate_flags(&[standard], &tag, &main, &[("dep/d.h", &dep)], "", options);
@@ -364,9 +304,6 @@ fn wp622_a_definition_does_not_join_a_dependency_in_the_destination() {
                         "{tag}: {}",
                         run.patch
                     );
-                }
-                if let Some(codes) = gcc(&run, &tag, standard, &["m.cpp"]) {
-                    assert_eq!(codes, [with_gcc; 2], "{tag}: {}", run.patch);
                 }
             }
         }
@@ -408,9 +345,6 @@ fn wp622_default_arguments_of_two_namespaces() {
                 );
                 assert!(!run.patch.contains("\n namespace legacy"), "{tag}: {}", run.patch);
                 assert!(run.patch.contains("\n+namespace acme"), "{tag}: {}", run.patch);
-                if let Some(codes) = gcc(&run, &tag, standard, &["m.cpp"]) {
-                    assert_eq!(codes, [57, 57], "{tag}: {}", run.patch);
-                }
             }
         }
     }
@@ -437,9 +371,6 @@ fn wp622_limit_an_owned_declaration_in_the_destination() {
         let last = rows(&run.summary, "rounds").last().unwrap();
         let gate = get_field(last, "publication").unwrap();
         assert_eq!(get_u64(gate, "unverified"), Some(1), "{gate:?}");
-        if let Some(codes) = gcc(&run, &tag, standard, &["m.cpp"]) {
-            assert_eq!(codes, [1, 1], "{tag}: {}", run.patch);
-        }
         let run = migrate_flags(&[standard], &format!("{tag}-ladders"), main, &[], "", LADDERS);
         assert!(run.patch.is_empty(), "{}", run.patch);
     }
@@ -464,9 +395,6 @@ fn wp622_two_owned_declarations_in_one_macro() {
             let tag = format!("wp622-macro-{}-{mode}", &standard[5..]);
             let run = migrate_flags(&[standard], &tag, &main, &[], "", options);
             assert_eq!(run.code, 1, "{tag}: {:?}", run.summary);
-            if let Some(codes) = gcc(&run, &tag, standard, &["m.cpp"]) {
-                assert_eq!(codes, [1, 1], "{tag}: {}", run.patch);
-            }
         }
     }
 }

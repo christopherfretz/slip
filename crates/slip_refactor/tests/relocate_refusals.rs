@@ -11,6 +11,7 @@
 
 mod common;
 
+use common::oracle::image::{GCCS, clang_only, differs};
 use common::{oracle, proc};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -312,7 +313,7 @@ fn compile_with(
     let compiled = (|| {
         for (tu, flags) in tus {
             let out = oracle::oracle()
-                .compile()
+                .build()
                 .args(["-std=c++20", "-fsyntax-only"])
                 .args(extra)
                 .arg(format!("-I{}", root.display()))
@@ -2624,6 +2625,7 @@ fn wd3_any_macro_in_the_opening_s_header_forbids_the_multi_component_tail() {
 
 #[test]
 fn wd3_variants_pragma_function_like_and_empty_macros() {
+    let _source = differs(&GCCS, "'#pragma' is not allowed here");
     // As above: refused at the rule under `--to acme::v2` (WP-193 package K1);
     // renamed by the name token alone under `--to acme`, with the comment kept.
     for (t, pre, hdr, renamed) in [
@@ -4059,6 +4061,10 @@ fn wf2_names_a_using_enum_or_an_anonymous_union_brings_are_recorded() {
 #[test]
 #[allow(clippy::too_many_lines, reason = "one table of injected-name variants")]
 fn wf2_variants_nesting_scopes_enum_kinds_and_parents() {
+    let _dependency = (
+        differs(&GCCS, "anonymous struct not inside named type"),
+        differs(&GCCS, "namespace-scope anonymous aggregates must be static"),
+    );
     let g = "legacy::g()";
     let a1 = format!("{LG}#include \"dep/o.h\"\n");
     let union_what = "`acme` is a member of an anonymous union";
@@ -4573,7 +4579,9 @@ fn ga1_openings_the_whitelist_does_not_read_refuse() {
     );
     let files = [("dep/o.h", DEP_ACME), ("a.cpp", a.as_str())];
     let o: &[(&str, &[&str])] = &[("a.cpp", &["-xc++-module"])];
+    let module = clang_only("a C++20 module");
     assert_a1_refused("g6-export-inline", &rule(), &files, Some(o), "a.cpp:4:1", "legacy::g()");
+    drop(module);
     // `g4-macro-inline-nested`, `g4-macro-inline-name-nested`: `inline` from a
     // macro in a nested-form opening.
     let ra = rr("a::legacy", "a::acme");
@@ -4650,6 +4658,7 @@ fn fr7_over_refusals_until_kiln_records_the_written_inline() {
         ("fr7-over-export-inline", "export inline namespace legacy"),
         ("fr7-over-export", "export namespace legacy"),
     ] {
+        let _module = clang_only("a C++20 module");
         let a = format!("export module m;\n{open} {{ {G2} }}\n");
         let files = [("a.cpp", a.as_str())];
         let lp = probe(t, &rule(), "", &files, Some(o));
@@ -5826,6 +5835,7 @@ fn k2_a_skipped_header_or_a_moved_name_refuses() {
 /// opaque: `include_split`, cause `kiln/per-inclusion-reading`.
 #[test]
 fn k2_an_embedded_owned_header_refuses() {
+    let _embed = clang_only("`#embed`");
     let b = "#pragma once\nnamespace legacy { inline int m() { return 1; } }\n";
     let embed = "constexpr unsigned char data[] = {\n#embed \"b.h\"\n};\nstatic_assert(sizeof(data) == 63);\n";
     let refused = ["refuse(include_split) b.h:2:1 pin legacy::m()"];
@@ -6474,6 +6484,7 @@ fn wp249_l3_an_explicit_instantiation_s_qualifier_is_requalified() {
 /// `k2_a_has_include_probe_of_an_owned_header_does_not_refuse` does.
 #[test]
 fn k2_a_has_embed_probe_of_an_owned_header_refuses_until_kiln_names_its_file() {
+    let _embed = clang_only("`__has_embed`");
     let b = "namespace legacy { inline int g() { return 2; } }\n";
     let a = "#include \"b.h\"\nint x = legacy::g();\n";
     let c = "#if __has_embed(\"b.h\")\nint y;\n#endif\n";
@@ -7354,6 +7365,7 @@ fn h_f_macro_written_nested_opening() {
 /// refuses `stay_not_honoured` pinning `k`, and the pinned run keeps it.
 #[test]
 fn h_f_export_block_stayer() {
+    let _module = clang_only("a C++20 module");
     let a = "export module m;\nnamespace legacy {\nexport {\ninline int s() { return 0; }\n}\ninline int k() { return 2; }\n}\n";
     h_f_case(
         "h-f-export-block",

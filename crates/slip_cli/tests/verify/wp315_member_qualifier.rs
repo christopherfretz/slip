@@ -1,7 +1,7 @@
 //! WP-315: the written qualifier of an out-of-line partial member can
 //! name an entity that its converted value no longer identifies.
 
-use super::{Fixture, assert_verdict, groups, oracle, run_bounded, states, wp261_run};
+use super::{Fixture, assert_verdict, groups, oracle, outcome, states, wp261_run};
 
 fn source(namespace: &str, qualifier: &str) -> String {
     format!(
@@ -18,9 +18,9 @@ fn clang_accepts(name: &str, images: &[&str]) {
     for (index, source) in images.iter().enumerate() {
         let path = proof.join(format!("{index}.cpp"));
         std::fs::write(&path, source).unwrap();
-        let mut clang = oracle::oracle().compile();
+        let mut clang = oracle::oracle().build();
         clang.env("TMPDIR", proof.path()).args(["-std=c++20", "-fsyntax-only"]).arg(path);
-        let out = run_bounded(clang);
+        let out = outcome(clang.output());
         assert_eq!(out.code(), Some(0), "{name} image {index}: {out:?}");
     }
 }

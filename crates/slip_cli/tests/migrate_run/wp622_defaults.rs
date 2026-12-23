@@ -4,7 +4,7 @@
 //! program returns the same before and after, with Clang and with GCC, and
 //! with equal defaults nothing is held back.
 use super::wp571_split::{LADDERS, migrate_flags};
-use super::wp622_c_linkage::{STANDARDS, gcc};
+use super::wp622_c_linkage::STANDARDS;
 
 /// Migrates each of `programs` (its name, `dep/d.h`, `m.cpp`, and whether
 /// the whole of `legacy` must have moved), each returning `code`.
@@ -22,9 +22,6 @@ fn right_or_nothing(programs: &[(&str, String, String, bool)], code: i32) {
                     let moved = run.patch.contains("\n-namespace legacy")
                         && !run.patch.contains("\n namespace legacy");
                     assert!(moved, "{tag}: {}", run.patch);
-                }
-                if let Some(codes) = gcc(&run, &tag, standard, &["m.cpp"]) {
-                    assert_eq!(codes, [code; 2], "{tag}: {}", run.patch);
                 }
             }
         }

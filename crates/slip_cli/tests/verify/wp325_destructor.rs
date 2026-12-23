@@ -1,16 +1,16 @@
 //! The selected destructor and the type name used to call it are
 //! distinct bindings. Kiln WP-4668 records both.
 
-use super::{Fixture, assert_verdict, groups, oracle, run_bounded, states, wp261_run};
+use super::{Fixture, assert_verdict, groups, oracle, outcome, states, wp261_run};
 
 fn clang_accepts(name: &str, images: &[&str]) {
     let proof = Fixture::scratch(name);
     for (index, source) in images.iter().enumerate() {
         let path = proof.join(format!("{index}.cpp"));
         std::fs::write(&path, source).unwrap();
-        let mut clang = oracle::oracle().compile();
+        let mut clang = oracle::oracle().build();
         clang.env("TMPDIR", proof.path()).args(["-std=c++17", "-fsyntax-only"]).arg(path);
-        let out = run_bounded(clang);
+        let out = outcome(clang.output());
         assert_eq!(out.code(), Some(0), "{name} image {index}: {out:?}");
     }
 }
