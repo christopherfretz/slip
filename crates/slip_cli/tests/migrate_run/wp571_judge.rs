@@ -1,8 +1,9 @@
 //! WP-571. Which images a run with site ladders publishes, and which stale
-//! rows can stop one (`spec/landed/migrate/WP-477.md`). All programs are C++20.
+//! rows can stop one (`spec/landed/migrate/WP-477.md`). A program is C++20
+//! where its test names no other standard.
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::rows;
-use super::wp571_split::{LADDERS, OPEN, USER, WRAP, migrate};
+use super::wp571_split::{LADDERS, OPEN, USER, WRAP, migrate, migrate_at, migrate_flags};
 use super::*;
 
 /// `f` is declared and defined by one macro, in openings only the first of
@@ -259,6 +260,91 @@ fn wp571_a_reader_of_no_mover_can_hold_back_the_image() {
     }
 }
 
+/// `m.cpp` has the only declaration that moves, and the image is right.
+const MOVES: &str = "namespace legacy { int moves() { return 5; } }\n\
+                     int main() { return legacy::moves(); }\n";
+
+/// Migrates [`MOVES`] beside `b.cpp`, which reads nothing that moves.
+/// Ordinary mode publishes the right image. With ladders it is held back
+/// for `b.cpp` in the `held` standards. Every unit also has `flags`.
+fn a_file_beside_the_mover(name: &str, other: &str, flags: &[&str], standards: &[(&str, bool)]) {
+    for &(standard, held) in standards {
+        let standard_flag = format!("-std={standard}");
+        let flags = [&[standard_flag.as_str()], flags].concat();
+        for (mode, options) in [("ladders", LADDERS), ("ordinary", &[])] {
+            let tag = format!("wp571-{name}-{standard}-{mode}");
+            let run = migrate_flags(&flags, &tag, MOVES, &[("b.cpp", other)], "", options);
+            // Both programs, from the sources and from what is published.
+            assert_eq!(run.code, 5, "{tag}");
+            if held && mode == "ladders" {
+                run.withheld(&tag);
+                assert_eq!(run.held_back_by(), ["b.cpp"], "{tag}");
+            } else {
+                assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+                assert!(run.patch.contains("+namespace acme { int moves()"), "{tag}");
+                assert!(get_field(&run.summary, "not_accepted").is_none(), "{tag}");
+            }
+        }
+    }
+}
+
+/// What a run does today, not what it should do. Verify has no account of
+/// a `using enum` in a function template, and `<compare>` has one. WP-620
+/// changes this test: with it the image is published with ladders too.
+#[test]
+fn wp571_a_using_enum_in_a_template_holds_back_the_image() {
+    let other = "enum class E { a, b };\n\
+                 template <class T> int item(T) { using enum E; return int(a); }\n";
+    a_file_beside_the_mover("using-enum", other, &[], &[("c++20", true), ("c++23", true)]);
+}
+
+/// What a run does today, not what it should do: from C++20 on a file that
+/// includes `<vector>` of libstdc++ holds back every image. WP-620 does not change this
+/// test. Substitution records are left that verify cannot resolve, and
+/// WP-619, after WP-631, is to treat them.
+#[test]
+fn wp571_a_standard_header_holds_back_the_image() {
+    let other = "#include <vector>\nint other() { return 1; }\n";
+    let standards = [("c++17", false), ("c++20", true), ("c++23", true)];
+    a_file_beside_the_mover("vector", other, &[], &standards);
+}
+
+/// What a run does today, not what it should do: with libc++ `<vector>`
+/// holds back every image at C++17 already. Verify has no account of the
+/// flags of an attribute on four of its functions, such as `__do_strtod`
+/// (`unaccounted AttrNode/flags`), and leaves substitution records open as
+/// with libstdc++ (WP-619).
+#[test]
+fn wp571_a_libcxx_header_holds_back_the_image_at_cxx17() {
+    if !Path::new("/usr/include/c++/v1/vector").exists() {
+        let required = std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1");
+        assert!(!required, "no libc++ headers in /usr/include/c++/v1 (SLIP_REQUIRE_ALL=1)");
+        eprintln!("SKIP wp571_a_libcxx_header: no libc++ headers in /usr/include/c++/v1");
+        return;
+    }
+    let other = "#include <vector>\nint other() { return 1; }\n";
+    a_file_beside_the_mover("libcxx-vector", other, &["-stdlib=libc++"], &[("c++17", true)]);
+}
+
+/// The list has every reader verify does not accept and no other, by main
+/// file and not in the order of the compilation database. `state` is
+/// verify's state of the reader (`spec/verify.md` §7), not its tier.
+#[test]
+fn wp571_a_withheld_run_names_its_readers() {
+    let held = "enum class E { a, b };\n\
+                template <class T> int item(T) { using enum E; return int(a); }\n";
+    let extra = [("d.cpp", held), ("a.cpp", "int third() { return 1; }\n"), ("b.cpp", held)];
+    let run = migrate("wp571-names", MOVES, &extra, "", LADDERS, None);
+    run.withheld("names");
+    assert_eq!(run.held_back_by(), ["b.cpp", "d.cpp"]);
+    for reader in rows(get_field(&run.summary, "not_accepted").unwrap(), "readers") {
+        assert_eq!(get_str(reader, "state"), Some("mismatch"), "{reader:?}");
+        let reason = get_field(reader, "reason").unwrap();
+        assert_eq!(get_str(reason, "reason"), Some("finding"), "{reader:?}");
+        assert_eq!(get_str(reason, "kind"), Some("indeterminate"), "{reader:?}");
+    }
+}
+
 /// The two halves of a function with C language linkage are one entity
 /// ([dcl.link]/6), so parting them is no split. Here every call names the
 /// function and the image is the same program. A call by argument-dependent
@@ -281,9 +367,11 @@ fn wp571_a_c_linkage_function_may_split() {
 /// What a run does today, not what it should do: WP-622 is to treat this.
 /// The halves of an `inline` or `constexpr` function with C language linkage
 /// are parted like those of any other. Verify accepts every reader, and
-/// Clang builds the image to the same value. GCC 14 does not build it. It
-/// says `inline function 'int acme::hv(acme::N)' used but never defined`, and
-/// the link or the constant expression fails.
+/// Clang builds the image to the same value. GCC 14 does not build these
+/// two. It says `inline function 'int acme::hv(acme::N)' used but never
+/// defined`, and the link or the constant expression fails. GCC can also
+/// build such an image, to a program that returns another value:
+/// [`wp571_known_wrong_a_constexpr_c_linkage_split_changes_an_overload`].
 #[test]
 fn wp571_an_inline_c_linkage_function_still_splits() {
     let types = |kind: &str| {
@@ -318,6 +406,71 @@ fn wp571_an_inline_c_linkage_function_still_splits() {
         let last = rows(&run.summary, "rounds").last().unwrap();
         let gate = get_field(last, "publication").unwrap();
         assert_eq!(get_u64(gate, "unverified"), Some(0), "{name}: {gate:?}");
+    }
+}
+
+/// KNOWN WRONG, and WP-622 is to treat it: with ladders a run publishes an
+/// image that GCC builds to another value. `hv(N)` is one entity with C
+/// language linkage, its declaration moves and its `constexpr` definition
+/// stays. Clang takes the definition for the call in `look`, and the program
+/// returns 1 as before. GCC 14 finds none for `acme::hv`, so the call is no
+/// constant expression. In a template argument that is a substitution
+/// failure and no error: the other `pick` is chosen and the program returns
+/// 2. Verify accepts every reader. The image of ordinary mode is right: both
+/// halves stay, and both compilers return 1.
+#[test]
+fn wp571_known_wrong_a_constexpr_c_linkage_split_changes_an_overload() {
+    let main = format!(
+        "{OPEN}namespace legacy {{ struct N {{ int n; }}; \
+         template<class T> constexpr int hv(T) {{ return 9; }} \
+         template<class T> constexpr int look(T t) {{ return hv(t); }} }}\n\
+         #define BOTH(M) OPEN {{ extern \"C\" constexpr int hv(N); }} \
+         namespace M {{ extern \"C\" constexpr int hv(N a) {{ return a.n; }} }}\n\
+         BOTH(legacy)\n\
+         template<class T, int V = legacy::look(T{{3}})> int pick(int) {{ return 1; }}\n\
+         template<class T> int pick(...) {{ return 2; }}\n\
+         int main() {{ return pick<legacy::N>(0); }}\n"
+    );
+    let gcc = oracle::find_subject(&["g++", "g++-14"]);
+    if gcc.is_none() {
+        eprintln!("SKIP wp571_known_wrong GCC half: no g++ on PATH");
+    }
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (mode, options, published) in [("ordinary", &[][..], 1), ("ladders", LADDERS, 2)] {
+            let tag = format!("wp571-constexpr-overload-{standard}-{mode}");
+            // Clang's programs of the sources and of the image return the same.
+            let run = migrate_at(standard, &tag, &main, &[], "", options, None);
+            assert_eq!((run.stop(), run.code), ("refusal_free", 1), "{tag}: {:?}", run.summary);
+            let split = run.patch.contains("+#define OPEN namespace acme")
+                && run.patch.contains("\n BOTH(legacy)");
+            assert_eq!(split, mode == "ladders", "{tag}: {}", run.patch);
+            assert!(rows(&run.summary, "refutations").is_empty(), "{tag}: {:?}", run.summary);
+            if split {
+                let last = rows(&run.summary, "rounds").last().unwrap();
+                let gate = get_field(last, "publication").unwrap();
+                assert_eq!(get_u64(gate, "unverified"), Some(0), "{tag}: {gate:?}");
+            }
+            let Some(gcc) = &gcc else { continue };
+            let returned = || {
+                let program = run.root.join("gcc-prog");
+                let mut build = gcc.command();
+                // The driver looks for the linker on PATH.
+                build.env("PATH", std::env::var_os("PATH").unwrap()).env("TMPDIR", &*run.root);
+                build.arg(format!("-std={standard}")).arg("-w");
+                build.arg(run.root.join("src/m.cpp")).arg("-o").arg(&program);
+                let out = build.output().unwrap();
+                assert!(out.status.success(), "{tag}: {}", String::from_utf8_lossy(&out.stderr));
+                proc::program(program).status().unwrap().code().unwrap()
+            };
+            let before = returned();
+            if !run.patch.is_empty() {
+                let mut patch = proc::tool("patch");
+                patch.args(["-s", "-p0", "-d"]).arg(run.root.join("src"));
+                let status = patch.arg("-i").arg(run.root.join("final.patch")).status();
+                assert!(status.unwrap().success(), "{tag}: {}", run.patch);
+            }
+            assert_eq!((before, returned()), (1, published), "{tag}: {}", run.patch);
+        }
     }
 }
 

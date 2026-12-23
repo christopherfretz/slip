@@ -26,6 +26,7 @@ use slip_verify::run::migration::{
 use super::judge_pairs;
 use super::judge_sites::{self, Choice, Offers, Site};
 use super::publication;
+use super::unaccepted::Unaccepted;
 use super::{
     HeadObligations, RetainedSpellings, UnitTrack, commands, head_obligations, kept_spellings,
 };
@@ -51,6 +52,8 @@ pub(super) struct Driver {
     every_reader: bool,
     /// The images that a comparison found fit for `every_reader`.
     accepted: BTreeSet<Digest>,
+    /// The readers verify does not accept of the other images, for the report.
+    unaccepted: BTreeMap<Digest, Unaccepted>,
 }
 
 impl Default for Driver {
@@ -62,6 +65,7 @@ impl Default for Driver {
             pending_pairs: BTreeMap::new(),
             every_reader: false,
             accepted: BTreeSet::new(),
+            unaccepted: BTreeMap::new(),
         }
     }
 }
@@ -79,10 +83,18 @@ impl Driver {
     /// Whether the image may be published where every reader counts. With
     /// ladders that is the answer of `gate::Judged::publishes`. Any other
     /// comparison has its own gate and gives `Verdict::unaccepted` alone.
-    pub(super) fn record(&mut self, image: Digest, every_reader_accepted: bool) {
-        if every_reader_accepted {
+    /// `readers` are those verify does not accept, for the report.
+    pub(super) fn record(&mut self, image: Digest, accepted: bool, readers: &Unaccepted) {
+        if accepted {
             self.accepted.insert(image);
+        } else {
+            self.unaccepted.insert(image, readers.clone());
         }
+    }
+
+    /// The readers that hold `image` back, if verify compared it.
+    pub fn holding(&self, image: Option<Digest>) -> Option<Unaccepted> {
+        self.unaccepted.get(&image?).cloned()
     }
 
     /// The judge and the gates let an image through with readers verify
@@ -405,7 +417,7 @@ impl Basis<'_> {
                 None,
                 err,
             )?;
-            driver.record(overlay_id, verdict.unaccepted.is_empty());
+            driver.record(overlay_id, verdict.unaccepted.is_empty(), &verdict.held_back_by);
             let mut pass = Pass {
                 verify_round: round,
                 verify_cpu_ns,
@@ -877,12 +889,12 @@ pub(super) mod tests {
         let mut driver = Driver::default();
         let mut verdict = publication::Verdict::default();
         driver.observe(&verdict);
-        driver.record(refused, false);
+        driver.record(refused, false, &verdict.held_back_by);
         let withholds = |driver: &Driver, id| driver.withholds(SetState::Accepted, id);
         assert!(!withholds(&driver, Some(refused)) && !withholds(&driver, None));
         verdict.issues.push(Issue::new(SPLIT, Source::Missing, vec![]));
         driver.observe(&verdict);
-        driver.record(accepted, true);
+        driver.record(accepted, true, &verdict.held_back_by);
         assert!(!withholds(&driver, Some(accepted)));
         assert!(withholds(&driver, Some(refused)) && withholds(&driver, None));
         // A refused set publishes nothing already, for a reason of its own.
@@ -890,8 +902,8 @@ pub(super) mod tests {
         // With ladders no split is needed.
         let mut ladders = Driver::new(true);
         assert!(withholds(&ladders, None));
-        ladders.record(refused, false);
-        ladders.record(accepted, true);
+        ladders.record(refused, false, &verdict.held_back_by);
+        ladders.record(accepted, true, &verdict.held_back_by);
         assert!(withholds(&ladders, Some(refused)) && !withholds(&ladders, Some(accepted)));
         assert!(!withholds(&Driver::new(false), None));
     }

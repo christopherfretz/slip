@@ -1400,7 +1400,7 @@ impl Projection {
                 sites: &sites,
             };
             let read = self.judge(basis, context, &movers, &compared, verdict);
-            driver.record(overlay_id, read.publishes());
+            driver.record(overlay_id, read.publishes(), &read.verdict.held_back_by);
             let clean = read.clean();
             let gate::Judged { verdict, mut blame, refuted, base_readers, undo, stop: cut, .. } =
                 read;

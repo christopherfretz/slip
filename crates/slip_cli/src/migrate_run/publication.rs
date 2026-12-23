@@ -118,6 +118,8 @@ pub(super) struct Verdict {
     /// may be unable to decide a reader whose files no edit reached.
     /// Whoever asks for the acceptance of every reader reads this set.
     pub unaccepted: BTreeSet<Digest>,
+    /// The same readers, for the report of a run they hold back.
+    pub held_back_by: super::unaccepted::Unaccepted,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -241,7 +243,7 @@ impl Basis<'_> {
             (self.fold, self.tracks),
         )?;
         driver.observe(&verdict);
-        driver.record(overlay_id, verdict.unaccepted.is_empty());
+        driver.record(overlay_id, verdict.unaccepted.is_empty(), &verdict.held_back_by);
         Ok(Publication { image, verdict })
     }
 }
@@ -288,6 +290,7 @@ pub(super) fn verdict_of(
         .map(|row| row.observer)
         .collect();
     let (missing, complete) = report.migration_coverage();
+    let acceptance = report.acceptance();
     issues.extend(super::issues::collect(report, checked, image, !rejected.is_empty()));
     Verdict {
         checked: complete,
@@ -299,13 +302,13 @@ pub(super) fn verdict_of(
         rejected,
         nomination_only: definite.nomination_only,
         unverified,
-        unaccepted: report
-            .acceptance()
+        unaccepted: acceptance
             .observers
             .iter()
             .filter(|o| o.tier == Tier::NotAccepted)
             .map(|o| o.observer)
             .collect(),
+        held_back_by: super::unaccepted::Unaccepted::of(acceptance),
     }
 }
 
