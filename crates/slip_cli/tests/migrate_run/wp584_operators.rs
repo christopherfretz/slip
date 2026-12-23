@@ -561,6 +561,11 @@ fn wp584_a_class_split_from_its_functions_is_refused() {
     let programs = all();
     assert_eq!(programs.len(), 80);
     refused("c++23", &programs);
+    // C++20 has the same results. One program keeps watch: `<utility>` is the
+    // cheapest of the standard headers here.
+    let watch: Vec<_> = programs.into_iter().filter(|p| p.name == "equal-base-pair").collect();
+    assert_eq!(watch.len(), 1);
+    refused("c++20", &watch);
 }
 
 /// The same programs without the member that holds the class back.
