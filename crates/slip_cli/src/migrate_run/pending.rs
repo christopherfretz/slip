@@ -490,6 +490,7 @@ mod tests {
         assert!(!before.matches(&before, &overlay));
         after.causes.push("another".into());
         assert!(!before.matches(&after, &overlay));
+        after.causes.pop();
         let include = SkippedInclude {
             file: b"/dep.h".to_vec(),
             line: 2,
@@ -499,8 +500,12 @@ mod tests {
             found: true,
             refused: true,
         };
-        after.include = Some(include.clone());
-        assert!(!before.matches(&after, &overlay) && !after.matches(&after, &overlay));
+        // Neither image may hold a row of an include, however alike they are.
+        assert!(before.matches(&after, &overlay));
+        let row = |group: &Group| Group { include: Some(include.clone()), ..group.clone() };
+        assert!(!before.matches(&row(&after), &overlay));
+        assert!(!row(&before).matches(&after, &overlay));
+        after = row(&after);
         let said = SkippedIncludes { named: vec![include], unread: vec![b"/dep2.h".to_vec()] };
         let encoded = encode(&[before.clone(), after.clone()], &said);
         assert_eq!(decode(&encoded).unwrap(), (vec![before, after], said));
