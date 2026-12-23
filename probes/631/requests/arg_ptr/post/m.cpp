@@ -1,0 +1,5 @@
+#include "d.h"
+namespace acme{ struct E:B{}; }
+inline int y(){ return hit(acme::E{},k<int>()); }
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
