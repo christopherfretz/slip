@@ -1,9 +1,10 @@
-# WP-636 probes: a unit that stays, a rejection confined to one file, and a connected run
+# WP-636 probes: a unit that stays, a rejection confined to one file, a connected run, and an existing target class
 
-Thirteen programs that move `legacy` to `acme`. Every source is right as it stands: `unit_stays`
-returns 4, `one_file_rejected` returns 7 and `connected_run` returns 0, with clang++-19 and g++-14 at C++20 and C++23.
-The judged engine (`--judged-control --judge-rounds 40`) publishes one of the thirteen; the other
-twelve runs end `rejected` with no patch.
+Fifteen programs that move `legacy` to `acme`. Every source is right as it stands: `unit_stays`
+returns 4, `one_file_rejected` returns 7, `connected_run` returns 0 and `existing_target_class`
+returns 5, with clang++-19 and g++-14 at C++20 and C++23.
+The judged engine (`--judged-control --judge-rounds 40`) publishes one of the fifteen; the other
+fourteen runs end `rejected` with no patch.
 
 ## `unit_stays`
 
@@ -49,3 +50,17 @@ above. Declarations that move, C++23:
 what the rejected unit reads stays, a unit that uses what stays is withdrawn too, and so on
 to the third unit. The engine rejects the whole run at C++20 and C++23, with one observer that
 no judged site accounts for (`judge_unattributed` 1), on the engine build named above.
+
+## `existing_target_class`
+
+`acme` already has a class `Q`, so `legacy::Q` cannot move. Nothing else clashes. `policy` in
+`with_policy` says `stay legacy::M`; `without_policy` is the same source with no policy file.
+
+| Program | Expected | Ordinary mode moves | Ladders move | Engine moves |
+|---|---|---|---|---|
+| `with_policy` | `Q` stays, `M` stays by policy, `N` moves | 0 | stops: internal error, exit 3 | 0, `rejected` |
+| `without_policy` | `Q` stays, `M` and `N` move | 0 | 2 (`M`, `N`) | 0, `rejected` |
+
+The engine was run at C++17, C++20 and C++23, on WP-584's branch. The ordinary mode was run at
+C++20 on main (`ed4c90c1aa`) and leaves the source as it is (`base_verified`). In the ladders the
+pin of `Q` takes back the wrap that keeps `M`, and the check of the final writes stops the run.
