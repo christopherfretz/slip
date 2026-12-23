@@ -1035,6 +1035,8 @@ pub(super) struct FriendTies {
     /// the digest does not list one (such as a hidden friend in a class template's
     /// pattern), the fold needs its ownership entry.
     pub endpoints: BTreeMap<Digest, DeclId>,
+    /// The entity of a tied unit in `by_class` that is no friend, for its display.
+    pub entities: HashMap<Digest, DeclId>,
 }
 
 impl FriendTies {
@@ -1361,9 +1363,55 @@ pub(super) fn block_scope_ties(
             return Err(fail("the declaration is in no file"));
         };
         out.by_class.entry(wk).or_default().insert(tk);
+        out.entities.entry(tk).or_insert(target);
         out.links.insert((tk, wk, file));
     }
     Ok(())
+}
+
+/// WP-577: ties every explicit and partial specialisation under `--from` written outside
+/// its own namespace's openings (`template <> struct legacy::V<int>`, [temp.expl.spec]/3)
+/// to its template's unit. No opening holds such a specialisation, and its declarator may
+/// need no write of its own (`template <> struct w::V<int>`, through a using-declaration):
+/// the opening that moves the template moves it.
+pub(super) fn specialisation_outside_ties(
+    unit: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    out: &mut FriendTies,
+) {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    for d in ast.decls.ids() {
+        let Some(template) = specialised_template(ast, d) else { continue };
+        let Some(written) = ast.decls.lexical_ctx(d) else { continue };
+        if ast.enclosing_namespace(written) == ast.enclosing_namespace(d)
+            || is_synthetic_or_invalid(ast, d)
+            || !ns_cache.under_from(ast, d)
+        {
+            continue;
+        }
+        let spec = namespace_scope_unit(ast, keys, d);
+        let template = namespace_scope_unit(ast, keys, template);
+        if spec == template {
+            continue;
+        }
+        let Some(sk) = unit_key(ast, sm, keys, file_cache, spec) else { continue };
+        let Some(tk) = unit_key(ast, sm, keys, file_cache, template) else { continue };
+        out.by_class.entry(tk).or_default().insert(sk);
+        out.entities.entry(sk).or_insert(spec);
+    }
+}
+
+/// The template that the explicit or partial specialisation `d` specialises, as Kiln
+/// records it (`Ast::spec_info`, `Ast::partial_spec_info`); `None` for any other
+/// declaration, an instantiation included.
+pub(super) fn specialised_template(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    match ast.spec_info(d) {
+        Some((_, info)) => (info.kind == SpecKind::ExplicitSpecialization).then_some(info.template),
+        None => ast.partial_spec_info(d).map(|(_, info)| info.template),
+    }
 }
 
 /// N-L3 (WP-175 re-check l): the unit whose text holds declaration `d`, given `w`, its

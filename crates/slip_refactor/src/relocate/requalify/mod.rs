@@ -409,7 +409,7 @@ pub(super) struct Movers {
     pub(super) stayed: bool,
 }
 
-/// The movers among `units` (a unit inside the root, π not `Out`, the basis does
+/// The movers among `units` (a unit inside the root, θ not `Out`, the basis does
 /// not keep), as pin keys: the one place the requalifier turns declarations into
 /// pins (claims, by every stance and arm, and the macro-body sites). A namespace or
 /// the translation unit is never one (WP-378, `spec/landed/migrate/WP-378.md`): no
@@ -434,7 +434,7 @@ pub(super) fn movers<L: BasisPartLoader>(
     let mut stayed = false;
     for e in units {
         let Some(e) = world.text_unit(keys, e) else { continue };
-        if world.side(e) == Side::Out {
+        if world.found_side(e).unwrap_or_else(|| world.side(e)) == Side::Out {
             continue;
         }
         let Some(k) = unit_key(ast, sm, keys, file_cache, e) else { continue };

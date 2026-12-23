@@ -5345,6 +5345,32 @@ fn rq_found_side_definition_at_file_scope() {
     assert_eq!(got(&s, 3, "h"), "spell_m legacy", "{d}");
 }
 
+/// WP-577: a specialization first declared at file scope is found through its template,
+/// so the names in its body are read from the template's side, as they are in one
+/// written in the opening.
+#[test]
+fn wp577_found_side_of_a_specialization_is_its_templates() {
+    let source = |spec: &str| {
+        format!(
+            "namespace legacy {{ namespace sub {{ inline int h() {{ return 5; }} }} inline int k() {{ return 1; }} template <class T> struct S {{ int v = 1; }}; }}\n{spec}\nint main() {{ return legacy::S<int>{{}}.g(); }}\n"
+        )
+    };
+    for body in ["using namespace sub; return h() + k();", "return sub::h() + k();"] {
+        let outside =
+            source(&format!("template <> struct legacy::S<int> {{ int g() {{ {body} }} }};"));
+        let inside = source(&format!(
+            "namespace legacy {{ template <> struct S<int> {{ int g() {{ {body} }} }}; }}"
+        ));
+        for policy in ["", "stay legacy::sub::h\n", "stay legacy::k\n"] {
+            let [out, within] = [("outside", &outside), ("inside", &inside)]
+                .map(|(tag, text)| one(&format!("wp577-{tag}"), &[("a.cpp", text)], None, policy));
+            for name in ["k", if body.contains("using") { "h" } else { "sub::h" }] {
+                assert_eq!(got(&out, 2, name), got(&within, 2, name), "{policy}{}", dump(&out));
+            }
+        }
+    }
+}
+
 /// The `h1` declarations (re-check 2 `h1`): `legacy::a` (`ga` staying, `gm`
 /// moving) and, in the moving opening, `inline namespace v1 { namespace a =
 /// ::legacy::a; }`.

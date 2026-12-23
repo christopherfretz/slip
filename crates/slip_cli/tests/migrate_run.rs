@@ -2587,6 +2587,8 @@ mod wp511_alias;
 mod wp511_overloads;
 #[path = "migrate_run/wp513.rs"]
 mod wp513;
+#[path = "migrate_run/wp577_outside_specialization.rs"]
+mod wp577_outside_specialization;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
