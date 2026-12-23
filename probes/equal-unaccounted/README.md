@@ -37,7 +37,9 @@ number goes from 0 to 1.
 2. What would an accessor for the identity of the misses take: for one check,
    the list of what was charged and left out, by entity or key, comparable
    between two images?
-3. The routes of the unresolved row name the candidate that was found and
-   rejected. Does an unresolved row in a completed check always carry the
-   routes of every candidate set its lookup considered, so that equal routes
-   mean equal candidates?
+3. The routes of the unresolved row do tell the two images apart, and by
+   spec/ast.md 18.16.1 a complete set of a failed call lists every non-member
+   candidate that the lookup found. If two images have the same arguments, the
+   same roots and the same complete routes on every unresolved row of a check,
+   can that failed lookup still have instantiated something else in one of
+   them?
