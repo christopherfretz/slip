@@ -40,6 +40,7 @@ use slip_digest::spelling::{Requirement, definition_set_key, definition_set_key_
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::{DeclKind, FriendTarget};
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::names::DeclNameKind;
 use slip_kiln::kiln::ast::written_refs::{
     QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, RefRole, RouteKind, WrittenRef,
     WrittenRefId,
@@ -998,6 +999,33 @@ pub(super) fn declares_unqualified(ast: &Ast, id: WrittenRefId) -> bool {
         }
         _ => false,
     }
+}
+
+/// The names written unqualified in macro text by an entity's first
+/// declaration. Kiln gives such a name no row, so [`declares_unqualified`]
+/// never sees it, but it cannot take a qualifier either. Read from Kiln's
+/// declaration extents. A name in plain text is left out: it is a use for
+/// another reader only in a file read twice with an ambiguous statement
+/// (`T (x);`).
+pub(super) fn first_declarations(ast: &Ast) -> impl Iterator<Item = Span> + '_ {
+    ast.decl_extents.iter().filter_map(|(d, extent)| {
+        let node = ast.decls.get(d);
+        // A using-directive and `using enum` name another declaration, a
+        // specialization has a row at its template's name, and a friend and
+        // a template's pattern repeat the extent of the entity.
+        let declares = extent.name.lo.is_macro()
+            && !extent.qual.is_valid()
+            && node.name().kind() == DeclNameKind::Identifier
+            && !matches!(
+                node.kind(),
+                DeclKind::UsingDirective | DeclKind::UsingEnum | DeclKind::Friend
+            )
+            && ast.prev(d).is_none()
+            && ast.spec_info(d).is_none()
+            && ast.partial_spec_info(d).is_none()
+            && ast.described_template(d).is_none();
+        declares.then_some(extent.name)
+    })
 }
 
 /// Whether the `Friend` declaration `friend` holds the definition of the
@@ -3368,6 +3396,57 @@ mod declaring_tests {
             "namespace n { class S; } class @S { };",
         ] {
             assert_eq!(row(source), None, "{source}");
+        }
+    }
+
+    /// The bytes of each name [`first_declarations`] gives.
+    fn first(source: &str) -> Vec<String> {
+        let snippet =
+            Snippet { files: &[("m.cpp", source)], main: "m.cpp", include: &[], std: "c++23" };
+        parse_with_tables(&snippet, &Extra::default(), |parsed| {
+            assert_eq!(parsed.errors, 0, "{source}: {}", parsed.diagnostics);
+            let at = |loc| parsed.sm.offset_of(parsed.sm.spelling_loc(loc)).unwrap().1 as usize;
+            first_declarations(parsed.ast)
+                .map(|name| source[at(name.lo)..at(name.hi)].to_owned())
+                .collect()
+        })
+        .unwrap()
+    }
+
+    /// The name is `HEAD` in each program.
+    #[test]
+    fn a_first_declaration_in_macro_text_is_a_head() {
+        for source in [
+            "#define HEAD S\nnamespace n { class HEAD; }",
+            "#define HEAD S\nnamespace n { class HEAD { }; }",
+            "#define HEAD S\nnamespace n { enum class HEAD : int; }",
+            "#define HEAD S\nnamespace n { int HEAD() { return 1; } }",
+            "#define HEAD S\nnamespace n { int HEAD = 1; }",
+            "#define HEAD S\nnamespace n { template<class> struct HEAD { }; }",
+            "#define HEAD S\nnamespace n { template<class> int HEAD(); }",
+            "#define HEAD S\nnamespace n { template<class> concept HEAD = true; }",
+            "#define HEAD S\nnamespace n { using HEAD = int; }",
+            // The first declaration is the friend's.
+            "#define HEAD S\nnamespace n { class K { friend int HEAD(); }; }",
+            "#define DEF(x) int x()\nnamespace n { DEF(S); }",
+        ] {
+            assert_eq!(first(source), ["S"], "{source}");
+        }
+        for source in [
+            // Plain text.
+            "namespace n { int S(); }",
+            // Not the first: each has a row.
+            "#define HEAD S\nnamespace n { int S(); int HEAD(); }",
+            "#define HEAD S\nnamespace n { int S(); class K { friend int HEAD(); }; }",
+            "#define HEAD S\nnamespace n { template<class> struct S { }; template<> struct HEAD<int> { }; }",
+            "#define HEAD S\nnamespace n { template<class> struct S { }; template<class T> struct HEAD<T *> { }; }",
+            // Uses.
+            "#define HEAD S\nnamespace n { class S; HEAD *p; }",
+            "#define HEAD S\nnamespace S { } using namespace HEAD;",
+            "#define HEAD S\nnamespace n { enum class S { a }; } namespace m { using n::S; using enum HEAD; }",
+            "#define HEAD S\nnamespace n { class S; } using n::HEAD;",
+        ] {
+            assert_eq!(first(source), [""; 0], "{source}");
         }
     }
 }

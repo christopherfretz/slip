@@ -1641,6 +1641,14 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 builder.push_place_note(place, DECLARING_HEAD_NOTE.to_vec(), files)?;
             }
         }
+        for name in spell::first_declarations(ast) {
+            if let Ok(at) = ranges::file_range_or_why_in(&unit.tokens(), name)
+                && file_cache.class(at.file) == FileClass::Owned
+            {
+                let place = (at.file, u64::from(at.lo), u64::from(at.hi));
+                builder.push_place_note(place, DECLARING_HEAD_NOTE.to_vec(), files)?;
+            }
+        }
     }
     for chain in row_chains {
         builder.record_chain(chain.at, chain.name, chain.links, files);

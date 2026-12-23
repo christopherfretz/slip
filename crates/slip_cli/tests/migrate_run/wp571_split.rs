@@ -33,23 +33,36 @@ pub(super) fn migrate(
     options: &[&str],
     define: Option<&str>,
 ) -> Run {
+    migrate_at("c++20", tag, main, extra, policy, options, define)
+}
+
+/// [`migrate`] with the C++ standard of every unit.
+pub(super) fn migrate_at(
+    standard: &str,
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    options: &[&str],
+    define: Option<&str>,
+) -> Run {
     let root = test_root(tag);
     let declared = root.join("declared.decl");
     let options: Vec<_> =
         options.iter().copied().chain(["--declared", declared.to_str().unwrap()]).collect();
+    let standard = format!("-std={standard}");
     let summary = run_configured(&root, "5", main, policy, extra, &options, |db| {
-        if let Some(text) = define {
-            let raw = fs::read_to_string(db).unwrap();
-            let with = format!("\"-std=c++20\", \"-D{text}\"");
-            fs::write(db, raw.replace("\"-std=c++20\"", &with)).unwrap();
-        }
+        let raw = fs::read_to_string(db).unwrap();
+        let with = define.map(|text| format!(", \"-D{text}\"")).unwrap_or_default();
+        assert!(raw.contains("\"-std=c++20\""), "{raw}");
+        fs::write(db, raw.replace("\"-std=c++20\"", &format!("\"{standard}\"{with}"))).unwrap();
     });
     let src = root.join("src");
     let units = extra.iter().map(|(path, _)| *path).chain(["m.cpp"]);
     let units: Vec<_> = units.filter(|p| Path::new(p).extension().unwrap() == "cpp").collect();
     let build = |vfs: Option<PathBuf>| {
         let mut clang = oracle::oracle().link();
-        clang.arg("-std=c++20").arg(format!("-I{}", src.display()));
+        clang.arg(&standard).arg(format!("-I{}", src.display()));
         clang.args(define.map(|text| format!("-D{text}")));
         if let Some(vfs) = vfs {
             clang.arg("-ivfsoverlay").arg(vfs);

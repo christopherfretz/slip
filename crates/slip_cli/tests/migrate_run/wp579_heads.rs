@@ -242,8 +242,10 @@ fn wp579_a_specialization_head_stays_unqualified() {
                 assert!(line.contains(&closed), "{tag}: {line}");
             }
             assert_eq!(run.side("movers").len(), 1, "{tag}: {:?}", run.summary);
-            // The template and the specialization each cost a pin.
-            assert_eq!(get_u64(&run.summary, "pins_added"), Some(2), "{tag}");
+            // With ladders the template and the specialization each cost a
+            // pin. Without, the head waits for the opening and costs none.
+            let pins = if mode == "ladders" { 2 } else { 1 };
+            assert_eq!(get_u64(&run.summary, "pins_added"), Some(pins), "{tag}");
             // The declaration names each stayer or the owner which covers it
             // (spec/verify.md, `stayer`): the template's key stands for its
             // specialization, which cannot leave the template's namespace.
