@@ -1,0 +1,4 @@
+declare ok
+states verified
+stale direct
+stale left legacy::w(int)

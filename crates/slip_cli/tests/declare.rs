@@ -1045,18 +1045,21 @@ fn stayer_cover_namespace() {
     assert_eq!(out, [format!("stayer {0} [namespace] m pre => {0} unfit", short(s.m.id()))]);
 }
 
-// Row 4: C language linkage or a builtin anywhere on the chain: the key
-// itself, `unfit`; never refused for its kind (V1: the key is written and
-// verify rejects the run).
+// Row 4: a function with C language linkage covers itself (WP-622). An owner
+// with C language linkage or a builtin on the chain: the key itself,
+// `unfit`; never refused for its kind (V1: the key is written and verify
+// rejects the run).
 #[test]
 fn stayer_cover_c_linkage_and_builtin() {
     let s = stay_pre();
-    for (text, k, kind) in
-        [("cf()", &s.cf, "function"), ("cf()::L", &s.local, "class"), ("bf()", &s.bi, "function")]
-    {
+    for (text, k, kind, how) in [
+        ("cf()", &s.cf, "function", "own"),
+        ("cf()::L", &s.local, "class", "unfit"),
+        ("bf()", &s.bi, "function", "unfit"),
+    ] {
         let (kept, out) = stayed(&format!("relocate n => :: fresh\nstayer {text}\n"), &s.recs);
         assert_eq!(kept, [k.id()], "{text}");
-        assert_eq!(out, [format!("stayer {0} [{kind}] {text} pre => {0} unfit", short(k.id()))]);
+        assert_eq!(out, [format!("stayer {0} [{kind}] {text} pre => {0} {how}", short(k.id()))]);
     }
 }
 

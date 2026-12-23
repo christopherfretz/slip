@@ -514,7 +514,7 @@ fn has_run_issues(checked: &slip_verify::run::migration::MigrationReport) -> boo
 }
 
 /// Preserve verify's run-wide evidence separately from site and unit
-/// refutations. In particular, a C-linkage stayer can be unfit even when
+/// refutations. In particular, a stayer can be unfit even when
 /// its spelling held and every reader parsed the intended image.
 fn run_wide(
     checked: &slip_verify::run::migration::MigrationReport,
