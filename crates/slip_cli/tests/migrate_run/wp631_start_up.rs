@@ -216,6 +216,150 @@ int main(){}
 
 const ORDER: &[&str] = &["m.cpp: order_sensitive"];
 
+/// `X<int>::s` reads `t`, which is not instantiated. g++ fills `t` at run time,
+/// before `X<int>::s` or after it. Kiln and clang call `t` constant. The
+/// first asks the library for a length; the others overflow to infinity.
+macro_rules! reads {
+    ($what:literal, $t:literal, $read:literal) => {
+        Program {
+            header: concat!(
+                $what,
+                "int rd(); template<class T> struct X{ static const int s; static constexpr const int& m=s; };
+template<class T> const int X<T>::s=rd();
+",
+                hit!(),
+                "namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }\n"
+            ),
+            units: &[(
+                "m.cpp",
+                concat!(
+                    "#include \"dep/d.h\"
+namespace legacy{ struct E:B{}; } using H=decltype(hit(legacy::E{},0));
+",
+                    $t,
+                    "\nint z=sizeof(C<int>);\nint rd(){ return ",
+                    $read,
+                    "; }\nint main(){ return X<int>::m; }\n"
+                ),
+            )],
+        }
+    };
+}
+const ONLY_GCC: &[(&str, Program)] = &[
+    (
+        "length",
+        reads!(
+            "#include <string>
+struct Ref{ const char* p; unsigned long n;
+  constexpr Ref(const char* s):p(s),n(s?std::char_traits<char>::length(s):0){} };
+",
+            "extern const Ref t[2]; const Ref t[2]={\"a\",\"abc\"};",
+            "int(t[1].n)"
+        ),
+    ),
+    (
+        "overflow",
+        reads!(
+            "constexpr int big(double d){ return d*1e308*10>1?3:4; }\n",
+            "extern const int t; const int t=big(1);",
+            "t"
+        ),
+    ),
+    (
+        "overflow-unnamed",
+        reads!(
+            "constexpr int big(double d){ return d*1e308*10>1?3:4; }\n",
+            "namespace{ const int t=big(1); }",
+            "t"
+        ),
+    ),
+];
+
+/// KNOWN WRONG: published although g++ 13.3 and 14.2 change 3 -> 0, at C++17,
+/// C++20 and C++23, at -O0 and -O2 (clang 19.1 3 -> 3).
+#[test]
+fn an_ordinary_variable_that_only_gcc_starts_is_missed() {
+    for standard in STANDARDS {
+        for (tag, program) in ONLY_GCC {
+            Ran::new(tag, *program, standard, &[]).assert_published("none");
+        }
+    }
+}
+
+/// KNOWN WRONG: published although g++ 13.3 and 14.2 change 3 -> 33, at C++17,
+/// C++20 and C++23, at -O0 and -O2 (clang 19.1 33 -> 33). An initializer in
+/// the class has to be a constant expression, but g++ takes one that it cannot
+/// evaluate, and gives `X<int>::m` its value at run time. The standard
+/// library has such members in nearly every header. WP-668 is to tell them
+/// apart. This test then fails, and the program is to be refused.
+#[test]
+fn an_in_class_constant_that_gcc_evaluates_at_run_time_is_missed() {
+    const IN_CLASS: Program = Program {
+        header: "constexpr int big(double d){ return d*1e308*10>1?3:4; }
+template<class T> struct X{ static const int m=big(sizeof(T)); };
+template<class T> const int X<T>::m;
+template<class T> auto af(){ return &X<T>::m; }
+template<class T> struct C{ decltype(af<T>()) k; };
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }
+",
+        units: &[(
+            "m.cpp",
+            r#"#include "dep/d.h"
+namespace legacy{ struct E:B{}; } using H=decltype(hit(legacy::E{},0));
+int rd(); int a=rd();
+int z=sizeof(C<int>);
+int rd(){ return *&X<int>::m; }
+int main(){ return a*10+X<int>::m; }
+"#,
+        )],
+    };
+    for standard in STANDARDS {
+        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+            let ran = Ran::new(&format!("in-class{mode}"), IN_CLASS, standard, options);
+            ran.assert_published("none");
+            assert_eq!(ran.findings(), [""; 0]);
+        }
+    }
+}
+
+/// Kiln and clang find the destruction of `a` and of `X<int>::m` constant.
+/// g++ registers both: g++ 13.3 and 14.2 change 6 -> 9, at -O0 and -O2, clang
+/// 19.1 0 -> 0. C++17 has no `constexpr` destructor.
+#[test]
+fn a_constant_destruction_that_gcc_registers_is_a_start() {
+    const CONSTANT_DESTRUCTOR: Program = Program {
+        header: r#"extern "C" [[noreturn]] void _Exit(int);
+inline int s=0; struct R{ int v; constexpr R(int i):v(i){}
+  constexpr ~R(){ if(!__builtin_is_constant_evaluated()) s=s*4+v; } };
+struct Z{ ~Z(){ _Exit(s); } }; __attribute__((init_priority(101))) Z z0;
+template<class T> struct X{ static R m; }; template<class T> R X<T>::m(1);
+template<class T> auto af(){ return &X<T>::m; }
+template<class T> struct C{ decltype(af<T>()) k; };
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }
+"#,
+        units: &[(
+            "m.cpp",
+            r#"#include "dep/d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+R a(2);
+int z=sizeof(C<int>);
+int main(){}
+"#,
+        )],
+    };
+    for standard in ["c++20", "c++23"] {
+        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+            let ran =
+                Ran::new(&format!("constant-dtor{mode}"), CONSTANT_DESTRUCTOR, standard, options);
+            ran.assert_refused(ORDER);
+            assert_eq!(get_u64(ran.row(0), "ordinary"), Some(3), "x, a and z0");
+        }
+    }
+}
+
 /// Two images of the same unit can have the same variables, asked for in
 /// another order. The gate asks only whether the order can matter.
 #[test]
@@ -240,6 +384,7 @@ fn the_finding_names_the_variables_and_the_option_that_accepts_it() {
     assert_eq!(strs(row, "variables"), ["X<int>::m", "X<long>::m"]);
     assert_eq!(get_u64(row, "ordinary"), Some(3), "x, a and q");
     assert_eq!(get_field(row, "accepted_by"), Some(&Value::Null));
+    assert_eq!(get_field(row, "only_undeclared"), Some(&Value::Bool(false)));
     let main = ran.root.join("src/m.cpp");
     let line = format!("--allow-startup-order {}\n", main.display());
     assert!(ran.stderr.contains(&line), "{}", ran.stderr);
@@ -344,7 +489,8 @@ fn the_pre_image_is_parsed_once_for_all_runs() {
 
     // Another pre-image has another answer.
     let header = third.root.join("src/dep/d.h");
-    fs::write(&header, CLASS.replace("=next()", "=3")).unwrap();
+    fs::write(&header, CLASS.replace("const int X<T>::m=next()", "constexpr int X<T>::m=3"))
+        .unwrap();
     let fourth = Ran::again(third.root, CLASS_ASKED, "c++20", &[]);
     fourth.assert_published("none");
     assert_eq!(entries(&fourth).len(), 2);
@@ -376,10 +522,11 @@ int main(){ return legacy::f(); }
     )],
 };
 
-/// Many instantiated variables, all constant.
+/// Many instantiated variables, all declared constants.
 const CONSTANT: Program = Program {
     header: concat!(
-        member!("3"),
+        "template<class T> struct X{ static constexpr int m=3; };\n",
+        hit!(),
         "namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }\n"
     ),
     units: &[(
@@ -588,30 +735,35 @@ fn a_value_that_a_compiler_may_give_early_is_a_start() {
         header: late!("constexpr int f(int); ", "const"),
         units: late_unit!("constexpr int f(int){ return 5; }\n"),
     };
+    // Defined before the use, with the same exits in both images: 55 -> 55.
+    // The members are declared `const` only, so this one is refused without
+    // need.
     let defined = Program {
         header: late!("constexpr int f(int){ return 5; } ", "const"),
         units: late_unit!(""),
     };
     for standard in STANDARDS {
         Ran::new("early", late, standard, &[]).assert_refused(ORDER);
-        // The twin, defined before the use: 55 -> 55 for both.
-        Ran::new("early-twin", defined, standard, &[]).assert_published("none");
+        Ran::new("early-twin", defined, standard, &[]).assert_refused(ORDER);
     }
 }
 
-/// KNOWN WRONG: published although g++ 5 -> 55, at C++17, C++20 and C++23
-/// (clang 55 -> 55). As above without `const`. clang makes `X<int>::m`
-/// constant, because it instantiates the member at the end of the unit, where
-/// `f` is defined. g++ does not. Kiln's fact is constant, and Kiln WP-5584 is
-/// to change it. This test then fails, and the unit is to be refused.
+/// g++ 5 -> 55, at C++17, C++20 and C++23 (clang 55 -> 55). As above without
+/// `const`. clang makes `X<int>::m` constant, because it instantiates the
+/// member at the end of the unit, where `f` is defined. g++ does not. Kiln's
+/// fact is constant, which proves nothing, as the member is not declared
+/// `constexpr` or `constinit`.
 #[test]
-fn a_member_that_is_constant_only_by_its_place_is_missed() {
+fn a_member_that_is_constant_only_by_its_place_is_not_published() {
     let late = Program {
         header: late!("constexpr int f(int); ", ""),
         units: late_unit!("constexpr int f(int){ return 5; }\n"),
     };
     for standard in STANDARDS {
-        Ran::new("by-place", late, standard, &[]).assert_published("none");
+        let ran = Ran::new("by-place", late, standard, &[]);
+        ran.assert_refused(ORDER);
+        assert_eq!(get_field(ran.row(0), "only_undeclared"), Some(&Value::Bool(true)));
+        assert!(ran.stderr.contains("where none is declared `constexpr`"), "{}", ran.stderr);
     }
 }
 
@@ -794,10 +946,11 @@ fn a_unit_whose_owned_header_moves_with_it_is_decided() {
         ),
         ("computed", &[("h.h", OPENS), ("m.cpp", names_moved!("#define H \"h.h\"\n#include H\n"))]),
     ];
-    // The variables are constant: g++ 31 -> 31, clang 31 -> 31.
+    // The variables are declared constants: g++ 31 -> 31, clang 31 -> 31.
     let right = concat!(
         "inline int n=0; inline int next(){return ++n;}\n",
-        member!("3"),
+        "template<class T> struct X{ static constexpr int m=3; };\n",
+        hit!(),
         "namespace acme{ int hit(const B&,C<int>); }\n"
     );
     // g++ 30 -> 39, clang 57 -> 54.
@@ -982,33 +1135,44 @@ namespace acme { constexpr int hit(const K<int>&) { return 1; } }
 /// at -O2, at C++17, C++20 and C++23 (clang 19.1 7 -> 7; g++ 13.3 ignores the
 /// attribute on an instantiated member, and the program does not link). The
 /// entries of a named section are in the order in which the compiler defines
-/// them. Both variables are constant, so nothing starts. WP-668 is to count
-/// such variables. This test then fails, and the program is to be refused.
+/// them. Both variables are declared `constexpr`, so nothing starts. WP-668 is
+/// to count such variables. This test then fails, and the program is to be
+/// refused. The twin without `constexpr` has the same values, and is refused
+/// for its start-up.
 #[test]
 fn the_order_of_a_named_section_is_missed() {
-    const SECTION: Program = Program {
-        header: in_file_order!(
-            r#"template <class T> struct St { __attribute__((section("regset"), used)) static int v; };
-template <class T> int St<T>::v = sizeof(T) == 4 ? 7 : 50;
-extern int __start_regset[];
-template <class T> struct K { static constexpr int *p = &St<dep_t<T, long>>::v; char c[p ? 1 : 2]; };
+    const CONSTEXPR: &str = in_file_order!(
+        r#"template <class T> struct St { __attribute__((section("regset"), used)) static constexpr int v = sizeof(T) == 4 ? 7 : 50; };
+extern const int __start_regset[];
+template <class T> struct K { static constexpr const int *p = &St<dep_t<T, long>>::v; char c[p ? 1 : 2]; };
 "#
-        ),
+    );
+    const PLAIN: &str = in_file_order!(
+        r#"template <class T> struct St { __attribute__((section("regset"), used)) static const int v; };
+template <class T> const int St<T>::v = sizeof(T) == 4 ? 7 : 50;
+extern const int __start_regset[];
+template <class T> struct K { static constexpr const int *p = &St<dep_t<T, long>>::v; char c[p ? 1 : 2]; };
+"#
+    );
+    let section = |header| Program {
+        header,
         units: &[(
             "m.cpp",
             r#"#include "dep/d.h"
 namespace legacy { struct E : B { int v; }; }
 int x = hit(legacy::E{}) * 0;
-int *pa = &St<int>::v; int *pb = &St<long>::v; int zz = sizeof(K<int>);
+const int *pa = &St<int>::v; const int *pb = &St<long>::v; int zz = sizeof(K<int>);
 int main() { return __start_regset[0]; }
 "#,
         )],
     };
     for standard in STANDARDS {
         for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
-            let ran = Ran::new(&format!("section{mode}"), SECTION, standard, options);
+            let ran = Ran::new(&format!("section{mode}"), section(CONSTEXPR), standard, options);
             ran.assert_published("none");
             assert_eq!(ran.findings(), [""; 0]);
+            Ran::new(&format!("section-plain{mode}"), section(PLAIN), standard, options)
+                .assert_refused(ORDER);
         }
     }
 }

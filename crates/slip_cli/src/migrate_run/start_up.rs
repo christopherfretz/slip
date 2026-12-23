@@ -13,7 +13,7 @@ use std::io::Write;
 use std::path::Path;
 
 use slip_digest::map::with_input;
-use slip_digest::start_up::{StartUp, Why, start_up, why};
+use slip_digest::start_up::{By, StartUp, Why, decides, start_up, why};
 use slip_exec::store::Store;
 use slip_exec::worker::PostImage;
 use slip_kiln::{ParseOptions, Unit, parse_observer_with};
@@ -188,6 +188,9 @@ struct Row {
     variables: BTreeSet<String>,
     /// The most ordinary ones that start in an image.
     ordinary: u64,
+    /// It has the finding only for variables that the front end finds
+    /// constant and that are not declared so.
+    undeclared: bool,
     /// The acceptance that covers it.
     accepted_by: Option<Vec<u8>>,
 }
@@ -205,7 +208,7 @@ impl Row {
     fn detail(&self) -> String {
         let names = |list: &mut dyn Iterator<Item = &str>| list.collect::<Vec<_>>().join(", ");
         let started = names(&mut self.variables.iter().map(String::as_str));
-        match &self.cause {
+        let mut text = match &self.cause {
             Cause::Unproven(Why::OrderSensitive) => format!(
                 "an instantiated variable is not the only one that starts: {started}; {} not instantiated",
                 self.ordinary
@@ -223,7 +226,11 @@ impl Row {
             Cause::Undecided { timed_out: false, message } => {
                 format!("undecided: the second parse failed: {message}")
             }
+        };
+        if self.undeclared {
+            text.push_str("; the front end finds a constant where none is declared `constexpr` or `constinit`");
         }
+        text
     }
 
     fn json(&self) -> Value {
@@ -236,6 +243,7 @@ impl Row {
             ("why", Value::Str(self.cause().to_owned())),
             ("variables", list(&mut self.variables.iter())),
             ("ordinary", json_u64(self.ordinary)),
+            ("only_undeclared", Value::Bool(self.undeclared)),
         ];
         match &self.cause {
             Cause::Unproven(Why::NoLongerConstant(names)) => {
@@ -453,17 +461,19 @@ fn row(
     timed_out: bool,
     allowed: &[Vec<u8>],
 ) -> Option<Row> {
-    let (cause, variables, ordinary) = match answer {
+    let (cause, variables, ordinary, undeclared) = match answer {
         Ok((pre, post)) => {
             let why = why(&pre, &post)?;
             let names = pre.instantiated().chain(post.instantiated()).map(str::to_owned);
-            (Cause::Unproven(why), names.collect(), pre.ordinary().max(post.ordinary()))
+            let ordinary = pre.ordinary().max(post.ordinary());
+            let undeclared = decides(&pre, &post, By::Undeclared);
+            (Cause::Unproven(why), names.collect(), ordinary, undeclared)
         }
-        Err(message) => (Cause::Undecided { timed_out, message }, BTreeSet::new(), 0),
+        Err(message) => (Cause::Undecided { timed_out, message }, BTreeSet::new(), 0, false),
     };
     let main = observer.main.path.clone();
     let accepted_by = allowed.iter().find(|p| path_covered_by(&main, p)).cloned();
-    Some(Row { observer: observer.id, main, cause, variables, ordinary, accepted_by })
+    Some(Row { observer: observer.id, main, cause, variables, ordinary, undeclared, accepted_by })
 }
 
 fn answer(dir: &Path, observer: &Digest) -> Result<(StartUp, StartUp), String> {

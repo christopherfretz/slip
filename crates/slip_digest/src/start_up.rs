@@ -7,7 +7,9 @@
 //! are the one place that knows where the answers come from.
 //!
 //! What starts, and how, is Kiln's fact (`Ast::static_init_fact`, Kiln
-//! `spec/ast.md` §25). Nothing here looks at an initialiser.
+//! `spec/ast.md` §25). That fact is what clang does. g++ gives some of the
+//! same values at run time, so it counts only where the program demands a
+//! constant ([`is_fixed`]). Nothing here looks at an initialiser.
 
 use std::collections::{HashMap, HashSet};
 
@@ -34,6 +36,15 @@ pub enum Init {
     Runs,
 }
 
+/// Why a variable counts as one that starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    /// Something runs for it, or Kiln could not decide.
+    Runs,
+    /// Kiln finds that nothing runs, and the program does not demand it.
+    Undeclared,
+}
+
 /// A variable of static or thread storage duration.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Variable {
@@ -42,6 +53,7 @@ pub struct Variable {
     /// Kiln instantiated its definition, or left it out.
     pub instantiated: bool,
     pub init: Init,
+    pub by: By,
     /// Its key as it is, and with the run's rule applied. A name in either
     /// namespace has the same second key. `None`: it has no key.
     keys: Option<[Digest; 2]>,
@@ -87,6 +99,10 @@ impl StartUp {
         self.instantiated().next().is_some()
     }
 
+    fn runs_instantiated(&self) -> bool {
+        self.starts.iter().any(|v| v.instantiated && v.by == By::Runs)
+    }
+
     fn order_sensitive(&self) -> bool {
         self.starts_instantiated() && self.starts.len() >= 2
     }
@@ -95,7 +111,8 @@ impl StartUp {
         for list in [&self.starts, &self.locals] {
             e.count(list.len());
             for v in list {
-                e.str(&v.name).bool(v.instantiated).u8(v.init as u8).bool(v.keys.is_some());
+                e.str(&v.name).bool(v.instantiated).u8(v.init as u8).u8(v.by as u8);
+                e.bool(v.keys.is_some());
                 for key in v.keys.iter().flatten() {
                     e.digest(key);
                 }
@@ -125,6 +142,17 @@ impl StartUp {
                             ));
                         }
                     },
+                    by: match d.u8()? {
+                        0 => By::Runs,
+                        1 => By::Undeclared,
+                        _ => {
+                            return Err(Error::new(
+                                ErrorKind::Malformed,
+                                d.offset(),
+                                "start-up by",
+                            ));
+                        }
+                    },
                     keys: if d.bool()? { Some([d.digest()?, d.digest()?]) } else { None },
                 });
             }
@@ -139,21 +167,35 @@ pub fn why(pre: &StartUp, post: &StartUp) -> Option<Why> {
     if pre.order_sensitive() || post.order_sensitive() {
         return Some(Why::OrderSensitive);
     }
-    if pre.starts_instantiated() != post.starts_instantiated() {
+    let one_only = |f: fn(&StartUp) -> bool| f(pre) != f(post);
+    if one_only(StartUp::starts_instantiated) || one_only(StartUp::runs_instantiated) {
         return Some(Why::OneImageOnly);
     }
     let changed = no_longer_constant(pre, post);
     (!changed.is_empty()).then_some(Why::NoLongerConstant(changed))
 }
 
+/// Whether the images have a finding only because of what starts for `by`.
+pub fn decides(pre: &StartUp, post: &StartUp, by: By) -> bool {
+    let without = |s: &StartUp| StartUp {
+        starts: s.starts.iter().filter(|v| v.by != by).cloned().collect(),
+        locals: s.locals.clone(),
+    };
+    why(pre, post).is_some() && why(&without(pre), &without(post)).is_none()
+}
+
 /// The variables of `post` that run more to get their value than in `pre`.
 /// Outside a function a variable that `pre` does not start has run nothing
-/// there: it was constant or not there. A variable of a function is asked
+/// there: it was constant or not there. The same holds in either image for
+/// one that Kiln finds constant. A variable of a function is asked
 /// only when both images have it and it was constant.
 fn no_longer_constant(pre: &StartUp, post: &StartUp) -> Vec<String> {
     let mut changed: Vec<String> = matched(&pre.starts, &post.starts)
         .into_iter()
-        .filter(|(before, after)| before.is_none_or(|b| b.init < after.init))
+        .filter(|(before, after)| {
+            let runs = |v: &&Variable| v.by == By::Runs;
+            runs(after) && before.filter(runs).is_none_or(|b| b.init < after.init)
+        })
         .chain(matched(&pre.locals, &post.locals).into_iter().filter(|(before, after)| {
             before.is_some_and(|b| b.init == Init::Constant) && after.init != Init::Constant
         }))
@@ -215,7 +257,7 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
         }
         if let Some(holder) = function_of(ast, d) {
             if ast.is_static_local(d) {
-                let init = start(ast, d).0;
+                let init = init_of(ast, d);
                 let short = display_name(ast, d);
                 let short = short.rsplit("::").next().unwrap_or_default();
                 let name = format!("{}::{short}", display_name(ast, holder));
@@ -230,13 +272,13 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
                 };
                 let keys = key(&mut raw).and_then(|a| Some([a, key(&mut mapped)?]));
                 let instantiated = origin(ast, d) != Origin::Ordinary;
-                out.locals.push(Variable { name, instantiated, init, keys });
+                let by = By::Runs;
+                out.locals.push(Variable { name, instantiated, init, by, keys });
             }
             continue;
         }
         let redecls = || ast.redecls_of(d).chain([d]);
         let defined = redecls().any(|r| ast.is_var_definition(r));
-        let (init, quiet) = if defined { start(ast, d) } else { (Init::Runs, false) };
         let (instantiated, counts) = match origin(ast, d) {
             Origin::Instantiated { declared_elsewhere } => {
                 let required = || redecls().any(|r| ast.decls.get(r).has(DeclFlags::USED));
@@ -245,29 +287,67 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
             }
             Origin::Ordinary => (false, defined),
         };
-        if !counts || (init == Init::Constant && quiet) {
+        let init = if defined { init_of(ast, d) } else { Init::Runs };
+        if !counts {
             continue;
         }
+        let by = if init != Init::Constant || is_destroyed(ast, d) {
+            By::Runs
+        } else if instantiated && !is_fixed(ast, d) {
+            By::Undeclared
+        } else {
+            // An ordinary variable is taken at Kiln's word.
+            continue;
+        };
         let keys = raw.key_id(d).and_then(|a| Ok([a, mapped.key_id(d)?])).ok();
-        out.starts.push(Variable { name: display_name(ast, d), instantiated, init, keys });
+        out.starts.push(Variable { name: display_name(ast, d), instantiated, init, by, keys });
     }
     out.starts.sort_by(|a, b| a.name.cmp(&b.name));
     out.locals.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)
 }
 
-/// How the definition of `d` gets its value, and whether nothing runs for it
-/// at exit. No fact, or one that Kiln could not decide, says nothing.
-fn start(ast: &Ast, d: DeclId) -> (Init, bool) {
-    let Some(fact) = ast.static_init_fact(d) else { return (Init::Runs, false) };
-    let init = match fact.init {
-        StaticInit::Constant => Init::Constant,
-        StaticInit::EarlyStatic => Init::Early,
+/// How the definition of `d` gets its value. No fact, or one that Kiln could
+/// not decide, says nothing.
+fn init_of(ast: &Ast, d: DeclId) -> Init {
+    match ast.static_init_fact(d).map(|f| f.init) {
+        Some(StaticInit::Constant) => Init::Constant,
+        Some(StaticInit::EarlyStatic) => Init::Early,
         _ => Init::Runs,
+    }
+}
+
+/// Whether something can run for `d` at exit. Only a type that is trivially
+/// destructible says no: g++ registers a destructor that clang finds to be
+/// constant ([expr.const]/7).
+fn is_destroyed(ast: &Ast, d: DeclId) -> bool {
+    ast.static_init_fact(d).and_then(|f| f.destruction) != Some(StaticDestruction::Trivial)
+}
+
+/// Whether the program demands that `d`, which Kiln finds constant, is one:
+///
+/// - it is declared `constexpr` or `constinit`, on any of its declarations;
+/// - it is only zeroed: it has no initialiser, and no constructor that does
+///   anything;
+/// - it is a `const` static data member of integral or enumeration type that
+///   is initialised in the class and not inline ([class.static.data]/4). g++
+///   does not enforce that one.
+fn is_fixed(ast: &Ast, d: DeclId) -> bool {
+    let vars = || ast.redecls_of(d).chain([d]).filter_map(|r| ast.decls.var(r));
+    let in_class = |r: DeclId| {
+        let node = ast.decls.get(r);
+        let Some((v, ty)) = ast.decls.var(r).zip(node.ty()) else { return false };
+        let ty = ast.types.canonical(ty);
+        ast.is_in_class_static(r)
+            && v.init.is_some()
+            && !v.spec.is_inline()
+            && ty.quals().is_const()
+            && !ty.quals().is_volatile()
+            && (ast.types.is_integral(ty) || ast.types.as_enum(ty).is_some())
     };
-    let quiet =
-        matches!(fact.destruction, Some(StaticDestruction::Trivial | StaticDestruction::Constant));
-    (init, quiet)
+    vars().any(|v| v.spec.is_constexpr() || v.spec.is_constinit())
+        || ast.redecls_of(d).chain([d]).any(in_class)
+        || vars().filter_map(|v| v.init).all(|e| ast.is_trivial_default_construction(e))
 }
 
 /// The function that `d` is declared in, when it is in one.
