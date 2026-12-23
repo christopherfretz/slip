@@ -424,13 +424,15 @@ pub(super) fn summary(gate: Option<&GateRecord>) -> Vec<(&'static str, Value)> {
             }
         }
     }
-    let skipped = gate.and_then(|g| g.skipped_includes.to_json()).unwrap_or(Value::Null);
-    vec![
-        ("skipped_includes", skipped),
+    let mut out = vec![
         ("carried_pending_count", json_u64(rows.len() as u64)),
         ("carried_pending_by_cause", map_to_json(&counts)),
         ("carried_pending", Value::Array(rows)),
-    ]
+    ];
+    if let Some(skipped) = gate.and_then(|g| g.skipped_includes.to_json()) {
+        out.push(("skipped_includes", skipped));
+    }
+    out
 }
 
 #[cfg(test)]

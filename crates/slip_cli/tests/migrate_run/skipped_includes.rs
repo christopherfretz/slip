@@ -579,7 +579,7 @@ fn a_malformed_operand_stops_nothing() {
         let skipped = format!("#if DEP_EXTRA\n#include{operand}\n#endif\n");
         Program { flags, ..header_library(&skipped) }.every(name, &[], |what, did| {
             did.is_published(what, (8, 8));
-            assert_eq!(did.summary.get("skipped_includes"), Some(&Value::Null), "{what}");
+            assert_eq!(did.summary.get("skipped_includes"), None, "{what}");
         });
     }
 }
