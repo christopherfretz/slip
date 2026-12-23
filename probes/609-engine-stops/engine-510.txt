@@ -1,0 +1,577 @@
+# 573 right programs that the ordinary mode publishes with WP-609 and the judged engine does not:
+# 510 of group A, 63 of group E (README.md).
+# Columns, separated by tabs: group, place.body, standard, cause of the row that is not recorded,
+# exit value (the same before and after a right move).
+A	const_bound.in_alias	c++20	undeclared_local	7
+A	const_bound.in_alias	c++23	undeclared_local	7
+A	const_bound.in_enum	c++20	unsupported local/closure-owner	7
+A	const_bound.in_enum	c++23	unsupported local/closure-owner	7
+A	const_bound.in_generic	c++20	undeclared_local	7
+A	const_bound.in_generic	c++23	undeclared_local	7
+A	const_bound.in_noexcept	c++20	undeclared_local	7
+A	const_bound.in_noexcept	c++23	undeclared_local	7
+A	const_bound.in_param	c++20	undeclared_local	7
+A	const_bound.in_param	c++23	undeclared_local	7
+A	const_bound.in_plain	c++20	undeclared_local	7
+A	const_bound.in_plain	c++23	undeclared_local	7
+A	const_bound.in_size	c++20	undeclared_local	7
+A	const_bound.in_size	c++23	undeclared_local	7
+A	const_bound.in_targ	c++20	undeclared_local	7
+A	const_bound.in_targ	c++23	undeclared_local	7
+A	const_bound.out_alias	c++20	undeclared_local	7
+A	const_bound.out_alias	c++23	undeclared_local	7
+A	const_bound.out_dlambda	c++20	undeclared_local	7
+A	const_bound.out_dlambda	c++23	undeclared_local	7
+A	const_case.in_alias	c++20	undeclared_local	7
+A	const_case.in_alias	c++23	undeclared_local	7
+A	const_case.in_enum	c++20	unsupported local/closure-owner	7
+A	const_case.in_enum	c++23	unsupported local/closure-owner	7
+A	const_case.in_generic	c++20	undeclared_local	7
+A	const_case.in_generic	c++23	undeclared_local	7
+A	const_case.in_noexcept	c++20	undeclared_local	7
+A	const_case.in_noexcept	c++23	undeclared_local	7
+A	const_case.in_param	c++20	undeclared_local	7
+A	const_case.in_param	c++23	undeclared_local	7
+A	const_case.in_plain	c++20	undeclared_local	7
+A	const_case.in_plain	c++23	undeclared_local	7
+A	const_case.in_size	c++20	undeclared_local	7
+A	const_case.in_size	c++23	undeclared_local	7
+A	const_case.in_targ	c++20	undeclared_local	7
+A	const_case.in_targ	c++23	undeclared_local	7
+A	const_case.out_alias	c++20	undeclared_local	7
+A	const_case.out_alias	c++23	undeclared_local	7
+A	const_case.out_dlambda	c++20	undeclared_local	7
+A	const_case.out_dlambda	c++23	undeclared_local	7
+A	const_if.in_alias	c++20	undeclared_local	7
+A	const_if.in_alias	c++23	undeclared_local	7
+A	const_if.in_enum	c++20	unsupported local/closure-owner	7
+A	const_if.in_enum	c++23	unsupported local/closure-owner	7
+A	const_if.in_generic	c++20	undeclared_local	7
+A	const_if.in_generic	c++23	undeclared_local	7
+A	const_if.in_noexcept	c++20	undeclared_local	7
+A	const_if.in_noexcept	c++23	undeclared_local	7
+A	const_if.in_param	c++20	undeclared_local	7
+A	const_if.in_param	c++23	undeclared_local	7
+A	const_if.in_plain	c++20	undeclared_local	7
+A	const_if.in_plain	c++23	undeclared_local	7
+A	const_if.in_size	c++20	undeclared_local	7
+A	const_if.in_size	c++23	undeclared_local	7
+A	const_if.in_targ	c++20	undeclared_local	7
+A	const_if.in_targ	c++23	undeclared_local	7
+A	const_if.out_alias	c++20	undeclared_local	7
+A	const_if.out_alias	c++23	undeclared_local	7
+A	const_if.out_dlambda	c++20	undeclared_local	7
+A	const_if.out_dlambda	c++23	undeclared_local	7
+A	const_targ.in_alias	c++20	undeclared_local	7
+A	const_targ.in_alias	c++23	undeclared_local	7
+A	const_targ.in_enum	c++20	unsupported local/closure-owner	7
+A	const_targ.in_enum	c++23	unsupported local/closure-owner	7
+A	const_targ.in_generic	c++20	undeclared_local	7
+A	const_targ.in_generic	c++23	undeclared_local	7
+A	const_targ.in_noexcept	c++20	undeclared_local	7
+A	const_targ.in_noexcept	c++23	undeclared_local	7
+A	const_targ.in_param	c++20	undeclared_local	7
+A	const_targ.in_param	c++23	undeclared_local	7
+A	const_targ.in_plain	c++20	undeclared_local	7
+A	const_targ.in_plain	c++23	undeclared_local	7
+A	const_targ.in_size	c++20	undeclared_local	7
+A	const_targ.in_size	c++23	undeclared_local	7
+A	const_targ.in_targ	c++20	undeclared_local	7
+A	const_targ.in_targ	c++23	undeclared_local	7
+A	const_targ.out_alias	c++20	undeclared_local	7
+A	const_targ.out_alias	c++23	undeclared_local	7
+A	const_targ.out_dlambda	c++20	undeclared_local	7
+A	const_targ.out_dlambda	c++23	undeclared_local	7
+A	const_vartmpl.in_alias	c++20	undeclared_local	7
+A	const_vartmpl.in_alias	c++23	undeclared_local	7
+A	const_vartmpl.in_enum	c++20	unsupported local/closure-owner	7
+A	const_vartmpl.in_enum	c++23	unsupported local/closure-owner	7
+A	const_vartmpl.in_generic	c++20	undeclared_local	7
+A	const_vartmpl.in_generic	c++23	undeclared_local	7
+A	const_vartmpl.in_noexcept	c++20	undeclared_local	7
+A	const_vartmpl.in_noexcept	c++23	undeclared_local	7
+A	const_vartmpl.in_param	c++20	undeclared_local	7
+A	const_vartmpl.in_param	c++23	undeclared_local	7
+A	const_vartmpl.in_plain	c++20	undeclared_local	7
+A	const_vartmpl.in_plain	c++23	undeclared_local	7
+A	const_vartmpl.in_size	c++20	undeclared_local	7
+A	const_vartmpl.in_size	c++23	undeclared_local	7
+A	const_vartmpl.in_targ	c++20	undeclared_local	7
+A	const_vartmpl.in_targ	c++23	undeclared_local	7
+A	const_vartmpl.out_alias	c++20	undeclared_local	7
+A	const_vartmpl.out_alias	c++23	undeclared_local	7
+A	const_vartmpl.out_dlambda	c++20	undeclared_local	7
+A	const_vartmpl.out_dlambda	c++23	undeclared_local	7
+A	const.in_alias	c++20	undeclared_local	7
+A	const.in_alias	c++23	undeclared_local	7
+A	const.in_enum	c++20	unsupported local/closure-owner	7
+A	const.in_enum	c++23	unsupported local/closure-owner	7
+A	const.in_generic	c++20	undeclared_local	7
+A	const.in_generic	c++23	undeclared_local	7
+A	const.in_noexcept	c++20	undeclared_local	7
+A	const.in_noexcept	c++23	undeclared_local	7
+A	const.in_param	c++20	undeclared_local	7
+A	const.in_param	c++23	undeclared_local	7
+A	const.in_plain	c++20	undeclared_local	7
+A	const.in_plain	c++23	undeclared_local	7
+A	const.in_size	c++20	undeclared_local	7
+A	const.in_size	c++23	undeclared_local	7
+A	const.in_targ	c++20	undeclared_local	7
+A	const.in_targ	c++23	undeclared_local	7
+A	const.out_alias	c++20	undeclared_local	7
+A	const.out_alias	c++23	undeclared_local	7
+A	const.out_dlambda	c++20	undeclared_local	7
+A	const.out_dlambda	c++23	undeclared_local	7
+A	declared_only.in_alias	c++20	undeclared_local	7
+A	declared_only.in_alias	c++23	undeclared_local	7
+A	declared_only.in_enum	c++20	unsupported local/closure-owner	7
+A	declared_only.in_enum	c++23	unsupported local/closure-owner	7
+A	declared_only.in_generic	c++20	undeclared_local	7
+A	declared_only.in_generic	c++23	undeclared_local	7
+A	declared_only.in_noexcept	c++20	undeclared_local	7
+A	declared_only.in_noexcept	c++23	undeclared_local	7
+A	declared_only.in_param	c++20	undeclared_local	7
+A	declared_only.in_param	c++23	undeclared_local	7
+A	declared_only.in_plain	c++20	undeclared_local	7
+A	declared_only.in_plain	c++23	undeclared_local	7
+A	declared_only.in_size	c++20	undeclared_local	7
+A	declared_only.in_size	c++23	undeclared_local	7
+A	declared_only.in_targ	c++20	undeclared_local	7
+A	declared_only.in_targ	c++23	undeclared_local	7
+A	declared_only.out_alias	c++20	undeclared_local	7
+A	declared_only.out_alias	c++23	undeclared_local	7
+A	declared_only.out_dlambda	c++20	undeclared_local	7
+A	declared_only.out_dlambda	c++23	undeclared_local	7
+A	declared_only.out_vlatype	c++17	unsupported TypeView/VariableArray	7
+A	declared_only.out_vlatype	c++20	unsupported TypeView/VariableArray	7
+A	declared_only.out_vlatype	c++23	unsupported TypeView/VariableArray	7
+A	declared_only.out_vla	c++17	unsupported TypeView/VariableArray	7
+A	declared_only.out_vla	c++20	unsupported TypeView/VariableArray	7
+A	declared_only.out_vla	c++23	unsupported TypeView/VariableArray	7
+A	explicit_same.in_alias	c++20	undeclared_local	7
+A	explicit_same.in_alias	c++23	undeclared_local	7
+A	explicit_same.in_enum	c++20	unsupported local/closure-owner	7
+A	explicit_same.in_enum	c++23	unsupported local/closure-owner	7
+A	explicit_same.in_generic	c++20	undeclared_local	7
+A	explicit_same.in_generic	c++23	undeclared_local	7
+A	explicit_same.in_noexcept	c++20	undeclared_local	7
+A	explicit_same.in_noexcept	c++23	undeclared_local	7
+A	explicit_same.in_param	c++20	undeclared_local	7
+A	explicit_same.in_param	c++23	undeclared_local	7
+A	explicit_same.in_plain	c++20	undeclared_local	7
+A	explicit_same.in_plain	c++23	undeclared_local	7
+A	explicit_same.in_size	c++20	undeclared_local	7
+A	explicit_same.in_size	c++23	undeclared_local	7
+A	explicit_same.in_targ	c++20	undeclared_local	7
+A	explicit_same.in_targ	c++23	undeclared_local	7
+A	explicit_same.out_alias	c++20	undeclared_local	7
+A	explicit_same.out_alias	c++23	undeclared_local	7
+A	explicit_same.out_dlambda	c++20	undeclared_local	7
+A	explicit_same.out_dlambda	c++23	undeclared_local	7
+A	explicit_same.out_vlatype	c++17	unsupported TypeView/VariableArray	7
+A	explicit_same.out_vlatype	c++20	unsupported TypeView/VariableArray	7
+A	explicit_same.out_vlatype	c++23	unsupported TypeView/VariableArray	7
+A	explicit_same.out_vla	c++17	unsupported TypeView/VariableArray	7
+A	explicit_same.out_vla	c++20	unsupported TypeView/VariableArray	7
+A	explicit_same.out_vla	c++23	unsupported TypeView/VariableArray	7
+A	export.in_alias	c++20	undeclared_local	7
+A	export.in_alias	c++23	undeclared_local	7
+A	export.in_enum	c++20	unsupported local/closure-owner	7
+A	export.in_enum	c++23	unsupported local/closure-owner	7
+A	export.in_generic	c++20	undeclared_local	7
+A	export.in_generic	c++23	undeclared_local	7
+A	export.in_noexcept	c++20	undeclared_local	7
+A	export.in_noexcept	c++23	undeclared_local	7
+A	export.in_param	c++20	undeclared_local	7
+A	export.in_param	c++23	undeclared_local	7
+A	export.in_plain	c++20	undeclared_local	7
+A	export.in_plain	c++23	undeclared_local	7
+A	export.in_size	c++20	undeclared_local	7
+A	export.in_size	c++23	undeclared_local	7
+A	export.in_targ	c++20	undeclared_local	7
+A	export.in_targ	c++23	undeclared_local	7
+A	export.out_alias	c++20	undeclared_local	7
+A	export.out_alias	c++23	undeclared_local	7
+A	export.out_dlambda	c++20	undeclared_local	7
+A	export.out_dlambda	c++23	undeclared_local	7
+A	export.out_vlatype	c++17	unsupported TypeView/VariableArray	7
+A	export.out_vlatype	c++20	unsupported TypeView/VariableArray	7
+A	export.out_vlatype	c++23	unsupported TypeView/VariableArray	7
+A	export.out_vla	c++17	unsupported TypeView/VariableArray	7
+A	export.out_vla	c++20	unsupported TypeView/VariableArray	7
+A	export.out_vla	c++23	unsupported TypeView/VariableArray	7
+A	extern_template.in_alias	c++20	undeclared_local	7
+A	extern_template.in_alias	c++23	undeclared_local	7
+A	extern_template.in_enum	c++20	unsupported local/closure-owner	7
+A	extern_template.in_enum	c++23	unsupported local/closure-owner	7
+A	extern_template.in_generic	c++20	undeclared_local	7
+A	extern_template.in_generic	c++23	undeclared_local	7
+A	extern_template.in_noexcept	c++20	undeclared_local	7
+A	extern_template.in_noexcept	c++23	undeclared_local	7
+A	extern_template.in_param	c++20	undeclared_local	7
+A	extern_template.in_param	c++23	undeclared_local	7
+A	extern_template.in_plain	c++20	undeclared_local	7
+A	extern_template.in_plain	c++23	undeclared_local	7
+A	extern_template.in_size	c++20	undeclared_local	7
+A	extern_template.in_size	c++23	undeclared_local	7
+A	extern_template.in_targ	c++20	undeclared_local	7
+A	extern_template.in_targ	c++23	undeclared_local	7
+A	extern_template.out_alias	c++20	undeclared_local	7
+A	extern_template.out_alias	c++23	undeclared_local	7
+A	extern_template.out_dlambda	c++20	undeclared_local	7
+A	extern_template.out_dlambda	c++23	undeclared_local	7
+A	extern_template.out_vlatype	c++17	unsupported TypeView/VariableArray	7
+A	extern_template.out_vlatype	c++20	unsupported TypeView/VariableArray	7
+A	extern_template.out_vlatype	c++23	unsupported TypeView/VariableArray	7
+A	extern_template.out_vla	c++17	unsupported TypeView/VariableArray	7
+A	extern_template.out_vla	c++20	unsupported TypeView/VariableArray	7
+A	extern_template.out_vla	c++23	unsupported TypeView/VariableArray	7
+A	friend.in_alias	c++20	undeclared_local	7
+A	friend.in_alias	c++23	undeclared_local	7
+A	friend.in_enum	c++20	unsupported local/closure-owner	7
+A	friend.in_enum	c++23	unsupported local/closure-owner	7
+A	friend.in_generic	c++20	undeclared_local	7
+A	friend.in_generic	c++23	undeclared_local	7
+A	friend.in_noexcept	c++20	undeclared_local	7
+A	friend.in_noexcept	c++23	undeclared_local	7
+A	friend.in_param	c++20	undeclared_local	7
+A	friend.in_param	c++23	undeclared_local	7
+A	friend.in_plain	c++20	undeclared_local	7
+A	friend.in_plain	c++23	undeclared_local	7
+A	friend.in_size	c++20	undeclared_local	7
+A	friend.in_size	c++23	undeclared_local	7
+A	friend.in_targ	c++20	undeclared_local	7
+A	friend.in_targ	c++23	undeclared_local	7
+A	friend.out_alias	c++20	undeclared_local	7
+A	friend.out_alias	c++23	undeclared_local	7
+A	friend.out_dlambda	c++20	undeclared_local	7
+A	friend.out_dlambda	c++23	undeclared_local	7
+A	friend.out_vlatype	c++17	unsupported TypeView/VariableArray	7
+A	friend.out_vlatype	c++20	unsupported TypeView/VariableArray	7
+A	friend.out_vlatype	c++23	unsupported TypeView/VariableArray	7
+A	friend.out_vla	c++17	unsupported TypeView/VariableArray	7
+A	friend.out_vla	c++20	unsupported TypeView/VariableArray	7
+A	friend.out_vla	c++23	unsupported TypeView/VariableArray	7
+A	glambda.in_alias	c++20	undeclared_local	7
+A	glambda.in_alias	c++23	undeclared_local	7
+A	glambda.in_enum	c++20	unsupported local/closure-owner	7
+A	glambda.in_enum	c++23	unsupported local/closure-owner	7
+A	glambda.in_generic	c++20	undeclared_local	7
+A	glambda.in_generic	c++23	undeclared_local	7
+A	glambda.in_noexcept	c++20	undeclared_local	7
+A	glambda.in_noexcept	c++23	undeclared_local	7
+A	glambda.in_param	c++20	undeclared_local	7
+A	glambda.in_param	c++23	undeclared_local	7
+A	glambda.in_plain	c++20	undeclared_local	7
+A	glambda.in_plain	c++23	undeclared_local	7
+A	glambda.in_size	c++20	undeclared_local	7
+A	glambda.in_size	c++23	undeclared_local	7
+A	glambda.in_targ	c++20	undeclared_local	7
+A	glambda.in_targ	c++23	undeclared_local	7
+A	glambda.out_alias	c++20	undeclared_local	7
+A	glambda.out_alias	c++23	undeclared_local	7
+A	glambda.out_dlambda	c++20	undeclared_local	7
+A	glambda.out_dlambda	c++23	undeclared_local	7
+A	glambda.out_vlatype	c++17	unsupported TypeView/VariableArray	7
+A	glambda.out_vlatype	c++20	unsupported TypeView/VariableArray	7
+A	glambda.out_vlatype	c++23	unsupported TypeView/VariableArray	7
+A	glambda.out_vla	c++17	unsupported TypeView/VariableArray	7
+A	glambda.out_vla	c++20	unsupported TypeView/VariableArray	7
+A	glambda.out_vla	c++23	unsupported TypeView/VariableArray	7
+A	never.in_alias	c++20	undeclared_local	7
+A	never.in_alias	c++23	undeclared_local	7
+A	never.in_enum	c++20	unsupported local/closure-owner	7
+A	never.in_enum	c++23	unsupported local/closure-owner	7
+A	never.in_generic	c++20	undeclared_local	7
+A	never.in_generic	c++23	undeclared_local	7
+A	never.in_noexcept	c++20	undeclared_local	7
+A	never.in_noexcept	c++23	undeclared_local	7
+A	never.in_param	c++20	undeclared_local	7
+A	never.in_param	c++23	undeclared_local	7
+A	never.in_plain	c++20	undeclared_local	7
+A	never.in_plain	c++23	undeclared_local	7
+A	never.in_size	c++20	undeclared_local	7
+A	never.in_size	c++23	undeclared_local	7
+A	never.in_targ	c++20	undeclared_local	7
+A	never.in_targ	c++23	undeclared_local	7
+A	never.out_alias	c++20	undeclared_local	7
+A	never.out_alias	c++23	undeclared_local	7
+A	never.out_dlambda	c++20	undeclared_local	7
+A	never.out_dlambda	c++23	undeclared_local	7
+A	never.out_vlatype	c++17	unsupported TypeView/VariableArray	7
+A	never.out_vlatype	c++20	unsupported TypeView/VariableArray	7
+A	never.out_vlatype	c++23	unsupported TypeView/VariableArray	7
+A	never.out_vla	c++17	unsupported TypeView/VariableArray	7
+A	never.out_vla	c++20	unsupported TypeView/VariableArray	7
+A	never.out_vla	c++23	unsupported TypeView/VariableArray	7
+A	other_file_dep.in_alias	c++20	undeclared_local	7
+A	other_file_dep.in_alias	c++23	undeclared_local	7
+A	other_file_dep.in_enum	c++20	unsupported local/closure-owner	7
+A	other_file_dep.in_enum	c++23	unsupported local/closure-owner	7
+A	other_file_dep.in_generic	c++20	undeclared_local	7
+A	other_file_dep.in_generic	c++23	undeclared_local	7
+A	other_file_dep.in_noexcept	c++20	undeclared_local	7
+A	other_file_dep.in_noexcept	c++23	undeclared_local	7
+A	other_file_dep.in_param	c++20	undeclared_local	7
+A	other_file_dep.in_param	c++23	undeclared_local	7
+A	other_file_dep.in_plain	c++20	undeclared_local	7
+A	other_file_dep.in_plain	c++23	undeclared_local	7
+A	other_file_dep.in_size	c++20	undeclared_local	7
+A	other_file_dep.in_size	c++23	undeclared_local	7
+A	other_file_dep.in_targ	c++20	undeclared_local	7
+A	other_file_dep.in_targ	c++23	undeclared_local	7
+A	other_file_dep.out_alias	c++20	undeclared_local	7
+A	other_file_dep.out_alias	c++23	undeclared_local	7
+A	other_file_dep.out_dlambda	c++20	undeclared_local	7
+A	other_file_dep.out_dlambda	c++23	undeclared_local	7
+A	other_file_dep.out_vlatype	c++17	unsupported TypeView/VariableArray	7
+A	other_file_dep.out_vlatype	c++20	unsupported TypeView/VariableArray	7
+A	other_file_dep.out_vlatype	c++23	unsupported TypeView/VariableArray	7
+A	other_file_dep.out_vla	c++17	unsupported TypeView/VariableArray	7
+A	other_file_dep.out_vla	c++20	unsupported TypeView/VariableArray	7
+A	other_file_dep.out_vla	c++23	unsupported TypeView/VariableArray	7
+A	other_file.in_alias	c++20	undeclared_local	7
+A	other_file.in_alias	c++23	undeclared_local	7
+A	other_file.in_enum	c++20	unsupported local/closure-owner	7
+A	other_file.in_enum	c++23	unsupported local/closure-owner	7
+A	other_file.in_generic	c++20	undeclared_local	7
+A	other_file.in_generic	c++23	undeclared_local	7
+A	other_file.in_noexcept	c++20	undeclared_local	7
+A	other_file.in_noexcept	c++23	undeclared_local	7
+A	other_file.in_param	c++20	undeclared_local	7
+A	other_file.in_param	c++23	undeclared_local	7
+A	other_file.in_plain	c++20	undeclared_local	7
+A	other_file.in_plain	c++23	undeclared_local	7
+A	other_file.in_size	c++20	undeclared_local	7
+A	other_file.in_size	c++23	undeclared_local	7
+A	other_file.in_targ	c++20	undeclared_local	7
+A	other_file.in_targ	c++23	undeclared_local	7
+A	other_file.out_alias	c++20	undeclared_local	7
+A	other_file.out_alias	c++23	undeclared_local	7
+A	other_file.out_dlambda	c++20	undeclared_local	7
+A	other_file.out_dlambda	c++23	undeclared_local	7
+A	other_file.out_vlatype	c++17	unsupported TypeView/VariableArray	7
+A	other_file.out_vlatype	c++20	unsupported TypeView/VariableArray	7
+A	other_file.out_vlatype	c++23	unsupported TypeView/VariableArray	7
+A	other_file.out_vla	c++17	unsupported TypeView/VariableArray	7
+A	other_file.out_vla	c++20	unsupported TypeView/VariableArray	7
+A	other_file.out_vla	c++23	unsupported TypeView/VariableArray	7
+A	same.in_alias	c++20	undeclared_local	7
+A	same.in_alias	c++23	undeclared_local	7
+A	same.in_enum	c++20	unsupported local/closure-owner	7
+A	same.in_enum	c++23	unsupported local/closure-owner	7
+A	same.in_generic	c++20	undeclared_local	7
+A	same.in_generic	c++23	undeclared_local	7
+A	same.in_noexcept	c++20	undeclared_local	7
+A	same.in_noexcept	c++23	undeclared_local	7
+A	same.in_param	c++20	undeclared_local	7
+A	same.in_param	c++23	undeclared_local	7
+A	same.in_plain	c++20	undeclared_local	7
+A	same.in_plain	c++23	undeclared_local	7
+A	same.in_size	c++20	undeclared_local	7
+A	same.in_size	c++23	undeclared_local	7
+A	same.in_targ	c++20	undeclared_local	7
+A	same.in_targ	c++23	undeclared_local	7
+A	same.out_alias	c++20	undeclared_local	7
+A	same.out_alias	c++23	undeclared_local	7
+A	same.out_dlambda	c++20	undeclared_local	7
+A	same.out_dlambda	c++23	undeclared_local	7
+A	same.out_vlatype	c++17	unsupported TypeView/VariableArray	7
+A	same.out_vlatype	c++20	unsupported TypeView/VariableArray	7
+A	same.out_vlatype	c++23	unsupported TypeView/VariableArray	7
+A	same.out_vla	c++17	unsupported TypeView/VariableArray	7
+A	same.out_vla	c++20	unsupported TypeView/VariableArray	7
+A	same.out_vla	c++23	unsupported TypeView/VariableArray	7
+A	static_member.in_alias	c++20	undeclared_local	7
+A	static_member.in_alias	c++23	undeclared_local	7
+A	static_member.in_enum	c++20	unsupported local/closure-owner	7
+A	static_member.in_enum	c++23	unsupported local/closure-owner	7
+A	static_member.in_generic	c++20	undeclared_local	7
+A	static_member.in_generic	c++23	undeclared_local	7
+A	static_member.in_noexcept	c++20	undeclared_local	7
+A	static_member.in_noexcept	c++23	undeclared_local	7
+A	static_member.in_param	c++20	undeclared_local	7
+A	static_member.in_param	c++23	undeclared_local	7
+A	static_member.in_plain	c++20	undeclared_local	7
+A	static_member.in_plain	c++23	undeclared_local	7
+A	static_member.in_size	c++20	undeclared_local	7
+A	static_member.in_size	c++23	undeclared_local	7
+A	static_member.in_targ	c++20	undeclared_local	7
+A	static_member.in_targ	c++23	undeclared_local	7
+A	static_member.out_alias	c++20	undeclared_local	7
+A	static_member.out_alias	c++23	undeclared_local	7
+A	static_member.out_dlambda	c++20	undeclared_local	7
+A	static_member.out_dlambda	c++23	undeclared_local	7
+A	static_member.out_vlatype	c++17	unsupported TypeView/VariableArray	7
+A	static_member.out_vlatype	c++20	unsupported TypeView/VariableArray	7
+A	static_member.out_vlatype	c++23	unsupported TypeView/VariableArray	7
+A	static_member.out_vla	c++17	unsupported TypeView/VariableArray	7
+A	static_member.out_vla	c++20	unsupported TypeView/VariableArray	7
+A	static_member.out_vla	c++23	unsupported TypeView/VariableArray	7
+A	two_step.in_alias	c++20	undeclared_local	7
+A	two_step.in_alias	c++23	undeclared_local	7
+A	two_step.in_enum	c++20	unsupported local/closure-owner	7
+A	two_step.in_enum	c++23	unsupported local/closure-owner	7
+A	two_step.in_generic	c++20	undeclared_local	7
+A	two_step.in_generic	c++23	undeclared_local	7
+A	two_step.in_noexcept	c++20	undeclared_local	7
+A	two_step.in_noexcept	c++23	undeclared_local	7
+A	two_step.in_param	c++20	undeclared_local	7
+A	two_step.in_param	c++23	undeclared_local	7
+A	two_step.in_plain	c++20	undeclared_local	7
+A	two_step.in_plain	c++23	undeclared_local	7
+A	two_step.in_size	c++20	undeclared_local	7
+A	two_step.in_size	c++23	undeclared_local	7
+A	two_step.in_targ	c++20	undeclared_local	7
+A	two_step.in_targ	c++23	undeclared_local	7
+A	two_step.out_alias	c++20	undeclared_local	7
+A	two_step.out_alias	c++23	undeclared_local	7
+A	two_step.out_dlambda	c++20	undeclared_local	7
+A	two_step.out_dlambda	c++23	undeclared_local	7
+A	two_step.out_vlatype	c++17	unsupported TypeView/VariableArray	7
+A	two_step.out_vlatype	c++20	unsupported TypeView/VariableArray	7
+A	two_step.out_vlatype	c++23	unsupported TypeView/VariableArray	7
+A	two_step.out_vla	c++17	unsupported TypeView/VariableArray	7
+A	two_step.out_vla	c++20	unsupported TypeView/VariableArray	7
+A	two_step.out_vla	c++23	unsupported TypeView/VariableArray	7
+A	two_types.in_alias	c++20	undeclared_local	7
+A	two_types.in_alias	c++23	undeclared_local	7
+A	two_types.in_enum	c++20	unsupported local/closure-owner	7
+A	two_types.in_enum	c++23	unsupported local/closure-owner	7
+A	two_types.in_generic	c++20	undeclared_local	7
+A	two_types.in_generic	c++23	undeclared_local	7
+A	two_types.in_noexcept	c++20	undeclared_local	7
+A	two_types.in_noexcept	c++23	undeclared_local	7
+A	two_types.in_param	c++20	undeclared_local	7
+A	two_types.in_param	c++23	undeclared_local	7
+A	two_types.in_plain	c++20	undeclared_local	7
+A	two_types.in_plain	c++23	undeclared_local	7
+A	two_types.in_size	c++20	undeclared_local	7
+A	two_types.in_size	c++23	undeclared_local	7
+A	two_types.in_targ	c++20	undeclared_local	7
+A	two_types.in_targ	c++23	undeclared_local	7
+A	two_types.out_alias	c++20	undeclared_local	7
+A	two_types.out_alias	c++23	undeclared_local	7
+A	two_types.out_dlambda	c++20	undeclared_local	7
+A	two_types.out_dlambda	c++23	undeclared_local	7
+A	two_types.out_vlatype	c++17	unsupported TypeView/VariableArray	7
+A	two_types.out_vlatype	c++20	unsupported TypeView/VariableArray	7
+A	two_types.out_vlatype	c++23	unsupported TypeView/VariableArray	7
+A	two_types.out_vla	c++17	unsupported TypeView/VariableArray	7
+A	two_types.out_vla	c++20	unsupported TypeView/VariableArray	7
+A	two_types.out_vla	c++23	unsupported TypeView/VariableArray	7
+A	uneval_auto.in_alias	c++20	undeclared_local	7
+A	uneval_auto.in_alias	c++23	undeclared_local	7
+A	uneval_auto.in_enum	c++20	unsupported local/closure-owner	7
+A	uneval_auto.in_enum	c++23	unsupported local/closure-owner	7
+A	uneval_auto.in_generic	c++20	undeclared_local	7
+A	uneval_auto.in_generic	c++23	undeclared_local	7
+A	uneval_auto.in_noexcept	c++20	undeclared_local	7
+A	uneval_auto.in_noexcept	c++23	undeclared_local	7
+A	uneval_auto.in_param	c++20	undeclared_local	7
+A	uneval_auto.in_param	c++23	undeclared_local	7
+A	uneval_auto.in_plain	c++20	undeclared_local	7
+A	uneval_auto.in_plain	c++23	undeclared_local	7
+A	uneval_auto.in_size	c++20	undeclared_local	7
+A	uneval_auto.in_size	c++23	undeclared_local	7
+A	uneval_auto.in_targ	c++20	undeclared_local	7
+A	uneval_auto.in_targ	c++23	undeclared_local	7
+A	uneval_auto.out_alias	c++20	undeclared_local	7
+A	uneval_auto.out_alias	c++23	undeclared_local	7
+A	uneval_auto.out_dlambda	c++20	undeclared_local	7
+A	uneval_auto.out_dlambda	c++23	undeclared_local	7
+A	uneval_auto.out_vlatype	c++17	unsupported TypeView/VariableArray	7
+A	uneval_auto.out_vlatype	c++20	unsupported TypeView/VariableArray	7
+A	uneval_auto.out_vlatype	c++23	unsupported TypeView/VariableArray	7
+A	uneval_auto.out_vla	c++17	unsupported TypeView/VariableArray	7
+A	uneval_auto.out_vla	c++20	unsupported TypeView/VariableArray	7
+A	uneval_auto.out_vla	c++23	unsupported TypeView/VariableArray	7
+A	uneval.in_alias	c++20	undeclared_local	7
+A	uneval.in_alias	c++23	undeclared_local	7
+A	uneval.in_enum	c++20	unsupported local/closure-owner	7
+A	uneval.in_enum	c++23	unsupported local/closure-owner	7
+A	uneval.in_generic	c++20	undeclared_local	7
+A	uneval.in_generic	c++23	undeclared_local	7
+A	uneval.in_noexcept	c++20	undeclared_local	7
+A	uneval.in_noexcept	c++23	undeclared_local	7
+A	uneval.in_param	c++20	undeclared_local	7
+A	uneval.in_param	c++23	undeclared_local	7
+A	uneval.in_plain	c++20	undeclared_local	7
+A	uneval.in_plain	c++23	undeclared_local	7
+A	uneval.in_size	c++20	undeclared_local	7
+A	uneval.in_size	c++23	undeclared_local	7
+A	uneval.in_targ	c++20	undeclared_local	7
+A	uneval.in_targ	c++23	undeclared_local	7
+A	uneval.out_alias	c++20	undeclared_local	7
+A	uneval.out_alias	c++23	undeclared_local	7
+A	uneval.out_dlambda	c++20	undeclared_local	7
+A	uneval.out_dlambda	c++23	undeclared_local	7
+A	uneval.out_vlatype	c++17	unsupported TypeView/VariableArray	7
+A	uneval.out_vlatype	c++20	unsupported TypeView/VariableArray	7
+A	uneval.out_vlatype	c++23	unsupported TypeView/VariableArray	7
+A	uneval.out_vla	c++17	unsupported TypeView/VariableArray	7
+A	uneval.out_vla	c++20	unsupported TypeView/VariableArray	7
+A	uneval.out_vla	c++23	unsupported TypeView/VariableArray	7
+E	const_bound.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	const_bound.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	const_bound.out_dtor	c++23	unsupported local/deferred-exception-spec	7
+E	const_case.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	const_case.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	const_case.out_dtor	c++23	unsupported local/deferred-exception-spec	7
+E	const_if.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	const_if.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	const_if.out_dtor	c++23	unsupported local/deferred-exception-spec	7
+E	const_targ.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	const_targ.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	const_targ.out_dtor	c++23	unsupported local/deferred-exception-spec	7
+E	const_vartmpl.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	const_vartmpl.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	const_vartmpl.out_dtor	c++23	unsupported local/deferred-exception-spec	7
+E	const.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	const.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	const.out_dtor	c++23	unsupported local/deferred-exception-spec	7
+E	declared_only.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	declared_only.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	declared_only.out_dtor	c++23	unsupported local/deferred-exception-spec	7
+E	explicit_same.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	explicit_same.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	explicit_same.out_dtor	c++23	unsupported local/deferred-exception-spec	7
+E	export.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	export.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	export.out_dtor	c++23	unsupported local/deferred-exception-spec	7
+E	extern_template.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	extern_template.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	extern_template.out_dtor	c++23	unsupported local/deferred-exception-spec	7
+E	friend.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	friend.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	friend.out_dtor	c++23	unsupported local/deferred-exception-spec	7
+E	glambda.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	glambda.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	glambda.out_dtor	c++23	unsupported local/deferred-exception-spec	7
+E	member.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	member.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	member.out_dtor	c++23	unsupported local/deferred-exception-spec	7
+E	other_file_dep.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	other_file_dep.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	other_file_dep.out_dtor	c++23	unsupported local/deferred-exception-spec	7
+E	other_file.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	other_file.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	other_file.out_dtor	c++23	unsupported local/deferred-exception-spec	7
+E	same.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	same.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	same.out_dtor	c++23	unsupported local/deferred-exception-spec	7
+E	static_member.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	static_member.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	static_member.out_dtor	c++23	unsupported local/deferred-exception-spec	7
+E	two_step.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	two_step.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	two_step.out_dtor	c++23	unsupported local/deferred-exception-spec	7
+E	two_types.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	two_types.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	two_types.out_dtor	c++23	unsupported local/deferred-exception-spec	7
+E	uneval_auto.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	uneval_auto.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	uneval_auto.out_dtor	c++23	unsupported local/deferred-exception-spec	7
+E	uneval.out_dtor	c++17	unsupported local/deferred-exception-spec	7
+E	uneval.out_dtor	c++20	unsupported local/deferred-exception-spec	7
+E	uneval.out_dtor	c++23	unsupported local/deferred-exception-spec	7
