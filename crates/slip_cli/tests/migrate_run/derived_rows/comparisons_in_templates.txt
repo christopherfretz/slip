@@ -4,8 +4,10 @@ front end's WP-5557): in an instantiation a defaulted comparison finds the
 operators of its members by argument-dependent lookup only, and the unqualified
 lookup from its `= default` is missing. So it does not see the function that the
 directive finds in the destination. Both images have the same wrong selection,
-and no row can differ. Without a template and a generic lambda the selection is
-right, and the program is refused (`defaulted_in_types.txt`).
+and no row can differ. These are the places we hold programs for, not all there
+are: any defaulted comparison inside a template instantiation is suspect until the
+pin holds the front end's WP-5557. The same lambdas outside a template and not
+generic are refused (`defaulted_in_types.txt`).
 A name says where the lambda stands; `generic_`: the lambda is generic, in no
 template or in one; `member_`: a member function of the local class compares.
 In an enumerator and in an array bound g++ 14 and clang++ 19 give 7 and then 50.

@@ -7,7 +7,7 @@
 //! The right side is what the kept streams wrote (`Walk::hold_body`,
 //! `Walk::hold_expr`).
 
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, Defaulted};
 use slip_kiln::kiln::ast::{Ast, DeclId, ExprId};
 
 use crate::walk::{FastMap, Hold, Walk};
@@ -101,6 +101,12 @@ const CONTEXTS: usize = 4096;
 /// has none: where the constructor has a default argument Kiln gives it an
 /// expression without source, which nothing evaluates
 /// (`kiln_sema/src/templ/ctad.rs`, `guide_default_placeholder`).
+///
+/// The variables of a body that the front end writes itself, a defaulted
+/// comparison's, are a part of that body and not one more. They can be all
+/// there is of it: in an unevaluated operand Kiln builds the body for the
+/// exception specification alone and drops it
+/// (`kiln_sema/src/class/compare/synth.rs`, `resolve_cmp_exc`).
 fn each(ast: &Ast, mut f: impl FnMut(Body, Hold)) {
     for d in ast.decls.ids() {
         let mut expr = |part, x: ExprId| f(Body { decl: d, part }, Hold::Expr(x));
@@ -118,7 +124,9 @@ fn each(ast: &Ast, mut f: impl FnMut(Body, Hold)) {
         } else if let Some(x) = ast.decls.field(d).and_then(|p| p.init) {
             expr(Part::MemberInit, x);
         } else if let Some(x) = ast.decls.var(d).and_then(|p| p.init) {
-            expr(Part::VarInit, x);
+            if !ast.decls.get(d).ctx().is_some_and(|f| synthesised(ast, f)) {
+                expr(Part::VarInit, x);
+            }
         } else if let Some(x) = ast.decls.enumerator(d).and_then(|p| p.init) {
             expr(Part::Enumerator, x);
         } else if let Some(l) = ast.decls.record(d).and_then(|r| r.lambda)
@@ -129,6 +137,11 @@ fn each(ast: &Ast, mut f: impl FnMut(Body, Hold)) {
             }
         }
     }
+}
+
+/// The front end writes `f`'s body itself: `f` is defaulted.
+fn synthesised(ast: &Ast, f: DeclId) -> bool {
+    ast.decls.function(f).is_some_and(|f| f.spec.defaulted() != Defaulted::No)
 }
 
 /// `f` is a deduction guide the front end made from a constructor.
@@ -321,6 +334,36 @@ mod tests {
                 "template<class T> thread_local M<T> v;\nint g() { return v<int>.v; }",
                 "template<template<class> class C> inline C v;\n\
                  template<class T = int> struct D : M<T> { };\nint g() { return v<D>.v; }",
+            ] {
+                let ((), out) = read(&format!("{HEAD}{src}"), std, |_| ());
+                assert_eq!(held(&out), Held::default(), "{std}: {src}");
+            }
+        }
+    }
+
+    // In an unevaluated operand Kiln builds the body of a defaulted comparison
+    // for its exception specification and drops it; the variables it declared
+    // stay in the arena, also when the comparison is defined afterwards.
+    #[test]
+    fn a_dropped_body_of_a_comparison_leaves_no_body() {
+        const HEAD: &str = "namespace std { struct strong_ordering { signed char v; \
+             static const strong_ordering less, equal, equivalent, greater; }; \
+             constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, \
+             strong_ordering::equivalent{0}, strong_ordering::greater{1}; \
+             constexpr bool operator<(strong_ordering a, int) { return a.v < 0; } \
+             constexpr bool operator!=(strong_ordering a, int) { return a.v != 0; } }\n\
+             struct I { int i; auto operator<=>(const I&) const = default; };\n\
+             struct A { int i[3]; bool operator==(const A&) const = default; };\n";
+        for std in ["c++20", "c++23"] {
+            for src in [
+                "using R = decltype(I{} <=> I{});",
+                "constexpr bool n = noexcept(A{} == A{});",
+                "using R = decltype(I{} <=> I{});\nint g() { return I{1} < I{2} ? 7 : 50; }",
+                "using R = decltype(A{} == A{});\nint g() { return A{} == A{} ? 7 : 50; }",
+                "template<class T> struct T1 { T i; auto operator<=>(const T1&) const = default; };\n\
+                 using R = decltype(T1<int>{} <=> T1<int>{});",
+                "int g() { struct L { I i, k[2]; bool operator==(const L&) const = default; };\n\
+                 return noexcept(L{} == L{}) ? 7 : 50; }",
             ] {
                 let ((), out) = read(&format!("{HEAD}{src}"), std, |_| ());
                 assert_eq!(held(&out), Held::default(), "{std}: {src}");

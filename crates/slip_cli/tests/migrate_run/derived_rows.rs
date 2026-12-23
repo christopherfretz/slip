@@ -353,17 +353,29 @@ fn a_defaulted_comparison_in_a_lambda_in_a_type_rejects() {
     check("defaulted", fixture, |p| if p.name.contains("_same_") { moved(p) } else { kept(p) });
 }
 
+/// The programs `_same_` of a fixture move, and nothing of them is
+/// incomplete; the others stay.
+fn check_complete(tag: &str, fixture: &str) {
+    let same = |p: &Program<'_>| p.name.contains("_same_");
+    check(tag, fixture, |p| if same(p) { moved(p) } else { kept(p) });
+    let root = test_root(&format!("wp609-{tag}-causes"));
+    for p in programs(fixture).iter().filter(|p| same(p)) {
+        assert_eq!(causes(&root, p), Vec::<String>::new(), "{}", p.name);
+    }
+}
+
 /// The constructor call that Kiln adds to an instantiated variable: the class
 /// says what it does, and the call makes no unit incomplete.
 #[test]
 fn an_initialiser_added_on_use_is_compared_in_its_class() {
-    let fixture = include_str!("derived_rows/added_initialisers.txt");
-    let same = |p: &Program<'_>| p.name.contains("_same_");
-    check("added", fixture, |p| if same(p) { moved(p) } else { kept(p) });
-    let root = test_root("wp609-added-causes");
-    for p in programs(fixture).iter().filter(|p| same(p)) {
-        assert_eq!(causes(&root, p), Vec::<String>::new(), "{}", p.name);
-    }
+    check_complete("added", include_str!("derived_rows/added_initialisers.txt"));
+}
+
+/// What is left of a defaulted comparison that only an unevaluated operand
+/// uses makes no unit incomplete either.
+#[test]
+fn a_dropped_body_of_a_comparison_makes_nothing_incomplete() {
+    check_complete("dropped", include_str!("derived_rows/dropped_comparisons.txt"));
 }
 
 /// Published wrong by the site ladders only, before WP-609.
@@ -422,7 +434,8 @@ fn a_template_outside_that_finds_more_is_refused() {
 }
 
 /// Images that no row stops: the strings are a stated limit of verify; in the
-/// templates the front end selects another function than the compilers.
+/// templates the front end selects another function than the compilers, in
+/// more places than these programs have.
 #[test]
 fn known_wrong_publications() {
     check("documented", include_str!("derived_rows/documented_strings.txt"), changed);

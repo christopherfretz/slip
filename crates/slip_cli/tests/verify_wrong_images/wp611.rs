@@ -567,6 +567,28 @@ fn wp611_an_initialiser_added_on_use() {
     }
 }
 
+/// One function with C linkage, and a default argument in each of two
+/// namespaces: the function has one unit, which writes one of them. The
+/// other is in no unit, so an image that changes it is refused, and so is the
+/// right twin.
+#[test]
+fn wp611_known_loss_a_default_argument_in_a_second_namespace() {
+    let uses = "namespace a { extern \"C\" int c(int = 5); }
+namespace b { extern \"C\" int c(int = (sizeof(f(target::E{}, 0)) == 1 ? 7 : 50)); }
+extern \"C\" int c(int x) { return x; }
+int g() { return b::c(); }";
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (function, after) in [("f", 50), ("k", 7)] {
+            let r = moved(standard, "second-default", uses, function, (7, after));
+            assert_eq!((r.verdict.as_str(), r.tier.0), ("not_verified", 0), "{function}: {r:?}");
+            assert!(
+                r.causes.iter().any(|(cause, _)| cause.contains("body-unheld")),
+                "{function}: {r:?}"
+            );
+        }
+    }
+}
+
 /// The other places a lambda can stand in, with its value used: the user's
 /// own stream has the lambda, or the value the front end kept of it, and the
 /// user has a row of its own.

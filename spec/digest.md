@@ -324,7 +324,9 @@ goes over every declaration of Kiln's arena, not over the units or over
 what the walk visited, and counts each body that no kept stream wrote
 ("Wrote is exact" above). It is 0 over every fixture. Where it is not 0,
 `<order>` is indeterminate for `digest/body-unheld`, and no tier accepts
-that cause: a body without a unit fails closed in production.
+that cause: a body without a unit fails closed in production. A count of 0 says
+that every body is compared, not that the front end selected in it what the
+compilers select: a selection that is wrong in both images is no difference.
 `digest.bodies.twice` counts the bodies written more often than there are
 declarations that hold them (Kiln gives an instantiation its pattern's
 expression where nothing in it depends on the arguments, so one expression
@@ -350,12 +352,17 @@ it; `digest.bodies.unnumbered` counts it. There are two kinds of place:
   units. The unit that has the array is **not** indeterminate, and an image is
   accepted without this body compared.
 
-Two things the front end keeps where a body stands are not written:
+Three things the front end keeps where a body stands are not written:
 
 - An implicit deduction guide's default argument is a placeholder without a
   source expression: overload resolution reads that it is there and never its
   value, and a call evaluates the constructor's own default argument, which has
   its own `default_argument` unit. It is no body and is not counted.
+- A defaulted comparison needed in an unevaluated operand only: Kiln builds its
+  body to read the exception specification from it and drops the body, and the
+  variables it declared stay in the arena. The specification has its own unit. A
+  defaulted function has no variable in source, so its variables count as a part
+  of its body and never alone.
 - The constructor call Kiln adds to an instantiated variable whose pattern has no
   initialiser (`template<class T> A<T> v;`, a static data member of a class
   template) is decided by the variable's type and the units of its class, and
