@@ -288,20 +288,32 @@ fn a_file_beside_the_mover(name: &str, other: &str, flags: &[&str], standards: &
     }
 }
 
-/// What a run does today, not what it should do. Verify has no account of
-/// a `using enum` in a function template, and `<compare>` has one. WP-620
-/// changes this test: with it the image is published with ladders too.
+/// Verify compares a `using enum` in a function template since WP-620, so a
+/// file with one no longer holds back the image. `<compare>` has one.
 #[test]
-fn wp571_a_using_enum_in_a_template_holds_back_the_image() {
+fn wp571_a_using_enum_in_a_template_beside_the_mover_is_published() {
     let other = "enum class E { a, b };\n\
                  template <class T> int item(T) { using enum E; return int(a); }\n";
-    a_file_beside_the_mover("using-enum", other, &[], &[("c++20", true), ("c++23", true)]);
+    a_file_beside_the_mover("using-enum", other, &[], &[("c++20", false), ("c++23", false)]);
+}
+
+/// What a run does today, not what it should do. Verify has no account of a
+/// lambda in a `static_assert` at namespace scope (`unsupported
+/// local/closure-owner`), at C++17 already. The row is equal before and after,
+/// `b.cpp` has no edit, and the whole image is withheld. WP-643 is to let
+/// verify read the unit; WP-616 is to stop a row that is equal before and
+/// after from withholding a run.
+#[test]
+fn wp571_a_lambda_in_a_static_assert_holds_back_the_image() {
+    let other = "static_assert([] { return 4; }() == 4);\n";
+    let standards = [("c++17", true), ("c++20", true), ("c++23", true)];
+    a_file_beside_the_mover("static-assert", other, &[], &standards);
 }
 
 /// What a run does today, not what it should do: from C++20 on a file that
-/// includes `<vector>` of libstdc++ holds back every image. WP-620 does not change this
-/// test. Substitution records are left that verify cannot resolve, and
-/// WP-619, after WP-631, is to treat them.
+/// includes `<vector>` of libstdc++ holds back every image, also since WP-620.
+/// Substitution records are left that verify cannot resolve, and WP-619, after
+/// WP-631, is to treat them.
 #[test]
 fn wp571_a_standard_header_holds_back_the_image() {
     let other = "#include <vector>\nint other() { return 1; }\n";
@@ -331,8 +343,7 @@ fn wp571_a_libcxx_header_holds_back_the_image_at_cxx17() {
 /// verify's state of the reader (`spec/verify.md` §7), not its tier.
 #[test]
 fn wp571_a_withheld_run_names_its_readers() {
-    let held = "enum class E { a, b };\n\
-                template <class T> int item(T) { using enum E; return int(a); }\n";
+    let held = "static_assert([] { return 4; }() == 4);\n";
     let extra = [("d.cpp", held), ("a.cpp", "int third() { return 1; }\n"), ("b.cpp", held)];
     let run = migrate("wp571-names", MOVES, &extra, "", LADDERS, None);
     run.withheld("names");

@@ -170,6 +170,9 @@ pub(crate) struct LocalState {
     /// Per function and Kiln local index, the one variable that has it, or
     /// `None` when several do ([`key_outer`]); built on first use.
     local_indices: Option<crate::walk::FastMap<(DeclId, u32), Option<DeclId>>>,
+    /// Where the declarations with a `using-decl` row stand
+    /// (`operands::unnamed_using_enum`).
+    pub(crate) named_using_enums: Option<HashSet<slip_kiln::kiln::source::Loc>>,
     /// Tests only: each local type the walk declared in place, with its
     /// owner, in the order written.
     #[cfg(test)]
@@ -1040,7 +1043,8 @@ fn direct_param(w: &Walk<'_>, o: DeclId, d: DeclId) -> Option<u64> {
 /// `static_assert`, a `consteval` block, a template parameter and a
 /// lifetime-extended temporary their stream, with no ordinal (§9, §5.2
 /// "parent"); a typedef or alias its ordinal and stream; a
-/// using-declaration, using-directive or empty declaration nothing. A local class, enumeration or closure type
+/// using-declaration, using-directive or empty declaration nothing; a
+/// `using enum` a `ref` to the enumeration. A local class, enumeration or closure type
 /// its number and its stream ([`local_type`]); a member of one its key
 /// and its stream ([`member`]). A kind §2.4 does not name is
 /// `Unaccounted`.
@@ -1087,7 +1091,18 @@ pub(crate) fn write_decl(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         DeclKind::Using | DeclKind::UnresolvedUsingValue | DeclKind::UnresolvedUsingTypename => {
             crate::own_spelling::using_qualifier(w, s, d);
         }
-        DeclKind::UsingEnum => crate::own_spelling::using_enum(w, s, d),
+        // The enumeration whose enumerators it declares here, as at any
+        // other scope (`Walk::decl_data`), then its qualifier.
+        DeclKind::UsingEnum => {
+            match ast.using_target(d) {
+                Some(t) => w.write_ref(s, t),
+                None => {
+                    s.uv(crate::refs::REF_NONE)
+                        .indeterminate(Cause::Unaccounted("DeclNode/data-target"));
+                }
+            }
+            crate::own_spelling::using_enum(w, s, d);
+        }
         DeclKind::NamespaceAlias
         | DeclKind::UsingShadow
         | DeclKind::ConstructorUsingShadow

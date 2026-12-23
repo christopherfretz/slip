@@ -117,7 +117,10 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
     (
         "ColdDeclData.decl_qualifier",
         "value",
-        Ledger("a declaration's own written qualifier (Kiln WP-3690/3721); T2 for its qualifier"),
+        Ledger(
+            "a declaration's own written qualifier (Kiln WP-3690/3721); T2 for its qualifier; a \
+             `using enum`'s is read (own_spelling::using_enum)",
+        ),
     ),
     (
         "ColdDeclData.friend_spec_locs",
@@ -140,7 +143,10 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
     (
         "kiln_ast::decl::ColdDeclData",
         "decl_qualifier",
-        Ledger("a declaration's own written qualifier (Kiln WP-3690/3721); T2 for its qualifier"),
+        Ledger(
+            "a declaration's own written qualifier (Kiln WP-3690/3721); T2 for its qualifier; a \
+             `using enum`'s is read (own_spelling::using_enum)",
+        ),
     ),
     (
         "kiln_ast::decl::ColdDeclData",
