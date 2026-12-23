@@ -298,6 +298,16 @@ fn wp571_a_using_enum_in_a_template_holds_back_the_image() {
     a_file_beside_the_mover("using-enum", other, &[], &[("c++20", true), ("c++23", true)]);
 }
 
+/// What a run does today, not what it should do. Verify has no account of a
+/// lambda in a `static_assert` at namespace scope (`unsupported
+/// local/closure-owner`), at C++17 already.
+#[test]
+fn wp571_a_lambda_in_a_static_assert_holds_back_the_image() {
+    let other = "static_assert([] { return 4; }() == 4);\n";
+    let standards = [("c++17", true), ("c++20", true), ("c++23", true)];
+    a_file_beside_the_mover("static-assert", other, &[], &standards);
+}
+
 /// What a run does today, not what it should do: from C++20 on a file that
 /// includes `<vector>` of libstdc++ holds back every image. WP-620 does not change this
 /// test. Substitution records are left that verify cannot resolve, and

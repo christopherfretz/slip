@@ -20,6 +20,12 @@ fn run(tag: &str, files: &[(&str, &str)], options: &[&str]) -> Given {
 
 /// What the run gives, and the pins of its first round.
 fn run_and_pins(tag: &str, files: &[(&str, &str)], options: &[&str]) -> (Given, Option<u64>) {
+    let (given, summary) = run_and_summary(tag, files, options);
+    (given, get_u64(&rounds_of(&summary)[0], "pins_added"))
+}
+
+/// What the run gives, and its summary.
+fn run_and_summary(tag: &str, files: &[(&str, &str)], options: &[&str]) -> (Given, Value) {
     let mut all = vec![("dep/dep.h", DEP)];
     all.extend(files);
     let is_source = |f: &&str| Path::new(f).extension().is_some_and(|e| e == "cpp");
@@ -33,8 +39,7 @@ fn run_and_pins(tag: &str, files: &[(&str, &str)], options: &[&str]) -> (Given, 
         .map(|l| l[1..].to_owned())
         .collect();
     let verdict = get_str(&report, "verdict").unwrap_or("no image").to_owned();
-    let pins = get_u64(&rounds_of(&summary)[0], "pins_added");
-    ((get_str(&summary, "stop_reason").unwrap().to_owned(), verdict, lines), pins)
+    ((get_str(&summary, "stop_reason").unwrap().to_owned(), verdict, lines), summary)
 }
 
 /// `a.cpp`: `setup`, `body` in an opening of `legacy`, and an unrelated function
@@ -57,6 +62,28 @@ fn gives(stop: &str, verdict: &str, lines: &[&str]) -> Given {
     (stop.to_owned(), verdict.to_owned(), lines.iter().map(|l| (*l).to_owned()).collect())
 }
 
+/// In the site ladders nothing is published, and the readers verify does not
+/// accept are those of `unaccepted`, each for one finding of the kind `kind` (WP-571).
+fn withheld(tag: &str, files: &[(&str, &str)], kind: &str, unaccepted: &[&str]) {
+    let (given, summary) = run_and_summary(tag, files, &LADDERS);
+    assert_eq!(given, gives("reader_not_accepted", "no image", &[]), "{tag}");
+    let listed = get_field(&summary, "not_accepted").unwrap();
+    let Some(Value::Array(readers)) = get_field(listed, "readers") else {
+        panic!("{tag}: {listed:?}");
+    };
+    let mut names = Vec::new();
+    for reader in readers {
+        let main = Path::new(get_str(reader, "main").unwrap());
+        names.push(main.file_name().unwrap().to_str().unwrap());
+        assert_eq!(get_str(reader, "state"), Some("mismatch"), "{tag}: {reader:?}");
+        let reason = get_field(reader, "reason").unwrap();
+        assert_eq!(get_str(reason, "reason"), Some("finding"), "{tag}: {reader:?}");
+        assert_eq!(get_str(reason, "kind"), Some(kind), "{tag}: {reader:?}");
+        assert_eq!(get_u64(reason, "n"), Some(1), "{tag}: {reader:?}");
+    }
+    assert_eq!(names, unaccepted, "{tag}");
+}
+
 /// Without the site ladders a name in a class head keeps the class and all else
 /// moves. In them the rest of its file stays too.
 #[test]
@@ -68,33 +95,48 @@ fn wp569_a_name_in_a_class_head_keeps_its_whole_file_in_the_ladders() {
     assert_eq!(ladders, gives("refusal_free", "verified", &[ELSEWHERE]));
 }
 
-/// In the site ladders the rest of the file moves beside an explicit
-/// instantiation of a function whose argument holds the lambda.
+/// In the site ladders an explicit instantiation of a function whose argument
+/// holds the lambda withholds the whole run, also the function of the other
+/// file. Verify does not account for this lambda (`unsupported
+/// local/closure-owner`, equal before and after), and a ladder run publishes
+/// only what verify accepts for every reader (WP-571). Before that rule it
+/// published a right image with both functions moved, as `not_verified`.
 #[test]
-fn wp569_the_file_of_an_explicitly_instantiated_function_moves_in_the_ladders() {
+fn wp569_ladder_limit_the_file_of_an_explicitly_instantiated_function() {
     let body = format!(
         "template <int N> int f() {{ return N; }} }}\n// apart\n// apart\n\
          namespace legacy {{ template int f<{LAMBDA}>();"
     );
-    let ladders = beside("instantiation", "", &body, &LADDERS);
-    assert_eq!(ladders, gives("refusal_free", "not_verified", &[UNRELATED, ELSEWHERE]));
+    let files = [("a.cpp", &*source("", &body)), OTHER];
+    withheld("instantiation", &files, "derived_indeterminate", &["a.cpp"]);
 }
 
-/// In the site ladders the files that include a header with the refused name stay
-/// as well. Only a file that does not include it moves.
+/// A refused name in a header, in the site ladders. The files that include the
+/// header stay, and a file that does not include it moves. With the name in a
+/// lambda of its `static_assert` nothing is published: verify accepts neither of the files
+/// that include it (`unsupported local/closure-owner`, equal before and after),
+/// though the run edits neither (WP-571). Before that rule the third file's
+/// function moved here too, in a right image.
 #[test]
-fn wp569_the_files_that_include_a_refused_name_stay_in_the_ladders() {
-    let own = format!(
-        "#pragma once\n#include \"dep/dep.h\"\nnamespace legacy {{ static_assert({LAMBDA} == 4); }}\n"
-    );
-    let files = [
-        ("own.h", own.as_str()),
-        ("a.cpp", "#include \"own.h\"\nnamespace legacy { int unrelated() { return 0; } }\n"),
-        ("b.cpp", "#include \"own.h\"\nnamespace legacy { int elsewhere() { return 0; } }\n"),
-        ("c.cpp", "namespace legacy { int third() { return 0; } }\n"),
-    ];
-    let (stop, _, lines) = run("header", &files, &LADDERS);
-    assert_eq!((stop.as_str(), lines), ("refusal_free", vec![THIRD.to_owned()]));
+fn wp569_ladder_limit_the_files_that_include_a_refused_name() {
+    for (tag, value) in [("header-name", "DEPK()"), ("header-lambda", LAMBDA)] {
+        let own = format!(
+            "#pragma once\n#include \"dep/dep.h\"\n\
+             namespace legacy {{ static_assert({value} == 4); }}\n"
+        );
+        let files = [
+            ("own.h", own.as_str()),
+            ("a.cpp", "#include \"own.h\"\nnamespace legacy { int unrelated() { return 0; } }\n"),
+            ("b.cpp", "#include \"own.h\"\nnamespace legacy { int elsewhere() { return 0; } }\n"),
+            ("c.cpp", "namespace legacy { int third() { return 0; } }\n"),
+        ];
+        if value == LAMBDA {
+            withheld(tag, &files, "indeterminate", &["a.cpp", "b.cpp"]);
+        } else {
+            let (stop, _, lines) = run(tag, &files, &LADDERS);
+            assert_eq!((stop.as_str(), lines), ("refusal_free", vec![THIRD.to_owned()]), "{tag}");
+        }
+    }
 }
 
 /// A lambda in the default of a template parameter or in a concept is
