@@ -3417,6 +3417,8 @@ mod using_enum;
 
 #[path = "migrate_run/associated_namespace.rs"]
 mod associated_namespace;
+#[path = "migrate_run/local_dependent_base.rs"]
+mod local_dependent_base;
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
 #[path = "migrate_run/lost_candidate.rs"]

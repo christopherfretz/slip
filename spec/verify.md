@@ -2665,6 +2665,17 @@ value (`slip_cli` `migrate_run::lost_candidate`, C++17 to C++23):
   start-up. With a candidate that needs the class for a parameter these
   forms are refused, as they are compared or marked.
 
+**Known wrong: a qualifier that a dependent base hides (WP-698).** A class
+that is local to a function template has a base that depends on the
+template's parameter, and a member access on it names a namespace in its
+qualifier, `l.In::IB::m()`. If the namespace stays and the rest moves, the
+qualifier is written from the global namespace. By reading, not traced:
+Clang looks the name up again in the base when the template is
+instantiated and can find a member class there, and the front end binds it
+at the definition. No row then differs, verify accepts the image, and all
+three modes of `slip migrate` publish it. Only Clang's value changes
+(`slip_cli` `migrate_run::local_dependent_base`, C++17 to C++23).
+
 This argument assumes the front end's demand is a function of the program.
 The demand-independence test of `digest.md` §14 is what checks it.
 

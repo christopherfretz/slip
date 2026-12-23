@@ -51,15 +51,17 @@ const HOLDS: &str = "template <class T> struct K { char c[&St<T>::WHAT ? 1 : 2];
 const LONG_FIRST: &str = "auto *b = &St<long>::WHAT;\nint z = sizeof(K<int>);\n";
 
 /// What the dependency has before the candidate, and what observes it.
-struct Program {
-    name: &'static str,
-    dep: String,
-    main: String,
+pub(super) struct Program {
+    pub name: &'static str,
+    pub dep: String,
+    pub main: String,
+    /// GCC 13 gives the values of GCC 14, and is asked if there is one.
+    pub older: bool,
 }
 
 fn program(name: &'static str, dep: &str, candidate: &str, main: &str) -> Program {
     let dep = format!("#pragma once\n{dep}{candidate}");
-    Program { name, dep, main: format!("#include \"dep/dep.h\"\n{MOVE}{main}") }
+    Program { name, dep, main: format!("#include \"dep/dep.h\"\n{MOVE}{main}"), older: false }
 }
 
 fn holds(dep: &str, what: &str) -> String {
@@ -69,8 +71,8 @@ fn holds(dep: &str, what: &str) -> String {
 const MODES: [(&str, &[&str]); 3] =
     [("engine", &["--judged-control"]), ("ladders", &["--site-ladders"]), ("ordinary", &[])];
 
-/// The value of `main` with Clang, and with GCC 14 if there is one. Where the
-/// front end and GCC differ, with GCC 13 as well if there is one.
+/// The value of `main` with Clang, with GCC 14 if there is one, and with GCC
+/// 13 if `older` and there is one.
 fn values(root: &Path, standard: &str, main: &Path, older: bool) -> Vec<i32> {
     let mut compilers = vec![oracle::oracle().link()];
     compilers.extend(gcc().map(|gcc| with_linker(&gcc)));
@@ -81,14 +83,16 @@ fn values(root: &Path, standard: &str, main: &Path, older: bool) -> Vec<i32> {
 }
 
 /// The values of a program before and after the move.
-type Values = [i32; 2];
+pub(super) type Values = [i32; 2];
 
-/// Migrates each program, and compares its values with Clang and with GCC.
-fn known_wrong(programs: &[(Program, Values, Values)]) {
+/// Migrates each program in each mode, and compares its values with Clang and
+/// with GCC. All are published, and these are the images.
+pub(super) fn published_values(set: &str, programs: &[(Program, Values, Values)]) -> Vec<String> {
+    let mut images = Vec::new();
     for standard in ["c++17", "c++20", "c++23"] {
         for (p, clang, gcc) in programs {
             for (mode, options) in MODES {
-                let at = format!("lost-candidate-{}-{mode}-{standard}", p.name);
+                let at = format!("{set}-{}-{mode}-{standard}", p.name);
                 let root = test_root(&at);
                 let path = root.join("declared.decl");
                 let mut options = options.to_vec();
@@ -101,12 +105,12 @@ fn known_wrong(programs: &[(Program, Values, Values)]) {
                     assert_eq!(get_str(control, "stop"), Some("published"), "{at}: {control:?}");
                 }
                 let image = published(&root);
+                images.push(fs::read_to_string(&image).unwrap());
                 if mode == "engine" {
                     verified(&at, &root, &path, &image);
                 }
-                let older = p.name == "return-type";
-                let before = values(&root, standard, &root.join("src/m.cpp"), older);
-                let after = values(&root, standard, &image, older);
+                let before = values(&root, standard, &root.join("src/m.cpp"), p.older);
+                let after = values(&root, standard, &image, p.older);
                 let expected = [clang, gcc, gcc];
                 for (n, value) in before.iter().enumerate() {
                     assert_eq!([*value, after[n]], *expected[n], "{at}, compiler {n}");
@@ -114,6 +118,7 @@ fn known_wrong(programs: &[(Program, Values, Values)]) {
             }
         }
     }
+    images
 }
 
 /// KNOWN WRONG, WP-696: the definition of `probe` or `flag` is in one image
@@ -123,39 +128,42 @@ fn known_wrong_a_definition_that_one_image_has_is_published() {
     let weak = "extern \"C\" [[gnu::weak]] int probe();
 template <class T> struct K { friend int probe() { return 1; } };\n";
     let run = "template <class T> int run() { return __builtin_constant_p(flag(T{})) ? 50 : 7; }\n";
-    known_wrong(&[
-        (
-            program(
-                "weak",
-                weak,
-                PARAMETER,
-                "int main() { int (*volatile p)() = probe; return p ? 50 : 7; }\n",
+    published_values(
+        "lost-candidate",
+        &[
+            (
+                program(
+                    "weak",
+                    weak,
+                    PARAMETER,
+                    "int main() { int (*volatile p)() = probe; return p ? 50 : 7; }\n",
+                ),
+                [7, 50],
+                [7, 50],
             ),
-            [7, 50],
-            [7, 50],
-        ),
-        (
-            program(
-                "template",
-                &format!("{FLAG}{run}"),
-                PARAMETER,
-                "int main() { return run<Tag>(); }\n",
+            (
+                program(
+                    "template",
+                    &format!("{FLAG}{run}"),
+                    PARAMETER,
+                    "int main() { return run<Tag>(); }\n",
+                ),
+                [7, 50],
+                [7, 50],
             ),
-            [7, 50],
-            [7, 50],
-        ),
-        (
-            program(
-                "inline-function",
-                FLAG,
-                PARAMETER,
-                "inline int run() { return __builtin_constant_p(flag(Tag{})) ? 50 : 7; }
+            (
+                program(
+                    "inline-function",
+                    FLAG,
+                    PARAMETER,
+                    "inline int run() { return __builtin_constant_p(flag(Tag{})) ? 50 : 7; }
 int main() { return run(); }\n",
+                ),
+                [7, 50],
+                [7, 7],
             ),
-            [7, 50],
-            [7, 7],
-        ),
-    ]);
+        ],
+    );
 }
 
 /// KNOWN WRONG, WP-695: `St<int>` comes before `St<long>` after the move.
@@ -168,47 +176,50 @@ sizeof(T) == 4 ? 50 : 7;\n";
 template <class T> struct St { [[gnu::used, gnu::constructor]] static void f() \
 { n = sizeof(T) == 4 ? 7 : 50; } };\n";
     let last = |what: &str, main: &str| LONG_FIRST.replace("WHAT", what) + main;
-    known_wrong(&[
-        (
-            program(
-                "address",
-                &holds(
-                    "template <class T> struct St { [[gnu::used]] static inline int v = sizeof(T); };\n",
-                    "v",
+    published_values(
+        "lost-candidate",
+        &[
+            (
+                program(
+                    "address",
+                    &holds(
+                        "template <class T> struct St { [[gnu::used]] static inline int v = sizeof(T); };\n",
+                        "v",
+                    ),
+                    CALL,
+                    &last(
+                        "v",
+                        "int main() { return (char *)&St<int>::v > (char *)&St<long>::v ? 7 : 50; }\n",
+                    ),
                 ),
-                CALL,
-                &last(
-                    "v",
-                    "int main() { return (char *)&St<int>::v > (char *)&St<long>::v ? 7 : 50; }\n",
+                [7, 7],
+                [7, 50],
+            ),
+            (
+                program(
+                    "section",
+                    &holds(section, "v"),
+                    PARAMETER,
+                    &last(
+                        "v",
+                        "extern \"C\" const int __start_tab[];\nint main() { return __start_tab[0]; }\n",
+                    ),
                 ),
+                [7, 50],
+                [7, 50],
             ),
-            [7, 7],
-            [7, 50],
-        ),
-        (
-            program(
-                "section",
-                &holds(section, "v"),
-                PARAMETER,
-                &last(
-                    "v",
-                    "extern \"C\" const int __start_tab[];\nint main() { return __start_tab[0]; }\n",
+            (
+                program(
+                    "constructor",
+                    &holds(start, "f"),
+                    PARAMETER,
+                    &last("f", "int main() { return n; }\n"),
                 ),
+                [7, 50],
+                [50, 50],
             ),
-            [7, 50],
-            [7, 50],
-        ),
-        (
-            program(
-                "constructor",
-                &holds(start, "f"),
-                PARAMETER,
-                &last("f", "int main() { return n; }\n"),
-            ),
-            [7, 50],
-            [50, 50],
-        ),
-    ]);
+        ],
+    );
 }
 
 /// KNOWN WRONG, WP-695: GCC instantiates `K<int>` after the move only.
@@ -218,17 +229,14 @@ fn known_wrong_an_instantiation_of_the_other_compiler_is_published() {
         "int touch(const K<int> &);",
         "template <class U> auto touch(U) -> decltype(K<int>(), typename U::nope());",
     );
-    known_wrong(&[(
-        program(
-            "return-type",
-            FLAG,
-            &return_type,
-            "constexpr int y = __builtin_constant_p(flag(Tag{})) ? 50 : 7;
-int main() { return y; }\n",
-        ),
-        [50, 50],
-        [7, 50],
-    )]);
+    let program = program(
+        "return-type",
+        FLAG,
+        &return_type,
+        "constexpr int y = __builtin_constant_p(flag(Tag{})) ? 50 : 7;\nint main() { return y; }\n",
+    );
+    let program = Program { older: true, ..program };
+    published_values("lost-candidate", &[(program, [50, 50], [7, 50])]);
 }
 
 /// The same candidate, where something that is compared differs as well. The
