@@ -520,6 +520,39 @@ fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> 
     })
 }
 
+/// The rooted spelling of `view` for a name in a macro body whose image lookup
+/// gave no answer. The refusal comes after every check of the written tokens,
+/// so only the new text is checked here.
+pub(super) fn body_rooted(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    (side, view): (Side, DeclId),
+    why: Why,
+) -> Option<Replacement> {
+    let refs = &ask.unit.ast().written_refs;
+    // Kiln answers `DependentName` for `REF_DEPENDENT`, which ends here, and for
+    // `REF_WOULD_BE_DEPENDENT`, which only a member of the current instantiation
+    // or a parameter or local of a template has. So `argument_writable` would
+    // admit nothing more for a name in a body.
+    if why != Why::from(R::AdmitImageLookupFailed)
+        || [ask.anchor, ask.terminal].iter().any(|&id| refs.get(id).flags & INCOMPLETE_BINDING != 0)
+    {
+        return None;
+    }
+    let image = image_path(ask, side, view).ok()?;
+    if matches!(image.lookup, Err(ImageLookupError::Structure(_))) {
+        return None;
+    }
+    let (_, path) = image_spelling(ask, Form::FullRooted, false, &image.components).ok()?;
+    let replacement = if ask.head {
+        head_replacement(path)
+    } else {
+        spelled(true, path, anchor_piece(ask, keys, false).ok()?, 3)
+    };
+    writable(ask, &replacement).ok()?;
+    Some(replacement)
+}
+
 /// A refused argument has no mapped write. Ask for P0's physical form
 /// without its lookup prediction. The judge checks the anchor at every
 /// delivery of the resulting range, including the stringized copy.
@@ -614,6 +647,21 @@ pub(super) fn judge_unnamed_reroot(
         return None;
     }
     let expected = dependent_binding(ask)?;
+    // For the call of a closed definition-time set, which `dependent_binding`
+    // needs, Kiln names the owner (`closed_qualified_call`) and never answers
+    // `DependentName`. So `argument_writable` would admit nothing more here.
+    let (replacement, rooted) = renamed_qualifier(ask, keys, writable)?;
+    Some((expected, replacement, rooted))
+}
+
+/// The written qualifier of a dependent call with the root renamed, and the
+/// rooted spelling to try after it unless it is rooted already. Each must pass
+/// `check`: [`writable`] or [`argument_writable`].
+pub(super) fn renamed_qualifier(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    check: impl Fn(&Ask<'_>, &Replacement) -> Result<(), Why>,
+) -> Option<(Replacement, Option<Replacement>)> {
     let (components, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
     if components.len() != ask.qualifiers.len() + 1 {
         return None;
@@ -626,11 +674,11 @@ pub(super) fn judge_unnamed_reroot(
     } else {
         let (lead, full) = reroot(ask, true).ok()?;
         let replacement = spelled(lead, full, anchor.clone(), 3);
-        writable(ask, &replacement).ok().map(|()| replacement)
+        check(ask, &replacement).ok().map(|()| replacement)
     };
     let replacement = spelled(lead, path, anchor, 1);
-    writable(ask, &replacement).ok()?;
-    Some((expected, replacement, rooted))
+    check(ask, &replacement).ok()?;
+    Some((replacement, rooted))
 }
 
 pub(super) fn namespace_paths(rule: &MigrateRule) -> Option<(Vec<&str>, Vec<&str>)> {
@@ -696,6 +744,25 @@ fn writable(ask: &Ask<'_>, pieces: &Replacement) -> Result<(), Why> {
         return Err(R::SpliceJoinsTokens.into());
     }
     respellable(ask)
+}
+
+/// [`writable`] for the candidate of a dependent call in a macro argument
+/// (WP-603), which only the judged search writes: a refusal that
+/// [`judge_decides`] does not block it.
+pub(super) fn argument_writable(ask: &Ask<'_>, pieces: &Replacement) -> Result<(), Why> {
+    match writable(ask, pieces) {
+        Err(why) if judge_decides(why) => Ok(()),
+        other => other,
+    }
+}
+
+/// Whether the judge decides on a spelling that is refused with `why`. Kiln's
+/// [`RequalReason::DependentName`] says only that it cannot tell who owns the
+/// name, and the re-parsed image can. Any other refusal holds the name, above
+/// all [`RequalReason::DependentMemberQualifier`], a defect the judge cannot
+/// see.
+fn judge_decides(why: Why) -> bool {
+    why == R::RequalDependentName.into()
 }
 
 /// Kiln's requalification answer for the written name, asked before any
@@ -2613,6 +2680,68 @@ int v = sizeof(legacy::B);
         ] {
             assert_eq!(requal_refusal(reason), held, "{reason:?}");
         }
+    }
+
+    /// WP-603: of all refusals, the judge decides only on the one that says
+    /// Kiln cannot tell.
+    #[test]
+    fn wp603_the_judge_decides_only_where_kiln_cannot_tell() {
+        use RequalReason as Q;
+        let held = [
+            Q::DependentMemberQualifier,
+            Q::DependentName,
+            Q::InjectedClassName,
+            Q::NoEvidence,
+            Q::NotNamespaceMember,
+            Q::FriendDeclares,
+            Q::DeclaratorId,
+            Q::LayoutNotRecorded,
+        ];
+        for reason in held {
+            let why = requal_refusal(reason).unwrap().into();
+            assert_eq!(judge_decides(why), reason == Q::DependentName, "{reason:?}");
+        }
+        for why in [R::RequalNoSession, R::SpliceJoinsTokens, R::AnchorUnnamed] {
+            assert!(!judge_decides(why.into()), "{why:?}");
+        }
+    }
+
+    /// WP-603: Kiln refuses a qualifier after `->` on a dependent object for a
+    /// defect of its own, so an argument's candidate is held there. It is not
+    /// held for a name whose template argument Kiln cannot tell. Every other
+    /// spelling is held for both.
+    #[test]
+    fn wp603_a_member_qualifier_is_held_in_an_argument() {
+        let source = "namespace legacy { struct B { int k(); }; }
+int v = sizeof(legacy::B);
+template <class T> int f(T *p) { return p->legacy::B::k(); }
+template <class T> int call(T x) { return (f)(x); }
+";
+        with_name(source, "legacy::B", "legacy", "acme", |ask, keys, view| {
+            let Ok(Spelled::Replace(write)) = spell(ask, keys, Rung::Full, Side::M, view) else {
+                panic!("no spelling")
+            };
+            assert_eq!(argument_writable(ask, &write), Ok(()));
+            let named = ask.anchor;
+            let at = ask.unit.main_file().unwrap();
+            let refs = &ask.unit.ast().written_refs;
+            for (text, skip, plan, argument) in [
+                ("B::k", 0, R::DependentMemberQualifier, Err(R::DependentMemberQualifier.into())),
+                ("(f)(x)", 1, R::RequalDependentName, Ok(())),
+            ] {
+                let lo = u32::try_from(source.find(text).unwrap() + skip).unwrap();
+                let row = refs
+                    .iter()
+                    .find(|(_, r)| ask.unit.sm().offset_of(r.range.lo) == Some((at, lo)));
+                ask.anchor = named;
+                let spelling = spell(ask, keys, Rung::Full, Side::M, view).unwrap();
+                let planned = JudgeSpelling { spelling, check: SpellingCheck::Plan };
+                ask.anchor = row.unwrap().0;
+                assert_eq!(writable(ask, &write), Err(plan.into()), "{text}");
+                assert_eq!(checked(ask, planned).err(), Some(plan.into()), "{text}");
+                assert_eq!(argument_writable(ask, &write), argument, "{text}");
+            }
+        });
     }
 
     /// The declarator of the WP-252 cases: a return type that ends in a
