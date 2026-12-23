@@ -1,0 +1,1 @@
+namespace llvm { namespace yaml { struct Hex8 { Hex8() = default; Hex8(const unsigned char v) : value(v) { } Hex8(const Hex8 &v) = default; Hex8 &operator=(const Hex8 &rhs) = default; operator const unsigned char &() const { return value; } bool operator==(const Hex8 &rhs) const { return value == rhs.value; } unsigned char value; }; } }
