@@ -10,6 +10,7 @@
 //!
 //! No program demands a constant, so each one is refused.
 
+use super::engine::ENGINE;
 use super::*;
 
 struct Row {
@@ -324,7 +325,7 @@ fn a_start_that_kiln_calls_constant_is_covered_by_another_start() {
     let sum = beside!(late!("m+1", "__builtin_constant_p(m)?6:run()"));
     let plain = beside!(late!("m", "__builtin_constant_p(m)?6:run()"));
     for standard in STANDARDS {
-        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+        for (mode, options) in [("-engine", ENGINE), ("", &[][..]), ("-ladders", LADDERS)] {
             for (tag, program, arguments, ordinary) in [
                 ("sum", sum, &[standard][..], 2),
                 ("sum-w", sum, &[standard, "-w"], 1),
@@ -348,7 +349,7 @@ fn a_start_that_kiln_calls_constant_is_covered_by_another_start() {
 #[test]
 fn a_literal_beside_an_instantiated_start_is_no_start() {
     for standard in STANDARDS {
-        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+        for (mode, options) in [("-engine", ENGINE), ("", &[][..]), ("-ladders", LADDERS)] {
             let tag = format!("literal-m{mode}");
             let ran = Ran::new(&tag, beside!(late!("m+1", "7")), standard, options);
             ran.assert_refused(ORDER);
