@@ -98,8 +98,9 @@ struct Reader {
 
 /// Eight programs that tell by `__builtin_constant_p` whether `flag` is
 /// defined: no code at start-up is needed to go wrong. Then a right one, a
-/// known refusal with the cause `effects/injected-friend`, and a wrong one whose edit is
-/// in a header alone.
+/// known refusal with the cause `effects/injected-friend`, a wrong one whose
+/// edit is in a header alone, and a wrong one whose own initializer asks for
+/// the class.
 fn readers() -> Vec<Reader> {
     let wrong = (7, 50);
     let reader = |name: &'static str, body: &str, main: &str, clang, gcc| Reader {
@@ -156,6 +157,14 @@ fn readers() -> Vec<Reader> {
     header.source = header.source.replace(&format!("{E}{CHECK}"), "#include \"header.h\"\n");
     header.header = Some(format!("{E}{CHECK}"));
     all.push(header);
+    // One initializer asks for the friend and then for the class. On the
+    // source clang++ gives 7 and g++ 50, so no order of completions fits both.
+    let mut own = reader("own", &pointer("50"), "return pf();", wrong, None);
+    own.source = own
+        .source
+        .replace("(flag(Tag{})) ?", "(flag(Tag{})) && sizeof(K<int>) ?")
+        .replace("int z = sizeof(K<int>);\n", "");
+    all.push(own);
     all
 }
 
