@@ -3428,6 +3428,9 @@ mod wp636_mixed;
 #[path = "migrate_run/wp636_programs.rs"]
 mod wp636_programs;
 
+#[path = "migrate_run/wp636_proposals.rs"]
+mod wp636_proposals;
+
 #[path = "migrate_run/wp636_stays.rs"]
 mod wp636_stays;
 

@@ -136,9 +136,16 @@ pub(super) fn same_value(standard: &str, root: &Path, summary: &Value, value: i3
     values(standard, root, summary, [value; 2]);
 }
 
-/// An error of GCC 13 and 14 for a source that Clang builds: a lambda as the
-/// argument of an explicit instantiation.
-const REFUSED_BY_GCC: [&str; 1] = ["definition provided for explicit instantiation"];
+/// Errors of GCC 13 and 14 for sources that Clang builds: a lambda as the
+/// argument of an explicit instantiation, and a builtin that GCC lacks.
+const REFUSED_BY_GCC: [&str; 2] = [
+    "definition provided for explicit instantiation",
+    "'__builtin_COLUMN' was not declared in this scope",
+];
+
+/// What a source returns with Clang and with GCC where the two differ: they
+/// count the column of `std::source_location::current()` differently.
+const BY_COMPILER: [(i32, i32); 1] = [(53, 82)];
 
 /// The values from the sources and from the image. A source that GCC refuses
 /// is no reason to fail as long as nothing is published.
@@ -166,8 +173,8 @@ pub(super) fn values(standard: &str, root: &Path, summary: &Value, values: [i32;
             compiler.args([&format!("-std={standard}"), "-w", "-I"]).arg(&src).args(&units);
             let out = compiler.arg("-o").arg(root.join("prog")).output().unwrap();
             let said = String::from_utf8_lossy(&out.stderr);
+            let gcc = compiler.get_program() != oracle::oracle().link().get_program();
             if !published && REFUSED_BY_GCC.iter().any(|error| said.contains(error)) {
-                let gcc = compiler.get_program() != oracle::oracle().link().get_program();
                 assert!(gcc && !out.status.success(), "{compiler:?}: {said}");
                 continue;
             }
@@ -177,6 +184,8 @@ pub(super) fn values(standard: &str, root: &Path, summary: &Value, values: [i32;
 {patch}"
             );
             let code = proc::program(root.join("prog")).status().unwrap().code();
+            let by_gcc = BY_COMPILER.iter().find(|(clang, _)| gcc && !published && *clang == value);
+            let value = by_gcc.map_or(value, |(_, by_gcc)| *by_gcc);
             assert_eq!(code, Some(value), "{compiler:?}: {patch}");
         }
     }
@@ -717,6 +726,56 @@ int legacy::checks = 1;\nint main() { return each(Bits{}) + 3 + checks; }\n";
             let [site] = sites.filter(at).collect::<Vec<_>>()[..] else { panic!("{name}") };
             assert_eq!(rows(site, "classes"), [Value::Str("proposed".into())], "{name}");
             assert_eq!(get_u64(site, "candidates"), Some(1), "{name}");
+        }
+    }
+}
+
+/// STATED LIMIT, not wanted behaviour (WP-693). An opening moves although no
+/// unit is in it, so nothing can stay for it: that of a `using enum`, and that
+/// of a `static_assert` in a header. Both name what a read-only macro writes.
+#[test]
+fn wp636_limit_an_opening_without_a_unit_moves_and_is_rejected() {
+    let dep = "#pragma once
+namespace legacy { struct B { static constexpr int k() { return 4; } }; }
+#define DEPK() B::k()\n";
+    let using_enum = "#include \"dep/dep.h\"
+namespace legacy { template <int N> struct Q { enum class E { ea = 4 }; }; }\n// apart\n// apart
+namespace legacy { using enum Q<DEPK()>::E; }\n// apart\n// apart
+namespace legacy { int unrelated() { return 0; } }\nint main() { return 0; }\n";
+    let own = "#pragma once\n#include \"dep/dep.h\"
+namespace legacy { static_assert([] { return DEPK(); }() == 4); }\n";
+    let assertion = "#include \"own.h\"\nnamespace legacy { int unrelated() { return 0; } }
+int main() { return legacy::unrelated(); }\n";
+    let other =
+        |include| format!("{include}namespace legacy {{ int elsewhere() {{ return 0; }} }}\n");
+    let why = "diagnostic: use of undeclared identifier 'B'";
+    let [alone, beside] = ["", "#include \"own.h\"\n"].map(other);
+    let programs = [
+        (
+            "using-enum",
+            using_enum,
+            vec![("dep/dep.h", dep), ("b.cpp", &*alone)],
+            format!("{why}: all of m.cpp: legacy::Q; legacy::unrelated()"),
+        ),
+        (
+            "assert",
+            assertion,
+            vec![("dep/dep.h", dep), ("own.h", own), ("b.cpp", &*beside)],
+            format!(
+                "{why}: all of m.cpp; {why}: all of b.cpp: \
+legacy::elsewhere(); legacy::unrelated()"
+            ),
+        ),
+    ];
+    for standard in STANDARDS {
+        for (name, main, extra, stayed) in &programs {
+            let run = run(&format!("opening-{name}"), standard, main, extra, "");
+            assert_eq!(run.stop(), "rejected", "{name}: {:?}", run.summary);
+            assert_eq!(causes(&run.root, &run.summary), [&**stayed], "{name}");
+            let last = rejection(control(&run.summary).get("unpublished").unwrap());
+            let undeclared = last.iter().any(|row| row[3] == "use of undeclared identifier 'B'");
+            assert!(undeclared, "{name}: {last:?}");
+            same_value(standard, &run.root, &run.summary, 0);
         }
     }
 }

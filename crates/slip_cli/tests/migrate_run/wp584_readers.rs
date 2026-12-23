@@ -648,7 +648,7 @@ fn rejected_first(name: &str, main: &str, policy: &str, why: &str, then: (&str, 
 
 /// STATED LIMIT, not wanted behaviour. A macro of a read-only header names a
 /// class of the old namespace, in a lambda that is in no unit. The opening
-/// around a `static_assert` moves even if every unit stays. An explicit
+/// around a `static_assert` moves even if every unit stays (WP-693). An explicit
 /// instantiation is not edited, but its lambda has no verdict of its own.
 #[test]
 fn wp584_limit_a_read_only_macro_outside_a_unit_is_not_published() {

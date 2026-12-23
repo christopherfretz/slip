@@ -4,6 +4,7 @@
 use super::wp463_ladders::{report, rows};
 use super::wp512_created::verify_report;
 use super::wp571_split::{Run, migrate, migrate_at, migrate_values};
+use super::wp636_proposals::first_run;
 use super::*;
 use std::collections::BTreeSet;
 
@@ -77,14 +78,14 @@ fn verified(run: &Run, outcome: u64) -> Value {
 fn check(family: &str, cases: &[Case]) {
     for Case { name, main, extra, policy, judged, end } in cases {
         let tag = format!("wp603-{family}-{name}");
-        let run = migrate(&tag, main, extra, policy, JUDGED, None);
+        let (run, stop) = match end {
+            Published(_) | ByOutcome(_) => {
+                (migrate(&tag, main, extra, policy, JUDGED, None), "refusal_free")
+            }
+            Rejected(_) | Gate => first_run("c++20", &tag, main, extra, policy, JUDGED),
+        };
         assert_eq!(get_u64(&run.summary, "pins_added"), Some(0), "{tag}");
         assert!(rows(&run.summary, "frozen_observers").is_empty(), "{tag}");
-        let stop = match end {
-            Published(_) | ByOutcome(_) => "refusal_free",
-            Rejected(_) => "rejected",
-            Gate => "gate_rejected",
-        };
         assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
         assert_eq!(judgments(&run), *judged, "{tag}");
         if let Published(lines) | ByOutcome(lines) = end {
@@ -2796,8 +2797,8 @@ fn wp603_a_taken_call_in_an_argument_is_rejected_at_the_call() {
         for standard in ["c++17", "c++20", "c++23"] {
             let tag = format!("wp603-taken-call-{use_}-{standard}");
             let extra = [("dep/d.h", TAKEN_DEP)];
-            let run = migrate_at(standard, &tag, &main, &extra, "", JUDGED, None);
-            assert_eq!(run.stop(), "rejected", "{tag}: {:?}", run.summary);
+            let (run, stop) = first_run(standard, &tag, &main, &extra, "", JUDGED);
+            assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
             assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
             let control = report(&run.summary).get("judged_control").unwrap();
             let changed: BTreeSet<_> = rows(control.get("unpublished").unwrap(), "readers")
@@ -2850,9 +2851,15 @@ fn wp603_known_limit_a_later_instantiation_would_call_another_function() {
                 let tag = format!("wp603-later-{form}-{stop}-{standard}");
                 let main = format!("{LATER}{body}\nint main() {{ return {main}; }}\n");
                 let extra = [("dep/d.h", dep)];
+                if stop == "rejected" {
+                    let (run, stop) = first_run(standard, &tag, &main, &extra, "", JUDGED);
+                    assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
+                    assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
+                    continue;
+                }
                 let run = migrate_at(standard, &tag, &main, &extra, "", JUDGED, None);
                 assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
-                assert_eq!(run.patch.is_empty(), stop == "rejected", "{tag}: {}", run.patch);
+                assert!(!run.patch.is_empty(), "{tag}");
             }
         }
     }
