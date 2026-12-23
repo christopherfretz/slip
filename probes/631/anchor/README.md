@@ -52,3 +52,9 @@ initializer instantiates can.
 
 The same exits at C++17, C++20 and C++23; "E1 entry": a friend defined by an instantiated class and
 declared elsewhere, in both images. "slip verify": at main (ed4c90c1aa).
+- `sw_<form>_<shape>`: the first need of `N<1>::m` is in a default argument (`N`), a default member
+  initializer (`S`) or a default argument that names `vt<1>`, which holds the address (`C`) in one
+  image, and in the ordinary function `h` in the other: the image exchanges the two. `wrong` has
+  `f`, which names `N<2>::m`, between them, and differs on clang only. `right` has not, and `after`
+  has the default argument behind `h` in both images. The mark "first needed in a default argument"
+  is on one image of `wrong` and of `right`: both are refused, and `right` is a right program lost.

@@ -49,3 +49,12 @@ cc_zt_defarg              18->33   18->18   clang  none      accepted
 cc_zt_nsdmi               18->33   18->18   clang  none      accepted
 cc_zt_none                18->33   18->33   both   none      accepted
 cc_zt_cross               33->33   33->18   g++    none      accepted
+sw_N_wrong                33->18   18->18   clang  none      accepted
+sw_N_right                18->18   18->18   none   none      accepted
+sw_N_after                18->18   18->18   none   none      accepted
+sw_S_wrong                33->18   18->18   clang  none      accepted
+sw_S_right                18->18   18->18   none   none      accepted
+sw_S_after                18->18   18->18   none   none      accepted
+sw_C_wrong                33->18   18->18   clang  none      accepted
+sw_C_right                18->18   18->18   none   none      accepted
+sw_C_after                18->18   18->18   none   none      accepted
