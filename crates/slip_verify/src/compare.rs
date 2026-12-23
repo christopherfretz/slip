@@ -402,6 +402,11 @@ pub struct Comparison {
     /// finding; only step 5's R4 reads it ([`crate::outcome::by_outcome`]).
     /// [`verdict`] does not read it.
     pub indeterminate_attempts: Vec<Digest>,
+    /// The indeterminate findings whose recorded part differs (WP-609): the
+    /// key has indeterminate units in both images and each image has a
+    /// digest among them that the other has not. The publication gate reads
+    /// it; [`verdict`] does not.
+    pub recorded_part_differs: u64,
 }
 
 /// First failed check of an attempt, read only after the decision.
@@ -928,6 +933,21 @@ fn indeterminate(kind: FindingKind, key: Digest, p: &[Occ<'_>], q: &[Occ<'_>]) -
     }
 }
 
+/// Whether the recorded parts of a key's indeterminate units differ
+/// (WP-609): each image has one the other has not. What the walk cannot
+/// record it writes as a constant, so equal digests say that all it did
+/// record is equal, and different ones that something recorded is not. A
+/// key with an indeterminate unit in one image only says neither: there is
+/// nothing to compare with, or only a unit without the gap.
+fn recorded_differs(p: &[Occ<'_>], q: &[Occ<'_>]) -> bool {
+    let flagged = |run: &[Occ<'_>]| -> Vec<Digest> {
+        run.iter().filter(|o| o.indeterminate).map(|o| o.digest).collect()
+    };
+    let (p, q) = (flagged(p), flagged(q));
+    let lacks = |a: &[Digest], b: &[Digest]| a.iter().any(|d| !b.contains(d));
+    lacks(&p, &q) && lacks(&q, &p)
+}
+
 /// §4 over the unit lists of the groups given: the groups of `G` from each
 /// image (§4.1 step 2), or all of them; the result is the same (§4.1).
 /// Steps 1 to 4: step 4 (a key declared in one image and derived in the
@@ -1302,6 +1322,7 @@ pub fn compare_groups_full(
     // The keys step 4 gave `changed` (or that `changed` prevented),
     // ascending: step 3 does not count them.
     let mut step4: Vec<Digest> = Vec::new();
+    let mut recorded_part_differs = 0u64;
 
     // §4 steps 1, 2, 2r and 4, over D.
     runs(
@@ -1315,6 +1336,7 @@ pub fn compare_groups_full(
             // Step 1: an indeterminate unit on either side; no exemption applies.
             if pk.iter().chain(qk).any(|o| o.indeterminate) {
                 findings.push(indeterminate(FindingKind::Indeterminate, key, pk, qk));
+                recorded_part_differs += u64::from(recorded_differs(pk, qk));
                 return;
             }
             // Step 2, on the differences.
@@ -1408,6 +1430,7 @@ pub fn compare_groups_full(
         &mut one_sided_derived,
         &mut unproven,
         &mut lost,
+        &mut recorded_part_differs,
     )?;
     if let Some(cx) = relaxed
         && !(attempts.is_empty() && lost.is_empty())
@@ -1523,6 +1546,7 @@ pub fn compare_groups_full(
         relaxed_stats,
         unproven,
         indeterminate_attempts,
+        recorded_part_differs,
     })
 }
 
@@ -1593,6 +1617,7 @@ fn compare_derived(
     one_sided_derived: &mut Vec<OneSidedDerived>,
     unproven: &mut Vec<(Digest, Unproven)>,
     lost: &mut Vec<Digest>,
+    recorded_part_differs: &mut u64,
 ) -> Result<(u64, u64, u64), CompareError> {
     let (mut only_pre, mut only_post) = (0u64, 0u64);
     let mut operands_one_sided = 0u64;
@@ -1604,6 +1629,7 @@ fn compare_derived(
         // An indeterminate unit on either side, also on one side only.
         if pk.iter().chain(qk).any(|o| o.indeterminate) {
             findings.push(indeterminate(FindingKind::DerivedIndeterminate, key, pk, qk));
+            *recorded_part_differs += u64::from(recorded_differs(pk, qk));
             // WP-299 requires a namespace rule to list a one-sided
             // indeterminate failed attempt for step 5's R4. The finding stays.
             if relaxed.is_some_and(|cx| cx.has_namespace_rule)
@@ -1913,6 +1939,7 @@ pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: 
         relaxed_stats: _,
         unproven: _,
         indeterminate_attempts: _,
+        recorded_part_differs: _,
     } = comparison;
     let total = findings.len() as u64;
     let kind = if findings.is_empty() { VerdictKind::Verified } else { VerdictKind::Mismatch };

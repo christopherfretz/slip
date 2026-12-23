@@ -3422,6 +3422,11 @@ mod wp610_keys;
 #[path = "migrate_run/wp610_equal_texts.rs"]
 mod wp610_equal_texts;
 
+#[path = "migrate_run/derived_rows.rs"]
+mod derived_rows;
+#[path = "migrate_run/wp609_gate.rs"]
+mod wp609_gate;
+
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 

@@ -2966,9 +2966,64 @@ in an unvouched file when all of its readers still fail to map.
 
 **Publication gate (WP-250).** A stop that would publish an accepted edit
 set first verifies its image against the pre-image (`verify.md` §4). A reader
-is *rejected* when its post-image does not parse, or when it has a `changed`,
-`removed` or `added` finding outside the outcome tier. Derived and
-indeterminate findings and residue remain report evidence. The gate also
+is *rejected* when its post-image does not parse, or when it has a *definite*
+finding outside the outcome tier, one that says that something changed: a
+`changed`, `removed` or `added` unit, or a derived unit that is
+`derived_changed`, `derived_only_pre` or `derived_only_post` (WP-609). A
+template that a dependent use makes choose another function compares equal as
+written; only its instantiation differs, so the derived row is the only
+witness. No derived unit is exempt. An operand or a substitution unit is no
+entity, but it names the entities an answer was made of, and for a lambda in
+an unevaluated operand it is the one unit that says what the lambda calls.
+The rule is one predicate over the report, the same for an ordinary run, the
+site ladders, the judge's image and the repairs below. A conservative row
+costs a move, as a conservative `changed` row of plain code does: verify
+compares an entity by what it names, so a changed callee inside `sizeof`
+rejects although the size is the same. The tier is the reader's own (section
+49), also when another reader's failure voids it for the run.
+
+An `indeterminate` or `derived_indeterminate` finding also rejects when both
+images have the unit indeterminate and its *recorded part differs*
+(`verify.md` §4 step 3, WP-609): what was not recorded is the same constant in
+both, so something that was recorded is not the same. The row names it
+`recorded_part_differs`, apart from the changed kinds, because what changed is
+not known by name. The relaxed comparison of step 2r is no way out of it: it
+accepts a changed string (`strings_changed`), and beside an unrecorded part
+nothing else speaks for the reader.
+
+Any other `indeterminate` or `derived_indeterminate` finding, and residue, say
+only that something was not recorded. They are report evidence and do not
+reject: without site ladders the image is published, and the reader is
+*published, not verified*. With site ladders, or once an image split a mover,
+such a reader withholds the run instead
+([WP-477](landed/migrate/WP-477.md#every-reader-is-accepted)). So a reader
+whose findings are all indeterminate, and that verify does not accept by
+outcome, is published only when no unit that is indeterminate in both images
+has a recorded part that differs: in a unit indeterminate in both images, a
+part that is not recorded does not hide the rest
+(`wp609_gate::a_part_that_is_not_recorded_hides_no_change_beside_it`).
+
+**Limit: what the recorded parts cannot show.** Without site ladders the image
+is published although the program means something else in three cases, each
+pinned in `wp609_gate` as known wrong:
+
+- a unit is indeterminate in one image only. The other image has no recorded
+  part to compare with, so the whole unit can have changed;
+- the changed name is inside the part that is not recorded, as the element type
+  of an array of variable length;
+- a reflection (`^^e`) is used only as a template argument. It is recorded
+  neither by entity nor by name, and the program can depend on which
+  specialisation it makes (its static, its address, its type).
+
+The summary never leaves such a reader out. `publication.unverified` counts
+them, also in a round whose image is not published. In the last round
+`publication.published_not_verified` has one row for each whose image the run
+published, which is each that reads a file of the final edit; the run's last
+lines name the same ones. In every other round the member is empty. A row has
+the reader (`observer`, `main`), the `reasons` it is not accepted by itself
+(`verify.md` §7.1), its `findings` by kind, listed or not, and the `causes` of
+its listed indeterminate findings with their number. A row of
+`publication.rejected` has the same members. The gate also
 repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md),
 and pins a mover that a stale row names (the image splits that entity),
 even when every reader accepts independently. Verify accepts a dropped
@@ -2983,7 +3038,7 @@ Its findings are *cleared* when Kiln's answer for every post-image
 directive of the key is exact and has no witness reaching a moved
 declaration (an owned entity whose key a declared rule made): nothing in
 the reader looks a moved declaration up through it.
-Outside the outcome tier a reader whose only direct findings are cleared
+Outside the outcome tier a reader whose only definite findings are cleared
 nominations is unverified. Outside the strict rollback above, and without
 [site ladders](landed/migrate/WP-477.md), it may be published and is counted as
 `nomination_only` (`verify.md` §7.1 `nominations_clear`). Every other
@@ -2996,10 +3051,10 @@ reaching a moved declaration, and one Kiln cannot answer exactly
    subjects to pin, except those already pinned or staying. For a parsed
    mismatch, a failed ordinary spelling with a recorded answering key in
    the bound post-image also supplies such a point. When no point identifies
-   a subject, intersect the direct finding keys with subjects of edits in
+   a subject, intersect the definite finding keys with subjects of edits in
    files the reader read. These repairs use an existing rejection. Missing
    coverage or a displayed source location alone supplies no such evidence.
-2. With no such subject, a reader whose listed direct findings name a unit
+2. With no such subject, a reader whose listed definite findings name a unit
    holding a name P0 kept past a bringer (§11.3, WP-264), not yet a bringer
    holder, makes that unit one. The next round walks its names as WP-398
    did: the name is spelled first, and only a refused spelling pins the
