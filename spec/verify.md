@@ -2211,11 +2211,14 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
      only warns counts too: `nodiscard` and `deprecated` are in the unit of
      every function (`digest.md` §11), and under `-Werror` one can stop the
      build.
-   - *Limit*: so a right program whose image gains only a `nodiscard` or a
-     `deprecated` from an instantiation is refused. The parses of one
-     program over 47 headers of libstdc++ 13 and 14, in C++20 and C++23,
-     had no function to which an instantiation adds anything. That says
-     nothing about other code.
+   - *Limit*: so a program that keeps its value is refused when its image
+     gains such an addition: `inline`, `weak`, `cold`, `noreturn`,
+     `nodiscard`, a parameter's `nonnull` in the tests, the value being 7
+     on both sides with each compiler. A list of harmless attributes is
+     possible later, if real code needs one. The parses of one program over
+     47 headers of libstdc++ 13 and 14, in C++20 and C++23, had no function
+     to which an instantiation adds anything. That says nothing about other
+     code.
    - *Known loss*: a friend that is a member of an instantiated class
      (`friend int S<T>::f();`) is not instantiated outside its class
      (`digest.md` §2.2), so the unit of `S<int>::f()` reads it like any

@@ -67,30 +67,43 @@ int main() { int s = probe(1); s += probe(1); return n == 9 ? 7 : 50 + 0 * s; }\
     wrong("probe(int)", &[(friend("const", "int probe(int);", pure, folds), RIGHT, WRONG)]);
 }
 
-/// By design: these keep the value, and are refused.
+/// Refused by design, value unchanged: each program gives 7 before and after
+/// the move with every compiler. The image still has a declaration that says
+/// more, and equal values here do not show that the property is harmless.
 #[test]
 fn everything_that_a_friend_adds_is_found() {
-    let adds = |name, text| (friend(name, "int probe();", text, CALL), RIGHT, RIGHT);
-    wrong(
+    let refused = |entity: &str, programs: Vec<Program>| {
+        wrong(entity, &programs.into_iter().map(|p| (p, RIGHT, RIGHT)).collect::<Vec<_>>());
+    };
+    let probe = |name, text| friend(name, "int probe();", text, CALL);
+    // The body is instantiated for its return type.
+    let block = "int probe();
+template <class T> struct K {
+  template <class U> static auto go() { extern __attribute__((cold)) int probe(); return 1; }
+  char c[sizeof(go<T>())];
+};\n";
+    refused(
         "probe()",
-        &[
-            adds("inline", "inline int probe();"),
-            adds("weak", "__attribute__((weak)) int probe();"),
-            adds("nodiscard", "__attribute__((warn_unused_result)) int probe();"),
+        vec![
+            probe("inline", "inline int probe();"),
+            probe("weak", "__attribute__((weak)) int probe();"),
+            probe("nodiscard", "__attribute__((warn_unused_result)) int probe();"),
+            program("block-extern", block, CALL),
         ],
     );
     let nonnull = "int probe(int *p __attribute__((nonnull)));";
     let main = "int probe(int *p) { return *p; }\nint main() { int v = 7; return probe(&v); }\n";
-    wrong(
-        "probe(int *)",
-        &[(friend("parameter", "int probe(int *);", nonnull, main), RIGHT, RIGHT)],
-    );
-    let member = "struct S { int f(); };";
+    refused("probe(int *)", vec![friend("nonnull", "int probe(int *);", nonnull, main)]);
     let main = "int S::f() { return 7; }\nint main() { return S().f(); }\n";
-    wrong(
-        "S::f()",
-        &[(friend("member", member, "__attribute__((cold)) int S::f();", main), RIGHT, RIGHT)],
-    );
+    let member = "__attribute__((cold)) int S::f();";
+    refused("S::f()", vec![friend("cold", "struct S { int f(); };", member, main)]);
+    let main = "void stop() { throw 1; }\nint main() { return 7; }\n";
+    let noreturn = "__attribute__((noreturn)) void stop();";
+    refused("stop()", vec![friend("noreturn", "void stop();", noreturn, main)]);
+    let template = "template <class U> int probe(U u) { return u; }
+template <class T> struct K { template <class U> friend __attribute__((cold)) int probe(U); };\n";
+    let entity = "template <class> int probe(type-parameter-0-0)";
+    refused(entity, vec![program("template", template, CALL_7)]);
 }
 
 /// The friend declares the function again, and says nothing new.

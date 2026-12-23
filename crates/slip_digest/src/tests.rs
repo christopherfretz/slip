@@ -1159,18 +1159,28 @@ fn the_own_unit_holds_what_an_instantiation_adds() {
         assert_ne!(none, added, "{adds}");
         assert_eq!(added, of(first, adds, two), "{adds}: a set");
     }
-    // Kiln copies a parameter's attributes and defaults to a later
+    // Kiln copies a parameter's `nonnull` and its default to a later
     // declaration, whoever gives them.
-    let unused = "void g(int b __attribute__((unused)));";
+    let pointer = |first: &str, friend: &str, uses: &str| {
+        let src = format!("{first} template <class T> struct K {{ friend {friend} }}; {uses}");
+        unit(&src, "g(int *)")
+    };
+    let nonnull = "void g(int *b __attribute__((nonnull)));";
+    let later = "void g(int *c) { }";
+    let with = |uses: &str| pointer("void g(int *);", nonnull, &format!("{uses} {later}"));
+    assert_ne!(with(""), with(one), "{nonnull} {later}");
+    for later in ["", later] {
+        let with = |uses: &str| pointer(nonnull, "void g(int *b);", &format!("{uses} {later}"));
+        assert_eq!(with(""), with(one), "{nonnull} first, {later}");
+    }
     for (friend, later) in [
         ("__attribute__((weak)) void g(int);", "void g(int c) { }"),
-        (unused, "void g(int c) { }"),
         ("void g(int = 1) { }", "void g(int);"),
     ] {
         let with = |uses: &str| of("void g(int);", friend, &format!("{uses} {later}"));
         assert_ne!(with(""), with(one), "{friend} {later}");
     }
-    for first in ["__attribute__((weak)) void g(int);", unused, "void g(int = 1);"] {
+    for first in ["__attribute__((weak)) void g(int);", "void g(int = 1);"] {
         for later in ["", "void g(int c) { }"] {
             let with = |uses: &str| of(first, "void g(int b);", &format!("{uses} {later}"));
             assert_eq!(with(""), with(one), "{first} {later}");
