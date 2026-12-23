@@ -1,0 +1,155 @@
+A type whose digest is not complete: the bound of an array of variable
+length (an extension of both compilers) in a template. The move makes the call
+in the bound choose the function of a header that is not owned, 1 for 7. The
+only rows are `derived_indeterminate`. Published before WP-609, now not
+published. The values are the same with GCC.
+//== control_vla c++17 7 7
+namespace llvm::sys { namespace control_vla { inline int f() { return 7; } } }
+int main() { return llvm::sys::control_vla::f(); }
+//== vla_array_17 c++17 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace vla_array_17 { struct Dep { int v; }; template <class T> inline auto g(T t) -> decltype(t.x) { return 1; } } }
+//-- m.cpp
+#include "../vla_array_17_dep.h"
+inline int g(...) { return 7; }
+namespace llvm::sys { namespace vla_array_17 { struct X { int x; }; template <class T> int f() { int a[g(T())]; return sizeof a / sizeof *a; } } }
+int main() { return llvm::sys::vla_array_17::f<llvm::sys::vla_array_17::X>(); }
+//== vla_sizeof_17 c++17 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace vla_sizeof_17 { struct Dep { int v; }; template <class T> inline auto g(T t) -> decltype(t.x) { return 1; } } }
+//-- m.cpp
+#include "../vla_sizeof_17_dep.h"
+inline int g(...) { return 7; }
+namespace llvm::sys { namespace vla_sizeof_17 { struct X { int x; }; template <class T> int f() { return sizeof(int[g(T())]) / sizeof(int); } } }
+int used() { return llvm::msys::vla_sizeof_17::g(llvm::sys::vla_sizeof_17::X()); } // GCC emits no call of a bound
+int main() { return llvm::sys::vla_sizeof_17::f<llvm::sys::vla_sizeof_17::X>(); }
+//== vla_cast_17 c++17 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace vla_cast_17 { struct Dep { int v; }; template <class T> inline auto g(T t) -> decltype(t.x) { return 1; } } }
+//-- m.cpp
+#include "../vla_cast_17_dep.h"
+inline int g(...) { return 7; }
+namespace llvm::sys { namespace vla_cast_17 { struct X { int x; }; template <class T> int f() { int b[9] = {}; auto p = (int (*)[g(T())])b; return sizeof *p / sizeof(int); } } }
+int main() { return llvm::sys::vla_cast_17::f<llvm::sys::vla_cast_17::X>(); }
+//== vla_alias_17 c++17 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace vla_alias_17 { struct Dep { int v; }; template <class T> inline auto g(T t) -> decltype(t.x) { return 1; } } }
+//-- m.cpp
+#include "../vla_alias_17_dep.h"
+inline int g(...) { return 7; }
+namespace llvm::sys { namespace vla_alias_17 { struct X { int x; }; template <class T> int f() { using V = int[g(T())]; return sizeof(V) / sizeof(int); } } }
+int main() { return llvm::sys::vla_alias_17::f<llvm::sys::vla_alias_17::X>(); }
+//== vla_typedef_17 c++17 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace vla_typedef_17 { struct Dep { int v; }; template <class T> inline auto g(T t) -> decltype(t.x) { return 1; } } }
+//-- m.cpp
+#include "../vla_typedef_17_dep.h"
+inline int g(...) { return 7; }
+namespace llvm::sys { namespace vla_typedef_17 { struct X { int x; }; template <class T> int f() { typedef int V[g(T())]; V v; return sizeof v / sizeof(int); } } }
+int main() { return llvm::sys::vla_typedef_17::f<llvm::sys::vla_typedef_17::X>(); }
+//== vla_typeof_17 c++17 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace vla_typeof_17 { struct Dep { int v; }; template <class T> inline auto g(T t) -> decltype(t.x) { return 1; } } }
+//-- m.cpp
+#include "../vla_typeof_17_dep.h"
+inline int g(...) { return 7; }
+namespace llvm::sys { namespace vla_typeof_17 { struct X { int x; }; template <class T> int f() { __typeof__(int[g(T())]) v; return sizeof v / sizeof(int); } } }
+int main() { return llvm::sys::vla_typeof_17::f<llvm::sys::vla_typeof_17::X>(); }
+//== vla_array_20 c++20 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace vla_array_20 { struct Dep { int v; }; template <class T> inline auto g(T t) -> decltype(t.x) { return 1; } } }
+//-- m.cpp
+#include "../vla_array_20_dep.h"
+inline int g(...) { return 7; }
+namespace llvm::sys { namespace vla_array_20 { struct X { int x; }; template <class T> int f() { int a[g(T())]; return sizeof a / sizeof *a; } } }
+int main() { return llvm::sys::vla_array_20::f<llvm::sys::vla_array_20::X>(); }
+//== vla_sizeof_20 c++20 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace vla_sizeof_20 { struct Dep { int v; }; template <class T> inline auto g(T t) -> decltype(t.x) { return 1; } } }
+//-- m.cpp
+#include "../vla_sizeof_20_dep.h"
+inline int g(...) { return 7; }
+namespace llvm::sys { namespace vla_sizeof_20 { struct X { int x; }; template <class T> int f() { return sizeof(int[g(T())]) / sizeof(int); } } }
+int used() { return llvm::msys::vla_sizeof_20::g(llvm::sys::vla_sizeof_20::X()); } // GCC emits no call of a bound
+int main() { return llvm::sys::vla_sizeof_20::f<llvm::sys::vla_sizeof_20::X>(); }
+//== vla_cast_20 c++20 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace vla_cast_20 { struct Dep { int v; }; template <class T> inline auto g(T t) -> decltype(t.x) { return 1; } } }
+//-- m.cpp
+#include "../vla_cast_20_dep.h"
+inline int g(...) { return 7; }
+namespace llvm::sys { namespace vla_cast_20 { struct X { int x; }; template <class T> int f() { int b[9] = {}; auto p = (int (*)[g(T())])b; return sizeof *p / sizeof(int); } } }
+int main() { return llvm::sys::vla_cast_20::f<llvm::sys::vla_cast_20::X>(); }
+//== vla_alias_20 c++20 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace vla_alias_20 { struct Dep { int v; }; template <class T> inline auto g(T t) -> decltype(t.x) { return 1; } } }
+//-- m.cpp
+#include "../vla_alias_20_dep.h"
+inline int g(...) { return 7; }
+namespace llvm::sys { namespace vla_alias_20 { struct X { int x; }; template <class T> int f() { using V = int[g(T())]; return sizeof(V) / sizeof(int); } } }
+int main() { return llvm::sys::vla_alias_20::f<llvm::sys::vla_alias_20::X>(); }
+//== vla_typedef_20 c++20 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace vla_typedef_20 { struct Dep { int v; }; template <class T> inline auto g(T t) -> decltype(t.x) { return 1; } } }
+//-- m.cpp
+#include "../vla_typedef_20_dep.h"
+inline int g(...) { return 7; }
+namespace llvm::sys { namespace vla_typedef_20 { struct X { int x; }; template <class T> int f() { typedef int V[g(T())]; V v; return sizeof v / sizeof(int); } } }
+int main() { return llvm::sys::vla_typedef_20::f<llvm::sys::vla_typedef_20::X>(); }
+//== vla_typeof_20 c++20 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace vla_typeof_20 { struct Dep { int v; }; template <class T> inline auto g(T t) -> decltype(t.x) { return 1; } } }
+//-- m.cpp
+#include "../vla_typeof_20_dep.h"
+inline int g(...) { return 7; }
+namespace llvm::sys { namespace vla_typeof_20 { struct X { int x; }; template <class T> int f() { __typeof__(int[g(T())]) v; return sizeof v / sizeof(int); } } }
+int main() { return llvm::sys::vla_typeof_20::f<llvm::sys::vla_typeof_20::X>(); }
+//== vla_array_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace vla_array_23 { struct Dep { int v; }; template <class T> inline auto g(T t) -> decltype(t.x) { return 1; } } }
+//-- m.cpp
+#include "../vla_array_23_dep.h"
+inline int g(...) { return 7; }
+namespace llvm::sys { namespace vla_array_23 { struct X { int x; }; template <class T> int f() { int a[g(T())]; return sizeof a / sizeof *a; } } }
+int main() { return llvm::sys::vla_array_23::f<llvm::sys::vla_array_23::X>(); }
+//== vla_sizeof_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace vla_sizeof_23 { struct Dep { int v; }; template <class T> inline auto g(T t) -> decltype(t.x) { return 1; } } }
+//-- m.cpp
+#include "../vla_sizeof_23_dep.h"
+inline int g(...) { return 7; }
+namespace llvm::sys { namespace vla_sizeof_23 { struct X { int x; }; template <class T> int f() { return sizeof(int[g(T())]) / sizeof(int); } } }
+int used() { return llvm::msys::vla_sizeof_23::g(llvm::sys::vla_sizeof_23::X()); } // GCC emits no call of a bound
+int main() { return llvm::sys::vla_sizeof_23::f<llvm::sys::vla_sizeof_23::X>(); }
+//== vla_cast_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace vla_cast_23 { struct Dep { int v; }; template <class T> inline auto g(T t) -> decltype(t.x) { return 1; } } }
+//-- m.cpp
+#include "../vla_cast_23_dep.h"
+inline int g(...) { return 7; }
+namespace llvm::sys { namespace vla_cast_23 { struct X { int x; }; template <class T> int f() { int b[9] = {}; auto p = (int (*)[g(T())])b; return sizeof *p / sizeof(int); } } }
+int main() { return llvm::sys::vla_cast_23::f<llvm::sys::vla_cast_23::X>(); }
+//== vla_alias_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace vla_alias_23 { struct Dep { int v; }; template <class T> inline auto g(T t) -> decltype(t.x) { return 1; } } }
+//-- m.cpp
+#include "../vla_alias_23_dep.h"
+inline int g(...) { return 7; }
+namespace llvm::sys { namespace vla_alias_23 { struct X { int x; }; template <class T> int f() { using V = int[g(T())]; return sizeof(V) / sizeof(int); } } }
+int main() { return llvm::sys::vla_alias_23::f<llvm::sys::vla_alias_23::X>(); }
+//== vla_typedef_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace vla_typedef_23 { struct Dep { int v; }; template <class T> inline auto g(T t) -> decltype(t.x) { return 1; } } }
+//-- m.cpp
+#include "../vla_typedef_23_dep.h"
+inline int g(...) { return 7; }
+namespace llvm::sys { namespace vla_typedef_23 { struct X { int x; }; template <class T> int f() { typedef int V[g(T())]; V v; return sizeof v / sizeof(int); } } }
+int main() { return llvm::sys::vla_typedef_23::f<llvm::sys::vla_typedef_23::X>(); }
+//== vla_typeof_23 c++23 7 -
+//-- ../dep.h
+namespace llvm::msys { namespace vla_typeof_23 { struct Dep { int v; }; template <class T> inline auto g(T t) -> decltype(t.x) { return 1; } } }
+//-- m.cpp
+#include "../vla_typeof_23_dep.h"
+inline int g(...) { return 7; }
+namespace llvm::sys { namespace vla_typeof_23 { struct X { int x; }; template <class T> int f() { __typeof__(int[g(T())]) v; return sizeof v / sizeof(int); } } }
+int main() { return llvm::sys::vla_typeof_23::f<llvm::sys::vla_typeof_23::X>(); }

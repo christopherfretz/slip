@@ -4975,7 +4975,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.ownership.cmdline_once_guard_skips` | guard and once skips (`SkippedGuard`, `SkippedOnce`) of read-only files, in any context, whose inclusion row's Kiln provenance (`Inclusion::provenance`) has `CMDLINE`: a command-line `-D`, a `-U` or a forced include decided the skip, through the guard definition or the `#pragma once`/`#import` that marked the file (Kiln WP-3963/3971), other than the row rule (2) refused with (§2.1 limit (iii), WP-247 fix round 1): they do **not** make `<order>` indeterminate (a forced include is what CMake's precompiled header is). A skip a predefine alone decided (`PREDEFINE`) is not counted; a skip whose flag the dependency's build passes too is (Slip sees one build). Emitted on an `ok` verify shard under a non-empty rule table only when not 0, summed in `ownership.counters` when not 0, and noted in the text report |
 | `verify.outcome.waived` | keys the `by_outcome` section waives (§4 step 5, WP-342): the verdict's `total`; present only with the section |
 | `verify.findings.nominations` | findings that are a `removed`, `added` or `changed` difference on a key whose every unit is a using-directive or a namespace alias, by Kiln's key kind (`slip_digest` `Output::nomination_keys`; the pre-image's for `removed`, the post-image's for `added`, both and of one kind for `changed`), WP-250: counted independently of §4 step 5 R1; only when not 0 |
-| `verify.findings.nominations_clear` | of `verify.findings.nominations`, the findings of dropped nominations (§4 step 5 R1: a removed and added using-directive pair of one scope and nominee whose post-image reading is not whole, §2.1, `Output::namespace_parts`, or a `changed` using-directive), when Kiln's answer for every post-image directive of the key is exact with no witness reaching a moved declaration (an owned entity whose key a rule made; Kiln `spec/ast.md` §18.16.7, `slip_digest` `Output::nomination_witnesses`), WP-255: the publication gate does not reject a reader whose only direct findings these are; only when not 0 |
+| `verify.findings.nominations_clear` | of `verify.findings.nominations`, the findings of dropped nominations (§4 step 5 R1: a removed and added using-directive pair of one scope and nominee whose post-image reading is not whole, §2.1, `Output::namespace_parts`, or a `changed` using-directive), when Kiln's answer for every post-image directive of the key is exact with no witness reaching a moved declaration (an owned entity whose key a rule made; Kiln `spec/ast.md` §18.16.7, `slip_digest` `Output::nomination_witnesses`), WP-255: the publication gate does not reject a reader whose only definite findings (`migrate.md` §8) these are; only when not 0 |
 | `verify.findings.nomination_excluded.moved_parent` | findings in otherwise matching pairs whose enclosing namespace itself moved (WP-492), only when nonzero |
 | `verify.findings.nominations_witnessed` | of the findings of dropped nominations, those whose post-image directives have witnesses reaching a moved declaration, WP-255; only when not 0 |
 | `verify.findings.nomination_gap.<reason>` | of the findings of dropped nominations, those whose post-image directives Kiln cannot answer exactly, by each reason of its gaps (`not_using_directive`, `not_recorded`, `unrecorded_source`, `incomplete_routes`, `fail_closed_path`, `no_route_evidence`, `dependent_name`, `unresolved_name`, `unkeyable`, `implicit_lookup`, `unrecorded_candidates`), WP-255; only when not 0 |
@@ -5479,6 +5479,13 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   (a variable Kiln did not evaluate, a constant variable with constant
   destruction), and a class whose instantiation `dllexport` emits whole
   is not marked.
+- **An instantiation observed by its symbol, or by order alone** (WP-609).
+  A weak declaration whose assembler label spells the mangled name of an
+  instantiated function sees whether one image instantiates it; two
+  initialisers of implicitly instantiated specialisations can run in
+  another order when one of them is instantiated earlier. The first is
+  text no fact ties to the entity; the second order is unspecified
+  ([basic.start.dynamic]). Neither is a finding.
 - **Agreement between observers** is not shown by any one observer's
   verdict. §9 adds the check that shows it, for the observers of the run.
   What remains outside is the first point above: a declaration in a file

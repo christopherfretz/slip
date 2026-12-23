@@ -1,0 +1,1274 @@
+A row on an entity: the use changes its meaning only where a template is
+instantiated, or in one image only. Published with another exit value before
+WP-609, now not published. In the `satisfied_` programs a concept that stays is
+satisfied only after the move (`param` and `abbrev` were rejected before too:
+their template has a `changed` row).
+//== nttp_arg c++17 7 -
+namespace llvm { namespace msys { namespace nttp_arg { struct E { int v; }; template<class T> inline char f(const T&) { return 0; } } } namespace sys { namespace nttp_arg { inline int f(const msys::nttp_arg::E&) { return 0; } } } }
+using E = llvm::msys::nttp_arg::E;
+template<int N> int k() { return N == 1 ? 7 : 50; }
+template<class T> int h() { return k<sizeof(f(T{}))>(); }
+int g() { return h<E>(); }
+int main() { return g(); }
+//== if_constexpr c++17 7 -
+namespace llvm { namespace msys { namespace if_constexpr { struct E { int v; }; template<class T> inline char f(const T&) { return 0; } } } namespace sys { namespace if_constexpr { inline int f(const msys::if_constexpr::E&) { return 0; } } } }
+using E = llvm::msys::if_constexpr::E;
+template<class T> int h(T x) { if constexpr (sizeof(f(x)) == 1) return 7; else return 50; }
+int g() { return h(E{}); }
+int main() { return g(); }
+//== enum_member c++17 7 -
+namespace llvm { namespace msys { namespace enum_member { struct E { int v; }; template<class T> inline char f(const T&) { return 0; } } } namespace sys { namespace enum_member { inline int f(const msys::enum_member::E&) { return 0; } } } }
+using E = llvm::msys::enum_member::E;
+template<class T> struct C { enum { N = sizeof(f(T{})) }; };
+int g() { return C<E>::N == 1 ? 7 : 50; }
+int main() { return g(); }
+//== array_member c++17 7 -
+namespace llvm { namespace msys { namespace array_member { struct E { int v; }; template<class T> inline char f(const T&) { return 0; } } } namespace sys { namespace array_member { inline int f(const msys::array_member::E&) { return 0; } } } }
+using E = llvm::msys::array_member::E;
+template<class T> struct C { char a[sizeof(f(T{}))]; };
+int g() { return sizeof(C<E>) == 1 ? 7 : 50; }
+int main() { return g(); }
+//== partial_spec c++17 7 -
+namespace llvm { namespace msys { namespace partial_spec { struct E { int v; }; template<class T> inline char f(const T&) { return 0; } } } namespace sys { namespace partial_spec { inline int f(const msys::partial_spec::E&) { return 0; } } } }
+using E = llvm::msys::partial_spec::E;
+template<class T, int N = 1> struct C { static int k() { return 50; } };
+template<class T> struct C<T, sizeof(f(T{}))> { static int k() { return 7; } };
+int g() { return C<E>::k(); }
+int main() { return g(); }
+//== noexcept_op c++17 7 -
+namespace llvm { namespace msys { namespace noexcept_op { struct E { int v; }; template<class T> inline int f(const T&) noexcept { return 0; } } } namespace sys { namespace noexcept_op { inline int f(const msys::noexcept_op::E&) { return 0; } } } }
+using E = llvm::msys::noexcept_op::E;
+template<class T> int h(T x) { return noexcept(f(x)) ? 7 : 50; }
+int g() { return h(E{}); }
+int main() { return g(); }
+//== local_static_arr c++17 7 -
+namespace llvm { namespace msys { namespace local_static_arr { struct E { int v; }; template<class T> inline char f(const T&) { return 0; } } } namespace sys { namespace local_static_arr { inline int f(const msys::local_static_arr::E&) { return 0; } } } }
+using E = llvm::msys::local_static_arr::E;
+template<class T> int h(T x) { static char a[sizeof(f(x))]; return sizeof(a) == 1 ? 7 : 50; }
+int g() { return h(E{}); }
+int main() { return g(); }
+//== requires_value c++20 7 -
+namespace llvm { namespace msys { namespace requires_value { struct E { int v; }; template<class T> inline char f(const T&) { return 0; } } } namespace sys { namespace requires_value { inline int f(const msys::requires_value::E&) { return 0; } } } }
+using E = llvm::msys::requires_value::E;
+template<class T> int h(T x) { return requires { requires sizeof(f(x)) == 1; } ? 7 : 50; }
+int g() { return h(E{}); }
+int main() { return g(); }
+//== tmpl_local_struct c++17 7 -
+namespace llvm { namespace msys { namespace tmpl_local_struct { struct E { int v; }; template<class T> inline char f(const T&) { return 0; } } } namespace sys { namespace tmpl_local_struct { inline int f(const msys::tmpl_local_struct::E&) { return 0; } } } }
+using E = llvm::msys::tmpl_local_struct::E;
+template<class T> int h(T x) { struct L { char a[sizeof(f(T{}))]; }; return sizeof(L) == 1 ? 7 : 50; }
+int g() { return h(E{}); }
+int main() { return g(); }
+//== nttp_def_vartmpl c++17 7 -
+namespace llvm { namespace msys { namespace nttp_def_vartmpl { struct E { int v; }; template<class T> inline char f(const T&) { return 0; } } } namespace sys { namespace nttp_def_vartmpl { inline int f(const msys::nttp_def_vartmpl::E&) { return 0; } } } }
+using E = llvm::msys::nttp_def_vartmpl::E;
+template<class T> constexpr int V = sizeof(f(T{}));
+int g() { return V<E> == 1 ? 7 : 50; }
+int main() { return g(); }
+//== f_tmpl c++17 7 -
+namespace llvm { namespace msys { namespace f_tmpl { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace f_tmpl { inline int f(const msys::f_tmpl::E&) { return 50; } } } }
+template<class T> int h(T x) { return f(x); }
+int g() { return h(llvm::msys::f_tmpl::E{}); }
+int main() { return g(); }
+//== f_tmpl_method c++17 7 -
+namespace llvm { namespace msys { namespace f_tmpl_method { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace f_tmpl_method { inline int f(const msys::f_tmpl_method::E&) { return 50; } } } }
+template<class T> struct O { T x; int h() { return f(x); } };
+int g() { return O<llvm::msys::f_tmpl_method::E>{}.h(); }
+int main() { return g(); }
+//== f_glambda c++17 7 -
+namespace llvm { namespace msys { namespace f_glambda { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace f_glambda { inline int f(const msys::f_glambda::E&) { return 50; } } } }
+int g() { return [](auto x) { return f(x); }(llvm::msys::f_glambda::E{}); }
+int main() { return g(); }
+//== f_tmpl_dmi c++17 7 -
+namespace llvm { namespace msys { namespace f_tmpl_dmi { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace f_tmpl_dmi { inline int f(const msys::f_tmpl_dmi::E&) { return 50; } } } }
+template<class T> struct O { T x; int v = f(x); };
+int g() { return O<llvm::msys::f_tmpl_dmi::E>{}.v; }
+int main() { return g(); }
+//== f_tmpl_defarg c++17 7 -
+namespace llvm { namespace msys { namespace f_tmpl_defarg { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace f_tmpl_defarg { inline int f(const msys::f_tmpl_defarg::E&) { return 50; } } } }
+template<class T> int h(T x, int v = f(T{})) { return v; }
+int g() { return h(llvm::msys::f_tmpl_defarg::E{}); }
+int main() { return g(); }
+//== f_tmpl_var c++17 7 -
+namespace llvm { namespace msys { namespace f_tmpl_var { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace f_tmpl_var { inline int f(const msys::f_tmpl_var::E&) { return 50; } } } }
+template<class T> int vv = f(T{});
+int g() { return vv<llvm::msys::f_tmpl_var::E>; }
+int main() { return g(); }
+//== f_tmpl_static c++17 7 -
+namespace llvm { namespace msys { namespace f_tmpl_static { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace f_tmpl_static { inline int f(const msys::f_tmpl_static::E&) { return 50; } } } }
+template<class T> struct O { static int v; }; template<class T> int O<T>::v = f(T{});
+int g() { return O<llvm::msys::f_tmpl_static::E>::v; }
+int main() { return g(); }
+//== f_tmpl_decltype c++17 7 -
+namespace llvm { namespace msys { namespace f_tmpl_decltype { struct E { int v; }; template<class T> inline char f(const T&) { return 0; } } } namespace sys { namespace f_tmpl_decltype { inline int f(const msys::f_tmpl_decltype::E&) { return 0; } } } }
+template<class T> int h(T x) { return sizeof(decltype(f(x))) == 1 ? 7 : 50; }
+int g() { return h(llvm::msys::f_tmpl_decltype::E{}); }
+int main() { return g(); }
+//== op_tmpl c++17 7 -
+namespace llvm { namespace msys { namespace op_tmpl { struct E { int v; }; template<class T> inline bool operator==(const T&, const T&) { return true; } } } namespace sys { namespace op_tmpl { inline bool operator==(const msys::op_tmpl::E&, const msys::op_tmpl::E&) { return false; } } } }
+template<class T> int h(T x) { return x == x ? 7 : 50; }
+int g() { return h(llvm::msys::op_tmpl::E{}); }
+int main() { return g(); }
+//== range_tmpl c++17 7 -
+namespace llvm { namespace msys { namespace range_tmpl { struct R { }; inline int q7[1] = {7}; template<class T> inline int* begin(T&) { return q7; } template<class T> inline int* end(T&) { return q7 + 1; } } } namespace sys { namespace range_tmpl { inline int q5[1] = {50}; inline int* begin(msys::range_tmpl::R&) { return q5; } inline int* end(msys::range_tmpl::R&) { return q5 + 1; } } } }
+template<class T> int h(T r) { for (int i : r) return i; return 0; }
+int g() { return h(llvm::msys::range_tmpl::R{}); }
+int main() { return g(); }
+//== range_glambda c++17 7 -
+namespace llvm { namespace msys { namespace range_glambda { struct R { }; inline int q7[1] = {7}; template<class T> inline int* begin(T&) { return q7; } template<class T> inline int* end(T&) { return q7 + 1; } } } namespace sys { namespace range_glambda { inline int q5[1] = {50}; inline int* begin(msys::range_glambda::R&) { return q5; } inline int* end(msys::range_glambda::R&) { return q5 + 1; } } } }
+int g() { return [](auto r) { for (int i : r) return i; return 0; }(llvm::msys::range_glambda::R{}); }
+int main() { return g(); }
+//== w_two_phase c++17 7 -
+int f(...);
+namespace llvm { namespace msys { namespace w_two_phase { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace w_two_phase { inline int f(const msys::w_two_phase::E&) { return 50; } } } }
+template<class T> int h(T x) { return f(x); }
+int g() { return h(llvm::msys::w_two_phase::E{}); }
+int main() { return g(); }
+//== w_dep_base c++17 7 -
+namespace llvm { namespace msys { namespace w_dep_base { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace w_dep_base { inline int f(const msys::w_dep_base::E&) { return 50; } } } }
+template<class T> struct B { int k() { return f(T{}); } };
+template<class T> struct D : B<T> { int h() { return this->k(); } };
+int g() { return D<llvm::msys::w_dep_base::E>{}.h(); }
+int main() { return g(); }
+//== w_alias c++17 7 -
+namespace llvm { namespace msys { namespace w_alias { struct E { int v; }; template<class T> inline char f(const T&) { return 0; } } } namespace sys { namespace w_alias { inline int f(const msys::w_alias::E&) { return 0; } } } }
+template<class T> using Q = decltype(f(T{}));
+template<class T> int h(T) { return sizeof(Q<T>) == 1 ? 7 : 50; }
+int g() { return h(llvm::msys::w_alias::E{}); }
+int main() { return g(); }
+//== w_concept_overload c++20 7 -
+namespace llvm { namespace msys { namespace w_concept_overload { struct E { int v; }; template<class T> inline char f(const T&) { return 0; } } } namespace sys { namespace w_concept_overload { inline int f(const msys::w_concept_overload::E&) { return 0; } } } }
+template<class T> concept C = requires(T t) { requires sizeof(f(t)) == 1; };
+template<class T> int k(T) { return 50; }
+template<C T> int k(T) { return 7; }
+template<class T> int h(T x) { return k(x); }
+int g() { return h(llvm::msys::w_concept_overload::E{}); }
+int main() { return g(); }
+//== w_concept_value c++20 7 -
+namespace llvm { namespace msys { namespace w_concept_value { struct E { int v; }; template<class T> inline char f(const T&) { return 0; } } } namespace sys { namespace w_concept_value { inline int f(const msys::w_concept_value::E&) { return 0; } } } }
+template<class T> concept C = sizeof(f(T{})) == 1;
+template<class T> int h(T) { if constexpr (C<T>) return 7; else return 50; }
+int g() { return h(llvm::msys::w_concept_value::E{}); }
+int main() { return g(); }
+//== w_sfinae c++17 7 -
+namespace llvm { namespace msys { namespace w_sfinae { struct E { int v; };  } } namespace sys { namespace w_sfinae { inline int f(const msys::w_sfinae::E&) { return 50; } } } }
+template<class...> using V = void;
+template<class T, class = void> struct has { static constexpr int v = 7; };
+template<class T> struct has<T, V<decltype(f(T{}))>> { static constexpr int v = 50; };
+template<class T> int h(T) { return has<T>::v; }
+int g() { return h(llvm::msys::w_sfinae::E{}); }
+int main() { return g(); }
+//== w_nested c++17 7 -
+namespace llvm { namespace msys { namespace w_nested { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace w_nested { inline int f(const msys::w_nested::E&) { return 50; } } } }
+template<class T> int h2(T x) { return f(x); }
+template<class T> int h1(T x) { return h2(x); }
+int g() { return h1(llvm::msys::w_nested::E{}); }
+int main() { return g(); }
+//== w_noexcept_op c++17 7 -
+namespace llvm { namespace msys { namespace w_noexcept_op { struct E { int v; }; template<class T> inline int f(const T&) noexcept { return 0; } } } namespace sys { namespace w_noexcept_op { inline int f(const msys::w_noexcept_op::E&) { return 0; } } } }
+template<class T> int h(T x) { return noexcept(f(x)) ? 7 : 50; }
+int g() { return h(llvm::msys::w_noexcept_op::E{}); }
+int main() { return g(); }
+//== w_ctor_init c++17 7 -
+namespace llvm { namespace msys { namespace w_ctor_init { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace w_ctor_init { inline int f(const msys::w_ctor_init::E&) { return 50; } } } }
+template<class T> struct O { int v; O(T x) : v(f(x)) {} };
+int g() { return O<llvm::msys::w_ctor_init::E>(llvm::msys::w_ctor_init::E{}).v; }
+int main() { return g(); }
+//== w_friend_def c++17 7 -
+namespace llvm { namespace msys { namespace w_friend_def { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace w_friend_def { inline int f(const msys::w_friend_def::E&) { return 50; } } } }
+template<class T> struct O { T x; friend int run(O o) { return f(o.x); } };
+int g() { return run(O<llvm::msys::w_friend_def::E>{}); }
+int main() { return g(); }
+//== w_conv_op c++17 7 -
+namespace llvm { namespace msys { namespace w_conv_op { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace w_conv_op { inline int f(const msys::w_conv_op::E&) { return 50; } } } }
+template<class T> struct O { T x; operator int() { return f(x); } };
+int g() { return O<llvm::msys::w_conv_op::E>{}; }
+int main() { return g(); }
+//== w_other_file c++17 7 -
+//-- a.h
+#pragma once
+namespace llvm { namespace msys { namespace w_other_file { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace w_other_file { inline int f(const msys::w_other_file::E&) { return 50; } } } }
+template<class T> int h(T x) { return f(x); }
+//-- a.cpp
+#include "w_other_file_a.h"
+int a() { return 0; }
+//-- b.cpp
+#include "w_other_file_a.h"
+int g() { return h(llvm::msys::w_other_file::E{}); }
+int main() { return g(); }
+//== w_header_only c++17 7 -
+//-- a.h
+#pragma once
+namespace llvm { namespace msys { namespace w_header_only { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace w_header_only { inline int f(const msys::w_header_only::E&) { return 50; } } } }
+template<class T> int h(T x) { return f(x); }
+inline int g() { return h(llvm::msys::w_header_only::E{}); }
+//-- b.cpp
+#include "w_header_only_a.h"
+int main() { return g(); }
+//== w_same_file_spare c++17 7 -
+//-- a.h
+#pragma once
+namespace llvm { namespace msys { namespace w_same_file_spare { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace w_same_file_spare { inline int f(const msys::w_same_file_spare::E&) { return 50; } } } }
+template<class T> int h(T x) { return f(x); }
+//-- m.cpp
+#include "w_same_file_spare_a.h"
+namespace llvm { namespace sys { namespace w_same_file_spare { inline int spare() { return 3; } } } }
+int g() { return h(llvm::msys::w_same_file_spare::E{}) + llvm::sys::w_same_file_spare::spare() - 3; }
+int main() { return g(); }
+//== w_m_value_shp2 c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace w_m_value_shp2 { struct raw { }; struct E { };
+} } namespace sys { namespace w_m_value_shp2 {
+inline RT f(const msys::w_m_value_shp2::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+int g() { return sw<llvm::msys::w_m_value_shp2::E>::v; }
+int main() { return g(); }
+//== wa_m_value c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wa_m_value { struct raw { }; struct E { };
+} } namespace sys { namespace wa_m_value {
+template<class T> tt::enable_if_t<__is_base_of(msys::wa_m_value::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wa_m_value::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+int g() { return sw<llvm::msys::wa_m_value::E>::v; }
+int main() { return g(); }
+//== w_m_type_shp2 c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace w_m_type_shp2 { struct raw { }; struct E { };
+} } namespace sys { namespace w_m_type_shp2 {
+inline RT f(const msys::w_m_type_shp2::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+int g() { return sw<llvm::msys::w_m_type_shp2::E>::type::run(); }
+int main() { return g(); }
+//== wa_m_type c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wa_m_type { struct raw { }; struct E { };
+} } namespace sys { namespace wa_m_type {
+template<class T> tt::enable_if_t<__is_base_of(msys::wa_m_type::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wa_m_type::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+int g() { return sw<llvm::msys::wa_m_type::E>::type::run(); }
+int main() { return g(); }
+//== w_m_tmpl_type_shp2 c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace w_m_tmpl_type_shp2 { struct raw { }; struct E { };
+} } namespace sys { namespace w_m_tmpl_type_shp2 {
+inline RT f(const msys::w_m_tmpl_type_shp2::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+template<class T> int h(T) { return sw<T>::type::run(); }
+int g() { return h(llvm::msys::w_m_tmpl_type_shp2::E{}); }
+int main() { return g(); }
+//== wa_m_tmpl_type c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wa_m_tmpl_type { struct raw { }; struct E { };
+} } namespace sys { namespace wa_m_tmpl_type {
+template<class T> tt::enable_if_t<__is_base_of(msys::wa_m_tmpl_type::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wa_m_tmpl_type::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+template<class T> int h(T) { return sw<T>::type::run(); }
+int g() { return h(llvm::msys::wa_m_tmpl_type::E{}); }
+int main() { return g(); }
+//== w_m_alias_shp2 c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace w_m_alias_shp2 { struct raw { }; struct E { };
+} } namespace sys { namespace w_m_alias_shp2 {
+inline RT f(const msys::w_m_alias_shp2::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+using S = sw<llvm::msys::w_m_alias_shp2::E>::type;
+int g() { return S::run(); }
+int main() { return g(); }
+//== wa_m_alias c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wa_m_alias { struct raw { }; struct E { };
+} } namespace sys { namespace wa_m_alias {
+template<class T> tt::enable_if_t<__is_base_of(msys::wa_m_alias::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wa_m_alias::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+using S = sw<llvm::msys::wa_m_alias::E>::type;
+int g() { return S::run(); }
+int main() { return g(); }
+//== w_m_tmpl_sizeof_shp2 c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace w_m_tmpl_sizeof_shp2 { struct raw { }; struct E { };
+} } namespace sys { namespace w_m_tmpl_sizeof_shp2 {
+inline RT f(const msys::w_m_tmpl_sizeof_shp2::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+template<class T> int h(T) { return sizeof(typename sw<T>::num); }
+int g() { return h(llvm::msys::w_m_tmpl_sizeof_shp2::E{}); }
+int main() { return g(); }
+//== wa_m_tmpl_sizeof c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wa_m_tmpl_sizeof { struct raw { }; struct E { };
+} } namespace sys { namespace wa_m_tmpl_sizeof {
+template<class T> tt::enable_if_t<__is_base_of(msys::wa_m_tmpl_sizeof::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wa_m_tmpl_sizeof::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+template<class T> int h(T) { return sizeof(typename sw<T>::num); }
+int g() { return h(llvm::msys::wa_m_tmpl_sizeof::E{}); }
+int main() { return g(); }
+//== w_m_tmpl_bool c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace w_m_tmpl_bool { struct raw { }; struct E { };
+} } namespace sys { namespace w_m_tmpl_bool {
+inline RT f(const msys::w_m_tmpl_bool::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+template<class T> constexpr bool ok = (sw<T>::v == 50);
+template<class T> int h(T) { if constexpr (ok<T>) return 50; else return 7; }
+int g() { return h(llvm::msys::w_m_tmpl_bool::E{}); }
+int main() { return g(); }
+//== wa_m_tmpl_bool c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wa_m_tmpl_bool { struct raw { }; struct E { };
+} } namespace sys { namespace wa_m_tmpl_bool {
+template<class T> tt::enable_if_t<__is_base_of(msys::wa_m_tmpl_bool::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wa_m_tmpl_bool::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+template<class T> constexpr bool ok = (sw<T>::v == 50);
+template<class T> int h(T) { if constexpr (ok<T>) return 50; else return 7; }
+int g() { return h(llvm::msys::wa_m_tmpl_bool::E{}); }
+int main() { return g(); }
+//== w_m_base_shp2 c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace w_m_base_shp2 { struct raw { }; struct E { };
+} } namespace sys { namespace w_m_base_shp2 {
+inline RT f(const msys::w_m_base_shp2::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+template<class T> struct D : sw<T>::type { };
+int g() { return D<llvm::msys::w_m_base_shp2::E>::run(); }
+int main() { return g(); }
+//== wa_m_base c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wa_m_base { struct raw { }; struct E { };
+} } namespace sys { namespace wa_m_base {
+template<class T> tt::enable_if_t<__is_base_of(msys::wa_m_base::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wa_m_base::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+template<class T> struct D : sw<T>::type { };
+int g() { return D<llvm::msys::wa_m_base::E>::run(); }
+int main() { return g(); }
+//== w_m_sig c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace w_m_sig { struct raw { }; struct E { };
+} } namespace sys { namespace w_m_sig {
+inline RT f(const msys::w_m_sig::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+template<class T> int h(T, typename sw<T>::type*) { return sizeof(typename sw<T>::num); }
+int g() { return h(llvm::msys::w_m_sig::E{}, nullptr); }
+int main() { return g(); }
+//== wa_m_sig c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wa_m_sig { struct raw { }; struct E { };
+} } namespace sys { namespace wa_m_sig {
+template<class T> tt::enable_if_t<__is_base_of(msys::wa_m_sig::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wa_m_sig::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+template<class T> int h(T, typename sw<T>::type*) { return sizeof(typename sw<T>::num); }
+int g() { return h(llvm::msys::wa_m_sig::E{}, nullptr); }
+int main() { return g(); }
+//== w_m_param_overload c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace w_m_param_overload { struct raw { }; struct E { };
+} } namespace sys { namespace w_m_param_overload {
+inline RT f(const msys::w_m_param_overload::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+inline int pick(char (&)[7]) { return 7; }
+inline int pick(char (&)[50]) { return 50; }
+template<class T> int h(T) { typename sw<T>::num a{}; return pick(a); }
+int g() { return h(llvm::msys::w_m_param_overload::E{}); }
+int main() { return g(); }
+//== wa_m_param_overload c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wa_m_param_overload { struct raw { }; struct E { };
+} } namespace sys { namespace wa_m_param_overload {
+template<class T> tt::enable_if_t<__is_base_of(msys::wa_m_param_overload::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wa_m_param_overload::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+inline int pick(char (&)[7]) { return 7; }
+inline int pick(char (&)[50]) { return 50; }
+template<class T> int h(T) { typename sw<T>::num a{}; return pick(a); }
+int g() { return h(llvm::msys::wa_m_param_overload::E{}); }
+int main() { return g(); }
+//== w_m_local c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace w_m_local { struct raw { }; struct E { };
+} } namespace sys { namespace w_m_local {
+inline RT f(const msys::w_m_local::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+int g() { struct L { static int run() { return sw<llvm::msys::w_m_local::E>::type::run(); } }; return L::run(); }
+int main() { return g(); }
+//== wa_m_local c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wa_m_local { struct raw { }; struct E { };
+} } namespace sys { namespace wa_m_local {
+template<class T> tt::enable_if_t<__is_base_of(msys::wa_m_local::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wa_m_local::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+int g() { struct L { static int run() { return sw<llvm::msys::wa_m_local::E>::type::run(); } }; return L::run(); }
+int main() { return g(); }
+//== w_m_lambda_tmpl c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace w_m_lambda_tmpl { struct raw { }; struct E { };
+} } namespace sys { namespace w_m_lambda_tmpl {
+inline RT f(const msys::w_m_lambda_tmpl::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+int g() { auto l = [](auto x) { struct L { static int run() { return sw<decltype(x)>::type::run(); } }; return L::run(); }; return l(llvm::msys::w_m_lambda_tmpl::E{}); }
+int main() { return g(); }
+//== wa_m_lambda_tmpl c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wa_m_lambda_tmpl { struct raw { }; struct E { };
+} } namespace sys { namespace wa_m_lambda_tmpl {
+template<class T> tt::enable_if_t<__is_base_of(msys::wa_m_lambda_tmpl::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wa_m_lambda_tmpl::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+int g() { auto l = [](auto x) { struct L { static int run() { return sw<decltype(x)>::type::run(); } }; return L::run(); }; return l(llvm::msys::wa_m_lambda_tmpl::E{}); }
+int main() { return g(); }
+//== w_m_ns_var c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace w_m_ns_var { struct raw { }; struct E { };
+} } namespace sys { namespace w_m_ns_var {
+inline RT f(const msys::w_m_ns_var::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+int gv = sw<llvm::msys::w_m_ns_var::E>::v;
+int g() { return gv; }
+int main() { return g(); }
+//== wa_m_ns_var c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wa_m_ns_var { struct raw { }; struct E { };
+} } namespace sys { namespace wa_m_ns_var {
+template<class T> tt::enable_if_t<__is_base_of(msys::wa_m_ns_var::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wa_m_ns_var::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+int gv = sw<llvm::msys::wa_m_ns_var::E>::v;
+int g() { return gv; }
+int main() { return g(); }
+//== w_m_expl_inst c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace w_m_expl_inst { struct raw { }; struct E { };
+} } namespace sys { namespace w_m_expl_inst {
+inline RT f(const msys::w_m_expl_inst::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+template<class T> struct reg { static int s; };
+int total = 7;
+template<class T> int reg<T>::s = (total = sw<T>::v);
+template struct reg<llvm::msys::w_m_expl_inst::E>;
+int g() { return total; }
+int main() { return g(); }
+//== wa_m_expl_inst c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wa_m_expl_inst { struct raw { }; struct E { };
+} } namespace sys { namespace wa_m_expl_inst {
+template<class T> tt::enable_if_t<__is_base_of(msys::wa_m_expl_inst::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wa_m_expl_inst::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+template<class T> struct reg { static int s; };
+int total = 7;
+template<class T> int reg<T>::s = (total = sw<T>::v);
+template struct reg<llvm::msys::wa_m_expl_inst::E>;
+int g() { return total; }
+int main() { return g(); }
+//== w_m_virt c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace w_m_virt { struct raw { }; struct E { };
+} } namespace sys { namespace w_m_virt {
+inline RT f(const msys::w_m_virt::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+struct B { virtual int go() = 0; };
+template<class T> struct I : B { int go() override { return sw<T>::v; } };
+B* mk() { static I<llvm::msys::w_m_virt::E> i; return &i; }
+int g() { return mk()->go(); }
+int main() { return g(); }
+//== wa_m_virt c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wa_m_virt { struct raw { }; struct E { };
+} } namespace sys { namespace wa_m_virt {
+template<class T> tt::enable_if_t<__is_base_of(msys::wa_m_virt::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wa_m_virt::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+struct B { virtual int go() = 0; };
+template<class T> struct I : B { int go() override { return sw<T>::v; } };
+B* mk() { static I<llvm::msys::wa_m_virt::E> i; return &i; }
+int g() { return mk()->go(); }
+int main() { return g(); }
+//== w_d_tmpl c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace w_d_tmpl { struct raw { }; struct E { };
+} } namespace sys { namespace w_d_tmpl {
+inline RT f(const msys::w_d_tmpl::E&) { return {}; }
+} } }
+template<class T, class = decltype(f(tt::declval<const T&>()))> int k(const T&, int) { return 50; }
+template<class T> int k(const T&, long) { return 7; }
+template<class T> int h(T x) { return k(x, 0); }
+int g() { return h(llvm::msys::w_d_tmpl::E{}); }
+int main() { return g(); }
+//== wa_d_tmpl c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wa_d_tmpl { struct raw { }; struct E { };
+} } namespace sys { namespace wa_d_tmpl {
+template<class T> tt::enable_if_t<__is_base_of(msys::wa_d_tmpl::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wa_d_tmpl::E&) { return {}; }
+} } }
+template<class T, class = decltype(f(tt::declval<const T&>()))> int k(const T&, int) { return 50; }
+template<class T> int k(const T&, long) { return 7; }
+template<class T> int h(T x) { return k(x, 0); }
+int g() { return h(llvm::msys::wa_d_tmpl::E{}); }
+int main() { return g(); }
+//== w_d_local c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace w_d_local { struct raw { }; struct E { };
+} } namespace sys { namespace w_d_local {
+inline RT f(const msys::w_d_local::E&) { return {}; }
+} } }
+template<class T, class = decltype(f(tt::declval<const T&>()))> int k(const T&, int) { return 50; }
+template<class T> int k(const T&, long) { return 7; }
+template<class T> int h(T x) { struct L { static int run(T y) { return k(y, 0); } }; return L::run(x); }
+int g() { return h(llvm::msys::w_d_local::E{}); }
+int main() { return g(); }
+//== wa_d_local c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wa_d_local { struct raw { }; struct E { };
+} } namespace sys { namespace wa_d_local {
+template<class T> tt::enable_if_t<__is_base_of(msys::wa_d_local::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wa_d_local::E&) { return {}; }
+} } }
+template<class T, class = decltype(f(tt::declval<const T&>()))> int k(const T&, int) { return 50; }
+template<class T> int k(const T&, long) { return 7; }
+template<class T> int h(T x) { struct L { static int run(T y) { return k(y, 0); } }; return L::run(x); }
+int g() { return h(llvm::msys::wa_d_local::E{}); }
+int main() { return g(); }
+//== w_d_ctor_type_head c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace w_d_ctor_type_head { struct raw { }; struct E { };
+} } namespace sys { namespace w_d_ctor_type_head {
+inline RT f(const msys::w_d_ctor_type_head::E&) { return {}; }
+} } }
+template<class T, class = decltype(f(tt::declval<const T&>()))> int k(const T&, int) { return 50; }
+template<class T> int k(const T&, long) { return 7; }
+struct W { int v; template<class T, class = decltype(f(tt::declval<const T&>()))> W(const T&, int) : v(50) {} template<class T> W(const T&, long) : v(7) {} };
+template<class T> int h(T x) { return W(x, 0).v; }
+int g() { return h(llvm::msys::w_d_ctor_type_head::E{}); }
+int main() { return g(); }
+//== wa_d_ctor_type_head c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wa_d_ctor_type_head { struct raw { }; struct E { };
+} } namespace sys { namespace wa_d_ctor_type_head {
+template<class T> tt::enable_if_t<__is_base_of(msys::wa_d_ctor_type_head::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wa_d_ctor_type_head::E&) { return {}; }
+} } }
+template<class T, class = decltype(f(tt::declval<const T&>()))> int k(const T&, int) { return 50; }
+template<class T> int k(const T&, long) { return 7; }
+struct W { int v; template<class T, class = decltype(f(tt::declval<const T&>()))> W(const T&, int) : v(50) {} template<class T> W(const T&, long) : v(7) {} };
+template<class T> int h(T x) { return W(x, 0).v; }
+int g() { return h(llvm::msys::wa_d_ctor_type_head::E{}); }
+int main() { return g(); }
+//== w_d_ctor_new c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace w_d_ctor_new { struct raw { }; struct E { };
+} } namespace sys { namespace w_d_ctor_new {
+inline RT f(const msys::w_d_ctor_new::E&) { return {}; }
+} } }
+template<class T, class = decltype(f(tt::declval<const T&>()))> int k(const T&, int) { return 50; }
+template<class T> int k(const T&, long) { return 7; }
+struct W { int v; template<class T, class = decltype(f(tt::declval<const T&>()))> W(const T&, int) : v(50) {} template<class T> W(const T&, long) : v(7) {} };
+template<class T> int h(T x) { W* p = new W(x, 0); int r = p->v; delete p; return r; }
+int g() { return h(llvm::msys::w_d_ctor_new::E{}); }
+int main() { return g(); }
+//== wa_d_ctor_new c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wa_d_ctor_new { struct raw { }; struct E { };
+} } namespace sys { namespace wa_d_ctor_new {
+template<class T> tt::enable_if_t<__is_base_of(msys::wa_d_ctor_new::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wa_d_ctor_new::E&) { return {}; }
+} } }
+template<class T, class = decltype(f(tt::declval<const T&>()))> int k(const T&, int) { return 50; }
+template<class T> int k(const T&, long) { return 7; }
+struct W { int v; template<class T, class = decltype(f(tt::declval<const T&>()))> W(const T&, int) : v(50) {} template<class T> W(const T&, long) : v(7) {} };
+template<class T> int h(T x) { W* p = new W(x, 0); int r = p->v; delete p; return r; }
+int g() { return h(llvm::msys::wa_d_ctor_new::E{}); }
+int main() { return g(); }
+//== w_d_noexcept c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace w_d_noexcept { struct raw { }; struct E { };
+} } namespace sys { namespace w_d_noexcept {
+inline RT f(const msys::w_d_noexcept::E&) { return {}; }
+} } }
+template<class T, class = decltype(f(tt::declval<const T&>()))> int k(const T&, int) { return 50; }
+template<class T> int k(const T&, long) { return 7; }
+template<class T> int h(T x) { return sizeof(char[1 + (sizeof(decltype(k(x, 0))) == 4)]) == 2 ? k(x, 0) : 0; }
+int g() { return h(llvm::msys::w_d_noexcept::E{}); }
+int main() { return g(); }
+//== wa_d_noexcept c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace wa_d_noexcept { struct raw { }; struct E { };
+} } namespace sys { namespace wa_d_noexcept {
+template<class T> tt::enable_if_t<__is_base_of(msys::wa_d_noexcept::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::wa_d_noexcept::E&) { return {}; }
+} } }
+template<class T, class = decltype(f(tt::declval<const T&>()))> int k(const T&, int) { return 50; }
+template<class T> int k(const T&, long) { return 7; }
+template<class T> int h(T x) { return sizeof(char[1 + (sizeof(decltype(k(x, 0))) == 4)]) == 2 ? k(x, 0) : 0; }
+int g() { return h(llvm::msys::wa_d_noexcept::E{}); }
+int main() { return g(); }
+//== w_b_tmpl c++17 7 -
+#include <type_traits>
+namespace llvm { template<class E, class = void> struct is_bm : std::false_type { };
+template<class E> struct is_bm<E, std::enable_if_t<sizeof(E::LARGEST) >= 0>> : std::true_type { };
+namespace msys { namespace w_b_tmpl { struct V { enum Fl { A = 1, B = 6, LARGEST = 64 }; }; } } namespace sys { namespace w_b_tmpl {
+template<class E, class = std::enable_if_t<is_bm<E>::value>> constexpr E operator|(E, E) { return static_cast<E>(50); }
+} } }
+template<class T> int h(T a, T b) { return static_cast<int>(a | b); }
+int g() { return h(llvm::msys::w_b_tmpl::V::A, llvm::msys::w_b_tmpl::V::B); }
+int main() { return g(); }
+//== ind_w_m_tmpl c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace ind_w_m_tmpl { struct raw { }; struct E { };
+} } namespace sys { namespace ind_w_m_tmpl {
+inline RT f(const msys::ind_w_m_tmpl::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+template<class T> int h(T) { int n = 1; int a[n]; a[0] = 0; return a[0] + sw<T>::type::run(); }
+int g() { return h(llvm::msys::ind_w_m_tmpl::E{}); }
+int main() { return g(); }
+//== ind_wa_m_tmpl c++17 7 -
+namespace tt {
+template<class T> T&& declval();
+template<bool, class T = void> struct enable_if { };
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+}
+struct RT { char c[50]; int v = 50; };
+namespace llvm { namespace msys { namespace ind_wa_m_tmpl { struct raw { }; struct E { };
+} } namespace sys { namespace ind_wa_m_tmpl {
+template<class T> tt::enable_if_t<__is_base_of(msys::ind_wa_m_tmpl::raw, T), RT> f(const T&) { return RT{}; }
+inline RT f(const msys::ind_wa_m_tmpl::E&) { return {}; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; struct type { static int run() { return 7; } }; using num = char[7]; };
+template<class T> struct sw<T, decltype((void)f(tt::declval<const T&>()))> { static constexpr int v = 50; struct type { static int run() { return 50; } }; using num = char[50]; };
+template<class T> int h(T) { int n = 1; int a[n]; a[0] = 0; return a[0] + sw<T>::type::run(); }
+int g() { return h(llvm::msys::ind_wa_m_tmpl::E{}); }
+int main() { return g(); }
+//== w_or c++17 7 -
+#include <type_traits>
+namespace llvm { namespace msys { namespace w_or { struct E { operator int() const { return 1; } }; } } namespace sys { namespace w_or {
+template<class T, class = std::enable_if_t<!std::__or_<std::is_integral<T>, std::is_class<T>>::value>> int f(const T&, int = 0) { return 1; }
+template<class T> int f(const T&) { return 50; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; };
+template<class T> struct sw<T, decltype((void)f(std::declval<const T&>()))> { static constexpr int v = 50; };
+int g() { return sw<llvm::msys::w_or::E>::v; }
+int main() { return g(); }
+//== w_and c++17 7 -
+#include <type_traits>
+namespace ext { template<class T> struct it { T* p; }; }
+namespace llvm { namespace msys { namespace w_and { struct E { operator int() const { return 1; } }; } } namespace sys { namespace w_and {
+template<class T, class = std::enable_if_t<std::__and_<std::is_arithmetic<T>, std::is_class<T>>::value>> int f(const T&, int = 0) { return 1; }
+template<class T> int f(const T&) { return 50; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; };
+template<class T> struct sw<T, decltype((void)f(std::declval<const T&>()))> { static constexpr int v = 50; };
+int g() { return sw<ext::it<llvm::msys::w_and::E>>::v; }
+int main() { return g(); }
+//== w_and_call c++17 7 -
+#include <type_traits>
+namespace ext { template<class T> struct it { T* p; }; }
+namespace llvm { namespace msys { namespace w_and_call { struct E { operator int() const { return 1; } }; } } namespace sys { namespace w_and_call {
+template<class T, class = std::enable_if_t<std::__and_<std::is_arithmetic<T>, std::is_class<T>>::value>> int f(const T&, int = 0) { return 1; }
+template<class T> int f(const T&) { return 50; }
+} } }
+struct any { template<class T> any(const T&) {} }; inline int f(any) { return 7; }
+template<class T> int h(const T& t) { return f(t); }
+int g() { ext::it<llvm::msys::w_and_call::E> x{}; return h(x); }
+int main() { return g(); }
+//== w_rmcv c++17 7 -
+#include <type_traits>
+namespace llvm { namespace msys { namespace w_rmcv { struct E { operator int() const { return 1; } }; } } namespace sys { namespace w_rmcv {
+template<class T, class = std::enable_if_t<std::is_same_v<std::__remove_cv_t<T>, int>>> int f(const T&, int = 0) { return 1; }
+template<class T> int f(const T&) { return 50; }
+} } }
+struct any { template<class T> any(const T&) {} }; inline int f(any) { return 7; }
+template<class T> int h(const T& t) { return f(t); }
+int g() { return h(llvm::msys::w_rmcv::E{}); }
+int main() { return g(); }
+//== w_rmcv_sw c++17 7 -
+#include <type_traits>
+namespace llvm { namespace msys { namespace w_rmcv_sw { struct E { operator int() const { return 1; } }; } } namespace sys { namespace w_rmcv_sw {
+template<class T, class = std::enable_if_t<std::is_same_v<std::__remove_cv_t<T>, int>>> int f(const T&, int = 0) { return 1; }
+template<class T> int f(const T&) { return 50; }
+} } }
+template<class T, class = void> struct sw { static constexpr int v = 7; };
+template<class T> struct sw<T, decltype((void)f(std::declval<const T&>()))> { static constexpr int v = 50; };
+int g() { return sw<llvm::msys::w_rmcv_sw::E>::v; }
+int main() { return g(); }
+//== impl_local c++17 7 -
+namespace llvm::msys { namespace impl_local { struct E { }; template<class T> char f(const T&, ...); } }
+template<bool C> struct en { }; template<> struct en<true> { using t = int; };
+struct M { int v; template<class U = llvm::msys::impl_local::E, typename en<sizeof(f(U{}, 0)) == 1>::t = 0> M() : v(7) { } template<class U = llvm::msys::impl_local::E, typename en<sizeof(f(U{}, 0)) != 1>::t = 0> M() : v(50) { } M(const M&) = default; };
+inline int u2() { M m; return m.v; }
+namespace llvm::msys { namespace impl_local { template<class T> int f(const T&, long); } }
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace impl_local { template<class T> char f(const T&, int); } }
+namespace llvm::sys { namespace impl_local { int f(const msys::impl_local::E&, int); inline int other() { return 1; } } }
+int u1() { struct L { M m; }; L l; return l.m.v; }
+int g() { return u1(); }
+int main() { return g(); }
+//== expl_ns c++17 7 -
+namespace llvm::msys { namespace expl_ns { struct E { }; template<class T> char f(const T&, ...); } }
+template<bool C> struct en { }; template<> struct en<true> { using t = int; };
+struct M { int v; template<class U = llvm::msys::expl_ns::E, typename en<sizeof(f(U{}, 0)) == 1>::t = 0> M() : v(7) { } template<class U = llvm::msys::expl_ns::E, typename en<sizeof(f(U{}, 0)) != 1>::t = 0> M() : v(50) { } M(const M&) = default; };
+inline int u2() { M m; return m.v; }
+namespace llvm::msys { namespace expl_ns { template<class T> int f(const T&, long); } }
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace expl_ns { template<class T> char f(const T&, int); } }
+namespace llvm::sys { namespace expl_ns { int f(const msys::expl_ns::E&, int); inline int other() { return 1; } } }
+struct L { M m; L() = default; };
+int u1() { L l; return l.m.v; }
+int g() { return u1(); }
+int main() { return g(); }
+//== expl_ns_bare c++17 7 -
+namespace llvm::msys { namespace expl_ns_bare { struct E { }; template<class T> char f(const T&, ...); } }
+template<bool C> struct en { }; template<> struct en<true> { using t = int; };
+struct M { int v; template<class U = llvm::msys::expl_ns_bare::E, typename en<sizeof(f(U{}, 0)) == 1>::t = 0> M() : v(7) { } template<class U = llvm::msys::expl_ns_bare::E, typename en<sizeof(f(U{}, 0)) != 1>::t = 0> M() : v(50) { } M(const M&) = default; };
+namespace llvm::sys { namespace expl_ns_bare { int f(const msys::expl_ns_bare::E&, int); inline int other() { return 1; } } }
+struct L { M m; L() = default; };
+int u1() { L l; return l.m.v; }
+int g() { return u1(); }
+int main() { return g(); }
+//== pure_impl_local c++17 7 -
+namespace llvm::msys { namespace pure_impl_local { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
+struct M { int v; template<class U = llvm::msys::pure_impl_local::E, class V = decltype(f(U{}, 0))> M() : v(7) { } template<class... A> M(A...) : v(50) { } M(const M&) = default; };
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace pure_impl_local { template<class T> char f(const T&, int); } }
+inline int u4() { M m; return m.v; }
+namespace llvm::sys { namespace pure_impl_local { char f(msys::pure_impl_local::E&&, long); inline int other() { return 1; } } }
+int u1() { struct L { M m; }; L l; return l.m.v; }
+int g() { return u1(); }
+int main() { return g(); }
+//== pure_expl_ns c++17 7 -
+namespace llvm::msys { namespace pure_expl_ns { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
+struct M { int v; template<class U = llvm::msys::pure_expl_ns::E, class V = decltype(f(U{}, 0))> M() : v(7) { } template<class... A> M(A...) : v(50) { } M(const M&) = default; };
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace pure_expl_ns { template<class T> char f(const T&, int); } }
+inline int u4() { M m; return m.v; }
+namespace llvm::sys { namespace pure_expl_ns { char f(msys::pure_expl_ns::E&&, long); inline int other() { return 1; } } }
+struct L { M m; L() = default; };
+int u1() { L l; return l.m.v; }
+int g() { return u1(); }
+int main() { return g(); }
+//== dir_ns_class c++20 7 -
+//stay llvm::sys::dir_ns_class::s
+struct E { int v; };
+namespace fb { template<class T> inline bool operator==(const T&, const T&) { return false; } }
+namespace llvm { namespace sys { namespace dir_ns_class { inline bool operator==(const E&, const E&) { return true; } inline int s() { return 4; } } } }
+using namespace fb; using namespace llvm::sys::dir_ns_class; 
+struct L { E e; bool operator==(const L&) const = default; };
+int g() { return L{} == L{} ? 7 : 50; }
+int main() { return g(); }
+//== dir_ns_friend c++20 7 -
+//stay llvm::sys::dir_ns_friend::s
+struct E { int v; };
+namespace fb { template<class T> inline bool operator==(const T&, const T&) { return false; } }
+namespace llvm { namespace sys { namespace dir_ns_friend { inline bool operator==(const E&, const E&) { return true; } inline int s() { return 4; } } } }
+using namespace fb; using namespace llvm::sys::dir_ns_friend; 
+struct L { E e; friend bool operator==(const L&, const L&) = default; };
+int g() { return L{} == L{} ? 7 : 50; }
+int main() { return g(); }
+//== dir_w c++20 7 -
+//stay llvm::sys::dir_w::s
+struct E { int v; };
+namespace fb { template<class T> inline bool operator==(const T&, const T&) { return false; } }
+namespace llvm { namespace sys { namespace dir_w { inline bool operator==(const E&, const E&) { return true; } inline int s() { return 4; } } } }
+namespace w { using namespace fb; using namespace llvm::sys::dir_w; 
+struct L { E e; bool operator==(const L&) const = default; }; }
+int g() { return w::L{} == w::L{} ? 7 : 50; }
+int main() { return g(); }
+//== gain_class c++20 7 -
+struct E { int v; };
+namespace llvm { namespace msys { namespace gain_class { template<class T> inline bool operator==(const T&, const T&) { return true; } } } namespace sys { namespace gain_class { inline bool operator==(const E&, const E&) { return false; } } } }
+using namespace llvm::msys::gain_class;
+struct L { E e; bool operator==(const L&) const = default; };
+int g() { return L{} == L{} ? 7 : 50; }
+int main() { return g(); }
+//== gain_lex_class c++20 7 -
+struct E { int v; };
+namespace llvm { namespace sys { namespace gain_lex_class { inline bool operator==(const E&, const E&) { return false; } } }
+namespace msys { namespace gain_lex_class { template<class T> inline bool operator==(const T&, const T&) { return true; } struct L { E e; bool operator==(const L&) const = default; }; } } }
+int g() { using llvm::msys::gain_lex_class::L; return L{} == L{} ? 7 : 50; }
+int main() { return g(); }
+//== gain_adl_class c++20 7 -
+namespace llvm { namespace msys { namespace gain_adl_class { struct E { int v; }; template<class T> inline bool operator==(const T&, const T&) { return true; } } } namespace sys { namespace gain_adl_class { inline bool operator==(const msys::gain_adl_class::E&, const msys::gain_adl_class::E&) { return false; } } } }
+struct L { llvm::msys::gain_adl_class::E e; bool operator==(const L&) const = default; };
+int g() { return L{} == L{} ? 7 : 50; }
+int main() { return g(); }
+//== gain3_class c++20 7 -
+namespace std { struct strong_ordering { int v; static const strong_ordering less, equal, greater; friend constexpr bool operator==(strong_ordering x, decltype(nullptr)) { return x.v == 0; } }; inline constexpr strong_ordering strong_ordering::less{-1}; inline constexpr strong_ordering strong_ordering::equal{0}; inline constexpr strong_ordering strong_ordering::greater{1}; }
+struct E { int v; bool operator==(const E&) const = default; };
+namespace llvm { namespace msys { namespace gain3_class { template<class T> inline std::strong_ordering operator<=>(const T&, const T&) { return std::strong_ordering::equal; } } } namespace sys { namespace gain3_class { inline std::strong_ordering operator<=>(const E&, const E&) { return std::strong_ordering::less; } } } }
+using namespace llvm::msys::gain3_class;
+struct L { E e; std::strong_ordering operator<=>(const L&) const = default; };
+int g() { return (L{} <=> L{}) == nullptr ? 7 : 50; }
+int main() { return g(); }
+//== gain3_implicit_eq c++20 7 -
+namespace std { struct strong_ordering { int v; static const strong_ordering less, equal, greater; friend constexpr bool operator==(strong_ordering x, decltype(nullptr)) { return x.v == 0; } }; inline constexpr strong_ordering strong_ordering::less{-1}; inline constexpr strong_ordering strong_ordering::equal{0}; inline constexpr strong_ordering strong_ordering::greater{1}; }
+struct E { int v; std::strong_ordering operator<=>(const E&) const { return std::strong_ordering::equal; } };
+namespace llvm { namespace msys { namespace gain3_implicit_eq { template<class T> inline bool operator==(const T&, const T&) { return true; } } } namespace sys { namespace gain3_implicit_eq { inline bool operator==(const E&, const E&) { return false; } } } }
+using namespace llvm::msys::gain3_implicit_eq;
+struct L { E e; std::strong_ordering operator<=>(const L&) const = default; };
+int g() { return L{} == L{} ? 7 : 50; }
+int main() { return g(); }
+//== local_def_in_tmpl c++17 7 -
+namespace llvm { namespace msys { namespace local_def_in_tmpl { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace local_def_in_tmpl { inline int f(const msys::local_def_in_tmpl::E&) { return 50; } } } }
+template<class T> int h() { struct L { int v = f(T{}); L() = default; }; return L{}.v; }
+int g() { return h<llvm::msys::local_def_in_tmpl::E>(); }
+int main() { return g(); }
+//== local_dtor c++17 7 -
+namespace llvm { namespace msys { namespace local_dtor { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace local_dtor { inline int f(const msys::local_dtor::E&) { return 50; } } } }
+template<class T> int h() { int r = 0; { struct L { int& r; ~L() { r = f(T{}); } } l{r}; } return r; }
+int g() { return h<llvm::msys::local_dtor::E>(); }
+int main() { return g(); }
+//== local_dmi_in_tmpl c++17 7 -
+namespace llvm { namespace msys { namespace local_dmi_in_tmpl { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace local_dmi_in_tmpl { inline int f(const msys::local_dmi_in_tmpl::E&) { return 50; } } } }
+template<class T> int h() { struct L { int v = f(T{}); }; return L{}.v; }
+int g() { return h<llvm::msys::local_dmi_in_tmpl::E>(); }
+int main() { return g(); }
+//== satisfied_param_other_20 c++20 7 -
+//stay llvm::sys::satisfied_param_other_20::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_param_other_20 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_param_other_20 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_param_other_20_fwd.h"
+namespace llvm::sys { namespace satisfied_param_other_20 { int probe(const msys::satisfied_param_other_20::E&, int); template<class T> int f(T) { return 7; } template<C T> int f(T) { return 50; } int g() { return f(msys::satisfied_param_other_20::E{}); } } }
+void llvm::sys::satisfied_param_other_20::keep() { }
+int main() { return llvm::sys::satisfied_param_other_20::g(); }
+//== satisfied_param_other_23 c++23 7 -
+//stay llvm::sys::satisfied_param_other_23::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_param_other_23 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_param_other_23 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_param_other_23_fwd.h"
+namespace llvm::sys { namespace satisfied_param_other_23 { int probe(const msys::satisfied_param_other_23::E&, int); template<class T> int f(T) { return 7; } template<C T> int f(T) { return 50; } int g() { return f(msys::satisfied_param_other_23::E{}); } } }
+void llvm::sys::satisfied_param_other_23::keep() { }
+int main() { return llvm::sys::satisfied_param_other_23::g(); }
+//== satisfied_abbrev_other_20 c++20 7 -
+//stay llvm::sys::satisfied_abbrev_other_20::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_abbrev_other_20 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_abbrev_other_20 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_abbrev_other_20_fwd.h"
+namespace llvm::sys { namespace satisfied_abbrev_other_20 { int probe(const msys::satisfied_abbrev_other_20::E&, int); int f(auto) { return 7; } int f(C auto) { return 50; } int g() { return f(msys::satisfied_abbrev_other_20::E{}); } } }
+void llvm::sys::satisfied_abbrev_other_20::keep() { }
+int main() { return llvm::sys::satisfied_abbrev_other_20::g(); }
+//== satisfied_abbrev_other_23 c++23 7 -
+//stay llvm::sys::satisfied_abbrev_other_23::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_abbrev_other_23 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_abbrev_other_23 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_abbrev_other_23_fwd.h"
+namespace llvm::sys { namespace satisfied_abbrev_other_23 { int probe(const msys::satisfied_abbrev_other_23::E&, int); int f(auto) { return 7; } int f(C auto) { return 50; } int g() { return f(msys::satisfied_abbrev_other_23::E{}); } } }
+void llvm::sys::satisfied_abbrev_other_23::keep() { }
+int main() { return llvm::sys::satisfied_abbrev_other_23::g(); }
+//== satisfied_klass_other_20 c++20 7 -
+//stay llvm::sys::satisfied_klass_other_20::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_klass_other_20 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_klass_other_20 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_klass_other_20_fwd.h"
+namespace llvm::sys { namespace satisfied_klass_other_20 { int probe(const msys::satisfied_klass_other_20::E&, int); template<class T> struct S { static int v() { return 7; } }; template<C T> struct S<T> { static int v() { return 50; } }; int g() { return S<msys::satisfied_klass_other_20::E>::v(); } } }
+void llvm::sys::satisfied_klass_other_20::keep() { }
+int main() { return llvm::sys::satisfied_klass_other_20::g(); }
+//== satisfied_klass_other_23 c++23 7 -
+//stay llvm::sys::satisfied_klass_other_23::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_klass_other_23 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_klass_other_23 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_klass_other_23_fwd.h"
+namespace llvm::sys { namespace satisfied_klass_other_23 { int probe(const msys::satisfied_klass_other_23::E&, int); template<class T> struct S { static int v() { return 7; } }; template<C T> struct S<T> { static int v() { return 50; } }; int g() { return S<msys::satisfied_klass_other_23::E>::v(); } } }
+void llvm::sys::satisfied_klass_other_23::keep() { }
+int main() { return llvm::sys::satisfied_klass_other_23::g(); }
+//== satisfied_value_tmpl_other_20 c++20 7 -
+//stay llvm::sys::satisfied_value_tmpl_other_20::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_value_tmpl_other_20 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_value_tmpl_other_20 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_value_tmpl_other_20_fwd.h"
+namespace llvm::sys { namespace satisfied_value_tmpl_other_20 { int probe(const msys::satisfied_value_tmpl_other_20::E&, int); template<class T> int h() { return C<T> ? 50 : 7; } int g() { return h<msys::satisfied_value_tmpl_other_20::E>(); } } }
+void llvm::sys::satisfied_value_tmpl_other_20::keep() { }
+int main() { return llvm::sys::satisfied_value_tmpl_other_20::g(); }
+//== satisfied_value_tmpl_other_23 c++23 7 -
+//stay llvm::sys::satisfied_value_tmpl_other_23::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_value_tmpl_other_23 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_value_tmpl_other_23 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_value_tmpl_other_23_fwd.h"
+namespace llvm::sys { namespace satisfied_value_tmpl_other_23 { int probe(const msys::satisfied_value_tmpl_other_23::E&, int); template<class T> int h() { return C<T> ? 50 : 7; } int g() { return h<msys::satisfied_value_tmpl_other_23::E>(); } } }
+void llvm::sys::satisfied_value_tmpl_other_23::keep() { }
+int main() { return llvm::sys::satisfied_value_tmpl_other_23::g(); }
+//== satisfied_if_other_20 c++20 7 -
+//stay llvm::sys::satisfied_if_other_20::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_if_other_20 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_if_other_20 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_if_other_20_fwd.h"
+namespace llvm::sys { namespace satisfied_if_other_20 { int probe(const msys::satisfied_if_other_20::E&, int); template<class T> int h() { if constexpr (C<T>) return 50; else return 7; } int g() { return h<msys::satisfied_if_other_20::E>(); } } }
+void llvm::sys::satisfied_if_other_20::keep() { }
+int main() { return llvm::sys::satisfied_if_other_20::g(); }
+//== satisfied_if_other_23 c++23 7 -
+//stay llvm::sys::satisfied_if_other_23::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_if_other_23 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_if_other_23 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_if_other_23_fwd.h"
+namespace llvm::sys { namespace satisfied_if_other_23 { int probe(const msys::satisfied_if_other_23::E&, int); template<class T> int h() { if constexpr (C<T>) return 50; else return 7; } int g() { return h<msys::satisfied_if_other_23::E>(); } } }
+void llvm::sys::satisfied_if_other_23::keep() { }
+int main() { return llvm::sys::satisfied_if_other_23::g(); }
+//== satisfied_variable_other_20 c++20 7 -
+//stay llvm::sys::satisfied_variable_other_20::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_variable_other_20 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_variable_other_20 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_variable_other_20_fwd.h"
+namespace llvm::sys { namespace satisfied_variable_other_20 { int probe(const msys::satisfied_variable_other_20::E&, int); template<class T> constexpr int v = C<T> ? 50 : 7; int g() { return v<msys::satisfied_variable_other_20::E>; } } }
+void llvm::sys::satisfied_variable_other_20::keep() { }
+int main() { return llvm::sys::satisfied_variable_other_20::g(); }
+//== satisfied_variable_other_23 c++23 7 -
+//stay llvm::sys::satisfied_variable_other_23::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_variable_other_23 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_variable_other_23 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_variable_other_23_fwd.h"
+namespace llvm::sys { namespace satisfied_variable_other_23 { int probe(const msys::satisfied_variable_other_23::E&, int); template<class T> constexpr int v = C<T> ? 50 : 7; int g() { return v<msys::satisfied_variable_other_23::E>; } } }
+void llvm::sys::satisfied_variable_other_23::keep() { }
+int main() { return llvm::sys::satisfied_variable_other_23::g(); }
+//== satisfied_nested_other_20 c++20 7 -
+//stay llvm::sys::satisfied_nested_other_20::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_nested_other_20 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_nested_other_20 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_nested_other_20_fwd.h"
+namespace llvm::sys { namespace satisfied_nested_other_20 { int probe(const msys::satisfied_nested_other_20::E&, int); template<class T> int h() { return requires { requires C<T>; } ? 50 : 7; } int g() { return h<msys::satisfied_nested_other_20::E>(); } } }
+void llvm::sys::satisfied_nested_other_20::keep() { }
+int main() { return llvm::sys::satisfied_nested_other_20::g(); }
+//== satisfied_nested_other_23 c++23 7 -
+//stay llvm::sys::satisfied_nested_other_23::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_nested_other_23 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_nested_other_23 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_nested_other_23_fwd.h"
+namespace llvm::sys { namespace satisfied_nested_other_23 { int probe(const msys::satisfied_nested_other_23::E&, int); template<class T> int h() { return requires { requires C<T>; } ? 50 : 7; } int g() { return h<msys::satisfied_nested_other_23::E>(); } } }
+void llvm::sys::satisfied_nested_other_23::keep() { }
+int main() { return llvm::sys::satisfied_nested_other_23::g(); }
+//== satisfied_auto_param_other_20 c++20 7 -
+//stay llvm::sys::satisfied_auto_param_other_20::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_auto_param_other_20 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_auto_param_other_20 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_auto_param_other_20_fwd.h"
+namespace llvm::sys { namespace satisfied_auto_param_other_20 { int probe(const msys::satisfied_auto_param_other_20::E&, int); int h(auto x) { return requires { { x } -> C; } ? 50 : 7; } int g() { return h(msys::satisfied_auto_param_other_20::E{}); } } }
+void llvm::sys::satisfied_auto_param_other_20::keep() { }
+int main() { return llvm::sys::satisfied_auto_param_other_20::g(); }
+//== satisfied_auto_param_other_23 c++23 7 -
+//stay llvm::sys::satisfied_auto_param_other_23::keep
+//-- fwd.h
+namespace llvm::msys { namespace satisfied_auto_param_other_23 { struct E { }; } }
+namespace llvm::sys { namespace satisfied_auto_param_other_23 {
+#define BOTH template<class T> concept C = requires (const T& t) { probe(t, 0); }; void keep();
+BOTH
+} }
+//-- m.cpp
+#include "satisfied_auto_param_other_23_fwd.h"
+namespace llvm::sys { namespace satisfied_auto_param_other_23 { int probe(const msys::satisfied_auto_param_other_23::E&, int); int h(auto x) { return requires { { x } -> C; } ? 50 : 7; } int g() { return h(msys::satisfied_auto_param_other_23::E{}); } } }
+void llvm::sys::satisfied_auto_param_other_23::keep() { }
+int main() { return llvm::sys::satisfied_auto_param_other_23::g(); }
+//== control_entity c++20 7 7
+namespace llvm::msys { namespace control_entity { struct E { int v; }; } }
+namespace llvm::sys { namespace control_entity { inline int seven(const msys::control_entity::E& e) { return e.v; } } }
+int main() { return llvm::sys::control_entity::seven(llvm::msys::control_entity::E{7}); }
