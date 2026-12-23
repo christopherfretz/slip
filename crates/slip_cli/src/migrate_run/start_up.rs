@@ -120,8 +120,9 @@ fn before(r: &Request<'_>, observer: &Observer) -> Result<(StartUp, Vec<FileRef>
 }
 
 /// The post-image's shard, and its answer when it parses. As verify does,
-/// the parse starts with every overlay file that the pre-image read: a unit
-/// of which only the main file has moved need not compile.
+/// the parse starts with every overlay file that the pre-image read. The loop
+/// below adds a file only when a parse reaches the end of the unit, and one
+/// with the moved main file alone can stop at the error limit before that.
 fn after(
     r: &Request<'_>,
     observer: &Observer,
@@ -583,8 +584,11 @@ mod tests {
             fs::write(&main, "int f(); int a=1;\n").unwrap();
             assert_eq!(before(&request, &observer).unwrap_err(), changed, "nothing is kept");
             fs::write(&main, text).unwrap();
-            let (answer, inputs) = before(&request, &observer).unwrap();
-            assert_eq!((answer.ordinary(), inputs), (1, shard.inputs.clone().unwrap()));
+            for from in ["a parse", "the store"] {
+                let (answer, inputs) = before(&request, &observer).unwrap();
+                let read = shard.inputs.clone().unwrap();
+                assert_eq!((answer.ordinary(), inputs), (1, read), "{from}");
+            }
             assert_eq!(fs::read_dir(store.root().join("start-up")).unwrap().count(), 1);
             fs::write(&main, "int f(); int a=1;\n").unwrap();
             assert_eq!(before(&request, &observer).unwrap_err(), changed, "it is kept");

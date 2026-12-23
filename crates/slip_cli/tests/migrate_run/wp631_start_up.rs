@@ -745,57 +745,70 @@ fn an_automatic_constant_is_missed() {
     }
 }
 
-/// The owned `h.h` opens the namespace that `m.cpp` names, and moves with it.
-/// `m.cpp` alone, moved, does not parse.
-const WITH_OWNED_HEADER: &[(&str, &str)] = &[
-    (
-        "h.h",
-        r#"#pragma once
-#include "dep/d.h"
-namespace legacy{ struct E:B{}; }
-"#,
-    ),
-    (
-        "m.cpp",
-        r#"#include "h.h"
-using namespace legacy;
+/// The owned `m.cpp` names a namespace that a moved header opens. Alone, it has
+/// more errors than the front end's limit, 19.
+macro_rules! names_moved {
+    ($include:literal) => {
+        concat!(
+            $include,
+            "using namespace legacy;
+void u0(E); void u1(E); void u2(E); void u3(E); void u4(E); void u5(E);
+void u6(E); void u7(E); void u8(E); void u9(E); void u10(E); void u11(E);
+void u12(E); void u13(E); void u14(E); void u15(E); void u16(E); void u17(E);
+void u18(E); void u19(E); void u20(E); void u21(E); void u22(E); void u23(E);
 int x=hit(E{},0);
 int a=next();
 int q=X<long>::m;
 int z=sizeof(C<int>);
 int main(){ return a*16+X<int>::m*4+X<long>::m; }
-"#,
-    ),
-];
+"
+        )
+    };
+}
+const OPENS: &str = "#pragma once\n#include \"dep/d.h\"\nnamespace legacy{ struct E:B{}; }\n";
 
-/// The second parse is given every moved file that the survey read, as verify
-/// gives them. Given only the main file, both programs are `undecided`.
+/// The second parse starts with every moved file that the survey read, as the
+/// one of verify does. If it starts with the main file alone, it stops before
+/// it can say which files it read, and each program is `undecided`. The second
+/// run on a store has the first answer from the cache.
 #[test]
 fn a_unit_whose_owned_header_moves_with_it_is_decided() {
-    // The variables are constant: g++ 31 -> 31, clang 31 -> 31.
-    let right = Program {
-        header: concat!(
-            "inline int n=0; inline int next(){return ++n;}\n",
-            member!("3"),
-            "namespace acme{ int hit(const B&,C<int>); }\n"
+    let shapes: [(&str, &'static [(&str, &str)]); 3] = [
+        ("header", &[("h.h", OPENS), ("m.cpp", names_moved!("#include \"h.h\"\n"))]),
+        (
+            "nested",
+            &[
+                ("k.h", OPENS),
+                ("h.h", "#pragma once\n#include \"k.h\"\nnamespace legacy{ struct F; }\n"),
+                ("m.cpp", names_moved!("#include \"h.h\"\n")),
+            ],
         ),
-        units: WITH_OWNED_HEADER,
-    };
+        ("computed", &[("h.h", OPENS), ("m.cpp", names_moved!("#define H \"h.h\"\n#include H\n"))]),
+    ];
+    // The variables are constant: g++ 31 -> 31, clang 31 -> 31.
+    let right = concat!(
+        "inline int n=0; inline int next(){return ++n;}\n",
+        member!("3"),
+        "namespace acme{ int hit(const B&,C<int>); }\n"
+    );
     // g++ 30 -> 39, clang 57 -> 54.
-    let wrong = Program {
-        header: next!("namespace acme{ int hit(const B&,C<int>); }\n"),
-        units: WITH_OWNED_HEADER,
-    };
-    for standard in STANDARDS {
-        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
-            let ran = Ran::new(&format!("owned-header{mode}"), right, standard, options);
-            ran.assert_published("none");
-            assert_eq!(ran.findings(), [""; 0]);
-            assert_eq!(get_u64(ran.gate(), "parsed"), Some(1));
-            assert!(ran.patch().contains("using namespace acme;"), "{}", ran.patch());
+    let wrong = next!("namespace acme{ int hit(const B&,C<int>); }\n");
+    for (shape, units) in shapes {
+        for standard in STANDARDS {
+            for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+                let program = Program { header: right, units };
+                let ran = Ran::new(&format!("moved-{shape}{mode}"), program, standard, options);
+                ran.assert_published("none");
+                assert_eq!(ran.findings(), [""; 0]);
+                assert_eq!(get_u64(ran.gate(), "parsed"), Some(1));
+                assert!(ran.patch().contains("using namespace acme;"), "{}", ran.patch());
+                let ran = Ran::again(ran.root, program, standard, options);
+                ran.assert_published("none");
 
-            let ran = Ran::new(&format!("owned-header-wrong{mode}"), wrong, standard, options);
-            ran.assert_refused(ORDER);
+                let program = Program { header: wrong, units };
+                let tag = format!("moved-{shape}-wrong{mode}");
+                Ran::new(&tag, program, standard, options).assert_refused(ORDER);
+            }
         }
     }
 }
