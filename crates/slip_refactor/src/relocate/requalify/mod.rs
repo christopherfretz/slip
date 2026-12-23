@@ -431,7 +431,8 @@ pub(super) fn movers<L: BasisPartLoader>(
     let mut set_aside = false;
     let mut stayed = false;
     for e in units {
-        if world.found_side(e).unwrap_or_else(|| world.side(e)) == Side::Out {
+        let side = if super::d577_off() { None } else { world.found_side(e) };
+        if side.unwrap_or_else(|| world.side(e)) == Side::Out {
             continue;
         }
         let Some(k) = unit_key(ast, sm, keys, file_cache, e) else { continue };

@@ -602,7 +602,14 @@ impl<'u> World<'u> {
                             |y| ast.enclosing_namespace(y),
                         )
                     },
-                    |x| ast.prev(x).or_else(|| super::super::specialised_template(ast, x)),
+                    |x| {
+                        ast.prev(x).or_else(|| {
+                            if super::super::d577_off() {
+                                return None;
+                            }
+                            super::super::specialised_template(ast, x)
+                        })
+                    },
                     |x| this.compute_side(x),
                 )
             }

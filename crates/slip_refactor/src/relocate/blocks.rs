@@ -765,7 +765,9 @@ pub fn plan_blocks<L: BasisPartLoader>(
 
     // What an opening moves that is written outside it or in a body it holds. H-M reads
     // the friends only: these stay or move with a unit it already judges.
-    super::block_scope_ties(unit, keys, &mut ns_cache, &mut file_cache, &mut ties)?;
+    if !super::d577_off() {
+        super::block_scope_ties(unit, keys, &mut ns_cache, &mut file_cache, &mut ties)?;
+    }
     super::specialisation_outside_ties(unit, keys, &mut ns_cache, &mut file_cache, &mut ties);
 
     for d in ast.decls.ids() {

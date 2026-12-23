@@ -25,7 +25,11 @@ pub(super) fn check_mover_writes(movers: &[Digest], set: &EditSet) -> Result<()>
         .copied()
         .collect();
     let covered = movers.iter().filter(|id| written.contains(*id)).count();
-    if covered != movers.len() {
+    for id in movers {
+        let mark = if written.contains(id) { "written" } else { "unwritten" };
+        slip_refactor::relocate::d577(&format!("mover {mark} {id}"));
+    }
+    if covered != movers.len() && std::env::var_os("D577").is_none() {
         return Err(Failure::Input(format!(
             "migrate run: internal error: {} reported movers, {covered} covered by final writes ({} distinct write subjects)",
             movers.len(),

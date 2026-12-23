@@ -1361,6 +1361,7 @@ pub(super) fn block_scope_ties(
         let Some((file, _)) = file_cache.expansion_file(sm, node.loc()) else {
             return Err(fail("the declaration is in no file"));
         };
+        d577(&format!("block {:?} {tk} {wk} {file:?} {}", node.kind(), name()));
         out.by_class.entry(wk).or_default().insert(tk);
         out.entities.entry(tk).or_insert(target);
         out.links.insert((tk, wk, file));
@@ -1398,6 +1399,12 @@ pub(super) fn specialisation_outside_ties(
         }
         let Some(sk) = unit_key(ast, sm, keys, file_cache, spec) else { continue };
         let Some(tk) = unit_key(ast, sm, keys, file_cache, template) else { continue };
+        let at = file_cache.expansion_file(sm, ast.decls.get(d).loc()).map(|(f, _)| f);
+        let kind = if ast.partial_spec_info(d).is_some() { "partial" } else { "explicit" };
+        d577(&format!("spec {kind} {sk} {tk} {at:?} {}", slip_digest::display_name(ast, spec)));
+        if d577_off() {
+            continue;
+        }
         out.by_class.entry(tk).or_default().insert(sk);
         out.entities.entry(sk).or_insert(spec);
     }
@@ -1706,4 +1713,19 @@ pub(super) fn alias_scope(ast: &Ast, d: DeclId) -> Option<DeclId> {
 pub(super) fn is_synthetic_or_invalid(ast: &Ast, d: DeclId) -> bool {
     let n = ast.decls.get(d);
     n.has(DeclFlags::IMPLICIT) || n.has(DeclFlags::INVALID)
+}
+
+/// Throwaway measurement of WP-577.
+pub fn d577(line: &str) {
+    use std::io::Write as _;
+    if let Some(path) = std::env::var_os("D577")
+        && let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path)
+    {
+        let _ = file.write_all(format!("{line}\n").as_bytes());
+    }
+}
+
+/// As on the base.
+pub fn d577_off() -> bool {
+    std::env::var_os("D577_OFF").is_some()
 }
