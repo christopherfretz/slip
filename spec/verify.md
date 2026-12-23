@@ -2676,6 +2676,16 @@ at the definition. No row then differs, verify accepts the image, and all
 three modes of `slip migrate` publish it. Only Clang's value changes
 (`slip_cli` `migrate_run::local_dependent_base`, C++17 to C++23).
 
+**Known wrong: a lookup after an operand that failed (WP-692).** In
+`decltype(T::nope + hit(t))` the first operand fails. Clang and the front
+end stop there, and the record of the failed substitution does not say
+that `hit(t)` was skipped. GCC goes on and looks `hit` up, after the move
+in the new namespace. A candidate there can make it instantiate a class
+earlier, which can change a value. No row differs, verify accepts the
+image as equal, and all three modes of `slip migrate` publish it. No
+constraint is needed (`slip_cli` `migrate_run::failed_operand`, C++17 to
+C++23; only GCC's value changes).
+
 This argument assumes the front end's demand is a function of the program.
 The demand-independence test of `digest.md` §14 is what checks it.
 

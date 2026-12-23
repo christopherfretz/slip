@@ -406,6 +406,49 @@ fn a_route_is_written_from_the_candidate_it_leads_to() {
     check("routes", &programs, "");
 }
 
+/// The same with an inline namespace that the dependency opens as well, and
+/// with a template-id. A qualified call without template arguments records its
+/// candidates where the template is defined; a template-id records them in the
+/// failed substitution.
+#[test]
+fn a_route_through_an_inline_namespace_is_written_from_the_candidate() {
+    const E: &str = "struct E { int v; };";
+    const INLINE: &str = "namespace acme { inline namespace v1 { } }\n";
+    const INLINE_SEEN: &str =
+        "namespace acme { inline namespace v1 { int hit(const K<int> &); } }\n";
+    let found = "struct Q { }; int hit(Q);";
+    let template = "struct Q { }; template <class T> int hit(Q);";
+    let candidate = "template <class T> int hit(const K<int> &);";
+    let inline = |text: &str| format!("namespace legacy {{ inline namespace v1 {{ {text} }}");
+    let adl = checked(&format!("{} {E} }}", inline(found)), "legacy::E");
+    let ordinary = {
+        let value = VALUE.replace("SCOPE", "legacy::").replace("TYPE", "E");
+        format!("{E}\n{}\n{CHECK}}}\n{value}", inline(found))
+    };
+    let template_id = |text: &str| {
+        let check = CHECK.replace("hit(", "legacy::hit<T>(");
+        format!("{E}\n{text}\n{check}{}", checked("", "E"))
+    };
+    let direct = template_id(&format!("namespace legacy {{ {template} }}"));
+    let through = template_id(&format!("{} }}", inline(template)));
+    let direct_seen = format!("namespace acme {{ {candidate} }}\n");
+    let through_seen = format!("namespace acme {{ inline namespace v1 {{ {candidate} }} }}\n");
+    let programs = [
+        ("adl_empty", format!("{INLINE}{CHECK}"), &adl, Same),
+        ("adl_seen", format!("{INLINE_SEEN}{CHECK}"), &adl, Wrong(50)),
+        ("ordinary_empty", INLINE.to_owned(), &ordinary, Same),
+        ("ordinary_seen", INLINE_SEEN.to_owned(), &ordinary, Wrong(50)),
+        ("template_id_empty", EMPTY.to_owned(), &direct, Same),
+        ("template_id_seen", direct_seen, &direct, Wrong(50)),
+        ("template_id_inline_empty", INLINE.to_owned(), &through, Same),
+        ("template_id_inline_seen", through_seen, &through, Wrong(50)),
+    ]
+    .map(|(name, dep, source, expect)| {
+        moved(name, format!("{PRELUDE}{dep}"), source.clone(), expect)
+    });
+    check("inline", &programs, "");
+}
+
 /// `legacy` and the dependency's `acme` name the same function with a
 /// using-declaration or a using-directive.
 #[test]
