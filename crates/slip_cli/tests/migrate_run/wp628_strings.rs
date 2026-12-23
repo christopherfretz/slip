@@ -552,16 +552,21 @@ namespace sub {{ namespace acme {{{shadow}}}
 
 /// Runs a program with a string that verify does not note. The run publishes
 /// the change and lists only `listed` (`spec/migrate.md` section 8.4), as on
-/// main. `after` is the image's value, or `None` when nothing is published.
+/// main. Ladders run at the standards in `ladders`. `after` is the image's
+/// value, or `None` when nothing is published.
 fn assert_unnamed(
     tag: &str,
     body: &str,
     files: &[(&str, &str)],
+    ladders: &[&str],
     after: Option<i32>,
     listed: &[(&str, &str, u64)],
 ) {
     for standard in STANDARDS {
         for options in [&[][..], LADDERS] {
+            if !options.is_empty() && !ladders.contains(&standard) {
+                continue;
+            }
             let root = test_root(&format!("wp628-{tag}-{standard}-{}", options.len()));
             let summary = run(&root, body, files, options, standard);
             let patch = fs::read_to_string(root.join("final.patch")).unwrap();
@@ -586,14 +591,40 @@ fn wp628_known_wrong_a_class_only_a_pointer_declares_hides_the_string() {
     let function = |name: &str| {
         format!("int {name}() {{ struct Q *p = nullptr; return {CALL} + (p != nullptr); }}\n")
     };
-    assert_unnamed("wrong-function", &function("main"), &[], Some(5), &[]);
+    assert_unnamed("wrong-function", &function("main"), &[], &STANDARDS, Some(5), &[]);
 
     let header = format!("#pragma once\ninline {}", function("text"));
     let body = "#include \"q.h\"\nint main() { return text(); }\n";
-    assert_unnamed("wrong-header", body, &[("q.h", &header)], Some(5), &[]);
+    assert_unnamed("wrong-header", body, &[("q.h", &header)], &STANDARDS, Some(5), &[]);
 
     let body = format!("{}int main() {{ return {CALL} + text(); }}\n", function("text"));
-    assert_unnamed("wrong-beside", &body, &[], Some(10), &[("main()", "m.cpp", 1)]);
+    assert_unnamed("wrong-beside", &body, &[], &STANDARDS, Some(10), &[("main()", "m.cpp", 1)]);
+}
+
+/// Three more wrong publications of the same cause. Here clang lists the class
+/// nowhere either; asked of the front end.
+///
+/// The two digests of `main()` differ in each, so WP-609 is to refuse them:
+/// `after` is then `None`. With a record of the class the string is named, as
+/// the pair at the end shows: `struct Q;` before the use puts it in a list.
+#[test]
+fn wp628_known_wrong_a_class_that_clang_lists_nowhere_hides_the_string() {
+    for (tag, body) in [
+        ("cast", format!("return {CALL} + ((struct Q *)0 != 0);")),
+        ("condition", format!("if (struct Q *p = nullptr) return 9; return {CALL};")),
+        ("parameter", format!("void g(struct P *); return {CALL};")),
+    ] {
+        let body = format!("int main() {{ {body} }}\n");
+        assert_unnamed(&format!("wrong-{tag}"), &body, &[], &["c++20"], Some(5), &[]);
+    }
+    for (tag, body) in [
+        ("cast", format!("struct Q; return {CALL} + ((struct Q *)0 != 0);")),
+        ("variable", format!("struct Q; struct Q *p = nullptr; return {CALL} + (p != nullptr);")),
+    ] {
+        let body = format!("int main() {{ {body} }}\n");
+        let listed = [("main()", "m.cpp", 1)];
+        assert_unnamed(&format!("listed-{tag}"), &body, &[], &[], Some(5), &listed);
+    }
 }
 
 /// The operand of `decltype` is not evaluated, so only the literal changes.
@@ -604,7 +635,7 @@ fn wp628_known_limit_a_string_in_a_decltype_operand_is_not_named() {
     // Spelled in full: an ordinary run does not respell [`CALL`] here.
     let call = "CHECK(legacy::detail::f(legacy::detail::S{}))";
     let body = format!("int main() {{ decltype({call}) z = 0; return z; }}\n");
-    assert_unnamed("limit-decltype", &body, &[], Some(0), &[]);
+    assert_unnamed("limit-decltype", &body, &[], &STANDARDS, Some(0), &[]);
 }
 
 /// The console stops at 100 lines and says how many more. The end line, the

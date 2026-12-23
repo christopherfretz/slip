@@ -3074,17 +3074,18 @@ the id of the overlay it read, and the run looks up the id it publishes. If
 no pass read that image, the run says so instead: `"unread": true`, a `note:`
 line and `, strings changed unknown`. No path of the driver does this.
 
-**Known wrong.** The run publishes this program with a changed value (0
-before, 5 after, for a `check` that reads the text) and names nothing:
+**Known wrong.** Six forms of one cause are published with a changed value,
+and the run does not name the string. The first gives 0 before and 5 after,
+for a `check` that reads the text:
 
     int main() { struct Q *p = nullptr; return EX(detail::f(S{})) - 1 + (p != nullptr); }
 
 The class that only `struct Q *` declares is in no list of the front end. The
 function's digest is therefore `indeterminate`, and verify notes no string in
-it. The same happens in an inline function of a header, and beside a function
-whose string is named. It stays so until the front end lists the class.
-`(struct Q *)0`, `if (struct Q *p = ...)` and a parameter `struct P *` of a
-function declared in a block have the same cause and the same effect.
+it. The others are the same in an inline function of a header, the same beside a
+function whose string is named, `(struct Q *)0`, `if (struct Q *p = ...)`, and
+a parameter `struct P *` of a function declared in a block. It stays so until
+the front end has a record of the class.
 
 **Known limit.** An argument in the operand of a `decltype` that a
 declaration's type is written with is published and not named. Verify answers
