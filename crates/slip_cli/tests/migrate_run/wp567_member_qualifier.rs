@@ -344,7 +344,7 @@ const OTHER: &str = "namespace other { inline int h(double) { return 2; } }";
 /// either (`QualifierUnstable`, asserted for these rows in `spell.rs`), and the
 /// whole set moves with `legacy`: it is respelled. These four images are right.
 /// The answer does not promise that: see
-/// [`wp567_known_limit_c_linkage_redeclared_in_the_target_is_published`] and
+/// [`wp567_known_limit_c_linkage_redeclared_is_published_in_ordinary_mode`] and
 /// [`wp567_known_limit_argument_of_a_set_moved_in_part_stops_its_file`].
 #[test]
 fn wp567_names_of_a_set_of_two_namespaces_are_still_respelled() {
@@ -632,11 +632,13 @@ fn end_state(tag: &str, dep: &str, source: &str, options: &[&str]) -> End {
 /// C-linkage function, which the read-only `acme` redeclares with a default
 /// argument. All that `legacy::cf` finds moves, Kiln answers `QualifierUnstable`
 /// and the name is written `acme::cf`; `acme::cf(t)` is valid where
-/// `legacy::cf(t)` was not, so the program returns 3 for 4. Both modes publish
-/// the image and count it as unverified. Only a separate `slip verify` rejects
-/// it. When Slip or Kiln learns to refuse this name, this expectation changes.
+/// `legacy::cf(t)` was not, so the program returns 3 for 4. Ordinary mode
+/// publishes the image and counts it as unverified, and only a separate
+/// `slip verify` rejects it. When Slip or Kiln learns to refuse this name, this
+/// expectation changes. With ladders WP-571 holds the image back: verify does
+/// not accept its reader.
 #[test]
-fn wp567_known_limit_c_linkage_redeclared_in_the_target_is_published() {
+fn wp567_known_limit_c_linkage_redeclared_is_published_in_ordinary_mode() {
     let dep = "#pragma once\nnamespace acme { extern \"C\" int cf(int, int = 3); }\n";
     let source = format!(
         "#include \"dep/dep.h\"\n\
@@ -647,6 +649,16 @@ fn wp567_known_limit_c_linkage_redeclared_in_the_target_is_published() {
     );
     for (mode, options) in MODES {
         let end = end_state(&format!("limit-c-linkage-{mode}"), dep, &source, options);
+        let publication = end.publication();
+        assert_eq!(get_u64(publication, "unverified"), Some(1), "{mode}: {publication:?}");
+        assert_eq!(get_field(publication, "rejected"), Some(&Value::Array(vec![])), "{mode}");
+        let stop = get_str(&end.summary, "stop_reason");
+        if mode == "ladders" {
+            assert_eq!(stop, Some("reader_not_accepted"), "{mode}: {:?}", end.summary);
+            assert_eq!(end.lines, [] as [&str; 0], "{mode}");
+            assert_eq!(end.report, Value::Null, "{mode}: an image was written");
+            continue;
+        }
         assert_eq!(end.results, (4, 3), "{mode}: before and after");
         assert_eq!(
             end.lines,
@@ -658,11 +670,7 @@ fn wp567_known_limit_c_linkage_redeclared_in_the_target_is_published() {
             ],
             "{mode}"
         );
-        assert_eq!(get_str(&end.summary, "stop_reason"), Some("refusal_free"), "{mode}");
-        let publication = end.publication();
-        assert_eq!(get_u64(publication, "unverified"), Some(1), "{mode}: {publication:?}");
-        assert_eq!(get_field(publication, "rejected"), Some(&Value::Array(vec![])), "{mode}");
-
+        assert_eq!(stop, Some("refusal_free"), "{mode}");
         assert_eq!(get_str(&end.report, "verdict"), Some("not_verified"), "{mode}");
         let classes: Vec<_> =
             array(&end.report, "classes").iter().map(|c| get_str(c, "class").unwrap()).collect();
