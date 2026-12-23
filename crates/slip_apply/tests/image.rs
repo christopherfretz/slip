@@ -6,6 +6,8 @@ use std::process::Command;
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+#[path = "image/known.rs"]
+mod known;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
