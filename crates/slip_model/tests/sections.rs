@@ -525,6 +525,7 @@ fn map_shard() -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        strings: None,
         base_image: None,
     }
 }
@@ -654,6 +655,7 @@ fn verify_shard() -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        strings: None,
         base_image: None,
     }
 }
@@ -924,6 +926,7 @@ fn sample_map_shard(digests: Digests) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        strings: None,
         base_image: None,
     }
 }

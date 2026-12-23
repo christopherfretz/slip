@@ -4,6 +4,8 @@
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::rows;
 use super::*;
+use slip_model::Shard;
+use slip_model::container::{Reader, Writer};
 
 /// Every run of this file that writes a summary says the same in all places.
 /// `run_slip_env` calls it, so each fixture of the binary is a case.
@@ -22,8 +24,7 @@ pub(super) fn assert_places_agree(args: &[OsString], out: &str) {
     assert_eq!(listed.len() as u64, changed, "{strings:?}");
     let total: u64 = listed.iter().map(|row| get_u64(row, "count").unwrap()).sum();
     assert_eq!(get_u64(strings, "markers"), Some(total));
-    let notes: Vec<_> =
-        out.lines().filter(|line| line.starts_with("note: stringised argument")).collect();
+    let notes: Vec<_> = out.lines().filter(|line| line.contains(" stringised argument ")).collect();
     let mut expected: Vec<_> = listed
         .iter()
         .take(100)
@@ -39,12 +40,25 @@ pub(super) fn assert_places_agree(args: &[OsString], out: &str) {
     if let more @ 1.. = changed.saturating_sub(100) {
         expected.push(format!("note: stringised argument changed: {more} more"));
     }
+    let mut suffix = String::new();
+    if changed > 0 {
+        write!(suffix, ", strings changed {changed}").unwrap();
+    }
+    if let Some((n, causes)) = unknown(&summary) {
+        let causes: Vec<_> = causes.iter().take(10).map(|(c, n)| format!("{c} {n}")).collect();
+        expected.push(format!(
+            "note: a changed stringised argument is in no declaration known to hold it: strings of \
+             at most {n} declaration(s) not known ({})",
+            causes.join(", ")
+        ));
+        write!(suffix, ", strings of at most {n} declaration(s) not known").unwrap();
+    }
     assert_eq!(notes, expected, "{out}");
     let end = out.lines().find(|line| line.contains(" round(s) (")).expect("end line");
-    if changed == 0 {
+    if suffix.is_empty() {
         assert!(!end.contains("strings"), "{end}");
     } else {
-        assert!(end.ends_with(&format!(", strings changed {changed}")), "{end}");
+        assert!(end.ends_with(&suffix), "{end}");
     }
 }
 
@@ -53,8 +67,24 @@ pub(super) fn assert_verify_agrees(tag: &str, summary: &Value, report: &Value) {
     let strings = get_field(summary, "strings").unwrap();
     match get_field(report, "strings") {
         Some(own) => assert_eq!(strings, own, "{tag}"),
-        None => assert_eq!(get_u64(strings, "changed"), Some(0), "{tag}: {strings:?}"),
+        None => {
+            assert_eq!(get_u64(strings, "changed"), Some(0), "{tag}: {strings:?}");
+            assert_eq!(get_field(strings, "unknown"), None, "{tag}: {strings:?}");
+        }
     }
+}
+
+/// How many declarations may hold a changed string that is in none of the
+/// listed ones, and how many have each cause.
+fn unknown(summary: &Value) -> Option<(u64, Vec<(String, u64)>)> {
+    let unknown = get_field(get_field(summary, "strings").unwrap(), "unknown")?;
+    let causes = rows(unknown, "causes")
+        .iter()
+        .map(|row| {
+            (get_str(row, "cause").unwrap().to_owned(), get_u64(row, "declarations").unwrap())
+        })
+        .collect();
+    Some((get_u64(unknown, "declarations").unwrap(), causes))
 }
 
 /// `(declaration, file, count)` of each listed string.
@@ -541,100 +571,404 @@ namespace sub {{ namespace acme {{{shadow}}}
     assert_eq!(named(&summary), names(&[("text()", "m.cpp", 1)]));
 }
 
-/// Runs a program with a string that verify does not note. The run publishes
-/// the change and lists only `listed` (`spec/migrate.md` section 8.4), as on
-/// main. Ladders run at the standards in `ladders`. `after` is the image's
-/// value, or `None` when nothing is published.
-fn assert_unnamed(
-    tag: &str,
-    body: &str,
-    files: &[(&str, &str)],
-    ladders: &[&str],
-    after: Option<i32>,
-    listed: &[(&str, &str, u64)],
-) {
+/// A program after [`API`] and what its run says of its strings.
+struct Case<'a> {
+    body: String,
+    files: &'a [(&'a str, &'a str)],
+    /// The standards the ladders run at. An ordinary run is at all three.
+    ladders: &'a [&'a str],
+    /// The published image's value; the source's is 0.
+    after: i32,
+    listed: &'a [(&'a str, &'a str, u64)],
+}
+
+const CASE: Case<'_> = Case {
+    body: String::new(),
+    files: &[],
+    ladders: &STANDARDS,
+    after: 5,
+    listed: &[("main()", "m.cpp", 1)],
+};
+
+fn assert_case(tag: &str, case: &Case<'_>) {
     for standard in STANDARDS {
         for options in [&[][..], LADDERS] {
-            if !options.is_empty() && !ladders.contains(&standard) {
+            if !options.is_empty() && !case.ladders.contains(&standard) {
                 continue;
             }
             let root = test_root(&format!("wp628-{tag}-{standard}-{}", options.len()));
-            let summary = run(&root, body, files, options, standard);
+            let summary = run(&root, &case.body, case.files, options, standard);
             let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-            assert_eq!(!patch.is_empty(), after.is_some(), "{tag}: {patch}");
-            let result = results(&root, &["m.cpp"], standard);
-            assert_eq!(result, (0, after.unwrap_or(0)), "{tag} {standard}");
-            assert_eq!(named(&summary), names(listed), "{tag} {standard}");
+            assert!(!patch.is_empty(), "{tag} {standard}");
+            let mut units = vec!["m.cpp"];
+            units.extend(case.files.iter().map(|(f, _)| *f).filter(|f| f.ends_with(".cpp")));
+            let result = results(&root, &units, standard);
+            assert_eq!(result, (0, case.after), "{tag} {standard}");
+            assert_eq!(named(&summary), names(case.listed), "{tag} {standard}");
+            assert_eq!(unknown(&summary), None, "{tag} {standard}");
         }
     }
 }
 
-/// Three wrong publications: the program's value changes and nothing says so.
 /// The class that only `struct Q *` declares is in no declaration list of the
-/// front end, so its function is `indeterminate` (cause `undeclared_local`),
-/// and verify does not note the string in it.
-///
-/// WP-609 is to refuse them, since the two digests of that row differ: `after`
-/// is then `None` and nothing is listed. Once the class is recorded, the
-/// string is named instead.
+/// front end, so its function is `indeterminate` (cause `undeclared_local`).
+/// The value changes, and the run names the string from the front end's
+/// record of the literal.
 #[test]
-fn wp628_known_wrong_a_class_only_a_pointer_declares_hides_the_string() {
+fn wp628_a_string_beside_a_class_only_a_pointer_declares_is_named() {
     let function = |name: &str| {
         format!("int {name}() {{ struct Q *p = nullptr; return {CALL} + (p != nullptr); }}\n")
     };
-    assert_unnamed("wrong-function", &function("main"), &[], &STANDARDS, Some(5), &[]);
-
+    assert_case("pointer-function", &Case { body: function("main"), ..CASE });
     let header = format!("#pragma once\ninline {}", function("text"));
-    let body = "#include \"q.h\"\nint main() { return text(); }\n";
-    assert_unnamed("wrong-header", body, &[("q.h", &header)], &STANDARDS, Some(5), &[]);
-
+    let body = "#include \"q.h\"\nint main() { return text(); }\n".to_owned();
+    let listed = &[("text()", "q.h", 1)];
+    assert_case("pointer-header", &Case { body, files: &[("q.h", &header)], listed, ..CASE });
     let body = format!("{}int main() {{ return {CALL} + text(); }}\n", function("text"));
-    assert_unnamed("wrong-beside", &body, &[], &STANDARDS, Some(10), &[("main()", "m.cpp", 1)]);
+    let listed = &[("main()", "m.cpp", 1), ("text()", "m.cpp", 1)];
+    assert_case("pointer-beside", &Case { body, after: 10, listed, ..CASE });
 }
 
-/// Three more wrong publications of the same cause. Here clang lists the class
-/// nowhere either.
-///
-/// The two digests of `main()` differ in each, so WP-609 is to refuse them:
-/// `after` is then `None`. Once the class is recorded, the string is named
-/// instead, as in the pair at the end: `struct Q;` before the use puts the
-/// class in a declaration list.
+/// Three more of the same cause. Here clang lists the class nowhere either.
+/// In the pair at the end `struct Q;` before the use puts the class in a
+/// declaration list, and the function is determinate.
 #[test]
-fn wp628_known_wrong_a_class_that_clang_lists_nowhere_hides_the_string() {
+fn wp628_a_string_beside_a_class_that_clang_lists_nowhere_is_named() {
     for (tag, body) in [
         ("cast", format!("return {CALL} + ((struct Q *)0 != 0);")),
         ("condition", format!("if (struct Q *p = nullptr) return 9; return {CALL};")),
         ("parameter", format!("void g(struct P *); return {CALL};")),
     ] {
         let body = format!("int main() {{ {body} }}\n");
-        assert_unnamed(&format!("wrong-{tag}"), &body, &[], &["c++20"], Some(5), &[]);
+        assert_case(&format!("nowhere-{tag}"), &Case { body, ladders: &["c++20"], ..CASE });
     }
     for (tag, body) in [
         ("cast", format!("struct Q; return {CALL} + ((struct Q *)0 != 0);")),
         ("variable", format!("struct Q; struct Q *p = nullptr; return {CALL} + (p != nullptr);")),
     ] {
         let body = format!("int main() {{ {body} }}\n");
-        let listed = [("main()", "m.cpp", 1)];
-        assert_unnamed(&format!("listed-{tag}"), &body, &[], &[], Some(5), &listed);
+        assert_case(&format!("listed-{tag}"), &Case { body, ladders: &[], ..CASE });
     }
 }
 
-/// The operand of `decltype` is not evaluated, so only the literal changes.
-/// Verify answers `derived_changed` for the operands of `main()`, a definite
-/// difference. WP-609 is to refuse it: `after` is then `None`.
+/// `main()` is `unsupported` (`TypeView/VariableArray`).
 #[test]
-fn wp628_known_limit_a_string_in_a_decltype_operand_is_not_named() {
-    // Spelled in full: an ordinary run does not respell [`CALL`] here.
-    let call = "CHECK(legacy::detail::f(legacy::detail::S{}))";
-    let body = format!("int main() {{ decltype({call}) z = 0; return z; }}\n");
-    assert_unnamed("limit-decltype", &body, &[], &STANDARDS, Some(0), &[]);
+fn wp628_a_function_with_a_variable_length_array_names_its_string() {
+    let body = format!("int main() {{ int n = 1; int a[n]; a[0] = 0; return {CALL} + a[0]; }}\n");
+    assert_case("vla", &Case { body, ..CASE });
+}
+
+/// The row of `o::h` is `visibility_by_use`.
+#[test]
+fn wp628_a_function_of_a_reopened_namespace_with_visibility_names_its_string() {
+    let body = format!(
+        "namespace o __attribute__((visibility(\"hidden\"))) {{ int h(int); }}
+namespace o {{ int h(int t) {{ return {CALL} + t; }} }}
+int main() {{ return o::h(0); }}\n"
+    );
+    assert_case("visibility", &Case { body, listed: &[("o::h(int)", "m.cpp", 1)], ..CASE });
+}
+
+/// Each file has a `static int s()` of its own: one key, two declarations.
+#[test]
+fn wp628_two_static_functions_of_one_name_are_both_named() {
+    let own = format!("static int s() {{ return {CALL}; }}\n");
+    let other = format!("{API}{own}int a() {{ return s(); }}\n");
+    let body = format!("{own}int a();\nint main() {{ return s() + a(); }}\n");
+    let listed = &[("s()", "a.cpp", 1), ("s()", "m.cpp", 1)];
+    assert_case("static", &Case { body, files: &[("a.cpp", &other)], after: 10, listed, ..CASE });
+}
+
+/// `first` is the main file of the first reader in plan order that noted the
+/// string: here not the run's first.
+#[test]
+fn wp628_first_is_the_first_reader_of_the_string() {
+    let header = format!("#pragma once\n{API}inline int hdr() {{ return {CALL}; }}\n");
+    let reader = |name: &str| format!("#include \"h.h\"\nint {name}() {{ return hdr(); }}\n");
+    // Plan order: the larger file first.
+    let units = [("b.cpp", reader("b")), ("c.cpp", format!("{}// larger\n", reader("c")))];
+    for options in [&[][..], LADDERS] {
+        let root = test_root(&format!("wp628-first-{}", options.len()));
+        let source = "int b(); int c();\nint main() { return b() + c(); }\n";
+        let files = [("h.h", &*header), (units[0].0, &units[0].1), (units[1].0, &units[1].1)];
+        let summary = run_with_standard(&root, "", source, "", &files, options, "c++20");
+        let [row] = rows(get_field(&summary, "strings").unwrap(), "listed") else {
+            panic!("{summary:?}")
+        };
+        assert_eq!(get_u64(row, "observers"), Some(2));
+        assert!(get_str(row, "first").unwrap().ends_with("/c.cpp"), "{row:?}");
+    }
+}
+
+/// The directives a header the run may not write gives, as the runner's own.
+const LOOKUP: &str = "namespace legacy::detail { inline int fixed() { return 0; } }
+using namespace legacy;
+using namespace detail;
+";
+
+/// A separate `slip verify` of the image says the same (the helper compares
+/// the two): of a string per file, of an indeterminate function's and of one
+/// in the bound of a variable length array.
+#[test]
+fn wp628_a_separate_verify_says_the_same_of_every_kind_of_string() {
+    let own = format!("static int s() {{ return {CALL}; }}\n");
+    let main = format!(
+        "{API}{own}int a();
+int g() {{ struct Q *p = nullptr; return {CALL} + (p != nullptr); }}
+int main() {{ int b[{CALL} + 1]; b[0] = 0; return s() + a() + g() + b[0]; }}\n"
+    );
+    let other = format!("{API}{own}int a() {{ return s(); }}\n");
+    let files = [("dep/lookup.h", LOOKUP), ("m.cpp", &main), ("a.cpp", &other)];
+    for (mode, options) in [("ordinary", &[][..]), ("ladders", LADDERS)] {
+        let tag = format!("wp628-verify-{mode}");
+        let tus = ["m.cpp", "a.cpp"];
+        let (_, _, summary) = wp343_run_image(&tag, &files, &tus, true, None, options, &|_, _| ());
+        let listed =
+            [("g()", "m.cpp", 1), ("main()", "m.cpp", 1), ("s()", "a.cpp", 1), ("s()", "m.cpp", 1)];
+        assert_eq!(named(&summary), names(&listed), "{mode}");
+        assert_eq!(unknown(&summary), None, "{mode}");
+    }
+}
+
+/// The first image also changes two strings of `shared.h`, which is then left
+/// alone. Only the published string is named.
+#[test]
+fn wp628_the_strings_of_a_withdrawn_header_are_not_named() {
+    let h = "#pragma once\nnamespace legacy { template <class T> struct V { int get(); \
+             int k() { return 2; } }; }\n#include \"dep/impl.h\"\n";
+    let dep =
+        "#pragma once\nnamespace legacy { template <class T> int V<T>::get() { return 1; } }\n";
+    let shared = "namespace legacy { int shared(); inline int own() { return 0; } }
+#define SHARED(e) shared_check((e), #e)
+inline int shared_check(int v, const char *) { return v; }
+inline int first() { return SHARED(legacy::own()); }
+inline int second() { return SHARED(legacy::own()); }
+";
+    let unit = "#include \"h.h\"
+int f() { legacy::V<int> v; return v.get() + v.k(); }
+#include \"shared.h\"
+";
+    let source = format!("#include \"shared.h\"\n{TEXT}");
+    for limit in ["0", ""] {
+        let root = test_root(&format!("wp628-withdrawn-{}", limit.len()));
+        let files = [("h.h", h), ("dep/impl.h", dep), ("shared.h", shared), ("u.cpp", unit)];
+        let summary = run_with_standard(&root, limit, &source, "", &files, &[], "c++20");
+        assert_eq!(named(&summary), names(&[("text()", "m.cpp", 1)]), "{limit}");
+    }
+}
+
+/// A constant expression, with the text it reads.
+const CONSTANT: &str = "#define CX(e) cx((e), #e)
+constexpr int cx(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+namespace legacy::detail { constexpr int k = 1; }
+template <int N> struct Num { static constexpr int v = N; };
+";
+
+/// The literal is in a part of the function that no digest reads (a bound, a
+/// template argument, an operand that is not evaluated), and the function's
+/// row is `indeterminate`. The front end's records say which function it is,
+/// and the run names its string.
+#[test]
+fn wp628_a_string_in_a_bound_or_an_argument_of_an_undecided_function_is_named() {
+    let bound = format!("int a[{CALL} + 1]; a[0] = 0; return int(sizeof a / sizeof a[0]) - 1");
+    let main = |body: &str| format!("{CONSTANT}int main() {{ {body} }}\n");
+    let listed = &[("main()", "m.cpp", 1)][..];
+    for (tag, body, after, listed) in [
+        ("vla-bound", main(&format!("{bound} + a[0];")), 5, listed),
+        (
+            "bound",
+            main(
+                "struct Q *p = nullptr; int z[CX(detail::k)]; \
+                 return int(sizeof z / sizeof z[0]) - 1 + (p != nullptr);",
+            ),
+            5,
+            listed,
+        ),
+        (
+            "argument",
+            main("struct Q *p = nullptr; return Num<CX(detail::k)>::v - 1 + (p != nullptr);"),
+            5,
+            listed,
+        ),
+        (
+            "decltype",
+            main(&format!(
+                "struct Q *p = nullptr; decltype({CALL}) z = 0; return z + (p != nullptr);"
+            )),
+            0,
+            listed,
+        ),
+    ] {
+        let files = &[("dep/lookup.h", LOOKUP)];
+        assert_case(&format!("part-{tag}"), &Case { body, files, after, listed, ..CASE });
+    }
+}
+
+/// The control of the array bound: here the header with the using-directives
+/// has an `#if`. An ordinary run refuses the edit in the bound, so the string
+/// stays and the run says nothing. The ladders publish it and name it.
+#[test]
+fn wp628_a_refused_edit_in_a_bound_changes_no_string() {
+    let body = format!(
+        "{CONSTANT}int main() {{ int a[{CALL} + 1]; a[0] = 0; \
+         return int(sizeof a / sizeof a[0]) - 1 + a[0]; }}\n"
+    );
+    for standard in STANDARDS {
+        for (options, after, listed) in
+            [(&[][..], 0, &[][..]), (LADDERS, 5, &[("main()", "m.cpp", 1)])]
+        {
+            let root = test_root(&format!("wp628-refused-bound-{standard}-{after}"));
+            let summary = run(&root, &body, &[], options, standard);
+            assert_eq!(results(&root, &["m.cpp"], standard), (0, after), "{standard}");
+            assert_eq!(named(&summary), names(listed), "{standard}");
+            assert_eq!(unknown(&summary), None, "{standard}");
+        }
+    }
+}
+
+/// A type, an alignment or an exception specification computed from the text:
+/// verify sees the changed declaration, and the run publishes nothing. So no
+/// value changes there without a word.
+#[test]
+fn wp628_a_type_computed_from_the_text_is_refused() {
+    const TEXT: &str = "TEXT(detail::k)";
+    let types = "#define TEXT(e) ((void)(e), #e)
+namespace legacy::detail { constexpr int k = 1; }
+template <unsigned long N> struct A { static constexpr unsigned long v = N; };
+template <unsigned long N> A<N> length(const char (&)[N]);\n";
+    for (tag, declared, value) in [
+        ("bound", format!("char z[sizeof({TEXT})];"), "sizeof z == 10"),
+        ("argument", format!("A<sizeof({TEXT})> z;"), "z.v == 10"),
+        ("character", format!("A<{TEXT}[0]> z;"), "z.v == 'd'"),
+        ("alias", format!("using Z = decltype(length({TEXT}));"), "Z::v == 10"),
+        ("decltype", format!("decltype(length({TEXT})) z;"), "z.v == 10"),
+        ("return", format!("auto z() -> decltype(length({TEXT}));"), "decltype(z())::v == 10"),
+        ("noexcept", format!("void z() noexcept(sizeof({TEXT}) == 10);"), "noexcept(z())"),
+        (
+            "alignas",
+            format!("alignas(sizeof({TEXT}) == 10 ? 8 : 32) char z;"),
+            "__alignof__(z) == 8",
+        ),
+    ] {
+        let body = format!("{types}{declared}\nint main() {{ return ({value}) ? 0 : 5; }}\n");
+        for standard in STANDARDS {
+            for options in [&[][..], LADDERS] {
+                let root = test_root(&format!("wp628-type-{tag}-{standard}-{}", options.len()));
+                let files = &[("dep/lookup.h", LOOKUP)];
+                let summary = run(&root, &body, files, options, standard);
+                assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), "", "{tag}");
+                assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{tag}");
+                assert_eq!(results(&root, &["m.cpp"], standard), (0, 0), "{tag} {standard}");
+                assert_eq!(named(&summary), names(&[]), "{tag} {standard}");
+                assert_eq!(unknown(&summary), None, "{tag} {standard}");
+            }
+        }
+    }
+}
+
+/// The literal is in an operand of `main()`, which is determinate. `g()` is
+/// indeterminate and holds none, so the run says nothing of it.
+#[test]
+fn wp628_an_indeterminate_function_beside_the_string_is_not_counted() {
+    let body = format!(
+        "int g() {{ struct Q *p = nullptr; return p != nullptr; }}
+int main() {{ decltype({FULL}) z = 0; return z + g(); }}\n"
+    );
+    assert_case("beside", &Case { body, after: 0, listed: &[], ..CASE });
+}
+
+/// [`CALL`] spelled in full: an ordinary run does not respell that one in an
+/// operand that is not evaluated.
+const FULL: &str = "CHECK(legacy::detail::f(legacy::detail::S{}))";
+
+/// Known limit: no string in an operand that is not evaluated is named, and
+/// no value changes.
+#[test]
+fn wp628_known_limit_a_string_in_an_unevaluated_operand_is_not_named() {
+    for (tag, body) in [
+        ("decltype", format!("int main() {{ decltype({FULL}) z = 0; return z; }}\n")),
+        ("variable", format!("decltype({FULL}) z = 0;\nint main() {{ return z; }}\n")),
+        ("alias", format!("using T = decltype({FULL});\nint main() {{ return T(0); }}\n")),
+        (
+            "return",
+            format!("auto t() -> decltype({FULL}) {{ return 0; }}\nint main() {{ return t(); }}\n"),
+        ),
+        (
+            "noexcept",
+            format!(
+                "void n() noexcept(noexcept({FULL})) {{}}\nint main() {{ return noexcept(n()) ? 5 : 0; }}\n"
+            ),
+        ),
+        (
+            "argument",
+            format!(
+                "template <unsigned long N> struct A {{ static constexpr int v = N; }};
+int main() {{ return A<sizeof({FULL})>::v - 4; }}\n"
+            ),
+        ),
+        ("bound", format!("int a[sizeof({FULL})];\nint main() {{ return int(sizeof a) - 16; }}\n")),
+        (
+            "local-bound",
+            format!("int main() {{ int a[sizeof({FULL})]; return int(sizeof a) - 16; }}\n"),
+        ),
+    ] {
+        assert_case(&format!("limit-{tag}"), &Case { body, after: 0, listed: &[], ..CASE });
+    }
+}
+
+/// A store whose verify shards are of a version that did not record the
+/// strings of an indeterminate declaration (section 71). The next run makes
+/// them again: the string is named, not taken for absent or not known.
+#[test]
+fn wp628_a_shard_that_records_no_strings_is_made_again() {
+    const STRINGS: u64 = 71;
+    let sections = |store: &Path, strip: bool| {
+        let mut with = 0;
+        let mut dirs = vec![store.join("shards")];
+        while let Some(dir) = dirs.pop() {
+            for entry in fs::read_dir(dir).unwrap().map(Result::unwrap) {
+                let path = entry.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                let bytes = fs::read(&path).unwrap();
+                let shard = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
+                if !shard.ids().any(|id| id == STRINGS) {
+                    continue;
+                }
+                with += 1;
+                if strip {
+                    let mut old = Writer::new(Shard::KIND, Shard::VERSION);
+                    for id in shard.ids().filter(|&id| id != STRINGS) {
+                        old.section(id, shard.section(id).unwrap());
+                    }
+                    fs::write(&path, old.finish()).unwrap();
+                }
+            }
+        }
+        with
+    };
+    let body = format!("int main() {{ struct Q *p = nullptr; return {CALL} + (p != nullptr); }}\n");
+    let expected = names(&[("main()", "m.cpp", 1)]);
+    for options in [&[][..], LADDERS] {
+        let root = test_root(&format!("wp628-old-shard-{}", options.len()));
+        let store = root.join("store");
+        assert_eq!(named(&run(&root, &body, &[], options, "c++20")), expected);
+        let with = sections(&store, true);
+        assert!(with > 0);
+        assert_eq!(sections(&store, false), 0);
+        let again = run(&root, &body, &[], options, "c++20");
+        assert_eq!(named(&again), expected);
+        assert_eq!(unknown(&again), None);
+        assert_eq!(sections(&store, false), with);
+    }
 }
 
 /// The console stops at 100 lines and says how many more. The end line, the
 /// summary and the store have them all.
 #[test]
 fn wp628_only_the_console_is_cut_at_a_hundred_strings() {
-    use std::fmt::Write as _;
     let mut body = String::new();
     for n in 0..101 {
         writeln!(body, "int g{n}() {{ return {CALL}; }}").unwrap();

@@ -3059,14 +3059,29 @@ or refuses an edit for this reason.
 - `summary.json` has `strings` in the shape of the verify report, always
   present, with every entry in `listed`. A run that changed no string or
   published nothing has `"changed": 0`.
-- The end line ends with `, strings changed <n>` when `<n>` is not 0.
+- The end line ends with `, strings changed <n>` when `<n>` is not 0, and
+  then with `, strings of at most <n> declaration(s) not known` when
+  `strings` has `unknown`: no record of the front end says which declaration
+  holds a changed literal (`verify.md` §4.4). No program is known to do this.
 - The store has `strings.json`, `{ "overlay", "strings" }`: the published
   image, `null` for none, and the same object. Every run that ends without
   an error replaces it, so it speaks for that run alone.
 
 `changed` and `<n>` count declarations that have a changed literal, not
 literals: two literals in one function are one, and a function template and
-its instance are two. `markers` counts the literals.
+its instance are two. Two functions of one name with internal linkage, one
+per file, are two. `markers` is the sum over the declarations of the greatest
+number of changed literals one reader has in it, so the one literal of a
+template with an instance counts 2. `first` is the main file of the first
+reader of the string in plan order (the larger main file first, then by id),
+not the first by name.
+
+A declaration is named whatever verify says of it: also when its row is
+`indeterminate` and nothing about it is compared (`verify.md` §4.4). A
+function that declares a class only by `struct Q *`, one with a variable
+length array and one of a namespace whose visibility depends on its uses are
+such. There the literal can also be in a bound, a template argument or an
+operand that is not evaluated.
 
 The strings are those of the published bytes. Each verify pass of a round, a
 judge pass, a ladder, a gate or a replay records its report's strings under
@@ -3074,23 +3089,17 @@ the id of the overlay it read, and the run looks up the id it publishes. If
 no pass read that image, the run says so instead: `"unread": true`, a `note:`
 line and `, strings changed unknown`. No path of the driver does this.
 
-**Known wrong.** Six forms of one cause are published with a changed value,
-and the run does not name the string. The first gives 0 before and 5 after,
-for a `check` that reads the text:
+**Known limit.** A changed literal in an operand that is not evaluated
+(`decltype`, `noexcept`, `sizeof` in a bound or a template argument) of a
+declaration verify does decide is not named. Only the literal changes, and no
+value. A bound, a template argument, an alias, a return type, an exception
+specification or an alignment computed from the text (`char z[sizeof(#e)]`)
+is no such gap: verify finds the declaration changed (`mismatch`), so the run
+does not publish that edit.
 
-    int main() { struct Q *p = nullptr; return EX(detail::f(S{})) - 1 + (p != nullptr); }
-
-The class that only `struct Q *` declares is in no declaration list of the
-front end. The function's digest is therefore `indeterminate`, and verify notes
-no string in it. The others are the same in an inline function of a header, the
-same beside a function whose string is named, `(struct Q *)0`,
-`if (struct Q *p = ...)`, and a parameter `struct P *` of a function declared in
-a block. It stays so until the class is recorded.
-
-**Known limit.** An argument in the operand of a `decltype` that a
-declaration's type is written with is published and not named. Verify answers
-`derived_changed` for the operands. Only the literal changes, since the
-operand is not evaluated.
+A string derived from a function's name (`__PRETTY_FUNCTION__`) can also
+change with the move. Verify notes it as `names_changed` (`verify.md` §4.4),
+and `migrate run` does not report it yet (WP-654).
 
 ## 9. Map-phase block dispositions and renames (M1–M6)
 

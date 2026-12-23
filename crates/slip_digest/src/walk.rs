@@ -682,7 +682,7 @@ pub(crate) struct Walk<'a> {
     /// Relaxed-pair configuration and walk counters (`relax.rs`, WP-187).
     pub relax: Option<crate::relax::RelaxState<'a>>,
     /// Memoised relaxed drafts of content-keyed entities (`Walk::content_hash`).
-    pub content_relaxed: FastMap<DeclId, crate::relax::UnitRelaxOut>,
+    pub content_relaxed: FastMap<DeclId, crate::relax::UnitRelaxed>,
     /// Deterministic work-step counter (key queries and redeclaration-chain
     /// steps, WP-229): load-independent scaling metric for callers of [`Keys`].
     pub work_steps: std::cell::Cell<u64>,
@@ -954,7 +954,7 @@ pub(crate) struct ProbeMemos {
     content_in_progress: crate::pure::InProgress,
     content_emits: FastMap<DeclId, Vec<DeclId>>,
     content_causes: FastMap<DeclId, (Digest, crate::stream::Causes)>,
-    content_relaxed: FastMap<DeclId, crate::relax::UnitRelaxOut>,
+    content_relaxed: FastMap<DeclId, crate::relax::UnitRelaxed>,
     /// `Walk::content_operands`, with `content` (WP-156 fix round 7).
     content_operands: FastMap<DeclId, Option<(Hashed, crate::stream::Causes)>>,
     const_memo: FastMap<u32, (Hashed, u32)>,
@@ -2213,6 +2213,7 @@ fn run_decided<R>(
         attempts: Vec::new(),
         relax_missing: Vec::new(),
         relax_scope: None,
+        changed_strings: crate::ChangedStrings::default(),
         owned_lists: Vec::new(),
         owned_unkeyed: 0,
         owned_causes: Vec::new(),
@@ -2242,6 +2243,7 @@ fn run_decided<R>(
     output.attempts = crate::attempts::feeds(&w, &written);
     output.relax_missing = relax_missing;
     output.relax_scope = relax_scope;
+    output.changed_strings = crate::changed_strings::collect(&mut w, &written);
     f(&mut w, &written, output)
 }
 

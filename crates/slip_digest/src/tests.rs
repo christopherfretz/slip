@@ -278,6 +278,41 @@ fn part(key: u8, digest: u8, owner: u8, e: u32) -> Written {
     u
 }
 
+// spec/verify.md §4.4: a changed literal belongs to the declaration that holds
+// it, undecided when one of the declaration's units is. One that no record
+// places may be in any undecided declaration. No program is known to have
+// such a literal, so the empty record here is made by hand.
+#[test]
+fn changed_literals_are_placed_or_not_known() {
+    let mut w = vec![
+        written(1, 1, KeyKind::Function),
+        written(2, 2, KeyKind::Function),
+        written(3, 3, KeyKind::Function),
+        part(30, 4, 3, 3),
+        written(4, 5, KeyKind::Namespace),
+    ];
+    for (u, raw) in w.iter_mut().zip([1, 2, 3, 3, 4]) {
+        u.entity = <slip_kiln::kiln::ast::DeclId as slip_kiln::kiln::ast::RawId>::from_raw(raw);
+    }
+    w[1].add_cause(Cause::UndeclaredLocal);
+    w[3].add_cause(Cause::VisibilityByUse);
+    w[4].add_cause(Cause::Collision);
+    let held = |units: &[usize]| units.iter().map(|&at| w[at].entity.unwrap()).collect();
+    let place = |literals: &[std::collections::HashSet<_>]| {
+        let (placed, unplaced) = crate::changed_strings::place(&w, literals);
+        (placed.iter().map(|(u, i)| (u.key.0[0], *i)).collect::<Vec<_>>(), unplaced)
+    };
+    let placed = place(&[held(&[0]), held(&[1]), held(&[2]), held(&[1, 2])]);
+    assert_eq!(placed.0, [(1, false), (2, true), (3, true), (2, true), (3, true)]);
+    assert_eq!(placed.1, []);
+    // The unit of an indeterminate part is its owner; a namespace holds none.
+    let of = |key: u8, cause| ((Digest([key; 32]), b"f".to_vec()), vec![cause]);
+    let any = vec![of(2, Cause::UndeclaredLocal), of(3, Cause::VisibilityByUse)];
+    assert_eq!(place(&[held(&[])]), (vec![], any.clone()));
+    assert_eq!(place(&[held(&[0]), held(&[])]), (vec![(1, false)], any));
+    assert_eq!(place(&[]), (vec![], vec![]));
+}
+
 // spec/digest.md §3.4, §12 (WP-045 third look): every part of a colliding
 // owner is marked, partner or not; a run of parts is counted unless every
 // two of its parts are of two different owners whose shared key collides.

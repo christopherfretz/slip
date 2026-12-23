@@ -74,10 +74,7 @@ impl Published {
         if self.unread {
             return ", strings changed unknown".into();
         }
-        match self.notes.changed() {
-            0 => String::new(),
-            n => format!(", strings changed {n}"),
-        }
+        self.notes.suffix()
     }
 }
 

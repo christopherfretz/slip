@@ -653,6 +653,7 @@ mod tests {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            strings: None,
             base_image: None,
         }
     }

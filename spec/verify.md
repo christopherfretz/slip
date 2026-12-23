@@ -3103,6 +3103,32 @@ finding of kind `strings_changed`, ranked with `names_changed`. Without a
 namespace rule the observer is accepted by outcome at best, never strict
 (§7.4 `strings_changed`).
 
+**The strings of an undecided declaration** (WP-628). Step 2r compares a
+pair of determinate units, so it accepts nothing in a declaration whose row
+is `indeterminate`, and no finding says that a literal in it changed. The
+post-image walk of an overlay with spans therefore also keeps, for each
+declaration, the string literals written in it that the overlay changes: one
+made by Kiln's `Origin::Made { Stringize }` of an argument with a token
+(`Origin::Arg`, by its spelling) that an edited span touches. A literal of a
+unit's own stream is that unit's. One in no such stream (a bound, a template
+argument, an operand that is not evaluated) is the innermost declaration's
+that the front end's records of the expressions written on a declaration, and
+in the types and names of an expression, put it in. This reads records and
+the overlay alone. No digest holds it. Shard section 71
+(`strings`, `model.md` §8) has
+
+- `named`: each such declaration with an indeterminate row in either image,
+  with its key, file, name and the number of literals. It is a note
+  `strings_changed` like an accepted pair. A changed literal of a
+  determinate declaration is no entry: in its stream, step 2r accepted it (a
+  note of section 45) or refused it (a finding), and outside its stream the
+  digests agree without it (`migrate.md` §8.4, known limits).
+- `unknown`: when no record puts a changed literal of the parse in a
+  declaration, every declaration with an indeterminate row, with its causes.
+  One of them may hold the literal, or none. Without such a literal the list
+  is empty, whatever rows are indeterminate. No program is known to give an
+  entry. The list is there so that such a literal is not silent.
+
 **Trusted base for every consumer** (WP-285). The string arm of step 2r, the
 claim checks above (`check_pre_string_claims`, `exact_name_claims` and the
 spelling check's `held`) and `slip_digest::relax_str` (conditions 1 to 5)
@@ -4722,7 +4748,8 @@ only when it applies.
                       "overlay_read": <bool> /* only when known; WP-287 */ }, … ],
   "exemptions": [ { "list": "changed" | "created" | "removed", "key": <id>, "observers": <n> }, … ],
   "names_changed": { "total": <n>, "listed": [ <NameNote>, … ] },     only with a note
-  "strings": { "changed": <n>, "markers": <n>, "listed": [ <StringNote>, … ] },   only with a string note (WP-188)
+  "strings": { "changed": <n>, "markers": <n>, "listed": [ <StringNote>, … ],   only with a string note (WP-188)
+               "unknown": { "declarations": <n>, "causes": [ { "cause": <str>, "declarations": <n> }, … ] } },   only when not 0 (WP-628)
   "unmarked_invalid": { "observers": <n>, "declarations": <n> },      only when > 0 (WP-136)
   "verified_by_outcome": [ <ByOutcome>, … ],                         only when not empty (WP-342)
   "causes": [ { "cause": <str or null>, "groups": <n>, "observers": <n>,
@@ -4865,17 +4892,26 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   each noted key is a group of kind `names_changed` after every other
   kind (its `pre`, `post` and `where` are `null`). Without the option
   nothing a note says reaches a state, a count or the verdict.
-- `strings` and `--strict-strings` (WP-188, §4.4): `strings` is present only
-  when an observer's shard has an accepted entry with `strings > 0`. `changed`
-  is the number of distinct keys, `markers` is the sum of each key's greatest
-  observed `strings` count (counting changed string sites/literals rather than
-  individual markers within one literal; a literal with two markers contributes
-  `1`, while keeping the JSON field name `markers`), and `listed` is the first
-  100 by `(name, key)`.
+- `strings` and `--strict-strings` (WP-188, WP-628, §4.4): `strings` is present
+  only when the shard of a `verified` or `mismatch` observer has an accepted
+  entry with `strings > 0` or section 71. A declaration is its `(key, file)`:
+  two files can each have a `static int s()`, with one key. `changed` is the
+  number of declarations, `markers` the sum over them of the greatest number
+  of changed literals one observer has in the declaration, and `listed` the
+  first 100 by `(name, key, file)`. `markers` is not the number of literals
+  as written: a template and its instance are two declarations, so one
+  literal counts 2 there. A literal with two edited tokens counts 1.
   Text output prints `note: stringised argument changed <file> <name> (<n>)`
-  (at most 100, then `note: stringised argument changed: <n> more`). Under
-  `--strict-strings`, each accepted pair with `strings > 0` of a `verified` or
-  `mismatch` shard is a finding of kind `strings_changed`, ranked with
+  (at most 100, then `note: stringised argument changed: <n> more`).
+  `unknown` is present when no record says which declaration holds a changed
+  literal: `declarations` counts the distinct `(key, file)` of section 71's `unknown`,
+  an upper bound of the declarations that hold one, and `causes` how many of
+  them have each cause, the most frequent first (a declaration with two
+  causes counts under both). The text has one line for it, with at most ten
+  causes: `note: a changed stringised argument is in no declaration known to
+  hold it: strings of at most <n> declaration(s) not known (<cause> <n>, …)`.
+  Under `--strict-strings`, each noted declaration of a `verified` or
+  `mismatch` shard (`unknown` is none) is a finding of kind `strings_changed`, ranked with
   `names_changed`, turning the observer into `mismatch` and the run into
   `not_verified`.
 - `one_sided_derived` (`model.md` §8, section 68): present only when

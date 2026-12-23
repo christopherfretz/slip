@@ -1590,6 +1590,7 @@ fn verify_shard_with_relaxed(
         causes: None,
         blame: None,
         one_sided_derived: None,
+        strings: None,
         base_image: None,
     };
     shard.validate().expect("valid shard");
@@ -2317,6 +2318,238 @@ fn wp285_fold_strings_without_a_namespace_rule_are_by_outcome() {
     assert_eq!(a.run, Tier::Strict);
     assert_eq!(a.observers[0].tier, Tier::Strict);
     assert!(a.observers[0].reasons.is_empty());
+}
+
+/// The strings of three readers, folded in any order: a declaration is its
+/// key and its file (two files can each have a `static int s()`), whether
+/// step 2r accepted it (section 45) or its row is indeterminate (section 71),
+/// and `first` is the reader of the lowest plan position.
+#[test]
+fn strings_are_listed_by_declaration_and_file_whatever_section_names_them() {
+    use slip_model::formats::content_id;
+    use slip_model::overlay::{Content, Overlay, OverlayFile, OverlaySpan};
+    use slip_model::verdict::{ChangedStrings, Strings, UnknownStrings};
+
+    let overlay = Overlay {
+        edits: d(0xaa),
+        files: vec![OverlayFile {
+            path: b"/src/a.h".to_vec(),
+            pre: Content { size: 20, content: d(0x11) },
+            post: Content { size: 20, content: d(0x22) },
+            spans: vec![OverlaySpan { pre_lo: 2, pre_hi: 10, post_lo: 2, post_hi: 10 }],
+        }],
+        spellings: Vec::new(),
+        heads: Vec::new(),
+        spelling_roles: Vec::new(),
+        residue: Vec::new(),
+    };
+    let overlay_id = content_id(&overlay.to_bytes()).unwrap();
+    let decl = make_declared(vec![ns_rule()]);
+    let entry = |file: &str, name: &str, strings: u64| Accepted {
+        file: file.as_bytes().to_vec(),
+        name: name.to_owned(),
+        ..accepted_entry(vec![], strings)
+    };
+    let changed = |file: &str, name: &str, count: u64| ChangedStrings {
+        key: d(0x90),
+        file: file.as_bytes().to_vec(),
+        name: name.to_owned(),
+        count,
+    };
+    let unknown = |key: u8, file: &str, causes: &[&str]| UnknownStrings {
+        key: d(key),
+        file: file.as_bytes().to_vec(),
+        causes: causes.iter().map(|&c| c.to_owned()).collect(),
+    };
+    let readers = [
+        (
+            Some(vec![entry("/src/a.cpp", "s()", 1)]),
+            Some(Strings {
+                named: vec![changed("/src/h.h", "s()", 1)],
+                unknown: vec![
+                    unknown(1, "/src/a.cpp", &["undeclared_local"]),
+                    unknown(3, "/src/h.h", &["undeclared_local"]),
+                ],
+            }),
+        ),
+        (
+            Some(vec![entry("/src/b.cpp", "s()", 2)]),
+            Some(Strings {
+                named: Vec::new(),
+                unknown: vec![
+                    unknown(1, "/src/b.cpp", &["undeclared_local"]),
+                    unknown(3, "/src/h.h", &["invalid_decl", "undeclared_local"]),
+                ],
+            }),
+        ),
+        (Some(vec![entry("/src/h.h", "s()", 3)]), None),
+    ];
+    let fold = |order: [usize; 3], strict: bool| {
+        let mut report: Option<Report> = None;
+        for at in order {
+            let (relaxed, strings) = &readers[at];
+            let (mut header, mut shard, pre) = verify_shard_with_relaxed(
+                &decl,
+                vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }],
+                relaxed.clone(),
+            );
+            header.plan_observers = 3;
+            shard.observer = d(at as u8 + 1);
+            shard.binding.as_mut().unwrap().overlay = Some(overlay_id);
+            shard.strings.clone_from(strings);
+            let report = report.get_or_insert_with(|| {
+                let mut report = Report::new(header, &decl);
+                report.overlay(overlay_id, &overlay);
+                if strict {
+                    report.strict_strings();
+                }
+                report
+            });
+            report.add_at(
+                at as u64,
+                &shard.observer,
+                format!("/src/m{at}.cpp").as_bytes(),
+                Some(&shard),
+                Some(MapShard::Read { status: Status::Ok, id: pre }),
+            );
+        }
+        report.unwrap()
+    };
+    let expected = [
+        ("/src/a.cpp", 1, 1, "/src/m0.cpp"),
+        ("/src/b.cpp", 2, 1, "/src/m1.cpp"),
+        ("/src/h.h", 3, 2, "/src/m0.cpp"),
+    ];
+    for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
+        let report = fold(order, false);
+        assert_eq!(report.verdict(), RunVerdict::Verified, "{order:?}");
+        let strings = report.to_json().get("strings").unwrap().clone();
+        let listed: Vec<_> = strings.get("listed").unwrap().as_array().unwrap().to_vec();
+        let rows: Vec<_> = listed
+            .iter()
+            .map(|r| {
+                (
+                    r.get("file").unwrap().as_str().unwrap(),
+                    r.get("count").unwrap().as_u64().unwrap(),
+                    r.get("observers").unwrap().as_u64().unwrap(),
+                    r.get("first").unwrap().as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(rows, expected, "{order:?}");
+        assert_eq!(strings.get("changed").unwrap().as_u64(), Some(3));
+        assert_eq!(strings.get("markers").unwrap().as_u64(), Some(6));
+        // Three declarations: two of one key, and one in two readers.
+        let unknown = strings.get("unknown").unwrap();
+        assert_eq!(unknown.get("declarations").unwrap().as_u64(), Some(3));
+        let causes: Vec<_> = unknown
+            .get("causes")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    c.get("cause").unwrap().as_str().unwrap(),
+                    c.get("declarations").unwrap().as_u64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(causes, [("undeclared_local", 3), ("invalid_decl", 1)]);
+        assert_eq!(
+            report.strings_lines(),
+            "note: stringised argument changed /src/a.cpp s() (1)
+note: stringised argument changed /src/b.cpp s() (2)
+note: stringised argument changed /src/h.h s() (3)
+note: a changed stringised argument is in no declaration known to hold it: strings of at most \
+             3 declaration(s) not known (undeclared_local 3, invalid_decl 1)\n"
+        );
+        assert_eq!(
+            report.string_notes().suffix(),
+            ", strings changed 3, strings of at most 3 declaration(s) not known"
+        );
+        // Each named string is a finding under `--strict-strings`; what is not
+        // known is none.
+        let strict = fold(order, true);
+        assert_eq!(strict.verdict(), RunVerdict::NotVerified, "{order:?}");
+        let findings = strict.to_json().get("findings").unwrap().clone();
+        assert_eq!(findings.get("total").unwrap().as_u64(), Some(4));
+        assert_eq!(findings.get("groups").unwrap().as_array().unwrap().len(), 3);
+    }
+}
+
+/// Under `--strict-strings` a string of an indeterminate declaration is a
+/// finding like every other changed string. Without the option it changes no
+/// verdict, and what is not known is a finding under neither.
+#[test]
+fn an_undecided_string_is_a_finding_under_strict_strings_only() {
+    use slip_model::verdict::{ChangedStrings, Strings, UnknownStrings};
+
+    let named = ChangedStrings {
+        key: d(1),
+        file: b"/src/a.cpp".to_vec(),
+        name: "main()".to_owned(),
+        count: 1,
+    };
+    let unknown = UnknownStrings {
+        key: d(2),
+        file: b"/src/a.cpp".to_vec(),
+        causes: vec!["undeclared_local".to_owned()],
+    };
+    let named = Strings { named: vec![named], unknown: Vec::new() };
+    let unknown = Strings { named: Vec::new(), unknown: vec![unknown] };
+    let decl = make_declared(vec![]);
+    for (strings, strict, expected) in [
+        (&named, false, RunVerdict::Verified),
+        (&named, true, RunVerdict::NotVerified),
+        (&unknown, false, RunVerdict::Verified),
+        (&unknown, true, RunVerdict::Verified),
+    ] {
+        let (header, mut shard, pre) = verify_shard_with_relaxed(&decl, vec![], None);
+        shard.strings = Some(strings.clone());
+        let mut report = Report::new(header, &decl);
+        if strict {
+            report.strict_strings();
+        }
+        let map = MapShard::Read { status: Status::Ok, id: pre };
+        report.add(&shard.observer, b"/src/a.cpp", Some(&shard), Some(map));
+        assert_eq!(report.verdict(), expected, "{strings:?} strict {strict}");
+        let found = u64::from(expected == RunVerdict::NotVerified);
+        let findings = report.to_json().get("findings").unwrap().clone();
+        assert_eq!(findings.get("total").unwrap().as_u64(), Some(found));
+        assert!(report.to_json().get("strings").is_some());
+    }
+}
+
+/// A report lists 100 strings and counts them all.
+#[test]
+fn a_report_lists_a_hundred_strings_and_counts_all() {
+    use slip_model::verdict::{ChangedStrings, Strings};
+
+    let decl = make_declared(vec![]);
+    let (header, mut shard, pre) = verify_shard_with_relaxed(&decl, vec![], None);
+    let named = (0..=100)
+        .map(|n| ChangedStrings {
+            key: d(n),
+            file: b"/src/a.cpp".to_vec(),
+            name: format!("g{n:03}()"),
+            count: 1,
+        })
+        .collect();
+    shard.strings = Some(Strings { named, unknown: Vec::new() });
+    let mut report = Report::new(header, &decl);
+    let map = MapShard::Read { status: Status::Ok, id: pre };
+    report.add(&shard.observer, b"/src/a.cpp", Some(&shard), Some(map));
+    let strings = report.to_json().get("strings").unwrap().clone();
+    assert_eq!(strings.get("changed").unwrap().as_u64(), Some(101));
+    assert_eq!(strings.get("markers").unwrap().as_u64(), Some(101));
+    let listed = strings.get("listed").unwrap().as_array().unwrap();
+    assert_eq!(listed.len(), 100);
+    assert_eq!(listed[99].get("name").unwrap().as_str(), Some("g099()"));
+    assert_eq!(strings.get("unknown"), None);
+    // What a command keeps of the report has them all.
+    let all = report.string_notes().json();
+    assert_eq!(all.get("listed").unwrap().as_array().unwrap().len(), 101);
 }
 
 /// WP-285 (coordinator's decision on qualified names): a `mismatch`

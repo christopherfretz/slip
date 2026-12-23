@@ -1,12 +1,16 @@
 //! The changed stringized macro arguments of one compared image
 //! (`spec/verify.md` §4.4, §7.1), as every command names them.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use slip_model::Digest;
 use slip_model::json::Value;
 
 use super::{Report, TEXT_MAX, bytes, digest, obj, path, text, uv};
+
+/// The causes one console line gives.
+const CAUSES_MAX: usize = 10;
 
 /// A declaration with a changed stringized argument, over the readers that
 /// noted it.
@@ -23,25 +27,53 @@ pub struct StringNote {
     pub first: Vec<u8>,
 }
 
-/// The string notes of a report, in its order: by name, then key. They
-/// outlive the report, so a command can name the strings of the image it
+/// The declarations that may hold a changed stringized argument no record
+/// places in a declaration.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Unknown {
+    /// How many there are, each once: an upper bound.
+    declarations: u64,
+    /// How many of them have each cause, the most frequent first. One with
+    /// several causes counts under each.
+    causes: Vec<(String, u64)>,
+}
+
+/// The string notes of a report, in its order: by name, then key, then file.
+/// They outlive the report, so a command can name the strings of the image it
 /// publishes (`spec/migrate.md` §8.4).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct StringNotes(Vec<StringNote>);
+pub struct StringNotes {
+    named: Vec<StringNote>,
+    unknown: Unknown,
+}
 
 impl StringNotes {
     /// How many declarations have a changed literal, each once.
     pub fn changed(&self) -> u64 {
-        self.0.len() as u64
+        self.named.len() as u64
     }
 
-    /// Their changed literals together.
+    /// The sum of their [`StringNote::count`]s. A template and its
+    /// instantiation are two declarations with one literal as written.
     pub fn markers(&self) -> u64 {
-        self.0.iter().map(|n| n.count).fold(0, u64::saturating_add)
+        self.named.iter().map(|n| n.count).fold(0, u64::saturating_add)
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    /// What `slip migrate run`'s end line says of them; empty when no literal
+    /// changed.
+    pub fn suffix(&self) -> String {
+        let mut out = String::new();
+        if self.changed() > 0 {
+            let _ = write!(out, ", strings changed {}", self.changed());
+        }
+        if self.unknown.declarations > 0 {
+            let _ = write!(
+                out,
+                ", strings of at most {} declaration(s) not known",
+                self.unknown.declarations
+            );
+        }
+        out
     }
 
     /// The `strings` object, with every declaration.
@@ -60,18 +92,32 @@ impl StringNotes {
                 ("first", bytes(&n.first)),
             ])
         };
-        obj(vec![
+        let mut members = vec![
             ("changed", uv(self.changed())),
             ("markers", uv(self.markers())),
-            ("listed", Value::Array(self.0.iter().take(limit).map(row).collect())),
-        ])
+            ("listed", Value::Array(self.named.iter().take(limit).map(row).collect())),
+        ];
+        if self.unknown.declarations > 0 {
+            let cause = |(cause, n): &(String, u64)| {
+                obj(vec![("cause", Value::Str(cause.clone())), ("declarations", uv(*n))])
+            };
+            members.push((
+                "unknown",
+                obj(vec![
+                    ("declarations", uv(self.unknown.declarations)),
+                    ("causes", Value::Array(self.unknown.causes.iter().map(cause).collect())),
+                ]),
+            ));
+        }
+        obj(members)
     }
 
     /// One `note:` line per declaration, at most [`TEXT_MAX`], then how many
-    /// more. Empty when no literal changed.
+    /// more; then one line for the declarations whose strings are not known.
+    /// Empty when no literal changed.
     pub fn lines(&self) -> String {
         let mut out = String::new();
-        for n in self.0.iter().take(TEXT_MAX) {
+        for n in self.named.iter().take(TEXT_MAX) {
             let _ = writeln!(
                 out,
                 "note: stringised argument changed {} {} ({})",
@@ -80,12 +126,28 @@ impl StringNotes {
                 n.count,
             );
         }
-        if self.0.len() > TEXT_MAX {
+        if self.named.len() > TEXT_MAX {
             let _ = writeln!(
                 out,
                 "note: stringised argument changed: {} more",
-                self.0.len() - TEXT_MAX
+                self.named.len() - TEXT_MAX
             );
+        }
+        if self.unknown.declarations > 0 {
+            let causes = &self.unknown.causes;
+            let _ = write!(
+                out,
+                "note: a changed stringised argument is in no declaration known to hold it: \
+                 strings of at most {} declaration(s) not known (",
+                self.unknown.declarations
+            );
+            for (i, (cause, n)) in causes.iter().take(CAUSES_MAX).enumerate() {
+                let _ = write!(out, "{}{} {n}", if i > 0 { ", " } else { "" }, text(cause));
+            }
+            if causes.len() > CAUSES_MAX {
+                let _ = write!(out, ", {} more", causes.len() - CAUSES_MAX);
+            }
+            out.push_str(")\n");
         }
         out
     }
@@ -97,16 +159,25 @@ impl Report {
         let mut notes: Vec<_> = self
             .strings
             .iter()
-            .map(|(&key, g)| StringNote {
-                key,
+            .map(|((key, file), g)| StringNote {
+                key: *key,
                 name: g.name.clone(),
-                file: g.file.clone(),
+                file: file.clone(),
                 count: g.count,
                 observers: g.observers,
                 first: g.first.clone(),
             })
             .collect();
-        notes.sort_by(|a, b| (&a.name, a.key).cmp(&(&b.name, b.key)));
-        StringNotes(notes)
+        notes.sort_by(|a, b| (&a.name, a.key, &a.file).cmp(&(&b.name, b.key, &b.file)));
+        let mut by_cause: BTreeMap<&str, u64> = BTreeMap::new();
+        for cause in self.strings_unknown.values().flatten() {
+            *by_cause.entry(cause).or_default() += 1;
+        }
+        let mut causes: Vec<_> = by_cause.into_iter().map(|(c, n)| (c.to_owned(), n)).collect();
+        causes.sort_by(|a, b| (b.1, &a.0).cmp(&(a.1, &b.0)));
+        StringNotes {
+            named: notes,
+            unknown: Unknown { declarations: self.strings_unknown.len() as u64, causes },
+        }
     }
 }

@@ -215,6 +215,9 @@ pub struct Shard {
     /// in `Verdict::only_pre` / `Verdict::only_post`, with side, display name,
     /// and first-mark position. Report-only: never affects a verdict.
     pub one_sided_derived: Option<crate::verdict::OneSidedDerivedSection>,
+    /// Section 71 (ignorable): the changed string literals of declarations
+    /// the comparison does not decide. Report-only: never affects a verdict.
+    pub strings: Option<crate::verdict::Strings>,
     /// Section 51 (critical): content id of the base image (`IMAG`) observed
     /// by a pass `k > 1` map job (`spec/edits.md` §8, M4; WP-464). Only for
     /// phase `Map`; absent for base `T(0)` map jobs and verify shards.

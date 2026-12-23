@@ -21,6 +21,7 @@ use slip_kiln::kiln::pp::PpRecord;
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::keys::{KeyKind, Rule, RuleTable};
+use slip_model::overlay::Overlay;
 pub use slip_model::relaxed::{RelaxedSite, RelaxedUnit, SetElem, SiteKind};
 use slip_model::relaxed::{
     frame_digest, payload_digest, relaxed_digest, set_payload_digest_checked,
@@ -361,6 +362,9 @@ pub struct Relax<'a> {
     /// Markable edits for G-str (`m4-trusted-base-gaps.md` §4.2); empty when
     /// no namespace rule or no `OVLY` v2 markable span is present.
     pub edits: &'a [MarkableEdit],
+    /// The overlay whose changed string literals the walk reports
+    /// (`changed_strings.rs`); `None` reports none.
+    overlay: Option<&'a Overlay>,
     predicate: Option<SitePredicate<'a>>,
     scope: Option<&'a RelaxScope>,
     /// The observer's main file (WP-189 FR2 MF3): a set site written in it
@@ -380,6 +384,7 @@ impl std::fmt::Debug for Relax<'_> {
             .field("tables", &self.tables)
             .field("side", &self.side)
             .field("edits_len", &self.edits.len())
+            .field("overlay", &self.overlay.is_some())
             .field("predicate", &self.predicate.is_some())
             .field("scope", &self.scope.is_some())
             .field("main_file", &self.main_file)
@@ -419,6 +424,7 @@ impl<'a> Relax<'a> {
             tables,
             side: RelaxSide::Post,
             edits: &[],
+            overlay: None,
             predicate: None,
             scope: None,
             main_file: None,
@@ -439,6 +445,7 @@ impl<'a> Relax<'a> {
             tables,
             side,
             edits,
+            overlay: None,
             predicate: None,
             scope: None,
             main_file: None,
@@ -458,6 +465,7 @@ impl<'a> Relax<'a> {
             tables,
             side: RelaxSide::Pre,
             edits,
+            overlay: None,
             predicate: None,
             scope: Some(scope),
             main_file: None,
@@ -477,11 +485,23 @@ impl<'a> Relax<'a> {
             tables,
             side: RelaxSide::Post,
             edits: &[],
+            overlay: None,
             predicate: Some(predicate),
             scope: None,
             main_file: None,
             c_linkage_redecl_limit: crate::units::REDECL_LIMIT,
         }
+    }
+}
+
+impl<'a> Relax<'a> {
+    /// The same configuration, reporting the declarations whose string
+    /// literals `overlay` changes ([`crate::Output::changed_strings`]). Reads
+    /// the post-image; needs the preprocessing record.
+    #[must_use]
+    pub const fn with_overlay(mut self, overlay: &'a Overlay) -> Self {
+        self.overlay = Some(overlay);
+        self
     }
 }
 
@@ -538,6 +558,7 @@ pub(crate) struct RelaxState<'a> {
     pub no_tables: u64,
     pub no_tables_by_cause: [u64; 4],
     pub missing: BTreeSet<RelaxMissing>,
+    pub edited: Option<crate::changed_strings::Edited<'a>>,
 }
 
 impl<'a> RelaxState<'a> {
@@ -559,6 +580,7 @@ impl<'a> RelaxState<'a> {
             no_tables: 0,
             no_tables_by_cause: [0; 4],
             missing,
+            edited: config.overlay.map(crate::changed_strings::Edited::new),
         }
     }
 
@@ -650,6 +672,15 @@ pub(crate) enum UnitRelaxOut {
     Pending(PendingUnitRelax),
 }
 
+/// What `Walk::relax_finish` keeps of a unit's own stream.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UnitRelaxed {
+    /// The relaxed draft, when a site fired.
+    pub out: Option<UnitRelaxOut>,
+    /// The string literals of the stream the image changes, by location.
+    pub changed_strings: Box<[Loc]>,
+}
+
 /// Per-unit relaxed recorder held in `UnitState::relax` while a unit's own
 /// stream is written.
 #[derive(Clone, Debug)]
@@ -684,6 +715,7 @@ pub(crate) struct UnitRelax {
     pending_facts: Vec<PendingFact>,
     pending_list_due: bool,
     has_pending_site: bool,
+    changed_strings: Vec<Loc>,
 }
 
 /// Finalized relaxed digests and sites of a unit (before class/key/digest are
@@ -711,6 +743,7 @@ impl UnitRelax {
             pending_facts: Vec::new(),
             pending_list_due: false,
             has_pending_site: false,
+            changed_strings: Vec::new(),
         }
     }
 
@@ -834,8 +867,13 @@ impl Walk<'_> {
             self.unit.relax = Some(UnitRelax::new(s.id(), false));
         } else if self.relax_is_production() {
             self.unit.relax = Some(UnitRelax::new(s.id(), true));
-        } else if self.relax.as_ref().is_some_and(|r| !r.config.edits.is_empty()) {
+        } else if self
+            .relax
+            .as_ref()
+            .is_some_and(|r| !r.config.edits.is_empty() || r.edited.is_some())
+        {
             // G-str alone (WP-188): synchronous finalization, no set site.
+            // With an overlay and no markable edit, only its changed strings.
             self.unit.relax = Some(UnitRelax::new(s.id(), false));
         }
     }
@@ -849,14 +887,18 @@ impl Walk<'_> {
         }
     }
 
-    /// Finishes the current unit's relaxed draft (returns `None` when `Relax`
-    /// is off or no site fired). Must be called before `s.finish(UNIT_TAG)`.
-    pub(crate) fn relax_finish(&mut self, s: &Stream) -> Option<UnitRelaxOut> {
-        let ur = self.unit.relax.take()?;
+    /// Finishes the current unit's relaxed record (returns `None` when `Relax`
+    /// is off, or no site fired and no string literal changed). Must be called before
+    /// `s.finish(UNIT_TAG)`.
+    pub(crate) fn relax_finish(&mut self, s: &Stream) -> Option<UnitRelaxed> {
+        let mut ur = self.unit.relax.take()?;
         if ur.stream_id() != s.id() {
             return None;
         }
-        ur.finish(s.as_bytes())
+        let changed_strings = std::mem::take(&mut ur.changed_strings).into_boxed_slice();
+        let out = ur.finish(s.as_bytes());
+        (out.is_some() || !changed_strings.is_empty())
+            .then_some(UnitRelaxed { out, changed_strings })
     }
 
     /// True when a candidate written to `s` counts for the current unit's
@@ -1093,6 +1135,11 @@ impl Walk<'_> {
     ) {
         if !self.relax_in_unit_stream(s) {
             return;
+        }
+        if let Some(loc) = self.changed_string(expr)
+            && let Some(ur) = &mut self.unit.relax
+        {
+            ur.changed_strings.push(loc);
         }
         let strict_payload = &s.as_bytes()[start..end];
         let can_decay = decayed && self.by_value == 0;

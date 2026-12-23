@@ -784,9 +784,8 @@ struct StringGroup {
     first_at: u64,
     /// The note shown: the first observer's in plan order.
     name: String,
-    file: Vec<u8>,
-    /// Greatest changed string-site count (`Accepted::strings`) observed for
-    /// this key across observers (order-free).
+    /// Greatest changed string-site count observed for this key and file
+    /// across observers (order-free).
     count: u64,
 }
 
@@ -1386,8 +1385,13 @@ pub struct Report {
     /// by key.
     names: BTreeMap<Digest, NameGroup>,
     /// The notes `strings_changed` of the `verified` and `mismatch` shards
-    /// (`Accepted` entries with `strings > 0`), by key.
-    strings: BTreeMap<Digest, StringGroup>,
+    /// (`Accepted` entries with `strings > 0`, and the `named` entries of
+    /// section 71), by key and file: declarations of internal linkage in two
+    /// files share a key.
+    strings: BTreeMap<(Digest, Vec<u8>), StringGroup>,
+    /// The declarations that may hold a changed string literal no record
+    /// places in one of `strings` (section 71 `unknown`), by key and file, with their causes.
+    strings_unknown: BTreeMap<(Digest, Vec<u8>), BTreeSet<String>>,
     /// Without a namespace rule, the `verified` and `mismatch` observers in
     /// which step 2r accepted a changed string literal, by plan position:
     /// how many (the sum of `Accepted.strings`). Each is accepted by outcome
@@ -1562,6 +1566,7 @@ impl Report {
             pattern_residue: OnceCell::new(),
             names: BTreeMap::new(),
             strings: BTreeMap::new(),
+            strings_unknown: BTreeMap::new(),
             strings_by_outcome: BTreeMap::new(),
             entities_by_outcome: BTreeMap::new(),
             sites_by_outcome: BTreeMap::new(),
@@ -3262,8 +3267,18 @@ impl Report {
         }
         let mut string_count = 0u64;
         for a in s.relaxed.as_deref().unwrap_or_default().iter().filter(|a| a.strings > 0) {
-            self.string_note(index, main, a);
+            self.string_note(index, main, (a.key, &a.file, &a.name, a.strings));
             string_count += 1;
+        }
+        if let Some(x) = &s.strings {
+            for n in &x.named {
+                self.string_note(index, main, (n.key, &n.file, &n.name, n.count));
+                string_count += 1;
+            }
+            for u in &x.unknown {
+                let causes = self.strings_unknown.entry((u.key, u.file.clone())).or_default();
+                causes.extend(u.causes.iter().cloned());
+            }
         }
         (if self.strict.names { notes.len() as u64 } else { 0 })
             .saturating_add(if self.strict.strings { string_count } else { 0 })
@@ -3308,49 +3323,53 @@ impl Report {
         self.names.len()
     }
 
-    /// Folds one accepted stringised-argument entry (`strings > 0`) of the
-    /// observer at plan position `index` into the run's string notes (each key
-    /// once).
-    fn string_note(&mut self, index: u64, main: &[u8], a: &slip_model::relaxed::Accepted) {
-        match self.strings.get_mut(&a.key) {
+    /// Folds one declaration's changed stringised arguments, `count` literals
+    /// in the observer at plan position `index`, into the run's string notes
+    /// (each key and file once).
+    fn string_note(
+        &mut self,
+        index: u64,
+        main: &[u8],
+        (key, file, name, count): (Digest, &[u8], &str, u64),
+    ) {
+        match self.strings.get_mut(&(key, file.to_vec())) {
             None => {
                 let g = StringGroup {
                     observers: 1,
                     first: main.to_vec(),
                     first_at: index,
-                    name: a.name.clone(),
-                    file: a.file.clone(),
-                    count: a.strings,
+                    name: name.to_owned(),
+                    count,
                 };
-                self.strings.insert(a.key, g);
+                self.strings.insert((key, file.to_vec()), g);
             }
             Some(g) => {
                 g.observers += 1;
-                g.count = g.count.max(a.strings);
+                g.count = g.count.max(count);
                 if index < g.first_at {
                     g.first_at = index;
                     main.clone_into(&mut g.first);
-                    a.name.clone_into(&mut g.name);
-                    a.file.clone_into(&mut g.file);
+                    name.clone_into(&mut g.name);
                 }
             }
         }
     }
 
-    /// The run's string notes in the report's order: by name, then key.
-    fn sorted_strings(&self) -> Vec<(&Digest, &StringGroup)> {
+    /// The run's string notes in the report's order: by name, then key, then
+    /// file.
+    fn sorted_strings(&self) -> Vec<(&(Digest, Vec<u8>), &StringGroup)> {
         let mut v: Vec<_> = self.strings.iter().collect();
         v.sort_by(|a, b| (&a.1.name, a.0).cmp(&(&b.1.name, b.0)));
         v
     }
 
-    /// How many keys were noted `strings_changed` in this run (each once,
-    /// whatever the number of observers that noted it).
+    /// How many declarations were noted `strings_changed` in this run (each
+    /// once, whatever the number of observers that noted it).
     pub fn strings_changed(&self) -> usize {
         self.strings.len()
     }
 
-    /// Total changed string-site markers across unique keys noted
+    /// Total changed string-site markers across the declarations noted
     /// `strings_changed` in this run (`m4-trusted-base-gaps.md` §4.3).
     pub fn string_markers(&self) -> u64 {
         self.strings.values().map(|g| g.count).fold(0u64, u64::saturating_add)
@@ -3777,7 +3796,7 @@ impl Report {
         if !self.names.is_empty() {
             members.push((NAMES_CHANGED, self.names_json()));
         }
-        if !self.strings.is_empty() {
+        if !self.strings.is_empty() || !self.strings_unknown.is_empty() {
             members.push(("strings", self.strings_json()));
         }
         if self.has_rules() {
@@ -4294,14 +4313,14 @@ impl Report {
         }
         self.sorted_strings()
             .into_iter()
-            .map(|(k, g)| {
+            .map(|((k, file), g)| {
                 obj(vec![
                     ("kind", Value::Str(STRINGS_CHANGED.to_owned())),
                     ("key", digest(k)),
                     ("name", Value::Str(g.name.clone())),
                     ("observers", uv(g.observers)),
                     ("first", bytes(&g.first)),
-                    ("file", bytes(&g.file)),
+                    ("file", bytes(file)),
                     ("pre", Value::Null),
                     ("post", Value::Null),
                     ("where", Value::Null),
@@ -4769,7 +4788,7 @@ impl Report {
             let _ = writeln!(out, "  first {}", path(&g.first));
             shown += 1;
         }
-        for (k, g) in strict_strings.iter().take(TEXT_MAX.saturating_sub(shown)) {
+        for ((k, _), g) in strict_strings.iter().take(TEXT_MAX.saturating_sub(shown)) {
             line(
                 &mut out,
                 &format!("finding {STRINGS_CHANGED} {} observers {}", short(k), g.observers),

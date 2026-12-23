@@ -273,7 +273,7 @@ pub(crate) struct WrittenCold {
     pub denotes: Option<String>,
     /// Relaxed digest draft, or pending G-pat record, when `Relax` is on
     /// and at least one site fired (`relax.rs`, WP-187, WP-189).
-    pub relaxed: Option<crate::relax::UnitRelaxOut>,
+    pub relaxed: Option<crate::relax::UnitRelaxed>,
     pub alternates: Vec<(Digest, Digest)>,
 }
 
@@ -400,7 +400,13 @@ impl Written {
 
     #[inline]
     pub(crate) fn relaxed(&self) -> Option<&crate::relax::UnitRelaxOut> {
-        self.cold.as_deref().and_then(|c| c.relaxed.as_ref())
+        self.cold.as_deref().and_then(|c| c.relaxed.as_ref()?.out.as_ref())
+    }
+
+    /// The string literals of the unit's own stream that the image changes.
+    #[inline]
+    pub(crate) fn changed_strings(&self) -> &[slip_kiln::kiln::source::Loc] {
+        self.cold.as_deref().and_then(|c| c.relaxed.as_ref()).map_or(&[], |r| &r.changed_strings)
     }
 
     #[inline]
@@ -420,7 +426,7 @@ impl Written {
 
     pub(crate) fn make_cold(
         causes: Causes,
-        relaxed: Option<crate::relax::UnitRelaxOut>,
+        relaxed: Option<crate::relax::UnitRelaxed>,
     ) -> Option<Box<WrittenCold>> {
         if causes.is_empty() && relaxed.is_none() {
             None

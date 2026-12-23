@@ -490,6 +490,13 @@ fn compare_live(
     for f in &comparison.findings {
         post.by_kind[kind_index(f.kind)] += 1;
     }
+    post.indeterminate_keys = comparison
+        .findings
+        .iter()
+        .filter(|f| is_indeterminate(f.kind))
+        .filter_map(|f| f.key)
+        .collect();
+    post.indeterminate_keys.sort_unstable();
     post.operands_one_sided = comparison.operands_one_sided;
     post.counters.extend(crate::verify_sites::counters(accepted, &decided));
     // WP-279: what the tier did not waive, and each indeterminate
@@ -733,7 +740,9 @@ pub(crate) fn overlay_walk_parse_options<'a>(
     // `spelling::referring_decl`/`using_of`/`using_around` read
     // `decl_extents` (WP-482: off when there are no obligations).
     let obligated = loaded.overlay().obligation_count() != 0;
-    options.pp_record |= !declared.rules().is_empty() || obligated;
+    let edited = loaded.overlay().has_spans();
+    options.written_refs |= edited;
+    options.pp_record |= !declared.rules().is_empty() || obligated || edited;
     options.decl_extents_only |= obligated;
     options
 }
@@ -1044,7 +1053,9 @@ fn overlay_walk(
     let existing_local = params.declared.existing_local();
     let limit = params.image.loading_limit();
     let edits = overlay_markable_edits(Some(loaded.overlay()));
-    let relax_on = relaxed_active_with_edits(&params.declared, &edits);
+    // The changed strings of §4.4 are read of any overlay that edits.
+    let relax_on =
+        relaxed_active_with_edits(&params.declared, &edits) || loaded.overlay().has_spans();
     let mut parses = 0usize;
     loop {
         parses += 1;
@@ -1101,6 +1112,7 @@ fn overlay_walk(
                     };
                     let relax = tables.map(|t| {
                         Relax::for_strings(t, RelaxSide::Post, &edits)
+                            .with_overlay(l.overlay())
                             .with_main(unit.private_main_file())
                     });
                     let output = match placement.as_deref_mut() {
@@ -1724,6 +1736,11 @@ struct Post {
     /// Section 68 (`one_sided_derived`, ignorable): listed unmarked one-sided
     /// derived keys with side, display name, and first-mark position.
     one_sided_derived: Option<OneSidedDerivedSection>,
+    /// The declarations whose string literals the image changes, by step 1
+    /// (`strings_section`).
+    changed_strings: slip_digest::ChangedStrings,
+    /// The keys of the comparison's indeterminate findings, ascending.
+    indeterminate_keys: Vec<Digest>,
     /// When the tier refused: what each rule did not waive (WP-279).
     not_waived: Vec<NotWaived>,
     /// The cause of each indeterminate finding's key (§4 step 5
@@ -1969,6 +1986,8 @@ impl Post {
             nominees,
             outcome: None,
             one_sided_derived: None,
+            changed_strings: output.changed_strings,
+            indeterminate_keys: Vec::new(),
             not_waived: Vec::new(),
             finding_causes: BTreeMap::new(),
             blame: None,
@@ -2032,6 +2051,8 @@ impl Post {
             nominees: _,
             outcome,
             one_sided_derived,
+            changed_strings,
+            indeterminate_keys,
             not_waived,
             finding_causes,
             blame,
@@ -2082,6 +2103,8 @@ impl Post {
         out.existing_use = existing_use;
         out.token_homes = token_homes;
         out.ownership = ownership;
+        out.strings =
+            if compared { strings_section(changed_strings, &indeterminate_keys) } else { None };
         out.relaxed = (!relaxed.is_empty() && compared).then_some(relaxed);
         out.ownership_pending = ownership_pending.as_ref().map(pending_section);
         out.cmdline_skipped = cmdline_skipped;
@@ -2092,6 +2115,38 @@ impl Post {
         out.one_sided_derived = one_sided_derived;
         out
     }
+}
+
+/// Section 71 (`spec/verify.md` §4.4): the changed strings of declarations
+/// whose row is indeterminate in either image, which no comparison decides
+/// (an accepted one is in section 45, a refused one is a finding), and the
+/// declarations that may hold one no record places.
+fn strings_section(
+    changed: slip_digest::ChangedStrings,
+    indeterminate: &[Digest],
+) -> Option<slip_model::verdict::Strings> {
+    let named: Vec<_> = changed
+        .units
+        .into_iter()
+        .filter(|u| u.indeterminate || indeterminate.binary_search(&u.key).is_ok())
+        .map(|u| slip_model::verdict::ChangedStrings {
+            key: u.key,
+            file: u.file,
+            name: clip_message(&u.name).to_owned(),
+            count: u.count,
+        })
+        .collect();
+    let unknown: Vec<_> = changed
+        .unplaced
+        .into_iter()
+        .map(|((key, file), causes)| slip_model::verdict::UnknownStrings {
+            key,
+            file,
+            causes: causes.iter().map(ToString::to_string).collect(),
+        })
+        .collect();
+    (!named.is_empty() || !unknown.is_empty())
+        .then_some(slip_model::verdict::Strings { named, unknown })
 }
 
 fn extend_finding_counters(counters: &mut Vec<Counter>, by_kind: [u64; 8]) {

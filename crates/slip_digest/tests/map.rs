@@ -358,6 +358,7 @@ fn s8_5_cause_counters() {
         attempts: Vec::new(),
         relax_missing: Vec::new(),
         relax_scope: None,
+        changed_strings: slip_digest::ChangedStrings::default(),
         owned_lists: Vec::new(),
         owned_unkeyed: 0,
         owned_causes: Vec::new(),

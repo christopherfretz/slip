@@ -218,6 +218,7 @@ mod attrs;
 #[cfg(test)]
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+mod changed_strings;
 mod decl;
 mod decl_class;
 mod decl_func;
@@ -277,6 +278,7 @@ mod wp383_tests;
 mod tests;
 
 pub use attempts::PLACE_REASONS;
+pub use changed_strings::{ChangedStrings, ChangedUnit};
 pub use gpat::RelaxScope;
 pub use kiln::ast::DeclId;
 pub use names::display_name;
@@ -541,6 +543,10 @@ pub struct Output {
     /// (`spec/digest.md` §8.1; work package WP-189). `None` unless `Relax`
     /// ran in post-image production mode with `options.rule_use`.
     pub relax_scope: Option<RelaxScope>,
+    /// The declarations whose string literals the image changes
+    /// (`spec/verify.md` §4.4). Empty unless [`Relax::with_overlay`] gave the
+    /// walk an overlay.
+    pub changed_strings: ChangedStrings,
     /// Per-file owned lists under the empty rule table (`spec/model.md` §8.12,
     /// WP-172), sorted by `file`; empty when `Options::owned_lists` is false
     /// or `rules` is not empty.

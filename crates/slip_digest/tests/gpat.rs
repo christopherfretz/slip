@@ -425,6 +425,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             attempts: Vec::new(),
             relax_missing: Vec::new(),
             relax_scope: None,
+            changed_strings: slip_digest::ChangedStrings::default(),
             owned_lists: Vec::new(),
             owned_unkeyed: 0,
             owned_causes: Vec::new(),
@@ -725,6 +726,7 @@ fn fold_results(
             causes: None,
             blame: None,
             one_sided_derived: None,
+            strings: None,
             base_image: None,
         };
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));

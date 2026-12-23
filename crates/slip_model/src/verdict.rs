@@ -338,6 +338,45 @@ pub struct OneSidedDerived {
     pub column: u64,
 }
 
+/// The changed string literals of one declaration whose row the comparison
+/// does not decide (`spec/verify.md` §4.4). Identified by `(key, file)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangedStrings {
+    /// The unit's key.
+    pub key: Digest,
+    /// The unit's group file (subject path).
+    pub file: Vec<u8>,
+    /// The entity as a person would write it.
+    pub name: String,
+    /// How many of its string literals changed; not 0.
+    pub count: u64,
+}
+
+/// A declaration that may hold a changed string literal of this reader which
+/// no record of the front end places in a declaration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnknownStrings {
+    /// The unit's key.
+    pub key: Digest,
+    /// The declaration's group file.
+    pub file: Vec<u8>,
+    /// Why its row is indeterminate, the first cause first; not empty.
+    pub causes: Vec<String>,
+}
+
+/// Section 71 (`strings`, ignorable) of a verify shard: what the comparison
+/// cannot say of the string literals the image changes. The literals of
+/// declarations it does decide are the accepted differences of section 45.
+/// Report-only: never affects a verdict.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Strings {
+    /// Ordered strictly ascending by `(key, file)`.
+    pub named: Vec<ChangedStrings>,
+    /// Ordered strictly ascending by `key`: an upper bound, not a finding
+    /// about each declaration.
+    pub unknown: Vec<UnknownStrings>,
+}
+
 /// Section 68 (`one_sided_derived`, ignorable) of a verify shard: the first
 /// listed unmarked one-sided derived keys counted in `Verdict::only_pre` and
 /// `Verdict::only_post`. Present only on an `ok` verify shard with a

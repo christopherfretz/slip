@@ -951,6 +951,7 @@ mod tests {
             attempts: Vec::new(),
             relax_missing: Vec::new(),
             relax_scope: None,
+            changed_strings: crate::ChangedStrings::default(),
             owned_lists: Vec::new(),
             owned_unkeyed: 0,
             owned_causes: Vec::new(),
@@ -1068,6 +1069,7 @@ mod tests {
                     attempts: Vec::new(),
                     relax_missing: Vec::new(),
                     relax_scope: None,
+                    changed_strings: crate::ChangedStrings::default(),
                 };
                 let recs = collect(&mut w, &written, &output).expect("records");
                 assert_eq!(recs.len(), 2, "{recs:#?}");

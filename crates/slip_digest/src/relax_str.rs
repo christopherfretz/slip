@@ -193,6 +193,18 @@ fn resolve_stringize_origin(sm: &SourceManager, pp: &PpRecord, loc: Loc) -> Opti
     None
 }
 
+/// The argument tokens of the stringization that made `piece`, one token of a
+/// string literal, each with whether a separator is before it; `None` for any
+/// other token.
+pub(crate) fn stringized_argument<'a>(
+    sm: &'a SourceManager,
+    pp: &'a PpRecord,
+    piece: Loc,
+) -> Option<impl Iterator<Item = (Loc, bool)> + 'a> {
+    let (made, _) = resolve_stringize_origin(sm, pp, piece)?;
+    pp.stringized_tokens(sm, made)
+}
+
 /// One aligned argument token of `args(e)[arg]` produced by conditions 2–4.
 struct RawAlignedTok<'a> {
     sp_loc: Loc,
@@ -348,7 +360,7 @@ fn align_stringize_literal<'a>(
     AlignOutcome::Aligned(AlignedLiteral { prefix, argument: raw, suffix })
 }
 
-fn spelling_token<'a>(
+pub(crate) fn spelling_token<'a>(
     sm: &'a SourceManager,
     interner: &Interner,
     loc: Loc,
