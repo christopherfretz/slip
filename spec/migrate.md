@@ -4520,9 +4520,11 @@ site, including the name's role where Kiln distinguishes it. The exact edit
 correspondence identifies the obligation's range in the resulting overlay.
 The joined site has one spelling. Start with the highest rung required by
 any reader and choose one candidate at that rung that meets the independent
-checks for every reader. If several distinct candidates remain, order their
-exact byte strings lexicographically. Try the first. Any retry advances to a
-later rung. When no common candidate is available, advance past that rung.
+checks for every reader. Candidates with the same bytes, and for an
+insertion the same bound token, are one candidate, also when two readers
+expect different entities of it. If several distinct candidates remain, order
+their exact byte strings lexicographically. Try the first. Any retry advances
+to a later rung. When no common candidate is available, advance past that rung.
 Order and identity are independent of worker completion. Existing overlap,
 group and claim-joining checks still apply to conflicts outside this choice.
 The full-path rungs use the path of the recorded view without a reader's

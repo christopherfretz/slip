@@ -3,7 +3,7 @@
 use super::built::same_value;
 use super::wp438_judge::run_with_options;
 use super::wp463_ladders::rows;
-use super::wp610_keys::KEYED;
+use super::wp610_keys::{FIRST, KEYED, SECOND, TWICE, chain, reader};
 use super::*;
 use slip_model::{ImageObject, Shard};
 use std::collections::BTreeSet;
@@ -156,13 +156,6 @@ fn wp530_three_banks_move_the_forwarder_offset_in_the_same_file() {
     assert!(offsets[0] < offsets[1] && offsets[1] < offsets[2], "{offsets:?}");
 }
 
-fn shared_reader(shadow: &str) -> String {
-    format!(
-        "#include \"defs.h\"\nnamespace legacy {{ inline int* h(){{return nullptr;}} }}\n\
-         namespace sub {{ namespace acme {{{shadow}}}\n#include \"shared.h\"\n}}\n"
-    )
-}
-
 // When aliases are enabled, each named import replaces an earlier
 // forwarder proposal with the same pair of keys. Only the repair that
 // reached the bank owns the keys, even when a pass follows for another file.
@@ -251,20 +244,19 @@ fn alias_options<'a>(declared: &'a Path, passes: &'a str, aliases: bool) -> Vec<
     options
 }
 
-// The shared macro pins f while the two readers disagree on h. Pass 1
-// repairs h. Pass 2 can then move f, and the ADL call needs a forwarder.
+// The shared macro pins f while the two readers disagree on h and k. Pass 1
+// repairs them. Pass 2 can then move f, and the ADL call needs a forwarder.
 // The wrap reader adds a call that pass 2 writes for a function of pass 1.
 fn delayed_forwarder(wrap: bool, aliases: bool) {
     let root = test_root(if wrap { "wp530-wrap" } else { "wp530-delayed" });
     let declared = root.join("declared");
-    let main = shared_reader("")
-        + "namespace legacy { struct Arg {}; }\n\
-                             int foo() { legacy::Arg a; return f(&a); }\n";
-    let second = shared_reader("int h();");
+    let call = "namespace legacy { struct Arg {}; }\n\
+               int foo() { legacy::Arg a; return f(&a); }\n";
+    let (main, second) = (reader(FIRST, call), reader(SECOND, ""));
     let mut files = vec![
         ("b.cpp", second.as_str()),
         ("defs.h", "namespace legacy { template<class T> int f(T*){return 2;} }\n"),
-        ("shared.h", "#define FUN ::legacy::f\nstatic int use(){return FUN(legacy::h());}\n"),
+        ("shared.h", TWICE),
     ];
     let mut tus = vec!["m.cpp", "b.cpp"];
     if wrap {
@@ -273,7 +265,7 @@ fn delayed_forwarder(wrap: bool, aliases: bool) {
     }
     let result = run_with_options(
         &root,
-        "5",
+        "8",
         &main,
         "stay legacy::Arg\n",
         &files,
@@ -320,7 +312,7 @@ fn wp530_replay_discards_the_second_pass_forwarder() {
     let declared = root.join("declared");
     let (main, files) = KEYED;
     let options = alias_options(&declared, "2", false);
-    let result = run_with_options(&root, "5", main, "stay legacy::Arg\n", &files, &options);
+    let result = run_with_options(&root, "8", main, "stay legacy::Arg\n", &files, &options);
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let [first, second] = rows(&result, "passes") else { panic!("{result:?}") };
     let keys = creation(&rounds_of(&result)[1], IMPORT_F);
@@ -355,7 +347,7 @@ fn wp530_replay_keeps_the_forwarder_of_the_first_pass() {
     let files = [&files[..], &[("a.cpp", &call), ("ops.h", OVERLOADS)]].concat();
     let options = alias_options(&declared, "2", false);
     let policy = "stay legacy::Arg\nstay legacy::T\n";
-    let result = run_with_options(&root, "5", main, policy, &files, &options);
+    let result = run_with_options(&root, "8", main, policy, &files, &options);
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let [first, second] = rows(&result, "passes") else { panic!("{result:?}") };
     let [before, after] = rounds_of(&result) else { panic!("{result:?}") };
@@ -456,6 +448,7 @@ fn wp530_second_pass_rejects_a_changed_call_through_a_banked_forwarder() {
 
 // Each macro depends on the previous move. The two readers first agree
 // on h, then f, then g. The early reader needs its own unrelated import.
+// With aliases one pass makes all three, for two macros side by side.
 #[test]
 fn wp530_each_pass_banks_a_new_forwarder_and_keeps_the_earlier_ones() {
     each_pass(false);
@@ -466,25 +459,27 @@ fn each_pass(aliases: bool) {
     const IMPORT_G: &str = "namespace legacy { using ::acme::g; }";
     let root = test_root("wp530-each");
     let declared = root.join("declared");
-    let main = shared_reader("")
-        + "namespace legacy { struct Arg {}; }\n\
-           int foo() { legacy::Arg a; return g(&a); }\n\
-           int* bar() { legacy::Arg a; return f(&a); }\n";
+    let calls = "namespace legacy { struct Arg {}; }\n\
+                 int foo() { legacy::Arg a; return g(&a); }\n\
+                 int* bar() { legacy::Arg a; return f(&a); }\n";
     let defs = "namespace legacy { template<class T> int* f(T*){return nullptr;} }\n\
+                namespace legacy { template<class T> int* e(T*){return nullptr;} }\n\
                 namespace legacy { template<class T> int g(T*){return 0;} }\n";
-    let shared = "#define FUN ::legacy::f\nstatic int* use(){return FUN(legacy::h());}\n\
-                  #define LATE ::legacy::g\nstatic int two(){return LATE(legacy::f((int*)0));}\n";
+    let (main, second, shared) = if aliases {
+        let late = TWICE.replace("FUN", "LATE").replace("legacy::f", "legacy::g");
+        let shared = TWICE.replace("int use", "int* use") + &late.replace("use", "two");
+        (reader(FIRST, calls), reader("int h(); int k(...);", ""), shared)
+    } else {
+        let main = reader("struct Z; int k(Z); int k(Z, Z); int e(Z); int e(Z, Z);", calls);
+        let second = reader("int h(); int k(...); int f(...); int e(...);", "");
+        (main, second, chain(&[("LATE", "g")]))
+    };
     let summary = run_with_options(
         &root,
         "7",
         &main,
         "stay legacy::Arg\nstay legacy::T\n",
-        &[
-            ("b.cpp", &shared_reader("int h(); int f(int*);")),
-            ("shared.h", shared),
-            ("defs.h", defs),
-            ("early.cpp", ADL),
-        ],
+        &[("b.cpp", &second), ("shared.h", &shared), ("defs.h", defs), ("early.cpp", ADL)],
         &alias_options(&declared, "3", aliases),
     );
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
@@ -597,14 +592,10 @@ fn wp530_forwarder_moves_with_its_caller_and_retains_its_declared_keys() {
                 namespace legacy { template<class T> int f(T* x){return pick(*x);} }\n";
     let summary = run_with_options(
         &root,
-        "6",
-        &shared_reader(""),
+        "8",
+        &reader(FIRST, ""),
         "",
-        &[
-            ("b.cpp", &shared_reader("int h();")),
-            ("shared.h", "#define FUN ::legacy::f\nstatic int use(){return FUN(legacy::h());}\n"),
-            ("defs.h", defs),
-        ],
+        &[("b.cpp", &reader(SECOND, "")), ("shared.h", TWICE), ("defs.h", defs)],
         &["--site-ladders", "--passes", "2", "--declared", declared.to_str().unwrap()],
     );
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();

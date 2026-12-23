@@ -14,7 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) const KEYED: (&str, [(&str, &str); 3]) = (
     "#include \"defs.h\"
 namespace legacy { inline int* h(){return nullptr;} }
-namespace sub { namespace acme {}
+namespace legacy { inline int* k(int){return nullptr;} }
+namespace sub { namespace acme { struct Z; int k(Z); int k(Z, Z); }
 #include \"shared.h\"
 }
 namespace legacy { struct Arg {}; }
@@ -26,7 +27,8 @@ int main() { return 0; }
             "b.cpp",
             "#include \"defs.h\"
 namespace legacy { inline int* h(){return nullptr;} }
-namespace sub { namespace acme { int h(); }
+namespace legacy { inline int* k(int){return nullptr;} }
+namespace sub { namespace acme { int h(); int k(int); }
 #include \"shared.h\"
 }
 ",
@@ -36,19 +38,27 @@ namespace sub { namespace acme { int h(); }
             "namespace legacy { struct Key { int v; }; \
              template<class T> int f(T*, Key* k = nullptr){return k ? k->v : 2;} }\n",
         ),
-        ("shared.h", "#define FUN ::legacy::f\nstatic int use(){return FUN(legacy::h());}\n"),
+        ("shared.h", TWICE),
     ],
 );
 
+/// The macro takes two calls that are written anew. `acme::h` and `acme::k`
+/// name something else in the second unit, whose errors are at the macro.
+/// The first unit gives no error for `k` before `h` is right. So two
+/// judgments in turn blame the macro, which is pinned, and what it names
+/// moves in the next pass.
+pub(super) const TWICE: &str = "#define FUN ::legacy::f
+static int use(){ auto a = FUN(legacy::h()); return FUN(legacy::k(a)); }\n";
+
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
-/// `h` finds `sub::acme::h` in the second unit only. This pins the macros
-/// that take it, so a later pass moves what they name. `Arg` moves in the
-/// first pass and is in the key of each of them.
-fn reader(shadow: &str, end: &str) -> String {
+/// The readers of [`TWICE`]. `Arg` moves in the first pass and is in the key
+/// of each function that a macro names.
+pub(super) fn reader(shadow: &str, end: &str) -> String {
     format!(
         "#include \"defs.h\"
 namespace legacy {{ inline int* h(){{ return nullptr; }} }}
+namespace legacy {{ template<class T> int* k(T){{ return nullptr; }} }}
 namespace sub {{ namespace acme {{ {shadow} }}
 #include \"shared.h\"
 }}
@@ -58,24 +68,25 @@ namespace sub {{ namespace acme {{ {shadow} }}
 
 const F: &str = "namespace legacy { struct Arg { int v; }; \
 template<class T> int f(T*, Arg* a = nullptr){ return a ? a->v : 5; } }\n";
-const USE: &str = "#define FUN ::legacy::f
-static int use(){ return FUN(legacy::h()); }\n";
+/// What `acme` has in the first unit and in the second.
+pub(super) const FIRST: &str = "struct Z; int k(Z); int k(Z, Z);";
+pub(super) const SECOND: &str = "int h(); int k(int);";
 const MAIN: &str = "int other(); int main(){ return sub::use() * 10 + 1 + other(); }\n";
 const OTHER: &str = "int other(){ return 1 + sub::use(); }\n";
 
 struct Program {
     defs: String,
-    shared: &'static str,
+    shared: String,
     main: String,
     other: String,
     more: Option<&'static str>,
     policy: &'static str,
 }
 
-/// Two passes: `h` and `Arg`, then `f`.
+/// Two passes: `h`, `k` and `Arg`, then `f`.
 fn two() -> Program {
-    let (main, other) = (reader("", MAIN), reader("int h();", OTHER));
-    Program { defs: F.into(), shared: USE, main, other, more: None, policy: "" }
+    let (main, other) = (reader(FIRST, MAIN), reader(SECOND, OTHER));
+    Program { defs: F.into(), shared: TWICE.into(), main, other, more: None, policy: "" }
 }
 
 /// The state of each pass and the published patch. The program returns
@@ -95,7 +106,7 @@ fn run_passes(
 ) -> (Value, String) {
     let root = test_root(&format!("wp610-{name}-{standard}"));
     let Program { defs, shared, main, other, more, policy } = program;
-    let mut extra = vec![("defs.h", &**defs), ("shared.h", *shared), ("b.cpp", other)];
+    let mut extra = vec![("defs.h", &**defs), ("shared.h", &**shared), ("b.cpp", other)];
     extra.extend(more.map(|text| ("c.cpp", text)));
     let options = [&["--site-ladders", "--passes"], passes].concat();
     let summary = run_with_standard(&root, "10", main, policy, &extra, &options, standard);
@@ -126,33 +137,51 @@ fn wp610_a_second_pass_moves_a_function_whose_parameter_moved_in_the_first() {
     }
 }
 
-/// In the second pass `acme::f` in `three` finds the other `f`, which pins
-/// `g`. The key of `g` changes in the first pass and in the third, that of
-/// `f` in the first and in the second.
+/// The macros of `f` and `e`, which the first pass pins. The second moves
+/// both and pins `G`, whose calls take them.
+pub(super) fn chain(names: &[(&str, &str)]) -> String {
+    let early = [("FUN", "f"), ("FAN", "e")].map(|(name, of)| {
+        format!(
+            "#define {name} ::legacy::{of}
+static int* use_{of}(){{ auto a = {name}(legacy::h()); return {name}(legacy::k(a)); }}\n"
+        )
+    });
+    let late = names.iter().map(|(name, of)| {
+        format!(
+            "#define {name} ::legacy::{of}
+static int one_{of}(){{ auto a = {name}(legacy::h()); return {name}(legacy::k(a)); }}
+static int two_{of}(){{ int x = 0; auto b = {name}(legacy::f(&x)); \
+             return {name}(legacy::e(b ? nullptr : &x)); }}\n"
+        )
+    });
+    early.into_iter().chain(late).collect()
+}
+
+fn three(shared: String, functions: &str, [main, other]: [&str; 2]) -> Program {
+    let defs = format!(
+        "namespace legacy {{ struct Arg {{ int v; }}; }}
+namespace legacy {{ template<class T> int* f(T*, Arg* a = nullptr){{ return nullptr; }} }}
+namespace legacy {{ template<class T> int* e(T*, Arg* a = nullptr){{ return nullptr; }} }}
+{functions}"
+    );
+    let main = reader("struct Z; int k(Z); int k(Z, Z); int e(Z); int e(Z, Z);", main);
+    let other = reader("int h(); int k(...); int f(...); int e(...);", other);
+    Program { defs, shared, main, other, more: None, policy: "" }
+}
+
+/// The key of `g` changes in the first pass and in the third, that of `f` in
+/// the first and in the second.
 #[test]
 fn wp610_a_third_pass_goes_back_to_the_original_keys() {
-    let defs = "namespace legacy { struct Arg { int v; }; \
-template<class T> T* f(T* p, Arg* a = nullptr){ return a ? nullptr : p; } }
-namespace legacy { \
+    let g = "namespace legacy { \
 template<class T> int g(T* p, Arg* a = nullptr){ return a ? a->v : p ? 5 : 3; } }\n";
-    let shared = "#define FUN ::legacy::f
-#define GUN ::legacy::g
-static int one(){ return FUN(legacy::h()) == nullptr; }
-static int two(){ return GUN(legacy::h()); }
-static int three(){ int x = 0; return GUN(legacy::f(&x)); }\n";
     let main = "int other();
-int main(){ return sub::one() * 40 + sub::two() * 10 + sub::three() + other(); }\n";
-    let other = "int other(){ return sub::one() + sub::two() + sub::three(); }\n";
-    let program = Program {
-        defs: defs.into(),
-        shared,
-        main: reader("", main),
-        other: reader("int h(); int f(int*);", other),
-        more: None,
-        policy: "",
-    };
+int main(){ return sub::one_g() * 10 + sub::two_g() + other(); }\n";
+    let other =
+        "int other(){ return sub::one_g() + sub::two_g() + (sub::use_f() || sub::use_e()); }\n";
+    let program = three(chain(&[("GUN", "g")]), g, [main, other]);
     for standard in STANDARDS {
-        let (states, patch) = run("three", standard, &program, 84);
+        let (states, patch) = run("three", standard, &program, 39);
         assert_eq!(states, ["banked", "banked", "banked", "no_advance"], "{standard}");
         for name in ["#define FUN ::acme::f", "#define GUN ::acme::g"] {
             assert!(patch.contains(&format!("+{name}\n")), "{patch}");
@@ -164,9 +193,10 @@ int main(){ return sub::one() * 40 + sub::two() * 10 + sub::three() + other(); }
 #[test]
 fn wp610_a_second_pass_moves_a_name_from_a_macro_argument() {
     let shared = "#define FUN(n) ::legacy::n
-static int use(){ return FUN(f)(legacy::h()); }\n";
+static int use(){ auto a = FUN(f)(legacy::h()); return FUN(f)(legacy::k(a)); }\n";
     for standard in STANDARDS {
-        let (states, patch) = run("argument", standard, &Program { shared, ..two() }, 57);
+        let (states, patch) =
+            run("argument", standard, &Program { shared: shared.into(), ..two() }, 57);
         assert_eq!(states, ["banked", "banked", "no_advance"], "{standard}");
         assert!(patch.contains("+#define FUN(n) ::acme::n\n"), "{patch}");
     }
@@ -194,7 +224,7 @@ fn wp610_the_summary_counts_a_mover_of_a_later_pass_by_its_original_key() {
     for standard in STANDARDS {
         let (one, _) = run_passes("one-pass", standard, &two(), 57, &["1"]);
         let (first, stayers) = sides(&one);
-        assert_eq!(first.len(), 2, "{first:?}");
+        assert_eq!(first.len(), 3, "{first:?}");
         let names: Vec<_> = stayers.values().map(|(name, _)| *name).collect();
         assert_eq!(names, ["legacy::f"], "{standard}");
         let (both, patch) = run_passes("two-passes", standard, &two(), 57, &["4"]);
@@ -212,13 +242,13 @@ fn wp610_the_summary_keeps_the_rule_of_a_stayer_whose_key_changed() {
     let shared = "#define FUN ::legacy::f
 #define GUN ::legacy::g
 static int two(){ return GUN(legacy::h()); }
-static int use(){ return FUN(legacy::h()) + two() - 3; }\n";
+static int use(){ auto a = FUN(legacy::h()); return FUN(legacy::k(a)) + two() - 3; }\n";
     let alone = "--no-old-spelling-aliases";
     let defs = format!(
         "{F}namespace legacy {{ template<class T> int g(T*, Arg* a = nullptr){{ return 3; }} }}
 namespace acme {{ inline int g(int*){{ return 9; }} }}\n"
     );
-    let program = Program { defs, shared, ..two() };
+    let program = Program { defs, shared: shared.into(), ..two() };
     for standard in STANDARDS {
         let (one, _) = run_passes("one-stays", standard, &program, 57, &["1", alone]);
         let (_, before) = sides(&one);
@@ -226,7 +256,7 @@ namespace acme {{ inline int g(int*){{ return 9; }} }}\n"
         let (movers, stayers) = sides(&all);
         assert!(patch.contains("+#define FUN ::acme::f\n"), "{patch}");
         assert!(!patch.contains("+#define GUN"), "{patch}");
-        assert_eq!(movers.len(), 3, "{standard} {movers:?}");
+        assert_eq!(movers.len(), 4, "{standard} {movers:?}");
         let [(key, row)] = stayers.iter().collect::<Vec<_>>()[..] else { panic!("{stayers:?}") };
         assert_eq!(*row, ("legacy::g", "S6:pin"), "{standard}");
         assert_eq!(before.get(key), Some(row), "{standard} {before:?}");
@@ -238,27 +268,14 @@ namespace acme {{ inline int g(int*){{ return 9; }} }}\n"
 /// and the run undoes the move of `g` alone.
 #[test]
 fn wp610_a_replay_keeps_a_mover_beside_the_one_it_undoes() {
-    let defs = "namespace legacy { struct Key { int v; }; }
-namespace legacy { template<class T> int* f(T*){ return nullptr; } }
-namespace legacy { template<class T> int g(T*, Key* k = nullptr){ return 2; } }
-namespace legacy { template<class T> int one(T*, Key* k = nullptr){ return 3; } }\n";
-    let shared = "#define FUN ::legacy::f
-static int* use(){ return FUN(legacy::h()); }
-#define GUN ::legacy::g
-static int two(){ return GUN(legacy::f((int*)0)); }
-#define ONE ::legacy::one
-static int also(){ return ONE(legacy::f((int*)0)); }\n";
-    let main = "namespace legacy { struct Arg {}; }
-int foo(){ legacy::Arg a; return g(&a); }
-int main(){ return foo() * 10 + sub::also(); }\n";
-    let program = Program {
-        defs: defs.into(),
-        shared,
-        main: reader("", main),
-        other: reader("int h(); int f(int*);", ""),
-        more: None,
-        policy: "stay legacy::Arg\n",
-    };
+    let functions =
+        "namespace legacy { template<class T> int g(T*, Arg* a = nullptr){ return 2; } }
+namespace legacy { template<class T> int one(T*, Arg* a = nullptr){ return 3; } }\n";
+    let main = "namespace legacy { struct Own {}; }
+int foo(){ legacy::Own a; return g(&a); }
+int main(){ return foo() * 10 + sub::two_one(); }\n";
+    let shared = chain(&[("GUN", "g"), ("ONE", "one")]);
+    let program = Program { policy: "stay legacy::Own\n", ..three(shared, functions, [main, ""]) };
     let alone = "--no-old-spelling-aliases";
     for standard in STANDARDS {
         let (summary, patch) = run_passes("beside", standard, &program, 23, &["4", alone]);
@@ -270,9 +287,9 @@ int main(){ return foo() * 10 + sub::also(); }\n";
         assert!(patch.contains("+#define ONE ::acme::one\n"), "{patch}");
         assert!(!patch.contains("+#define GUN"), "{patch}");
         let (movers, stayers) = sides(&summary);
-        assert_eq!(movers.len(), 4, "{standard} {movers:?}");
+        assert_eq!(movers.len(), 6, "{standard} {movers:?}");
         let names: BTreeSet<_> = stayers.into_values().collect();
-        let expected = [("legacy::Arg", "S3:policy"), ("legacy::g", "S6:pin")];
+        let expected = [("legacy::Own", "S3:policy"), ("legacy::g", "S6:pin")];
         assert_eq!(names, BTreeSet::from(expected), "{standard}");
     }
 }
@@ -286,7 +303,7 @@ fn wp610_a_static_function_of_a_later_pass_is_a_mover() {
         assert!(patch.contains("+#define FUN ::acme::f\n"), "{patch}");
         let (movers, stayers) = sides(&summary);
         assert_eq!(stayers, BTreeMap::new(), "{standard}");
-        assert_eq!(movers.len(), 3, "{standard} {movers:?}");
+        assert_eq!(movers.len(), 4, "{standard} {movers:?}");
     }
 }
 
@@ -296,9 +313,7 @@ fn wp610_a_static_function_of_a_later_pass_is_a_mover() {
 fn wp610_a_local_stayer_whose_key_changed_does_not_end_the_passes() {
     let loc = "namespace legacy { namespace { \
 template<class T> int loc(T*, Arg* a = nullptr){ return a ? a->v : 5; } } }\n";
-    let shared = "#define FUN ::legacy::f
-static int use(){ return FUN(legacy::h()); }
-static int more(){ int x = 0; return legacy::loc(&x); }\n";
+    let shared = format!("{TWICE}static int more(){{ int x = 0; return legacy::loc(&x); }}\n");
     let program = Program { defs: format!("{F}{loc}"), shared, ..two() };
     for standard in STANDARDS {
         let (summary, patch) = run_passes("local", standard, &program, 57, &["3"]);
@@ -307,7 +322,7 @@ static int more(){ int x = 0; return legacy::loc(&x); }\n";
         assert_eq!(states, ["banked", "banked", "no_advance"], "{standard}");
         assert!(patch.contains("+#define FUN ::acme::f\n"), "{patch}");
         let (movers, stayers) = sides(&summary);
-        assert_eq!(movers.len(), 3, "{standard} {movers:?}");
+        assert_eq!(movers.len(), 4, "{standard} {movers:?}");
         let names: Vec<_> = stayers.into_values().collect();
         assert_eq!(names, [("legacy::(anonymous namespace)::loc", "S6:pin")], "{standard}");
     }
@@ -331,7 +346,7 @@ fn wp610_limit_a_policy_by_key_ends_the_passes_when_the_key_changes() {
             assert_eq!(cause == "policy_names_nothing", state == "abandoned", "{cause}");
             assert!(patch.contains("namespace legacy { template<class T> int f("), "{patch}");
             let (movers, stayers) = sides(&summary);
-            assert_eq!(movers.len(), 2, "{standard} {movers:?}");
+            assert_eq!(movers.len(), 3, "{standard} {movers:?}");
             assert_eq!(stayers, BTreeMap::from([(KEY, ("legacy::f", "S3:policy"))]), "{standard}");
         }
     }
@@ -348,7 +363,7 @@ fn wp610_the_summary_leaves_out_what_the_run_declared() {
         assert_eq!(states[..2], [Some("banked"); 2], "{standard}");
         let (movers, stayers) = sides(&summary);
         assert!(stayers.is_empty(), "{standard} {stayers:?}");
-        assert_eq!(movers.len(), 3, "{standard} {movers:?}");
+        assert_eq!(movers.len(), 4, "{standard} {movers:?}");
     }
 }
 
@@ -372,7 +387,7 @@ namespace legacy { using ::acme::old; }\n";
         let (summary, patch) = run_passes("theirs", standard, &program, 57, &options);
         assert!(patch.contains("using ::acme::pick;"), "{patch}");
         let (movers, stayers) = sides(&summary);
-        assert_eq!(movers.len(), 3, "{standard} {movers:?}");
+        assert_eq!(movers.len(), 4, "{standard} {movers:?}");
         let rows: Vec<_> = stayers.into_values().collect();
         assert_eq!(rows, [("legacy::old", "S3:policy")], "{standard}");
     }
@@ -394,7 +409,7 @@ int c(){ return legacy::pick(1L); }\n";
         let mut made = rows(&summary, "created_units").iter();
         assert!(made.any(|row| get_str(row, "unit") == Some(KEY)), "{summary:?}");
         let (movers, stayers) = sides(&summary);
-        assert_eq!(movers.len(), 3, "{standard} {movers:?}");
+        assert_eq!(movers.len(), 4, "{standard} {movers:?}");
         // The stayer is counted once, and the forwarder on neither side.
         assert!(!movers.contains(KEY), "{standard} {movers:?}");
         assert_eq!(stayers, BTreeMap::from([(KEY, ("legacy::pick", "S3:policy"))]), "{standard}");

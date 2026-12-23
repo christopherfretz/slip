@@ -162,13 +162,20 @@ fn verify(root: &Path, summary: &Value) {
     assert!(out.lines().any(|l| l == "verdict verified"), "{out}");
 }
 
-/// The replay drops the write of the opening of `operator+`, but keeps the
-/// spelling of its parameters. The function stays, and DECL says so.
+/// The replay drops the write of the opening of `operator+`, and takes the
+/// next spelling of the call in its body. The function stays, and DECL says
+/// so.
 fn check_declared() {
-    let root = run_case("drop");
+    let body = ADL.replace("return 3", "return legacy::one() + 2");
+    let second = format!("#include \"one.h\"\n{body}");
+    let one = "namespace legacy { inline int one() { return 1; } }\n";
+    let files = [("m.cpp", WRAP), ("b.cpp", &second), ("one.h", one)];
+    let root =
+        run_files("drop", ("WP530_CASE", "drop"), &files, "stay legacy::T\n", "c++20", &LADDERS);
     let summary = summary(&root);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(patch.contains("+namespace legacy { int operator+(::legacy::T"), "{patch}");
+    let written = "+namespace legacy { int operator+(T,T) { return ::acme::one() + 2; } }";
+    assert!(patch.contains(written), "{patch}");
     let [replay] = rows(&summary, "replays") else { panic!("{summary:?}") };
     assert_eq!(field(replay, "action"), "step_back");
     let census = summary.get("stayer_census").unwrap();
@@ -432,11 +439,8 @@ fn check(mode: &str) {
         assert!(rows(replay, "refuted").iter().any(|r| r.get("pass") == Some(&Value::Int(1))
             && r.get("site").unwrap().get("slot").and_then(Value::as_str) == Some("After/2")));
         assert!(rows(replay, "dropped").iter().any(|r| r.get("pass") == Some(&Value::Int(2))));
-        assert!(
-            patch.contains("+namespace legacy { int operator+(::legacy::T,::legacy::T)"),
-            "{patch}"
-        );
-        assert!(!patch.contains(IMPORT), "{patch}");
+        // Each spelling of this reader had one text, which the gate refuted.
+        assert!(!patch.contains("b.cpp") && !patch.contains(IMPORT), "{patch}");
         assert!(declared.created().is_empty());
         assert!(summary.get("created_units").is_none());
     } else {
