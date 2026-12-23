@@ -76,18 +76,21 @@ outcome tier can accept the site while listing the difference (§9.3).
 for this run. The report still states the stored declaration and reports
 the premise as ineffective.
 
-**What the premise is for, and what happens without it.** A template that
-no observer instantiates is free to move, but it is named: its site is in
-the report's list of unwitnessed patterns (§9.3). If a unit outside the
-run instantiates it, the edit can change what that unit does, with no
-error from a compiler and no finding here. Two forms are known, both
-tested (`crates/slip_cli/tests/migrate_run/wp526.rs`,
-`wp526_a_unit_outside_the_set_can_change_known_limit`):
+**What the premise is for, and what happens without it.** If a unit
+outside the run instantiates a template of the run, the edit can change
+what that unit does, with no error from a compiler and no finding here.
+Two forms are known, both tested
+(`crates/slip_cli/tests/migrate_run/wp526.rs`, the tests named
+`known_limit`):
 
 - *A stringized argument whose bound is read* (WP-526). In the outside
   unit the template's type parameter selects an overload that deduces the
   length of `#x`. The name in the argument is shorter after the move, and
-  the unit goes from 24 to 22. The site is listed.
+  the unit goes from 24 to 22. The site is listed when no observer of the
+  run instantiates the template (§9.3). When one does and its call decays
+  the literal, nothing is listed, and the outside unit can change all the
+  same. A branch that no configuration of the run compiles is outside the
+  run too, also in a file the run reads.
 - *A lookup by the namespace of an argument's type*. The outside unit adds
   an overload to the old namespace. The moved type no longer leads there,
   and the unit goes from 50 to 7. No observer has a record of it, so
@@ -95,8 +98,7 @@ tested (`crates/slip_cli/tests/migrate_run/wp526.rs`,
 
 With the outside unit in the run, the first form is a finding of that
 unit and the edit is refused. A unit in an owned directory that the run
-does not read stops `migrate run` (`closure_gap`), so the limit is about
-files that nobody names.
+does not read stops `migrate run` (`closure_gap`).
 
 ## 2. Declared changes
 
@@ -2709,10 +2711,12 @@ other. G-str requires a same-stream array-to-pointer decay or a proven
 deferred pattern (§4.4, WP-526). A deferred call has no selection yet.
 Each instantiated use is checked in its own right. The relaxed frame
 still covers every row but the literal's own, so the selections in
-that holder must agree between the two images. What
-reads the literal's bound (`sizeof`, a reference to the array, a
-template deducing `N`, an array initialised from it, a literal as a
-template argument) leaves no string site: the literal is then a
+that holder must agree between the two images. A compiler builtin that
+reads the literal through a pointer (`__builtin_object_size`,
+`__builtin_strlen`) leaves a string site, and is accepted although its
+value changes (§4.4). What reads the literal's array itself (`sizeof`, a
+reference to the array, a template deducing `N`, an array initialised from
+it, a literal as a template argument) leaves no string site: the literal is then a
 `changed` row of a holder step 2r does not accept, and the attempt
 stays. An attempt that fails for `T = char[N]` in each image (the
 stringized text changed its length) names the bound in its key only:
@@ -3142,18 +3146,34 @@ An accepted pair records each changed string site its pattern defers in
 `changed`, with the `string` bit and `rows` 1 when an instantiation in
 this command decays the literal, else 0 (`model.md` §8.11). A site with
 no such row in the whole run is residue `pattern_unwitnessed`, as a set
-site is (§9.3): listed, never strict, and accepted only by outcome under
-the closed-world premise (§1.1). A literal that the pattern's own stream
+site is (§9.3): listed; under the closed-world premise (§1.1) it is
+accepted by outcome, not strict; without the premise `slip verify` still
+prints `verified` beside the list. A literal that the pattern's own stream
 decays needs no instantiation and is not recorded there.
 
-Uses that Kiln answers `Unknown` stay strict in the pattern and in the
-instantiation, so the edit is refused. That is a lost move, not a wrong
-image. Known at this pin: any use inside a lambda with an instantiation;
-a range `for`; a `constexpr` function; a pack expansion; the initializer of
-a `static` local variable, and what else Kiln's rule R1 excludes
-(`spec/ast.md` there); an explicitly specialized or befriended callee. A
-default argument, a `requires` clause and a `noexcept` operand are no
-function body and have no holder at all.
+When the literal has no array-to-pointer conversion in its own stream, a
+use that Kiln answers `Unknown` keeps it strict, so the edit is refused. A
+literal with that conversion is accepted without asking Kiln, also where
+Kiln would answer `Unknown`. An argument of `__builtin_object_size` is such
+a use, and there the program's value changes.
+
+Many of these refusals are lost moves, not wrong images: every use decays
+the literal, and Kiln does not prove it. Known at this pin:
+
+- any use inside a lambda with an instantiation; a range `for`; a
+  `constexpr` function; a pack expansion; the initializer of a `static`
+  local variable, and what else Kiln's rule R1 excludes; an explicitly
+  specialized or befriended callee;
+- refused in the pattern alone, with the instantiation accepted: a call of
+  a function template of a namespace; a call of a non-static member
+  function through a dependent object (`T().rep(#x, x)`) or through `this`;
+  insertion into a stream-like class (`o << #x`); a literal that is an arm
+  of `?:`; a parameter of class type that is built from `const char *`.
+
+The list is not complete. Kiln's rules D1 to D3 and R1 to R3 say which uses
+of an instantiation it proves, and its rule for `Deferred` which uses of a
+pattern (`spec/ast.md` there). A default argument, a `requires` clause and a
+`noexcept` operand are no function body and have no holder at all.
 
 **Trusted base for every consumer** (WP-285). The string arm of step 2r, the
 claim checks above (`check_pre_string_claims`, `exact_name_claims` and the
@@ -5213,7 +5233,7 @@ order (`RunReason` of `edits.md` §8.5):
 | `kept_rejected` | a kept key the run rejects (§9.2) |
 | `ownership_conflict` | an ownership conflict or unkeyable entry (§9.6) |
 | `ownership_pending` | the declaration has a namespace rule and an observer's ownership is pending (§9.3) |
-| `pattern_premise_incomplete` | the closed world is not complete, and the comparison requested it or some changed set site has `CHANGED_OWNED` (C3: needed only beside such a site or a site the closed world waives; a transform does not request it) |
+| `pattern_premise_incomplete` | the closed world is not complete, and the comparison requested it or some changed site, a set site or a string site that a pattern defers (§4.4), has `CHANGED_OWNED` (C3: needed only beside such a site or a site the closed world waives; a transform does not request it) |
 | `pattern_residue` | an unwaived unwitnessed pattern site; or, when the comparison did not request the closed world (it does not attribute its sites to observers), any unwitnessed site |
 
 A `strict` run may list a reason (`partial`, `pattern_residue`): the

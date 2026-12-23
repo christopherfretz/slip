@@ -261,8 +261,8 @@ fn wp526_an_unwitnessed_string_site_is_residue() {
     assert!(!seen.has_unwitnessed_patterns());
 }
 
-/// §7.4 C3: the closed world is needed only beside a changed set site with
-/// `CHANGED_OWNED` (or when requested); a run that did not request it and
+/// §7.4 C3: the closed world is needed only beside a changed site, here a set
+/// site, with `CHANGED_OWNED` (or when requested); a run that did not request it and
 /// has one is not by outcome. A witnessed site without the bit needs none.
 #[test]
 fn s7_4_c3_an_owned_set_site_needs_the_closed_world() {

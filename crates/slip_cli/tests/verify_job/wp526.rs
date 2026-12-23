@@ -1,5 +1,5 @@
 //! Exercise the two parses, the marked ranges and the stored result of a
-//! verify job. The only claim covers the reference to `legacy::v`. A second
+//! verify job. The claims cover the references to `legacy::v`. Another
 //! edit to unclaimed text may change the literal but cannot share that proof.
 use super::*;
 use slip_model::keys::Key;
@@ -11,18 +11,24 @@ const ONE: &str = "#define ONE(x) rep(#x, x)";
 const EXPR: &str = "ONE(pick<T>(legacy::v))";
 const INSTANTIATE: &str = "int use() { return check<int>(); }";
 
-/// Every verdict below is one at C++20 and at C++23. The fixture compiles as
-/// C++20, and the last `-std` of a command wins.
+/// Every accepted form runs at C++20 and at C++23, and so does a refused form
+/// that is new in either or that the two treat differently
+/// ([`refused_at_both`]). Every other refused form runs at C++23 alone
+/// ([`refused`]). The fixture compiles as C++20, and the last `-std` of a
+/// command wins.
 const CXX23: &str = "-std=c++23";
 
-// Each entry in changes identifies exactly one edited run on both sides.
-// Optional foreign bytes occur outside the claimed range.
+// Each `legacy::v` is an edit with a claim. The other entries of `changes` have
+// none, and each names one run of the source.
 fn verify_case(name: &str, source: &str, flags: &[&str]) -> Shard {
     let shard = judge(name, source, flags);
     assert_eq!(shard.outcome.status, Status::Ok, "{source}\n{:?}", shard.outcome);
     assert_eq!(
         shard.spellings.as_ref().unwrap().held,
-        [slip_model::spellings::Span { first: 0, count: 1 }],
+        [slip_model::spellings::Span {
+            first: 0,
+            count: source.matches("legacy::v").count() as u64
+        }],
         "{source}"
     );
     shard
@@ -45,28 +51,40 @@ fn judge(name: &str, source: &str, flags: &[&str]) -> Shard {
         name: ident("v"),
         disc: None,
     };
-    let mut changes = vec![("namespace legacy", "namespace acme"), ("legacy::v", "acme::v")];
+    let mut changes = vec![("namespace legacy", "namespace acme")];
     if pre.contains("return LEFT(") {
         changes.push(("return LEFT(", "return RIGHT("));
     } else if pre.contains("BEFORE") {
         changes.push(("BEFORE", "AFTER"));
     }
-    let post = changes.iter().fold(pre.clone(), |text, &(a, b)| text.replace(a, b));
-    let mut spans = Vec::new();
-    for (a, b) in changes {
-        assert_eq!(pre.matches(a).count(), 1, "{pre}");
-        assert_eq!(post.matches(b).count(), 1, "{post}");
-        let pre_lo = pre.find(a).unwrap() as u64;
-        let post_lo = post.find(b).unwrap() as u64;
+    let mut found: Vec<_> = changes
+        .into_iter()
+        .map(|(a, b)| {
+            assert_eq!(pre.matches(a).count(), 1, "{pre}");
+            (pre.find(a).unwrap(), a, b)
+        })
+        .chain(pre.match_indices("legacy::v").map(|(at, name)| (at, name, "acme::v")))
+        .collect();
+    found.sort_unstable();
+    let (mut post, mut last) = (String::new(), 0);
+    let (mut spans, mut claims) = (Vec::new(), Vec::new());
+    for (at, a, b) in found {
+        post.push_str(&pre[last..at]);
+        let lo = post.len() as u64;
+        post.push_str(b);
+        let hi = post.len() as u64;
+        last = at + a.len();
         spans.push(OverlaySpan {
-            pre_lo,
-            pre_hi: pre_lo + a.len() as u64,
-            post_lo,
-            post_hi: post_lo + b.len() as u64,
+            pre_lo: at as u64,
+            pre_hi: last as u64,
+            post_lo: lo,
+            post_hi: hi,
         });
+        if a == "legacy::v" {
+            claims.push(Obligation { file: 0, lo, hi, key: value.id() });
+        }
     }
-    let claim = Obligation { file: 0, lo: spans[1].post_lo, hi: spans[1].post_hi, key: value.id() };
-    spans.sort_by_key(|s| s.pre_lo);
+    post.push_str(&pre[last..]);
     let content = |s: &str| Content {
         size: s.len() as u64,
         content: slip_model::hash::content_digest(s.as_bytes()),
@@ -79,7 +97,7 @@ fn judge(name: &str, source: &str, flags: &[&str]) -> Shard {
             post: content(&post),
             spans,
         }],
-        spellings: vec![claim],
+        spellings: claims,
         heads: vec![],
         spelling_roles: vec![],
         residue: vec![],
@@ -98,6 +116,30 @@ fn function(prelude: &str, body: &str, uses: &str) -> String {
     format!("{prelude}\ntemplate<class T> int check() {{ {body} }}\n{uses}")
 }
 
+/// Several forms in one unit, each in the namespace `in_<form>`: one job
+/// judges them, and each form is asked for its own findings.
+type Forms = [(&'static str, String)];
+
+fn side_by_side(prelude: &str, forms: &Forms) -> String {
+    let mut source = format!("{prelude}\n");
+    for (form, text) in forms {
+        source.push_str(&format!("namespace {} {{\n{text}\n}}\n", space(form)));
+    }
+    source
+}
+
+fn space(form: &str) -> String {
+    format!("in_{}", form.replace('-', "_"))
+}
+
+/// `check` with each of `bodies`, where `@` is the call, and `uses`.
+fn bodies<const N: usize>(
+    bodies: [(&'static str, &str); N],
+    uses: &str,
+) -> [(&'static str, String); N] {
+    bodies.map(|(form, body)| (form, function("", &body.replace('@', EXPR), uses)))
+}
+
 /// The recorded witnesses of the changed strings that a pattern defers.
 fn deferred_rows(v: &Shard) -> Vec<u64> {
     let sites = v.relaxed.iter().flatten().flat_map(|a| &a.changed);
@@ -110,38 +152,67 @@ fn verified(name: &str, source: &str) {
 }
 
 fn verified_by(name: &str, source: &str, flags: &[&str]) {
+    all_verified(name, source, 1, flags);
+}
+
+/// Each of `forms`, side by side, is accepted at both standards.
+fn verified_forms(name: &str, prelude: &str, forms: &Forms) {
+    let source = side_by_side(prelude, forms);
+    all_verified(name, &source, forms.len(), &["-fclang-compat=19"]);
+    all_verified(&format!("{name}-23"), &source, forms.len(), &["-fclang-compat=19", CXX23]);
+}
+
+/// `count` patterns, each with one instantiation that decays its literal.
+fn all_verified(name: &str, source: &str, count: usize, flags: &[&str]) {
     let v = verify_case(name, source, flags);
     assert_eq!(kind(&v), VerdictKind::Verified, "{source}\n{:?}", v.verdict);
-    assert_eq!(counter(&v, DEFERRED_STRINGS), Some(1));
+    assert_eq!(counter(&v, DEFERRED_STRINGS), Some(count as u64));
     assert_eq!(counter(&v, UNWITNESSED_STRINGS), None);
-    assert_eq!(deferred_rows(&v), [1]);
+    assert_eq!(deferred_rows(&v), vec![1; count]);
     let notes: Vec<_> = v.relaxed.iter().flatten().filter(|n| n.strings > 0).collect();
-    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert_eq!(notes.len(), 2 * count, "{notes:?}");
     assert!(notes.iter().all(|n| n.strings == 1), "{notes:?}");
 }
 
-/// The pattern alone: no unit instantiates it, and the report says so.
-fn verified_unused(name: &str, source: &str) {
-    unused_by(name, source, &["-fclang-compat=19"]);
-    unused_by(&format!("{name}-23"), source, &["-fclang-compat=19", CXX23]);
-}
-
-fn unused_by(name: &str, source: &str, flags: &[&str]) {
+/// `count` patterns alone: no unit instantiates them, and the report says so.
+fn all_unused(name: &str, source: &str, count: usize, flags: &[&str]) {
     let v = verify_case(name, source, flags);
     assert_eq!(kind(&v), VerdictKind::Verified, "{source}\n{:?}", v.verdict);
-    assert_eq!(counter(&v, DEFERRED_STRINGS), Some(1));
-    assert_eq!(counter(&v, UNWITNESSED_STRINGS), Some(1));
-    assert_eq!(deferred_rows(&v), [0]);
-    assert_eq!(v.relaxed.iter().flatten().filter(|n| n.strings > 0).count(), 1);
+    assert_eq!(counter(&v, DEFERRED_STRINGS), Some(count as u64));
+    assert_eq!(counter(&v, UNWITNESSED_STRINGS), Some(count as u64));
+    assert_eq!(deferred_rows(&v), vec![0; count]);
+    assert_eq!(v.relaxed.iter().flatten().filter(|n| n.strings > 0).count(), count);
 }
 
+/// A form whose refusal does not depend on the standard. Its literal has a
+/// second reader, a piece that no claim covers, or a place that is no runtime
+/// body, and both standards have the same rule for each of these.
 fn refused(name: &str, source: &str) {
-    refused_by(name, source, &["-fclang-compat=19"]);
-    refused_by(name, source, &["-fclang-compat=22"]);
-    refused_by(&format!("{name}-23"), source, &["-fclang-compat=22", CXX23]);
+    refused_by(name, source, &[CXX23]);
 }
 
-fn refused_by(name: &str, source: &str, flags: &[&str]) {
+/// A form that is new in C++20, or one that C++23 changed: what a lambda and
+/// a `constexpr` function may be and hold, and how long the temporaries of a
+/// range `for` live.
+fn refused_at_both(name: &str, source: &str) {
+    refused_by(name, source, &[]);
+    refused_by(&format!("{name}-23"), source, &[CXX23]);
+}
+
+/// Each of `forms`, side by side, is refused: it has a finding of its own.
+fn refused_forms(name: &str, prelude: &str, forms: &Forms, flags: &[&str]) {
+    let v = refused_by(name, &side_by_side(prelude, forms), flags);
+    let findings = &v.verdict.as_ref().unwrap().findings;
+    for (form, text) in forms {
+        let own = format!("{}::", space(form));
+        assert!(
+            findings.iter().any(|f| f.kind == FindingKind::Changed && f.name.contains(&own)),
+            "{name}, {form}: {text}\n{findings:?}"
+        );
+    }
+}
+
+fn refused_by(name: &str, source: &str, flags: &[&str]) -> Shard {
     let v = verify_case(name, source, flags);
     assert_eq!(kind(&v), VerdictKind::Mismatch, "{name}\n{source}\n{:?}", v.verdict);
     let findings = &v.verdict.as_ref().unwrap().findings;
@@ -153,6 +224,7 @@ fn refused_by(name: &str, source: &str, flags: &[&str]) {
     );
     assert_eq!(counter(&v, DEFERRED_STRINGS), None, "{name}");
     assert_eq!(counter(&v, UNWITNESSED_STRINGS), None, "{name}");
+    v
 }
 
 #[test]
@@ -202,24 +274,21 @@ fn wp526_deduced_bound_and_mixed_specializations_refuse() {
 
 #[test]
 fn wp526_other_uses_are_not_deferred_arguments() {
-    for (name, definition) in [
-        ("sizeof", "rep_size(sizeof(#x),x)"),
-        ("auto-ref", "([&] { auto &s = #x; return int(sizeof(s)) + (x); }())"),
-        ("array", "([&] { char s[] = #x; return int(sizeof(s)) + (x); }())"),
-        ("decltype", "rep_size(sizeof(decltype(#x)),x)"),
-        ("template", "constant<sizeof(#x)>() + (x)"),
-    ] {
-        let prelude = format!(
-            "template<unsigned long N> int constant() {{ return int(N); }}\nint rep_size(unsigned long n,int x) {{ return int(n)+x; }}\n#define ONE(x) {definition}"
-        );
-        refused(
-            &format!("wp526-{name}"),
-            &function(&prelude, &format!("return {EXPR};"), INSTANTIATE),
-        );
-        refused(
-            &format!("wp526-{name}-unused"),
-            &function(&prelude, &format!("return {EXPR};"), ""),
-        );
+    for uses in ["", INSTANTIATE] {
+        let forms = [
+            ("sizeof", "rep_size(sizeof(#x),x)"),
+            ("auto-ref", "([&] { auto &s = #x; return int(sizeof(s)) + (x); }())"),
+            ("array", "([&] { char s[] = #x; return int(sizeof(s)) + (x); }())"),
+            ("decltype", "rep_size(sizeof(decltype(#x)),x)"),
+            ("template", "constant<sizeof(#x)>() + (x)"),
+        ]
+        .map(|(form, text)| {
+            let one = format!("#undef ONE\n#define ONE(x) {text}");
+            (form, function(&one, &format!("return {EXPR};"), uses))
+        });
+        let prelude = "template<unsigned long N> int constant() { return int(N); }
+int rep_size(unsigned long n,int x) { return int(n)+x; }";
+        refused_forms("wp526-other-uses", prelude, &forms, &[CXX23]);
     }
 }
 
@@ -280,14 +349,12 @@ fn wp526_unrelated_edit_in_the_same_argument_refuses() {
 fn wp526_a_name_that_is_only_text_refuses() {
     let prelude = format!("{REP}\n#define TWO(x,y) rep(#x,y)");
     for uses in ["", INSTANTIATE] {
-        for flags in [&["-fclang-compat=19"][..], &["-fclang-compat=19", CXX23]] {
-            let source = function(&prelude, "return TWO(legacy::v, pick<T>(1));", uses);
-            let v = judge("wp526-only-text", &source, flags);
-            assert_eq!(v.outcome.status, Status::Ok, "{:?}", v.outcome);
-            assert!(v.spellings.as_ref().unwrap().held.is_empty());
-            assert_eq!(kind(&v), VerdictKind::Mismatch, "{source}\n{:?}", v.verdict);
-            assert_eq!(counter(&v, DEFERRED_STRINGS), None);
-        }
+        let source = function(&prelude, "return TWO(legacy::v, pick<T>(1));", uses);
+        let v = judge("wp526-only-text", &source, &[CXX23]);
+        assert_eq!(v.outcome.status, Status::Ok, "{:?}", v.outcome);
+        assert!(v.spellings.as_ref().unwrap().held.is_empty());
+        assert_eq!(kind(&v), VerdictKind::Mismatch, "{source}\n{:?}", v.verdict);
+        assert_eq!(counter(&v, DEFERRED_STRINGS), None);
     }
 }
 
@@ -297,7 +364,7 @@ fn wp526_a_name_that_is_only_text_refuses() {
 fn wp526_constant_expressions_refuse() {
     let read = "constexpr int rep(const char *text, int n) { return text[0] + n; }";
     let prelude = format!("template<int N> struct Box {{ enum {{ value = N }}; }};\n{read}\n{ONE}");
-    for (name, body) in [
+    let forms = [
         ("static-assert", "static_assert(@ > 0); return 0;"),
         ("if-constexpr", "if constexpr (@ > 0) return 1; return 0;"),
         ("bound", "char a[@]; return sizeof(a);"),
@@ -311,11 +378,11 @@ fn wp526_constant_expressions_refuse() {
         ("enumerator", "enum { E = @ }; return E;"),
         ("static-constexpr", "static constexpr int n = @; return n;"),
         ("constant-braces", "constexpr int n{@}; return n;"),
-    ] {
-        let expr = "ONE(T(0) + int(sizeof(legacy::v)))";
-        for uses in ["", INSTANTIATE] {
-            refused(&format!("wp526-{name}"), &function(&prelude, &body.replace('@', expr), uses));
-        }
+    ]
+    .map(|(form, body)| (form, body.replace('@', "ONE(T(0) + int(sizeof(legacy::v)))")));
+    for uses in ["", INSTANTIATE] {
+        let forms = forms.clone().map(|(form, body)| (form, function("", &body, uses)));
+        refused_forms("wp526-constant", &prelude, &forms, &[CXX23]);
     }
 }
 
@@ -337,16 +404,17 @@ fn wp526_unchanged_argument_and_a_hand_edit_beside_the_macro() {
 
 #[test]
 fn wp526_default_argument_requires_and_noexcept_are_not_function_bodies() {
-    for (name, declaration) in [
-        ("default", "int check(int n = EXPR) { return n; }"),
-        ("requires", "int check() requires requires { EXPR; } { return 0; }"),
-        ("noexcept", "int check() noexcept(noexcept(EXPR)) { return 0; }"),
+    for (name, both, declaration) in [
+        ("default", false, "int check(int n = EXPR) { return n; }"),
+        ("requires", true, "int check() requires requires { EXPR; } { return 0; }"),
+        ("noexcept", false, "int check() noexcept(noexcept(EXPR)) { return 0; }"),
     ] {
         let source = format!(
             "{REP}\n{ONE}\ntemplate<class T> {}\n{INSTANTIATE}",
             declaration.replace("EXPR", EXPR)
         );
-        refused(&format!("wp526-{name}"), &source);
+        let judged = if both { refused_at_both } else { refused };
+        judged(&format!("wp526-{name}"), &source);
     }
 }
 
@@ -355,19 +423,25 @@ fn wp526_default_argument_requires_and_noexcept_are_not_function_bodies() {
 #[test]
 fn wp526_other_patterns_and_a_condition() {
     let member = format!("int run() {{ return {EXPR}; }}");
-    let class = format!("{REP}\n{ONE}\ntemplate<class T> struct P {{ {member} }};\n");
-    let partial = format!(
-        "{REP}\n{ONE}\ntemplate<class T> struct P;\ntemplate<class T> struct P<T*> {{ {member} }};\n"
-    );
-    let condition =
-        function(&format!("{REP}\n{ONE}"), &format!("if ({EXPR}) return 1; return 0;"), "");
-    for (name, source, uses) in [
-        ("class", class, "int use() { return P<int>().run(); }"),
-        ("partial", partial, "int use() { return P<int*>().run(); }"),
-        ("condition", condition, INSTANTIATE),
-    ] {
-        verified(&format!("wp526-{name}"), &format!("{source}{uses}"));
-        verified_unused(&format!("wp526-{name}-unused"), &source);
+    let class = format!("template<class T> struct P {{ {member} }};");
+    let partial =
+        format!("template<class T> struct P;\ntemplate<class T> struct P<T*> {{ {member} }};");
+    let condition = function("", &format!("if ({EXPR}) return 1; return 0;"), "");
+    let alone = [("class", class), ("partial", partial), ("condition", condition)];
+    let uses = [
+        "int use() { return P<int>().run(); }",
+        "int use() { return P<int*>().run(); }",
+        INSTANTIATE,
+    ];
+    let mut used = alone.clone();
+    for ((_, text), uses) in used.iter_mut().zip(uses) {
+        text.push_str(uses);
+    }
+    let prelude = format!("{REP}\n{ONE}");
+    verified_forms("wp526-patterns", &prelude, &used);
+    let alone_source = side_by_side(&prelude, &alone);
+    for flags in [&["-fclang-compat=19"][..], &["-fclang-compat=19", CXX23]] {
+        all_unused("wp526-patterns-unused", &alone_source, alone.len(), flags);
     }
 }
 
@@ -407,7 +481,7 @@ struct Bad { const char (&r)[10]; };
 template<class... Ts> void all() { ((void)Ts(S(legacy::v)), ...); }
 void use() { all<Ok, Bad>(); }
 ";
-    let v = judge("wp526-pack-written", source, &["-fclang-compat=19"]);
+    let v = judge("wp526-pack-written", source, &[CXX23]);
     assert_ne!(v.outcome.status, Status::Ok, "{:?}", v.verdict);
     assert!(v.verdict.is_none_or(|v| v.kind != VerdictKind::Verified));
 }
@@ -421,14 +495,18 @@ fn body(text: &str, uses: &str) -> String {
 /// Without an instantiation there is no such use, and the pattern passes.
 #[test]
 fn wp526_lost_move_lambda_in_an_instantiated_pattern() {
-    for (name, text) in [
+    let forms = [
         ("stored", "auto f = [] { return @; }; return f();"),
         ("in-place", "return [] { return @; }();"),
         ("capture", "int k = 1; auto f = [&] { return k + @; }; return f();"),
         ("generic", "auto f = [](auto n) { return ONE(n + legacy::v); }; return f(T{});"),
-    ] {
-        refused(&format!("wp526-lambda-{name}"), &body(text, INSTANTIATE));
-        verified_unused(&format!("wp526-lambda-{name}-unused"), &body(text, ""));
+    ];
+    let prelude = format!("{REP}\n{ONE}");
+    let alone = side_by_side(&prelude, &bodies(forms, ""));
+    let used = bodies(forms, INSTANTIATE);
+    for flags in [&["-fclang-compat=19"][..], &["-fclang-compat=19", CXX23]] {
+        refused_forms("wp526-lambda", &prelude, &used, &flags[1..]);
+        all_unused("wp526-lambda-unused", &alone, forms.len(), flags);
     }
 }
 
@@ -437,16 +515,106 @@ fn wp526_lost_move_lambda_in_an_instantiated_pattern() {
 /// front end's answer.
 #[test]
 fn wp526_lost_moves_without_a_proof() {
-    refused(
+    refused_at_both(
         "wp526-range-for",
         &body("int a[1] = {1}; for (int i : a) return i + @; return 0;", INSTANTIATE),
     );
-    refused("wp526-static-local", &body("static int r = @; return r;", INSTANTIATE));
-    refused(
+    refused_at_both("wp526-static-local", &body("static int r = @; return r;", INSTANTIATE));
+    refused_at_both(
         "wp526-constexpr",
         &function(&format!("constexpr {REP}\n{ONE}"), &format!("return {EXPR};"), INSTANTIATE),
     );
     refused("wp526-pack-ok", &format!("{PACK}int use() {{ return all<Ok, Ok>(); }}"));
+}
+
+/// Lost moves in the pattern alone, at C++23: the instantiation decays the
+/// literal and is accepted, but the front end proves no use for the whole
+/// literal. No program computes another value after the edit. A plain
+/// function in the same place is the control.
+#[test]
+fn wp526_lost_moves_in_the_pattern_alone() {
+    let one = |rep: &str, text: &str| format!("{rep}\n#undef ONE\n#define ONE(x) {text}");
+    let call = format!("return {EXPR};");
+    let own = "int use() { return check<Own>(); }";
+    let this = "template<class T> struct B { int rep(const char *, int v) { return v; }
+int f() { return ONE(T(legacy::v)); } };
+int use() { return B<int>().f(); }";
+    let forms = [
+        (
+            "function-template",
+            function(
+                &one(
+                    "template<class A> int rep(const char *, A v) { return int(v); }",
+                    "rep(#x, x)",
+                ),
+                &call,
+                INSTANTIATE,
+            ),
+        ),
+        (
+            "dependent-object",
+            function(
+                &one(&format!("struct Own {{ {REP} }};"), "T().rep(#x, x)"),
+                "return ONE(legacy::v);",
+                own,
+            ),
+        ),
+        ("this-member", format!("{}\n{this}", one("", "this->rep(#x, x)"))),
+        (
+            "stream",
+            function(
+                &one(
+                    "struct Own { Own &operator<<(const char *) { return *this; } };",
+                    "((void)(o << #x), x)",
+                ),
+                "T o; return ONE(legacy::v);",
+                own,
+            ),
+        ),
+        ("conditional", function(&one(REP, "rep(x ? #x : \"\", x)"), &call, INSTANTIATE)),
+        (
+            "class-parameter",
+            function(
+                &one(
+                    "struct V { const char *p; V(const char *s) : p(s) {} };
+int rep(V, int v) { return v; }",
+                    "rep(#x, x)",
+                ),
+                &call,
+                INSTANTIATE,
+            ),
+        ),
+    ];
+    let v = refused_by("wp526-alone", &side_by_side("", &forms), &[CXX23]);
+    let findings = &v.verdict.as_ref().unwrap().findings;
+    let accepted: Vec<_> = v.relaxed.iter().flatten().filter(|n| n.strings > 0).collect();
+    for (form, _) in &forms {
+        let own = format!("{}::", space(form));
+        let changed = findings.iter().filter(|f| f.name.contains(&own)).count();
+        assert_eq!(changed, 1, "{form}: the pattern\n{findings:?}");
+        let notes = accepted.iter().filter(|n| n.name.contains(&own)).count();
+        assert_eq!(notes, 1, "{form}: the instantiation\n{accepted:?}");
+    }
+    let control = function(&one(REP, "rep(#x, x)"), &call, INSTANTIATE);
+    all_verified("wp526-alone-control", &control, 1, &[CXX23]);
+}
+
+/// A known limit, pinned: a literal with an array-to-pointer conversion in
+/// its own stream is accepted without asking the front end, also where it
+/// would answer `Unknown`. The argument of a compiler builtin has one, and
+/// here the value of the program changes: the bound is two shorter.
+#[test]
+fn wp526_an_argument_of_a_builtin_is_accepted_known_limit() {
+    for builtin in ["__builtin_object_size(#x, 0)", "__builtin_strlen(#x)"] {
+        let one = format!("#define ONE(x) int({builtin} + (x))");
+        let source = function(&one, &format!("return {EXPR};"), INSTANTIATE);
+        for flags in [&[][..], &[CXX23]] {
+            let v = verify_case("wp526-builtin", &source, flags);
+            assert_eq!(kind(&v), VerdictKind::Verified, "{:?}", v.verdict);
+            assert_eq!(counter(&v, DEFERRED_STRINGS), None);
+            assert_eq!(v.relaxed.iter().flatten().filter(|n| n.strings > 0).count(), 2);
+        }
+    }
 }
 
 const STATIC_MEMBER: &str = "struct Res { int n; Res(int x) : n(x) {} explicit operator bool() const { return n != 0; } };
@@ -457,22 +625,19 @@ struct Eq { template<class A> static Res Compare(const char *, const A &a) { ret
 /// member function, which is what the assertions of a test library expand to.
 #[test]
 fn wp526_initializers_and_static_members() {
-    let judged = verified;
-    for (name, text) in [
+    let forms = [
         ("local", "int r = @; return r;"),
         ("if-variable", "if (int r = @) return r; return 0;"),
         ("while-variable", "while (int r = @) return r; return 0;"),
         ("switch", "switch (@) { default: return 0; }"),
-    ] {
-        judged(&format!("wp526-{name}"), &body(text, INSTANTIATE));
-    }
-    for (name, text) in [
+    ];
+    let prelude = format!("{REP}\n{ONE}");
+    verified_forms("wp526-initializers", &prelude, &bodies(forms, INSTANTIATE));
+    let forms = [
         ("member", "return @.n;"),
         ("member-variable", "if (const Res r = @) return 1; else return 0;"),
-    ] {
-        let source = function(STATIC_MEMBER, &text.replace('@', EXPR), INSTANTIATE);
-        judged(&format!("wp526-static-{name}"), &source);
-    }
+    ];
+    verified_forms("wp526-static", STATIC_MEMBER, &bodies(forms, INSTANTIATE));
 }
 
 /// The wrong twins of the test above, whatever the front end proves: the
@@ -486,18 +651,14 @@ fn wp526_initializers_and_static_members_with_a_bound_refuse() {
         "struct Eq {{ static {REP}\n{} }};\n#define ONE(x) Eq::rep(#x, x)",
         mixed.replace(" int rep", " static int rep")
     );
+    let forms = [
+        ("return", "return @;"),
+        ("local", "int r = @; return r;"),
+        ("if-variable", "if (int r = @) return r; return 0;"),
+        ("switch", "switch (@) { default: return 0; }"),
+    ];
     for (name, prelude) in [("free", free), ("member", member)] {
-        for (form, text) in [
-            ("return", "return @;"),
-            ("local", "int r = @; return r;"),
-            ("if-variable", "if (int r = @) return r; return 0;"),
-            ("switch", "switch (@) { default: return 0; }"),
-        ] {
-            refused(
-                &format!("wp526-{name}-{form}"),
-                &function(&prelude, &text.replace('@', EXPR), uses),
-            );
-        }
+        refused_forms(&format!("wp526-{name}"), &prelude, &bodies(forms, uses), &[CXX23]);
     }
 }
 
@@ -513,10 +674,7 @@ fn wp526_function_objects() {
         ),
     ] {
         let prelude = format!("struct F {{ {operator} }};\n#define ONE(x) F{{}}(#x, x)");
-        for (form, text) in CALL_FORMS {
-            let source = function(&prelude, &text.replace('@', EXPR), INSTANTIATE);
-            verified(&format!("wp526-object-{name}-{form}"), &source);
-        }
+        verified_forms(&format!("wp526-object-{name}"), &prelude, &bodies(CALL_FORMS, INSTANTIATE));
     }
 }
 
@@ -586,10 +744,8 @@ fn wp526_function_objects_and_static_members_refuse() {
             member,
         ),
     ] {
-        for (form, text) in CALL_FORMS {
-            let source = function(&format!("{class}\n{one}"), &text.replace('@', EXPR), uses);
-            refused(&format!("wp526-{name}-{form}"), &source);
-        }
+        let prelude = format!("{class}\n{one}");
+        refused_forms(&format!("wp526-{name}"), &prelude, &bodies(CALL_FORMS, uses), &[CXX23]);
     }
 }
 
@@ -648,21 +804,23 @@ const NEWER: &[Newer] = &[
 #[test]
 fn wp526_newer_patterns() {
     let mixed = "template<unsigned long N> int rep(const char (&)[N], long) { return int(N); }";
-    for &(name, only23, pattern, int, both) in NEWER {
-        let pattern = pattern.replace('@', EXPR);
-        let good = format!("{REP}\n{ONE}\n{pattern}\n");
-        let wrong = format!("{REP}\n{mixed}\n{ONE}\n{pattern}\n{both}");
-        let name = format!("wp526-newer-{name}");
-        if only23 {
-            let flags = &["-fclang-compat=19", CXX23];
-            verified_by(&name, &format!("{good}{int}"), flags);
-            unused_by(&format!("{name}-unused"), &good, flags);
-            refused_by(&format!("{name}-wrong"), &wrong, flags);
-        } else {
-            verified(&name, &format!("{good}{int}"));
-            verified_unused(&format!("{name}-unused"), &good);
-            refused(&format!("{name}-wrong"), &wrong);
-        }
+    let good = format!("{REP}\n{ONE}");
+    let wrong = format!("{REP}\n{mixed}\n{ONE}");
+    for (tag, flags) in [
+        ("wp526-newer", &["-fclang-compat=19"][..]),
+        ("wp526-newer-23", &["-fclang-compat=19", CXX23]),
+    ] {
+        let forms = |uses: fn(&Newer) -> &'static str| -> Vec<_> {
+            let at = NEWER.iter().filter(|form| !form.1 || flags.contains(&CXX23));
+            at.map(|form| (form.0, format!("{}\n{}", form.2.replace('@', EXPR), uses(form))))
+                .collect()
+        };
+        let used = forms(|form| form.3);
+        all_verified(tag, &side_by_side(&good, &used), used.len(), flags);
+        let alone = forms(|_| "");
+        let name = format!("{tag}-unused");
+        all_unused(&name, &side_by_side(&good, &alone), alone.len(), flags);
+        refused_forms(&format!("{tag}-wrong"), &wrong, &forms(|form| form.4), &flags[1..]);
     }
 }
 
@@ -678,7 +836,7 @@ fn wp526_consteval_refuses() {
     };
     let known = "static_assert(check<int>() > 0);\nint use() { return check<int>(); }";
     for uses in ["", known] {
-        refused(
+        refused_at_both(
             "wp526-consteval",
             &source("template<class T> consteval int check() { return @; }", uses),
         );
@@ -688,8 +846,7 @@ fn wp526_consteval_refuses() {
             ("not", "if !consteval { return @; } return 1;"),
         ] {
             let text = format!("template<class T> constexpr int check() {{ {body} }}");
-            let flags = &["-fclang-compat=22", CXX23];
-            refused_by(&format!("wp526-if-consteval-{name}"), &source(&text, uses), flags);
+            refused(&format!("wp526-if-consteval-{name}"), &source(&text, uses));
         }
     }
 }

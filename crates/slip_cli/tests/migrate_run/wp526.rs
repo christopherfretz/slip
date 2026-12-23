@@ -24,10 +24,21 @@ const UNUSED: &str = "int main() { return 0; }\n";
 /// What `tus` print, linked into one program and run, from the sources or
 /// from the image `vfs` lays over them.
 fn output(root: &Path, tus: &[&str], standard: &str, vfs: Option<&Path>) -> String {
+    output_with(root, tus, standard, &[], vfs)
+}
+
+/// [`output`] of a program compiled with `flags` too.
+fn output_with(
+    root: &Path,
+    tus: &[&str],
+    standard: &str,
+    flags: &[&str],
+    vfs: Option<&Path>,
+) -> String {
     let src = root.join("src");
     let exe = root.join(if vfs.is_some() { "after" } else { "before" });
     let mut link = oracle::oracle().link();
-    link.arg(format!("-std={standard}")).arg(format!("-I{}", src.display()));
+    link.arg(format!("-std={standard}")).arg(format!("-I{}", src.display())).args(flags);
     if let Some(vfs) = vfs {
         link.arg("-ivfsoverlay").arg(vfs);
     }
@@ -410,4 +421,98 @@ template <class T> struct P { int run() { return pick(legacy::S("123"), T(1)); }
             "{tag}\n{patch}"
         );
     }
+}
+
+/// A header template whose call selects between `rep(const char *, int)` and
+/// what `overload` adds.
+fn header_with(overload: &str) -> String {
+    format!(
+        "#pragma once\n#include \"a.h\"\ninline int rep(const char *, int) {{ return 7; }}\n\
+         {overload}#define ONE(x) rep(#x, x)\n\
+         template <class T> T hw(legacy::S s) {{ return T(s.p[0]); }}\n\
+         {}",
+        PATTERN.replace("BODY", &format!("return {CALL};"))
+    )
+}
+
+/// A known limit, pinned (`spec/verify.md` §1.1): a.cpp instantiates the
+/// pattern with a call that decays the literal, so the site has its witness
+/// and nothing is listed. b.cpp, outside the set, instantiates it with a type
+/// of its own, whose overload reads the bound: 24 before, 22 after. The
+/// closed world changes nothing in the verdict.
+#[test]
+fn wp526_a_witnessed_pattern_can_change_an_outside_unit_known_limit() {
+    let tag = "wp526-outside-witnessed";
+    let root = test_root(tag);
+    let outside = r#"#include "t.h"
+extern "C" int printf(const char *, ...);
+namespace q {
+struct Q { int n; Q(int k) : n(k) {} };
+template <unsigned long N> int rep(const char (&)[N], Q) { return int(N); }
+}
+int a();
+int main() { printf("%d %d\n", a(), P<q::Q>().run()); }
+"#;
+    fs::create_dir_all(root.join("ext")).unwrap();
+    fs::write(root.join("ext/b.cpp"), outside).unwrap();
+    let header = header_with("");
+    let a = "#include \"t.h\"\nint a() { return P<int>().run(); }\n";
+    let files = [("a.h", HEADER), ("t.h", header.as_str()), ("a.cpp", a)];
+    let (patch, report, _) = wp343_run_at(&root, tag, &files, &["a.cpp"], false, None);
+    let tus = ["a.cpp", "../ext/b.cpp"];
+    assert_eq!(output(&root, &tus, "c++20", None), "7 24\n");
+    assert_eq!(output(&root, &tus, "c++20", Some(&root.join("vfs.json"))), "7 22\n", "{patch}");
+    assert_eq!(get_str(&report, "verdict"), Some("verified"), "{patch}");
+    assert!(unwitnessed_names(&report).is_empty(), "{report:?}");
+    let closed = closed_world_report(&root);
+    assert_eq!(get_str(&closed, "outcome_verdict"), Some("verified"), "{closed:?}");
+    assert!(unwitnessed_names(&closed).is_empty(), "{closed:?}");
+}
+
+/// A known limit, pinned: the instantiation stands in a branch of a.cpp that
+/// the only command of the set leaves out. The run reads the file and not
+/// the branch, so the program built with it goes from 24 to 22. No observer
+/// instantiates the pattern, so the site is listed, and without the closed
+/// world the verdict beside the list is `verified`.
+#[test]
+fn wp526_an_uncompiled_branch_can_change_known_limit() {
+    let tag = "wp526-uncompiled-branch";
+    let root = test_root(tag);
+    let header = header_with(
+        "template <unsigned long N> int rep(const char (&)[N], long) { return int(N); }\n",
+    );
+    let a = r#"#include "t.h"
+extern "C" int printf(const char *, ...);
+#ifndef EXT
+int a() { return 0; }
+#else
+int main() { printf("%d\n", P<long>().run()); }
+#endif
+"#;
+    let files = [("a.h", HEADER), ("t.h", header.as_str()), ("a.cpp", a)];
+    let (patch, report, _) = wp343_run_at(&root, tag, &files, &["a.cpp"], false, None);
+    let vfs = root.join("vfs.json");
+    let run = |vfs| output_with(&root, &["a.cpp"], "c++20", &["-DEXT"], vfs);
+    assert_eq!((run(None).as_str(), run(Some(&vfs)).as_str()), ("24\n", "22\n"), "{patch}");
+    assert_eq!(unwitnessed_names(&report), ["P::run()"], "{patch}");
+    assert_eq!(get_str(&report, "verdict"), Some("verified"), "{patch}");
+}
+
+/// A pattern without a witness is listed. On a plan without the closed world
+/// the verdict beside the list is `verified`; on one with it the site is
+/// accepted by outcome and the strict verdict is not reached.
+#[test]
+fn wp526_an_unwitnessed_pattern_with_and_without_the_closed_world() {
+    let tag = "wp526-premise";
+    let root = test_root(tag);
+    let header = header_with("");
+    let a = "#include \"t.h\"\nint a() { return 0; }\n";
+    let files = [("a.h", HEADER), ("t.h", header.as_str()), ("a.cpp", a)];
+    let (patch, report, _) = wp343_run_at(&root, tag, &files, &["a.cpp"], false, None);
+    assert_eq!(unwitnessed_names(&report), ["P::run()"], "{patch}");
+    assert_eq!(get_str(&report, "verdict"), Some("verified"), "{patch}");
+    let closed = closed_world_report(&root);
+    assert_eq!(unwitnessed_names(&closed), ["P::run()"]);
+    assert_eq!(get_str(&closed, "verdict"), Some("not_verified"));
+    assert_eq!(get_str(&closed, "outcome_verdict"), Some("verified_by_outcome"));
 }

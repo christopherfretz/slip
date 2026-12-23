@@ -1204,8 +1204,9 @@ struct PatternsFold {
     /// is per changed site and over the run (`m4-trusted-base-gaps.md` §3.3).
     by_site: BTreeMap<(Digest, u64), PatternSite>,
     participants: BTreeMap<u64, (Digest, Vec<u8>)>,
-    /// Some folded changed set site has `CHANGED_OWNED`: the closed world
-    /// backs it (`spec/verify.md` §1.1, §7.4; WP-284).
+    /// Some folded changed site, a set site or a deferred string site, has
+    /// `CHANGED_OWNED`: the closed world backs it (`spec/verify.md` §1.1,
+    /// §7.4; WP-284).
     any_owned: bool,
 }
 

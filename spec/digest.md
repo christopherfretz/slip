@@ -3176,8 +3176,12 @@ five conditions hold (any failure keeps byte `0`, strict):
    Keep the proof kind in memory, distinguishing a deferred pattern
    with a concrete decay from one with only deferred uses. Both use the
    existing string site byte and marked content. A literal whose array
-   bound or object is read (`sizeof`, array initialisation, reference to
-   array, `constexpr` pointer) stays strict.
+   is read itself (`sizeof`, array initialisation, reference to array) and
+   the initializer of a `constexpr` pointer stay strict. The argument of a
+   compiler builtin that takes a pointer does not: with
+   `__builtin_object_size` or `__builtin_strlen` it has the conversion in
+   its own stream and passes, although the value of the call follows the
+   text (`verify.md` §4.4).
 2. **Stringise origin.** Ordinary `StringKind`; walking zero or more plain
    `Origin::Arg` hops from `loc` (each with `ParamUse::Plain` at `use_tok` and
    not `ExpFlags::REGROUPED`, cycle-checked and bounded at 256 hops) reaches
