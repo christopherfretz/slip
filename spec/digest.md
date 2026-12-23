@@ -1821,7 +1821,9 @@ reference is whole for `k`, else `Ref::part(k, view)`, `view` the own
 view of the named namespace's own unit. The unit is written with the
 reading of the namespace's own key. A directive or an alias at block
 scope writes one plain reference (`digest-kinds.md` §2.4), with the
-namespace's own key, and has no alternate (WP-602; `verify.md` §8).
+namespace's own key, and has no alternate (WP-602; `verify.md` §8). The
+namespace is the one it resolves to, so an alias it is written through does
+not count.
 
 **Alternates** (WP-143). For an owned whole-namespace reference
 (using-directive or namespace alias at namespace scope, `Walk::owned`,

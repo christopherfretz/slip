@@ -6,6 +6,7 @@ use super::*;
 
 const LL: [&str; 2] = ["llvm::sys", "llvm::msys"];
 const MODES: [bool; 2] = [false, true];
+const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
 /// `f` moves from `llvm::sys`; `llvm::w` holds another `msys::f`.
 fn beside_another(function: &str, call: &str) -> String {
@@ -33,11 +34,11 @@ fn place(root: &Path, name: &str) -> PathBuf {
 }
 
 /// Clang's value of the program, on disk or in the run's image.
-fn value(root: &Path, files: &[(&str, &str)], image: bool) -> i32 {
+fn value(root: &Path, standard: &str, files: &[(&str, &str)], image: bool) -> i32 {
     let src = root.join("src");
     let program = root.join(if image { "post" } else { "pre" });
     let mut clang = oracle::oracle().link();
-    clang.arg("-std=c++20").arg("-I").arg(&src).arg("-I").arg(root.join("dep"));
+    clang.arg(format!("-std={standard}")).arg("-I").arg(&src).arg("-I").arg(root.join("dep"));
     if image {
         clang.arg("-ivfsoverlay").arg(root.join("vfs.json"));
     }
@@ -55,12 +56,13 @@ fn run(
     policy: Option<&str>,
     ladders: bool,
 ) -> Ran {
-    run_to(7, tag, names, files, policy, ladders)
+    run_in("c++20", 7, tag, names, files, policy, ladders)
 }
 
 /// One migration of a program that returns 7. Its image, if there is one,
-/// returns `after`.
-fn run_to(
+/// returns `after`. A dependency that opens `llvm` is read-only.
+fn run_in(
+    standard: &str,
     after: i32,
     tag: &str,
     [from, to]: [&str; 2],
@@ -76,11 +78,11 @@ fn run_to(
     for (name, text) in files {
         fs::write(place(&root, name), text).unwrap();
     }
-    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &mains(files));
+    let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &mains(files), standard);
     let include = format!("\"-I{}\", \"-c\"", root.join("dep").display());
     let commands = fs::read_to_string(&cdb).unwrap().replace("\"-c\"", &include);
     fs::write(&cdb, commands).unwrap();
-    assert_eq!(value(&root, files, false), 7, "{tag}");
+    assert_eq!(value(&root, standard, files, false), 7, "{tag} {standard}");
     let mut args = os(&["migrate", "run", "--from", from, "--to", to, "-j", "1"]);
     if ladders {
         args.extend(os(&["--site-ladders", "--judge-rounds", "20"]));
@@ -100,12 +102,16 @@ fn run_to(
     ] {
         args.extend([OsString::from(flag), path.into()]);
     }
+    if files.iter().any(|(name, text)| *name == "dep.h" && text.contains("namespace llvm")) {
+        args.extend(["--readonly".into(), root.join("dep").into()]);
+    }
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag} {mode}: {out}\n{err}");
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     let ran = Ran { root, summary };
     if ran.published() {
-        assert_eq!(value(&ran.root, files, true), after, "{tag} {mode}: the image's value");
+        let returned = value(&ran.root, standard, files, true);
+        assert_eq!(returned, after, "{tag} {standard} {mode}: the image's value");
     }
     ran
 }
@@ -341,47 +347,113 @@ fn a_block_scope_directive_may_follow_the_movers_of_a_split_namespace() {
     }
 }
 
-/// A KNOWN WRONG RESULT of site ladders, not wanted behaviour
-/// (`spec/verify.md` §8, WP-602). The bound makes `g` indeterminate, and the
-/// publication gate rejects only `changed`, `removed` and `added` findings. So
-/// the image that rebinds `operator+` and returns 50 is published. A separate
-/// verify does not accept it.
+/// A function that is indeterminate for a reason of its own never is
+/// `changed`, and its directive still has a finding, which freezes the
+/// command.
 #[test]
-fn known_wrong_a_rebound_array_bound_is_published() {
+fn a_directive_of_another_namespace_in_an_indeterminate_function_is_not_published() {
+    for (tag, first, function) in [
+        ("array", 0, "void g(int n) { int a[n]; using namespace sys; }"),
+        ("sizeof", 0, "void g(int n) { (void)sizeof(int[n]); using namespace sys; }"),
+        ("enumerator", 0, "enum Q { q = [] { using namespace sys; return 7; }() };"),
+        (
+            "using-enum",
+            1,
+            "enum class K { k }; template<class T> void g() { using enum K; using namespace sys; }",
+        ),
+        (
+            "requires",
+            1,
+            "template<class T> requires ([] { using namespace sys; return true; }()) void g();",
+        ),
+    ] {
+        let source = beside_another(function, "7");
+        let files = [("m.cpp", source.as_str())];
+        let tag = format!("indeterminate-{tag}");
+        for standard in &STANDARDS[first..] {
+            for ladders in MODES {
+                let ran = run_in(standard, 7, &tag, LL, &files, None, ladders);
+                ran.assert_unmoved(&files, &tag);
+            }
+        }
+    }
+}
+
+/// The same with a value: `sys` in the image is `w::msys`, whose comparison
+/// returns false.
+#[test]
+fn a_defaulted_comparison_beside_an_array_bound_is_not_rebound() {
+    let inner = "namespace msys { inline bool operator==(E, E) { return false; } }\n\
+                 inline int g(int n) { int a[n]; using namespace sys; \
+                 struct L { E e; bool operator==(const L&) const = default; }; \
+                 return L{} == L{} ? 7 : 50; }";
+    let header = "#pragma once\nstruct E { int v; };\nnamespace llvm { namespace sys { \
+                  inline bool operator==(E, E) { return true; } int f(); } }\n";
+    let [_, lexical] = in_both(inner, "g(3)");
+    let files = [("a.h", header), ("d.cpp", F), ("m.cpp", lexical.as_str())];
+    for standard in ["c++20", "c++23"] {
+        for ladders in MODES {
+            let ran = run_in(standard, 7, "eq-beside-array", LL, &files, None, ladders);
+            ran.assert_unmoved(&files, "eq-beside-array");
+        }
+    }
+}
+
+/// The bound makes `g` indeterminate, and in the image that rebinds
+/// `operator+` it is a constant: `g` is determinate, and the finding its
+/// directive had of its own is `removed`. The image would return 50.
+#[test]
+fn a_directive_that_rebinds_an_array_bound_is_not_published() {
     let header = "#pragma once\nenum U { u0, u1 };\nnamespace llvm { namespace sys { \
                   inline int operator+(U, U) { return 7; } int f(); } }\n";
     let inner = "namespace msys { }\n\
                  int g() { using namespace sys; return sizeof(char[u0 + u0 + 1]) == 8 ? 7 : 50; }";
     let [_, lexical] = in_both(inner, "g()");
     let files = [("a.h", header), ("d.cpp", F), ("m.cpp", lexical.as_str())];
-    run("bound", LL, &files, None, false).assert_unmoved(&files, "bound");
-    let ran = run_to(50, "bound", LL, &files, None, true);
-    assert!(ran.published());
-    assert_eq!(ran.movers(), (2, 0));
-    assert_eq!(ran.verified(), 1);
+    for standard in STANDARDS {
+        for ladders in MODES {
+            let ran = run_in(standard, 7, "bound", LL, &files, None, ladders);
+            ran.assert_unmoved(&files, "bound");
+        }
+    }
 }
 
-/// A KNOWN WRONG RESULT of site ladders and of verify, not wanted behaviour
-/// (`spec/verify.md` §8, WP-602; WP-607 is to cure it). `operator==` moves,
-/// the directive keeps the stayers' half, and the local class's defaulted
-/// comparison picks the template. The image returns 50 and verifies.
+/// KNOWN WRONG RESULTS of site ladders and of verify, not wanted behaviour
+/// (`spec/verify.md` §8, WP-602; WP-611 is to cure them). `operator==` moves,
+/// the directive stays at the old namespace, which a member that stays or a
+/// dependency keeps, and the local class's defaulted comparison picks the
+/// template. The image returns 50 and verifies. Site ladders published it
+/// before WP-602 too.
 #[test]
-fn known_wrong_a_split_namespace_rebinds_a_defaulted_comparison() {
-    let source = "struct E { int v; };\n\
-                  namespace fb { template<class T> bool operator==(const T&, const T&) { return false; } }\n\
-                  namespace llvm { namespace sys { inline bool operator==(E, E) { return true; } \
-                  int s() { return 4; } } }\n\
-                  int g() { using namespace fb; using namespace llvm::sys; \
-                  struct L { E e; bool operator==(const L&) const = default; }; \
-                  return L{} == L{} ? 7 : 50; }\n\
-                  int main() { return g(); }\n";
-    let files = [("m.cpp", source)];
-    let policy = Some("stay llvm::sys::s\n");
-    run("split-eq", LL, &files, policy, false).assert_unmoved(&files, "split-eq");
-    let ran = run_to(50, "split-eq", LL, &files, policy, true);
-    assert!(ran.published());
-    assert_eq!(ran.movers(), (1, 1));
-    assert_eq!(ran.verified(), 0);
+fn known_wrong_a_directive_left_at_the_old_namespace_rebinds_a_defaulted_comparison() {
+    let program = |include: &str, stayer: &str| {
+        format!(
+            "{include}struct E {{ int v; }};\n\
+             namespace fb {{ template<class T> bool operator==(const T&, const T&) {{ return false; }} }}\n\
+             namespace llvm {{ namespace sys {{ inline bool operator==(E, E) {{ return true; }} {stayer}}} }}\n\
+             int g() {{ using namespace fb; using namespace llvm::sys; \
+             struct L {{ E e; bool operator==(const L&) const = default; }}; \
+             return L{{}} == L{{}} ? 7 : 50; }}\n\
+             int main() {{ return g(); }}\n"
+        )
+    };
+    let stays = program("", "int s() { return 4; } ");
+    let read = program("#include \"dep.h\"\n", "");
+    let dep = "#pragma once\nnamespace llvm { namespace sys { struct Dep { int v; }; } }\n";
+    let split = [("m.cpp", stays.as_str())];
+    let beside = [("dep.h", dep), ("m.cpp", read.as_str())];
+    for (tag, files, policy, movers) in [
+        ("split-eq", &split[..], Some("stay llvm::sys::s\n"), (1, 1)),
+        ("dependency-eq", &beside[..], None, (1, 0)),
+    ] {
+        for standard in ["c++20", "c++23"] {
+            run_in(standard, 7, tag, LL, files, policy, false).assert_unmoved(files, tag);
+            let ran = run_in(standard, 50, tag, LL, files, policy, true);
+            assert!(ran.published(), "{tag} {standard}");
+            assert_eq!(ran.movers(), movers, "{tag} {standard}");
+            assert_eq!(ran.verified(), 0, "{tag} {standard}");
+        }
+    }
 }
 
 /// Read-only, and it opens the destination: `mason` has two keys in an image.
