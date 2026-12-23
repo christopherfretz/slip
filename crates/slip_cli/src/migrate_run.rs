@@ -2380,7 +2380,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     if a.site_ladders
         && let Some(fold) = &final_fold
     {
-        let (m, s) = (fold.mover_units.len(), fold.stayer_units.len());
+        let (m, s) = match &unpublished {
+            Some(stopped) => (0, stopped.owned.len()),
+            None => (fold.mover_units.len(), fold.stayer_units.len()),
+        };
         share = format!(
             ", {m} movers, {s} stayers, old_spelling_aliases={} alias_count={alias_count}",
             !a.no_old_spelling_aliases
@@ -2522,8 +2525,13 @@ fn reconcile_published_aliases(
         dropped.push(item);
     }
     *listed = kept;
-    if !dropped.is_empty() {
-        fields.push(("dropped_aliases".into(), Value::Array(dropped)));
+    if dropped.is_empty() {
+        return;
+    }
+    // A publication that is withheld later drops the rest.
+    match fields.iter_mut().find(|(k, _)| k == "dropped_aliases") {
+        Some((_, Value::Array(earlier))) => earlier.extend(dropped),
+        _ => fields.push(("dropped_aliases".into(), Value::Array(dropped))),
     }
 }
 
@@ -4659,6 +4667,32 @@ mod tests {
                 assert!(dropped.get("action").is_none());
             }
         }
+    }
+
+    /// The round lists each alias once, although its publication drops one
+    /// and the start-up gate then withholds the rest (WP-631).
+    #[test]
+    fn a_withheld_publication_drops_the_remaining_aliases() {
+        let [kept, dropped] = [content_digest(b"kept"), content_digest(b"dropped")];
+        let alias = |key: Digest| {
+            json_obj(vec![("created", Value::Array(vec![Value::Str(key.to_string())]))])
+        };
+        let created = BTreeSet::from([kept, dropped]);
+        let declared = Declared::new(vec![], vec![], vec![kept], vec![]).unwrap();
+        let mut last = json_obj(vec![("aliases", Value::Array(vec![alias(kept), alias(dropped)]))]);
+        let keys = |last: &Value, list: &str| -> Vec<Value> {
+            let Value::Object(fields) = last else { panic!("{last:?}") };
+            assert_eq!(fields.iter().filter(|(k, _)| k == list).count(), 1, "{last:?}");
+            let rows = last.get(list).unwrap().as_array().unwrap();
+            rows.iter().map(|r| r.get("created").unwrap().as_array().unwrap()[0].clone()).collect()
+        };
+        let text = |key: Digest| Value::Str(key.to_string());
+        reconcile_published_aliases(&mut last, true, Some(&declared), &created, &[], 1);
+        assert_eq!(keys(&last, "aliases"), [text(kept)]);
+        assert_eq!(keys(&last, "dropped_aliases"), [text(dropped)]);
+        reconcile_published_aliases(&mut last, false, None, &created, &[], 1);
+        assert_eq!(keys(&last, "aliases"), []);
+        assert_eq!(keys(&last, "dropped_aliases"), [text(dropped), text(kept)]);
     }
 
     #[test]

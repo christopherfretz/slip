@@ -22,6 +22,8 @@ mod known_wrong;
 mod later_constants;
 #[path = "wp631_refused_right.rs"]
 mod refused_right;
+#[path = "wp631_report.rs"]
+mod report;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const LADDERS: &[&str] = &["--site-ladders", "--judge-rounds", "10"];
@@ -40,16 +42,21 @@ struct Ran {
     stderr: String,
 }
 
+/// A new root with the files of `program`.
+fn written(tag: &str, program: Program, standard: &str) -> case_scratch::Scratch {
+    let root = test_root(&format!("wp631-{tag}-{standard}"));
+    let src = root.join("src");
+    fs::create_dir_all(src.join("dep")).unwrap();
+    fs::write(src.join("dep/d.h"), program.header).unwrap();
+    for (name, text) in program.units {
+        fs::write(src.join(name), text).unwrap();
+    }
+    root
+}
+
 impl Ran {
     fn new(tag: &str, program: Program, standard: &str, options: &[&str]) -> Ran {
-        let root = test_root(&format!("wp631-{tag}-{standard}"));
-        let src = root.join("src");
-        fs::create_dir_all(src.join("dep")).unwrap();
-        fs::write(src.join("dep/d.h"), program.header).unwrap();
-        for (name, text) in program.units {
-            fs::write(src.join(name), text).unwrap();
-        }
-        Ran::again(root, program, standard, options)
+        Ran::again(written(tag, program, standard), program, standard, options)
     }
 
     /// Runs on the tree and the store of an earlier run.
@@ -59,6 +66,18 @@ impl Ran {
         standard: &str,
         options: &[&str],
     ) -> Ran {
+        Ran::to("acme", root, program, &[standard], options)
+    }
+
+    /// Moves `legacy` to `to`. `standard` can have more arguments of the
+    /// compiler after it.
+    fn to(
+        to: &str,
+        root: case_scratch::Scratch,
+        program: Program,
+        standard: &[&str],
+        options: &[&str],
+    ) -> Ran {
         let src = root.join("src");
         let names: Vec<&str> = program
             .units
@@ -66,8 +85,13 @@ impl Ran {
             .map(|(name, _)| *name)
             .filter(|n| Path::new(n).extension().is_some_and(|e| e == "cpp"))
             .collect();
-        let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &names, standard);
-        let mut args = os(&["migrate", "run", "-j", "1", "--from", "legacy", "--to", "acme"]);
+        let cdb = write_cdb_standard(
+            &src,
+            oracle::oracle().as_command_word(),
+            &names,
+            &standard.join("\", \""),
+        );
+        let mut args = os(&["migrate", "run", "-j", "1", "--from", "legacy", "--to", to]);
         for (flag, path) in [
             ("--db", cdb),
             ("--owned", src.clone()),
@@ -157,6 +181,7 @@ struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
 "
     };
 }
+use {hit, member, next};
 const CLASS: &str = next!("namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }\n");
 
 const PROBE: &str = next!(
@@ -594,31 +619,32 @@ fn a_unit_whose_start_up_order_cannot_change_is_published() {
     }
 }
 
-/// `u.cpp` starts nothing but `X<int>::m`, and only after the move. Its copy
-/// is then started before `a` of `m.cpp` when `u.cpp` is linked first: g++
-/// 6 -> 9, clang 9 -> 9.
-#[test]
-fn a_unit_that_begins_to_start_an_instantiated_variable_is_not_published() {
-    const ONLY: Program = Program {
-        header: CLASS,
-        units: &[
-            (
-                "m.cpp",
-                r#"#include "dep/d.h"
+/// `u.cpp` starts nothing but `X<int>::m`, and only after the move.
+const ONLY: Program = Program {
+    header: CLASS,
+    units: &[
+        (
+            "m.cpp",
+            r#"#include "dep/d.h"
 int a=next();
 inline int y(){ return X<int>::m; }
 int main(){ return a*4+X<int>::m; }
 "#,
-            ),
-            (
-                "u.cpp",
-                r#"#include "dep/d.h"
+        ),
+        (
+            "u.cpp",
+            r#"#include "dep/d.h"
 namespace legacy{ struct E:B{}; }
 using U=decltype(hit(legacy::E{},0));
 "#,
-            ),
-        ],
-    };
+        ),
+    ],
+};
+
+/// The copy of `u.cpp` ([`ONLY`]) is started before `a` of `m.cpp` when `u.cpp`
+/// is linked first: g++ 6 -> 9, clang 9 -> 9.
+#[test]
+fn a_unit_that_begins_to_start_an_instantiated_variable_is_not_published() {
     for standard in STANDARDS {
         let ran = Ran::new("one-image", ONLY, standard, &[]);
         ran.assert_refused(&["u.cpp: one_image_only"]);
