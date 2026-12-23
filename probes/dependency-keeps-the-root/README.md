@@ -58,18 +58,20 @@ function, so there is not even a substitution key. A comparison of the start-up 
 | `directive-many-later` | 5 | yes | `using namespace GPU;` is refused `directive_visibility_unknown: u1_basis`; the directive stays as written and the image is right |
 | `directive-eight-later` | 5 | yes | the same with two declarations fewer: not refused |
 | `directive-split-elsewhere` | 5 | yes | the same with one declaration after the directive: not refused |
-| `array-bound-split-inner` | 3 | yes | an enumerator in an array bound, found through a directive or the enclosing namespace: not refused |
+| `array-bound-split-inner` | 3 | yes | the definition `Ref sys::host()` is refused `declarator_placement_unknown`, offered two spellings, `confirmed`, and published as `acme::sys::host` |
+| `refused-offered-rejected` | 43 | no | the same refused site beside the cause of `trait-not-viable-account`: the judged image holds `acme::sys::host`, the site reads `confirmed`, but `rung 0`, and the unit is rejected for the other cause only |
 
 The directive is refused when the dependency opens a namespace below the nominated one anywhere in the program AND more
 than eight members are declared after the directive in the unit: the sample of later members is then cut, and
 `decide` in `crates/slip_reduce/src/directives.rs` takes a cut sample for a possible later stayer.
 
-## Not about dependencies: a standard header at C++20 and C++23
+A site that is refused with candidates, `confirmed`, and `rung 0` in the summary of a rejected run was therefore written
+and answered right: a rejected run sets every site back to the original text (`reset_all` in
+`crates/slip_reduce/src/ladder.rs`), and rung 0 names that text, not the first candidate. These programs reach the state
+with `declarator_placement_unknown`; none of them reaches it with `spell_rejected`.
 
-| program | value | right image | published |
-|---|---|---|---|
-| `chrono-only` | 3 | plain | C++17: yes. C++20 and C++23: **nothing** |
+## Control: a standard header at C++20 and C++23
 
-One struct moves and `own/a.cpp` includes `<chrono>`. `slip verify` refuses only `r3 unaccounted substitution/no-account
-satisfaction` and `r3 unaccounted substitution/row-unresolved satisfaction`. The cause is not reduced.
-`trait-not-viable-duration` has the same entries at C++23, on top of its own.
+`chrono-only` moves one struct in a unit that includes `<chrono>` (value 3, plain image right): published at C++17,
+nothing published at C++20 and C++23. At C++20 and C++23 a unit that includes these headers is refused for constraint
+checks without a complete record; separate work. `trait-not-viable-duration` has those entries at C++23 beside its own.
