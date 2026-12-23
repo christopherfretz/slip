@@ -420,6 +420,7 @@ mod tests {
             created: BTreeSet::new(),
             aliases: BTreeSet::new(),
             created_units: BTreeSet::new(),
+            renamed: BTreeSet::new(),
             refutations: vec![],
             held: BTreeMap::new(),
             winner: Some(Winner {

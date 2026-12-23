@@ -7,6 +7,9 @@ use super::{Decoder, Digest, Encoder, Path, Shard, content_id};
 pub(crate) struct Placement {
     pub sides: std::collections::BTreeMap<Digest, bool>,
     pub created: std::collections::BTreeSet<(Digest, Digest)>,
+    /// The unruled and the ruled key of each unit whose keys differ, or that
+    /// has the key a moving unit could get.
+    pub renamed: std::collections::BTreeSet<(Digest, Digest)>,
 }
 
 pub(crate) fn write_placement(
@@ -24,10 +27,11 @@ pub(crate) fn write_placement(
     for (key, moved) in &rows.sides {
         e.digest(key).bool(*moved);
     }
-    if !rows.created.is_empty() {
-        e.count(rows.created.len());
-        for (key, unit) in &rows.created {
-            e.digest(key).digest(unit);
+    let used = if rows.renamed.is_empty() { usize::from(!rows.created.is_empty()) } else { 2 };
+    for pairs in [&rows.created, &rows.renamed].into_iter().take(used) {
+        e.count(pairs.len());
+        for (key, other) in pairs {
+            e.digest(key).digest(other);
         }
     }
     let path = dir.join(format!("{id}.placement"));
@@ -51,13 +55,16 @@ pub(crate) fn read_placement(dir: &Path, plan: Digest, id: Digest) -> Option<Pla
         rows.push((key, d.bool().ok()?));
     }
     let mut p = Placement { sides: rows.into_iter().collect(), ..Placement::default() };
-    if d.offset() < bytes.len() {
+    for pairs in [&mut p.created, &mut p.renamed] {
+        if d.offset() == bytes.len() {
+            break;
+        }
         for _ in 0..d.count().ok()? {
             let pair = (d.digest().ok()?, d.digest().ok()?);
-            if p.created.last().is_some_and(|prev| *prev >= pair) {
+            if pairs.last().is_some_and(|prev| *prev >= pair) {
                 return None;
             }
-            p.created.insert(pair);
+            pairs.insert(pair);
         }
     }
     d.finish().ok()?;

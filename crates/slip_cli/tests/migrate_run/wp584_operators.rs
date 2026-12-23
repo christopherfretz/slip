@@ -507,8 +507,13 @@ impl Ran {
 /// Writes out the files that the first image of a judged run changes.
 pub(super) fn judged_image(root: &Path, summary: &Value) -> PathBuf {
     let image = rows(report(summary), "blame")[0].get("overlay").unwrap();
+    write_image(root, image.as_str().unwrap())
+}
+
+/// Writes out the files that an image changes.
+pub(super) fn write_image(root: &Path, overlay: &str) -> PathBuf {
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
-    let id = Digest::from_hex(image.as_str().unwrap()).unwrap();
+    let id = Digest::from_hex(overlay).unwrap();
     let overlay = store.read_object(Object::Overlay, &id).unwrap().unwrap();
     let overlay = Overlay::from_bytes(&overlay).unwrap();
     let dir = root.join("image");

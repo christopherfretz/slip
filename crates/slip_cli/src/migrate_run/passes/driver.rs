@@ -50,6 +50,15 @@ pub(in super::super) fn unplaced(evidence: &mut crate::verify_diagnostics::Evide
     evidence.missing |= std::env::var_os("WP571_UNPLACED").is_some();
 }
 
+/// Reject every change of one file at the final gate.
+fn refuse(checked: &mut Gate, current: &Bank, file: &[u8]) {
+    let mut files = current.overlay.files.iter().enumerate();
+    let (i, file) = files.find(|(_, f)| f.path.ends_with(file)).unwrap();
+    checked.clean = false;
+    checked.points = file.spans.iter().map(|s| (i, s.post_lo, true)).collect();
+    assert!(!checked.points.is_empty());
+}
+
 pub(in super::super) fn challenge(
     basis: &Basis<'_>,
     frames: &mut [Frame],
@@ -76,6 +85,8 @@ pub(in super::super) fn challenge(
         assert!(repair.movers.is_empty());
         let err = &mut io::stderr();
         assert!(gate(basis, &repair.image, &repair.declared, judge, err)?.clean);
+        // The run has to replay from the first pass.
+        refuse(checked, current, b"/m.cpp");
         return Ok(());
     }
     let [first, second] = frames else { panic!("expected two banked passes") };
@@ -85,16 +96,7 @@ pub(in super::super) fn challenge(
     if case == "drop" {
         // Reject the ADL changes at the final gate. Replay must drop their
         // pass-1 insertion, keeping the independent edits to the other file.
-        let (i, file) = current
-            .overlay
-            .files
-            .iter()
-            .enumerate()
-            .find(|(_, f)| f.path.ends_with(b"/b.cpp"))
-            .unwrap();
-        checked.clean = false;
-        checked.points = file.spans.iter().map(|s| (i, s.post_lo, true)).collect();
-        assert!(!checked.points.is_empty());
+        refuse(checked, current, b"/b.cpp");
         return Ok(());
     }
     assert_eq!(case, "rebuild");

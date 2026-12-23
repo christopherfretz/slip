@@ -62,6 +62,11 @@ use slip_model::wire::Encoder;
 use crate::query::Keys;
 use crate::relax_str::MarkableEdit;
 use crate::{Cause, Detail, Input, Options, ReadOnly};
+mod expansion;
+pub use expansion::{
+    ExpansionClaims, body_edits, compare_expansion_claims, post_expansion_selections,
+    pre_expansion_claims,
+};
 
 /// The written-reference role used by a scoped spelling obligation.
 pub use slip_kiln::written::Role;

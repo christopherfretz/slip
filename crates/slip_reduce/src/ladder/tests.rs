@@ -469,3 +469,52 @@ fn wp584_retry_moves_no_member_of_a_group_and_no_dropped_site() {
         assert_eq!(*ls.sites[&at].chosen(), chosen);
     }
 }
+
+// The judged search steps an argument from its claim's spelling to a later
+// one. The map wrote a record for the first alone, and that record names the
+// invocation and tier of the one written range.
+#[test]
+fn wp603_a_second_spelling_of_an_argument_inherits_the_record_of_the_first() {
+    use crate::outcome::{Outcome, chosen_range};
+    use crate::records::{ClaimVal, Sample};
+    use slip_model::edits::MacroSite;
+
+    let at = site(10, 19);
+    let mut proposals = Proposals::default();
+    proposals.add(offer(&at, 1, b"acme::pick", 1));
+    proposals.add(offer(&at, 3, b"::acme::pick", 1));
+    let mut ladders = proposals.reduce(terminal);
+    let invocation = MacroSite { name_start: 0, name: b"CHECK".to_vec() };
+    let row = |tiers| ClaimVal {
+        subjects: vec![key(1)],
+        tiers,
+        macro_site: Some(invocation.clone()),
+        reason: Reason::None,
+        notes: vec![],
+        votes: 1,
+        sample: Sample::one(0),
+        single: Sample::one(0),
+        pins: None,
+        vocab: true,
+    };
+    let choose = |ladders: &Ladders, stance, tiers| {
+        let written = vec![Piece::Literal(b"acme::pick".to_vec())];
+        chosen_range(ladders.sites.get(&at), vec![(stance, written, row(tiers))])
+    };
+    for (number, spelling) in [(1, &b"acme::pick"[..]), (2, b"::acme::pick")] {
+        while ladders.sites[&at].number() < number {
+            assert!(ladders.advance(&at));
+        }
+        for seen in [tiers::T1, tiers::T0 | tiers::T1] {
+            let out = choose(&ladders, Stance::Replace, seen).unwrap();
+            let Outcome::Live { pieces, val } = out.outcome else { panic!() };
+            assert_eq!(pieces, [Piece::Literal(spelling.to_vec())]);
+            assert_eq!((val.tiers, val.macro_site), (seen, Some(invocation.clone())));
+        }
+    }
+    // No other record vouches for a spelling the map did not write.
+    assert_eq!(ladders.sites[&at].number(), 2);
+    assert!(choose(&ladders, Stance::Replace, tiers::T2).is_err());
+    assert!(choose(&ladders, Stance::Refuse, tiers::T1).is_err());
+    assert!(choose(&ladders, Stance::Keep, tiers::T1).is_err());
+}

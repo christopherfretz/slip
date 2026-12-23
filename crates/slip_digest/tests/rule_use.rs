@@ -564,7 +564,7 @@ fn check_import_with(source: &str, record: bool, resolved: bool) {
                     None,
                     pp,
                     &mut std::collections::BTreeMap::new(),
-                    (&[], &mut std::collections::BTreeSet::new()),
+                    (&[], &mut std::collections::BTreeSet::new(), None),
                 );
                 assert_eq!(ladder.imports, on.imports, "{source}");
             },

@@ -353,6 +353,8 @@ pub(super) struct ResultOfPass {
     pub created: BTreeSet<Digest>,
     pub aliases: BTreeSet<[Digest; 2]>,
     pub created_units: BTreeSet<(Digest, Digest)>,
+    /// The keys of the published image which its base spelled otherwise.
+    pub renamed: BTreeSet<(Digest, Digest)>,
     pub stop: String,
     pub pins: BTreeSet<Digest>,
     pub counts: Counts,
@@ -1634,6 +1636,7 @@ impl Projection {
             withdrawal_bound,
             aliases: aliases.into_keys().collect(),
             created_units: self.placement.created,
+            renamed: self.placement.renamed,
             created: winner.as_ref().map(|w| self.trials.created(&w.set)).unwrap_or_default(),
             trials: self.trials,
             winner,

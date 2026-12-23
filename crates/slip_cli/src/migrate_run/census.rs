@@ -15,8 +15,13 @@ use super::{
 };
 
 /// Subjects on the actual writes, independent of the subject table, votes
-/// and exemptions. Other subjects may legitimately receive writes too.
-pub(super) fn check_mover_writes(movers: &[Digest], set: &EditSet) -> Result<()> {
+/// and exemptions. Other subjects may legitimately receive writes too. A
+/// write of a later pass has the key that its input gave the mover.
+pub(super) fn check_mover_writes(
+    movers: &[Digest],
+    set: &EditSet,
+    frames: &[super::passes::Frame],
+) -> Result<()> {
     let written: BTreeSet<_> = set
         .edits
         .iter()
@@ -24,7 +29,9 @@ pub(super) fn check_mover_writes(movers: &[Digest], set: &EditSet) -> Result<()>
         .chain(set.insertions.edits.iter().flat_map(|e| &e.subjects))
         .copied()
         .collect();
-    let covered = movers.iter().filter(|id| written.contains(*id)).count();
+    let first: BTreeSet<_> =
+        frames.iter().flat_map(|f| written.iter().map(|&k| f.first(k))).collect();
+    let covered = movers.iter().filter(|id| written.contains(*id) || first.contains(*id)).count();
     if covered != movers.len() {
         return Err(Failure::Input(format!(
             "migrate run: internal error: {} reported movers, {covered} covered by final writes ({} distinct write subjects)",
@@ -349,10 +356,10 @@ mod tests {
             votes: 1,
             first: vec![],
         }];
-        check_mover_writes(&[insert, replace], &set).unwrap();
-        check_mover_writes(&[insert], &set).unwrap();
+        check_mover_writes(&[insert, replace], &set, &[]).unwrap();
+        check_mover_writes(&[insert], &set, &[]).unwrap();
         set.subjects[0].id = absent;
-        let Err(Failure::Input(message)) = check_mover_writes(&[replace, absent], &set) else {
+        let Err(Failure::Input(message)) = check_mover_writes(&[replace, absent], &set, &[]) else {
             panic!("the subject table is not a write");
         };
         assert!(message.contains("internal error: 2 reported movers, 1 covered"), "{message}");

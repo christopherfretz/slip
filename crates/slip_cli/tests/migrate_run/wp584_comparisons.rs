@@ -8,9 +8,10 @@
 //! operator stays. The comparison then takes the template of `fb`, and nothing
 //! records which function a defaulted comparison calls. The ladder loop
 //! publishes the same images. The engine is only run on request.
+use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::report;
-use super::wp584_compilers::{code_at, gcc, published, with_linker};
+use super::wp584_compilers::{code_at, published};
 use super::*;
 
 /// `E` has no comparison of its own, and `fb` has one that is never right.
@@ -47,7 +48,7 @@ fn migrated(tag: &str, standard: &str, dep: &str, main: &str, policy: &str) -> V
     let programs = [root.join("src/m.cpp"), image];
     let clang = programs.iter().map(|main| code_at(standard, &root, oracle::oracle().link(), main));
     let mut codes: Vec<_> = clang.map(Option::unwrap).collect();
-    if let Some(gcc) = gcc() {
+    if let Some(gcc) = gcc("a defaulted comparison") {
         let gcc = programs.iter().map(|main| code_at(standard, &root, with_linker(&gcc), main));
         codes.extend(gcc.map(Option::unwrap));
     }

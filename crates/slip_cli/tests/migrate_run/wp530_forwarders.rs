@@ -1,7 +1,9 @@
 //! A forwarder belongs to the image that created it. Later passes can
 //! move its byte offset without giving it an original declaration.
+use super::built::same_value;
 use super::wp438_judge::run_with_options;
 use super::wp463_ladders::rows;
+use super::wp610_keys::{FIRST, KEYED, SECOND, TWICE, chain, reader};
 use super::*;
 use slip_model::{ImageObject, Shard};
 use std::collections::BTreeSet;
@@ -129,13 +131,14 @@ fn check(tag: &str, main: &str, extra: &[(&str, &str)], limit: &str, tus: &[&str
     let mut offsets = Vec::new();
     let mut base = None;
     for pass in rows(&result, "passes") {
-        let state = if get_u64(pass, "pass") == Some(1) { "banked" } else { "stepped_back" };
-        let image = bank_with_state(&store, pass, &keys, state);
+        let image = bank(&store, pass, &keys);
         assert_eq!(image.base, base);
         base = Some(id(pass, "image"));
         offsets.push(import_offset(&store, &image, &file, IMPORT));
     }
+    assert!(rows(&result, "replays").is_empty());
     publication(&root, &store, &result, &keys, tus, IMPORT);
+    same_value(&root, get_str(&result, "overlay").unwrap(), tus, "sum()", 3);
     offsets
 }
 
@@ -153,28 +156,21 @@ fn wp530_three_banks_move_the_forwarder_offset_in_the_same_file() {
     assert!(offsets[0] < offsets[1] && offsets[1] < offsets[2], "{offsets:?}");
 }
 
-fn shared_reader(shadow: &str) -> String {
-    format!(
-        "#include \"defs.h\"\nnamespace legacy {{ inline int* h(){{return nullptr;}} }}\n\
-         namespace sub {{ namespace acme {{{shadow}}}\n#include \"shared.h\"\n}}\n"
-    )
-}
-
 // When aliases are enabled, each named import replaces an earlier
 // forwarder proposal with the same pair of keys. Only the repair that
-// reached the bank owns the keys, even across the replay of another file.
+// reached the bank owns the keys, even when a pass follows for another file.
 fn alias_schedule(
     root: &Path,
     store: &Store,
     summary: &Value,
     tus: &[&str],
     imports: &[(&str, &str)],
-    replay: bool,
+    follows: bool,
 ) {
     use slip_model::verdict::VerdictKind;
 
     let rounds = rounds_of(summary);
-    assert_eq!(rounds.len(), if replay { 2 } else { 1 });
+    assert_eq!(rounds.len(), if follows { 2 } else { 1 });
     let [first, second] = rows(summary, "passes") else { panic!("expected two passes") };
     let aliases = rows(rounds[0].get("site_ladders").unwrap(), "aliases");
     let count = imports.iter().filter(|&&(_, import)| import != IMPORT).count();
@@ -212,17 +208,11 @@ fn alias_schedule(
         import_offset(store, &image, &root.join("src").join(file), import);
     }
     assert_eq!(get_u64(second, "pass"), Some(2));
-    if replay {
-        let next = bank_with_state(store, second, &keys, "stepped_back");
+    if follows {
+        let next = bank(store, second, &keys);
         assert_eq!(next.base, Some(id(first, "image")));
         import_offset(store, &next, &root.join("src/defs.h"), IMPORT_F);
-        let [step] = rows(summary, "replays") else { panic!("expected a single replay") };
-        assert_eq!(get_str(step, "action"), Some("step_back"));
-        let dropped = rows(step, "dropped");
-        assert_eq!(dropped.len(), 3);
-        assert!(dropped.iter().all(|d| get_u64(d, "pass") == Some(2)
-            && get_str(d.get("site").unwrap(), "path").unwrap().ends_with("/replay.cpp")));
-        assert!(rows(step, "units_undone").is_empty());
+        assert!(rows(summary, "replays").is_empty());
         assert!(rows(rounds[1].get("site_ladders").unwrap(), "aliases").is_empty());
     } else {
         assert_eq!(get_str(second, "state"), Some("no_advance"));
@@ -254,29 +244,28 @@ fn alias_options<'a>(declared: &'a Path, passes: &'a str, aliases: bool) -> Vec<
     options
 }
 
-// The shared macro pins f while the two readers disagree on h. Pass 1
-// repairs h. Pass 2 can then move f, and the ADL call needs a forwarder.
-// Adding the wrap reader makes the final gate drop the pass-2 suffix.
-fn delayed_forwarder(replay: bool, aliases: bool) {
-    let root = test_root(if replay { "wp530-drop" } else { "wp530-delayed" });
+// The shared macro pins f while the two readers disagree on h and k. Pass 1
+// repairs them. Pass 2 can then move f, and the ADL call needs a forwarder.
+// The wrap reader adds a call that pass 2 writes for a function of pass 1.
+fn delayed_forwarder(wrap: bool, aliases: bool) {
+    let root = test_root(if wrap { "wp530-wrap" } else { "wp530-delayed" });
     let declared = root.join("declared");
-    let main = shared_reader("")
-        + "namespace legacy { struct Arg {}; }\n\
-                             int foo() { legacy::Arg a; return f(&a); }\n";
-    let second = shared_reader("int h();");
+    let call = "namespace legacy { struct Arg {}; }\n\
+               int foo() { legacy::Arg a; return f(&a); }\n";
+    let (main, second) = (reader(FIRST, call), reader(SECOND, ""));
     let mut files = vec![
         ("b.cpp", second.as_str()),
-        ("defs.h", "namespace legacy { template<class T> int f(T*){return 0;} }\n"),
-        ("shared.h", "#define FUN ::legacy::f\nstatic int use(){return FUN(legacy::h());}\n"),
+        ("defs.h", "namespace legacy { template<class T> int f(T*){return 2;} }\n"),
+        ("shared.h", TWICE),
     ];
     let mut tus = vec!["m.cpp", "b.cpp"];
-    if replay {
-        files.push(("replay.cpp", WRAP));
-        tus.push("replay.cpp");
+    if wrap {
+        files.push(("wrap.cpp", WRAP));
+        tus.push("wrap.cpp");
     }
     let result = run_with_options(
         &root,
-        "5",
+        "8",
         &main,
         "stay legacy::Arg\n",
         &files,
@@ -284,8 +273,11 @@ fn delayed_forwarder(replay: bool, aliases: bool) {
     );
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     assert_eq!(result.get("old_spelling_aliases"), Some(&Value::Bool(aliases)));
+    if wrap {
+        same_value(&root, get_str(&result, "overlay").unwrap(), &tus, "foo()", 2);
+    }
     if aliases {
-        alias_schedule(&root, &store, &result, &tus, &[("defs.h", IMPORT_F)], replay);
+        alias_schedule(&root, &store, &result, &tus, &[("defs.h", IMPORT_F)], wrap);
         return;
     }
     assert_eq!(get_u64(&result, "alias_count"), Some(0));
@@ -294,24 +286,11 @@ fn delayed_forwarder(replay: bool, aliases: bool) {
     let keys = creation(after, IMPORT_F);
     assert_eq!(creation(before, IMPORT_F), keys);
     bank(&store, first, &[]);
-    let image =
-        bank_with_state(&store, second, &keys, if replay { "stepped_back" } else { "banked" });
+    let image = bank(&store, second, &keys);
     import_offset(&store, &image, &root.join("src/defs.h"), IMPORT_F);
-    let published = if replay {
-        let [step] = rows(&result, "replays") else { panic!("{result:?}") };
-        assert!(rows(step, "dropped").iter().any(|row| {
-            let at = row.get("site").unwrap();
-            get_u64(row, "pass") == Some(2)
-                && get_str(at, "slot") == Some("After/2")
-                && get_str(at, "path").unwrap().ends_with("/defs.h")
-        }));
-        &[][..]
-    } else {
-        assert!(rows(&result, "replays").is_empty());
-        keys.as_slice()
-    };
-    provenance(&result, &[(2, published)]);
-    publication(&root, &store, &result, published, &tus, IMPORT_F);
+    assert!(rows(&result, "replays").is_empty());
+    provenance(&result, &[(2, &keys)]);
+    publication(&root, &store, &result, &keys, &tus, IMPORT_F);
 }
 
 #[test]
@@ -320,10 +299,82 @@ fn wp530_forwarder_origin_is_the_banked_pass_after_a_failed_attempt() {
     delayed_forwarder(false, true);
 }
 
+/// The second pass was stepped back before WP-610, and `f` stayed.
 #[test]
-fn wp530_replay_discards_the_second_pass_forwarder() {
+fn wp530_the_second_pass_forwarder_stays_beside_a_call_it_writes() {
     delayed_forwarder(true, false);
     delayed_forwarder(true, true);
+}
+
+#[test]
+fn wp530_replay_discards_the_second_pass_forwarder() {
+    let root = test_root("wp530-drop");
+    let declared = root.join("declared");
+    let (main, files) = KEYED;
+    let options = alias_options(&declared, "2", false);
+    let result = run_with_options(&root, "8", main, "stay legacy::Arg\n", &files, &options);
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let [first, second] = rows(&result, "passes") else { panic!("{result:?}") };
+    let keys = creation(&rounds_of(&result)[1], IMPORT_F);
+    bank(&store, first, &[]);
+    let image = bank_with_state(&store, second, &keys, "stepped_back");
+    import_offset(&store, &image, &root.join("src/defs.h"), IMPORT_F);
+    discarded(&result, "/defs.h");
+    provenance(&result, &[]);
+    publication(&root, &store, &result, &[], &["m.cpp", "b.cpp"], IMPORT_F);
+    same_value(&root, get_str(&result, "overlay").unwrap(), &["m.cpp", "b.cpp"], "foo()", 2);
+}
+
+/// One replay, which drops the forwarder of the second pass in `file`.
+fn discarded(result: &Value, file: &str) {
+    let [step] = rows(result, "replays") else { panic!("{result:?}") };
+    assert!(rows(step, "dropped").iter().any(|row| {
+        let at = row.get("site").unwrap();
+        get_u64(row, "pass") == Some(2)
+            && get_str(at, "slot") == Some("After/2")
+            && get_str(at, "path").unwrap().ends_with(file)
+    }));
+}
+
+/// The replay publishes the image of the first pass with the forwarder that
+/// this pass made. The new reader of ops.h moves the index of each spelling.
+#[test]
+fn wp530_replay_keeps_the_forwarder_of_the_first_pass() {
+    let root = test_root("wp530-keep");
+    let declared = root.join("declared");
+    let call = format!("#include \"ops.h\"\n{CALL}");
+    let (main, files) = KEYED;
+    let files = [&files[..], &[("a.cpp", &call), ("ops.h", OVERLOADS)]].concat();
+    let options = alias_options(&declared, "2", false);
+    let policy = "stay legacy::Arg\nstay legacy::T\n";
+    let result = run_with_options(&root, "8", main, policy, &files, &options);
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let [first, second] = rows(&result, "passes") else { panic!("{result:?}") };
+    let [before, after] = rounds_of(&result) else { panic!("{result:?}") };
+    let (kept, dropped) = (creation(before, IMPORT), creation(after, IMPORT_F));
+    let mut both = [&kept[..], &dropped].concat();
+    both.sort_unstable();
+    let one = bank(&store, first, &kept);
+    let two = bank_with_state(&store, second, &both, "stepped_back");
+    import_offset(&store, &two, &root.join("src/ops.h"), IMPORT);
+    discarded(&result, "/defs.h");
+    provenance(&result, &[(1, &kept)]);
+    publication(&root, &store, &result, &kept, &["m.cpp", "b.cpp", "a.cpp"], IMPORT);
+    let overlay = |id: &Digest| {
+        let raw = store.read_object(Object::Overlay, id).unwrap().unwrap();
+        Overlay::from_bytes(&raw).unwrap()
+    };
+    let (banked, published) = (overlay(&one.overlay), overlay(&id(&result, "overlay")));
+    assert!(!banked.spelling_roles.is_empty());
+    assert_eq!(banked.spellings, published.spellings);
+    assert_eq!(banked.spelling_roles, published.spelling_roles);
+    same_value(
+        &root,
+        get_str(&result, "overlay").unwrap(),
+        &["m.cpp", "b.cpp", "a.cpp"],
+        "foo() + sum()",
+        5,
+    );
 }
 
 const OVERLOADS: &str = "struct Base {};\n\
@@ -353,8 +404,8 @@ fn wp530_second_pass_rejects_a_changed_call_through_a_banked_forwarder() {
     provenance(&summary, &[(1, &keys)]);
     let file = root.join("src/b.cpp");
     let [first, second] = rows(&summary, "passes") else { panic!("{summary:?}") };
-    for (pass, state) in [(first, "banked"), (second, "stepped_back")] {
-        import_offset(&store, &bank_with_state(&store, pass, &keys, state), &file, IMPORT);
+    for pass in [first, second] {
+        import_offset(&store, &bank(&store, pass, &keys), &file, IMPORT);
     }
 
     let reader = rows(&summary, "units")
@@ -392,10 +443,12 @@ fn wp530_second_pass_rejects_a_changed_call_through_a_banked_forwarder() {
             && rows(&summary, "created_units").iter().any(|u| id(u, "unit") == id(pin, "key"))
     }));
     publication(&root, &store, &summary, &keys, &["m.cpp", "b.cpp"], IMPORT);
+    same_value(&root, get_str(&summary, "overlay").unwrap(), &["m.cpp", "b.cpp"], "sum()", 3);
 }
 
 // Each macro depends on the previous move. The two readers first agree
 // on h, then f, then g. The early reader needs its own unrelated import.
+// With aliases one pass makes all three, for two macros side by side.
 #[test]
 fn wp530_each_pass_banks_a_new_forwarder_and_keeps_the_earlier_ones() {
     each_pass(false);
@@ -406,25 +459,27 @@ fn each_pass(aliases: bool) {
     const IMPORT_G: &str = "namespace legacy { using ::acme::g; }";
     let root = test_root("wp530-each");
     let declared = root.join("declared");
-    let main = shared_reader("")
-        + "namespace legacy { struct Arg {}; }\n\
-           int foo() { legacy::Arg a; return g(&a); }\n\
-           int* bar() { legacy::Arg a; return f(&a); }\n";
+    let calls = "namespace legacy { struct Arg {}; }\n\
+                 int foo() { legacy::Arg a; return g(&a); }\n\
+                 int* bar() { legacy::Arg a; return f(&a); }\n";
     let defs = "namespace legacy { template<class T> int* f(T*){return nullptr;} }\n\
+                namespace legacy { template<class T> int* e(T*){return nullptr;} }\n\
                 namespace legacy { template<class T> int g(T*){return 0;} }\n";
-    let shared = "#define FUN ::legacy::f\nstatic int* use(){return FUN(legacy::h());}\n\
-                  #define LATE ::legacy::g\nstatic int two(){return LATE(legacy::f((int*)0));}\n";
+    let (main, second, shared) = if aliases {
+        let late = TWICE.replace("FUN", "LATE").replace("legacy::f", "legacy::g");
+        let shared = TWICE.replace("int use", "int* use") + &late.replace("use", "two");
+        (reader(FIRST, calls), reader("int h(); int k(...);", ""), shared)
+    } else {
+        let main = reader("struct Z; int k(Z); int k(Z, Z); int e(Z); int e(Z, Z);", calls);
+        let second = reader("int h(); int k(...); int f(...); int e(...);", "");
+        (main, second, chain(&[("LATE", "g")]))
+    };
     let summary = run_with_options(
         &root,
         "7",
         &main,
         "stay legacy::Arg\nstay legacy::T\n",
-        &[
-            ("b.cpp", &shared_reader("int h(); int f(int*);")),
-            ("shared.h", shared),
-            ("defs.h", defs),
-            ("early.cpp", ADL),
-        ],
+        &[("b.cpp", &second), ("shared.h", &shared), ("defs.h", defs), ("early.cpp", ADL)],
         &alias_options(&declared, "3", aliases),
     );
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
@@ -481,8 +536,7 @@ fn wp530_header_forwarder_keeps_spelling_indices_when_a_reader_is_added() {
     let passes = rows(&summary, "passes");
     assert_eq!(passes.len(), 2);
     for pass in passes {
-        let state = if get_u64(pass, "pass") == Some(1) { "banked" } else { "stepped_back" };
-        let image = bank_with_state(&store, pass, &keys, state);
+        let image = bank(&store, pass, &keys);
         import_offset(&store, &image, &root.join("src/defs.h"), IMPORT);
         let raw = store.read_object(Object::Overlay, &image.overlay).unwrap().unwrap();
         let overlay = Overlay::from_bytes(&raw).unwrap();
@@ -522,6 +576,7 @@ fn wp530_header_forwarder_keeps_spelling_indices_when_a_reader_is_added() {
         }
     }
     publication(&root, &store, &summary, &keys, &["m.cpp", "b.cpp"], IMPORT);
+    same_value(&root, get_str(&summary, "overlay").unwrap(), &["m.cpp", "b.cpp"], "sum()", 3);
 }
 
 // The macro holds f in legacy for one pass, so its dependent call needs
@@ -537,14 +592,10 @@ fn wp530_forwarder_moves_with_its_caller_and_retains_its_declared_keys() {
                 namespace legacy { template<class T> int f(T* x){return pick(*x);} }\n";
     let summary = run_with_options(
         &root,
-        "6",
-        &shared_reader(""),
+        "8",
+        &reader(FIRST, ""),
         "",
-        &[
-            ("b.cpp", &shared_reader("int h();")),
-            ("shared.h", "#define FUN ::legacy::f\nstatic int use(){return FUN(legacy::h());}\n"),
-            ("defs.h", defs),
-        ],
+        &[("b.cpp", &reader(SECOND, "")), ("shared.h", TWICE), ("defs.h", defs)],
         &["--site-ladders", "--passes", "2", "--declared", declared.to_str().unwrap()],
     );
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();

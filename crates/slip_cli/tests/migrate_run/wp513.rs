@@ -299,9 +299,9 @@ fn wp513_existing_file_offer_is_refuted_via_the_paste_invocation() {
     // contains exactly one edited argument in the pasting reader.
     let run = shared_paste("wp513-file-paste", "inline void EXPECT_EQ(int,int){}\n", false);
     let [site] = run.stringized()[..] else { panic!() };
-    assert_eq!(get_u64(site, "candidates"), Some(2));
+    assert_eq!(get_u64(site, "candidates"), Some(1));
     let ladder = report(&run.summary);
-    let [first, second, base, recheck] = rows(ladder, "blame") else { panic!("{ladder:?}") };
+    let [first, base, recheck] = rows(ladder, "blame") else { panic!("{ladder:?}") };
     let bad = rows(&run.summary, "units")
         .iter()
         .find(|u| get_str(u, "main_path").unwrap().ends_with("/b.cpp"))
@@ -320,27 +320,25 @@ fn wp513_existing_file_offer_is_refuted_via_the_paste_invocation() {
         .iter()
         .find(|s| s.get("lo") == site.get("lo") && s.get("path") == site.get("path"))
         .unwrap();
-    let [one, two, zero] = rows(final_site, "refutations") else { panic!("{final_site:?}") };
+    let [one, zero] = rows(final_site, "refutations") else { panic!("{final_site:?}") };
     assert_eq!(rows(site, "refutations"), std::slice::from_ref(one));
-    for (pass, vote, rung) in [(first, one, 1), (second, two, 2)] {
-        let counts = pass.get("counts").unwrap();
-        assert_eq!(get_u64(counts, "edited"), Some(1));
-        assert_eq!(get_u64(counts, "unattributed"), Some(0));
-        assert_eq!(get_u64(pass, "sites_refuted"), Some(1));
-        let failure = paste_diagnostic(pass, bad, site, &post);
-        assert_eq!(get_str(failure, "blame"), Some("edited"));
-        assert_eq!(failure.get("target"), Some(origin));
-        assert_eq!(get_str(failure.get("evidence").unwrap(), "via"), Some("expansion"));
-        assert_eq!(get_u64(vote, "rung"), Some(rung));
-        assert_eq!(vote.get("verify_round"), pass.get("verify_round"));
-        let entry = ledger
-            .iter()
-            .find(|e| {
-                e.get("site") == Some(origin) && e.get("verify_round") == pass.get("verify_round")
-            })
-            .unwrap();
-        assert_eq!(get_str(entry, "quality"), Some("root"));
-    }
+    let counts = first.get("counts").unwrap();
+    assert_eq!(get_u64(counts, "edited"), Some(1));
+    assert_eq!(get_u64(counts, "unattributed"), Some(0));
+    assert_eq!(get_u64(first, "sites_refuted"), Some(1));
+    let failure = paste_diagnostic(first, bad, site, &post);
+    assert_eq!(get_str(failure, "blame"), Some("edited"));
+    assert_eq!(failure.get("target"), Some(origin));
+    assert_eq!(get_str(failure.get("evidence").unwrap(), "via"), Some("expansion"));
+    assert_eq!(get_u64(one, "rung"), Some(1));
+    assert_eq!(one.get("verify_round"), first.get("verify_round"));
+    let entry = ledger
+        .iter()
+        .find(|e| {
+            e.get("site") == Some(origin) && e.get("verify_round") == first.get("verify_round")
+        })
+        .unwrap();
+    assert_eq!(get_str(entry, "quality"), Some("root"));
     assert_eq!(get_u64(zero, "rung"), Some(0));
     assert_eq!(zero.get("verify_round"), base.get("verify_round"));
     assert_eq!(get_str(pin, "repair"), Some("hard_pin"));

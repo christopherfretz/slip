@@ -37,7 +37,9 @@ pub(super) fn migrate(
     migrate_at("c++20", tag, main, extra, policy, options, define)
 }
 
-/// [`migrate_flags`] with `define` as `-D` for every unit.
+/// Migrate `main` and `extra` (`define` is `-D` for every unit), then
+/// build a program from the sources and one from the published image. Both
+/// must return the same value.
 pub(super) fn migrate_at(
     standard: &str,
     tag: &str,
@@ -47,13 +49,28 @@ pub(super) fn migrate_at(
     options: &[&str],
     define: Option<&str>,
 ) -> Run {
-    let flags = [Some(format!("-std={standard}")), define.map(|text| format!("-D{text}"))];
-    let flags: Vec<_> = flags.iter().flatten().map(String::as_str).collect();
-    migrate_flags(&flags, tag, main, extra, policy, options)
+    let (run, [before, after]) =
+        migrate_values(standard, tag, main, extra, policy, options, define);
+    assert_eq!(before.0, after.0, "{tag}: {}", run.patch);
+    run
 }
 
-/// Migrate `main` and `extra` (`flags` are those of every unit), then
-/// build a program from the sources and one from the published image.
+/// As [`migrate_at`], returning what each program returned and wrote.
+pub(super) fn migrate_values(
+    standard: &str,
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    options: &[&str],
+    define: Option<&str>,
+) -> (Run, [(i32, String); 2]) {
+    let flags = [Some(format!("-std={standard}")), define.map(|text| format!("-D{text}"))];
+    let flags: Vec<_> = flags.iter().flatten().map(String::as_str).collect();
+    values_with(&flags, tag, main, extra, policy, options)
+}
+
+/// As [`migrate_at`], with `flags` as those of every unit.
 pub(super) fn migrate_flags(
     flags: &[&str],
     tag: &str,
@@ -62,6 +79,19 @@ pub(super) fn migrate_flags(
     policy: &str,
     options: &[&str],
 ) -> Run {
+    let (run, [before, after]) = values_with(flags, tag, main, extra, policy, options);
+    assert_eq!(before.0, after.0, "{tag}: {}", run.patch);
+    run
+}
+
+fn values_with(
+    flags: &[&str],
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    options: &[&str],
+) -> (Run, [(i32, String); 2]) {
     let root = test_root(tag);
     let declared = root.join("declared.decl");
     let options: Vec<_> =
@@ -86,15 +116,15 @@ pub(super) fn migrate_flags(
     // Not written when nothing is published.
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     let published = (!patch.is_empty()).then(|| root.join("vfs.json"));
-    let codes = [("sources", None), ("image", published)].map(|(image, vfs)| {
+    let values = [("sources", None), ("image", published)].map(|(image, vfs)| {
         let out = build(vfs);
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{tag} {image}: {err}\n{patch}\n{summary:?}");
-        proc::program(root.join("prog")).status().unwrap().code().unwrap()
+        let out = proc::program(root.join("prog")).output().unwrap();
+        (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap())
     });
-    assert_eq!(codes[0], codes[1], "{tag}: {patch}");
     let declared = fs::read(declared).ok().map(|raw| Declared::from_bytes(&raw).unwrap());
-    Run { root, summary, patch, code: codes[0], declared }
+    (Run { root, summary, patch, code: values[0].0, declared }, values)
 }
 
 impl Run {

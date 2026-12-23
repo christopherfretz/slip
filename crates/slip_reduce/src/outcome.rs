@@ -396,6 +396,12 @@ pub(crate) fn chosen_range(
                     && v.notes.iter().any(|n| n.starts_with(b"stringized "))
             })
         })
+        .or_else(|| {
+            // A later spelling of a written argument is still that argument.
+            claims.iter().position(|(stance, _, v)| {
+                *stance == Stance::Replace && v.tiers & !tiers::T0 == tiers::T1
+            })
+        })
         .ok_or("a ladder spelling has no map record")?;
     let (_, _, mut val) = claims.into_iter().nth(index).ok_or("missing range record")?;
     val.subjects = ladder.subjects.iter().copied().collect();

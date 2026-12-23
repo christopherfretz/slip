@@ -16,6 +16,8 @@
 //!   `verified`, `unchanged`, `refused`, `clang_rejected`, and `verify_rejected`.
 //! - `--max-rounds 1` stops after round 1 with `stop_reason == "max_rounds"`.
 
+#[path = "../../../tests/common/built.rs"]
+mod built;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
@@ -2591,6 +2593,8 @@ mod wp511_alias;
 mod wp511_overloads;
 #[path = "migrate_run/wp513.rs"]
 mod wp513;
+#[path = "migrate_run/wp549.rs"]
+mod wp549;
 #[path = "migrate_run/wp571_judge.rs"]
 mod wp571_judge;
 #[path = "migrate_run/wp571_split.rs"]
@@ -2611,6 +2615,8 @@ mod wp584_operators;
 mod wp584_programs;
 #[path = "migrate_run/wp584_readers.rs"]
 mod wp584_readers;
+#[path = "migrate_run/wp603_proposals.rs"]
+mod wp603_proposals;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
@@ -2643,9 +2649,7 @@ fn wp343_publish_overlay(migrate_store: &Path, verify_store: &Path, ov_id: &Dige
     let ov = Overlay::from_bytes(&ov_bytes).unwrap();
     let vstore = Store::open(verify_store, Access::Exclusive).unwrap();
     for f in &ov.files {
-        if f.post.content != f.pre.content {
-            vstore.publish_blob(&mstore.read_blob(&f.post.content).unwrap().unwrap()).unwrap();
-        }
+        vstore.publish_blob(&mstore.read_blob(&f.post.content).unwrap().unwrap()).unwrap();
     }
     vstore.publish_object(Object::Overlay, &ov_bytes).unwrap();
 }
@@ -3420,6 +3424,12 @@ mod wp631_friend;
 mod derived_rows;
 #[path = "migrate_run/wp609_gate.rs"]
 mod wp609_gate;
+
+#[path = "migrate_run/wp610_keys.rs"]
+mod wp610_keys;
+
+#[path = "migrate_run/wp610_equal_texts.rs"]
+mod wp610_equal_texts;
 
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
