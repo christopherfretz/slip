@@ -1111,7 +1111,12 @@ fn overlay_walk(
                             relax,
                             unit.pp_record(),
                             &mut rows.sides,
-                            (params.declared.created(), &mut rows.created),
+                            (
+                                params.declared.created(),
+                                &mut rows.created,
+                                // Only a later pass needs these.
+                                observation.is_some().then_some(&mut rows.renamed),
+                            ),
                         ),
                         None => digest_post(input, &options, kept, relax, unit.pp_record()),
                     };

@@ -5,12 +5,14 @@ pub(super) mod driver;
 pub(super) use creations::Creations;
 use slip_model::declared::Declared;
 use slip_model::editset::ProvenanceSite;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::io;
 use std::sync::Arc;
 
 use slip_apply::Files;
 use slip_model::Overlay;
+use slip_model::edits::Piece;
 use slip_reduce::fold::Physical;
 use slip_reduce::ladder::{Insertion, Ladders, Range, Site};
 
@@ -72,9 +74,61 @@ pub(super) struct Bank {
     pub judged: Digest,
     declared: Declared,
     lines: slip_apply::LineCounts,
+    keys: FirstKeys,
+}
+
+/// The key in T(0) of an entity, by its key in the banked image, where the
+/// two differ. A pass writes the keys of its own input, and the final gate
+/// reads those of T(0).
+#[derive(Clone, Default)]
+struct FirstKeys(BTreeMap<Digest, Digest>);
+
+impl FirstKeys {
+    /// After a pass over `base` whose judgment read `renamed`, pairs of a
+    /// key in its image and the same entity's key in its input. Entities that
+    /// stay at a key where another one can arrive are in it too. A key that
+    /// two entities claim gets one that no entity has, so the final gate
+    /// refuses it.
+    fn after(base: Option<&Self>, renamed: &BTreeSet<(Digest, Digest)>) -> Self {
+        let mut keys = BTreeMap::new();
+        for &(key, before) in renamed {
+            let first = base.map_or(before, |b| b.of(before));
+            let claimed = keys.entry(key).or_insert(first);
+            if *claimed != first {
+                *claimed = slip_model::hash::tagged_digest("slip.first_key.none", &key.0);
+            }
+        }
+        // This pass left the other keys of an earlier one alone.
+        for (&key, &first) in base.iter().flat_map(|b| &b.0) {
+            keys.entry(key).or_insert(first);
+        }
+        keys.retain(|key, first| key != first);
+        Self(keys)
+    }
+
+    fn of(&self, key: Digest) -> Digest {
+        self.0.get(&key).copied().unwrap_or(key)
+    }
+
+    fn rewrite(&self, set: &mut EditSet) {
+        let edits = set.edits.iter_mut().flat_map(|e| &mut e.pieces);
+        for piece in edits.chain(set.insertions.edits.iter_mut().flat_map(|e| &mut e.pieces)) {
+            match piece {
+                Piece::Spelled { key, .. } | Piece::Identifier { key: Some(key), .. } => {
+                    *key = self.of(*key);
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 impl Bank {
+    /// The key in T(0) of the entity with `key` in this image.
+    pub fn first_key(&self, key: Digest) -> Digest {
+        self.keys.of(key)
+    }
+
     pub fn entries(&self) -> Vec<(&[u8], Arc<[u8]>)> {
         self.bytes.iter().map(|(p, b)| (p.as_slice(), Arc::clone(b))).collect()
     }
@@ -152,6 +206,11 @@ pub(super) fn compose(
         .collect();
     let empty = EditSet::original_image(next.plan, next.transform);
     let prior = base.map_or(&empty, |b| &b.flat);
+    let mut next = Cow::Borrowed(next);
+    if let Some(base) = base {
+        base.keys.rewrite(next.to_mut());
+    }
+    let next = &*next;
     let flat =
         slip_apply::flatten::flatten_with_rungs(prior, next, pass, &edits, &inserts, &DiskFiles)
             .map_err(|e| Failure::Input(format!("pass {pass} flatten: {e:?}")))?;
@@ -174,6 +233,7 @@ impl Bank {
         survey: u64,
         judged: Digest,
         lines: slip_apply::LineCounts,
+        renamed: &BTreeSet<(Digest, Digest)>,
     ) -> Result<Self> {
         let problem = |e| commands::store_failure(store.root(), &e);
         let flat_id = store.publish_object(Object::EditSet, &flat.to_bytes()).map_err(problem)?;
@@ -204,7 +264,9 @@ impl Bank {
                 .ok_or_else(|| Failure::Input("missing bank blob".into()))?;
             bytes.insert(file.path.clone(), Arc::from(blob));
         }
-        Ok(Self { id, flat, overlay, bytes, survey, judged, declared: declared.clone(), lines })
+        let keys = FirstKeys::after(base.map(|b| &b.keys), renamed);
+        let declared = declared.clone();
+        Ok(Self { id, flat, overlay, bytes, survey, judged, declared, lines, keys })
     }
 }
 
@@ -414,6 +476,8 @@ fn carry_obligations(
                 let Some((lo, hi)) = file.kept_post_range(s.lo, s.hi) else { continue };
                 s.lo = lo;
                 s.hi = hi;
+            } else {
+                s.key = bank.first_key(s.key);
             }
             s.file = overlay.find(path)? as u64;
             let mut ordinary = true;
@@ -459,6 +523,10 @@ fn carry_obligations(
                     continue;
                 };
                 h.hi = hi;
+            } else {
+                for member in &mut h.members {
+                    member.key = bank.first_key(member.key);
+                }
             }
             h.file = overlay.find(path)? as u64;
             overlay.heads.push(h);
@@ -748,7 +816,8 @@ impl Frame {
     ) -> Result<Declared> {
         let creations = self.creations.units();
         let original = self.stayed.union(unmoved).filter(|k| !creations.contains(k));
-        let original = original.copied().collect();
+        let first = |&k: &Digest| self.base.as_ref().map_or(k, |b| b.first_key(k));
+        let original = original.map(first).collect();
         let kept =
             crate::declare::cover_records::kept(store, survey, &original, self.declared.rules())?;
         let d = &self.declared;
@@ -1052,6 +1121,32 @@ mod tests {
                 assert!(f.stayed.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn wp610_a_key_goes_back_to_the_original_image_over_every_pass() {
+        let k = |n: u8| Digest([n; 32]);
+        let pass = |base: Option<&FirstKeys>, pairs: &[(u8, u8)]| {
+            FirstKeys::after(base, &pairs.iter().map(|&(a, b)| (k(a), k(b))).collect())
+        };
+        // 1 becomes 2, then 3. 5 becomes 6 in the first pass alone, and 7
+        // becomes 8 in the second.
+        let first = pass(None, &[(2, 1), (6, 5)]);
+        let second = pass(Some(&first), &[(3, 2), (8, 7)]);
+        assert_eq!([2, 6, 9].map(|n| first.of(k(n))), [1, 5, 9].map(k));
+        assert_eq!([3, 6, 8, 9].map(|n| second.of(k(n))), [1, 5, 7, 9].map(k));
+        // Two entities end at one key, the second time with one that was there
+        // before. Neither is it, now or after another pass.
+        for pairs in [[(6, 5), (6, 7)], [(9, 7), (9, 9)]] {
+            let shared = pass(None, &pairs);
+            let none = shared.of(k(pairs[0].0));
+            assert!((0..=u8::MAX).all(|n| none != k(n)));
+            assert_eq!(pass(Some(&shared), &[(4, pairs[0].0)]).of(k(4)), none);
+        }
+        // The one that was there before left in the same pass.
+        assert_eq!(pass(None, &[(9, 7), (8, 9)]).of(k(9)), k(7));
+        // Two readers which give one entity two names for its key agree.
+        assert_eq!(pass(Some(&first), &[(3, 1), (3, 2)]).of(k(3)), k(1));
     }
 
     #[test]

@@ -79,6 +79,8 @@ pub(crate) type Diagnostics = std::collections::BTreeMap<Digest, UnitEvidence>;
 pub(crate) struct Evidence {
     pub diagnosed: Diagnostics,
     pub created: std::collections::BTreeSet<(Digest, Digest)>,
+    /// As [`Placement::renamed`], over the readers.
+    pub renamed: std::collections::BTreeSet<(Digest, Digest)>,
     pub placement: std::collections::BTreeMap<Digest, bool>,
     pub missing: bool,
     /// The files each reader opened in the image, if the caller asks. A
