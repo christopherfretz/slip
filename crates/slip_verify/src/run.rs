@@ -341,82 +341,68 @@ fn tier_refusal(shard: &Shard) -> Option<String> {
 /// dropped nomination (`spec/migrate.md` §8; WP-250, WP-609). The gate, its
 /// repairs and the ladders' blame all read this.
 ///
-/// Definite is a `changed`, `removed` or `added` unit and a derived unit of
-/// an entity: `derived_changed`, `derived_only_pre` or `derived_only_post`.
-/// The front end instantiated it from a pattern that itself compares equal,
-/// so it is the only witness that a dependent use selects another entity,
-/// or that an instantiation that runs or is emitted without a call starts
-/// or stops. A `derived_changed` *lookup record* (an operand or a
-/// substitution unit, [`slip_model::digests::Unit::is_lookup_record`]) is
-/// evidence only: it says which names were looked up. A changed answer that
-/// matters gives an entity a row of its own.
+/// A definite finding says that something changed: a `changed`, `removed`
+/// or `added` unit, and a derived one: `derived_changed`, `derived_only_pre`
+/// or `derived_only_post`. The front end instantiated a derived unit from a
+/// pattern that itself compares equal, so it is the only witness that a
+/// dependent use selects another entity, or that an instantiation that runs
+/// or is emitted without a call starts or stops. No derived unit is left
+/// out: an operand or a substitution names what an answer was made of.
 ///
-/// An `indeterminate` unit is definite too, unless the outcome tier waived
-/// the rows of the shard (section 49): the digest does not cover it, so its
-/// meaning may have changed and nothing else says so. The judge that reads
-/// each reader by itself accepts none either. It is counted apart: a reader
-/// that saw no edit has the same row, and there it says nothing. A
-/// `derived_indeterminate` unit stays evidence.
+/// An indeterminate finding says that something was not recorded, which is
+/// evidence and no rejection: the image is published, and the summary names
+/// the reader as not verified. It is definite only where the part that was
+/// recorded differs ([`RECORDED_PART_COUNTER`]).
 struct Definite<'a> {
-    /// How many there are, listed or not, but for the next.
+    /// How many there are, listed or not.
     count: u64,
-    /// The `indeterminate` units that no tier waived.
-    unknown: u64,
     findings: &'a [Finding],
-    /// Whether an `indeterminate` unit is one.
-    indeterminate: bool,
-    /// The listed lookup records, by index, ascending.
-    records: &'a [u64],
+    /// Its indeterminate findings whose recorded part differs, listed or not.
+    recorded: u64,
+    /// Whether the shard's own tier waived its derived and indeterminate
+    /// findings (section 49). The tier alone, not the run's: an unparsed
+    /// reader elsewhere can void the run's outcome, and says nothing about
+    /// this shard.
+    waived: bool,
 }
 
 impl<'a> Definite<'a> {
-    /// A shard that does not say which rows are lookup records, or whose
-    /// marks and counters disagree, has none: every row is an entity's.
-    fn of(shard: Option<&'a Shard>, verdict: &'a Verdict, counts: &[u64; 8]) -> Self {
-        let n = |kind| counts[kind_index(kind)];
-        let derived = n(FindingKind::DerivedChanged);
-        let marks =
-            shard.and_then(|s| s.blame.as_ref()).map_or(&[][..], |b| b.lookup_records.as_slice());
-        let marked = marks.len() as u64;
-        let listed =
-            verdict.findings.iter().filter(|f| f.kind == FindingKind::DerivedChanged).count()
-                as u64;
-        let (records, exempt) = shard
-            .and_then(|s| counter(s, LOOKUP_RECORDS_COUNTER))
-            .filter(|&total| {
-                marked <= total && listed - marked.min(listed) <= derived.saturating_sub(total)
-            })
-            .map_or((&[][..], 0), |total| (marks, total.min(derived)));
-        let other = [
-            FindingKind::Changed,
-            FindingKind::Removed,
-            FindingKind::Added,
-            FindingKind::DerivedOnlyPre,
-            FindingKind::DerivedOnlyPost,
-        ];
-        // The tier alone, not the run's: an unparsed reader elsewhere can
-        // void the run's outcome, and says nothing about this shard.
-        let indeterminate = shard.is_none_or(|s| s.by_outcome.is_none());
-        let unknown = if indeterminate { n(FindingKind::Indeterminate) } else { 0 };
-        let count = other.into_iter().map(n).sum::<u64>() + (derived - exempt);
-        Self { count, unknown, findings: &verdict.findings, indeterminate, records }
+    fn of(shard: Option<&Shard>, verdict: &'a Verdict, counts: &[u64; 8]) -> Self {
+        let mut definite = Self {
+            count: 0,
+            findings: &verdict.findings,
+            recorded: shard.and_then(|s| counter(s, RECORDED_PART_COUNTER)).unwrap_or(0),
+            waived: shard.is_some_and(|s| s.by_outcome.is_some()),
+        };
+        if definite.waived {
+            definite.recorded = 0;
+        }
+        definite.count = BY_KIND
+            .into_iter()
+            .filter(|&(kind, _)| definite.holds(kind))
+            .map(|(kind, _)| counts[kind_index(kind)])
+            .sum::<u64>()
+            + definite.recorded;
+        definite
     }
 
     /// The listed ones.
     fn listed(&self) -> impl Iterator<Item = &'a Finding> + '_ {
-        (0u64..).zip(self.findings).filter(|(i, f)| self.holds(*i, f.kind)).map(|(_, f)| f)
+        let differs = |f: &&Finding| {
+            self.recorded > 0
+                && is_indeterminate(f.kind)
+                && f.pre.zip(f.post).is_some_and(|(pre, post)| pre != post)
+        };
+        self.findings.iter().filter(move |f| self.holds(f.kind) || differs(f))
     }
 
-    fn holds(&self, index: u64, kind: FindingKind) -> bool {
+    fn holds(&self, kind: FindingKind) -> bool {
         match kind {
-            FindingKind::Changed
-            | FindingKind::Removed
-            | FindingKind::Added
+            FindingKind::Changed | FindingKind::Removed | FindingKind::Added => true,
+            FindingKind::DerivedChanged
             | FindingKind::DerivedOnlyPre
-            | FindingKind::DerivedOnlyPost => true,
-            FindingKind::DerivedChanged => self.records.binary_search(&index).is_err(),
-            FindingKind::Indeterminate => self.indeterminate,
-            FindingKind::DerivedIndeterminate => false,
+            | FindingKind::DerivedOnlyPost => !self.waived,
+            FindingKind::Indeterminate | FindingKind::DerivedIndeterminate => false,
         }
     }
 }
@@ -863,8 +849,10 @@ struct NotVerified {
     listed: u64,
     /// Of `findings`, the definite ones ([`Definite`]; WP-250, WP-609).
     definite: u64,
-    /// The `indeterminate` ones that no tier waived ([`Definite`]).
-    unknown: u64,
+    /// Its indeterminate findings whose recorded part differs.
+    recorded: u64,
+    /// With D-1 verdicts, the listed indeterminate findings by cause.
+    causes: BTreeMap<String, u64>,
     /// Of `definite`, the differences on a nomination: a key whose every
     /// unit is a using-directive or a namespace alias (counter
     /// `verify.findings.nominations`). R1 checks a dropped pair separately.
@@ -1059,10 +1047,11 @@ pub const SITES_ACCEPTED_COUNTER: &str = "verify.sites.accepted";
 /// (`verify.sites.refused.<reason>`); written only when not 0.
 pub const SITES_REFUSED_PREFIX: &str = "verify.sites.refused.";
 
-/// §7.2 (WP-609): of a shard's `derived_changed` findings, those on a lookup
-/// record ([`slip_model::digests::Unit::is_lookup_record`]), listed or not;
-/// written only when not 0. The publication gate does not count them.
-pub const LOOKUP_RECORDS_COUNTER: &str = "verify.findings.lookup_records";
+/// §7.2 (WP-609): of a shard's indeterminate findings, those whose recorded
+/// part differs between the images
+/// ([`crate::compare::Comparison::recorded_part_differs`]), listed or not;
+/// written only when not 0.
+pub const RECORDED_PART_COUNTER: &str = "verify.findings.recorded_part_differs";
 
 /// §7.2 (WP-255): of the nominations, the findings of dropped nominations
 /// (`outcome::dropped_directives`) whose post-image directives Kiln answers
@@ -1991,7 +1980,8 @@ impl Report {
                 indeterminate: 0,
                 listed: 0,
                 definite: 0,
-                unknown: 0,
+                recorded: 0,
+                causes: BTreeMap::new(),
                 nominations: 0,
                 nominations_clear: 0,
                 consequence: 0,
@@ -2668,7 +2658,8 @@ impl Report {
             self.fold_read_only_cuts_affected(cuts, pending.then_some(index));
         }
         let (mut findings, mut indeterminate, mut listed) = (0, 0, 0);
-        let (mut definite, mut unknown) = (0, 0);
+        let (mut definite, mut recorded) = (0, 0);
+        let mut by_cause = BTreeMap::<String, u64>::new();
         let (mut nominations, mut nominations_clear) = (0, 0);
         let (mut kinds, mut tier_refused) = ([0; 8], None);
         let (mut consequence, mut consequence_only) = (0, false);
@@ -2692,7 +2683,8 @@ impl Report {
                 indeterminate = counts[kind_index(FindingKind::Indeterminate)]
                     + counts[kind_index(FindingKind::DerivedIndeterminate)];
                 listed = verdict.findings.len() as u64 + strict;
-                Definite { count: definite, unknown, .. } = Definite::of(ours, verdict, &counts);
+                let rejects = Definite::of(ours, verdict, &counts);
+                (definite, recorded) = (rejects.count, rejects.recorded);
                 kinds = counts;
                 tier_refused = ours.and_then(tier_refusal);
                 nominations = ours.and_then(|s| counter(s, NOMINATIONS_COUNTER)).unwrap_or(0);
@@ -2728,6 +2720,10 @@ impl Report {
                 }
                 for (f, cause) in verdict.findings.iter().zip(causes) {
                     if is_indeterminate(f.kind) {
+                        if self.migration_observers.is_some() {
+                            let name = cause.unwrap_or(migration::NO_CAUSE).to_owned();
+                            *by_cause.entry(name).or_default() += 1;
+                        }
                         let row = self.cause_rows.entry(cause.map(str::to_owned)).or_default();
                         if row.last != Some(index) {
                             row.observers += 1;
@@ -2782,7 +2778,8 @@ impl Report {
                 indeterminate,
                 listed,
                 definite,
-                unknown,
+                recorded,
+                causes: by_cause,
                 nominations,
                 nominations_clear,
                 not_waived,
@@ -2854,7 +2851,8 @@ impl Report {
                 indeterminate: 0,
                 listed: 0,
                 definite: 0,
-                unknown: 0,
+                recorded: 0,
+                causes: BTreeMap::new(),
                 nominations: 0,
                 nominations_clear: 0,
                 consequence: 0,
@@ -6251,45 +6249,30 @@ mod tests {
         }
     }
 
-    /// The gate's one predicate (WP-264, WP-609): a unit of the program and
-    /// a derived entity, changed, on one side only or not covered by the
-    /// digest, name their keys and count; a marked lookup record and a
-    /// `derived_indeterminate` unit do neither.
+    /// The gate's one predicate (WP-264, WP-609): a finding that says
+    /// something changed names its key and counts, an indeterminate one does
+    /// neither, and a derived one that the shard's own tier waived neither.
     #[test]
-    fn definite_findings_are_the_units_of_entities() {
+    fn definite_findings_say_that_something_changed() {
         let digest = |b: u8| Digest([b; 32]);
-        let kinds = [
-            (FindingKind::Changed, true),
-            (FindingKind::Removed, true),
-            (FindingKind::Added, true),
-            (FindingKind::DerivedChanged, true),
-            (FindingKind::Indeterminate, true),
-            (FindingKind::DerivedIndeterminate, false),
-            (FindingKind::DerivedOnlyPre, true),
-            (FindingKind::DerivedOnlyPost, true),
-        ];
-        for (kind, definite) in kinds {
+        for (kind, _) in BY_KIND {
+            let derived = matches!(
+                kind,
+                FindingKind::DerivedChanged
+                    | FindingKind::DerivedOnlyPre
+                    | FindingKind::DerivedOnlyPost
+            );
             let findings = [
                 finding(kind, Some(digest(1))),
-                finding(FindingKind::DerivedChanged, Some(digest(7))),
+                finding(FindingKind::Indeterminate, Some(digest(7))),
                 finding(FindingKind::DerivedIndeterminate, Some(digest(8))),
             ];
-            let marked = Definite {
-                count: 0,
-                unknown: 0,
-                findings: &findings,
-                indeterminate: true,
-                records: &[1],
-            };
-            let keys: Vec<_> = marked.listed().filter_map(|f| f.key).collect();
-            assert_eq!(keys, if definite { vec![digest(1)] } else { vec![] }, "{kind:?}");
-            // Without the marks the record counts as an entity.
-            let plain = Definite { records: &[], ..marked };
-            assert!(plain.listed().any(|f| f.key == Some(digest(7))), "{kind:?}");
-            // In the outcome tier only the indeterminate unit is accounted for.
-            let waived = Definite { indeterminate: false, records: &[1], ..plain };
-            let kept = definite && kind != FindingKind::Indeterminate;
-            assert_eq!(waived.listed().count(), usize::from(kept), "{kind:?}");
+            for waived in [false, true] {
+                let row = Definite { count: 0, findings: &findings, recorded: 0, waived };
+                let keys: Vec<_> = row.listed().filter_map(|f| f.key).collect();
+                let named = !(is_indeterminate(kind) || derived && waived);
+                assert_eq!(keys, if named { vec![digest(1)] } else { vec![] }, "{kind:?}");
+            }
         }
     }
 }

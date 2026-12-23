@@ -53,7 +53,6 @@ fn verdict(kind: VerdictKind, total: u64) -> Verdict {
 fn sample() -> Blame {
     Blame {
         attempts: Vec::new(),
-        lookup_records: Vec::new(),
         names: vec!["CallExpr".into(), "place/unswept".into(), "rows".into()],
         fields: vec![FindingName { finding: 0, name: 0 }, FindingName { finding: 1, name: 2 }],
         reasons: vec![FindingName { finding: 1, name: 1 }],
@@ -397,65 +396,6 @@ fn wp493_attempt_blame_requires_a_listed_reason_and_one_key() {
         if !rows.is_empty() {
             let mut s = base.clone();
             s.blame.as_mut().unwrap().attempts = rows;
-            assert!(s.validate().unwrap_err().contains(what));
-        }
-    }
-}
-
-/// Section 70 (`lookup_records`, WP-609): its bytes, both forms, and
-/// section 67 unchanged beside it; absent when there is none.
-#[test]
-fn lookup_records_round_trip_without_changing_section_67() {
-    let mut b = sample();
-    b.lookup_records.push(1);
-    let s = verify_shard(Some(b.clone()));
-    let bytes = s.to_bytes();
-    let r = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
-    assert_eq!(r.section(67).unwrap(), encode(&b));
-    assert_eq!(r.section(70).unwrap(), [1, 1]);
-    assert_eq!(Shard::from_bytes(&bytes).unwrap(), s);
-    let value = json::parse(dump(&bytes).unwrap().as_bytes()).unwrap();
-    let list = value.get("sections").unwrap().get("lookup_records").unwrap();
-    assert_eq!(list.as_array().unwrap(), [Value::Int(1)]);
-    assert_eq!(undump(&value).unwrap(), bytes);
-    assert_eq!(Shard::from_json(&value).unwrap(), s);
-    let without = verify_shard(Some(sample())).to_bytes();
-    let r = Reader::open(&without, Shard::KIND, Shard::VERSION).unwrap();
-    assert!(r.section(70).is_none());
-}
-
-/// Each entry names a listed `derived_changed` finding, once, in order: a
-/// mark on any other finding would take it out of the gate's rule.
-#[test]
-fn lookup_records_name_listed_derived_changes_only() {
-    let base = verify_shard(Some(sample()));
-    let bytes = base.to_bytes();
-    let reader = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
-    let not = "not a derived_changed finding";
-    for (rows, what) in [
-        (vec![], "empty lookup_records"),
-        (vec![1, 1], "not strictly ascending"),
-        (vec![0], not),
-        (vec![2], not),
-        (vec![9], not),
-        (vec![u64::MAX], not),
-    ] {
-        let mut wire = Writer::new(Shard::KIND, Shard::VERSION);
-        for id in reader.ids() {
-            wire.section(id, reader.section(id).unwrap());
-        }
-        let mut e = Encoder::new();
-        e.count(rows.len());
-        for &r in &rows {
-            e.uv(r);
-        }
-        let payload = e.into_bytes();
-        wire.section(70, &payload);
-        let err = Shard::from_bytes(&wire.finish()).unwrap_err();
-        assert!(err.what.contains(what), "{rows:?}: {err:?}");
-        if !rows.is_empty() {
-            let mut s = base.clone();
-            s.blame.as_mut().unwrap().lookup_records = rows;
             assert!(s.validate().unwrap_err().contains(what));
         }
     }

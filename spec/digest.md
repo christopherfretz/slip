@@ -415,18 +415,12 @@ only one parse has is not by itself a difference (`verify.md` says when it
 is reported): the reference that demanded it is in some unit, and that
 unit's digest differs, except where the demand is recorded in no unit (a
 substitution whose result is not kept, a candidate no longer considered).
-That unit can be a *lookup record*: an operand unit (§2.4) or a
-substitution unit (§2.5), which says what was looked up and is no entity.
-A changed lookup that matters gives an entity a row of its own: the entity
-that uses it, or the entity whose instantiation it starts or stops. The
-second is for code that runs or is emitted without being called: a dynamic
-initialiser, a destructor that is not trivial, a function with the
-attribute `used`, `constructor` or `destructor`, a definition another
-declaration can refer to. No unit both images have need differ for it. So
-a one-sided derived unit marked emitted unreferenced (§11) is a finding of
-its own (`verify.md` §4 step 3, WP-155), and the publication gate reads
-both kinds of entity row and not the lookup record (`migrate.md` §8,
-WP-609).
+Such a demand can start or stop an instantiation that runs or is emitted
+without being called: a dynamic initialiser, a destructor that is not
+trivial, a function with the attribute `used`, `constructor` or `destructor`,
+a definition another declaration can refer to. No unit both images have need
+differ for it. So a one-sided derived unit marked emitted unreferenced (§11)
+is a finding of its own (`verify.md` §4 step 3, WP-155).
 
 **A limit: names bound in a substitution whose expression is not kept**
 (WP-153; found by WP-139, `spec/landed/edits/WP-139.md` finding 3). A
@@ -475,7 +469,8 @@ it is referenced: a variable of static or thread storage duration whose
 initialiser or destructor runs, a function with the attribute
 `constructor`, `destructor` or `used`, or a definition that a declaration
 both images have refers to (§11, "The mark", rules 6 and 7). Such a demand
-is written in no unit but the operand or the substitution's own, so the argument of the paragraph above does not hold for it: the
+is written in no unit but the operand or the substitution's own, so the
+argument of the paragraph above does not hold for it: the
 derived units it made are on one side only and no unit both sides have
 differs. Since WP-155 such a definition's unit carries the mark
 emitted unreferenced (§11), and `spec/verify.md` §4 step 3 reports the
@@ -3461,8 +3456,7 @@ GroupClass  := declared = 0 | derived = 1 | tu = 2
 Unit        := key: digest, digest: digest, flags: uv      flags bit 0: indeterminate; bit 1: emitted
                                                              unreferenced (WP-155, below); bit 2: operand
                                                              unit (WP-156, below); bit 3: substitution
-                                                             attempt (WP-318); bit 4: substitution unit
-                                                             (WP-609, below); other bits must be 0
+                                                             attempt (WP-318); other bits must be 0
 ```
 
 For a determinate group `(class, file)` with non-empty alternates `alts`,
@@ -3567,15 +3561,6 @@ digest (`group_digest` drops bit 1 only), so the group digests of every
 group that holds an operand unit change; no unit digest changes. No
 baseline of scheme 3 is recorded since WP-163, so it shares the
 number 3. The supervisor confirms that at the merge.
-
-WP-609 adds flag bit 4, **substitution unit**, set on every unit of key
-kind `Substitution` (§2.5), whatever its outcome. Like bit 2 it is a
-function of the key, so no comparison of equal keys can differ by it, and
-it is in the group digest: the group digests of every group that holds a
-substitution unit change; no unit digest changes. A unit with bit 2 or
-bit 4 is a **lookup record**. No verdict reads bit 4; `spec/verify.md` §4
-step 3 "Lookup records" does. The scheme number stays: no unit digest of a
-recorded baseline changes, and none is recorded.
 
 WP-144 (`Declared.existing` and `Declared.existing_local`, §3.4) adds
 `existing: &'a [Digest]` and `existing_local: &'a [ExistingLocal]` to

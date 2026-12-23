@@ -1,10 +1,10 @@
-//! Derived rows at the publication gate (`docs/wp/WP-609.md`,
-//! `spec/migrate.md` §8, `spec/verify.md` §4 step 3 "Lookup records").
+//! Derived and indeterminate rows at the publication gate
+//! (`docs/wp/WP-609.md`, `spec/migrate.md` §8, `spec/verify.md` §4 step 3).
 //!
-//! A row the move changes on an entity, or that one image alone has,
-//! rejects its reader; a changed lookup record alone does not. The proof is
-//! the program: each one is compiled and run before the move and, when the
-//! run publishes a change of it, after.
+//! A row that says that something changed rejects its reader, on whatever unit
+//! it is, and so does a recorded part that differs. The proof is the program:
+//! each one is compiled and run before the move and, when the run publishes a
+//! change of it, after.
 //!
 //! The programs are the text files in `derived_rows/`. A program begins with
 //! `//== <name> <standard> <before> <after>`: its exit value before the move
@@ -211,6 +211,11 @@ fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
         ] {
             args.extend([flag.into(), path.into()]);
         }
+        for (file, _) in programs.iter().flat_map(|p| &p.files) {
+            if file.starts_with("../") {
+                args.extend(["--readonly".into(), src.join(file).into()]);
+            }
+        }
         let (code, out, err) = run_slip_env(&args, Some("1"));
         assert_eq!(code, 0, "{tag} {mode}: {out}\n{err}");
         let patch = fs::read_to_string(at("patch")).unwrap();
@@ -276,7 +281,7 @@ fn kept(p: &Program<'_>) -> bool {
     p.after == [None; 2]
 }
 
-/// The program is published and does what it did.
+/// The program is published and does what it did, in both modes.
 fn moved(p: &Program<'_>) -> bool {
     p.after == [Some(p.before); 2]
 }
@@ -286,24 +291,38 @@ fn changed(p: &Program<'_>) -> bool {
     !kept(p) && p.after.iter().flatten().all(|after| *after != p.before)
 }
 
+/// Some of the program stays, and nothing of it means anything else.
+fn lost(p: &Program<'_>) -> bool {
+    p.after.contains(&None) && p.after.iter().flatten().all(|after| *after == p.before)
+}
+
 #[test]
-fn a_row_on_an_entity_rejects() {
+fn a_changed_row_rejects() {
     check("entity", include_str!("derived_rows/entity.txt"), kept);
-}
-
-#[test]
-fn an_emitted_entity_of_one_image_rejects() {
     check("one-image", include_str!("derived_rows/one_image.txt"), kept);
-}
-
-#[test]
-fn an_indeterminate_entity_rejects() {
     check("indeterminate", include_str!("derived_rows/indeterminate.txt"), kept);
 }
 
+/// No unit is exempt: what a lookup found is a row like any other.
 #[test]
-fn changed_lookup_records_alone_do_not_reject() {
-    check("lookup", include_str!("derived_rows/lookup_records.txt"), moved);
+fn a_changed_row_of_an_operand_or_a_substitution_rejects() {
+    check("closures", include_str!("derived_rows/closures_in_types.txt"), kept);
+    let twins = |right: fn(&str) -> bool| {
+        move |p: &Program<'_>| if right(p.name) { moved(p) } else { kept(p) }
+    };
+    let fixture = include_str!("derived_rows/unevaluated_lambdas.txt");
+    check("lambdas", fixture, twins(|name| name.contains("_same_")));
+    let fixture = include_str!("derived_rows/lookup_places.txt");
+    check("places", fixture, twins(|name| name.starts_with("same_")));
+    let fixture = include_str!("derived_rows/strings.txt");
+    check("strings", fixture, twins(|name| name.starts_with("plain_")));
+}
+
+#[test]
+fn a_recorded_part_that_differs_rejects() {
+    check("recorded", include_str!("derived_rows/recorded_part_differs.txt"), |p| {
+        if p.name.starts_with("plain_") { moved(p) } else { kept(p) }
+    });
 }
 
 /// The row is on the unit WP-611 gives such a body (`spec/digest.md` §2.2);
@@ -332,32 +351,57 @@ fn programs_of_the_standard_library_keep_their_meaning_and_move() {
     check("library", include_str!("derived_rows/standard_library.txt"), moved);
 }
 
-/// What the rule costs: these programs would mean the same after the move.
 #[test]
-fn known_lost_moves() {
-    check("lost", include_str!("derived_rows/lost_moves.txt"), kept);
+fn a_constraint_that_is_satisfied_as_before_does_not_reject() {
+    check("lookup", include_str!("derived_rows/lookup_records.txt"), moved);
 }
 
-/// The part of that cost that WP-616 is to give back. When a cause is gone, its
-/// programs move: they then belong to `lookup_records.txt`.
+/// A program whose digest is not complete and equal where it is: published,
+/// and not verified. When a cause is gone, its line has to go as well.
 #[test]
-fn known_lost_moves_of_uncovered_entities() {
-    let fixture = include_str!("derived_rows/lost_indeterminate.txt");
-    check("lost-wp616", fixture, kept);
+fn a_unit_not_recorded_in_either_image_does_not_reject() {
+    let fixture = include_str!("derived_rows/published_not_verified.txt");
+    check("not-recorded", fixture, moved);
     let root = test_root("wp609-causes");
-    let programs = programs(fixture);
-    for p in programs.iter().filter(|p| !p.name.starts_with("control_")) {
+    for p in &programs(fixture) {
         assert!(!p.causes.is_empty(), "{}: no cause", p.name);
-        let causes = causes(&root, p);
-        println!("{}: {}: WP-616", p.name, causes.join(", "));
-        assert_eq!(causes, p.causes, "{}: WP-616 cures these", p.name);
+        assert_eq!(causes(&root, p), p.causes, "{}", p.name);
     }
 }
 
-/// Images that no row on an entity stops. A package that cures one moves its
-/// programs to the fixture of what then holds.
+#[test]
+fn an_order_unit_that_is_not_complete_does_not_reject() {
+    let fixture = include_str!("derived_rows/order_unit.txt");
+    check("order", fixture, moved);
+    let root = test_root("wp609-order-causes");
+    for p in programs(fixture).iter().filter(|p| p.name.starts_with("pragma_lib_")) {
+        assert_eq!(causes(&root, p), p.causes, "{}", p.name);
+    }
+}
+
+/// The value is equal by chance, and the image is refused all the same.
+#[test]
+fn a_call_that_resolves_to_another_function_rejects() {
+    check("other-callee", include_str!("derived_rows/other_callee.txt"), kept);
+}
+
+/// What the rule costs: these programs would mean the same after the move.
+#[test]
+fn known_lost_moves() {
+    check("lost-lookup", include_str!("derived_rows/lost_lookup_records.txt"), lost);
+    check("lost-string", include_str!("derived_rows/lost_string_constant.txt"), lost);
+    check("lost-recorded", include_str!("derived_rows/lost_recorded_part.txt"), lost);
+}
+
+/// A template that stays, and whose call finds a function that the destination
+/// already had: refused whether an instantiation chooses that function or not.
+#[test]
+fn a_template_outside_that_finds_more_is_refused() {
+    check("outside", include_str!("derived_rows/outside_same_name.txt"), kept);
+}
+
+/// Images that no row stops: the strings are a stated limit of verify.
 #[test]
 fn known_wrong_publications() {
-    check("wrong-wp616", include_str!("derived_rows/wrong_indeterminate.txt"), changed);
-    check("wrong", include_str!("derived_rows/wrong_known.txt"), changed);
+    check("documented", include_str!("derived_rows/documented_strings.txt"), changed);
 }

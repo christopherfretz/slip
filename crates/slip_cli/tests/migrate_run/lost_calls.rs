@@ -1,0 +1,306 @@
+//! With `--site-ladders` a dependent call, resolved by argument-dependent
+//! lookup where its template is instantiated, can choose another function or
+//! none: the call stays, and its function or its argument's type moves. The
+//! template as written compares equal. A `derived_changed` row on an
+//! instantiated entity says that it changed, and the publication gate rejects
+//! the image (WP-609).
+//!
+//! These are the wrong images of WP-620's measurement. All but one hold no
+//! `using enum`; that one has a twin without it.
+
+use super::wp438_judge::run_with_standard;
+use super::*;
+
+/// `E` stays and `hit` moves: nothing finds `hit` then.
+const ALONE: &str = "namespace legacy { namespace N { struct E { int v; }; \
+                     inline int hit(const E&) { return 1; } } }\n";
+/// `E` stays and `hit` moves: the base's `hit` is found then.
+const BASE: &str = "namespace N_base { struct B {}; \
+                    template <class T> int hit(const T&) { return 50; } }\n\
+                    namespace legacy { namespace N { struct E : N_base::B {}; \
+                    inline RESULT hit(const E&) { return 7; } } }\n";
+/// The two calls of `hit` are ambiguous until one of them moves.
+const AMBIGUOUS: &str = "namespace N_base { struct B {}; int hit(const B&, int); }\n\
+                         namespace legacy { namespace N { struct E : N_base::B {}; \
+                         inline int hit(const E&, long) { return 1; } } }\n";
+/// `E` and `k` move, `g` and `h` stay: the destination's `g` is found.
+const DESTINATION: &str = "#include \"dep/g.h\"\n\
+                           namespace legacy { namespace N { enum class E { a = 7 };\n\
+                           template <class T> constexpr int g(T, long) { return 7; }\n\
+                           template <class T> int h(T, int n = g(T(), 0)) { return n; } } }\n";
+const DESTINATION_G: &str = "template <class T, class = void> \
+                             constexpr int g(T, int) { return 50; }";
+
+const HIT: &str = "template <class T> concept C = requires (T t) { hit(t); };\n";
+const NESTED: &str = "template <class T> struct S { int h(auto) \
+                      requires (requires (T t) { hit(t); }) { return 1; } };\n\
+                      template <class T> concept K = requires (S<T> s) { s.h(1); };\n";
+const FAILS_FIRST: &str = "template <class T> concept C = \
+                           requires (T t) { typename T::nope; } || requires (T t) { hit(t); };\n";
+
+/// Name, what is declared outside, the program, and its value: 7, and 50 in
+/// the published image. `X` is the class `E`, `N` the program's name.
+#[allow(clippy::too_many_lines)]
+fn programs() -> Vec<(&'static str, String, String, &'static str)> {
+    let int = || BASE.replace("RESULT", "int");
+    let char = || BASE.replace("RESULT", "char");
+    let alone = || ALONE.to_owned();
+    let s = str::to_owned;
+    vec![
+        // Checks whose answer flips.
+        (
+            "adl_if",
+            alone(),
+            s("template <class T> int h(T t) \
+               { if constexpr (requires { hit(t); }) return 7; else return 50; }"),
+            "h(X{})",
+        ),
+        (
+            "adl_specialization",
+            alone(),
+            format!(
+                "{HIT}template <class T> struct S {{ static constexpr int v = 50; }};\n\
+                 template <C T> struct S<T> {{ static constexpr int v = 7; }};"
+            ),
+            "S<X>::v",
+        ),
+        (
+            "nested_array",
+            alone(),
+            format!("{NESTED}template <class T> struct V {{ char c[K<T> ? 7 : 50]; }};"),
+            "sizeof(V<X>)",
+        ),
+        (
+            "nested_if",
+            alone(),
+            format!(
+                "{NESTED}template <class T> int g() \
+                 {{ if constexpr (K<T>) return 7; else return 50; }}"
+            ),
+            "g<X>()",
+        ),
+        (
+            "nested_member",
+            alone(),
+            format!(
+                "{NESTED}template <class T> struct V \
+                 {{ static constexpr int v = K<T> ? 7 : 50; }};"
+            ),
+            "V<X>::v",
+        ),
+        (
+            "abbreviated_member",
+            alone(),
+            s("struct Z { template <class T> static int g(T t) { return h(t); }\n\
+               static int h(auto t) requires (requires { hit(t); }) { return 7; }\n\
+               static int h(...) { return 50; } };"),
+            "Z::g(X{})",
+        ),
+        (
+            "abbreviated_free",
+            alone(),
+            s("int h(auto t) requires (requires { hit(t); }) { return 7; }\n\
+               int h(...) { return 50; }\ntemplate <class T> int g(T t) { return h(t); }"),
+            "g(X{})",
+        ),
+        (
+            "abbreviated_not",
+            alone(),
+            s("int h(auto t) requires (!requires { hit(t); }) { return 50; }\n\
+               int h(...) { return 7; }\ntemplate <class T> int g(T t) { return h(t); }"),
+            "g(X{})",
+        ),
+        (
+            "defaulted_equality",
+            alone(),
+            s("template <class T> struct P { int v; bool operator<=>(const P&) const \
+               requires (requires (T t) { hit(t); }) = default; };\n\
+               template <class T> int g() \
+               { if constexpr (requires (P<T> p) { p == p; }) return 7; else return 50; }"),
+            "g<X>()",
+        ),
+        (
+            "constrained_lambda",
+            alone(),
+            s("template <class T> int g(T t) \
+               { auto l = [](auto u) requires (requires { hit(u); }) { return 7; };\n\
+               if constexpr (requires { l(t); }) return 7; else return 50; }"),
+            "g(X{})",
+        ),
+        (
+            "second_array",
+            alone(),
+            format!("{FAILS_FIRST}template <class T> struct V {{ char c[C<T> ? 7 : 50]; }};"),
+            "sizeof(V<X>)",
+        ),
+        (
+            "second_value",
+            alone(),
+            format!(
+                "{FAILS_FIRST}template <class T> struct V \
+                 {{ static constexpr int v = C<T> ? 7 : 50; }};"
+            ),
+            "V<X>::v",
+        ),
+        (
+            "second_overload",
+            alone(),
+            format!(
+                "{FAILS_FIRST}template <class T> requires C<T> int h(T) {{ return 7; }}\n\
+                 int h(...) {{ return 50; }}\ntemplate <class T> int g(T t) {{ return h(t); }}"
+            ),
+            "g(X{})",
+        ),
+        (
+            "second_not",
+            alone(),
+            s("template <class T> concept M = !requires (T t) { hit(t); };\n\
+               template <class T> concept C = M<T> || requires (T t) { typename T::nope; };\n\
+               template <class T> int g() { if constexpr (C<T>) return 50; else return 7; }"),
+            "g<X>()",
+        ),
+        (
+            "ambiguous",
+            s(AMBIGUOUS),
+            s("template <class T> concept C = requires (T t) { hit(t, 1); };\n\
+               template <class T> int g(T) { return C<T> ? 50 : 7; }"),
+            "g(X{})",
+        ),
+        // Checks whose answer stays: the call beside them chooses the base's.
+        (
+            "satisfied",
+            int(),
+            format!("{HIT}template <C T> int h(T t) {{ return hit(t); }}"),
+            "h(X{})",
+        ),
+        (
+            "satisfied_type",
+            char(),
+            format!("{HIT}template <C T> int h(T t) {{ return sizeof(hit(t)) == 1 ? 7 : 50; }}"),
+            "h(X{})",
+        ),
+        (
+            "unsatisfied",
+            int(),
+            s("template <class T> concept C = requires (T t) { hit(t); typename T::nope; };\n\
+               template <class T> int h(T t) \
+               { if constexpr (C<T>) return 50; else return hit(t); }"),
+            "h(X{})",
+        ),
+        (
+            "unsatisfied_first",
+            int(),
+            s("template <class T> concept P1 = requires (T t) { typename T::nope; hit(t); };\n\
+               template <class T> concept P2 = \
+               requires (T t) { typename T::nada; } || sizeof(hit(T{})) == 4;\n\
+               template <class T> int h(T t) \
+               { if constexpr (!P1<T> && P2<T>) return hit(t); else return 50; }"),
+            "h(X{})",
+        ),
+        (
+            "abbreviated_value",
+            int(),
+            s("template <class T> concept Any = true;\n\
+               template <class T> constexpr int sz(T t) { return sizeof(hit(t)); }\n\
+               template <class T> struct S \
+               { int h(Any auto) requires (sz(T{}) == 4) { return hit(T{}); } };"),
+            "S<X>().h(1)",
+        ),
+        (
+            "abbreviated_used",
+            int(),
+            s("int h(auto t) requires (requires { hit(t); }) { return hit(t); }"),
+            "h(X{})",
+        ),
+        (
+            "abbreviated_deduced",
+            char(),
+            s("auto h(auto t) requires (requires { hit(t); }) { return sizeof(hit(t)); }"),
+            "h(X{}) == 1 ? 7 : 50",
+        ),
+        // The argument's type moves: the enumerator through a `using enum`,
+        // and named.
+        (
+            "using_enum",
+            s(DESTINATION),
+            s("} namespace legacy { namespace N { \
+               template <class T> int k() { using enum E; return h(a); } } } namespace N {"),
+            "legacy::N::k<int>()",
+        ),
+        (
+            "enumerator",
+            s(DESTINATION),
+            s("} namespace legacy { namespace N { \
+               template <class T> int k() { return h(E::a); } } } namespace N {"),
+            "legacy::N::k<int>()",
+        ),
+    ]
+}
+
+/// What the program prints, a line `<name> <value>` for each program.
+fn printed(root: &Path, standard: &str, name: &str, vfs: bool) -> Vec<String> {
+    let src = root.join("src");
+    let program = root.join(name);
+    let mut clang = oracle::oracle().link();
+    clang.arg("-w").arg(format!("-std={standard}")).arg("-I").arg(&src);
+    if vfs {
+        clang.arg("-ivfsoverlay").arg(root.join("vfs.json"));
+    }
+    clang.arg(src.join("m.cpp"));
+    for (name, ..) in programs() {
+        clang.arg(src.join(format!("{name}.cpp")));
+    }
+    let out = clang.arg("-o").arg(&program).output().unwrap();
+    assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+    let out = proc::program(program).output().unwrap();
+    String::from_utf8(out.stdout).unwrap().lines().map(str::to_owned).collect()
+}
+
+/// One migration of all programs, a file each, at each standard.
+#[test]
+fn a_staying_call_that_finds_another_function_is_refused() {
+    let programs = programs();
+    let mut main = "extern \"C\" int printf(const char *, ...);\n".to_owned();
+    let (mut calls, mut policy, mut destination) = (String::new(), String::new(), String::new());
+    let mut files = Vec::new();
+    for (name, outside, body, value) in &programs {
+        let text =
+            format!("{outside}namespace N {{\n{body}\nint value() {{ return {value}; }}\n}}\n")
+                .replace('X', "legacy::N::E")
+                .replace('N', name);
+        files.push((format!("{name}.cpp"), text));
+        writeln!(main, "namespace {name} {{ int value(); }}").unwrap();
+        writeln!(calls, "printf(\"{name} %d\\n\", {name}::value());").unwrap();
+        if outside == DESTINATION {
+            writeln!(destination, "namespace acme {{ namespace {name} {{ {DESTINATION_G} }} }}")
+                .unwrap();
+        } else {
+            writeln!(policy, "stay legacy::{name}::E").unwrap();
+        }
+    }
+    write!(main, "int main() {{\n{calls}}}\n").unwrap();
+    files.push(("dep/g.h".to_owned(), destination));
+    let files: Vec<_> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+    let all = |value: i32| -> Vec<String> {
+        programs.iter().map(|(name, ..)| format!("{name} {value}")).collect()
+    };
+    for standard in ["c++20", "c++23"] {
+        let root = test_root(&format!("lost-calls-{standard}"));
+        let options = ["--site-ladders"];
+        let summary = run_with_standard(&root, "20", &main, &policy, &files, &options, standard);
+        assert_eq!(printed(&root, standard, "pre", false), all(7), "{standard}");
+        assert_eq!(printed(&root, standard, "post", true), all(7), "{standard}: {summary:?}");
+        // Not a run that proposed nothing: the gate rejected every image, or
+        // the judge pinned the function that the call lost.
+        let census = summary.get("stayer_census").unwrap();
+        let rows = census.get("rows").and_then(Value::as_array).unwrap();
+        let text = |row: &Value, key: &str| row.get(key).unwrap().as_str().unwrap().to_owned();
+        for (name, ..) in &programs {
+            let stopped = rows.iter().any(|row| {
+                text(row, "name").starts_with(&format!("legacy::{name}::"))
+                    && ["S6:pin", "S8:verify_rejected"].contains(&text(row, "rule").as_str())
+            });
+            assert!(stopped, "{standard}, {name}: {rows:?}");
+        }
+    }
+}

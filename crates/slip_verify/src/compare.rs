@@ -398,10 +398,11 @@ pub struct Comparison {
     /// finding; only step 5's R4 reads it ([`crate::outcome::by_outcome`]).
     /// [`verdict`] does not read it.
     pub indeterminate_attempts: Vec<Digest>,
-    /// The keys of the `derived_changed` findings whose every unit is a
-    /// lookup record ([`Unit::is_lookup_record`]), ascending (WP-609).
-    /// [`verdict`] does not read it; the publication gate does.
-    pub lookup_records: Vec<Digest>,
+    /// The indeterminate findings whose recorded part differs (WP-609): the
+    /// key has indeterminate units in both images and each image has a
+    /// digest among them that the other has not. The publication gate reads
+    /// it; [`verdict`] does not.
+    pub recorded_part_differs: u64,
 }
 
 /// First failed check of an attempt, read only after the decision.
@@ -470,7 +471,7 @@ pub enum CompareError {
     /// The unit list is not strictly ascending by `(key, digest)` (unsorted,
     /// or two units with one key and digest, whatever their flags).
     UnitsNotAscending { class: GroupClass, file: Vec<u8>, post: bool },
-    /// A unit has a flag bit that `digest.md` §11 does not define set.
+    /// A unit has a flag bit other than bit 0 set (`digest.md` §11).
     BadFlags { class: GroupClass, file: Vec<u8>, post: bool },
     /// `count` is not the length of the unit list.
     CountMismatch { class: GroupClass, file: Vec<u8>, post: bool },
@@ -598,8 +599,6 @@ struct Occ<'a> {
     operand: bool,
     /// The unit records a failed or rejected substitution attempt (WP-318).
     substitution_attempt: bool,
-    /// The unit is a lookup record (flag bits 2 and 4, WP-609).
-    lookup_record: bool,
     class: GroupClass,
     file: &'a [u8],
     /// The group's unit list is not the same in both of the images given
@@ -629,7 +628,6 @@ impl<'a> Multisets<'a> {
             emitted: u.is_emitted(),
             operand: u.is_operand(),
             substitution_attempt: u.is_substitution_attempt(),
-            lookup_record: u.is_lookup_record(),
             class,
             file,
             differs,
@@ -929,6 +927,21 @@ fn indeterminate(kind: FindingKind, key: Digest, p: &[Occ<'_>], q: &[Occ<'_>]) -
         name: String::new(),
         location: None,
     }
+}
+
+/// Whether the recorded parts of a key's indeterminate units differ
+/// (WP-609): each image has one the other has not. What the walk cannot
+/// record it writes as a constant, so equal digests say that all it did
+/// record is equal, and different ones that something recorded is not. A
+/// key with an indeterminate unit in one image only says neither: there is
+/// nothing to compare with, or only a unit without the gap.
+fn recorded_differs(p: &[Occ<'_>], q: &[Occ<'_>]) -> bool {
+    let flagged = |run: &[Occ<'_>]| -> Vec<Digest> {
+        run.iter().filter(|o| o.indeterminate).map(|o| o.digest).collect()
+    };
+    let (p, q) = (flagged(p), flagged(q));
+    let lacks = |a: &[Digest], b: &[Digest]| a.iter().any(|d| !b.contains(d));
+    lacks(&p, &q) && lacks(&q, &p)
 }
 
 /// §4 over the unit lists of the groups given: the groups of `G` from each
@@ -1288,6 +1301,7 @@ pub fn compare_groups_full(
     // The keys step 4 gave `changed` (or that `changed` prevented),
     // ascending: step 3 does not count them.
     let mut step4: Vec<Digest> = Vec::new();
+    let mut recorded_part_differs = 0u64;
 
     // §4 steps 1, 2, 2r and 4, over D.
     runs(
@@ -1301,6 +1315,7 @@ pub fn compare_groups_full(
             // Step 1: an indeterminate unit on either side; no exemption applies.
             if pk.iter().chain(qk).any(|o| o.indeterminate) {
                 findings.push(indeterminate(FindingKind::Indeterminate, key, pk, qk));
+                recorded_part_differs += u64::from(recorded_differs(pk, qk));
                 return;
             }
             // Step 2, on the differences.
@@ -1394,6 +1409,7 @@ pub fn compare_groups_full(
         &mut one_sided_derived,
         &mut unproven,
         &mut lost,
+        &mut recorded_part_differs,
     )?;
     if let Some(cx) = relaxed
         && !(attempts.is_empty() && lost.is_empty())
@@ -1489,16 +1505,6 @@ pub fn compare_groups_full(
         }
     }
     unproven.sort_unstable_by_key(|&(key, _)| key);
-    let mut lookup_records: Vec<Digest> = findings
-        .iter()
-        .filter(|f| f.kind == FindingKind::DerivedChanged)
-        .filter_map(|f| f.key)
-        .filter(|&key| {
-            let (pk, qk) = derived_runs(key);
-            !(pk.is_empty() && qk.is_empty()) && pk.iter().chain(qk).all(|o| o.lookup_record)
-        })
-        .collect();
-    lookup_records.sort_unstable();
 
     findings.sort_by(|a, b| (a.kind.rank(), &a.file, a.key).cmp(&(b.kind.rank(), &b.file, b.key)));
     one_sided_derived.sort_by(|a, b| (a.side, &a.file, a.key).cmp(&(b.side, &b.file, b.key)));
@@ -1519,7 +1525,7 @@ pub fn compare_groups_full(
         relaxed_stats,
         unproven,
         indeterminate_attempts,
-        lookup_records,
+        recorded_part_differs,
     })
 }
 
@@ -1590,6 +1596,7 @@ fn compare_derived(
     one_sided_derived: &mut Vec<OneSidedDerived>,
     unproven: &mut Vec<(Digest, Unproven)>,
     lost: &mut Vec<Digest>,
+    recorded_part_differs: &mut u64,
 ) -> Result<(u64, u64, u64), CompareError> {
     let (mut only_pre, mut only_post) = (0u64, 0u64);
     let mut operands_one_sided = 0u64;
@@ -1601,6 +1608,7 @@ fn compare_derived(
         // An indeterminate unit on either side, also on one side only.
         if pk.iter().chain(qk).any(|o| o.indeterminate) {
             findings.push(indeterminate(FindingKind::DerivedIndeterminate, key, pk, qk));
+            *recorded_part_differs += u64::from(recorded_differs(pk, qk));
             // WP-299 requires a namespace rule to list a one-sided
             // indeterminate failed attempt for step 5's R4. The finding stays.
             if relaxed.is_some_and(|cx| cx.has_namespace_rule)
@@ -1910,7 +1918,7 @@ pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: 
         relaxed_stats: _,
         unproven: _,
         indeterminate_attempts: _,
-        lookup_records: _,
+        recorded_part_differs: _,
     } = comparison;
     let total = findings.len() as u64;
     let kind = if findings.is_empty() { VerdictKind::Verified } else { VerdictKind::Mismatch };

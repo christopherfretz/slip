@@ -5,11 +5,11 @@
 //! subjects, or the reader is frozen, and the run plans again. A reader
 //! with no usable pre-image cannot be read: it is frozen before the others
 //! are checked, never published unchecked. Ownership and ordinary spelling
-//! failures refute their exact subjects. An indeterminate unit outside the
-//! outcome tier is definite. Indeterminate derived units, residue findings
-//! and changed lookup records are evidence, reported and not gated on
-//! ordinary images. A strict rollback also withdraws unverified readers and
-//! rechecks the remaining writes.
+//! failures refute their exact subjects. Indeterminate and residue findings
+//! are evidence, not gated on ordinary images: such a reader is published,
+//! and the summary names it as not verified with the causes. A strict
+//! rollback also withdraws unverified readers and rechecks the remaining
+//! writes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -25,7 +25,7 @@ use slip_model::migrate::StaySetPart;
 use slip_model::overlay::Overlay;
 use slip_reduce::fold::FrozenMapFailure;
 use slip_verify::run::Report;
-use slip_verify::run::migration::{JudgeInput, MigrationReport, MigrationTier};
+use slip_verify::run::migration::{JudgeInput, MigrationReport, MigrationTier, ReaderFindings};
 
 use super::judge::{Basis, Driver, FIRST_JUDGE_ROUND};
 use super::{commands, head_obligations, kept_spellings};
@@ -113,6 +113,15 @@ pub(super) struct Verdict {
     /// Retain the exact readers for a strict rollback. An ordinary image
     /// reports their count without withdrawing them.
     pub unverified: BTreeSet<Digest>,
+    /// Why each rejected or unverified reader is not verified.
+    pub why: BTreeMap<Digest, Why>,
+}
+
+/// What verify says of a reader it did not accept (WP-609).
+#[derive(Clone, Debug, Default)]
+pub(super) struct Why {
+    pub reasons: BTreeSet<&'static str>,
+    pub findings: ReaderFindings,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -267,13 +276,24 @@ pub(super) fn verdict_of(
             (observer, Rejection { points, files, units })
         })
         .collect();
-    let unverified = checked
+    let unverified: BTreeSet<Digest> = checked
         .observers
         .iter()
         .filter(|row| row.tier == MigrationTier::Unverified)
         .filter(|row| !rejected.contains_key(&row.observer))
         .filter(|row| !no_pre_image.contains(&row.observer))
         .map(|row| row.observer)
+        .collect();
+    let mut found = report.migration_reader_findings();
+    let why = checked
+        .observers
+        .iter()
+        .filter(|row| rejected.contains_key(&row.observer) || unverified.contains(&row.observer))
+        .map(|row| {
+            let reasons = row.reasons.iter().map(|reason| reason.name()).collect();
+            let findings = found.remove(&row.observer).unwrap_or_default();
+            (row.observer, Why { reasons, findings })
+        })
         .collect();
     let (missing, complete) = report.migration_coverage();
     Verdict {
@@ -286,6 +306,7 @@ pub(super) fn verdict_of(
         rejected,
         nomination_only: definite.nomination_only,
         unverified,
+        why,
     }
 }
 

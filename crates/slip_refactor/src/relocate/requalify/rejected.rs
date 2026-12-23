@@ -49,6 +49,33 @@ codes! {
     // spell()
     /// The pieces would not lex as written where they stand (`spliced`).
     SpliceJoinsTokens = "splice_joins_tokens",
+    /// Kiln refuses any respelling of the name: a qualifier or destructor name
+    /// after `.` or `->` on a type-dependent object, looked up in the object's
+    /// class at instantiation (`RequalReason::DependentMemberQualifier`).
+    DependentMemberQualifier = "dependent_member_qualifier",
+    /// No requalification session to ask whether the name may be respelled.
+    RequalNoSession = "requal_no_session",
+    /// Kiln gives the name no owner: what it finds depends on a template
+    /// argument (`RequalReason::DependentName`).
+    RequalDependentName = "requal_dependent_name",
+    /// Kiln gives the name no owner: it finds the name of a class inside that
+    /// class or a class derived from it (`RequalReason::InjectedClassName`).
+    RequalInjectedClassName = "requal_injected_class_name",
+    /// Kiln gives the name no owner: its lookup is unresolved, ambiguous or not
+    /// recorded exactly (`RequalReason::NoEvidence`).
+    RequalNoEvidence = "requal_no_evidence",
+    /// Kiln gives the name no owner: it finds no member of a namespace
+    /// (`RequalReason::NotNamespaceMember`).
+    RequalNotNamespaceMember = "requal_not_namespace_member",
+    /// Kiln gives the name no owner: a friend declaration introduces what it
+    /// names (`RequalReason::FriendDeclares`).
+    RequalFriendDeclares = "requal_friend_declares",
+    /// Kiln gives the name no owner: it is a declarator-id of no namespace
+    /// member (`RequalReason::DeclaratorId`).
+    RequalDeclaratorId = "requal_declarator_id",
+    /// Kiln did not answer for the name: the unit or the session cannot be
+    /// asked, or the answer belongs to another query.
+    RequalUnanswered = "requal_unanswered",
     // pieces_of()
     /// The written chain and the classifier's qualifier sets differ in length.
     QualifierCountMismatch = "qualifier_count_mismatch",

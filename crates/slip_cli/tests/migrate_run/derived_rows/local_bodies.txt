@@ -263,6 +263,20 @@ template<class F> struct K { static int go() { return F{}(0); } };
 using A = K<decltype([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; })>;
 int g() { return A::go(); }
 int main() { return g(); }
+//== type_dtor_20 c++20 7 -
+namespace llvm::msys { namespace type_dtor_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace type_dtor_20 { int f(const msys::type_dtor_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::type_dtor_20::E;
+struct M0 { int v; constexpr M0() : v(7) { } };
+int g() { return decltype([](int) { struct L { ~L() = default; }; L l; return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }){}(0); }
+int main() { return g(); }
+//== type_dtor_23 c++23 7 -
+namespace llvm::msys { namespace type_dtor_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace type_dtor_23 { int f(const msys::type_dtor_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::type_dtor_23::E;
+struct M0 { int v; constexpr M0() : v(7) { } };
+int g() { return decltype([](int) { struct L { ~L() = default; }; L l; return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }){}(0); }
+int main() { return g(); }
 //== control_local_bodies c++20 7 7
 namespace llvm::msys { namespace control_local_bodies { struct E { int v; }; } }
 namespace llvm::sys { namespace control_local_bodies { inline int seven(const msys::control_local_bodies::E& e) { return e.v; } } }

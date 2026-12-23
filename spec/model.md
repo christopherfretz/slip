@@ -698,7 +698,6 @@ the same bytes.
 | 66 | causes | no | `Causes` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §4 step 5 "Causes" and "What was not waived", §7.1): `{ names: list<str>, findings: list<{ finding: uv, cause: uv }>, not_waived: list<{ rule: str, cause: str, kind: str, keys: uv }> }`: `names` strictly ascending, each 1 to 4096 bytes and named by some entry of `findings`; `findings` strictly ascending by `finding`, each an index of the verdict's `findings` whose finding is `indeterminate` or `derived_indeterminate` with a key, its `cause` an index of `names`; `not_waived` strictly ascending by `(rule, cause, kind)`, `rule` one of `inputs`, `r1` to `r5`, each string 1 to 4096 bytes, `keys` not 0, empty beside `by_outcome` (49); not both lists empty; phase `verify`, status `ok`, verdict `mismatch`; informational (no verdict and no state reads it) |
 | 67 | blame | no | `Blame` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §4 step 3 "Why an attempt is unproven", §4 step 5 "Blame", §7.1): `{ names: list<str>, fields: list<{ finding: uv, name: uv }>, reasons: list<{ finding: uv, name: uv }>, classes: list<{ class: str, keys: uv }> }`: `names` strictly ascending, each 1 to 4096 bytes and named by some entry of `fields` or `reasons`; `fields` strictly ascending by `finding`, each an index of the verdict's `findings` whose finding is determinate (not `indeterminate` or `derived_indeterminate`) with a key, its `name` an index of `names`; `reasons` the same, each finding `derived_changed`; `classes` not empty, strictly ascending by `class`, each `class` 1 to 4096 bytes and `keys` not 0; phase `verify`, status `ok`, verdict `mismatch`; informational (no verdict and no state reads it) |
 | 68 | one_sided_derived | no | `OneSidedDerivedSection` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §4 step 3, §5.2 step 6, §7.1): `{ entries: list<{ side: OneSidedSide (only_pre = 0 \| only_post = 1), key: digest, file: bytes, name: str, site_file: bytes, line: uv, column: uv }> }`: `entries` non-empty, strictly ascending by `(side, file, key)`; each `name` at most 4096 bytes; `line` and `column` both 0 or both non-zero; count of `only_pre` entries at most `Verdict.only_pre` and count of `only_post` entries at most `Verdict.only_post`; phase `verify`, status `ok`, verdict `verified` or `mismatch`; informational (no verdict and no state reads it) |
-| 70 | lookup_records | no | `list<uv>` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §4 step 3 "Lookup records", [WP-609](landed/model/WP-609.md)): the listed findings on a lookup record: strictly ascending, each an index of the verdict's `findings` whose finding is `derived_changed`; present only with `blame` (67) and not empty; no verdict and no state reads it, the publication gate does (`migrate.md` §8) |
 
 ```
 Phase   := map = 1 | verify = 2
@@ -739,7 +738,7 @@ took section 47 for `cmdline_skipped`; WP-220 fix round 2 took section 48
 for `rule_use` (29 retired); WP-385 took section 50 for `incomplete`; WP-294
 took section 39 for `token_homes`; WP-477 took section 52 for
 `pending_sites`; section 64 (ignorable,
-`>= FIRST_IGNORABLE`) is `read_only_cuts`, 65 `made_by`, 66 `causes`, 67 `blame`, 68 `one_sided_derived`, 69 `attempt_blame` and 70 `lookup_records`).
+`>= FIRST_IGNORABLE`) is `read_only_cuts`, 65 `made_by`, 66 `causes`, 67 `blame` and 68 `one_sided_derived`).
 Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154,
@@ -748,7 +747,7 @@ package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 follow-up), 48 by WP-220 (fix round 2) and 39 by WP-294, plus 52 by WP-477 as critical sections, and 64 by the read-only includer diagnostic
 (`read_only_cuts`), 65 by WP-254 (`made_by`), 66 by the cause census of
 the outcome tier (`causes`), 67 by the blame detail of the verify report
-(`blame`, WP-287), 68 by the one-sided derived key diagnostic (`one_sided_derived`) and 70 by WP-609 (`lookup_records`) as ignorable sections (an older reader skips one without
+(`blame`, WP-287) and 68 by the one-sided derived key diagnostic (`one_sided_derived`) as ignorable sections (an older reader skips one without
 refusing the shard, while a reader that knows the section validates its
 invariants as for any known section), without a change of the
 shard's version: a reader that predates a critical section refuses a shard that has it,
@@ -1958,7 +1957,7 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
   `"rule_use"` (48), `"by_outcome"` (49), `"incomplete"` (50),
   `"pending_sites"` (52, a digest string), `"read_only_cuts"` (64, ignorable), `"made_by"` (65,
   ignorable), `"causes"` (66, ignorable), `"blame"` (67, ignorable),
-  `"one_sided_derived"` (68, ignorable), `"lookup_records"` (70, ignorable). Their members are
+  `"one_sided_derived"` (68, ignorable). Their members are
   named as the fields of `digest.md` §11, `verify.md` §6 and §9.1,
   `edits.md` §4, and §8.6–§8.11 (`Finding.where` is `"where"`), in field
   order, all required. A group's members are `"class"`, `"file"`,

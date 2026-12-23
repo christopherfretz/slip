@@ -946,8 +946,10 @@ fn signature(w: &mut Walk<'_>, d: DeclId, params: bool, out: &mut Vec<Op>) {
                 scan_nns(w, q, out, 0);
             }
         }
-        // `using enum Q<sizeof(make(x))>::E;`: Kiln keeps the enumeration
-        // only; the qualifier's names are the ledger's (L3, L4).
+        // `using enum Q<sizeof(make(x))>::E;`: the qualifier
+        // (`Ast::decl_qualifier`) is read into the own-spelling list
+        // (`own_spelling::using_enum`), not here; its names are the
+        // ledger's (L3, L4).
         DeclKind::UsingEnum => {}
         // A template's head and pattern are read below; a parameter's by
         // its template's head ([`head`]).
@@ -1590,6 +1592,27 @@ fn target<'w>(w: &'w mut Walk<'_>) -> &'w mut Vec<Op> {
 pub(crate) fn unkept_destructor_type(w: &mut Walk<'_>) {
     if collecting(w) && w.ast.written_refs.is_on() {
         target(w).push(Op::Unkept(crate::own_spelling::DESTRUCTOR_NAME));
+    }
+}
+
+/// Refuse a `using enum` without a name's row, a splice, in the operand
+/// unit, as [`unkept_destructor_type`] does. An instantiation's copy has no
+/// row of its own: it stands at the name of the one it was made from, so
+/// the rows are asked by that place.
+pub(crate) fn unnamed_using_enum(w: &mut Walk<'_>, d: DeclId) {
+    let ast = w.ast;
+    if !collecting(w) || !ast.written_refs.is_on() {
+        return;
+    }
+    let named = w.local.named_using_enums.get_or_insert_with(|| {
+        ast.written_refs
+            .iter()
+            .filter(|(_, r)| r.role == RefRole::UsingDecl)
+            .filter_map(|(_, r)| Some(ast.decls.get(r.enclosing?).loc()))
+            .collect()
+    });
+    if !named.contains(&ast.decls.get(d).loc()) {
+        target(w).push(Op::Unkept(crate::own_spelling::USING_ENUM));
     }
 }
 
@@ -3898,10 +3921,8 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
                 // `sizeof(S_n)` reads `S_n`, whose extent the replay of the
                 // exception specification (`noexcept(sizeof(q::W<S_n>) ==
                 // 1)`) re-opens and records a miss in.
-                // WP-609 sets flag bit 4 on each substitution unit, and a
-                // group digest covers the flags. The next source has none.
-                "5f67cdb09611589b77273b5064a25db7704f41b0120ada597ac660b938bea0d0",
-                "33e040c0db15a91eb27db3fe535d34c34af4210ecb689e4fa20d54ffc50a6458",
+                "1e00f305d4b96e293a70ed09127ea91027ef68b80e41a0936c232bf89a4407b2",
+                "3cae9305d3d279e571b0eba0b4da1281472c26fac866ba7c25792d6a5ad7fc5a",
             ),
             (
                 "friend specialisation rows",
