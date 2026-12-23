@@ -2704,6 +2704,10 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
   leading `::`. Targets containing `#`, `\r`, `\n`, or NUL, and malformed `@…`
   targets, are rejected by `Policy::validate` (and therefore by `BasisRoot`
   binary and JSON decoders).
+  A pass after the first (`--passes`) looks the key up in its own input. If an
+  earlier pass changed the key, the target names nothing there and the pass is
+  abandoned (`policy_names_nothing`): the policy holds, and what that pass and
+  the later ones would have moved stays. `stay <name>` is not affected.
 - Duplicate `(directive, target)` entries, unknown directives and missing
   targets are parse errors naming the 1-based line number.
 - Parsed entries are sorted canonically by `(kind, target)`, the kinds in

@@ -624,9 +624,31 @@ pub(super) struct Frame {
     pub stayed: BTreeSet<Digest>,
 }
 
-/// The movers of the earlier passes moved too. Those of `reported` that are
-/// local to a file have the keys of the input of its pass, `last`.
-pub(super) fn include_movers(reported: &mut FoldOutput, prior: &FoldOutput, last: &Frame) {
+/// The movers of the earlier passes moved too. `prior` has the keys of
+/// T(0), and `reported` those of the input of its pass, `last`. A stayer
+/// of T(0) keeps its key, also if a declaration of the run got the same one.
+pub(super) fn include_movers(
+    reported: &mut FoldOutput,
+    prior: &FoldOutput,
+    last: &Frame,
+    pinned_by: &mut BTreeMap<Digest, BTreeSet<String>>,
+) {
+    let stayed = |key: &Digest| prior.stayer_units.binary_search(key).is_ok();
+    let first = |key: Digest| if stayed(&key) { key } else { last.first(key) };
+    for side in [&mut reported.mover_units, &mut reported.stayer_units] {
+        for key in side.iter_mut() {
+            let first = first(*key);
+            if first != *key
+                && let Some(classes) = pinned_by.get(key).cloned()
+            {
+                pinned_by.entry(first).or_default().extend(classes);
+            }
+            *key = first;
+        }
+        side.sort_unstable();
+    }
+    reported.stay_why.iter_mut().for_each(|w| w.key = first(w.key));
+    reported.stay_why.sort_unstable_by_key(|w| w.key);
     reported.mover_units.extend(&prior.mover_units);
     reported.mover_units.sort_unstable();
     reported.mover_units.dedup();
@@ -946,7 +968,7 @@ impl Frame {
         let Some(declared) = reconcile(pass, attempt, reason)? else {
             return Ok(self.previous());
         };
-        let movers = self.movers.difference(&unmoved).copied().collect();
+        let movers = self.movers.difference(&unmoved).map(|&k| self.first(k)).collect();
         Ok(Some(Repair { set: flat, image, lines, declared, movers }))
     }
 }
@@ -1013,7 +1035,9 @@ pub(super) fn replay(
             event.push(("abandoned".into(), Value::Str(reason)));
         }
         let Some(mut candidate) = rebuilt else { break };
-        candidate.movers.extend(frames.iter().take(pass as usize - 1).flat_map(|f| &f.movers));
+        for f in frames.iter().take(pass as usize - 1) {
+            candidate.movers.extend(f.movers.iter().map(|&k| f.first(k)));
+        }
         *checked = gate(basis, &candidate.image, &candidate.declared, driver, err)?;
         log.sweeps += 1;
         if checked.clean {
@@ -1162,8 +1186,24 @@ mod tests {
         let file = b"/m.cpp".to_vec();
         reported.local_movers.insert((NEW, file.clone()));
         let prior = fold_with_movers(&[]);
-        include_movers(&mut reported, &prior, &frames[1]);
+        include_movers(&mut reported, &prior, &frames[1], &mut BTreeMap::new());
         assert_eq!(reported.local_movers, BTreeSet::from([(F, file)]));
+
+        let mut prior = fold_with_movers(&[]);
+        for (stayed, key) in [(vec![], F), (vec![NEW], NEW)] {
+            prior.stayer_units = stayed;
+            let mut reported = fold_with_movers(&[]);
+            reported.stayer_units = vec![NEW];
+            let mut pins = BTreeMap::from([(NEW, BTreeSet::from(["judge".to_owned()]))]);
+            include_movers(&mut reported, &prior, &frames[1], &mut pins);
+            assert_eq!(reported.stayer_units, [key]);
+            assert!(pins.contains_key(&key));
+        }
+        // Each pass moved a declaration of F. It is one mover.
+        let prior = fold_with_movers(&[F]);
+        let mut reported = fold_with_movers(&[NEW]);
+        include_movers(&mut reported, &prior, &frames[1], &mut BTreeMap::new());
+        assert_eq!(reported.mover_units, [F]);
     }
 
     #[test]
@@ -1176,7 +1216,7 @@ mod tests {
         let mut prior = super::super::issues::tests::fold_with_movers(&[F]);
         prior.local_movers.insert((F, b"/m.cpp".to_vec()));
         let mut reported = reported;
-        include_movers(&mut reported, &prior, &frame());
+        include_movers(&mut reported, &prior, &frame(), &mut BTreeMap::new());
         assert_eq!(reported.mover_units, [F, G]);
         assert_eq!(image_movers(&reported, &[]).local_movers, prior.local_movers);
     }

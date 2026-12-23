@@ -4,6 +4,7 @@
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::rows;
 use super::*;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The second pass moves `f` and leaves a forwarder, for `foo` finds `f` by
 /// the argument that stays. `Key` moved in the first pass and is in the key
@@ -68,23 +69,36 @@ struct Program {
     main: String,
     other: String,
     more: Option<&'static str>,
+    policy: &'static str,
 }
 
 /// Two passes: `h` and `Arg`, then `f`.
 fn two() -> Program {
     let (main, other) = (reader("", MAIN), reader("int h();", OTHER));
-    Program { defs: F.into(), shared: USE, main, other, more: None }
+    Program { defs: F.into(), shared: USE, main, other, more: None, policy: "" }
 }
 
 /// The state of each pass and the published patch. The program returns
 /// `value` before and after.
 fn run(name: &str, standard: &str, program: &Program, value: i32) -> (Vec<String>, String) {
+    let (summary, patch) = run_passes(name, standard, program, value, &["4"]);
+    let passes = rows(&summary, "passes").iter();
+    (passes.map(|pass| get_str(pass, "state").unwrap().to_owned()).collect(), patch)
+}
+
+fn run_passes(
+    name: &str,
+    standard: &str,
+    program: &Program,
+    value: i32,
+    passes: &[&str],
+) -> (Value, String) {
     let root = test_root(&format!("wp610-{name}-{standard}"));
-    let Program { defs, shared, main, other, more } = program;
+    let Program { defs, shared, main, other, more, policy } = program;
     let mut extra = vec![("defs.h", &**defs), ("shared.h", *shared), ("b.cpp", other)];
     extra.extend(more.map(|text| ("c.cpp", text)));
-    let options = ["--site-ladders", "--passes", "4"];
-    let summary = run_with_standard(&root, "10", main, "", &extra, &options, standard);
+    let options = [&["--site-ladders", "--passes"], passes].concat();
+    let summary = run_with_standard(&root, "10", main, policy, &extra, &options, standard);
     let units = ["m.cpp", "b.cpp", "c.cpp"].map(|unit| root.join("src").join(unit));
     for image in [false, true] {
         let mut clang = oracle::oracle().link();
@@ -97,9 +111,10 @@ fn run(name: &str, standard: &str, program: &Program, value: i32) -> (Vec<String
         let code = proc::program(root.join("prog")).status().unwrap().code();
         assert_eq!(code, Some(value), "{name} {standard} image {image}");
     }
-    let passes = rows(&summary, "passes").iter();
-    let states = passes.map(|pass| get_str(pass, "state").unwrap().to_owned()).collect();
-    (states, fs::read_to_string(root.join("final.patch")).unwrap())
+    // A unit that a later pass moved is counted by its key in the sources.
+    let census = summary.get("stayer_census").unwrap();
+    assert_eq!(get_u64(census, "unexplained"), Some(0), "{name} {standard} {census:?}");
+    (summary, fs::read_to_string(root.join("final.patch")).unwrap())
 }
 
 #[test]
@@ -134,6 +149,7 @@ int main(){ return sub::one() * 40 + sub::two() * 10 + sub::three() + other(); }
         main: reader("", main),
         other: reader("int h(); int f(int*);", other),
         more: None,
+        policy: "",
     };
     for standard in STANDARDS {
         let (states, patch) = run("three", standard, &program, 84);
@@ -141,6 +157,136 @@ int main(){ return sub::one() * 40 + sub::two() * 10 + sub::three() + other(); }
         for name in ["#define FUN ::acme::f", "#define GUN ::acme::g"] {
             assert!(patch.contains(&format!("+{name}\n")), "{patch}");
         }
+    }
+}
+
+/// The macro writes the namespace and its argument the name.
+#[test]
+fn wp610_a_second_pass_moves_a_name_from_a_macro_argument() {
+    let shared = "#define FUN(n) ::legacy::n
+static int use(){ return FUN(f)(legacy::h()); }\n";
+    for standard in STANDARDS {
+        let (states, patch) = run("argument", standard, &Program { shared, ..two() }, 57);
+        assert_eq!(states, ["banked", "banked", "no_advance"], "{standard}");
+        assert!(patch.contains("+#define FUN(n) ::acme::n\n"), "{patch}");
+    }
+}
+
+/// The reported movers, and the name and rule of each stayer by its key.
+fn sides(summary: &Value) -> (BTreeSet<&str>, BTreeMap<&str, (&str, &str)>) {
+    let movers = rows(summary.get("sides").unwrap(), "movers");
+    let movers: BTreeSet<_> = movers.iter().map(|key| key.as_str().unwrap()).collect();
+    let census = summary.get("stayer_census").unwrap();
+    let field = |row, name| get_str(row, name).unwrap();
+    let stayers: BTreeMap<_, _> = rows(census, "rows")
+        .iter()
+        .map(|row| (field(row, "key"), (field(row, "name"), field(row, "rule"))))
+        .collect();
+    assert_eq!(get_u64(census, "movers"), Some(movers.len() as u64));
+    assert_eq!(get_u64(census, "stayers"), Some(stayers.len() as u64));
+    (movers, stayers)
+}
+
+/// A run with one pass gives the keys in the sources. `f` moves in the second
+/// pass, whose input has another key for it.
+#[test]
+fn wp610_the_summary_counts_a_mover_of_a_later_pass_by_its_original_key() {
+    for standard in STANDARDS {
+        let (one, _) = run_passes("one-pass", standard, &two(), 57, &["1"]);
+        let (first, stayers) = sides(&one);
+        assert_eq!(first.len(), 2, "{first:?}");
+        let names: Vec<_> = stayers.values().map(|(name, _)| *name).collect();
+        assert_eq!(names, ["legacy::f"], "{standard}");
+        let (both, patch) = run_passes("two-passes", standard, &two(), 57, &["4"]);
+        let (movers, left) = sides(&both);
+        assert!(left.is_empty(), "{standard} {left:?}");
+        assert_eq!(movers, &first | &stayers.keys().copied().collect(), "{standard}");
+        assert!(patch.contains("+#define FUN ::acme::f\n"), "{patch}");
+    }
+}
+
+/// The key of `g` changes in the first pass. Only `f` moves in the second,
+/// for `::acme::g` in the macro would call the function that `acme` has.
+#[test]
+fn wp610_the_summary_keeps_the_rule_of_a_stayer_whose_key_changed() {
+    let shared = "#define FUN ::legacy::f
+#define GUN ::legacy::g
+static int two(){ return GUN(legacy::h()); }
+static int use(){ return FUN(legacy::h()) + two() - 3; }\n";
+    let alone = "--no-old-spelling-aliases";
+    let defs = format!(
+        "{F}namespace legacy {{ template<class T> int g(T*, Arg* a = nullptr){{ return 3; }} }}
+namespace acme {{ inline int g(int*){{ return 9; }} }}\n"
+    );
+    let program = Program { defs, shared, ..two() };
+    for standard in STANDARDS {
+        let (one, _) = run_passes("one-stays", standard, &program, 57, &["1", alone]);
+        let (_, before) = sides(&one);
+        let (all, patch) = run_passes("g-stays", standard, &program, 57, &["4", alone]);
+        let (movers, stayers) = sides(&all);
+        assert!(patch.contains("+#define FUN ::acme::f\n"), "{patch}");
+        assert!(!patch.contains("+#define GUN"), "{patch}");
+        assert_eq!(movers.len(), 3, "{standard} {movers:?}");
+        let [(key, row)] = stayers.iter().collect::<Vec<_>>()[..] else { panic!("{stayers:?}") };
+        assert_eq!(*row, ("legacy::g", "S6:pin"), "{standard}");
+        assert_eq!(before.get(key), Some(row), "{standard} {before:?}");
+    }
+}
+
+/// The third pass moves `g` and `one`, whose keys the first one changed. The
+/// call in `foo` needs `g` where it was, so the last gate refuses the image
+/// and the run undoes the move of `g` alone.
+#[test]
+fn wp610_a_replay_keeps_a_mover_beside_the_one_it_undoes() {
+    let defs = "namespace legacy { struct Key { int v; }; }
+namespace legacy { template<class T> int* f(T*){ return nullptr; } }
+namespace legacy { template<class T> int g(T*, Key* k = nullptr){ return 2; } }
+namespace legacy { template<class T> int one(T*, Key* k = nullptr){ return 3; } }\n";
+    let shared = "#define FUN ::legacy::f
+static int* use(){ return FUN(legacy::h()); }
+#define GUN ::legacy::g
+static int two(){ return GUN(legacy::f((int*)0)); }
+#define ONE ::legacy::one
+static int also(){ return ONE(legacy::f((int*)0)); }\n";
+    let main = "namespace legacy { struct Arg {}; }
+int foo(){ legacy::Arg a; return g(&a); }
+int main(){ return foo() * 10 + sub::also(); }\n";
+    let program = Program {
+        defs: defs.into(),
+        shared,
+        main: reader("", main),
+        other: reader("int h(); int f(int*);", ""),
+        more: None,
+        policy: "stay legacy::Arg\n",
+    };
+    let alone = "--no-old-spelling-aliases";
+    for standard in STANDARDS {
+        let (summary, patch) = run_passes("beside", standard, &program, 23, &["4", alone]);
+        let field = |name, key| -> Vec<_> {
+            rows(&summary, name).iter().map(|row| get_str(row, key).unwrap()).collect()
+        };
+        assert_eq!(field("passes", "state"), ["banked", "banked", "banked", "no_advance"]);
+        assert_eq!(field("replays", "action"), ["step_back", "step_back"], "{standard}");
+        assert!(patch.contains("+#define ONE ::acme::one\n"), "{patch}");
+        assert!(!patch.contains("+#define GUN"), "{patch}");
+        let (movers, stayers) = sides(&summary);
+        assert_eq!(movers.len(), 4, "{standard} {movers:?}");
+        let names: BTreeSet<_> = stayers.into_values().collect();
+        let expected = [("legacy::Arg", "S3:policy"), ("legacy::g", "S6:pin")];
+        assert_eq!(names, BTreeSet::from(expected), "{standard}");
+    }
+}
+
+/// An entity that is local to a file is known by its key and the file.
+#[test]
+fn wp610_a_static_function_of_a_later_pass_is_a_mover() {
+    let program = Program { defs: F.replace("int f(", "static int f("), ..two() };
+    for standard in STANDARDS {
+        let (summary, patch) = run_passes("static", standard, &program, 57, &["3"]);
+        assert!(patch.contains("+#define FUN ::acme::f\n"), "{patch}");
+        let (movers, stayers) = sides(&summary);
+        assert_eq!(stayers, BTreeMap::new(), "{standard}");
+        assert_eq!(movers.len(), 3, "{standard} {movers:?}");
     }
 }
 
@@ -155,9 +301,39 @@ static int use(){ return FUN(legacy::h()); }
 static int more(){ int x = 0; return legacy::loc(&x); }\n";
     let program = Program { defs: format!("{F}{loc}"), shared, ..two() };
     for standard in STANDARDS {
-        let (states, patch) = run("local", standard, &program, 57);
+        let (summary, patch) = run_passes("local", standard, &program, 57, &["3"]);
+        let states: Vec<_> =
+            rows(&summary, "passes").iter().map(|p| get_str(p, "state").unwrap()).collect();
         assert_eq!(states, ["banked", "banked", "no_advance"], "{standard}");
         assert!(patch.contains("+#define FUN ::acme::f\n"), "{patch}");
+        let (movers, stayers) = sides(&summary);
+        assert_eq!(movers.len(), 3, "{standard} {movers:?}");
+        let names: Vec<_> = stayers.into_values().collect();
+        assert_eq!(names, [("legacy::(anonymous namespace)::loc", "S6:pin")], "{standard}");
+    }
+}
+
+/// A policy line with a key names an entity of the sources. The first pass
+/// changes the key of `f`, so the second has no entity for the line. It is
+/// abandoned, and nothing moves against the policy.
+#[test]
+fn wp610_limit_a_policy_by_key_ends_the_passes_when_the_key_changes() {
+    const KEY: &str = "d390d5bb6737ca6acb3ef37e16b49dcf9d8732a0e025e9c640549c7bdebea113";
+    let by_key = "stay @d390d5bb6737ca6acb3ef37e16b49dcf9d8732a0e025e9c640549c7bdebea113\n";
+    for standard in STANDARDS {
+        for (policy, state) in [(by_key, "abandoned"), ("stay legacy::f\n", "no_advance")] {
+            let program = Program { policy, ..two() };
+            let (summary, patch) = run_passes("policy", standard, &program, 57, &["3"]);
+            let [first, second] = rows(&summary, "passes") else { panic!("{summary:?}") };
+            let states = [first, second].map(|p| get_str(p, "state").unwrap());
+            assert_eq!(states, ["banked", state], "{standard}");
+            let cause = get_str(second, "cause").unwrap_or_default();
+            assert_eq!(cause == "policy_names_nothing", state == "abandoned", "{cause}");
+            assert!(patch.contains("namespace legacy { template<class T> int f("), "{patch}");
+            let (movers, stayers) = sides(&summary);
+            assert_eq!(movers.len(), 2, "{standard} {movers:?}");
+            assert_eq!(stayers, BTreeMap::from([(KEY, ("legacy::f", "S3:policy"))]), "{standard}");
+        }
     }
 }
 
