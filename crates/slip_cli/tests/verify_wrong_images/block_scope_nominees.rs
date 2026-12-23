@@ -9,7 +9,7 @@ use std::fs;
 
 use super::{Run, case_scratch::Scratch, common, oracle, path_str, proc, run};
 
-const MOVES: &str = "relocate llvm => mason\n";
+const MOVES: &str = "relocate llvm => :: mason\n";
 
 /// Read-only in every image: it opens the destination too.
 const DEP: &str = "#pragma once\nnamespace mason { struct Dep { int v; }; \
@@ -52,7 +52,11 @@ const CXX17: &[Form] = &[
     ("constructor", "struct $ { int v; $() : v([] !()) { } };", "$().v"),
     ("default_argument", "inline int $(int x = [] !()) { return x; }", "$()"),
     ("default_argument_of_template", "template<class T> int $(T, int x = [] !()) { return x; }", "$(1)"),
-    ("bound", "inline int $() { char a[([] !())]; return sizeof a; }", "$()"),
+    ("generic_in_initialiser", "struct $ { int v = [](auto) !(1); };", "$().v"),
+    ("generic_in_initialiser_of_template", "template<class T> struct $ { int v = [](auto) !(1); };", "$<int>().v"),
+    ("generic_in_default_argument", "inline int $(int x = [](auto) !(1)) { return x; }", "$()"),
+    ("generic_in_generic", "inline int $() { return [](auto x) { return [](auto) !(x); }(1); }", "$()"),
+    ("generic_in_local_class", "inline int $() { struct L { int m() { return [](auto) !(1); } }; return L{}.m(); }", "$()"),
 ];
 
 /// Forms of C++20 and C++23.
@@ -62,6 +66,7 @@ const CXX23: &[Form] = &[
     ("template_lambda", "inline int $() { return []<class T>(T) !(1); }", "$()"),
     ("default_template_argument", "template<auto L = [] !> int $() { return L(); }", "$()"),
     ("concept", "template<class T> concept $_c = ([] !() == V); template<class T> int $(T) { return $_c<T> ? V : 1; }", "$(1)"),
+    ("generic_in_concept", "template<class T> concept $_c = ([](auto) !(1) == V);", "V"),
     ("constraint", "template<class T> requires ([] !() >= V) int $(T) { return V; }", "$(1)"),
     ("consteval_if", "constexpr int $() { if consteval ! else { return V; } }", "$()"),
     ("consteval_function", "consteval int $() !", "$()"),
@@ -69,6 +74,7 @@ const CXX23: &[Form] = &[
     ("deduced_object", "struct $ { template<class S> int m(this S) ! };", "$().m()"),
     ("static_call", "inline int $() { return [] static !(); }", "$()"),
     ("decltype_lambda", "using $_l = decltype([] !); inline int $() { return $_l{}(); }", "$()"),
+    ("generic_decltype", "using $_l = decltype([](auto) !); inline int $() { return $_l{}(1); }", "$()"),
     ("coroutine", "inline Task $_t() { co_return [] !(); } inline int $() { return $_t().v; }", "$()"),
     ("coroutine_body", "inline Task $_t() @ inline int $() { return $_t().v; }", "$()"),
 ];
@@ -85,13 +91,16 @@ void return_value(int x) { v = x; } void unhandled_exception() {} }; };
 ";
 
 /// The declarations a body holds: `@` is the namespace as written.
-const KINDS: [(&str, &str); 5] = [
+const KINDS: [(&str, &str); 7] = [
     ("directive", "using namespace @; return f();"),
     ("alias", "namespace A = @; return A::f();"),
     ("alias_of_alias", "namespace A = @; namespace B = A; using namespace B; return f();"),
     ("both", "using namespace @; using namespace mason; return f() + d();"),
+    ("three", "using namespace @; namespace A = @; using namespace A; return f() + A::f() - V;"),
     // Nothing is found through it.
     ("unused", "using namespace @; return V;"),
+    // The control: no such declaration.
+    ("qualified", "return @::f();"),
 ];
 
 fn forms(std: &str) -> Vec<Form> {
@@ -111,9 +120,11 @@ fn program(forms: &[Form], std: &str, kind: &str, at: &str, named: &str) -> Stri
     }
     let body = KINDS.iter().find(|k| k.0 == kind).unwrap().1.replace('@', named);
     let coroutine = format!("{{ {} }}", body.replace("return", "co_return"));
-    for (name, form, _) in forms {
-        let form = form.replace('$', &format!("g_{name}")).replace('!', &format!("{{ {body} }}"));
-        writeln!(text, "{}", form.replace('@', &coroutine)).unwrap();
+    for (name, form, call) in forms {
+        let named = |t: &str| t.replace('$', &format!("g_{name}"));
+        let form = named(form).replace('!', &format!("{{ {body} }}")).replace('@', &coroutine);
+        // The caller instantiates what is a template.
+        writeln!(text, "{form}\ninline int u_{name}() {{ return {}; }}", named(call)).unwrap();
     }
     text
 }
@@ -141,6 +152,21 @@ fn judge(tag: &str, std: &str, rule: &str, dep: &str, pre: &str, post: &str) -> 
     result
 }
 
+/// The findings, each `kind name`.
+fn rows(r: &Run) -> Vec<String> {
+    r.findings.iter().map(|(kind, name)| format!("{kind} {name}")).collect()
+}
+
+/// The findings the publication gate counts.
+fn direct(r: &Run) -> impl Iterator<Item = &str> {
+    let gate = |kind: &str| matches!(kind, "changed" | "removed" | "added");
+    r.findings.iter().filter(move |(kind, _)| gate(kind)).map(|(_, name)| name.as_str())
+}
+
+fn accepted(what: &str, r: &Run) {
+    assert_eq!((r.verdict.as_str(), rows(r)), ("verified", Vec::new()), "{what}: {r:?}");
+}
+
 /// Clang's value of a program.
 fn value(tag: &str, std: &str, dep: &str, text: &str) -> i32 {
     let name = format!("nominees-value-{tag}-{}", &std[3..]);
@@ -155,23 +181,39 @@ fn value(tag: &str, std: &str, dep: &str, text: &str) -> i32 {
     proc::program(&program).status().unwrap().code().unwrap()
 }
 
+/// Places a right image is refused for another reason, with or without such a
+/// declaration.
+const LIMITS: &[&str] = &[];
+
 #[test]
 fn a_block_scope_name_in_every_place_is_compared_beside_a_dependency() {
     for std in ["c++17", "c++23"] {
         let forms = forms(std);
         for (kind, _) in KINDS {
+            let of = |r: &Run, name: &str| -> Vec<String> {
+                let names = ["g_", "u_"].map(|p| format!("{p}{name}"));
+                let is = |w: &str| {
+                    names.iter().any(|n| {
+                        w.strip_prefix(n.as_str()).is_some_and(|r| ["", "_c", "_t", "_l"].contains(&r))
+                    })
+                };
+                let about = |f: &str| f.split(|c: char| c != '_' && !c.is_alphanumeric()).any(is);
+                rows(r).into_iter().filter(|f| about(f)).collect()
+            };
             let pre = program(&forms, std, kind, "llvm", "llvm");
             let right = program(&forms, std, kind, "mason", "mason");
-            let result = judge(&format!("right-{kind}"), std, MOVES, DEP, &pre, &right);
-            println!("RIGHT {std} {kind} {} {:?}", result.verdict, result.findings);
-            if kind == "both" { continue; }
+            let r = judge(&format!("right-{kind}"), std, MOVES, DEP, &pre, &right);
+            println!("RIGHT {std} {kind} {} {:?}", r.verdict, r.findings);
+            for (name, ..) in &forms {
+                println!("R {std} {kind} {name} {:?}", of(&r, name));
+            }
+            if kind == "both" {
+                continue;
+            }
             let wrong = program(&forms, std, kind, "mason", "other");
             let r = judge(&format!("wrong-{kind}"), std, MOVES, DEP, &pre, &wrong);
             for (name, ..) in &forms {
-                let hits: Vec<_> = r.findings.iter().filter(|(_, n)| {
-                    n.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| ["", "_c", "_t", "_l"].iter().any(|s| w == format!("g_{name}{s}")))
-                }).collect();
-                println!("WRONG {std} {kind} {name} {hits:?}");
+                println!("W {std} {kind} {name} {:?}", of(&r, name));
             }
         }
     }
@@ -216,39 +258,47 @@ fn an_overload_of_the_dependency_that_wins_is_rejected() {
             let tag = format!("rebound-{tag}");
             assert_eq!([&pre, &post].map(|t| value(&tag, std, CLOSER, t)), [7, 50], "{tag} {std}");
             let r = judge(&tag, std, MOVES, CLOSER, &pre, &post);
-            println!("REBOUND {std} {tag} {} {:?} {:?}", r.verdict, r.tier, r.findings);
+            // The use has the finding: the declaration names the right
+            // namespace.
+            assert!(direct(&r).next().is_some(), "{tag} {std}: {r:?}");
+            assert!(rows(&r).iter().all(|f| !f.contains("::<using_directive") && !f.contains("::<namespace_alias")), "{tag} {std}: {r:?}");
+            assert_eq!((r.verdict.as_str(), r.tier), ("not_verified", (0, 0)), "{tag} {std}: {r:?}");
         }
     }
 }
 
-/// One function, `(tag, before, after, value after)`. `llvm::f(int)` moves
-/// to `mason`; `::f(long)` and `other` are there in both images.
-const EDITED: &[(&str, &str, &str, i32)] = &[
+/// `(tag, before, after, value after, findings)`.
+type Edited = (&'static str, &'static str, &'static str, i32, &'static [&'static str]);
+
+/// The body of `g()`. `llvm::f(int)` moves to `mason`; `::f(long)` and
+/// `other` are there in both images.
+const EDITED: &[Edited] = &[
     // Moved past the use, before it, into another block.
-    ("after_use", "using namespace llvm; return p(f(1));", "int r = p(f(1)); using namespace mason; return r;", 50),
-    ("before_use", "int r = p(::f(1)); using namespace llvm; return r - 43;", "using namespace mason; int r = p(f(1)); return r - 43;", 220),
-    ("to_a_block", "using namespace llvm; { } return p(f(1));", "{ using namespace mason; } return p(f(1));", 50),
-    ("from_a_block", "{ using namespace llvm; } return p(::f(1)) - 43;", "using namespace mason; { } return p(f(1)) - 43;", 220),
+    ("after_use", "using namespace llvm; return p(f(1));", "int r = p(f(1)); using namespace mason; return r;", 50, &["changed g()"]),
+    ("before_use", "int r = p(::f(1)); using namespace llvm; return r - 43;", "using namespace mason; int r = p(f(1)); return r - 43;", 220, &["changed g()"]),
+    ("to_a_block", "using namespace llvm; { } return p(f(1));", "{ using namespace mason; } return p(f(1));", 50, &["changed g()"]),
+    ("from_a_block", "{ using namespace llvm; } return p(::f(1)) - 43;", "using namespace mason; { } return p(f(1)) - 43;", 220, &["changed g()"]),
     // Nothing is found through it.
-    ("after_statement", "using namespace llvm; p(1); return 7;", "p(1); using namespace mason; return 7;", 7),
-    ("alias_to_a_block", "namespace A = llvm; { } return 7;", "{ namespace A = mason; } return 7;", 7),
+    ("after_statement", "using namespace llvm; p(1); return 7;", "p(1); using namespace mason; return 7;", 7, &["changed g()"]),
+    ("alias_to_a_block", "namespace A = llvm; { } return 7;", "{ namespace A = mason; } return 7;", 7, &["changed g()"]),
     // Two change places.
-    ("swapped", "using namespace llvm; using namespace other; return 7;", "using namespace other; using namespace mason; return 7;", 7),
-    ("swapped_aliases", "namespace A = llvm; namespace B = other; return 7;", "namespace A = other; namespace B = mason; return 7;", 7),
+    ("swapped", "using namespace llvm; using namespace other; return 7;", "using namespace other; using namespace mason; return 7;", 7, &["changed g()::<using_directive 0>", "changed g()::<using_directive 1>"]),
+    ("swapped_aliases", "namespace A = llvm; namespace B = other; return 7;", "namespace A = other; namespace B = mason; return 7;", 7, &["changed g()::<namespace_alias 0>", "changed g()::<namespace_alias 1>"]),
     // One more, one less, one of two.
-    ("added", "return 7;", "using namespace mason; return 7;", 7),
-    ("removed", "using namespace llvm; return 7;", "return 7;", 7),
-    ("one_of_two_removed", "using namespace llvm; using namespace llvm; return 7;", "using namespace mason; return 7;", 7),
-    ("second_of_two", "using namespace llvm; using namespace llvm; return 7;", "using namespace mason; using namespace other; return 7;", 7),
-    ("second_block", "{ using namespace llvm; } { using namespace llvm; } return 7;", "{ using namespace mason; } { using namespace other; } return 7;", 7),
-    ("kind", "using namespace llvm; return 7;", "namespace A = mason; return 7;", 7),
-    ("alias_name", "namespace A = llvm; return 7;", "namespace B = mason; return 7;", 7),
+    ("added", "return 7;", "using namespace mason; return 7;", 7, &["changed g()", "added g()::<using_directive 0>"]),
+    ("removed", "using namespace llvm; return 7;", "return 7;", 7, &["changed g()", "removed g()::<using_directive 0>"]),
+    ("one_of_two_removed", "using namespace llvm; using namespace llvm; return 7;", "using namespace mason; return 7;", 7, &["changed g()", "removed g()::<using_directive 1>"]),
+    ("second_of_two", "using namespace llvm; using namespace llvm; return 7;", "using namespace mason; using namespace other; return 7;", 7, &["changed g()::<using_directive 1>"]),
+    ("second_block", "{ using namespace llvm; } { using namespace llvm; } return 7;", "{ using namespace mason; } { using namespace other; } return 7;", 7, &["changed g()::<using_directive 1>"]),
+    ("kind", "using namespace llvm; return 7;", "namespace A = mason; return 7;", 7, &["changed g()", "changed g()::<using_directive 0>"]),
+    // The name of an alias means nothing where nothing uses it.
+    ("alias_name", "namespace A = llvm; return 7;", "namespace B = mason; return 7;", 7, &[]),
 ];
 
 #[test]
 fn an_edited_block_scope_name_is_rejected() {
     for std in ["c++17", "c++23"] {
-        for (tag, before, after, result) in EDITED {
+        for (tag, before, after, result, findings) in EDITED {
             let program = |at: &str, body: &str| {
                 format!(
                     "#include \"dep.h\"\nnamespace {at} {{ constexpr int f(int) {{ return 7; }} }}\n\
@@ -261,7 +311,9 @@ fn an_edited_block_scope_name_is_rejected() {
             let tag = format!("edited-{tag}");
             assert_eq!([&pre, &post].map(|t| value(&tag, std, DEP, t)), [7, *result], "{tag} {std}");
             let r = judge(&tag, std, MOVES, DEP, &pre, &post);
-            println!("EDITED {std} {tag} {} {:?} {:?}", r.verdict, r.tier, r.findings);
+            assert_eq!(rows(&r), *findings, "{tag} {std}: {r:?}");
+            let verdict = if findings.is_empty() { "verified" } else { "not_verified" };
+            assert_eq!((r.verdict.as_str(), r.tier), (verdict, (0, 0)), "{tag} {std}: {r:?}");
         }
     }
 }
@@ -270,9 +322,9 @@ fn an_edited_block_scope_name_is_rejected() {
 /// rule, dependency, the namespace before, after)`.
 const NESTED: &[(&str, &str, &str, &str, &str)] = &[
     ("inner", "relocate llvm::sys => llvm::msys\n", "namespace llvm { namespace msys { inline int z() { return 0; } } }", "llvm::sys", "llvm::msys"),
-    ("outer_and_inner", "relocate llvm => mason\n", "namespace mason { namespace sys { inline int z() { return 0; } } }", "llvm::sys", "mason::sys"),
-    ("only_outer", "relocate llvm => mason\n", "namespace mason { inline int z() { return 0; } }", "llvm::sys", "mason::sys"),
-    ("inline_child", "relocate llvm => mason\n", "namespace mason { inline namespace v1 { inline int z() { return 0; } } }", "llvm", "mason"),
+    ("outer_and_inner", "relocate llvm => :: mason\n", "namespace mason { namespace sys { inline int z() { return 0; } } }", "llvm::sys", "mason::sys"),
+    ("only_outer", "relocate llvm => :: mason\n", "namespace mason { inline int z() { return 0; } }", "llvm::sys", "mason::sys"),
+    ("inline_child", "relocate llvm => :: mason\n", "namespace mason { inline namespace v1 { inline int z() { return 0; } } }", "llvm", "mason"),
 ];
 
 #[test]
@@ -291,7 +343,7 @@ fn a_block_scope_name_of_a_nested_namespace_two_images_open_is_accepted() {
             let tag = format!("nested-{tag}");
             assert_eq!([&pre, &post].map(|t| value(&tag, std, dep, t)), [7, 7], "{tag} {std}");
             let r = judge(&tag, std, rule, dep, &pre, &post);
-            println!("NESTED {std} {tag} {} {:?} {:?}", r.verdict, r.tier, r.findings);
+            accepted(&format!("{tag} {std}"), &r);
         }
     }
 }
@@ -320,6 +372,47 @@ fn an_unchanged_reader_of_the_destination_is_accepted() {
         let (pre, post) = (program("llvm"), program("mason"));
         assert_eq!([&pre, &post].map(|t| value("reader", std, dep, t)), [7, 7], "{std}");
         let r = judge("reader", std, MOVES, dep, &pre, &post);
-        println!("READER {std} {} {:?} {:?}", r.verdict, r.tier, r.findings);
+        accepted(std, &r);
+    }
+}
+
+/// Kiln keeps a constant array bound as a value, so what a lambda in one
+/// names is in no digest (`spec/verify.md` §8). `@` is the namespace;
+/// `(tag, function, verdict of the image that names another one)`.
+const BOUNDS: &[(&str, &str, &str)] = &[
+    ("unused", "int g() { char a[([] { using namespace @; return 7; }())]; return sizeof a; }", "verified"),
+    ("alias", "int g() { char a[([] { namespace A = @; return 7; }())]; return sizeof a; }", "verified"),
+    ("array", "char a[([] { using namespace @; return 7; }())]; int g() { return sizeof a; }", "verified"),
+    ("type", "int g() { char a[([] { using namespace @; return sizeof(T); }())]; return sizeof a; }", "verified"),
+    ("deduced", "int g() { char a[([] { using namespace @; return sizeof(T); }())] = {}; auto (&r)[7] = a; return n(r); }", "verified"),
+    ("loser", "int g() { char a[([] { using namespace @; return k(1); }())]; return sizeof a; }", "verified"),
+    // What a name found through it picks is in the operands.
+    ("function", "int g() { char a[([] { using namespace @; return f(); }())]; return sizeof a; }", "not_verified"),
+    // The call operator has no number, so it is indeterminate.
+    ("generic", "int g() { char a[([](auto x) { using namespace @; return x; }(7))]; return sizeof a; }", "not_verified"),
+];
+
+#[test]
+fn known_limit_a_block_scope_name_in_a_constant_array_bound_is_not_compared() {
+    for std in ["c++20", "c++23"] {
+        for (tag, function, verdict) in BOUNDS {
+            let program = |at: &str, named: &str| {
+                format!(
+                    "#include \"dep.h\"\nnamespace {at} {{ constexpr int f() {{ return 7; }} struct T {{ char c[7]; }};\n\
+                     constexpr int k(long) {{ return 50; }} }}\n\
+                     namespace other {{ constexpr int f() {{ return 7; }} struct T {{ char d[7]; }};\n\
+                     constexpr int k(char) {{ return 50; }} }}\n\
+                     constexpr int k(int) {{ return 7; }} template<int N> int n(char (&)[N]) {{ return N; }}\n\
+                     {}\nint main() {{ return g(); }}\n",
+                    function.replace('@', named)
+                )
+            };
+            let (pre, wrong) = (program("llvm", "llvm"), program("mason", "other"));
+            let tag = format!("bound-{tag}");
+            assert_eq!([&pre, &wrong].map(|t| value(&tag, std, DEP, t)), [7, 7], "{tag} {std}");
+            let r = judge(&tag, std, MOVES, DEP, &pre, &wrong);
+            println!("BOUND {std} {tag} {} {:?}", r.verdict, r.findings);
+            assert_eq!(r.verdict, *verdict, "{tag} {std}: {r:?}");
+        }
     }
 }

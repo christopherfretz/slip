@@ -14,8 +14,8 @@
 //!   holds what it names ([`units`]), and offers the namespace's other view
 //!   keys as alternates ([`alternates`]), as a declaration at namespace
 //!   scope does (WP-143);
-//! - a body an **instantiation** made writes the kind alone, when the text
-//!   it was made from is held by a declared unit: what the declaration
+//! - a body an **instantiation** made writes the kind alone, when a
+//!   declared unit holds the text it was made from: what the declaration
 //!   names does not depend on a template argument, and that text's unit
 //!   holds it;
 //! - every other stream (a content-keyed unit's, a type's, an instantiated
@@ -145,21 +145,49 @@ fn form(w: &mut Walk<'_>) -> Form {
 /// the own stream of a declared unit.
 fn text_is_held(w: &mut Walk<'_>, mut x: DeclId) -> bool {
     for _ in 0..PATTERN_LIMIT {
-        let Some(p) = crate::demand::pattern_of(w, x) else { return false };
-        if p == x {
-            return false;
+        if !crate::templ::made_by_instantiation(w, x) {
+            let Some(e) = crate::units::holding_unit(w, x) else { return false };
+            return holds_text(w, e) && meets(w, x, e);
         }
-        if !crate::templ::made_by_instantiation(w, p) {
-            let Some(e) = crate::units::holding_unit(w, p) else { return false };
-            return holds_text(w, e);
-        }
-        x = p;
+        let pattern = crate::demand::pattern_of(w, x).filter(|&p| p != x);
+        // A lambda's call operator is made with the body the lambda is in,
+        // and has no pattern of its own: the body's text has it.
+        let Some(next) = pattern.or_else(|| around(w, x)) else { return false };
+        x = next;
     }
     false
 }
 
+/// Whether the stream of the unit `holder` meets the text of `x`, which is
+/// in it or in a local type of it.
+fn meets(w: &mut Walk<'_>, mut x: DeclId, holder: DeclId) -> bool {
+    for _ in 0..PATTERN_LIMIT {
+        x = w.entity(x);
+        if x == holder {
+            return true;
+        }
+        let Some(next) = around(w, x) else { return false };
+        x = next;
+    }
+    false
+}
+
+/// The entity whose stream meets the declaration of `x`: the owner of the
+/// local type `x` is a member of, else its context. `None` where no stream
+/// meets it, as in a constant array bound, which is written as a value
+/// (`spec/digest.md` §2.4): a local type there has no number.
+fn around(w: &mut Walk<'_>, x: DeclId) -> Option<DeclId> {
+    let c = w.ast.decls.get(x).ctx()?;
+    if !crate::local::is_local_type(w, c) {
+        return Some(c);
+    }
+    crate::local::type_number(w, c).ok()?;
+    crate::local::owner(w, c)
+}
+
 /// Whether the entity of `d` has a declared unit whose own stream holds
-/// the body or the initialiser of the entity as the source has it.
+/// the body, the initialiser or the constraint of the entity as the source
+/// has it.
 fn holds_text(w: &Walk<'_>, d: DeclId) -> bool {
     let ast = w.ast;
     let e = w.entity(d);
@@ -177,6 +205,8 @@ fn holds_text(w: &Walk<'_>, d: DeclId) -> bool {
     let read = ast.template_info(read).and_then(|t| t.pattern).unwrap_or(read);
     ast.decls.function(read).is_some_and(|f| f.body.is_some())
         || ast.decls.var(read).is_some_and(|v| v.init.is_some())
+        || ast.decls.field(read).is_some_and(|f| f.init.is_some())
+        || ast.template_info(e).is_some_and(|t| t.constraint.is_some())
 }
 
 /// The nominee units of `owner`, one for each of `decls`, in order.

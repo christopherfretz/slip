@@ -5317,6 +5317,24 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   (`known_wrong_a_split_namespace_can_rebind_a_defaulted_comparison`,
   `known_wrong_a_split_namespace_rebinds_a_defaulted_comparison`.)
 
+- **What a block-scope declaration names inside a constant array bound**
+  (WP-613). Kiln keeps such a bound as a value only (`digest.md` §2.4), so
+  no digest holds a using-directive, using-declaration or namespace alias of
+  a lambda written in one: `char a[([] { using namespace n; return 7; }())]`.
+  The bound's value is compared, and so is a function or a variable that the
+  lambda names, in the operand unit. Not compared are a declaration nothing
+  is found through, a type found through it and an overload that was not
+  picked. The observer's parse fixes the value, so an image that keeps it
+  behaves the same under that compiler; no program is known whose value
+  changes there. A compiler that ranks overloads or evaluates in another way
+  can give another value (g++ 14 and clang 19 differ on
+  `requires { k({}, x); }` where an explicit default constructor is one
+  candidate), as with every difference between compilers. The same lambda in
+  a case label, an `alignas`, a bit-field width, a static assertion, a
+  `noexcept`, a template argument, a `decltype`, a `sizeof`, a new
+  expression's bound or a variable's initialiser is compared.
+  (`known_limit_a_block_scope_name_in_a_constant_array_bound_is_not_compared`.)
+
 - **An array bound that is no constant expression** (WP-602). Its type is
   unsupported (`VariableArray`), so its function is indeterminate, and
   verify answers `not_verified` for a right image and a wrong one alike.

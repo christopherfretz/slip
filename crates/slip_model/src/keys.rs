@@ -879,7 +879,9 @@ mod tests {
         }
         assert_eq!(KeyKind::from_code(0), None);
         assert_eq!(KeyKind::from_code(34), Some(KeyKind::Substitution));
-        assert_eq!(KeyKind::from_code(36), None);
+        assert_eq!(KeyKind::from_code(35), Some(KeyKind::Operands));
+        assert_eq!(KeyKind::from_code(36), Some(KeyKind::Nominee));
+        assert_eq!(KeyKind::from_code(37), None);
         assert_eq!(KeyKind::from_code(u64::MAX), None);
     }
 

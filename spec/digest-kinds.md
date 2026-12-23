@@ -8107,12 +8107,18 @@ are read-only. One entity therefore has one form in both images.
 
 | The stream | Written at the declaration | The namespace is in |
 |---|---|---|
-| *holder*: the own stream of a declared unit with a source file, not keyed by content, read from a function with a body or a variable with an initialiser that no instantiation made | `uv` 8, `uv` of the kind (`KeyKind` 22 or 19), `uv` of the ordinal | the holder's nominee unit of that ordinal |
-| *instance*: a body an instantiation made from a text that a holder has (followed through at most 64 patterns) | `uv` 9, `uv` of the kind | the nominee unit of the text's holder: what the declaration names does not depend on a template argument |
-| every other: a unit keyed by content, a class or field that holds a lambda, a type's stream, an instantiated default argument | the `ref` of the namespace | the stream itself, with no alternate: it fails closed |
+| *holder*: the own stream of a declared unit with a source file, not keyed by content, read from a function with a body, a variable or field with an initialiser, or a concept, that no instantiation made | `uv` 8, `uv` of the kind (`KeyKind` 22 or 19), `uv` of the ordinal | the holder's nominee unit of that ordinal |
+| *instance*: a body an instantiation made from a text that a holder has (followed through at most 64 patterns) and meets | `uv` 9, `uv` of the kind | the nominee unit of the text's holder: what the declaration names does not depend on a template argument |
+| every other: a unit keyed by content, a type's stream, an operand unit, an instantiated default argument or default member initialiser | the `ref` of the namespace | the stream itself, with no alternate: it fails closed |
 
 8 and 9 are no form of `ref` (digest §3.4), so no two of the three write
 the same bytes.
+
+A holder does not *meet* a text that Kiln keeps as a value only: a lambda
+in a constant array bound (digest §2.4). No local type there has a number,
+which is how the walk knows it, and a generic lambda's instantiated body
+then writes the namespace in place. What a declaration in such a bound
+names is otherwise in no digest (`verify.md` §8).
 
 **Key.** `KeyKind` `nominee` (§3.1), parent the holder's key, `Name`
 `local` with the ordinal, no discriminator. The ordinal counts the

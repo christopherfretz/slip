@@ -1259,6 +1259,7 @@ fn default_argument(
     let mut values = Vec::new();
     let u = write_default_argument(w, e, owner, index, |w, s| {
         crate::local::start_default(w, e, index);
+        crate::nominee::begin(w, e, false);
         number_params(w, params);
         w.unit.expr.imms = Some(Vec::new());
         w.hold_expr(x);

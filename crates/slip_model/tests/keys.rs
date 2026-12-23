@@ -290,7 +290,7 @@ fn keys_differing_in_one_field_differ() {
 // An unknown KeyKind number: Malformed at its first byte.
 #[test]
 fn rejects_unknown_key_kind() {
-    for kind in ["00", "24", "80 01"] {
+    for kind in ["00", "25", "80 01"] {
         let bytes = hex(&[kind, "00 03 00"]);
         assert_eq!(key_error(&bytes), (ErrorKind::Malformed, 0, "unlisted KeyKind value"));
     }
