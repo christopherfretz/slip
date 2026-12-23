@@ -8144,7 +8144,7 @@ A holder does not *meet* a text that Kiln keeps as a value only: a lambda
 in a constant array bound (digest §2.4). No local type there has a number,
 which is how the walk knows it, and a generic lambda's instantiated body
 then writes the namespace in place. What a declaration in such a bound
-names is otherwise in no digest (`verify.md` §8).
+names is in the unit of case 2.
 
 **Key.** `KeyKind` `nominee` (§3.1), parent the unit's key, `Name`
 `local(n)` (§3.2), no discriminator. No rule maps it. `n` counts the unit's

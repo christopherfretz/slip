@@ -5325,24 +5325,20 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   `known_wrong_a_directive_that_leaves_what_leads_to_an_operator_has_no_finding`,
   `known_wrong_a_directive_left_at_the_old_namespace_rebinds_a_defaulted_comparison`.)
 
-- **What a block-scope declaration names inside a constant array bound**
-  (WP-613). Kiln keeps such a bound as a value only (`digest.md` §2.4), so
-  no digest holds a using-directive, using-declaration or namespace alias of
-  a lambda written in one: `char a[([] { using namespace n; return 7; }())]`.
-  The bound's value is compared, and so is a function or a variable that the
-  lambda names, in the operand unit. Not compared are a declaration nothing
-  is found through, a type found through it and an overload that was not
-  picked. The observer's parse fixes the value, so an image that keeps it
-  behaves the same under that compiler. **Known wrong result:** another
-  compiler can rank the overloads another way, and an image that gives
-  another value there is then published: 7 before the move, and after it 7
-  under clang 19 but 50 under g++ 14 (C++17, C++20 and C++23), where the
-  lambda asks whether `k({}, 0)` is a valid call and an explicit default
-  constructor is one candidate. The same lambda in a case label, an
-  `alignas`, a bit-field width, a static assertion, a `noexcept`, a template
-  argument, a `decltype`, a `sizeof`, a new expression's bound or a variable's
-  initialiser is compared.
-  (`known_limit_a_block_scope_name_in_a_constant_array_bound_is_not_compared`.)
+- **A lookup inside a constant array bound** (WP-613). Kiln keeps such a
+  bound as a value only (`digest.md` §2.4). The bound's value is compared, so
+  is a function or a variable that a lambda written in it names, in the
+  operand unit, and so is what a using-directive, a using-declaration or a
+  namespace alias in the lambda names, in a nominee unit
+  (`a_block_scope_name_in_a_constant_array_bound_is_compared`). Not compared
+  is what else a lookup there finds: an overload that was not picked. The
+  observer's parse fixes the value, so an image that keeps it behaves the
+  same under that compiler. **Known wrong result:** another compiler can rank
+  the overloads another way, and an image that gives another value there is
+  then published: 7 before the move, and after it 7 under clang 19 but 50
+  under g++ 14, where the lambda asks whether `k({}, 0)` is a valid call, the
+  directive makes a dependency's `k` visible after the move and an explicit
+  default constructor is one candidate.
 
 - **A function that is indeterminate for another reason** (WP-602), such as
   one with an array of variable bound (`VariableArray`). Verify answers

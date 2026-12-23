@@ -2,7 +2,7 @@
 //! beside its function (`spec/digest-kinds.md` §11.12; WP-613). A
 //! dependency that also opens the destination gives it two view keys, and
 //! the image is still judged by what each declaration names, in every place
-//! that can hold one, at C++17 and at C++23.
+//! that can hold one, at C++17, C++20 and C++23.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -59,8 +59,8 @@ const CXX17: &[Form] = &[
     ("generic_in_local_class", "inline int $() { struct L { int m() { return [](auto) !(1); } }; return L{}.m(); }", "$()"),
 ];
 
-/// Forms of C++20 and C++23.
-const CXX23: &[Form] = &[
+/// Forms of C++20.
+const CXX20: &[Form] = &[
     ("requirement", "inline int $() { return requires { [] !(); } ? V : 1; }", "$()"),
     ("requirement_in_pattern", "template<class T> int $(T) { return requires { [] !(); } ? V : 1; }", "$(1)"),
     ("template_lambda", "inline int $() { return []<class T>(T) !(1); }", "$()"),
@@ -68,16 +68,23 @@ const CXX23: &[Form] = &[
     ("concept", "template<class T> concept $_c = ([] !() == V); template<class T> int $(T) { return $_c<T> ? V : 1; }", "$(1)"),
     ("generic_in_concept", "template<class T> concept $_c = ([](auto) !(1) == V);", "V"),
     ("constraint", "template<class T> requires ([] !() >= V) int $(T) { return V; }", "$(1)"),
-    ("consteval_if", "constexpr int $() { if consteval ! else { return V; } }", "$()"),
     ("consteval_function", "consteval int $() !", "$()"),
-    ("object_parameter", "struct $ { int m(this $) ! };", "$().m()"),
-    ("deduced_object", "struct $ { template<class S> int m(this S) ! };", "$().m()"),
-    ("static_call", "inline int $() { return [] static !(); }", "$()"),
     ("decltype_lambda", "using $_l = decltype([] !); inline int $() { return $_l{}(); }", "$()"),
     ("generic_decltype", "using $_l = decltype([](auto) !); inline int $() { return $_l{}(1); }", "$()"),
     ("coroutine", "inline Task $_t() { co_return [] !(); } inline int $() { return $_t().v; }", "$()"),
     ("coroutine_body", "inline Task $_t() @ inline int $() { return $_t().v; }", "$()"),
 ];
+
+/// Forms of C++23.
+const CXX23: &[Form] = &[
+    ("consteval_if", "constexpr int $() { if consteval ! else { return V; } }", "$()"),
+    ("object_parameter", "struct $ { int m(this $) ! };", "$().m()"),
+    ("deduced_object", "struct $ { template<class S> int m(this S) ! };", "$().m()"),
+    ("static_call", "inline int $() { return [] static !(); }", "$()"),
+];
+
+/// Every test runs at each.
+const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
 /// What a coroutine needs of the standard library.
 const TASK: &str = "namespace std {
@@ -104,8 +111,12 @@ const KINDS: [(&str, &str); 7] = [
 ];
 
 fn forms(std: &str) -> Vec<Form> {
-    let newer = if std == "c++23" { CXX23 } else { &[] };
-    CXX17.iter().chain(newer).copied().collect()
+    let (cxx20, cxx23): (&[Form], &[Form]) = match std {
+        "c++17" => (&[], &[]),
+        "c++20" => (CXX20, &[]),
+        _ => (CXX20, CXX23),
+    };
+    CXX17.iter().chain(cxx20).chain(cxx23).copied().collect()
 }
 
 /// The program that holds every form, its namespace spelled `at` and named
@@ -115,7 +126,7 @@ fn program(forms: &[Form], std: &str, kind: &str, at: &str, named: &str) -> Stri
         "#include \"dep.h\"\n#define V 7\nnamespace {at} {{ constexpr int f() {{ return V; }} }}\n\
          namespace other {{ constexpr int f() {{ return 50; }} }}\n"
     );
-    if std == "c++23" {
+    if std != "c++17" {
         text.push_str(TASK);
     }
     let body = KINDS.iter().find(|k| k.0 == kind).unwrap().1.replace('@', named);
@@ -181,13 +192,15 @@ fn value(tag: &str, std: &str, dep: &str, text: &str) -> i32 {
     proc::program(&program).status().unwrap().code().unwrap()
 }
 
-/// Places a right image is refused for another reason, with or without such a
-/// declaration.
-const LIMITS: &[&str] = &[];
+/// Places whose right image has findings of an indeterminate or a derived
+/// unit: the constraint and the concept also without such a declaration, a
+/// type's lambda because its own rows hold the namespace in place.
+const LIMITS: &[&str] =
+    &["constraint", "concept", "default_template_argument", "decltype_lambda", "generic_decltype"];
 
 #[test]
 fn a_block_scope_name_in_every_place_is_compared_beside_a_dependency() {
-    for std in ["c++17", "c++23"] {
+    for std in STANDARDS {
         let forms = forms(std);
         for (kind, _) in KINDS {
             let of = |r: &Run, name: &str| -> Vec<String> {
@@ -203,9 +216,10 @@ fn a_block_scope_name_in_every_place_is_compared_beside_a_dependency() {
             let pre = program(&forms, std, kind, "llvm", "llvm");
             let right = program(&forms, std, kind, "mason", "mason");
             let r = judge(&format!("right-{kind}"), std, MOVES, DEP, &pre, &right);
-            println!("RIGHT {std} {kind} {} {:?}", r.verdict, r.findings);
+            assert!(direct(&r).next().is_none(), "{std} {kind}: {r:?}");
             for (name, ..) in &forms {
-                println!("R {std} {kind} {name} {:?}", of(&r, name));
+                let found = of(&r, name);
+                assert!(found.is_empty() || LIMITS.contains(name), "{std} {kind} {name}: {found:?}");
             }
             if kind == "both" {
                 continue;
@@ -213,7 +227,12 @@ fn a_block_scope_name_in_every_place_is_compared_beside_a_dependency() {
             let wrong = program(&forms, std, kind, "mason", "other");
             let r = judge(&format!("wrong-{kind}"), std, MOVES, DEP, &pre, &wrong);
             for (name, ..) in &forms {
-                println!("W {std} {kind} {name} {:?}", of(&r, name));
+                let found = of(&r, name);
+                let gate = ["changed ", "removed ", "added "];
+                let direct = found.iter().any(|f| gate.iter().any(|g| f.starts_with(g)));
+                // A name written out has no unit of its own there.
+                let limit = kind == "qualified" && LIMITS.contains(name) && !found.is_empty();
+                assert!(direct || limit, "{std} {kind} {name}: {found:?}");
             }
         }
     }
@@ -244,7 +263,7 @@ const REBOUND: &[(&str, &str)] = &[
 
 #[test]
 fn an_overload_of_the_dependency_that_wins_is_rejected() {
-    for std in ["c++17", "c++23"] {
+    for std in STANDARDS {
         for (tag, function) in REBOUND {
             let program = |at: &str| {
                 format!(
@@ -297,7 +316,7 @@ const EDITED: &[Edited] = &[
 
 #[test]
 fn an_edited_block_scope_name_is_rejected() {
-    for std in ["c++17", "c++23"] {
+    for std in STANDARDS {
         for (tag, before, after, result, findings) in EDITED {
             let program = |at: &str, body: &str| {
                 format!(
@@ -329,7 +348,7 @@ const NESTED: &[(&str, &str, &str, &str, &str)] = &[
 
 #[test]
 fn a_block_scope_name_of_a_nested_namespace_two_images_open_is_accepted() {
-    for std in ["c++17", "c++23"] {
+    for std in STANDARDS {
         for (tag, rule, dep, before, after) in NESTED {
             let program = |at: &str| {
                 format!(
@@ -357,7 +376,7 @@ fn an_unchanged_reader_of_the_destination_is_accepted() {
         template<class T> int r(T) { using namespace mason; namespace A = mason; return d() + A::d(); }\n\
         template<class T> struct M { int m(); template<class U> friend int fr(M, U) { using namespace mason; return d(); } };\n\
         template<class T> int M<T>::m() { using namespace mason; return [] { using namespace mason; return d(); }(); } }\n";
-    for std in ["c++17", "c++23"] {
+    for std in STANDARDS {
         let program = |at: &str| {
             format!(
                 "#include \"dep.h\"\nnamespace {at} {{ inline int f() {{ return 7; }} }}\n\
@@ -376,9 +395,10 @@ fn an_unchanged_reader_of_the_destination_is_accepted() {
     }
 }
 
-/// Kiln keeps a constant array bound as a value, so what a lambda in one
-/// names is in no digest (`spec/verify.md` §8). `@` is the namespace;
-/// `(tag, function, verdict of the image that names another one)`.
+/// Kiln keeps a constant array bound as a value, so no stream meets what a
+/// lambda in one names, and its nominee unit alone holds it
+/// (`spec/digest-kinds.md` §11.12). `@` is the namespace; `(tag, function,
+/// verdict of the right image)`.
 const BOUNDS: &[(&str, &str, &str)] = &[
     ("unused", "int g() { char a[([] { using namespace @; return 7; }())]; return sizeof a; }", "verified"),
     ("alias", "int g() { char a[([] { namespace A = @; return 7; }())]; return sizeof a; }", "verified"),
@@ -387,13 +407,13 @@ const BOUNDS: &[(&str, &str, &str)] = &[
     ("deduced", "int g() { char a[([] { using namespace @; return sizeof(T); }())] = {}; auto (&r)[7] = a; return n(r); }", "verified"),
     ("loser", "int g() { char a[([] { using namespace @; return k(1); }())]; return sizeof a; }", "verified"),
     // What a name found through it picks is in the operands.
-    ("function", "int g() { char a[([] { using namespace @; return f(); }())]; return sizeof a; }", "not_verified"),
+    ("function", "int g() { char a[([] { using namespace @; return f(); }())]; return sizeof a; }", "verified"),
     // The call operator has no number, so it is indeterminate.
     ("generic", "int g() { char a[([](auto x) { using namespace @; return x; }(7))]; return sizeof a; }", "not_verified"),
 ];
 
 #[test]
-fn known_limit_a_block_scope_name_in_a_constant_array_bound_is_not_compared() {
+fn a_block_scope_name_in_a_constant_array_bound_is_compared() {
     for std in ["c++20", "c++23"] {
         for (tag, function, verdict) in BOUNDS {
             let program = |at: &str, named: &str| {
@@ -411,7 +431,12 @@ fn known_limit_a_block_scope_name_in_a_constant_array_bound_is_not_compared() {
             let tag = format!("bound-{tag}");
             assert_eq!([&pre, &wrong].map(|t| value(&tag, std, DEP, t)), [7, 7], "{tag} {std}");
             let r = judge(&tag, std, MOVES, DEP, &pre, &wrong);
-            println!("BOUND {std} {tag} {} {:?}", r.verdict, r.findings);
+            let named = |f: &str| f.ends_with("::<using_directive 0>") || f.ends_with("::<namespace_alias 0>");
+            assert!(direct(&r).any(named), "{tag} {std}: {r:?}");
+            assert_eq!((r.verdict.as_str(), r.tier), ("not_verified", (0, 0)), "{tag} {std}: {r:?}");
+            let right = program("mason", "mason");
+            let r = judge(&format!("{tag}-right"), std, MOVES, DEP, &pre, &right);
+            assert!(direct(&r).next().is_none(), "{tag} {std}: {r:?}");
             assert_eq!(r.verdict, *verdict, "{tag} {std}: {r:?}");
         }
     }
