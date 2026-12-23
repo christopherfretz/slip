@@ -532,20 +532,21 @@ fn slots_bound_the_jobs_and_come_back_unchanged() {
         let pool = Pool::from_makeflags(&server.makeflags());
         assert_eq!(pool.describe().unwrap(), format!("fifo:{}", server.path().display()));
         let (live, peak, left) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(JOBS));
-        let all = std::sync::Barrier::new(4);
         std::thread::scope(|s| {
             for thread in 0..8 {
-                let (pool, live, peak, left, all) = (&pool, &live, &peak, &left, &all);
+                let (pool, live, peak, left) = (&pool, &live, &peak, &left);
                 s.spawn(move || {
+                    // The first four, whatever the others are quick to do.
                     let mut first = thread < 4;
-                    while left
-                        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-                        .is_ok()
-                    {
+                    let more = || {
+                        let one_less = |n: usize| n.checked_sub(1);
+                        left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, one_less).is_ok()
+                    };
+                    while first || more() {
                         let _token = pool.acquire();
                         peak.fetch_max(live.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
                         if std::mem::take(&mut first) {
-                            all.wait();
+                            eventually("four jobs at once", || peak.load(Ordering::SeqCst) >= 4);
                         }
                         live.fetch_sub(1, Ordering::SeqCst);
                     }

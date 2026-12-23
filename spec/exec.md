@@ -491,6 +491,7 @@ byte read after the scheduler stopped wanting it is written straight back.
 
 - A process killed by `SIGKILL` takes the bytes it holds with it. A fifo's
   pool is smaller from then on; a server behind a terminal can count them.
+  GNU make 4.4.1 does the same when `SIGTERM` ends it.
 - A fifo whose server is gone looks like one whose slots are all in use:
   the run goes on with the slots that come back.
 - The value of a byte is kept by Slip, not by every client: GNU make writes
