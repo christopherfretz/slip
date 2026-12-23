@@ -586,30 +586,41 @@ fn moves_together(standard: &str, names: &[&str]) {
 
 #[test]
 fn wp584_a_class_that_moves_with_its_functions_is_published() {
-    let plain = ["hash-generic", "member-operator-base", "member-call-generic"];
-    let standard = [
+    let names = [
+        "hash-generic",
+        "member-operator-base",
+        "member-call-generic",
         "equal-base-equal",
         "equal-base-tuple",
         "less-conversion-set",
         "swap-generic",
-        "print-conversion",
     ];
-    // Since C++20 these five meet the limit below.
-    moves_together("c++17", &standard);
-    moves_together("c++23", &plain);
+    moves_together("c++23", &names);
+    // Since C++20 this one meets the limit below.
+    moves_together("c++17", &["print-conversion"]);
 }
 
-/// A STATED LIMIT, not wanted behaviour. Since C++20 most standard headers
-/// include `<compare>`, and verify cannot decide the functions in it that
-/// have a `using enum`. No other row stands in the way of this image.
+/// A STATED LIMIT, not wanted behaviour. Since C++20 the range forms of
+/// `<algorithm>` and `<iterator>` have substitutions that verify cannot
+/// account for. Every row is one of these, equal before and after. No other
+/// row stands in the way of this image (WP-619).
 #[test]
-fn wp584_limit_a_using_enum_in_the_standard_library_is_undecided() {
-    let program = equal(EQUAL_FALLBACKS[0], EQUAL_USES[0]);
-    let ran = run("compare", "c++23", &[program], false);
+fn wp584_limit_a_substitution_in_the_standard_library_is_undecided() {
+    let mut programs = all();
+    programs.retain(|p| p.name == "print-conversion");
+    let ran = run("substitution", "c++23", &programs, false);
     let rejected = ran.rejected();
     assert_eq!(rejected.keys().collect::<Vec<_>>(), ["u00.cpp"]);
     for (reason, kind, file) in &rejected["u00.cpp"] {
-        assert_eq!((*reason, *kind), ("unverified", "Indeterminate"), "{rejected:?}");
-        assert!(file.ends_with("/compare"), "{rejected:?}");
+        assert_eq!((*reason, *kind), ("unverified", "DerivedIndeterminate"), "{rejected:?}");
+        assert!(!file.ends_with(".cpp"), "{rejected:?}");
     }
+    let whats: BTreeSet<_> =
+        rows(&rows(ran.control().get("unpublished").unwrap(), "readers")[0], "rows")
+            .iter()
+            .filter_map(|r| get_field(r, "evidence")?.get("pre")?.get("what")?.as_str())
+            .flat_map(|what| what.split("; "))
+            .collect();
+    assert!(whats.contains("unaccounted substitution/unaccounted"), "{whats:?}");
+    assert!(whats.iter().all(|w| w.starts_with("unaccounted substitution/")), "{whats:?}");
 }

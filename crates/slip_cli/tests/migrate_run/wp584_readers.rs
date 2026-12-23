@@ -311,8 +311,8 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
 /// STATED LIMIT, not wanted behaviour: a use that reaches an enumerator
 /// through a using-declaration gets no new spelling, because the owner of
 /// the name is not known to be the moving namespace. The search proposes the
-/// move all the same, and the use then does not build. Kiln's WP-5578, and
-/// WP-580 for `using enum`.
+/// move all the same, and the use then does not build. `using enum` is the
+/// same (Kiln's WP-5578).
 #[test]
 fn wp584_limit_an_enumerator_by_a_using_declaration_is_not_published() {
     let programs = [
@@ -337,5 +337,120 @@ fn wp584_limit_an_enumerator_by_a_using_declaration_is_not_published() {
         }
         let row = ("diagnostic", "use of undeclared identifier 'legacy'");
         assert_eq!(run.rejected(), BTreeMap::from([("m.cpp", vec![row])]), "{name}");
+    }
+}
+
+/// STATED LIMIT, not wanted behaviour. Verify has no reading for a lambda in
+/// a `static_assert` at namespace scope, in the underlying type of an
+/// enumeration or in an explicit instantiation, and rejects a reader of one.
+/// One such line in a file that reads nothing that moves withholds the image
+/// of the whole run, although that image is right. WP-643 is to let verify
+/// read them, and WP-616 to keep a row that is equal before and after from
+/// rejecting a reader. In an initializer the same lambda is read.
+#[test]
+fn wp584_limit_a_lambda_in_an_untouched_file_withholds_the_run() {
+    let main = "namespace legacy { int moves() { return 7; } }\n\
+                int main() { return legacy::moves(); }\n";
+    let programs = [
+        ("lambda-assert", "static_assert([] { return 4; }() == 4);\n", "Indeterminate"),
+        ("lambda-enum", "enum E : decltype([] { return 4; }()) { e };\n", "DerivedIndeterminate"),
+        (
+            "lambda-instantiation",
+            "template <int N> int f() { return N; }\ntemplate int f<[] { return 4; }()>();\n",
+            "DerivedIndeterminate",
+        ),
+        ("lambda-variable", "int v = [] { return 4; }();\n", ""),
+    ];
+    for (name, other, kind) in programs {
+        let run = judge(name, main, &[("b.cpp", other)]);
+        if kind.is_empty() {
+            run.published();
+            continue;
+        }
+        let wanted = BTreeMap::from([("b.cpp", vec![("unverified", kind)])]);
+        assert_eq!(run.rejected(), wanted, "{name}");
+        let readers = rows(run.control().get("unpublished").unwrap(), "readers");
+        let evidence = get_field(&rows(&readers[0], "rows")[0], "evidence").unwrap();
+        for side in ["pre", "post"] {
+            let what = get_str(get_field(evidence, side).unwrap(), "what");
+            assert_eq!(what, Some("unsupported local/closure-owner"), "{name} {side}");
+        }
+        let image = judged_image(&run.root, &run.summary);
+        assert!(!image.join("b.cpp").exists(), "{name}: the image edits b.cpp");
+        assert!(fs::read_to_string(image.join("m.cpp")).unwrap().contains("namespace acme"));
+        let units = [image.join("m.cpp"), run.root.join("src/b.cpp")];
+        let mut clang = oracle::oracle().link();
+        clang.arg(format!("-std={STANDARD}")).args(units);
+        let out = clang.arg("-o").arg(run.root.join("prog")).output().unwrap();
+        assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        let code = proc::program(run.root.join("prog")).status().unwrap().code();
+        assert_eq!(code, Some(7), "{name}");
+    }
+}
+
+/// STATED LIMIT, not wanted behaviour. A using-declaration that a macro writes, or a name that a macro
+/// writes inside a lambda, stays behind when what it names moves. The unit
+/// would have to stay, and the engine has no such step (WP-636).
+#[test]
+fn wp584_limit_a_name_that_a_macro_writes_rejects_its_reader() {
+    let lambda = "auto make = [] { enum E { a = 7 }; return a; };";
+    let function = "auto make() { enum E { a = 7 }; return a; }";
+    let rest = "namespace legacy { inline int g() { return static_cast<int>(@a); } }\n\
+                int main() { return legacy::g(); }\n\
+                namespace legacy { int unrelated() { return 0; } }\n";
+    let used = |make: &str| {
+        format!(
+            "#define UE(x) using FE::x;\n\
+             namespace legacy {{ inline {make} using FE = decltype(make()); }}\n\
+             namespace legacy {{ UE(a) }}\n{}",
+            rest.replace('@', "")
+        )
+    };
+    let nested = |make: &str| {
+        format!(
+            "#include \"dep/dep.h\"\n#define UE using in::FE::a;\n\
+             namespace legacy {{ namespace in {{ inline {make} using FE = decltype(make()); }} }}\n\
+             namespace legacy {{ namespace in2 {{ UE }} }}\n{}",
+            rest.replace('@', "in2::")
+        )
+    };
+    let dep = "#pragma once\nnamespace legacy { struct B { static constexpr int k() { return 7; } }; \
+               namespace in { inline int q() { return 6; } } }\n\
+               #define DEPK() B::k()\n";
+    let instantiation = "#include \"dep/dep.h\"\n\
+                         namespace legacy { template <int N> int f() { return N; } }\n\
+                         namespace legacy { template int f<[] { return DEPK(); }()>(); }\n\
+                         int main() { return 7; }\n";
+    let assertion = "#include \"dep/dep.h\"\n\
+                     namespace legacy { static_assert([] { return DEPK(); }() == 7); }\n\
+                     namespace legacy { int unrelated() { return 7; } }\n\
+                     int main() { return legacy::unrelated(); }\n";
+    let all = "stay legacy::FE\nstay legacy::a\nstay legacy::g\n";
+    let one = "stay legacy::a\n";
+    let wildcard = "stay legacy::in2::*\n";
+    let lost = "use of undeclared identifier 'FE'";
+    let no_member = "no member named 'FE' in namespace 'legacy::in'";
+    let no_base = "use of undeclared identifier 'B'";
+    let programs = [
+        ("kept-lambda", used(lambda), all, "split"),
+        ("kept-function", used(function), all, "split"),
+        ("using-lambda", used(lambda), one, lost),
+        ("using-function", used(function), one, lost),
+        ("wildcard-lambda", nested(lambda), wildcard, no_member),
+        ("wildcard-function", nested(function), wildcard, no_member),
+        ("macro-instantiation", instantiation.to_owned(), "", no_base),
+        ("macro-assertion", assertion.to_owned(), "", no_base),
+    ];
+    for (name, main, policy, why) in programs {
+        let run = judge_with_policy(name, &main, &[("dep/dep.h", dep)], policy);
+        assert_eq!(get_str(&run.summary, "stop_reason"), Some("rejected"), "{name}");
+        assert!(run.patch.is_empty(), "{name}: {}", run.patch);
+        let readers = rows(run.control().get("unpublished").unwrap(), "readers");
+        assert_eq!(readers.len(), 1, "{name}: {readers:?}");
+        let found = rows(&readers[0], "rows").iter().any(|row| {
+            let message = get_field(row, "evidence").and_then(|e| get_str(e, "message"));
+            get_str(row, "reason") == Some(why) || message == Some(why)
+        });
+        assert!(found, "{name}: {readers:?}");
     }
 }
