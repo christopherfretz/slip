@@ -156,31 +156,6 @@ const LESS_USES: &[Use] = &[
     ),
     ("tuple", &["tuple"], "std::tie(a, b) < std::tie(b, a)"),
 ];
-/// The same shapes without a header: a call, and a call in the operator of a
-/// class template as in `std::tuple`. A standard header costs most of a
-/// program's time, so only one fallback of each function has the library.
-const GEN_EQUAL: &str = "namespace gen@ {
-template <class X> bool equal(const X &a, const X &b) { return a == b; }
-template <class X> struct Ref { const X &x; };
-template <class X> bool operator==(const Ref<X> &a, const Ref<X> &b) { return a.x == b.x; }
-}";
-const GEN_LESS: &str = "namespace gen@ {
-template <class X> bool less(const X &a, const X &b) { return a < b; }
-template <class X> struct Ref { const X &x; };
-template <class X> bool operator<(const Ref<X> &a, const Ref<X> &b) { return a.x < b.x; }
-}";
-const GEN_SWAP: &str = "namespace gen@ {
-template <class X> void swap(X &a, X &b) { X t(a); a = b; b = t; }
-template <class X> void iter_swap(X *a, X *b) { swap(*a, *b); }
-}";
-const EQUAL_PLAIN: &[Use] = &[
-    ("call", &[], "!gen@::equal(a, b)"),
-    ("nested", &[], "!(gen@::Ref<Arg@>{a} == gen@::Ref<Arg@>{b})"),
-];
-const LESS_PLAIN: &[Use] = &[
-    ("call", &[], "gen@::less(a, b)"),
-    ("nested", &[], "gen@::Ref<Arg@>{a} < gen@::Ref<Arg@>{b}"),
-];
 const ITER_SWAP: &str = "[&] { std::iter_swap(&a, &b); return swaps@ == 1; }()";
 const COPY: &str = "[&] { std::ostringstream s; \
                     std::copy(&a, &a + 1, std::ostream_iterator<Arg@>(s)); \
@@ -217,19 +192,11 @@ fn with(before: &'static str, base: &'static str, members: &'static str) -> Fall
 }
 
 fn equal(fallback: Fallback, (name, headers, right): Use) -> Program {
-    let all = program(&format!("equal-{}-{name}", fallback.0), headers, fallback, EQUAL, right);
-    if headers.is_empty() { all.library(GEN_EQUAL) } else { all }
+    program(&format!("equal-{}-{name}", fallback.0), headers, fallback, EQUAL, right)
 }
 
 fn less(fallback: Fallback, (name, headers, right): Use) -> Program {
-    let all = program(&format!("less-{}-{name}", fallback.0), headers, fallback, LESS, right);
-    if headers.is_empty() { all.library(GEN_LESS) } else { all }
-}
-
-impl Program {
-    fn library(self, library: &str) -> Self {
-        Self { before: self.before + library + "\n", ..self }
-    }
+    program(&format!("less-{}-{name}", fallback.0), headers, fallback, LESS, right)
 }
 
 /// The class moves, and `function` stays by the policy.
@@ -359,10 +326,6 @@ inline bool pick@(const oth@::V &a, const oth@::V &b) { return a.v != b.v; }";
     all
 }
 
-fn gen_swap(name: &str, fallback: Fallback) -> Program {
-    program(name, &[], fallback, SWAP, &ITER_SWAP.replace("std::", "gen@::")).library(GEN_SWAP)
-}
-
 fn iter_swap(name: &str, fallback: Fallback) -> Program {
     program(name, &["algorithm"], fallback, SWAP, ITER_SWAP)
 }
@@ -372,26 +335,25 @@ fn copy(name: &str, fallback: Fallback) -> Program {
     Program { row, ..program(name, STREAM, fallback, PRINT, COPY) }
 }
 
-/// The programs that C++17 can say, and at the end the seven that C++20 adds.
+/// The 73 programs that C++17 can say, and the seven that C++20 adds.
 fn all() -> Vec<Program> {
     let mut all = Vec::new();
     for &fallback in EQUAL_FALLBACKS {
         let uses = match fallback.0 {
-            "base" => EQUAL_USES,
-            "none" => &EQUAL_USES[..2],
-            // The other use has two exact matches there before the run.
-            "argument" => &EQUAL_PLAIN[..1],
-            _ => EQUAL_PLAIN,
+            "base" | "none" => EQUAL_USES,
+            // `std::tie` has two exact matches there before the run.
+            "argument" => &EQUAL_USES[..1],
+            _ => &EQUAL_USES[..2],
         };
         all.extend(uses.iter().map(|&u| equal(fallback, u)));
     }
     for &fallback in LESS_FALLBACKS {
-        let uses = if fallback.0 == "base" { LESS_USES } else { LESS_PLAIN };
+        let uses = if fallback.0 == "base" { LESS_USES } else { &LESS_USES[..2] };
         all.extend(uses.iter().map(|&u| less(fallback, u)));
     }
     let base = "namespace base@ { struct B { int k = 0; }; inline void swap(B &, B &) {} }";
     all.push(iter_swap("swap-generic", with("", "", "")));
-    all.push(gen_swap("swap-base", with(base, " : base@::B", "")));
+    all.push(iter_swap("swap-base", with(base, " : base@::B", "")));
     all.extend(hashes());
     let base = "#include <ostream>
 namespace base@ { struct B { int k = 0; };
@@ -403,21 +365,21 @@ inline std::ostream &operator<<(std::ostream &o, const B &) { return o; } }";
 
     for &fallback in EQUAL_FALLBACKS {
         if !matches!(fallback.0, "member-of-base" | "moving-base") {
-            all.push(kept(equal(fallback, EQUAL_PLAIN[0]), KEEP_EQUAL));
+            all.push(kept(equal(fallback, EQUAL_USES[0]), KEEP_EQUAL));
         }
     }
     for &fallback in LESS_FALLBACKS {
-        all.push(kept(less(fallback, LESS_PLAIN[0]), KEEP_LESS));
+        all.push(kept(less(fallback, LESS_USES[0]), KEEP_LESS));
     }
-    all.push(kept(gen_swap("swap-generic", with("", "", "")), KEEP_SWAP));
+    all.push(kept(iter_swap("swap-generic", with("", "", "")), KEEP_SWAP));
     let [conversion, _, _, generic, _] = <[_; 5]>::try_from(hashes()).ok().unwrap();
     all.push(kept(conversion, KEEP_HASH));
     all.push(kept(generic, KEEP_HASH));
     all.push(kept(copy("print-conversion", int), KEEP_PRINT));
     all.extend(members());
 
-    all.extend(EQUAL_PLAIN.iter().map(|&u| equal(SPACESHIP, u)));
-    all.extend(LESS_PLAIN.iter().map(|&u| less(SPACESHIP, u)));
+    all.extend(EQUAL_USES[..2].iter().map(|&u| equal(SPACESHIP, u)));
+    all.extend(LESS_USES[..2].iter().map(|&u| less(SPACESHIP, u)));
     let ranges: &[&str] = &["ranges", "utility"];
     let swap = "[&] { std::ranges::swap(a, b); return swaps@ == 1; }()";
     all.push(Program {
@@ -597,7 +559,7 @@ fn refused(standard: &str, programs: &[Program]) {
 #[test]
 fn wp584_a_class_split_from_its_functions_is_refused() {
     let programs = all();
-    assert_eq!(programs.len(), 75);
+    assert_eq!(programs.len(), 80);
     refused("c++23", &programs);
 }
 
@@ -623,7 +585,7 @@ fn wp584_a_class_that_moves_with_its_functions_is_published() {
     let standard = [
         "equal-base-equal",
         "equal-base-tuple",
-        "less-base-set",
+        "less-conversion-set",
         "swap-generic",
         "print-conversion",
     ];
