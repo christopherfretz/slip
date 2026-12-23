@@ -987,6 +987,10 @@ fn map_shard_survey(
     if let Some((dir, placement::Pass::Preprocess)) = placement {
         return placement::excluded::job(store, dir, observer, round);
     }
+    if let Some((dir, placement::Pass::StartUp { plan, overlay })) = placement {
+        let request = crate::migrate_run::start_up::Request { store, dir, plan, overlay, rule };
+        return crate::migrate_run::start_up::job(&request, observer, round);
+    }
     if let Some((dir, pass @ placement::Pass::Check(..))) = placement {
         return map_placement_check(observer, round, Some(dir), pass);
     }

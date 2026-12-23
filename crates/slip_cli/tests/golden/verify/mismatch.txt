@@ -21,6 +21,7 @@ finding changed <key> observers 1 f0(old::S *)
 findings 1 total, 1 listed, 1 group(s)
 not_waived r1 changed changed observers 1 keys 1
 class changed ImplicitCastExpr observers 1 keys 1
+note: the start-up order of instantiated variables was not compared; `slip migrate run` compares it
 wall <s>
 peak_rss <n> <main>
 run <root>/store/runs/<id>/verify.0.<ns>.run

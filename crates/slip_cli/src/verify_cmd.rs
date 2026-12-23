@@ -24,7 +24,7 @@ use slip_model::owned_lists::ExistingRecord;
 use slip_model::result::RunVerdict;
 use slip_model::text_escape::escape;
 use slip_model::{Digest, End, Observer, Phase, RunRecord, Shard, Status, json};
-use slip_verify::run::{Header, MapShard, Report};
+use slip_verify::run::{Header, MapShard, Report, State};
 
 use crate::args::{self, VerifyArgs};
 use crate::commands::{self, Failure, Result};
@@ -507,7 +507,12 @@ fn publish_declared(store: &Store, path: Option<&Path>) -> Result<(Digest, Decla
     Ok((id, declared))
 }
 
-/// Standard output (§8.7): the report's text, the run's `wall`, `peak_rss`
+/// The line of a run that compared a unit (`spec/landed/verify/WP-631.md`).
+const START_UP_ORDER: &str = "note: the start-up order of instantiated variables was not compared; \
+                              `slip migrate run` compares it";
+
+/// Standard output (§8.7): the report's text, [`START_UP_ORDER`] when a unit
+/// was compared, the run's `wall`, `peak_rss`
 /// and `run` lines, the `report` line, the verdict line; standard error:
 /// the report's error lines.
 fn print(
@@ -519,6 +524,10 @@ fn print(
     err: &mut dyn Write,
 ) {
     let _ = out.write_all(report.to_text().as_bytes());
+    let compared = |s: &State| matches!(s, State::Verified | State::Mismatch);
+    if State::ALL.iter().zip(report.states()).any(|(s, n)| compared(s) && n > 0) {
+        let _ = writeln!(out, "{START_UP_ORDER}");
+    }
     commands::print_run(summary, selected, out);
     if let Some(path) = path {
         let _ = writeln!(out, "report {}", escape(&args::os_bytes(path.as_os_str())));

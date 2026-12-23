@@ -81,6 +81,10 @@ fn wp476_one_parse_job_per_command_for_judge_and_next_survey() {
         .map(|f| RunRecord::from_bytes(&fs::read(f.unwrap().path()).unwrap()).unwrap())
         .collect();
     runs.sort_by_key(|r| r.run.started_unix_ns);
+    // The last one is the publication's parse for the start-up order. It asks
+    // only the unit that the move reaches.
+    let gate = runs.pop().unwrap();
+    assert_eq!((gate.run.phase, gate.jobs.len()), (Phase::Map, 1), "{gate:?}");
     assert_eq!(runs.len(), 4, "{runs:?}");
     let mut observers = std::collections::BTreeMap::new();
     for run in &runs {

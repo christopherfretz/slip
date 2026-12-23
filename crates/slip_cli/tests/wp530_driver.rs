@@ -26,7 +26,7 @@ use slip_model::{
     json::{self, Value},
 };
 
-const CASES: [(&str, &str); 10] = [
+const CASES: [(&str, &str); 11] = [
     ("wp530_unreconciled_pass_publishes_the_first_bank", "abandon"),
     ("wp530_second_frame_rebuild_carries_or_refuses_the_forwarder", "rebuild"),
     ("wp530_replay_drops_the_first_pass_forwarder", "drop"),
@@ -37,6 +37,7 @@ const CASES: [(&str, &str); 10] = [
     ("wp571_the_last_gate_knows_a_mover_the_report_lacks", "unplaced"),
     ("wp571_a_replay_declares_what_it_left_behind", "declared"),
     ("wp571_an_unedited_replay_keeps_every_mover", "unedited"),
+    ("wp631_an_image_that_verify_did_not_read_is_withheld", "unread"),
 ];
 
 fn main() -> ExitCode {
@@ -63,6 +64,7 @@ fn main() -> ExitCode {
                 "repair" => check_repair(),
                 "declared" => check_declared(),
                 "unedited" => check_unedited(),
+                "unread" => check_unread(),
                 _ => check(case),
             }
             println!("test {name} ... ok");
@@ -248,6 +250,25 @@ fn check_repair() {
     assert!(patch.contains("acme::other()"), "{patch}");
     let edited = |l: &str| l.starts_with('+') && l.contains("pick");
     assert!(!patch.lines().any(edited), "{patch}");
+}
+
+/// The accepted set of the last round is not published without an image that
+/// verify read, in any mode.
+fn check_unread() {
+    let modes: [&[&str]; 3] = [&["--judge-rounds", "0"], &["--judge-rounds", "3"], &LADDERS];
+    let ends = modes.map(|options| {
+        let root = run_with("unread", ("WP530_CASE", "unread"), PLAIN, options);
+        let summary = summary(&root);
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        let published = summary.get("overlay") != Some(&Value::Null) || !patch.is_empty();
+        (field(&summary, "stop_reason").to_owned(), published)
+    });
+    let withheld = |stop: &str| (stop.to_owned(), false);
+    assert_eq!(
+        ends,
+        ["verify_rejected", "verify_rejected", "reader_not_accepted"].map(withheld),
+        "without a judge, with one, and with site ladders"
+    );
 }
 
 fn run_with(
