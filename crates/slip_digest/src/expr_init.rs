@@ -455,6 +455,8 @@ pub(crate) fn other_default(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     let function = ast.decls.get(param).ctx().filter(|&f| ast.decls.function(f).is_some());
     let (Some(used), Some(function)) = (data.default_arg, function) else { return };
     // An instantiated declaration's is the `default_argument` unit's (§11.4).
+    // One at block scope has no such unit; today its file is indeterminate
+    // for that alone (`digest.instantiated.unheld`).
     if !w.is_local_extern(function) && crate::decl_func::instantiated_decl(w, function) {
         return;
     }
@@ -483,6 +485,7 @@ fn default_digest(w: &mut Walk<'_>, function: DeclId, init: ExprId) -> crate::st
     let saved = w.take_unit();
     // Names in it are its declaration's, not the asking unit's.
     let names = w.names_off();
+    // An object of a block that it names has the block's function for owner.
     w.unit.local.holder = Some(function);
     crate::local::start_own_default(w, function, init);
     w.dropped += 1;
@@ -1812,5 +1815,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// digest §4.3 "Local objects of another unit": two default arguments of
+    /// a declaration at block scope name an object each of the function
+    /// around it, and say which.
+    #[test]
+    fn a_default_argument_says_which_object_of_a_block_it_names() {
+        let src = "int g() { const int a = 1, b = 2; int c(int = a, int = b); return c(); }";
+        crate::decl_func::tests::with_walk(src, |w| {
+            let c = crate::decl_func::tests::named(w, "c", DeclKind::Function)[0];
+            let params = w.ast.decls.function(c).unwrap().params;
+            let params: Vec<_> = w.ast.lists.iter::<DeclId>(params).collect();
+            let digests = [params[0], params[1]].map(|p| {
+                let init = w.ast.decls.param(p).unwrap().default_arg.unwrap();
+                let hashed = super::default_digest(w, c, init);
+                assert!(hashed.cause.is_none(), "{:?}", hashed.cause);
+                hashed.digest
+            });
+            assert_ne!(digests[0], digests[1]);
+        });
     }
 }

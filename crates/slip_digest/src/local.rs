@@ -681,8 +681,9 @@ pub(crate) fn start_default(w: &mut Walk<'_>, owner: DeclId, index: u64) {
     }
 }
 
-/// The own stream of a function meets the default argument `x`: its number
-/// of the first local type is kept for [`start_own_default`].
+/// The own stream of a function meets the default argument `x`, which a call
+/// can write alone: the number of its first local type is kept for
+/// [`start_own_default`].
 pub(crate) fn meet_default(w: &mut Walk<'_>, x: ExprId) {
     if let Some(owner) = w.local.record.owner {
         let next = w.local.record.types.len() as u64;

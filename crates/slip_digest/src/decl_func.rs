@@ -435,7 +435,6 @@ pub(crate) fn param_data(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let (pending, default) = written_default(w, d);
     if let Some(x) = default {
         w.hold_expr(x);
-        crate::local::meet_default(w, x);
     }
     if pending {
         s.indeterminate(DEFAULT_ARG_MISSING);
@@ -546,13 +545,13 @@ pub(crate) fn param_decls(w: &Walk<'_>, f: DeclId) -> crate::units::SmallDecls {
 
 /// The default arguments that the declarations `homes` of a function hold,
 /// each with the home and the parameter. A block-scope declaration's are
-/// written in its block (`local::write_decl`), and an instantiated one's are
-/// units (§11.4).
+/// written in its block (`local::write_decl`). None is of an instantiated
+/// declaration: it is a friend, whose default argument needs the only
+/// declaration of the function ([dcl.fct.default]/4).
 fn own_defaults(w: &Walk<'_>, homes: &[(DeclId, u64)]) -> Vec<(u64, u16, ExprId)> {
     let ast = w.ast;
-    let own = |d: DeclId| !w.is_local_extern(d) && !instantiated_decl(w, d);
     let mut out = Vec::new();
-    for &(d, home) in homes.iter().filter(|&&(d, _)| own(d)) {
+    for &(d, home) in homes.iter().filter(|&&(d, _)| !w.is_local_extern(d)) {
         let Some(f) = ast.decls.function(d) else { continue };
         for p in ast.lists.iter::<DeclId>(f.params) {
             if let Some(&ParamData { default_arg: Some(x), index, .. }) = ast.decls.param(p) {
@@ -1150,6 +1149,9 @@ pub(crate) mod tests {
         let decl = |ns: &str| match ns {
             "" => "extern \"C\" void f();".to_owned(),
             "block" => "namespace a { extern \"C\" { inline void g() { void f(); } } }".to_owned(),
+            "friend" => {
+                "namespace a { extern \"C\" { struct S { friend void f(); }; } }".to_owned()
+            }
             _ => format!("namespace {ns} {{ extern \"C\" void f(); }}"),
         };
         for (namespaces, want) in [
@@ -1163,6 +1165,8 @@ pub(crate) mod tests {
             (&["a", "block"], &[]),
             (&["b", "block"], &[0, 1]),
             (&["", "block"], &[0, 1]),
+            (&["a", "friend"], &[]),
+            (&["b", "friend"], &[0, 1]),
             (&["a", "b", "a"], &[0, 1, 0]),
             (&["a", "a", "b"], &[0, 0, 1]),
             (&["a", "b", "c"], &[0, 1, 2]),

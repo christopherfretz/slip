@@ -142,3 +142,41 @@ fn key(w: &mut Walk<'_>, ns: DeclId, mapped: bool) -> Option<Digest> {
         KeyRes::Key { .. } | KeyRes::None(_) => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use slip_kiln::kiln::ast::decl::DeclKind;
+
+    use crate::decl_func::tests::{named, with_walk};
+
+    /// verify.md §4.6: a friend declaration, and one at block scope, is one of
+    /// the namespace around it, in whichever order the declarations come.
+    #[test]
+    fn a_home_is_the_namespace_around_the_declaration() {
+        let first = "namespace a { extern \"C\" int f(int); }\n";
+        let definition = "extern \"C\" int f(int v) { return v; }\n";
+        for (inner, defines) in [
+            ("extern \"C\" int f(int);", false),
+            ("extern \"C\" { struct S { friend int f(int); }; }", false),
+            ("extern \"C\" { struct S { friend int f(int v) { return v; } }; }", true),
+            ("extern \"C\" { inline void g() { int f(int); } }", false),
+        ] {
+            let last = if defines { "" } else { definition };
+            let src = format!("{first}namespace b {{ {inner} }}\n{last}");
+            with_walk(&src, |w| {
+                let f = named(w, "f", DeclKind::Function)[0];
+                let ns = |w: &crate::walk::Walk<'_>, name| {
+                    Some(w.entity(named(w, name, DeclKind::Namespace)[0]))
+                };
+                let mut want = vec![(ns(w, "a"), false), (ns(w, "b"), defines)];
+                if !defines {
+                    want.push((None, true));
+                }
+                let entity = w.entity(f);
+                let homes: Vec<_> =
+                    super::homes(w, entity).iter().map(|h| (h.namespace, h.defines)).collect();
+                assert_eq!(homes, want, "{src}");
+            });
+        }
+    }
+}
