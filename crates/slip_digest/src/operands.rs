@@ -3919,10 +3919,8 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
                 // `sizeof(S_n)` reads `S_n`, whose extent the replay of the
                 // exception specification (`noexcept(sizeof(q::W<S_n>) ==
                 // 1)`) re-opens and records a miss in.
-                // WP-609 sets flag bit 4 on each substitution unit, and a
-                // group digest covers the flags. The next source has none.
-                "5f67cdb09611589b77273b5064a25db7704f41b0120ada597ac660b938bea0d0",
-                "33e040c0db15a91eb27db3fe535d34c34af4210ecb689e4fa20d54ffc50a6458",
+                "1e00f305d4b96e293a70ed09127ea91027ef68b80e41a0936c232bf89a4407b2",
+                "3cae9305d3d279e571b0eba0b4da1281472c26fac866ba7c25792d6a5ad7fc5a",
             ),
             (
                 "friend specialisation rows",

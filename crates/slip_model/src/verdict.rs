@@ -224,17 +224,12 @@ impl Causes {
 /// determinate finding the first field of its unit's stream where the two
 /// images differ, for each listed attempt the rule of §4 step 3 left the
 /// reason, and the classes of all the verdict's determinate findings.
-/// No verdict and no state reads it; the publication gate reads
-/// `lookup_records`.
+/// Informational: no verdict and no state reads it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Blame {
     /// Section 69, separate on the wire so older readers still read
     /// section 67. Strictly ascending by finding, a subset of reasons.
     pub attempts: Vec<AttemptBlame>,
-    /// Section 70 (WP-609): the listed `derived_changed` findings whose key
-    /// is a lookup record, by index, strictly ascending. A finding it does
-    /// not name counts as one on an entity.
-    pub lookup_records: Vec<u64>,
     /// The fields and reasons `fields` and `reasons` name, strictly
     /// ascending, each 1 to 4096 bytes and named by some entry.
     pub names: Vec<String>,

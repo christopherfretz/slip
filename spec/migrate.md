@@ -2963,32 +2963,30 @@ in an unvouched file when all of its readers still fail to map.
 **Publication gate (WP-250).** A stop that would publish an accepted edit
 set first verifies its image against the pre-image (`verify.md` §4). A reader
 is *rejected* when its post-image does not parse, or when it has a *definite*
-finding outside the outcome tier: a `changed`, `removed` or `added` unit, or
-a row on an entity of its derived units, `derived_changed`,
-`derived_only_pre` or `derived_only_post` (WP-609). A template that a
-dependent use makes choose another function compares equal as written; only
-its instantiation differs. A changed lookup that matters gives an entity a
-row of its own: the entity that uses it, or the entity whose instantiation it
-starts or stops. An entity row of either kind rejects. A `derived_changed`
-row on a lookup record alone (`verify.md` §4 step 3 "Lookup records") does
-not: an operand or a substitution unit says which names were looked up, and
-is no entity. The kind comes from the digest's flag of the unit, never from a
-name; a shard that does not say which rows are lookup records has none, so
-every row rejects. The rule is one predicate over the report, the same for an
-ordinary run, the site ladders, the judge's image and the repairs below. A
-conservative row costs a move, as a conservative `changed` row of plain code
-does: an entity is compared by what it names, so a changed callee inside
-`sizeof` rejects although the size is the same. An `indeterminate` unit
-rejects too, unless the outcome tier waived the rows of its reader
-(`verify.md` §4 step 5): the digest does not cover that unit, so its meaning
-may have changed and no other row says so. The tier is the reader's own
-(section 49), also when another reader's failure voids it for the run. A
-reader that saw no edit has the same row, and it does not reject there: its
-image is its pre-image. So a frozen reader does not stop the run. A
-`derived_indeterminate` unit does not reject: an instantiation whose digest
-is not complete stays unverified and is published (a known limit, WP-616).
-Lookup records, `derived_indeterminate` findings and residue remain report
-evidence. The gate also
+finding outside the outcome tier, one that says that something changed: a
+`changed`, `removed` or `added` unit, or a derived unit that is
+`derived_changed`, `derived_only_pre` or `derived_only_post` (WP-609). A
+template that a dependent use makes choose another function compares equal as
+written; only its instantiation differs, so the derived row is the only
+witness. No derived unit is exempt. An operand or a substitution unit is no
+entity, but it names the entities an answer was made of, and for a lambda in
+an unevaluated operand it is the one unit that says what the lambda calls.
+The rule is one predicate over the report, the same for an ordinary run, the
+site ladders, the judge's image and the repairs below. A conservative row
+costs a move, as a conservative `changed` row of plain code does: verify
+compares an entity by what it names, so a changed callee inside `sizeof`
+rejects although the size is the same. The tier is the reader's own (section
+49), also when another reader's failure voids it for the run.
+
+An `indeterminate` or `derived_indeterminate` finding and residue say that
+something was not recorded. They are report evidence and do not reject: the
+image is published, and the reader is *published, not verified*. The summary
+never leaves such a reader out. `publication.unverified` counts them,
+`publication.published_not_verified` has one row for each, and the run's last
+lines name them. A row has the reader (`observer`, `main`), the `reasons` it
+is not accepted by itself (`verify.md` §7.1), its `findings` by kind, listed
+or not, and the `causes` of its listed indeterminate findings with their
+number. A row of `publication.rejected` has the same members. The gate also
 repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md)
 even when every reader accepts independently. Verify accepts a dropped
 pair by outcome only under `verify.md` §4 step 5 R1 (WP-492). Outside that

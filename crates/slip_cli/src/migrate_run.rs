@@ -217,7 +217,10 @@ struct GateRecord {
     /// Readers whose only definite findings are dropped nominations Kiln's
     /// directive witnesses clear (WP-255): published unverified.
     nomination_only: u64,
-    unverified: u64,
+    /// Published, not verified: each reader by observer, with its main file.
+    unverified: BTreeMap<Digest, Vec<u8>>,
+    /// Why each rejected or unverified reader is not verified.
+    why: BTreeMap<Digest, publication::Why>,
     pins_added: u64,
     pins_withdrawn: BTreeSet<Digest>,
     frozen_added: u64,
@@ -2339,6 +2342,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     placement_report.write_excluded(out);
     if let Some(stopped) = unpublished {
         let _ = writeln!(out, "moved 0/{} ({final_stop_reason})", stopped.owned.len());
+    } else if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
+        write_not_verified(gate, out);
     }
     Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
 }
@@ -2579,7 +2584,7 @@ fn gate_record(verdict: &publication::Verdict, tracks: &mut [UnitTrack]) -> Gate
         issues: verdict.issues.clone(),
         carried: verdict.carried.clone(),
         verify_round: verdict.verify_round,
-        unverified: verdict.unverified.len() as u64,
+        why: verdict.why.clone(),
         nomination_only: verdict.nomination_only.len() as u64,
         ..GateRecord::default()
     };
@@ -2591,6 +2596,10 @@ fn gate_record(verdict: &publication::Verdict, tracks: &mut [UnitTrack]) -> Gate
             .unwrap_or_default();
         record.missing.insert(*observer, main);
     }
+    let mains = mains_of(tracks);
+    record.unverified = (verdict.unverified.iter())
+        .map(|observer| (*observer, mains.get(observer).cloned().unwrap_or_default()))
+        .collect();
     for observer in verdict.rejected.keys() {
         if let Some(track) = tracks.iter_mut().find(|t| t.observer == *observer) {
             record.rejected.insert(*observer, track.main_path.clone());
@@ -3926,6 +3935,31 @@ fn refutations_json(rounds: &[RoundSummary]) -> Value {
     )
 }
 
+/// WP-609: the readers whose image is published and that verify did not
+/// accept, one line each, with what verify reported.
+fn write_not_verified(gate: &GateRecord, out: &mut dyn Write) {
+    if gate.unverified.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "published, not verified: {} file(s)", gate.unverified.len());
+    for (observer, main) in &gate.unverified {
+        let _ = write!(out, "  {}:", String::from_utf8_lossy(main));
+        let why = gate.why.get(observer).cloned().unwrap_or_default();
+        for reason in why.reasons {
+            let _ = write!(out, " {reason}");
+        }
+        for (name, n) in why.findings.kinds {
+            let _ = write!(out, " {name}={n}");
+        }
+        let causes: Vec<_> =
+            why.findings.causes.iter().map(|(cause, n)| format!("{cause}: {n}")).collect();
+        if !causes.is_empty() {
+            let _ = write!(out, " ({})", causes.join(", "));
+        }
+        let _ = writeln!(out);
+    }
+}
+
 fn publication_json(gate: &GateRecord) -> Value {
     let readers = |rows: &BTreeMap<Digest, Vec<u8>>| {
         let rows = rows.iter().map(|(observer, main)| {
@@ -3936,14 +3970,33 @@ fn publication_json(gate: &GateRecord) -> Value {
         });
         Value::Array(rows.collect())
     };
+    let explained = |rows: &BTreeMap<Digest, Vec<u8>>| {
+        let rows = rows.iter().map(|(observer, main)| {
+            let why = gate.why.get(observer).cloned().unwrap_or_default();
+            let counts = |rows: Vec<(&str, u64)>| {
+                json_obj(rows.into_iter().map(|(name, n)| (name, json_u64(n))).collect())
+            };
+            let causes = why.findings.causes.iter().map(|(cause, n)| (cause.as_str(), *n));
+            let reasons = why.reasons.iter().map(|reason| Value::Str((*reason).to_owned()));
+            json_obj(vec![
+                ("observer", Value::Str(observer.to_string())),
+                ("main", Value::Str(String::from_utf8_lossy(main).into_owned())),
+                ("reasons", Value::Array(reasons.collect())),
+                ("findings", counts(why.findings.kinds.iter().map(|(k, n)| (*k, *n)).collect())),
+                ("causes", counts(causes.collect())),
+            ])
+        });
+        Value::Array(rows.collect())
+    };
     json_obj(vec![
         ("checked", Value::Bool(gate.checked)),
         ("missing", readers(&gate.missing)),
         ("verify_round", json_u64(gate.verify_round)),
-        ("rejected", readers(&gate.rejected)),
+        ("rejected", explained(&gate.rejected)),
         ("no_pre_image", readers(&gate.no_pre_image)),
         ("nomination_only", json_u64(gate.nomination_only)),
-        ("unverified", json_u64(gate.unverified)),
+        ("unverified", json_u64(gate.unverified.len() as u64)),
+        ("published_not_verified", explained(&gate.unverified)),
         ("pins_added", json_u64(gate.pins_added)),
         (
             "pins_withdrawn",
