@@ -270,6 +270,7 @@ pub(crate) fn verify_pass(
     if closed_world {
         worker.args.push("--closed-world".into());
     }
+    push_declared_world(&mut worker.args, plan);
     if let Some(evidence) = &mut evidence {
         **evidence = crate::verify_diagnostics::Evidence::new();
         worker.args.push("--verify-ladders".into());
@@ -362,6 +363,14 @@ pub(crate) fn verify_pass(
     }
 
     Ok((summary, report))
+}
+
+/// Tells the verify workers that the plan declares its closed world
+/// (`spec/verify.md` §2.1 limit (iii); WP-242).
+pub(crate) fn push_declared_world(args: &mut Vec<OsString>, plan: &slip_model::Plan) {
+    if crate::skipped_includes::declares_closed_world(plan) {
+        args.push("--closed-world-declared".into());
+    }
 }
 
 /// Set up common report policy before the first observer is added.

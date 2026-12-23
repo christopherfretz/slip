@@ -2400,18 +2400,20 @@ fn wp180_rename_f_tree(name: &str, b_flags: &str, b_define: bool) -> Tree {
     t
 }
 
+/// The cause of a skipped `#include` of an owned file in a read-only file
+/// (`spec/landed/verify/WP-242.md`), held at the `#include`.
+const SKIPPED_INCLUDE: &str = "ownership/skipped-include-of-owned-file";
+
 /// The one `limit open_configuration` line of `stdout` (`spec/verify.md`
-/// §9.4, WP-290): at `dep/dep.h:1:1`, in the observer of `main`, with
-/// the one cause `cause`.
+/// §9.4, WP-290): at `dep/dep.h:1:1` (its line 2 for [`SKIPPED_INCLUDE`]),
+/// in the observer of `main`, with the one cause `cause`.
 fn wp290_limit_line<'a>(stdout: &'a str, cause: &str, main: &str) -> &'a str {
     let lines: Vec<&str> =
         stdout.lines().filter(|l| l.starts_with("limit open_configuration at ")).collect();
     assert_eq!(lines.len(), 1, "{stdout}");
     let l = lines[0];
-    assert!(
-        l.contains("dep/dep.h:1:1 in ") && l.contains(&format!("{main}: unsupported {cause} (")),
-        "{l}"
-    );
+    let at = if cause == SKIPPED_INCLUDE { "dep/dep.h:2:1 in " } else { "dep/dep.h:1:1 in " };
+    assert!(l.contains(at) && l.contains(&format!("{main}: unsupported {cause} (")), "{l}");
     l
 }
 
@@ -2429,7 +2431,8 @@ fn wp290_limit_line<'a>(stdout: &'a str, cause: &str, main: &str) -> &'a str {
 /// `wp180_fr4_*` and `wp290_fr4_namespace_rule_beside_a_rename_rule_still_blocks`.)
 #[test]
 fn wp180_sf_e3_and_ne2_rename_witness_pending_names_cause() {
-    const CAUSE: &str = "ownership/skipped-group-reads-owned-macro";
+    const CAUSE: &str = "ownership/skipped-group-reads-owned-macro, \
+                         unsupported ownership/skipped-include-of-owned-file";
     let t = wp180_rename_f_tree("wp180-sf-e3-pending", "", true);
     let plan = t.plan("store");
     let before = t.snapshot();
@@ -2483,13 +2486,12 @@ fn wp180_sf_e3_and_ne2_rename_witness_pending_names_cause() {
 
 /// WP-290 (`spec/verify.md` §9.3): the dependency header of the stated
 /// limit, end to end. Read-only `dep/dep.h` calls owned `owned::f` under
-/// `#ifdef DEP_WITH_OUR_API`; `b.cpp`'s command line defines and then
-/// undefines the macro, so the walk holds `kiln/skipped-include-rows` for
-/// the group. `slip rename --write` renames `owned::f`, the run is
-/// verified, and the limit line names the opener `dep/dep.h:1:1` and
+/// `#ifdef DEP_WITH_OUR_API`, which `b.cpp` does not enter: the group's
+/// `#include` names owned `api.h`, so the walk holds a cause for it
+/// (`spec/landed/verify/WP-242.md`), with or without a command line that
+/// names the macro. `slip rename --write` renames `owned::f`, the run is
+/// verified, and the limit line names the include `dep/dep.h:2:1` and
 /// `b.cpp`; `slip apply` of the stored result prints the same line.
-/// Without the command line no input reads the macro: no cause and no
-/// limit line (limit (iii) of §2.1).
 #[test]
 fn wp290_rename_dep_with_our_api_prints_the_limit() {
     for flags in ["-DDEP_WITH_OUR_API -UDEP_WITH_OUR_API", ""] {
@@ -2550,16 +2552,11 @@ fn wp290_rename_dep_with_our_api_prints_the_limit() {
             "--store",
             "store",
         ]);
-        if flags.is_empty() {
-            assert!(!out.stdout.contains("limit open_configuration"), "{}", out.stdout);
-            assert!(!app.stdout.contains("limit open_configuration"), "{}", app.stdout);
-        } else {
-            let limit = wp290_limit_line(&out.stdout, "kiln/skipped-include-rows", "src/b.cpp");
-            assert_eq!(
-                wp290_limit_line(&app.stdout, "kiln/skipped-include-rows", "src/b.cpp"),
-                limit
-            );
-        }
+        let limit = wp290_limit_line(&out.stdout, SKIPPED_INCLUDE, "src/b.cpp");
+        assert_eq!(wp290_limit_line(&app.stdout, SKIPPED_INCLUDE, "src/b.cpp"), limit);
+        assert!(out.stdout.contains("skipped include \"../owned/api.h\" at "), "{}", out.stdout);
+        // It bars nothing, so no way out is offered.
+        assert!(!out.stdout.contains("--closed-world"), "{}", out.stdout);
     }
 }
 
@@ -2570,7 +2567,8 @@ fn wp290_rename_dep_with_our_api_prints_the_limit() {
 /// name no pending cause, and both print the limit line.
 #[test]
 fn wp290_apply_names_no_pending_cause_without_a_namespace_rule() {
-    const CAUSE: &str = "ownership/skipped-group-reads-owned-macro";
+    const CAUSE: &str = "ownership/skipped-group-reads-owned-macro, \
+                         unsupported ownership/skipped-include-of-owned-file";
     let t = wp180_rename_f_tree("wp290-apply-cause", "", true);
     let plan = t.plan("store");
     let ren = rename(&t, &plan, &["--readonly", "src/dep"]);
@@ -2600,9 +2598,9 @@ fn wp290_apply_names_no_pending_cause_without_a_namespace_rule() {
 }
 
 /// WP-180 limit (iii) option (c) — WA-E1 (`rename_f` with `-DDEP_NO_F=1`):
-/// the pending cause `kiln/skipped-include-rows` since WP-216 (D2), which
+/// the pending cause of the skipped include (WP-242), which
 /// without a namespace rule is the limit `open_configuration` since WP-290
-/// (`state verified`, exit 0, the limit line naming the opener), records
+/// (`state verified`, exit 0, the limit line naming the include), records
 /// `verify.ownership.cmdline_skipped_groups` and per-site note naming
 /// `dep/dep.h:1:1 (DEP_NO_F)`, and emits neither counter nor note on a clean
 /// rename without cmdline-hidden read-only skipped groups.
@@ -2617,7 +2615,7 @@ fn wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes() {
     assert_eq!(out.code(), Some(0), "{out:?}");
     assert_eq!(last_state(&out), Some("verified"), "{out:?}");
     assert!(!out.stdout.contains("ownership pending"), "{out:?}");
-    wp290_limit_line(&out.stdout, "kiln/skipped-include-rows", "src/b.cpp");
+    wp290_limit_line(&out.stdout, SKIPPED_INCLUDE, "src/b.cpp");
     assert!(
         out.stdout.contains("note: verify.ownership.cmdline_skipped_groups 1 across 1 site(s)"),
         "{}",
@@ -2669,28 +2667,38 @@ fn wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes() {
     );
 }
 
-/// WP-216 round 5, re-check N-2: `slip rename` and `slip check` print the
-/// predefine counter's note (through `transform/report.rs::details`, as
-/// they print section 47's), and stay verified. `dep/dep.h`'s `#if
-/// __cplusplus < 201103L` group reads only a predefine and holds a skipped
-/// `#include` of the owned `h.h`: counted, not pending (ledger row 86).
-/// The note names no site: the counter has no per-site attribution yet
-/// (`docs/wp/WP-216.md`, round 5 open items).
+/// `spec/landed/verify/WP-242.md`: `slip rename` and `slip check` name the
+/// skipped `#include` of an owned file in a read-only one, its place, its
+/// target and its readers (through `transform/report.rs::details`), and stay
+/// verified, as the limit `open_configuration` bars nothing under a rename
+/// rule. `dep/dep.h`'s `#if __cplusplus < 201103L` group reads no macro of
+/// the command line.
 #[test]
-fn wp216_r5_rename_and_check_print_the_predefine_note() {
-    const NOTE: &str = "note: verify.ownership.predefine_skipped_includes 1 (predefine ";
-    let t = wp180_rename_f_tree("wp216-r5-predefine-note", "", false);
+fn rename_and_check_name_the_skipped_include_of_an_owned_file() {
+    let t = wp180_rename_f_tree("skipped-include-named", "", false);
     t.write(
         "src/dep/dep.h",
         "#if __cplusplus < 201103L\n#include \"../h.h\"\ninline int dep_call() { return f(1); }\n\
          #endif\nint dep_other();\n",
     );
+    let line = |out: &str| {
+        let at = |rel: &str| t.root.join(rel).display().to_string();
+        let want = format!(
+            "skipped include \"../h.h\" at {}:2:1 names owned {} in 1 observer(s) (first {}): \
+             limit open_configuration",
+            at("src/dep/dep.h"),
+            at("src/h.h"),
+            at("src/b.cpp"),
+        );
+        assert!(out.lines().any(|l| l == want), "{want}\n{out}");
+    };
     let plan = t.plan("store");
     let rep = t.path("report.json");
     let out = rename(&t, &plan, &["--readonly", "src/dep", "--report", rep.to_str().unwrap()]);
     assert_eq!(out.code(), Some(0), "{out:?}");
     assert_eq!(last_state(&out), Some("verified"), "{out:?}");
-    assert!(out.stdout.lines().any(|l| l.starts_with(NOTE)), "{}", out.stdout);
+    line(&out.stdout);
+    wp290_limit_line(&out.stdout, SKIPPED_INCLUDE, "src/b.cpp");
     assert!(!out.stdout.contains("cmdline"), "{}", out.stdout);
     assert!(!out.stdout.contains("ownership pending"), "{}", out.stdout);
     let report = slip_model::json::parse(&std::fs::read(&rep).unwrap()).unwrap();
@@ -2698,7 +2706,7 @@ fn wp216_r5_rename_and_check_print_the_predefine_note() {
         report
             .get("ownership")
             .and_then(|o| o.get("counters"))
-            .and_then(|c| c.get("verify.ownership.predefine_skipped_includes"))
+            .and_then(|c| c.get("verify.ownership.skipped_includes"))
             .and_then(slip_model::json::Value::as_u64),
         Some(1)
     );
@@ -2716,13 +2724,13 @@ fn wp216_r5_rename_and_check_print_the_predefine_note() {
     ]);
     assert_eq!(check.code(), Some(0), "{check:?}");
     assert_eq!(last_state(&check), Some("verified"), "{check:?}");
-    assert!(check.stdout.lines().any(|l| l.starts_with(NOTE)), "{}", check.stdout);
+    line(&check.stdout);
     assert_eq!(check.id("result"), out.id("result"), "{check:?}");
 }
 
 /// WP-247 re-check 247c N4: `slip rename` and `slip check` print the
 /// `verify.ownership.cmdline_once_guard_skips` note (through
-/// `transform/report.rs::details`, as they print the predefine note), and
+/// `transform/report.rs::details`, as they print the skipped includes), and
 /// stay verified. Read-only `dep/o.h` has its `#pragma once` under `#if
 /// defined(CMD_ONCE)`; `dep/dep.h` includes it twice; `b.cpp` is built
 /// `-DCMD_ONCE`: the second inclusion is a once skip Kiln marks

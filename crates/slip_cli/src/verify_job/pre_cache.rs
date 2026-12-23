@@ -254,6 +254,7 @@ mod tests {
             let declared = Declared::none();
             let params = Params {
                 closed_world: false,
+                skipped_includes: crate::skipped_includes::SkippedIncludes::default(),
                 pre: 0,
                 declared_id: content_id(&declared.to_bytes()).unwrap(),
                 declared,

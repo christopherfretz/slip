@@ -302,6 +302,7 @@ fn verify(
         input.selected.iter().zip(&jobbed).filter(|(_, j)| **j).map(|(&i, _)| i).collect();
     let mut worker = input.worker.clone();
     worker.args.extend(verify_cmd::worker_options(input.findings, input.locate));
+    verify_cmd::push_declared_world(&mut worker.args, input.plan);
     let diagnostics = verify_cmd::diagnostic_dir(
         store,
         &mut worker.args,

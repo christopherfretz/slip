@@ -193,7 +193,7 @@ fn differences(got: &Output, want: &Output) -> Vec<String> {
         counters: o.counters.iter().filter(|c| c.name != BYTES).cloned().collect(),
         ownership_pending: None,
         cmdline_skipped_groups: Vec::new(),
-        predefine_skipped_includes: 0,
+        skipped_includes: slip_model::ownership::SkippedIncludes::default(),
         cmdline_once_guard_skips: 0,
         ..o.clone()
     };

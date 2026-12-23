@@ -24,6 +24,7 @@ use slip_model::overlay::Overlay;
 use slip_reduce::fold::FrozenMapFailure;
 use slip_verify::run::Report;
 use slip_verify::run::migration::{JudgeInput, MigrationReport, MigrationTier};
+use slip_verify::run::skipped_includes::Fold;
 
 use super::judge::{Basis, Driver, FIRST_JUDGE_ROUND};
 use super::{commands, head_obligations, kept_spellings};
@@ -98,6 +99,9 @@ pub(super) struct Verdict {
     /// No verdict for these readers. Neither publish nor infer a repair.
     pub missing: BTreeSet<Digest>,
     pub issues: Vec<super::issues::Issue>,
+    /// What the verify walks said of the skipped `#include`s of read-only
+    /// files (WP-242).
+    pub skipped_includes: Fold,
     pub verify_round: u64,
     /// Readers with no usable pre-image. Not checked: frozen, never
     /// published, and left out of every other field.
@@ -279,6 +283,7 @@ pub(super) fn verdict_of(
         missing,
         carried: Vec::new(),
         issues: super::issues::collect(report, checked, image, !rejected.is_empty()),
+        skipped_includes: report.skipped_includes().clone(),
         verify_round: round,
         no_pre_image,
         rejected,

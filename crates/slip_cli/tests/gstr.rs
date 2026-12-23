@@ -375,6 +375,7 @@ impl Fx {
         let image = Image::overlay(ovly_id, Arc::new(overlay.clone()));
         let params = Params {
             closed_world: false,
+            skipped_includes: slip_cli::skipped_includes::SkippedIncludes::default(),
             pre: ROUND,
             declared,
             declared_id: decl_id,
@@ -401,6 +402,7 @@ impl Fx {
                 .unwrap();
         let params = Params {
             closed_world: false,
+            skipped_includes: slip_cli::skipped_includes::SkippedIncludes::default(),
             pre: ROUND,
             declared,
             declared_id: decl_id,

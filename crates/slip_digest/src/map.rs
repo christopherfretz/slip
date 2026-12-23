@@ -161,6 +161,17 @@ pub fn with_input<R>(
         if let Some(real) = unit.real_path(file) {
             return subject(real);
         }
+        if let Some(path) = unit.identified_path(file) {
+            // A skipped `#include` names it (WP-242): its class is asked,
+            // and nothing in it is.
+            match path {
+                Ok(real) => return subject(&real),
+                Err(e) => {
+                    not_an_input.borrow_mut().get_or_insert(e);
+                    return Vec::new();
+                }
+            }
+        }
         let name = sm.file_name(file);
         if name.starts_with('<') {
             return name.as_bytes().to_vec();

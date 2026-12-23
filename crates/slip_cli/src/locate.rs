@@ -18,7 +18,7 @@
 //! its trace has no `location`.
 
 use slip_digest::trace::{Trace, trace};
-use slip_digest::{Detail, Input, Options, ReadOnly, ReadOnlyFiles};
+use slip_digest::{Detail, Input, Options, ReadOnly, ReadOnlyFiles, SkippedIncludePolicy};
 use slip_model::Digest;
 use slip_model::declared::{ExistingLocal, ExistingOpening};
 use slip_model::digests::GroupClass;
@@ -127,7 +127,8 @@ impl Side {
 /// decides them), tracing the units whose key is in `keys` (sorted, no
 /// duplicates). Detail `all`: the unit lists say which units a wanted
 /// key has, in which class of group, and which are indeterminate; the
-/// `tu` digest does not depend on detail.
+/// `tu` digest does not depend on detail. `skipped` is what that walk was
+/// told of skipped includes: without it the two walks' `tu` digests differ.
 #[allow(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -137,16 +138,18 @@ pub fn take(
     input: &Input<'_>,
     rules: &RuleTable,
     files: Option<&Ownership>,
+    skipped: Option<&SkippedIncludePolicy<'_>>,
     existing: &[Digest],
     existing_local: &[ExistingLocal],
     existing_openings: &[ExistingOpening],
     tokens: &[slip_model::declared::Token],
     keys: &[Digest],
 ) -> Side {
-    let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
+    let files = ReadOnlyFiles::new(files, input.sm, input.subject_path);
+    let read_only = ReadOnly::files(&files);
     let options = Options {
         rules,
-        read_only: ReadOnly::files(&read_only),
+        read_only: skipped.map_or(read_only, |policy| read_only.with_skipped_includes(policy)),
         existing,
         existing_local,
         existing_openings,

@@ -40,6 +40,7 @@ use slip_refactor::relocate::{BlobSink, ObserverFacts};
 use crate::args::WorkerArgs;
 use crate::image::Image;
 use crate::migrate_run::placement;
+use crate::skipped_includes::SkippedIncludes;
 use crate::verify_job::{Params, verify_caching_diagnostics};
 use crate::verify_sites::Sites;
 
@@ -1095,6 +1096,8 @@ fn finish_survey(
         shard.pending_sites = crate::migrate_run::pending::publish(
             store,
             output.ownership_pending.as_ref().or(applied),
+            // Judged on the post-image alone: a survey's walk says nothing.
+            &output.skipped_includes,
         )?;
         let cover_records = cover_records
             .as_deref()
@@ -1684,6 +1687,7 @@ pub struct VerifyTask {
     limit: usize,
     locate: usize,
     closed_world: bool,
+    declared_world: bool,
     diagnostics_dir: Option<std::path::PathBuf>,
     ladders: bool,
     observe: Option<(MigrateRule, std::path::PathBuf)>,
@@ -1703,6 +1707,7 @@ impl VerifyTask {
             limit: size(limit),
             locate: size(locate),
             closed_world: false,
+            declared_world: false,
             diagnostics_dir: None,
             ladders: false,
             observe: None,
@@ -1736,7 +1741,7 @@ pub(crate) fn make_params(
     post: &Post,
     limit: usize,
     locate: usize,
-    closed_world: bool,
+    (closed_world, declared_world): (bool, bool),
     kept: Option<(Digest, PostImage, Params, Sites)>,
 ) -> Result<(Digest, PostImage, Params, Sites), String> {
     if let Some((declared, image, mut params, sites)) = kept
@@ -1768,8 +1773,16 @@ pub(crate) fn make_params(
     }
     let image = Image::from_post(store, &post.image)?;
     let sites = crate::verify_sites::sites(store, &declared, image.overlay_of().map(|(_, o)| o));
-    let params =
-        Params { pre: post.pre, declared, declared_id: id, image, limit, locate, closed_world };
+    let params = Params {
+        pre: post.pre,
+        declared,
+        declared_id: id,
+        image,
+        limit,
+        locate,
+        closed_world,
+        skipped_includes: SkippedIncludes::new(declared_world),
+    };
     Ok((id, post.image.clone(), params, sites))
 }
 
@@ -1803,8 +1816,14 @@ impl Task for VerifyTask {
             self.kept = None;
         }
         let store = open_store(&mut self.store, job)?;
-        let (declared, image, params, sites) =
-            make_params(store, post, self.limit, self.locate, self.closed_world, self.kept.take())?;
+        let (declared, image, params, sites) = make_params(
+            store,
+            post,
+            self.limit,
+            self.locate,
+            (self.closed_world, self.declared_world),
+            self.kept.take(),
+        )?;
         let mut capture = if self.ladders {
             Some(Capture::Ladder(UnitEvidence::default()))
         } else {
@@ -1945,6 +1964,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     task.map.survey_placement = survey_placement;
     task.map.script_stack = options.stack_bytes;
     task.verify.closed_world = args.closed_world;
+    task.verify.declared_world = args.closed_world_declared;
     task.verify.configure_diagnostics(args);
     if args.verify_ladders {
         task.verify.observe = task.map.survey_rule.clone().zip(args.migrate_sites_dir.clone());
@@ -2612,7 +2632,7 @@ int use() { return hdr_a() + hdr_b(); }
         );
         assert_eq!(
             crate::verify_job::post_walk_parse_options(&ns_decl).effective_recording(),
-            rec(true, true, false, true, false, false, true)
+            rec(true, true, false, true, true, false, true)
         );
 
         // 9b. Verify overlay_walk: decl_extents ONLY when obligated

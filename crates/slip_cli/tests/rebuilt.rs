@@ -223,6 +223,7 @@ impl Tree {
         let declared_id = content_id(&declared.to_bytes()).unwrap();
         Params {
             closed_world: false,
+            skipped_includes: slip_cli::skipped_includes::SkippedIncludes::default(),
             pre: 0,
             declared,
             declared_id,
