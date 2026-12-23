@@ -8,8 +8,14 @@
 
 use super::*;
 
+#[path = "wp631_compiler_starts.rs"]
+mod compiler_starts;
 #[path = "wp631_constants.rs"]
 mod constants;
+#[path = "wp631_known_wrong.rs"]
+mod known_wrong;
+#[path = "wp631_refused_right.rs"]
+mod refused_right;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const LADDERS: &[&str] = &["--site-ladders", "--judge-rounds", "10"];
@@ -281,7 +287,7 @@ struct Ref{ const char* p; unsigned long n;
 ];
 
 /// KNOWN WRONG: published although g++ 13.3 and 14.2 change 3 -> 0, at C++17,
-/// C++20 and C++23, at -O0 and -O2 (clang 19.1 3 -> 3).
+/// C++20 and C++23, at -O0 and -O2 (clang 19.1 3 -> 3). WP-668 owns it.
 #[test]
 fn an_ordinary_variable_that_only_gcc_starts_is_missed() {
     for standard in STANDARDS {
@@ -620,7 +626,7 @@ using U=decltype(hit(legacy::E{},0));
 /// candidate that has failed already. g++ goes on and defines `X<int>::m` in
 /// `u.cpp`; Kiln, as clang, stops there, so the unit starts nothing in either
 /// image. The limit is a variable that only a compiler instantiates
-/// (`spec/landed/migrate/WP-631.md`).
+/// (`spec/landed/migrate/WP-631.md`). WP-695 owns it.
 #[test]
 fn units_begin_hidden() {
     const HIDDEN: Program = Program {
@@ -1333,7 +1339,7 @@ namespace acme { constexpr int hit(const K<int>&) { return 1; } }
 /// at -O2, at C++17, C++20 and C++23 (clang 19.1 7 -> 7; g++ 13.3 ignores the
 /// attribute on an instantiated member, and the program does not link). The
 /// entries of a named section are in the order in which the compiler defines
-/// them. Both variables are declared `constexpr`, so nothing starts. WP-668 is
+/// them. Both variables are declared `constexpr`, so nothing starts. WP-695 is
 /// to count such variables. This test then fails, and the program is to be
 /// refused. The twin without `constexpr` has the same values, and is refused
 /// for its start-up.
@@ -1378,7 +1384,7 @@ int main() { return __start_regset[0]; }
 /// KNOWN WRONG: published although g++ 13.3 and g++ 14.2 change 7 -> 50, at -O0
 /// and -O2, at C++17, C++20 and C++23 (clang 19.1 7 -> 7). Each `put` writes an
 /// entry of `.init_array` itself, and the entries run in the order in which the
-/// compiler defines the functions. The gate does not read `asm`. WP-668 is to
+/// compiler defines the functions. The gate does not read `asm`. WP-695 is to
 /// count such functions. This test then fails, and the program is to be
 /// refused.
 #[test]
