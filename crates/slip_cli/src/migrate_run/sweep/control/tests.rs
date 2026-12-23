@@ -1,5 +1,7 @@
 use super::*;
-use slip_reduce::ladder::{Piece, Proposal};
+use slip_model::edits::Side;
+use slip_reduce::ladder::{Insertion, Piece, Proposal};
+use slip_refactor::relocate::requalify::PAIR_ORDER;
 use std::collections::VecDeque;
 
 const ENTITY: Digest = Digest([1; 32]);
@@ -83,4 +85,27 @@ fn wp584_steps_that_fit_take_one_question() {
     });
     let (taken, left) = fits.unwrap();
     assert_eq!((taken, left.len(), asked), (vec![10, 20], 0, 1));
+}
+
+/// The original text is a step for the target of a using-directive and for the
+/// slot of its companion. A wrap that opens or closes at the same byte writes
+/// half of a pair of braces, and leaving one half out is no step.
+#[test]
+fn wp603_a_wrap_beside_a_directive_is_not_its_companion() {
+    let path = b"/src/n.cpp".to_vec();
+    let mut table = Physical::default();
+    let target = BTreeSet::from([(16, 22, ENTITY, false)]);
+    table.directives.insert(path.clone(), BTreeMap::from([((0, 23), target)]));
+    let slot = |at, (side, rank)| {
+        proposals::directive(
+            &table,
+            &Site::Insert(Insertion { path: path.clone(), at, side, rank }),
+        )
+    };
+    assert!(proposals::directive(&table, &at(16)));
+    assert!(!proposals::directive(&table, &at(23)));
+    assert!(slot(23, PAIR_ORDER));
+    assert!(!slot(22, PAIR_ORDER));
+    assert!(!slot(23, (Side::Before, 0)));
+    assert!(!slot(23, (Side::After, 0)));
 }

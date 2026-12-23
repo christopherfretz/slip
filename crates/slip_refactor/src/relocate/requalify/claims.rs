@@ -1047,9 +1047,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             }
                             // The judged search reads every image it keeps, so a name
                             // no lookup here can answer for may be tried there.
-                            let judged = builder.judged
-                                && judged_site(file_cache.class(file), site_reads.get(&site));
-                            if judged
+                            if builder.judged
                                 && body.is_some()
                                 && let Err(why) = planned
                                 && let Some(write) =
@@ -1057,10 +1055,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             {
                                 planned = Ok(spell::Spelled::Replace(write));
                             }
-                            if judged
+                            if builder.judged
+                                && tier == Tier::MacroArgument
                                 && matches!(planned, Err(Why::Spell(SpellRejected::AnchorUnnamed)))
                                 && !site_reads.get(&site).is_some_and(SiteFates::stringized)
-                                && let Some((write, rooted)) = spell::argument_reroot(&ask, keys)
+                                && let Some((write, rooted)) = spell::renamed_qualifier(&ask, keys)
                             {
                                 planned = Ok(spell::Spelled::Replace(write));
                                 next_rung = rooted.and_then(|r| r.bytes());
@@ -1291,14 +1290,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     view,
                                     &mut notes,
                                 )?;
+                                // An argument's lookup can fail here only where its
+                                // landing renames the root, which asks for none. All
+                                // such landings agree, and this spelling is not read.
                                 let planned = match planned {
                                     Err(why)
                                         if builder.judged
-                                            && body.is_some()
-                                            && judged_site(
-                                                file_cache.class(file),
-                                                site_reads.get(&site),
-                                            )
                                             && let Some(write) = spell::body_rooted(
                                                 &ask,
                                                 keys,
@@ -1826,8 +1823,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     Stance::Refuse { reason: Why::Other(Reason::ShadowDeclined), .. }
                 )
         });
-        let next_rung =
-            c.next_rung.filter(|_| !taken && matches!(c.stance, Stance::Replace { .. }));
+        let next_rung = c.next_rung.filter(|_| matches!(c.stance, Stance::Replace { .. }));
         match c.stance {
             Stance::Keep | Stance::KeepSpelling(_) => {
                 if taken {
@@ -3523,12 +3519,6 @@ pub(super) fn head_member(
     Some((text, key))
 }
 
-/// Whether the judged search may try a name at a site it can write alone: an
-/// owned file, and no reading of the site behind a guard.
-fn judged_site(class: FileClass, fates: Option<&SiteFates>) -> bool {
-    class == FileClass::Owned && fates.is_some_and(|f| f.guard.is_none())
-}
-
 /// The landings of one tier-1 or tier-2 site in one observer as one claim
 /// (§11.8 rules 1 to 4, [`landings::combine`]; tier 2, `body`, always at rung
 /// 3): `votes` the landings, notes their union,
@@ -3567,7 +3557,6 @@ fn combine_landings(
         l.guard.filter(|_| through || matches!(l.want, Want::Claim(Stance::Refuse { .. })))
     };
     let (Some(first), Some(at)) = (landings.first(), claim_at(landings)) else { return Ok(None) };
-    let anchor = first.anchor;
     let two_tiers = at.tier.count_ones() > 1;
     let n = landings.len() as u64;
     let mut notes = site.map(|s| s.notes.clone()).unwrap_or_default();
@@ -3667,17 +3656,15 @@ fn combine_landings(
     }
     *counters.entry(format!("m4.rq.{stage}.sites")).or_default() += 1;
     Ok(Some(Claim {
-        anchor,
+        anchor: first.anchor,
         at,
         stance,
         x_arm: false,
         votes: n,
         notes,
         lookup_blockers: Vec::new(),
-        next_rung: first
-            .next_rung
-            .clone()
-            .filter(|_| landings.iter().all(|l| l.next_rung == first.next_rung)),
+        // Landings that write the same bytes step to the same bytes.
+        next_rung: first.next_rung.clone(),
     }))
 }
 

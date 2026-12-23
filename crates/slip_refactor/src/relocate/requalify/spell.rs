@@ -372,12 +372,9 @@ pub(super) fn may_retry_split_lookup(planned: &Result<Spelled, Why>) -> bool {
 
 /// Whether the exact split query can replace the nominal lookup check.
 pub(super) fn split_lookup_site(ask: &Ask<'_>) -> bool {
-    !ask.head && reference_site(ask)
-}
-
-fn reference_site(ask: &Ask<'_>) -> bool {
     let terminal = ask.unit.ast().written_refs.get(ask.terminal);
-    !ask.refuse_wrapped_retained
+    !ask.head
+        && !ask.refuse_wrapped_retained
         && !matches!(
             terminal.role,
             RefRole::Redecl
@@ -522,26 +519,19 @@ fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> 
     })
 }
 
-/// The image lookup gave no answer: propose the rooted spelling of the view for
-/// a macro body, with every token and splice check, and let the image decide.
+/// The rooted spelling of `view` for a name in a macro body whose image lookup
+/// gave no answer. The refusal comes after every check of the written tokens,
+/// so only the new text is checked here.
 pub(super) fn body_rooted(
     ask: &Ask<'_>,
     keys: &mut Keys<'_>,
     (side, view): (Side, DeclId),
     why: Why,
 ) -> Option<Replacement> {
-    let ast = ask.unit.ast();
+    let refs = &ask.unit.ast().written_refs;
     if why != Why::from(R::AdmitImageLookupFailed)
-        || ask.tier != Tier::MacroBody
-        || !reference_site(ask)
-        || [ask.anchor, ask.terminal].iter().any(|&id| {
-            ast.written_refs.get(id).flags & (REF_INEXACT | REF_UNRESOLVED | REF_DEPENDENT) != 0
-        })
+        || [ask.anchor, ask.terminal].iter().any(|&id| refs.get(id).flags & INCOMPLETE_BINDING != 0)
     {
-        return None;
-    }
-    let (components, global) = chain(ast, ask.anchor).ok()?;
-    if components.len() != ask.qualifiers.len() + 1 {
         return None;
     }
     let image = image_path(ask, side, view).ok()?;
@@ -549,12 +539,9 @@ pub(super) fn body_rooted(
         return None;
     }
     let (_, path) = image_spelling(ask, Form::FullRooted, false, &image.components).ok()?;
-    let qualifiers = &components[..components.len() - 1];
     let replacement = if ask.head {
-        only_tokens(ask, qualifiers, global, None).ok()?;
         head_replacement(path)
     } else {
-        exact_binding(ask, keys)?;
         spelled(true, path, anchor_piece(ask, keys, false).ok()?, 3)
     };
     spliced(ask, &replacement).then_some(replacement)
@@ -656,9 +643,9 @@ pub(super) fn judge_unnamed_reroot(
     Some((expected, replacement, rooted))
 }
 
-/// The written qualifier with the root renamed, and the rooted spelling to
-/// try after it unless it is rooted already.
-fn renamed_qualifier(
+/// The written qualifier of a dependent call with the root renamed, and the
+/// rooted spelling to try after it unless it is rooted already.
+pub(super) fn renamed_qualifier(
     ask: &Ask<'_>,
     keys: &mut Keys<'_>,
 ) -> Option<(Replacement, Option<Replacement>)> {
@@ -678,23 +665,6 @@ fn renamed_qualifier(
     };
     let replacement = spelled(lead, path, anchor, 1);
     spliced(ask, &replacement).then_some((replacement, rooted))
-}
-
-/// A dependent call written in a macro argument: propose its qualifier with the
-/// root renamed. The image's comparison of the reader decides.
-pub(super) fn argument_reroot(
-    ask: &Ask<'_>,
-    keys: &mut Keys<'_>,
-) -> Option<(Replacement, Option<Replacement>)> {
-    let row = ask.unit.ast().written_refs.get(ask.anchor);
-    if ask.tier != Tier::MacroArgument
-        || ask.terminal != ask.anchor
-        || !provisional_name(ask)
-        || row.found.or(row.entity).is_some()
-    {
-        return None;
-    }
-    renamed_qualifier(ask, keys)
 }
 
 pub(super) fn namespace_paths(rule: &MigrateRule) -> Option<(Vec<&str>, Vec<&str>)> {
@@ -756,12 +726,9 @@ fn spliced(ask: &Ask<'_>, replacement: &Replacement) -> bool {
 /// Plain typed names may be considered for post-parse lookup. Head, macro
 /// and declarator claims have separate placement or landing proof obligations.
 fn provisional_site(ask: &Ask<'_>) -> bool {
-    ask.tier == Tier::File && provisional_name(ask)
-}
-
-fn provisional_name(ask: &Ask<'_>) -> bool {
     let terminal = ask.unit.ast().written_refs.get(ask.terminal);
-    !ask.head
+    ask.tier == Tier::File
+        && !ask.head
         && !ask.split_reference
         && !ask.refuse_wrapped_retained
         && ask.retained.is_none()

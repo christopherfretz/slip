@@ -16,6 +16,19 @@ fn step(ladders: &Ladders, at: &Site, rung: &Rung) -> Delta {
     Delta::Step { site: site_id(ladders, at, rung).0, write: rung.content_id().0 }
 }
 
+/// Whether `at` is the target of a written using-directive, or the slot
+/// after its semicolon where a pair writes the companion directive. A wrap
+/// can open at the same offset, in a slot of its own.
+pub(super) fn directive(table: &Physical, at: &Site) -> bool {
+    let (Site::Range(Range { path, .. }) | Site::Insert(Insertion { path, .. })) = at;
+    table.directives.get(path).is_some_and(|rows| match at {
+        Site::Range(r) => rows.values().flatten().any(|d| (d.0, d.1) == (r.lo, r.hi)),
+        Site::Insert(i) => {
+            (i.side, i.rank) == PAIR_ORDER && rows.keys().any(|&(_, end)| end == i.at)
+        }
+    })
+}
+
 impl Engine<'_, '_> {
     /// Replay each step on the restored control. It must give exactly the
     /// content its delta names, in a half of a trial too.
@@ -23,18 +36,6 @@ impl Engine<'_, '_> {
         units.iter().flat_map(|u| &u.deltas).all(|delta| {
             let Some((at, rung)) = self.steps.get(delta) else { return false };
             self.p.ladders.retry(at, rung) && step(&self.p.ladders, at, rung) == *delta
-        })
-    }
-
-    /// Whether `at` is the target of a written using-directive, or the slot
-    /// after its semicolon where a pair writes the companion directive.
-    fn directive(&self, at: &Site) -> bool {
-        let (Site::Range(Range { path, .. }) | Site::Insert(Insertion { path, .. })) = at;
-        self.context.table.directives.get(path).is_some_and(|rows| match at {
-            Site::Range(r) => rows.values().flatten().any(|d| (d.0, d.1) == (r.lo, r.hi)),
-            Site::Insert(i) => {
-                (i.side, i.rank) == PAIR_ORDER && rows.keys().any(|&(_, end)| end == i.at)
-            }
         })
     }
 
@@ -61,16 +62,14 @@ impl Engine<'_, '_> {
             // A directive names a scope, not the entity. Its original text
             // is right where part of the namespace stays behind, and it needs
             // no companion where the other part is not in this image.
-            let last =
-                (moves && self.directive(at) && *l.chosen() != Rung::Base).then_some(&Rung::Base);
+            let original = !moves || directive(self.context.table, at);
             let next: VecDeque<_> = l
                 .rungs()
                 .iter()
                 .map(|(_, rung)| rung)
                 .skip_while(|rung| *rung != l.chosen())
                 .skip(1)
-                .filter(|rung| !moves || **rung != Rung::Base)
-                .chain(last)
+                .filter(|rung| original || **rung != Rung::Base)
                 .map(|rung| (step(ladders, at, rung), at.clone(), rung.clone()))
                 .filter(|(delta, ..)| ledger.available(delta))
                 .collect();
