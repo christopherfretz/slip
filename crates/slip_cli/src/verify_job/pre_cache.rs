@@ -8,7 +8,7 @@ use slip_exec::store::Store;
 use slip_kiln::{ParseOptions, Unit};
 use slip_model::hash::tagged_digest;
 use slip_model::wire::Encoder;
-use slip_model::{Digest, Observer, Phase, Status};
+use slip_model::{Digest, Observer, Phase, Shard, Status};
 
 use super::{Image, Params, Pre, PreParse, Side, negatives, negatives_guards, still_there};
 
@@ -52,17 +52,24 @@ fn key(
     slip_model::formats::encode_observer(observer, &mut e);
     environment(&mut e, std::env::vars_os().collect())?;
     e.digest(&tool).digest(&rules).bool(opts.pp_record);
-    let inputs = pre.shard.inputs.as_ref()?;
+    source(&mut e, &pre.shard)?;
+    let domain = if ladder { "slip.verify.pre.ladder.v1" } else { "slip.verify.pre.v2" };
+    Some(tagged_digest(domain, e.as_bytes()))
+}
+
+/// What `shard`'s parse read and looked for.
+fn source(e: &mut Encoder, shard: &Shard) -> Option<()> {
+    let inputs = shard.inputs.as_ref()?;
     e.count(inputs.len());
     for f in inputs {
         e.bytes(&f.path).uv(f.size).digest(&f.content);
     }
-    let missing = pre.shard.negatives.as_ref()?;
+    let missing = shard.negatives.as_ref()?;
     e.count(missing.len());
     for path in missing {
         e.bytes(path);
     }
-    let found = pre.shard.found.as_ref()?;
+    let found = shard.found.as_ref()?;
     e.count(found.places.len());
     for p in &found.places {
         e.bytes(&p.path).uv(p.input);
@@ -74,8 +81,31 @@ fn key(
             e.uv(i);
         }
     }
-    let domain = if ladder { "slip.verify.pre.ladder.v1" } else { "slip.verify.pre.v2" };
-    Some(tagged_digest(domain, e.as_bytes()))
+    Some(())
+}
+
+/// The key of what a second parse of `observer` answers about the start-up
+/// of its pre-image (`spec/landed/migrate/WP-631.md`): the command, the
+/// tool, the run's rule, and everything the map parse of `shard` read. A
+/// run reuses that shard without the environment (`spec/migrate.md` §10),
+/// and so this answer.
+pub(crate) fn start_up_key(
+    observer: &Observer,
+    shard: &Shard,
+    tool: Digest,
+    rule: &slip_model::keys::Rule,
+) -> Option<Digest> {
+    let mut e = Encoder::new();
+    slip_model::formats::encode_observer(observer, &mut e);
+    e.digest(&tool);
+    rule.encode(&mut e);
+    source(&mut e, shard)?;
+    Some(tagged_digest("slip.start_up.pre.v1", e.as_bytes()))
+}
+
+/// Whether the pre-image is still what the map parse of `shard` read.
+pub(crate) fn unchanged(shard: Shard, id: Digest) -> bool {
+    current(&Pre { buffers: std::collections::BTreeMap::new(), shard, id })
 }
 
 /// Cache reads must also check inputs inside roots and for identity
@@ -186,7 +216,7 @@ mod tests {
     use slip_model::declared::Declared;
     use slip_model::formats::content_id;
     use slip_model::hash::content_digest;
-    use slip_model::{Command, FileRef, Language, Origin, Shard};
+    use slip_model::{Command, FileRef, Language, Origin};
     use slip_verify::compare::{Exemptions, compare_groups};
 
     use super::*;
