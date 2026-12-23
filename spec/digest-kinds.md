@@ -7403,7 +7403,7 @@ The numbers are Slip's own and are never reused.
 | 5 | `dtor_delete` | a virtual destructor | `ref`: `ColdDeclData` `dtor_delete`; then `child?`: `dtor_delete_this` |
 | 6 | `inherited_constructor` | an inheriting constructor | `ref`: `inheriting_ctor`; then `ref`: `inherited_ctor` |
 | 7 | `default_immediates` | a function, a field or a `default_argument` unit | `count`, then `value` for each (§11.4) |
-| 8 | `definition` | an entity of the definition class, or one whose definition an instantiation added outside its class (§11.9) | the rows §11.9 lists, in its order |
+| 8 | `definition` | an entity of the definition class, one whose definition an instantiation added outside its class, or a variable whose own unit leaves its out-of-line definition out (§11.9) | the rows §11.9 lists, in its order |
 
 A resolved unit `default_immediates` has a discriminator: the index of
 the parameter as `uv`, absent for a field. A discriminator is encoded as
@@ -7834,10 +7834,14 @@ holds the definition at the end of the translation unit.
   A declaration in source can be in the class with no pattern to ask, for what is
   around it is an instantiation: a member of a partial specialisation written for
   an implicit specialisation (`template<> template<class U> struct
-  P<long>::B<U*> { static constexpr int w = sizeof(U); };`), a variable
-  template's partial specialisation of that kind, a member of a class specialised
-  in its class and defined outside. Its `init` and `0-init-style` are written
-  (`templ::made_by_instantiation` is false of it).
+  P<long>::B<U*> { static constexpr int w = sizeof(U); };`), or a variable
+  template's partial specialisation of that kind. Its `init` and `0-init-style`
+  are written (`templ::made_by_instantiation` is false of it).
+  A member of a class specialised in its class and defined outside
+  (`int O<char>::I<int>::s = 7;`) is not in the class, for the class around it is
+  an explicit specialisation; but an instantiation made the member, and its own
+  unit leaves the definition out as one that an instantiation made. It has a
+  `definition`, read from that declaration, and its `init` is written.
   When an instantiation's pattern has no initialiser, the variable is default-initialised
   and Kiln adds that initialisation (a constructor call for a class
   type) only when it instantiates the definition, on use

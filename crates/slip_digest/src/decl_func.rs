@@ -663,8 +663,8 @@ pub(crate) fn var_definition(w: &mut Walk<'_>, s: &mut Stream, e: DeclId, def: D
         .map_or((var.init, var.spec.init_style()), |h| (h.init, h.spec.init_style()));
     // A declaration in source has its own initialiser and no pattern: a member
     // of a partial specialisation of an implicit instantiation's member
-    // template, or of a class specialised in its class. It is in the definition
-    // class for the class around it. Of one that Kiln made the pattern
+    // template, in the definition class for the class around it, or of a class
+    // specialised in its class (`demand::defining_declaration`). Of one that Kiln made the pattern
     // decides: without an initialiser there, what Kiln adds on use is
     // default-initialisation (`kiln_sema/src/templ/var.rs:212-221`), not
     // written (§11.9) and held here, for the variable's type and the units of

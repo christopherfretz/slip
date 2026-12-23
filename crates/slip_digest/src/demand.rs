@@ -433,16 +433,24 @@ pub(crate) fn definition_stream(w: &mut Walk<'_>, s: &mut Stream, e: DeclId, def
 ///   holds an initialiser (an in-class `static const int x = 1;` whose
 ///   initialiser an instantiation substituted); a class's or an
 ///   enumeration's `Ast::definition`. Any other entity has none.
-/// - For any other function or variable: the definition an instantiation
-///   added outside its class (`units::instantiated_outside_class`), a
-///   friend defined in a class template, read from `Ast::definition`
-///   (WP-032 rule 4).
+/// - For any other function: the definition an instantiation added outside
+///   its class (`units::instantiated_outside_class`), a friend defined in a
+///   class template, read from `Ast::definition` (WP-032 rule 4).
+/// - For any other variable: the out-of-line declaration its own unit
+///   leaves out (`units::instantiated_out_of_line`). It is a member of a
+///   class specialised in its class (`template<> struct I<int> { static int
+///   s; };` in `O`, then `int O<char>::I<int>::s = 7;`): an instantiation
+///   made the member and gave it its kind, and the class around it is an
+///   explicit specialisation, so the definition is written in source.
 pub(crate) fn defining_declaration(w: &Walk<'_>, e: DeclId) -> Option<DeclId> {
     let ast = w.ast;
     let rep = w.representative(e);
     let with_body =
         |d: DeclId| ast.decls.function(d).is_some_and(|f| f.body.is_some()).then_some(d);
     if !definition_class(w, e) {
+        if ast.decls.var(rep).is_some() {
+            return w.chain(e).into_iter().find(|&d| crate::units::instantiated_out_of_line(w, d));
+        }
         ast.decls.function(rep)?;
         return ast
             .definition(rep)
