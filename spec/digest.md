@@ -3805,7 +3805,7 @@ either of two ways; the mark is their union.
 
 **In place.** A unit is marked when its own stream writes in place, in
 the full walk, the definition of a function with the attribute
-`constructor`, `destructor` or `used`: a member of a local type written
+`constructor`, `destructor` or `used` or with an assembler label (rule 6): a member of a local type written
 where the type is declared (a local class's member function, at any
 depth, also inside a lambda's body; a closure type's call operator), the
 function itself in a dependent context or not. That holds whatever the
@@ -3831,7 +3831,8 @@ defined. One is marked when any of these holds:
 
 1. It, or its defining declaration, has the attribute `used`.
 2. Its body or initialiser declares, at any depth, a function with the
-   attribute `constructor`, `destructor` or `used`: a member function of
+   attribute `constructor`, `destructor` or `used` or with an assembler
+   label (rule 6): a member function of
    a local class (also nested, also inside a lambda's body), or a
    lambda's call operator (Kiln accepts `[]() __attribute__((used)) {}`
    and puts the attribute on the call operator). The declaration's
@@ -3856,7 +3857,10 @@ defined. One is marked when any of these holds:
    initialiser is **plainly constant**.
 6. It has an assembler label (`ASM_LABEL`; WP-609): a declaration of
    another name, here or in another unit, may have the same label, and so
-   refer to it.
+   refer to it. A member function of a local class has no unit of its own:
+   there the label marks the unit around it, in place and by rule 2, as the
+   three attributes do. A declaration at block scope with a label that has no
+   definition marks nothing: it only refers to a function that is elsewhere.
 7. It is a function defined by a friend declaration that instantiating a
    class made (its lexical context is an implicitly instantiated class and
    its semantic context is not), and one of its declarations is not such a
@@ -3869,6 +3873,12 @@ defined. One is marked when any of these holds:
    declaration in another unit alone needs no mark: a friend defined in a
    class is inline, so the unit that makes it emits it only where that
    unit itself refers to it.
+
+A unit in a **collision** (§3.4) is marked whatever its entity is
+(WP-609). Several entities have its key, so which declarations are one
+entity is not known, and rule 7 cannot be decided: the front end does not
+join a friend with a declaration at block scope before it, and the friend
+has then no declaration outside its class.
 
 Thread-local variables follow the same rules as variables of static
 storage duration.
@@ -3917,8 +3927,8 @@ any other kind is refused.
 
 **What neither way placed.** The counter `digest.emitted.unplaced` (§12)
 is the number of local functions that are not in a dependent context,
-have a definition and have `constructor`, `destructor` or `used`, which
-neither way placed: the first did not meet them in a unit's own stream,
+have a definition and have `constructor`, `destructor` or `used` or an
+assembler label, which neither way placed: the first did not meet them in a unit's own stream,
 and no declaration around them (rule 2's climb) is one the second way
 marked an entity for. It is zero over every fixture; a shape that makes
 it non-zero is a mark too few the walk can see, and is listed in
@@ -3926,7 +3936,8 @@ it non-zero is a mark too few the walk can see, and is listed in
 
 Two ways to observe a one-sided instantiation have no mark, for no fact
 of the program ties them to the entity (WP-609): a declaration whose
-assembler label spells the entity's mangled name, and the order in which
+assembler label spells the mangled name of an entity that has no label
+itself, and the order in which
 the dynamic initialisers of implicitly instantiated specialisations run,
 which the standard leaves open ([basic.start.dynamic]: their
 initialisation is unordered).

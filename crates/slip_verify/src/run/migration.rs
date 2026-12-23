@@ -433,8 +433,9 @@ pub struct DefiniteRejections {
 /// The cause of an indeterminate finding whose shard names none.
 pub(super) const NO_CAUSE: &str = "not recorded";
 
-/// The name of an indeterminate finding whose recorded part differs. It is
-/// not a `changed` one: what changed is not named.
+/// The name of an indeterminate finding whose recorded part differs, or that
+/// is an emitted definition of one image. It is not a `changed` one: what
+/// changed is not named.
 pub const RECORDED_PART_DIFFERS: &str = "recorded_part_differs";
 
 /// What a report says of a reader that verify did not accept (WP-609).

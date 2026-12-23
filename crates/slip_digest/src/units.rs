@@ -1679,9 +1679,12 @@ pub(crate) fn mark_collisions(written: &mut [Written], runs: &[Vec<usize>]) -> u
 }
 
 /// Marks `u` as in a collision: `collided`, and `Collision` merged into
-/// its cause.
+/// its cause. It is `emitted` too (`spec/digest.md` §11, "The mark"): which
+/// declarations are one entity is not known, so neither is whether a
+/// declaration elsewhere makes a program miss the definition.
 pub(crate) fn collide(u: &mut Written) {
     u.collided = true;
+    u.emitted = true;
     u.add_cause(Cause::Collision);
 }
 
