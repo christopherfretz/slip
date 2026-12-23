@@ -27,7 +27,11 @@ struct FileRefs {
     units: BTreeSet<Digest>,
 }
 
-/// `written` has the units an owned file of this observer writes (kind 3).
+/// `written` has the units an owned file of this observer writes (kind 3), the only
+/// ones listed. No rename reaches another (`spec/verify.md` §2.1), so a file that names
+/// it asks for no stay (WP-625): S1 holds a dependency's unit with an ownership row, and
+/// the fold took one without (a using-declaration, an alias, a C-linkage function) for
+/// an owned unit with no member row. It can still be a namespace's witness.
 pub(super) fn collect(
     unit: &Unit<'_>,
     keys: &mut Keys<'_>,
@@ -46,7 +50,6 @@ pub(super) fn collect(
         files,
         params: HolderCache::default(),
         named: HashMap::new(),
-        dependencies: HashSet::new(),
         witnesses: HashMap::new(),
     };
     let mut by_id: HashMap<FileId, FileRefs> = HashMap::new();
@@ -72,7 +75,7 @@ pub(super) fn collect(
                 }
             }
         }
-        units.retain(|key| written.contains(key) || !reader.dependencies.contains(key));
+        units.retain(|key| written.contains(key));
         if incomplete || !units.is_empty() {
             for file in starts.into_iter().chain(ends).flatten() {
                 let facts = by_id.entry(file).or_default();
@@ -135,12 +138,6 @@ struct Reader<'u, 'c, 'k, 'n, 'f> {
     files: &'c mut FileCache<'f>,
     params: HolderCache,
     named: HashMap<DeclId, Option<Digest>>,
-    /// The keys in `named` of units that are not owned (`spec/verify.md` §2.1). Unless
-    /// an owned file writes one too, no rename reaches it and a file that names it asks
-    /// for no stay. S1 holds those with an ownership row; a using-declaration, an alias
-    /// or a C-linkage function has none, and the fold took it for an owned unit with no
-    /// member row (WP-625). It can still be a namespace's witness.
-    dependencies: HashSet<Digest>,
     witnesses: HashMap<DeclId, Vec<Witness>>,
 }
 
@@ -216,18 +213,12 @@ impl Reader<'_, '_, '_, '_, '_> {
             && let Holder::Unit(unit) = unit_holding(ast, self.keys, &mut self.params, owner)
             && self.ns.under_from(ast, unit)
         {
-            // A name that a `using enum` introduces is its declaration's text (WP-625),
-            // held where a members fact has the declaration.
-            let introduced = unit != decl && ast.decls.get(unit).kind() == DeclKind::UsingEnum;
-            let key = if introduced {
+            // A name that a `using enum` introduces is its declaration's text (WP-625).
+            if unit != decl && ast.decls.get(unit).kind() == DeclKind::UsingEnum {
                 text_pin(ast, self.keys, unit).map(|(id, _)| id)
             } else {
                 unit_key(ast, self.sm, self.keys, self.files, unit)
-            };
-            if introduced || !self.keys.owned(unit) {
-                self.dependencies.extend(key);
             }
-            key
         } else {
             None
         };
