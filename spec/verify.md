@@ -356,10 +356,11 @@ needs no map.
   key follows the pattern member's, and a rule that matches the member
   itself makes its key indeterminate (`tests/rules/instantiated/`).
   And a part of a unit: a rule of kind `resolved`, `default_argument`,
-  `substitution` or `operands` is refused (`RULE_ON_PART`): its key's
-  parent is its owner's mapped key, and its name a property, a
+  `substitution`, `operands` or `nominee` is refused (`RULE_ON_PART`): its
+  key's parent is its owner's mapped key, and its name a property, a
   parameter index, a substitution's kind (`spec/digest.md` §2.5,
-  WP-267) or `operands`, which no edit renames apart from the owner.
+  WP-267), `operands` or an ordinal, which no edit renames apart from the
+  owner.
 - **No rule moves an entity into or out of the unnamed namespace by
   renaming a namespace.** A rule of kind `namespace` whose `name` is the
   unnamed namespace's and whose `to_name` is not, or the reverse, is
@@ -2337,7 +2338,13 @@ The observer is **verified** when there is no finding.
      nominee, moved enclosing namespace, second candidate, missing
      occurrence or unresolved identity fails. A `changed` finding,
      namespace alias or unpaired directive has no exception. Block-scope
-     directives are part of their function's digest.
+     directives are part of their function's digest: one whose namespace has
+     another key makes the function `changed`, or its nominee unit
+     (`digest-kinds.md` §11.12) where the function is indeterminate, and
+     neither tier accepts that. Some closures have no nominee unit, or one
+     that is indeterminate; a change there has no such finding (§8). The old
+     namespace and the one it moves to have one key, so a directive at the
+     other of the two is no finding (§8).
 
      WP-250 and WP-255 still count nomination findings independently
      (§7.2). For the publication gate, `changed` using-directives and
@@ -4560,6 +4567,7 @@ form the walk makes (`crates/slip_digest/src/names.rs`):
 | a template parameter object | its scope and `<template_param_object>` |
 | a `default_argument` unit (digest-kinds §11.4) | its function's or field's name and `::<default_argument n>`, `n` the parameter's index: `X<int>::f(int)::<default_argument 0>` |
 | a resolved unit (digest-kinds §11.1) | its owner's name and `::<` the property `>`, with its discriminator after a space: `S::<key_function>`, `f(int)::<default_immediates 0>`, `X<int>::f(int)::<default_argument 0>::<default_immediates>` |
+| a nominee unit (`digest-kinds.md` §11.12) | the name of the unit that holds the declaration, and `::<K n>`, `K` the declaration's kind (`using_directive`, `namespace_alias`, `using_declaration`, `using_enum`) and `n` its ordinal: `g(int)::<using_directive 0>` |
 | an operand unit (`digest.md` §2.4) | its parent's name, as its parent's unit is named, and `::<operands>`: `v::<operands>`, `S<N::A>::<definition>::<operands>`, `M::<friend It<type-parameter-0-0, 0>>::<operands>` |
 | the order unit | `<order>` |
 
@@ -4640,6 +4648,7 @@ RefAt := offset: uv, len: uv          a digest field of the stream (32 bytes) wh
   trace and their findings no `where` (counted:
   `verify.traces.panicked`, §7.2, and not in `verify.traces.unstable`).
 - A content-keyed unit and the order unit have the first mark only.
+- A nominee unit (`digest-kinds.md` §11.12) is traced at its declaration.
 - An operand unit (`digest.md` §2.4) is traced as its parent's stream
   is, with the parent's numbering: its first mark at its parent's
   place, then a mark at each operand's expression where the operand
@@ -5424,6 +5433,136 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   member: that it no longer nominates into the part the rule leaves is
   the rule's consequence, not a finding (`digest.md` §3.4, "the same
   enclosing namespace entity"; `tests/rules/views/a3-f4-edit-b`).
+
+- **A block-scope declaration at the old namespace or the new one**
+  (WP-602). A using-directive or a namespace alias at block scope refers to
+  its namespace as one entity (`digest-kinds.md` §2.4), and under the rule the
+  old namespace and the one it moves to have one key. The image can hold both:
+  a member stays, the old one is left empty, or a dependency opens it. A
+  declaration that names the one where it should name the other has no finding
+  of its own. What it names is a means; a reference found through it that
+  changed is a finding wherever the lookup is recorded. A run may keep the old
+  name for the members that stay or take the new one for those that moved, and
+  it writes no second directive in a block. A namespace that is neither is a
+  finding. At namespace scope the declaration must name each part that holds
+  something (`digest.md` §3.4).
+  (`a_block_scope_directive_may_name_either_half_of_a_split_namespace`,
+  `a_use_of_an_alias_left_at_a_split_namespace_is_compared`.)
+
+  **Known wrong result.** The operator that a local class's explicitly
+  defaulted comparison picks is in no finding. If it is found through the
+  directive and the directive names the other of the two, the comparison can
+  pick another operator, and an image with other behaviour is `verified`.
+  This holds for each comparison, `==`, `!=`, `<` and the others, and `<=>`,
+  also one synthesised from `==` and `<`. The ordinary mode and site ladders
+  both publish such images. WP-611 is to cure this.
+  (`known_wrong_a_directive_at_the_other_half_can_rebind_a_defaulted_comparison`,
+  `known_wrong_a_directive_at_the_other_half_can_rebind_any_defaulted_comparison`,
+  `known_wrong_a_directive_that_leaves_what_leads_to_an_operator_has_no_finding`,
+  `known_wrong_a_directive_left_at_the_old_namespace_rebinds_a_defaulted_comparison`.)
+
+- **A block-scope directive into a namespace that a dependency also opens**
+  (WP-602). A lost move, never a wrong result. A read-only header that opens
+  the destination namespace keeps its part there, so that namespace has two
+  keys in the image: the rule's, which is the old name's, for the part that
+  moved, and its own for the dependency's part. A using-directive or a
+  namespace alias at block scope writes one reference, the own key. The
+  original wrote the old name's key. When the edit redirects such a
+  declaration to the destination, its function is `changed` although the
+  image is right, also when nothing is found through the declaration.
+  Neither tier accepts it. At namespace scope the declaration's unit has
+  alternates for this (`digest.md` §3.4); a function's unit has none.
+
+  What is lost is more than the function. The ordinary loop and site ladders
+  freeze each compile command that sees it, with everything the command would
+  have moved. When it is defined in a header, that is every command that
+  includes the header and the dependency's. A run whose loop has no such
+  fallback, as the judged search has none, publishes nothing at all because
+  of one such function. WP-613 is to cure this.
+  (`lost_move_*` in `migrate_run/block_scope_names.rs`,
+  `rules/views/b1-block-scope`.)
+
+- **A function that is indeterminate for another reason** (WP-602), such as
+  one with an array of variable bound (`VariableArray`). Verify answers
+  `not_verified` for a right image and a wrong one alike. Its block-scope
+  declarations are still compared, each in a nominee unit
+  (`digest-kinds.md` §11.12), and one that names another entity is
+  `changed`, but for the closures of the next entry. What else is found in the
+  function has no finding that decides: an operator picked through the other
+  half of a split namespace leaves the `indeterminate` rows alone, as the right
+  image does. The publication gate (`migrate.md`) does not reject on those;
+  WP-609 is to count them, and WP-644 to record the bound. A run with site
+  ladders publishes neither image, because verify does not accept the reader
+  (WP-571).
+  (`a_block_scope_declaration_of_an_indeterminate_function_has_a_finding`,
+  `an_operator_rebound_beside_an_array_of_variable_bound_is_indeterminate_only`.)
+  Where the edit rebinds an operator in the bound itself, the bound can become
+  a constant. The function is then determinate in the image, and the nominee
+  unit it had before is `removed`.
+  (`a_directive_that_rebinds_an_array_bound_is_rejected`.)
+
+- **A block-scope declaration in a closure that no deciding unit holds**
+  (WP-602). Known wrong results; the images were accepted, or published,
+  before WP-602 too.
+
+  A closure in a type at namespace scope, or in a base or a member's type of a
+  local class, has no nominee unit when its unit's stream does not meet it
+  (`digest-kinds.md` §11.12). Verify answers `not_verified` for the right image
+  and for one whose directive names another namespace, and no finding is on the
+  directive. When the closure is called through the type, the wrong image can
+  return another value. The gate on findings rejects neither `indeterminate`
+  rows nor `derived_changed`.
+
+  Two assertions of one namespace that differ at most inside their lambdas have
+  one key for both. Their nominee units collide and are `indeterminate`, in the
+  right image as in the wrong one.
+  (`known_wrong_a_directive_in_some_closures_is_not_told_from_the_right_one`, for
+  both.)
+
+  What a run publishes depends on its mode, and on which namespace moves.
+
+  - *The ordinary mode* publishes the wrong image when the namespace that holds
+    the closure moves. The declaration in it is not edited, and finds the
+    destination's `sys` or `E` in place of the one it found before. No finding
+    says so. This holds for a using-directive, a namespace alias, a
+    using-declaration and a `using enum`, and for the two assertions. It was so
+    before WP-602.
+    (`known_wrong_a_moved_closure_of_a_type_is_published_by_the_ordinary_mode`,
+    `known_wrong_a_moved_closure_a_type_measures_is_published_by_the_ordinary_mode`.)
+    When instead the namespace that the directive names moves, the ordinary
+    mode leaves the tests' programs as they are.
+  - *Site ladders* publish none of these wrong images. For a using-directive,
+    as in the tests' programs, a ladder run publishes nothing when verify does
+    not accept a reader (WP-571). That is not a finding: the right images are
+    withheld for the same reason, a known loss, and nothing names the
+    directive. For a `using enum`, and for some uses of an alias or a
+    using-declaration, the run rejects the step and the program stays as it is,
+    as before WP-571.
+  - *The judged engine* (`--judged-control`) publishes none of the tests'
+    programs, right or wrong, whichever namespace moves. It stops with
+    `rejected`, because it needs an accepted verdict for every reader too.
+    (`the_engine_withholds_an_undecided_*`.)
+  (`a_directive_in_a_closure_of_a_type_is_withheld_right_or_wrong`,
+  `a_directive_in_a_closure_measured_by_a_type_is_withheld_right_or_wrong`,
+  `a_directive_in_a_repeated_assertion_is_withheld_right_or_wrong`.)
+
+  A member using-declaration of a local class is compared by its shadow units.
+  In a lambda the shadows are no units, and nothing else holds what the
+  declaration names. An image where it names another base is `verified`, and a
+  defaulted comparison that uses it can give another value.
+  (`known_wrong_a_member_using_declaration_in_a_lambda_may_name_another_base`.)
+
+- **A lambda in the dependent qualifier of a block-scope using-declaration**
+  (WP-602), such as `using sys::V<T, [] { return 1; }()>::m;`. A loss. The
+  qualifier is written (`digest-kinds.md` §2.4), but the function's numbering
+  of its local types does not find the closure in it (`undeclared_local`,
+  `digest.md` §4.3). So the function and its nominee unit are `indeterminate`,
+  and the right image is `not_verified`. Before WP-602 nothing was written and
+  the right image was `verified`, as was the wrong one. The ordinary mode still
+  publishes the right image; site ladders withhold it, because verify does not
+  accept the reader (WP-571).
+  (`a_lambda_in_a_dependent_qualifier_leaves_the_function_indeterminate`,
+  `lost_move_a_lambda_in_a_dependent_qualifier_is_published_by_the_ordinary_mode_alone`.)
 
 - **Which namespaces declare an entity with C language linkage** (WP-220
   fix round 4, design 220r2 §1). A C-linkage entity is a member of every

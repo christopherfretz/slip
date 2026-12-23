@@ -3234,6 +3234,9 @@ mod split_moving_declarators;
 #[path = "migrate_run/unwritten_roots.rs"]
 mod unwritten_roots;
 
+#[path = "migrate_run/block_scope_names.rs"]
+mod block_scope_names;
+
 #[path = "migrate_run/closure_gap.rs"]
 mod closure_gap;
 
