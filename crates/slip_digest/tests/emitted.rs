@@ -77,7 +77,7 @@ fn one(dir: &Path) -> Result<(), String> {
     let b = common::digest_side(dir, common::Side::B)?;
     let mut problems = Vec::new();
     for (side, d, want) in [("A", &a, &want_a), ("B", &b, &want_b)] {
-        let collided =
+        let expected =
             |u: &String| u.strip_suffix(" (collision)").is_some_and(|n| collides.contains(n));
         let found = common::hard_indeterminate(d);
         for name in collides.iter().filter(|_| side == "A") {
@@ -85,7 +85,7 @@ fn one(dir: &Path) -> Result<(), String> {
                 problems.push(format!("{name}: in no collision"));
             }
         }
-        for u in found.iter().filter(|u| side == "B" || !collided(u)) {
+        for u in found.iter().filter(|u| side == "B" || !expected(u)) {
             problems.push(format!("side {side}: indeterminate {u}"));
         }
         let got = marked(d);
