@@ -32,6 +32,7 @@ const FLAG_ON: &[&str] = &["-DDEP_USES_OWN=1"];
 /// One program: the files beside `code/own/`, the flags of the owned
 /// sources, and those of the library's own build. An `@` in a flag or a file
 /// is the source tree.
+#[expect(clippy::struct_excessive_bools, reason = "each is one independent switch of a test")]
 struct Program<'a> {
     files: Vec<(&'a str, String)>,
     /// Flags of `code/m.cpp` and of `code/own/own.cpp`.
@@ -1137,22 +1138,22 @@ fn a_header_in_the_cxx_librarys_directory_is_judged_by_what_it_reaches() {
 }
 
 /// A dependency that keeps the old root and skips a system header.
-const KEEPS_THE_ROOT: &str = r#"#ifndef DEP_D_H
+const KEEPS_THE_ROOT: &str = r"#ifndef DEP_D_H
 #define DEP_D_H
 #if DEP_HAS_RTTI
 #include <typeinfo>
 #endif
 namespace legacy { inline int base(int v) { return v + 1; } }
 #endif
-"#;
+";
 const CALLS_BOTH_ROOTS: [(&str, &str); 2] = [
     (
         "code/a.h",
-        r#"#ifndef OWN_A_H
+        r"#ifndef OWN_A_H
 #define OWN_A_H
 namespace legacy { struct Info { int v; }; inline int get(const Info &i) { return i.v; } }
 #endif
-"#,
+",
     ),
     (
         "code/m.cpp",
@@ -1168,7 +1169,7 @@ int main() { return legacy::get(legacy::Info{3}) + legacy::base(1); }
 const TRIES_THE_ROOT: [(&str, &str); 4] = [
     (
         "dep/d.h",
-        r#"#ifndef DEP_D_H
+        r"#ifndef DEP_D_H
 #define DEP_D_H
 #include <type_traits>
 #include <utility>
@@ -1182,11 +1183,11 @@ std::enable_if_t<!std::is_reference_v<S> && std::is_base_of_v<raw_stream, S>, S 
 }
 }
 #endif
-"#,
+",
     ),
     (
         "dep/kit.h",
-        r#"#pragma once
+        r"#pragma once
 #include <utility>
 #if M
 #include <typeinfo>
@@ -1214,17 +1215,17 @@ template <class T> int show(const T &v) {
   return s.n;
 }
 }
-"#,
+",
     ),
     (
         "code/a.h",
-        r#"#pragma once
+        r"#pragma once
 namespace legacy {
 struct Info {
   int v;
 };
 }
-"#,
+",
     ),
     (
         "code/m.cpp",

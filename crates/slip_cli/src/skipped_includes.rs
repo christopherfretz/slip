@@ -268,7 +268,7 @@ mod tests {
         assert_eq!(long.named("a.h"), Some(dir.join("long/a.h").as_os_str().as_bytes().to_vec()));
 
         let sealed = dir.join("sealed/in");
-        fs::set_permissions(&sealed, fs::Permissions::from_mode(0)).unwrap();
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o000)).unwrap();
         // Root reads it all the same.
         let blind = fs::read_dir(&sealed).is_err();
         let names = listed("sealed");
