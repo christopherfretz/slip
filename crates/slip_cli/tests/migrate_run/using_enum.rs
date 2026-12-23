@@ -274,3 +274,47 @@ fn known_wrong_a_using_enum_in_a_lambda_of_an_alias_template_is_published() {
         }
     }
 }
+
+/// A lambda in the type of a namespace-scope function's parameter, or in a
+/// function template's return type: the function has no key, so an ordinary
+/// run holds it and its user and publishes nothing. In a member function's
+/// parameter the lambda is published as wrong (WP-611).
+#[test]
+fn a_lambda_in_a_free_functions_signature_is_refused_by_an_ordinary_run() {
+    let dep = "namespace acme { enum class E { a = 50 }; }\n";
+    let lambda = "decltype([] { using enum E; return int(a); })";
+    for (tag, declaration, call, after) in [
+        ("parameter", format!("inline int g({lambda} f) {{ return f(); }}"), "legacy::g({})", 7),
+        (
+            "template-parameter",
+            format!("template <class U> int g({lambda} f) {{ return f(); }}"),
+            "legacy::g<T>({})",
+            7,
+        ),
+        (
+            "template-return",
+            format!("template <class U> {lambda} g() {{ return {{}}; }}"),
+            "legacy::g<T>()()",
+            7,
+        ),
+        (
+            "member-parameter",
+            format!("struct X {{ int g({lambda} f) {{ return f(); }} }};"),
+            "X().g({})",
+            50,
+        ),
+    ] {
+        let source = format!(
+            "#include \"dep/d.h\"\nenum class E {{ a = 7 }};\n\
+             namespace legacy {{ {declaration} \
+             template <class T> int k() {{ return {call}; }} }}\n{MAIN}"
+        );
+        for standard in ["c++20", "c++23"] {
+            let root = test_root(&format!("using-enum-lambda-signature-{tag}-{standard}"));
+            run_with_standard(&root, "", &source, "", &[("dep/d.h", dep)], &[], standard);
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+            assert_eq!(patch.is_empty(), after == 7, "{tag} {standard}: {patch}");
+            assert_eq!(value(&root, standard, "post", true), after, "{tag} {standard}");
+        }
+    }
+}
