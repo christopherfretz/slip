@@ -116,17 +116,21 @@ fn disagree(
         if let Some(gcc) = gcc {
             assert_eq!(code(&root, with_linker(gcc), standard, &source), Some(7), "{at}");
         }
-        if mode == ["--judged-control"] {
-            // Not a detection: these rows say that verify has no answer,
-            // and the program on which both compilers agree has them too.
-            assert_eq!(get_str(&summary, "stop_reason"), Some("rejected"), "{at}");
+        if !mode.is_empty() {
+            // Not a detection: verify has no answer for the reader, and none
+            // for the program on which both compilers agree.
             assert!(patch.is_empty(), "{at}: {patch}");
-            let control = report(&summary).get("judged_control").unwrap();
-            let readers = rows(control.get("unpublished").unwrap(), "readers");
-            let rows: Vec<_> = readers.iter().flat_map(|r| rows(r, "rows")).collect();
-            let kind = |r| get_str(get_field(r, "evidence").unwrap(), "kind");
-            assert!(!rows.is_empty(), "{at}");
-            assert!(rows.iter().all(|r| kind(r) == Some("DerivedIndeterminate")), "{rows:?}");
+            let engine = mode == ["--judged-control"];
+            let stop = if engine { "rejected" } else { "reader_not_accepted" };
+            assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{at}");
+            if engine {
+                let control = report(&summary).get("judged_control").unwrap();
+                let readers = rows(control.get("unpublished").unwrap(), "readers");
+                let rows: Vec<_> = readers.iter().flat_map(|r| rows(r, "rows")).collect();
+                let kind = |r| get_str(get_field(r, "evidence").unwrap(), "kind");
+                assert!(!rows.is_empty(), "{at}");
+                assert!(rows.iter().all(|r| kind(r) == Some("DerivedIndeterminate")), "{rows:?}");
+            }
             continue;
         }
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}");

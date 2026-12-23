@@ -198,12 +198,14 @@ fn wp584_limit_an_alias_of_the_moving_namespace_rejects_the_run() {
     }
 }
 
-/// STATED LIMITS, not wanted behaviour: the ladder loop publishes these, and
-/// the image that the engine rejects returns 7 as the sources do. Verify has
-/// no reading for the qualifier of a pseudo-destructor (`lost-qualified` and
-/// `lost-read`, WP-616). It also rejects a reader of one that no edit
-/// reaches (`lost-apart`, WP-623). An unqualified one in a moving template is
-/// a changed reading without a site (`lost-plain`, WP-624).
+/// STATED LIMITS, not wanted behaviour. Verify has no reading for the
+/// qualifier of a pseudo-destructor and rejects a reader of one
+/// (`lost-read`, WP-616), also one that no edit reaches (`lost-apart`,
+/// WP-623). The qualifier gets no new spelling either (WP-567), so a template
+/// that moves with one does not build (`lost-qualified`, WP-616). An
+/// unqualified one in a moving template is a changed reading without a site
+/// (`lost-plain`, WP-624). All but `lost-qualified` are right images: the one
+/// that the engine rejects returns 7 as the sources do.
 #[test]
 fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
     let library = "#pragma once\nnamespace legacy { struct B { int d = 9; }; }\n\
@@ -225,8 +227,13 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
     let reads = format!("#include \"dep/dep.h\"\n{apart}");
     let undecided = &[("unverified", "DerivedIndeterminate"), ("unverified", "Indeterminate")][..];
     let changed = &[("finding", "Changed")][..];
+    let broken = &[(
+        "diagnostic",
+        "'B' does not refer to a type name in pseudo-destructor expression; \
+         expected the name of type 'T'",
+    )][..];
     let programs = [
-        ("lost-qualified", &qualified[..], used, None, "m.cpp", undecided),
+        ("lost-qualified", &qualified[..], used, None, "m.cpp", broken),
         ("lost-read", &reads, library, None, "m.cpp", undecided),
         ("lost-apart", apart, library, Some(other), "b.cpp", undecided),
         ("lost-plain", &plain, used, None, "m.cpp", changed),
@@ -239,6 +246,9 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
             let mut rejected = run.rejected();
             rejected.values_mut().for_each(|rows| rows.sort_unstable());
             assert_eq!(rejected, BTreeMap::from([(reader, wanted.to_vec())]), "{name} {standard}");
+            if wanted == broken {
+                continue;
+            }
             let image = judged_image(&run.root, &run.summary);
             let mut clang = oracle::oracle().link();
             clang.arg(format!("-std={standard}")).arg("-w");
@@ -253,6 +263,40 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
             assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
             let code = proc::program(run.root.join("prog")).status().unwrap().code();
             assert_eq!(code, Some(7), "{name} {standard}");
+        }
+    }
+}
+
+/// STATED LIMIT, not wanted behaviour: a use that reaches an enumerator
+/// through a using-declaration gets no new spelling, because the owner of
+/// the name is not known to be the moving namespace. The search proposes the
+/// move all the same, and the use then does not build. Kiln's WP-5578, and
+/// WP-580 for `using enum`.
+#[test]
+fn wp584_limit_an_enumerator_by_a_using_declaration_is_not_published() {
+    let programs = [
+        ("enum-declared", "namespace legacy { enum class E { a = 7 }; using E::a; }", "a"),
+        ("enum-class", "namespace legacy { struct S { enum K { a = 7 }; }; using S::a; }", "a"),
+        (
+            "enum-outside",
+            "namespace ext { enum class E { a = 7 }; } namespace legacy { using ext::E::a; }",
+            "a",
+        ),
+        ("enum-all", "namespace legacy { enum class E { a = 7 }; using enum E; }", "a"),
+        ("enum-written", "namespace legacy { enum class E { a = 7 }; using E::a; }", "E::a"),
+        ("enum-unscoped", "namespace legacy { enum E { a = 7 }; using legacy::a; }", "a"),
+    ];
+    for standard in ["c++20", "c++23"] {
+        for (name, declared, used) in programs {
+            let main =
+                format!("{declared}\nint main() {{ return static_cast<int>(legacy::{used}); }}\n");
+            let run = judge(name, standard, &main, &[]);
+            if ["enum-written", "enum-unscoped"].contains(&name) {
+                run.published();
+                continue;
+            }
+            let row = ("diagnostic", "use of undeclared identifier 'legacy'");
+            assert_eq!(run.rejected(), BTreeMap::from([("m.cpp", vec![row])]), "{name} {standard}");
         }
     }
 }
