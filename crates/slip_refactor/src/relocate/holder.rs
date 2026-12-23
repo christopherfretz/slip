@@ -220,8 +220,9 @@ pub(super) fn writer_unit_of(
     lexical_writer_of(ast, id, cache).and_then(|h| text_unit(ast, keys, cache, h))
 }
 
-/// The unit whose text holds declaration `d`, or `None` when no unit does
-/// ([`unit_holding`]; WP-569). The requalifier's pins and bringer holders name
+/// The unit whose text holds declaration `d`, or `None` when Slip knows no unit
+/// that holds the text ([`unit_holding`]; WP-569): none does, or Kiln's
+/// `closure_owner` names the namespace for a lambda that one holds. The requalifier's pins and bringer holders name
 /// units through this: a closure type can have a key, but no members fact
 /// records it (`spec/migrate.md` §2.2, kind 3).
 pub(super) fn text_unit(
@@ -237,8 +238,9 @@ pub(super) fn text_unit(
 }
 
 /// The unit a tie or an ownership entry names for declaration `d` (WP-569): the one
-/// whose text holds it ([`text_unit`]). Where none does (a lambda in a `static_assert`),
-/// the closure itself: it has no key, so a tie to it keeps the other end where it is
+/// whose text holds it ([`text_unit`]). When Slip knows no unit that holds the text (a
+/// lambda in a `static_assert`, or one Kiln gives to the namespace), the closure itself:
+/// it has no key, so a tie to it keeps the other end where it is
 /// (`FriendTies::by_keyless_unit`) and an ownership entry names no unit.
 pub(super) fn unit_or_closure(
     ast: &Ast,
@@ -1145,8 +1147,9 @@ template struct Q<[] { return 1; }()>;
         .unwrap();
     }
 
-    /// Where Kiln names the namespace for a lambda that a unit holds, and the unit it
-    /// records for a name written there. `$` is the name and the lambda.
+    /// Forms where Kiln names the namespace for a lambda that a unit holds, and the unit
+    /// it records for a name written there: the forms tested, not every one there is.
+    /// `$` is the name and the lambda.
     const NAMESPACE_OWNED: &[(&str, Option<&str>)] = &[
         // An enumeration's underlying type and head.
         ("enum E1 : Int<$>::type { e1 };", Some("E1")),
@@ -1165,6 +1168,7 @@ template struct Q<[] { return 1; }()>;
         ("struct alignas($) Outer::I { int v; };", Some("Outer")),
         ("template <class T> struct alignas($) Of<T>::I { int v; };", Some("Of")),
         ("template <> struct alignas($) Of<char> { int v; };", Some("Of")),
+        ("struct [[clang::annotate(\"a\", $)]] A8 { int v; };", Some("A8")),
         ("extern \"C\" { struct alignas($) A6 { int v; }; }", Some("A6")),
         // The arguments of an explicit specialization of a class, and those in
         // the name of a member of one.
@@ -1173,6 +1177,12 @@ template struct Q<[] { return 1; }()>;
         ("template <> struct Q3<$>::I { int v; };", Some("Q3")),
         ("template <> enum class Q3<$>::E : int { e };", Some("Q3")),
         ("template <> template <> struct Q3<$>::R<3> { int v; };", Some("Q3")),
+        // Those in the name of a member of an explicitly specialized class, defined
+        // outside it.
+        ("struct Q10<$>::I { int v; };", Some("Q10")),
+        ("enum class Q10<$>::E : int { e };", Some("Q10")),
+        ("union Q10<$>::U { int v; };", Some("Q10")),
+        ("struct Q10<$>::O::J { int v; };", Some("Q10")),
         // An explicit instantiation, all but a function's parameters.
         ("template struct Q4<$>;", Some("Q4")),
         ("extern template struct Q5<$>;", Some("Q5")),
@@ -1192,6 +1202,8 @@ template struct Q<[] { return 1; }()>;
         // Here the written name's record names the namespace as well.
         ("enum : Int<$>::type { e6 };", None),
         ("using A7 __attribute__((aligned($))) = int;", None),
+        ("static union alignas($) { int au; };", None),
+        ("enum __attribute__((aligned($))) { ue };", None),
     ];
 
     /// What [`NAMESPACE_OWNED`] names.
@@ -1208,6 +1220,8 @@ template <int N> struct Q4 {}; template <int N> struct Q5 {};
 template <int N> struct Q6 { struct I {}; }; template <int N> struct Q7 {};
 template <int N> struct Q8 { int m() { return N; } };
 template <int N> struct Q9 { static inline int m = N; };
+template <int N> struct Q10 {};
+template <> struct Q10<4> { struct I; enum class E : int; union U; struct O { struct J; }; };
 template <int N> int f1() { return N; }
 template <int N> int f2() { return N; }
 template <class T> T f3() { return {}; }
@@ -1219,12 +1233,12 @@ template <int N> inline int v2 = N;
 template <class T> inline T v3 = T();
 ";
 
-    /// WP-569 (`spec/landed/migrate/WP-569.md`, "Kiln names the namespace"): every
-    /// position found where `closure_owner` gives the namespace (or the linkage
+    /// WP-569 (`spec/landed/migrate/WP-569.md`, "Kiln names the namespace"): in the
+    /// forms of [`NAMESPACE_OWNED`] `closure_owner` gives the namespace (or the linkage
     /// block) for a lambda that a declaration holds. A name written beside the
     /// lambda shows the missing answer: Kiln records that declaration as the
-    /// name's holder. In the last two the name's holder is the namespace too. A
-    /// form that fails here has got its answer: move it to
+    /// name's holder. In the forms with `None` the name's holder is the namespace too.
+    /// A form that fails here has got its answer: move it to
     /// `wp569_text_unit_is_never_a_closure`, and see the `namespace_owned` tests
     /// of `migrate_run`.
     #[test]

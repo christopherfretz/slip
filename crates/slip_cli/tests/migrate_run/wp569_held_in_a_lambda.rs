@@ -401,6 +401,44 @@ fn wp569_namespace_owned_lambda_in_a_specialization_argument() {
     );
 }
 
+/// Missing answer: the member. It is defined outside its explicitly specialized
+/// class and is no specialization itself (no `template <>`).
+#[test]
+fn wp569_namespace_owned_lambda_in_the_name_of_a_specialized_class_member() {
+    for (tag, member) in [
+        ("member-class", "struct Q<$>::I { int v; };"),
+        ("member-enumeration", "enum class Q<$>::E : int { e };"),
+        ("member-union", "union Q<$>::U { int v; };"),
+    ] {
+        owner_is_the_namespace(
+            tag,
+            &format!(
+                "namespace legacy {{ template <int N> struct Q {{}};\n\
+                 template <> struct Q<4> {{ struct I; enum class E : int; union U; }}; }}\n\
+                 // apart\n// apart\nnamespace legacy {{ {member} }}"
+            ),
+        );
+    }
+}
+
+/// Where Kiln names the namespace as the name's holder too, the name alone pins
+/// nothing either: its file stays as it is and the other one's code moves. In a
+/// lambda the run ends without an image, as in the tests above.
+#[test]
+fn wp569_a_name_in_the_head_of_an_unnamed_declaration_pins_nothing() {
+    for (tag, declaration) in [
+        ("unnamed-union", "static union alignas($) { int au; };"),
+        ("unnamed-enumeration", "enum __attribute__((aligned($))) { ue };"),
+    ] {
+        let body = format!("namespace legacy {{ {declaration} }}");
+        let plain = beside_unrelated(&format!("{tag}-plain"), &body, "DEPK()");
+        let other = "namespace acme { int elsewhere() { return 0; } }".to_owned();
+        assert_eq!(plain, ("refusal_free".to_owned(), Some(1), vec![other]), "{tag}");
+        let lambda = beside_unrelated(&format!("{tag}-lambda"), &body, LAMBDA);
+        assert_eq!(lambda, ("verify_rejected".to_owned(), Some(1), vec![]), "{tag}");
+    }
+}
+
 /// Two owners up: the innermost lambda is a default argument of a lambda that
 /// is itself a default argument of the variable's lambda. After the first owner
 /// the unit is still a closure, and pinning that one stops the run

@@ -417,8 +417,8 @@ pub(super) struct Movers {
 /// (`unit_unknown`). One that moves is reported in [`Movers::set_aside`], and a
 /// unit the basis keeps in [`Movers::stayed`], so a site left with no pin names
 /// its cause. Nor is a closure type ever one (WP-569): the pin is the unit whose
-/// text holds the lambda ([`World::text_unit`]), and there is none when no unit
-/// holds it.
+/// text holds the lambda ([`World::text_unit`]), and there is none when Slip knows
+/// no such unit.
 pub(super) fn movers<L: BasisPartLoader>(
     unit: &Unit<'_>,
     world: &mut World<'_>,
