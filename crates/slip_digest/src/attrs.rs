@@ -866,10 +866,14 @@ fn groups(w: &mut Walk<'_>, s: &mut Stream, lists: &[Vec<AttrNode>], every: bool
     }
 }
 
-/// Whether `chain` is of an entity with C language linkage that more than one
-/// namespace declares.
-fn in_several_namespaces(w: &Walk<'_>, chain: &[DeclId]) -> bool {
-    chain.first().is_some_and(|&d| crate::decl_func::several_homes(w, w.entity(d)))
+/// Whether the empty ones of `lists` are written, which belong to the
+/// declarations `chain`: some list is not empty and the entity has C
+/// language linkage and is declared in more than one namespace. A compiler
+/// may read an attribute through the namespace that declares it only (g++
+/// does), so there each list keeps its place (WP-622).
+fn keeps_places(w: &Walk<'_>, chain: &[DeclId], lists: &[Vec<AttrNode>]) -> bool {
+    lists.iter().any(|l| !l.is_empty())
+        && chain.first().is_some_and(|&d| crate::decl_func::several_homes(w, w.entity(d)))
 }
 
 /// The annotations (`AnnotArena` `of_decl`) of every declaration of
@@ -887,7 +891,7 @@ fn chain_annotations(w: &mut Walk<'_>, s: &mut Stream, chain: &[DeclId]) {
 /// `attrs` of an entity over the declarations `chain`, in its order
 /// (§10.1), `def` its defining declaration: the lists of the declarations
 /// before `def` (all of them when `def` is not in `chain`), empty lists
-/// left out (kept [`in_several_namespaces`]), preceded by their count; `opt`, present when `def` is in
+/// left out (unless [`keeps_places`]), preceded by their count; `opt`, present when `def` is in
 /// `chain`, with its own list; the lists of the declarations after it as
 /// those before; then the annotations as one list. What `moved` names
 /// ([`moved_kinds`]) is left out of a declaration made by instantiation
@@ -954,10 +958,7 @@ fn entity_attr_rows(
         .collect();
     let at = def.and_then(|x| chain.iter().position(|&y| y == x));
     let (before, rest) = lists.split_at(at.unwrap_or(lists.len()));
-    // A compiler may read an attribute through the namespace that declares
-    // it only (g++ does), so the lists of declarations in several namespaces
-    // keep their places (WP-622).
-    let every = in_several_namespaces(w, chain);
+    let every = keeps_places(w, chain, &lists);
     groups(w, s, before, every);
     s.opt(at.is_some());
     let after = match rest.split_first() {
@@ -983,7 +984,7 @@ fn entity_attr_rows(
 /// function has a defining declaration among them (and is not of the
 /// definition class, §11.9), with that parameter's own nodes as one
 /// list; then the other parameters' lists, in chain order, empty lists
-/// left out (kept [`in_several_namespaces`]), preceded by their count; then the annotations of all of
+/// left out (unless [`keeps_places`]), preceded by their count; then the annotations of all of
 /// them as one list. A parameter of a block-scope declaration thus has
 /// no attributes in the unit: they are written with that declaration in
 /// its block ([`own_attrs`]).
@@ -1075,7 +1076,7 @@ fn param_attr_rows(
         .filter(|&&(x, _)| Some(x) != def)
         .map(|&(x, p)| param_nodes(w, s, x, p))
         .collect();
-    let every = in_several_namespaces(w, decls);
+    let every = keeps_places(w, decls, &others);
     groups(w, s, &others, every);
     let chain: Vec<DeclId> = params.iter().map(|&(_, p)| p).collect();
     chain_annotations(w, s, &chain);

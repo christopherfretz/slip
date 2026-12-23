@@ -3098,13 +3098,18 @@ rule of §5.2.
 C-linkage entity names no namespace (§5.2), and each of its declarations is
 a member of the namespace around it. When these are more than one, the
 stream holds, in front of the `LinkageLang?`, `uv(2)`, then the count of
-the declarations a unit reads (§2.1) and for each, in declaration order,
-one `uv`: how many other namespaces were met before the first declaration
-of its own. The global namespace is one of them; an inline or unnamed
+the declarations a unit reads (§2.1) and for each, in declaration order:
+
+- `uv`: how many other namespaces were met before the first declaration of
+  its own;
+- `bool`: the declaration says `inline`;
+- `type?`: a variable's declared type, absent for a function.
+
+The global namespace is one of them; an inline or unnamed
 namespace is one of its own. A declaration at block scope counts for the
 namespace around the function, where the front end links it to the others.
-`0, 0` are two declarations of one namespace, `0, 1` one each in two,
-`0, 1, 0` a third that is back in the first. An entity all of whose
+Of the numbers, `0, 0` are two declarations of one namespace, `0, 1` one
+each in two, `0, 1, 0` a third that is back in the first. An entity all of whose
 declarations share a namespace writes nothing here (its stream begins with
 the `LinkageLang?`, whose first byte is 0 or 1).
 
@@ -3116,7 +3121,18 @@ declarations one entity in either image, and clang 19 builds both to the
 same value. GCC 14 and 16 do not: each namespace has a declaration of its
 own there, which has no definition, no friends, no constant value and
 another address (`crates/slip_cli/tests/wrong-images/wp622`,
-`crates/slip_cli/tests/migrate_run/wp622_c_linkage.rs`).
+`crates/slip_cli/tests/migrate_run/wp622_c_linkage.rs`). Which of them
+defines the entity is not in the unit: `verify.md` §4.6 compares it.
+
+The `bool` and the type are what a compiler reads of the declaration that
+name lookup finds, and not of the entity. GCC emits an `inline` function's
+definition for a use of the declaration that says `inline`, and a reference
+to a symbol for a use of the other. An array bound ([dcl.array]) and the
+alignment of a `typedef` belong to one declaration with Clang as well.
+Without them two declarations could change places. Attributes keep their
+places by §10.1 and default arguments by §7. What else a declaration can
+say of itself either has to agree in all of them or has no meaning for a
+use; `docs/wp/WP-622.md` lists it.
 
 ### `kiln_ast::decl::LinkageLang`
 
@@ -5868,6 +5884,11 @@ The encoding `attrs` writes an attribute list: a count, then each node as
   when there is none), empty lists left out, preceded by their count;
   `opt`, present when there is a defining declaration, with its own
   list; the own lists of the declarations after it, as those before.
+  Of an entity with C language linkage that more than one namespace
+  declares (§5.6), empty lists are not left out when some list is not
+  empty (WP-622): GCC reads `const`, `weak`, `aligned`, `nonnull` or
+  `visibility` from the declaration that name lookup finds, so a node that
+  changes places with nothing is another program.
   Which declaration holds a node is kept because Kiln's code generation
   reads it:
   - `annotate` with its multiplicity: `ann_attrs` (kiln_codegen
@@ -5932,7 +5953,7 @@ The encoding `attrs` writes an attribute list: a count, then each node as
   parts: `opt`, present when the function has a defining declaration,
   with the own list of its parameter *i*; then the own lists of the
   other declarations' parameters *i*, in chain order, empty lists left
-  out, preceded by their count. The definition's is apart because Kiln's
+  out (as above), preceded by their count. The definition's is apart because Kiln's
   function prolog reads `nonnull`, `align_value` and the parameter's
   `annotate` on the definition's own parameter only (kiln_codegen
   `class_b.rs:715`, `:718`, `annotate.rs:327`), while `noescape` and the

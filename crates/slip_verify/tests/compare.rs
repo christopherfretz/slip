@@ -2,6 +2,7 @@
 //! hand. Each test names the
 //! step or sentence it covers.
 
+use slip_model::c_homes::{CEntity, CHome, PlacedEntity, PlacedHome};
 use slip_model::digests::{
     AltDigests, AltGroupSum, Alternate, Digests, Group, GroupClass, SCHEME, Unit, alt_group_units,
     group_digest, tu_alt_digest, tu_digest,
@@ -15,8 +16,8 @@ use slip_model::{Digest, Outcome, Phase, Shard, Status};
 use slip_verify::compare::{NO_REASON, REASON_MAX};
 use slip_verify::{
     AtSums, CompareError, Comparison, Exemptions, at_sums, comparable, compare_groups,
-    compare_groups_with_alternates, names_changed, taken_alternates, unverifiable, verdict,
-    verified,
+    compare_groups_with_alternates, homes_changed, homes_differ, names_changed, taken_alternates,
+    unverifiable, verdict, verified,
 };
 
 use FindingKind::{
@@ -2267,4 +2268,72 @@ fn wp470_an_edit_set_key_alone_is_never_an_entity_exemption() {
     assert_eq!(run(&pre, &post, &Exemptions::from_declared(&whole)), used(&[1]));
     let scoped = whole.at_edit_sites();
     assert_eq!(run(&pre, &post, &Exemptions::from_declared(&scoped)), plain(&pre, &post));
+}
+
+// ---------------------------------------------------------------------------
+// §4.6: the namespaces of an entity with C language linkage (WP-622)
+
+fn before(homes: &[(Option<u8>, bool)]) -> CEntity {
+    let homes = homes.iter().map(|&(ns, defines)| CHome { namespace: ns.map(key), defines });
+    CEntity { key: key(1), homes: homes.collect() }
+}
+
+fn after(homes: &[(&[Option<u8>], bool)]) -> PlacedEntity {
+    let homes = homes.iter().map(|&(ns, defines)| PlacedHome {
+        stands_for: ns.iter().map(|n| n.map(key)).collect(),
+        defines,
+    });
+    PlacedEntity { key: key(1), class: Declared, file: b"a.h".to_vec(), homes: homes.collect() }
+}
+
+/// spec/verify.md §4.6: one length, and at each position a namespace the
+/// home stands for and the same answer about the definition.
+#[test]
+fn s4_6_homes_agree_position_by_position() {
+    let (one, two) = (Some(1), Some(2));
+    let pre = [before(&[(one, false), (two, true)])];
+    let agrees = |homes: &[(&[Option<u8>], bool)]| homes_differ(&pre, &[after(homes)]).is_empty();
+    assert!(agrees(&[(&[one], false), (&[two], true)]));
+    assert!(agrees(&[(&[one, Some(3)], false), (&[Some(3), two], true)]));
+    // Another namespace, the global one, or none that is known.
+    assert!(!agrees(&[(&[Some(3)], false), (&[two], true)]));
+    assert!(!agrees(&[(&[None], false), (&[two], true)]));
+    assert!(!agrees(&[(&[], false), (&[two], true)]));
+    // The two change places, or only the definition does.
+    assert!(!agrees(&[(&[two], true), (&[one], false)]));
+    assert!(!agrees(&[(&[one], true), (&[two], false)]));
+    assert!(!agrees(&[(&[one], false), (&[two], false)]));
+    // One more, one less.
+    assert!(!agrees(&[(&[one], false)]));
+    assert!(!agrees(&[(&[one], false), (&[two], true), (&[Some(3)], false)]));
+}
+
+/// spec/verify.md §4.6: an entity without a list is declared in the global
+/// namespace alone.
+#[test]
+fn s4_6_an_entity_without_a_list_is_a_global_one() {
+    assert!(homes_differ(&[], &[after(&[(&[None], true)])]).is_empty());
+    for homes in [&[(&[Some(1)][..], true)][..], &[(&[None], false), (&[Some(1)], true)]] {
+        assert_eq!(homes_differ(&[], &[after(homes)]).len(), 1);
+    }
+}
+
+/// spec/verify.md §4.6: the finding has the entity's key and file, is one
+/// per key, and is not given for an entity that only the post-image has.
+#[test]
+fn s4_6_a_difference_is_a_changed_finding() {
+    let e = after(&[(&[Some(9)], true)]);
+    let groups = [decl("a.h", &[u(1, 1), u(2, 1)])];
+    let pre: Vec<&Group> = groups.iter().collect();
+    let mut c = none();
+    assert_eq!(homes_changed(&mut c, &[&e], &pre), [key(1)]);
+    assert_eq!(c, only(vec![f(Changed, 1, "a.h", None, None)]));
+    // A finding of its digest stays the only one.
+    let mut c = only(vec![f(Changed, 1, "a.h", Some(1), Some(2))]);
+    assert_eq!(homes_changed(&mut c, &[&e], &pre), [key(1)]);
+    assert_eq!(c, only(vec![f(Changed, 1, "a.h", Some(1), Some(2))]));
+    let other = [decl("a.h", &[u(2, 1)])];
+    let mut c = none();
+    assert!(homes_changed(&mut c, &[&e], &[&other[0]]).is_empty());
+    assert_eq!(c, none());
 }

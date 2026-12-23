@@ -3804,7 +3804,9 @@ declares writes which of its declarations share a namespace
 (`spec/digest-kinds.md` §5.6, "C language linkage in more than one
 namespace"). A store of an older scheme does not say that its namespaces are
 not written: its unit of an entity declared in two namespaces is the unit
-this scheme gives one that is declared in one. An
+this scheme gives one that is declared in one. Beside each stand what
+belongs to one declaration (the same place, and §10.1 for the empty
+attribute lists). An
 image that joined the two namespaces was then accepted over an older store
 and refused over a new one
 (`slip_cli` `verify::wp622_an_older_store_is_refused`). The same number
