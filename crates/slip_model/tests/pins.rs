@@ -158,6 +158,7 @@ fn sample_shard() -> Shard {
         read_only_cuts: None,
         made_by: None,
         token_homes: None,
+        c_homes: None,
         by_outcome: None,
         causes: None,
         blame: None,

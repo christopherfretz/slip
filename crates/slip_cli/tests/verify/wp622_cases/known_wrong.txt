@@ -1,0 +1,14 @@
+=== the second declaration gets the bound of the first
+want verified
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" { extern int v[3]; } }
+namespace two { extern "C" { extern int v[]; } }
+namespace legacy { template<class T> int s = 1; template<class T> int s<T[]> = 2; int m() { return s<decltype(two::v)>; } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" { extern int v[3]; } }
+namespace two { extern "C" { extern int v[3]; } }
+namespace acme { template<class T> int s = 1; template<class T> int s<T[]> = 2; int m() { return s<decltype(two::v)>; } }
+int main() { return acme::m(); }

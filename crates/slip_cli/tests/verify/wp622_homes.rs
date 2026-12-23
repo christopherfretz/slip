@@ -4,6 +4,7 @@
 use super::*;
 use slip_model::digests::SCHEME;
 use slip_model::hash::content_digest;
+use std::collections::HashMap;
 
 const APART: &str = "namespace acme { extern \"C\" int c(int); int f() { return acme::c(1); } }\n\
                      namespace legacy { extern \"C\" int c(int a) { return a; } }\n";
@@ -92,4 +93,103 @@ fn wp622_an_older_store_is_refused() {
             }
         }
     }
+}
+
+/// Which namespaces declare a C-linkage entity, before and after an edit, and
+/// what `slip verify` must say of it under C++17, C++20 and C++23:
+/// `verified`; `changed <entity>`, a finding of that entity; or `refused`, by
+/// `slip declare`, which cannot take the rule.
+///
+/// ```text
+/// === <name>
+/// want <answer>
+/// --- rule | pre | post | dep   (dep: a read-only header that a.cpp includes)
+/// ```
+fn cases(text: &'static str) {
+    let mut wrong = Vec::new();
+    for case in text.split("=== ").skip(1) {
+        let mut parts = case.split("--- ");
+        let (name, want) = parts.next().unwrap().trim().split_once("\nwant ").unwrap();
+        let mut files: HashMap<&str, &str> = parts.map(|p| p.split_once('\n').unwrap()).collect();
+        let f =
+            Fixture::new(&format!("wp622-{}", name.replace(|c: char| !c.is_alphanumeric(), "-")));
+        if let Some(dep) = files.remove("dep") {
+            f.both("dep/d.h", dep);
+        }
+        f.write("s/a.cpp", files["pre"]);
+        f.write("post/a.cpp", files["post"]);
+        f.write("rule.txt", files["rule"]);
+        let dir = Fixture::text(&f.path("s"));
+        let unit = |std| {
+            format!(
+                "{{\"directory\": \"{dir}\", \"file\": \"a.cpp\", \"command\": \"clang++ \
+                 -std={std} -c a.cpp\"}}"
+            )
+        };
+        f.write("cdb.json", &format!("[{}]", ["c++17", "c++20", "c++23"].map(unit).join(",")));
+        let plan = f.parse();
+        let mut s = Vec::new();
+        let args = image(&f, &mut s);
+        let mut declared = args.clone();
+        declared.extend(["--owned", "s"]);
+        if f.path("s/dep").exists() {
+            declared.extend(["--readonly", "s/dep"]);
+        }
+        let out = declare(&f, &plan, "rule.txt", &declared);
+        let got = if out.code() == Some(0) {
+            let mut args = args;
+            args.extend(["--declared", "d.decl"]);
+            let out = f.verify(&plan, &args);
+            let changed = out.stdout.lines().find_map(|l| {
+                let (head, name) =
+                    l.strip_prefix("finding changed ")?.split_once(" observers 3 ")?;
+                (!head.contains(' ')).then(|| format!("changed {name}"))
+            });
+            match (out.last_line(), changed) {
+                ("verdict verified", None) => "verified".to_owned(),
+                ("verdict not verified", Some(changed)) => changed,
+                _ => format!("{out:?}"),
+            }
+        } else if out.stderr.contains(": refused: ") {
+            "refused".to_owned()
+        } else {
+            format!("{out:?}")
+        };
+        if got != want {
+            wrong.push(format!("{name}: want {want}, got {got}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// spec/verify.md §4.6: an entity a `stayer` line keeps stays in the
+/// namespaces that declared it, and only there.
+#[test]
+fn wp622_homes_of_stayers() {
+    cases(include_str!("wp622_cases/stayers.txt"));
+}
+
+/// spec/verify.md §4.6: every other one moves with each namespace a rule
+/// moves, and its declarations elsewhere stay where they are.
+#[test]
+fn wp622_homes_of_movers() {
+    cases(include_str!("wp622_cases/movers.txt"));
+}
+
+/// spec/verify.md §4.6 and spec/digest-kinds.md §10.1: two declarations change
+/// places. g++ looks a definition or an attribute up in the namespace that is
+/// named, so `two::e(7)` is a constant in one image and none in the other.
+#[test]
+fn wp622_homes_that_change_places() {
+    cases(include_str!("wp622_cases/places.txt"));
+}
+
+/// spec/verify.md §8: KNOWN WRONG, owned by Kiln WP-5811. `two::v[]` behind
+/// `one::v[3]` becomes `two::v[3]`, and `s<decltype(two::v)>` changes from 2
+/// to 1 with g++ and clang++. Kiln gives the second declaration the bound of
+/// the first although they are in two namespaces ([dcl.array]), so both
+/// images read alike. To be `changed one::v` when Kiln keeps them apart.
+#[test]
+fn wp622_a_bound_added_in_another_namespace_is_accepted() {
+    cases(include_str!("wp622_cases/known_wrong.txt"));
 }
