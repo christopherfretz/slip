@@ -38,6 +38,18 @@ fn wp378_run_in(
     dep: Option<&str>,
     policy: &str,
 ) -> (case_scratch::Scratch, Value, Vec<String>) {
+    wp378_run_with(tag, own, a, dep, policy, &[])
+}
+
+/// `constants` are the variables that `--allow-startup-constant` names in `a.cpp`.
+fn wp378_run_with(
+    tag: &str,
+    own: &str,
+    a: &str,
+    dep: Option<&str>,
+    policy: &str,
+    constants: &[&str],
+) -> (case_scratch::Scratch, Value, Vec<String>) {
     let root = test_root(tag);
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
@@ -63,6 +75,11 @@ fn wp378_run_in(
         ("--relative-to", &src),
     ] {
         args.extend([OsString::from(flag), path.into()]);
+    }
+    for name in constants {
+        let main = src.join("a.cpp");
+        args.push("--allow-startup-constant".into());
+        args.push(format!("{}={name}", main.display()).into());
     }
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag}: {out}\n{err}");
@@ -400,7 +417,23 @@ fn wp389_every_textless_instance_maps_and_verifies() {
         template struct legacy::R<char>;\n\
         int u() { return legacy::R<long>::h + legacy::m(); }\n";
     let tag = "wp389-reach";
-    let (root, summary, _) = wp378_run_in(tag, "#pragma once\n", a, None, "stay legacy::R\n");
+    // No declaration says that the two members are constant (WP-631).
+    let constants = ["legacy::R::h", "legacy::R::I::k"];
+    let (_root, refused, _) =
+        wp378_run_with("wp389-refused", "#pragma once\n", a, None, "stay legacy::R\n", &[]);
+    assert_eq!(get_str(&refused, "stop_reason"), Some("startup_order_unproven"), "{refused:?}");
+    let gate = get_field(&refused, "startup_order").unwrap();
+    let Some([unit]) = get_field(gate, "units").and_then(Value::as_array) else {
+        panic!("{gate:?}")
+    };
+    assert_eq!(get_field(unit, "only_undeclared"), Some(&Value::Bool(true)), "{unit:?}");
+    let started = get_field(unit, "variables").and_then(Value::as_array).unwrap();
+    let mut started: Vec<_> = started.iter().map(|v| v.as_str().unwrap()).collect();
+    started.sort_unstable();
+    let names = ["R<char>::I::k", "R<char>::h", "R<int>::I::k", "R<int>::h", "R<long>::h"];
+    assert_eq!(started, names.map(|n| format!("legacy::{n}")));
+    let (root, summary, _) =
+        wp378_run_with(tag, "#pragma once\n", a, None, "stay legacy::R\n", &constants);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else { panic!() };
