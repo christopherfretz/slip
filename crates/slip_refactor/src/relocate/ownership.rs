@@ -30,6 +30,7 @@ use slip_model::Digest;
 use slip_model::migrate::{MigrateRule, OwnershipEntry, OwnershipFact};
 use slip_model::transform::{FileClass, is_file_path};
 
+use super::holder::{self, HolderCache, unit_or_closure};
 use super::{
     FileCache, FriendTies, NsCache, SpellTier, Spelled, deduction_guide_template,
     is_internal_linkage, is_synthetic_or_invalid, members, namespace_scope_unit, unit_key,
@@ -225,7 +226,7 @@ impl<'u> Bindings<'u> {
         file_cache: &mut FileCache<'_>,
     ) -> BoundRows {
         let refs = &ast.written_refs;
-        let mut holders = super::holder::HolderCache::default();
+        let mut holders = HolderCache::default();
         let mut out = BoundRows::default();
         for (id, r) in refs.iter() {
             match r.role {
@@ -279,7 +280,7 @@ impl<'u> Bindings<'u> {
             // 2. The root `--from` opening that lexically encloses the row, when the
             // row's entity is under `--from`.
             let entity = r.entity.filter(|&e| ns_cache.under_from(ast, e));
-            let opening = match (entity, super::holder::lexical_writer_of(ast, id, &mut holders)) {
+            let opening = match (entity, holder::lexical_writer_of(ast, id, &mut holders)) {
                 (Some(_), Some(enc)) => Self::enclosing_root(ast, enc, ns_cache),
                 _ => None,
             };
@@ -313,7 +314,7 @@ impl<'u> Bindings<'u> {
                 && let Some(t) = entity
             {
                 let t = keys.entity(t);
-                for &h in super::holder::spec_target_holders(refs, id) {
+                for &h in holder::spec_target_holders(refs, id) {
                     let template = ast
                         .spec_info(h)
                         .map(|(_, si)| si.template)
@@ -402,6 +403,7 @@ pub(super) fn collect(
     // - Collect candidate explicit/partial specialisations (SF1), written deduction
     //   guides (S1), internal-linkage namespace-scope entities (W3 & MF-B), and owned
     //   plain units (SF-D1) to merge after `made`/`fixed`.
+    let mut holders = HolderCache::default();
     let mut rebuilt_bound: HashSet<DeclId> = HashSet::new();
     let mut extra_candidates: Vec<(DeclId, DeclId, bool, Option<DeclId>)> = Vec::new();
     let mut seen_extra: HashSet<DeclId> = HashSet::new();
@@ -536,7 +538,7 @@ pub(super) fn collect(
         let kind = key.kind;
         let ns = ns_cache.canonical_path(ast, e).unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
         let namespace_path = if ns.is_empty() { rule.from.clone() } else { ns };
-        let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, e, e);
+        let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, &mut holders, e, e);
         let designator = keys.designator(e);
         // OWN-G3: an owned entity (`made`) with a declaration in a root opening
         // written in a `--rebuilt` file is NOT a read-only dependency (`S1`):
@@ -590,7 +592,7 @@ pub(super) fn collect(
         let kind = key.kind;
         let ns = ns_cache.canonical_path(ast, e).unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
         let namespace_path = if ns.is_empty() { rule.from.clone() } else { ns };
-        let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, e, e);
+        let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, &mut holders, e, e);
         let designator = keys.designator(e);
         let name = if f.name.is_empty() { format!("{pre_key}") } else { f.name.clone() };
         program_wide_keys.insert(pre_key);
@@ -655,7 +657,7 @@ pub(super) fn collect(
             if name.is_empty() {
                 name = format!("{id}");
             }
-            let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, d, e);
+            let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, &mut holders, d, e);
             let designator = keys.designator(e);
             let entry = OwnershipEntry {
                 key: id,
@@ -801,7 +803,7 @@ pub(super) fn collect(
         if name.is_empty() {
             name = format!("{id}");
         }
-        let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, d, e);
+        let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, &mut holders, d, e);
         let designator = keys.designator(e);
         let entry = OwnershipEntry {
             key: id,
@@ -864,6 +866,7 @@ pub(super) fn add_link_endpoints(
     let sm = unit.sm();
     let present: HashSet<Digest> =
         rows.values().flat_map(|fact| fact.entities.iter().map(|e| e.key)).collect();
+    let mut holders = HolderCache::default();
     let mut added: BTreeMap<Vec<u8>, Vec<OwnershipEntry>> = BTreeMap::new();
     for (&tie_key, &e) in &ties.endpoints {
         // A TU-local unit is in `local` already (W3 lists every one under `--from`, a
@@ -887,7 +890,7 @@ pub(super) fn add_link_endpoints(
         if name.is_empty() {
             name = format!("{id}");
         }
-        let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, e, e);
+        let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, &mut holders, e, e);
         let designator = keys.designator(e);
         let dependency = !keys.owned(e);
         let rebuilt_opening = !dependency && rebuilt_bound.contains(&keys.entity(e));
@@ -917,16 +920,18 @@ pub(super) fn add_link_endpoints(
 /// SF-I2 (FR9): whether `e` (seen at declaration `d`) is its own namespace-scope unit,
 /// and, when it is not, the fold key of the unit whose text writes it (`None` when that
 /// unit has no key or no file: the policy then cannot name the entity through it, and
-/// says so).
+/// says so). For a member of a class local to a lambda that is the declaration that holds
+/// the lambda (WP-569), so a policy entry that covers the member reaches it.
 fn unit_of(
     ast: &Ast,
     sm: &SourceManager,
     keys: &mut Keys<'_>,
     file_cache: &mut FileCache<'_>,
+    holders: &mut HolderCache,
     d: DeclId,
     e: DeclId,
 ) -> (bool, Option<Digest>) {
-    let u = namespace_scope_unit(ast, keys, d);
+    let u = unit_or_closure(ast, keys, holders, d);
     if u == e {
         return (true, None);
     }

@@ -204,6 +204,7 @@ pub(crate) struct Baseline {
     pub pins: BTreeSet<Digest>,
     pub chosen: BTreeMap<SiteId, WriteId>,
     pub rejected: BTreeSet<Digest>,
+    /// Neither rejected nor left without a verdict: verify accepts each.
     pub accepted: BTreeSet<Digest>,
     /// Neither accepted nor rejected: verify left them without a verdict.
     pub no_verdict: BTreeSet<Digest>,

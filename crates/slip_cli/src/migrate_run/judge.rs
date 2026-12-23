@@ -26,6 +26,7 @@ use slip_verify::run::migration::{
 use super::judge_pairs;
 use super::judge_sites::{self, Choice, Offers, Site};
 use super::publication;
+use super::unaccepted::Unaccepted;
 use super::{
     HeadObligations, RetainedSpellings, UnitTrack, commands, head_obligations, kept_spellings,
 };
@@ -51,6 +52,8 @@ pub(super) struct Driver {
     every_reader: bool,
     /// The images of which verify accepts every reader.
     accepted: BTreeSet<Digest>,
+    /// The readers verify does not accept of the other images.
+    unaccepted: BTreeMap<Digest, Unaccepted>,
 }
 
 impl Default for Driver {
@@ -62,6 +65,7 @@ impl Default for Driver {
             pending_pairs: BTreeMap::new(),
             every_reader: false,
             accepted: BTreeSet::new(),
+            unaccepted: BTreeMap::new(),
         }
     }
 }
@@ -75,7 +79,14 @@ impl Driver {
         self.every_reader |= verdict.issues.iter().any(|i| i.class() == super::issues::SPLIT);
         if verdict.all_accepted {
             self.accepted.insert(image);
+        } else {
+            self.unaccepted.insert(image, verdict.unaccepted.clone());
         }
+    }
+
+    /// The readers that hold `image` back, if verify compared it.
+    pub fn holding(&self, image: Option<Digest>) -> Option<Unaccepted> {
+        self.unaccepted.get(&image?).cloned()
     }
 
     /// The judge and the gates let an image through with readers verify

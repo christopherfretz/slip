@@ -153,6 +153,8 @@ pub(super) struct Verdict {
     pub unverified: NoVerdict,
     /// Whether verify accepts every reader (`spec/verify.md` §7.4).
     pub all_accepted: bool,
+    /// Those it does not accept, for the report of a run they hold back.
+    pub unaccepted: super::unaccepted::Unaccepted,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -333,6 +335,7 @@ pub(super) fn verdict_of(
         .map(|row| (row.observer, row.reasons.iter().map(|reason| reason.name()).collect()))
         .collect();
     let (missing, complete) = report.migration_coverage();
+    let acceptance = report.acceptance();
     issues.extend(super::issues::collect(report, checked, image, !rejected.is_empty()));
     Verdict {
         checked: complete,
@@ -344,7 +347,8 @@ pub(super) fn verdict_of(
         rejected,
         nomination_only: definite.nomination_only,
         unverified,
-        all_accepted: report.acceptance().observers.iter().all(|o| o.tier != Tier::NotAccepted),
+        all_accepted: acceptance.observers.iter().all(|o| o.tier != Tier::NotAccepted),
+        unaccepted: super::unaccepted::Unaccepted::of(acceptance),
     }
 }
 
