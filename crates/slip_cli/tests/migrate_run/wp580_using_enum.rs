@@ -126,6 +126,32 @@ fn wp580_a_name_found_through_a_using_enum_is_respelled() {
     moves("member", &member.replace("acme", "legacy"), "legacy::a", "", &[member, NAMED]);
 }
 
+/// A using-declaration of one enumerator, where the enumerator is no member of a
+/// namespace: the enumeration is scoped, in a class, or scoped and outside the
+/// root. The name found through it is respelled and the declaration moves. Kiln
+/// gives such a name the namespace of the using-declaration as its owner; the
+/// requalifier writes no name that has none (WP-567).
+#[test]
+fn wp580_a_name_found_through_a_using_declaration_of_an_enumerator_is_respelled() {
+    let ext = "namespace ext { enum class E { a = 4 }; }\n";
+    for (tag, before, line) in [
+        ("using-scoped", "", "namespace acme { enum class E { a = 4 }; using E::a; }"),
+        ("using-in-class", "", "namespace acme { struct S { enum K { a = 4 }; }; using S::a; }"),
+        ("using-outside", ext, "namespace acme { using ext::E::a; }"),
+    ] {
+        let source = format!("{before}{}", line.replace("acme", "legacy"));
+        moves(tag, &source, "legacy::a", "", &[line, NAMED]);
+    }
+}
+
+/// The control: an enumerator of an unscoped enumeration is a member of the
+/// namespace too.
+#[test]
+fn wp580_a_using_declaration_of_an_unscoped_enumerator_moves() {
+    let line = "namespace acme { enum E { a = 4 }; using acme::a; }";
+    moves("using-unscoped", &line.replace("acme", "legacy"), "legacy::a", "", &[line, NAMED]);
+}
+
 /// The enumeration stays by policy; the namespace part with the declaration moves.
 #[test]
 fn wp580_the_enumeration_stays_and_the_declaration_moves() {
