@@ -3388,6 +3388,9 @@ mod wp580_using_enum;
 #[path = "migrate_run/wp625_single_sites.rs"]
 mod wp625_single_sites;
 
+#[path = "migrate_run/wp625_read_only_names.rs"]
+mod wp625_read_only_names;
+
 #[path = "migrate_run/wp625_text_stays.rs"]
 mod wp625_text_stays;
 

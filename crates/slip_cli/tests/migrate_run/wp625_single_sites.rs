@@ -629,7 +629,7 @@ fn wp625_limit_a_friend_function_of_a_read_only_header_stops_the_run() {
                 wp343_verified(&tag, &ran.report, &ran.patch);
                 continue;
             }
-            let (code, text) = stopped(&tag, (options, standard), &files);
+            let (code, text) = stopped(&tag, (options, standard), &files, 5);
             assert_eq!(code, 1, "{tag}: {text}");
             assert!(text.contains(FRIEND_STOP), "{tag}: {text}");
             assert!(
@@ -643,11 +643,13 @@ fn wp625_limit_a_friend_function_of_a_read_only_header_stops_the_run() {
 const FRIEND_STOP: &str = "a.cpp but is recorded as no member of any opening and not as outside \
     one; its text could not be moved or kept (spec/migrate.md §2.2, kind 3)";
 
-/// The exit code and output of a run of `files` that stops.
-fn stopped(
+/// The exit code and output of a run of `files` that stops. Their program returns
+/// `result`.
+pub(super) fn stopped(
     tag: &str,
     (options, standard): (&[&str], &str),
     files: &[(&str, &str)],
+    result: i32,
 ) -> (i32, String) {
     let root = test_root(&format!("wp625-{tag}"));
     let src = root.join("src");
@@ -657,7 +659,7 @@ fn stopped(
         fs::write(path, text).unwrap();
     }
     let tus: Vec<&str> = files.iter().map(|f| f.0).filter(|f| f.ends_with(".cpp")).collect();
-    assert_eq!(value(tag, standard, &src, &tus), 5, "{tag}");
+    assert_eq!(value(tag, standard, &src, &tus), result, "{tag}");
     let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &tus, standard);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
     for (flag, path) in [

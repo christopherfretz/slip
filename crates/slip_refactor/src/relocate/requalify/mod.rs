@@ -405,9 +405,10 @@ pub(super) struct Movers {
     /// ([`no_unit`]): a namespace or the translation unit (WP-378), or a
     /// `using enum`'s shadow (WP-580).
     pub(super) set_aside: bool,
-    /// Whether a unit was left out because the basis keeps it already (it
-    /// stays): a pin set with no mover and this set can name no pin that
-    /// would cure its site (WP-378, `m4.rq.pin_none.units_stay`).
+    /// Whether a unit was left out because it stays without a pin: the basis keeps
+    /// it, or it is a read-only file's using-declaration or namespace alias
+    /// ([`World::only_read_only`], WP-625). A pin set with no mover and this set can
+    /// name no pin that would cure its site (WP-378, `m4.rq.pin_none.units_stay`).
     pub(super) stayed: bool,
 }
 
@@ -418,7 +419,7 @@ pub(super) struct Movers {
 /// `spec/landed/migrate/WP-378.md`): no
 /// members fact records it as a unit, so the next fold would stop on its key
 /// (`unit_unknown`). One that moves is reported in [`Movers::set_aside`], and a
-/// unit the basis keeps in [`Movers::stayed`], so a site left with no pin names
+/// unit that stays without a pin in [`Movers::stayed`], so a site left with no pin names
 /// its cause. A namespace-scope `using enum` or `static_assert` that writes a refused
 /// name is the pin when the name has no other ([`text_pin`], WP-625): the fold keeps
 /// its text.
@@ -463,6 +464,10 @@ pub(super) fn movers<L: BasisPartLoader>(
         }
         if no_unit(ast, e) {
             set_aside = true;
+            continue;
+        }
+        if world.side(e) == Side::S && world.only_read_only(keys, file_cache, e, &k) {
+            stayed = true;
             continue;
         }
         out.insert(k, slip_digest::display_name(ast, e));

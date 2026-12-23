@@ -366,16 +366,27 @@ fn wp625_limit_a_name_introduced_on_both_sides_is_reported() {
     }
 }
 
-/// What verify reports of the run's image with `wrong` in the place of `right` in
-/// `a.cpp`: `kind name` of each finding group, `stale name` of each stale row and
-/// `state` of an observer that is not compared.
+/// [`reported_in`] with `wrong` in the place of `right` in `a.cpp`.
 fn reported(tag: &str, ran: &Ran, right: &str, wrong: &str) -> Vec<String> {
-    let file = ran.root.join("image/a.cpp");
-    let text = fs::read_to_string(&file).unwrap();
-    assert_eq!(text.matches(right).count(), 1, "{tag}: {text}");
-    fs::write(&file, text.replace(right, wrong)).unwrap();
+    reported_in(tag, ran, &[("a.cpp", right, wrong)])
+}
+
+/// What verify reports of the run's image with each `(file, right, wrong)` of `edits`,
+/// `wrong` in the place of `right`: `kind name` of each finding group, `stale name` of
+/// each stale row and `state` of an observer that is not compared.
+pub(super) fn reported_in(tag: &str, ran: &Ran, edits: &[(&str, &str, &str)]) -> Vec<String> {
+    let mut texts = Vec::new();
+    for (file, right, wrong) in edits {
+        let file = ran.root.join("image").join(file);
+        let text = fs::read_to_string(&file).unwrap();
+        assert_eq!(text.matches(right).count(), 1, "{tag}: {text}");
+        fs::write(&file, text.replace(right, wrong)).unwrap();
+        texts.push((file, text));
+    }
     let report = verify_image(&ran.root, tag);
-    fs::write(&file, text).unwrap();
+    for (file, text) in texts.into_iter().rev() {
+        fs::write(file, text).unwrap();
+    }
     assert_ne!(get_str(&report, "verdict"), Some("verified"), "{tag}");
     let groups = get_field(&report, "findings").and_then(|f| get_field(f, "groups"));
     let groups = groups.and_then(Value::as_array).into_iter().flatten();

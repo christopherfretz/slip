@@ -29,19 +29,22 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::linkage::LanguageLinkage;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_kiln::sites::{Located, Sites};
+use slip_model::Digest;
 use slip_model::edits::{Stance, tiers};
 use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule};
-use slip_model::transform::Ownership;
+use slip_model::transform::{FileClass, Ownership};
 
 use super::super::blocks::{
     MigrateClaimBuilder, RootSegments, opening_anchor, opening_file_span, opening_start,
 };
 use super::super::members::{file_span_offsets, include_offset_in_file};
 use super::super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key};
+use super::no_unit;
 
 /// Namespace members that Kiln can select independently under a partial move.
 pub(super) fn identity_declarations(ast: &Ast) -> impl Iterator<Item = DeclId> + '_ {
@@ -149,6 +152,8 @@ pub struct World<'u> {
     memo: HashMap<DeclId, Side>,
     /// Memo of [`World::found_side`].
     found_memo: HashMap<DeclId, Option<Side>>,
+    /// Memo of [`World::only_read_only`], by unit id.
+    read_only_memo: HashMap<Digest, bool>,
     /// Per-TU cache for canonical closure-owner resolution (`relocate::holder`).
     holders: std::cell::RefCell<super::super::holder::HolderCache>,
 }
@@ -277,6 +282,7 @@ impl<'u> World<'u> {
             sm: unit.sm(),
             memo: HashMap::new(),
             found_memo: HashMap::new(),
+            read_only_memo: HashMap::new(),
             holders: std::cell::RefCell::new(super::super::holder::HolderCache::default()),
         })
     }
@@ -719,6 +725,60 @@ impl<'u> World<'u> {
             cur = ast.decls.lexical_ctx(x);
         }
         None
+    }
+
+    /// Whether `d` is a using-declaration, its shadow or a namespace alias, and no owned
+    /// file of this translation unit declares its unit `key` (WP-625): no rename reaches
+    /// the declaration here, so it stays without a pin. S1 cannot keep it: a dependency's
+    /// has no ownership row, and no members fact records it.
+    ///
+    /// The answer is per translation unit, which is right for these kinds: each
+    /// translation unit has its own declaration, without linkage. An entity with C
+    /// language linkage has no ownership row either, but it is one entity in the whole
+    /// program: its owned definition can be in another file and would move with no pin
+    /// left. So neither it nor a using-declaration that names one is asked.
+    ///
+    /// Compared by unit id, not by redeclaration chain: a repeated using-declaration is
+    /// one unit and has no chain. A declaration a macro writes is in the file of the
+    /// invocation, as in kind 3. One in any other file, or in none, answers `false`. A name
+    /// a `using enum` introduces is no unit ([`no_unit`]) and is not asked.
+    pub(super) fn only_read_only(
+        &mut self,
+        keys: &mut Keys<'_>,
+        files: &mut FileCache<'_>,
+        d: DeclId,
+        key: &Digest,
+    ) -> bool {
+        let (ast, sm) = (self.ast, self.sm);
+        let kind = |d| ast.decls.get(d).kind();
+        if !matches!(kind(d), DeclKind::Using | DeclKind::UsingShadow | DeclKind::NamespaceAlias) {
+            return false;
+        }
+        if let Some(&known) = self.read_only_memo.get(key) {
+            return known;
+        }
+        let name = ast.decls.get(d).name();
+        let mut answer = true;
+        for other in ast.decls.ids() {
+            let decl = ast.decls.get(other);
+            if decl.name() != name
+                || no_unit(ast, other)
+                || unit_key(ast, sm, keys, files, keys.entity(other)) != Some(*key)
+            {
+                continue;
+            }
+            let read_only = |(_, class)| class == FileClass::ReadOnly;
+            let using = ast.shadow_using(other).unwrap_or(other);
+            let names_c = ast
+                .using_shadows(using)
+                .any(|s| ast.language_linkage(ast.strip_shadow(s)) == LanguageLinkage::C);
+            if names_c || !files.expansion_file(sm, decl.loc()).is_some_and(read_only) {
+                answer = false;
+                break;
+            }
+        }
+        self.read_only_memo.insert(*key, answer);
+        answer
     }
 
     /// The path of the file with the root opening whose plan places `d`.
