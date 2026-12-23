@@ -149,6 +149,14 @@ fn refused_by(summary: &str) -> [u64; 2] {
     })
 }
 
+/// Those of the second kind that are refused only because a constant that no
+/// template makes counts.
+#[track_caller]
+fn by_ordinary(summary: &str) -> u64 {
+    let start = "of the last ones only because an undeclared constant that NO template makes";
+    *lines(summary).get(start).unwrap_or_else(|| panic!("{summary}"))
+}
+
 fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut out: Vec<_> = fs::read_dir(dir)
         .unwrap()
@@ -175,16 +183,18 @@ fn it_counts_the_units_that_the_rule_would_refuse() {
             summary.contains("2  an instantiated variable or function starts, also if"),
             "{summary}"
         );
-        assert!(summary.contains("3  any variable or function starts"), "{summary}");
+        assert!(summary.contains("4  any variable or function starts"), "{summary}");
         for limit in [
             "rule that Slip is to have",
-            "g++ runs `double d = 1.0 / 0.0;`",
             "floating arithmetic whose result is not finite, as `1.0 / 0.0`",
             "NOT shown to be harmless",
-            "names a constant that the file defines only after",
+            "depends on a constant that the file defines only later",
             "With GCC the count is known to be too low for two kinds of code",
             "as `struct S { F f = 1; };`",
+            "`template struct X<int>;` before the definition of a member of `X`",
+            "a `const` integral member with its value in the class of a template",
             "`const std::string_view names[] = {\"a\", \"b\"};`",
+            "`int x = 5;`",
             "Functions with the attribute `constructor` or `destructor` count, except",
         ] {
             assert!(summary.contains(limit), "{summary}");
@@ -195,7 +205,7 @@ fn it_counts_the_units_that_the_rule_would_refuse() {
         assert!(!others.contains("WARNING"), "{summary}");
         assert!(summary.contains("The database has 4 entries: 4 units, 0 more"), "{summary}");
         let row = format!(
-            "{{\"file\":\"{}\",\"variables\":[\"X<int>::m\"],\"ordinary\":1,\"clang_level\":22,\"by_constants\":false}}",
+            "{{\"file\":\"{}\",\"variables\":[\"X<int>::m\"],\"ordinary\":1,\"clang_level\":22,\"reason\":\"any_case\"}}",
             tree.root.join("src/u0.cpp").display()
         );
         assert_eq!(tree.rows("units.jsonl"), [row]);
@@ -231,13 +241,19 @@ fn a_function_that_runs_by_itself_and_an_undeclared_constant_count() {
          struct F{ int* p; template<class T> F(T): p(&C<T>::m){} }; struct S{ F x=1; };\n"
         .to_owned();
     let used = format!("{unused}S s(){{ return {{}}; }}\n");
-    // Known to be too low with GCC: g++ 13 and 14 fill `t` at start-up,
-    // clang++ 19 does not. The same table counts for none if it is `constexpr`.
+    // Known to be too low with GCC: g++ 13 and 14 start `C<int>::m` at the
+    // explicit instantiation, clang++ 19 does not.
+    let defined_later = class("static int m; }; template struct C<int>;")
+        .replace("return &C<int>::m;", "return 0;")
+        + "template<class T> int C<T>::m=f();\n";
+    // g++ 13 and 14 fill `t` at start-up, clang++ 19 does not.
     let table = "int f(); template<class T> struct C{ static int m; }; template<class T> int C<T>::m=f(); \
          int* p(){ return &C<int>::m; } \
          struct E{ int n; constexpr E(const char*): n(__builtin_is_constant_evaluated() ? 1 : 2){} }; \
          extern const E t[]={\"a\", \"b\"};\n"
         .to_owned();
+    let fixed_table = table.replace("extern const E t[]", "constexpr E t[]");
+    assert_ne!(table, fixed_table);
     for standard in ["c++20", "c++23"] {
         let rows = [
             (&marked, [1, 0]),
@@ -247,20 +263,25 @@ fn a_function_that_runs_by_itself_and_an_undeclared_constant_count() {
             (&inside, [0, 0]),
             (&unused, [0, 0]),
             (&used, [1, 0]),
-            (&table, [0, 0]),
+            (&defined_later, [0, 0]),
+            (&table, [0, 1]),
+            (&fixed_table, [0, 0]),
         ];
         for (text, by) in rows {
             let summary = Tree::new("rule", &[("g++", standard, text)]).count(&[]);
             let refused = by[0] + by[1];
             assert_eq!(numbers(&summary), [1, refused, 1 - refused, 0], "{text}\n{summary}");
             assert_eq!(refused_by(&summary), by, "{text}\n{summary}");
+            let ordinary = u64::from(std::ptr::eq(text, &table));
+            assert_eq!(by_ordinary(&summary), ordinary, "{text}\n{summary}");
         }
     }
 }
 
 /// `spec/landed/exec/WP-651.md` §4: a refused unit is in one of two classes,
 /// by whether it is refused without its undeclared constants. The names of
-/// these constants come last, by the template, for the second class only.
+/// these constants come last, by the template, for the second class only. The
+/// units that only an ordinary constant refuses are counted within it.
 #[test]
 fn the_units_refused_only_because_of_undeclared_constants_are_apart() {
     // Each definition is a member of its own, so that the table tells them apart.
@@ -290,27 +311,49 @@ fn the_units_refused_only_because_of_undeclared_constants_are_apart() {
     let one_more = text(false, true, &["Beside"]);
     let alone = text(false, false, &["Alone"]);
     let nothing = text(true, false, &[]);
+    // An ordinary constant beside an instantiated start, beside a constant of
+    // a template, beside both, and where the unit is refused without it.
+    let ordinary = "int Ordinary=5;\n";
+    let last = text(false, true, &[]) + ordinary;
+    let after = text(true, false, &["Beside"]) + ordinary;
+    let any_case = text(true, true, &[]) + ordinary;
+    let harmless = text(true, false, &[]) + ordinary;
     for standard in ["c++20", "c++23"] {
         let of = |text| ("g++", standard, text);
-        let units = [&plain, &both, &beside, &one_more, &alone, &nothing];
+        let units = [
+            &plain, &both, &beside, &one_more, &alone, &nothing, &last, &after, &any_case,
+            &harmless,
+        ];
         let tree = Tree::new("classes", &units.map(|t| of(t.as_str())));
         let summary = tree.count(&[]);
-        assert_eq!(numbers(&summary), [6, 5, 1, 0], "{summary}");
-        assert_eq!(refused_by(&summary), [2, 3], "{summary}");
-        assert!(summary.contains("of these in any case: 33.3 %"), "{summary}");
+        assert_eq!(numbers(&summary), [10, 8, 2, 0], "{summary}");
+        assert_eq!(refused_by(&summary), [3, 5], "{summary}");
+        assert_eq!(by_ordinary(&summary), 1, "{summary}");
+        assert!(summary.contains("of these in any case: 30.0 %"), "{summary}");
         assert!(summary.contains("only because of undeclared constants: 50.0 %"), "{summary}");
+        assert!(summary.contains("counts too: 10.0 %"), "{summary}");
         let (before, names) = summary.split_once("FROM YOUR CODE FROM HERE ON").unwrap();
-        assert!(names.ends_with("units:\n        2  Beside::m\n        1  Alone::m\n"), "{names}");
-        for name in ["Beside", "Alone", "InBoth", "S::m"] {
+        assert!(names.contains("make in the 5 units that would be refused"), "{names}");
+        let table = "are not named:\n        3  Beside::m\n        1  Alone::m\n";
+        assert!(names.ends_with(table), "{names}");
+        for name in ["Beside", "Alone", "InBoth", "S::m", "Ordinary"] {
             assert!(!before.contains(name), "{summary}");
         }
         assert!(!names.contains("InBoth") && !names.contains("S::m"), "{summary}");
         let rows = tree.rows("units.jsonl");
-        let by = [0, 1, 2, 3, 4].map(|i| {
+        for (i, reason) in [
+            (0, "any_case"),
+            (1, "any_case"),
+            (2, "constants"),
+            (3, "constants"),
+            (4, "constants"),
+            (6, "ordinary_constants"),
+            (7, "constants"),
+            (8, "any_case"),
+        ] {
             let row = rows.iter().find(|r| r.contains(&format!("/u{i}.cpp\""))).unwrap();
-            row.ends_with("\"by_constants\":true}")
-        });
-        assert_eq!(by, [false, false, true, true, true]);
+            assert!(row.ends_with(&format!("\"reason\":\"{reason}\"}}")), "{row}");
+        }
     }
 }
 

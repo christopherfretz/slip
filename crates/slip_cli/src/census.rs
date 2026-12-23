@@ -20,7 +20,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use slip_digest::map::with_input;
-use slip_digest::start_up::{By, StartUp, decides, start_up, why};
+use slip_digest::start_up::{By, StartUp, Variable, decides, start_up, why};
 use slip_exec::pool::{self, PoolError};
 use slip_exec::process::ProcSampler;
 use slip_exec::signals;
@@ -321,8 +321,11 @@ struct Count {
     refused: Vec<Value>,
     /// How many of `refused` are so only because of undeclared constants.
     by_constants: u64,
-    /// The undeclared constants of those units, by the name of the template or
-    /// of its member, with the number of units.
+    /// How many of these are so only because one that no template makes counts.
+    by_ordinary: u64,
+    /// The undeclared constants that templates make in the units of
+    /// `by_constants`, by the name of the template or of its member, with the
+    /// number of units.
     constants: BTreeMap<String, u64>,
     not_refused: u64,
     failed: Vec<Value>,
@@ -362,9 +365,19 @@ impl Count {
                 // The rule for an image after the move that starts the same.
                 if why(&starts, &starts).is_some() {
                     let by_constants = decides(&starts, &starts, By::Undeclared);
+                    let mut rest = starts.clone();
+                    rest.starts.retain(|v| v.instantiated || v.by != By::Undeclared);
+                    let by_ordinary = why(&rest, &rest).is_none();
+                    let reason = match (by_constants, by_ordinary) {
+                        (false, _) => "any_case",
+                        (true, false) => "constants",
+                        (true, true) => "ordinary_constants",
+                    };
                     if by_constants {
                         self.by_constants += 1;
-                        let constants = starts.starts.iter().filter(|v| v.by == By::Undeclared);
+                        self.by_ordinary += u64::from(by_ordinary);
+                        let made = |v: &&Variable| v.instantiated && v.by == By::Undeclared;
+                        let constants = starts.starts.iter().filter(made);
                         for name in constants.map(|v| v.entity().0).collect::<BTreeSet<_>>() {
                             *self.constants.entry(name.to_owned()).or_default() += 1;
                         }
@@ -375,7 +388,7 @@ impl Count {
                         ("variables", Value::Array(names)),
                         ("ordinary", Value::Int(starts.ordinary().into())),
                         ("clang_level", level.map_or(Value::Null, |l| Value::Int(l.into()))),
-                        ("by_constants", Value::Bool(by_constants)),
+                        ("reason", Value::Str(reason.to_owned())),
                     ]));
                 } else {
                     self.not_refused += 1;
@@ -429,8 +442,9 @@ impl Count {
             let _ = writeln!(
                 t,
                 "\n{NAMES}\n\
-                 The undeclared constants of the {} units that would be refused only because of\n\
-                 them, each with its number of these units:",
+                 The undeclared constants that templates make in the {} units that would be refused\n\
+                 only because of undeclared constants, each with its number of these units. Those\n\
+                 that no template makes are not named:",
                 self.by_constants
             );
             table(&mut t, self.constants.iter().map(|(name, n)| (name.clone(), *n)));
@@ -521,11 +535,16 @@ impl Count {
         let _ = writeln!(
             t,
             "{:>9}  of these in any case: {}\n\
-             {:>9}  of these only because of undeclared constants: {}",
+             {:>9}  of these only because of undeclared constants: {}\n\
+             {:>9}  of the last ones only because an undeclared constant that NO template makes\n\
+             {:>9}  counts too: {}",
             refused - self.by_constants,
             share(refused - self.by_constants, parsed),
             self.by_constants,
-            share(self.by_constants, parsed)
+            share(self.by_constants, parsed),
+            self.by_ordinary,
+            "",
+            share(self.by_ordinary, parsed)
         );
         let _ = writeln!(t, "{:>9}  would not be refused", self.not_refused);
         let _ = writeln!(t, "{failed:>9}  FAILED to parse: nothing is known of them");
@@ -585,30 +604,32 @@ impl Count {
 fn what_counts(t: &mut String) {
     let _ = writeln!(
         t,
-        "\nWhat counts: the count follows the start-up rule that Slip is to have. A variable that\n\
-         is made from a template is taken as fixed only if it is just zeroed or the program\n\
-         demands it: `constexpr`, `constinit`, or a `const` integral or enumeration member with\n\
-         its value in the class.\n\n\
-         An undeclared constant is a constant that a template makes and that the program does not\n\
-         demand to be one, as `int X<T>::m = 3;` outside the class. It counts as a start. A\n\
-         unit refused only because of them is NOT shown to be harmless. g++ 13 and 14 run two\n\
+        "\nWhat counts: the count follows the start-up rule that Slip is to have. A variable\n\
+         outside a function is taken as fixed only if it is just zeroed or the program demands\n\
+         it: `constexpr`, `constinit`, or a `const` integral or enumeration member with its value\n\
+         in the class. A unit is refused only if something that a template makes starts in it.\n\n\
+         An undeclared constant is a constant that the program does not demand to be one, as\n\
+         `int x = 5;`, or `int X<T>::m = 3;` outside the class. It counts as a start. A unit\n\
+         refused only because of them is NOT shown to be harmless. g++ 13 and 14 run four\n\
          kinds of them at start-up, and this report does not tell these from the others:\n\
-         - one whose value names a constant that the file defines only after the template is first\n\
-           used (clang 19 runs it too if the instantiation is an explicit one);\n\
-         - floating arithmetic whose result is not finite, as `1.0 / 0.0`.\n\
-         g++ and clang ran nothing at start-up for those that we checked in LLVM. Slip is to get a\n\
-         more exact fact for them, and the number of such units is expected to fall.\n\n\
-         For other variables the front end's word is taken, and no compiler is asked. So a start\n\
-         that only one compiler has can be missing: g++ runs `double d = 1.0 / 0.0;` and a\n\
-         constexpr loop of more than 262144 turns, clang runs `double d = __builtin_sqrt(2.0);`.\n\
-         With GCC the count is known to be too low for two kinds of code, and this report does\n\
-         not see either:\n\
+         - one whose value depends on a constant that the file defines only later, for a template\n\
+           after its first use (clang 19 runs it too, except for a template that is only used);\n\
+         - floating arithmetic whose result is not finite, as `1.0 / 0.0`;\n\
+         - an array of objects that measure a string literal, as\n\
+           `const std::string_view names[] = {{\"a\", \"b\"}};`;\n\
+         - a constexpr loop of more than 262144 turns.\n\
+         clang runs `double d = __builtin_sqrt(2.0);`. g++ and clang ran nothing at start-up for\n\
+         the constants of templates that we checked in LLVM. Slip is to get a more exact fact,\n\
+         and the number of such units is expected to fall.\n\n\
+         With GCC the count is known to be too low for three kinds of code, and this report\n\
+         does not see them:\n\
          - a member of an ordinary class with its value in the class, as `struct S {{ F f = 1; }};`.\n\
            GCC makes the variables of templates that this value needs also if no constructor of\n\
            the class uses it, and starts them;\n\
-         - an array of objects that measure a string literal, as\n\
-           `const std::string_view names[] = {{\"a\", \"b\"}};`. g++ 13 and 14 fill it at start-up unless it\n\
-           is declared `constexpr` or `constinit`.\n\
+         - `template struct X<int>;` before the definition of a member of `X`. GCC makes the\n\
+           member there, and starts it;\n\
+         - a `const` integral member with its value in the class of a template, if GCC does not\n\
+           find that value constant. GCC takes it without an error and starts it.\n\
          Functions with the attribute `constructor` or `destructor` count, except a member of a\n\
          class template that has it only on its definition outside the class."
     );
