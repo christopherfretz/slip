@@ -9,10 +9,12 @@
 
 use super::*;
 
+const ENGINE: &[&str] = &["--judged-control", "--judge-rounds", "10"];
+
 #[track_caller]
 fn published(tag: &str, program: Program) {
     for standard in STANDARDS {
-        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS), ("-engine", ENGINE)] {
             let ran = Ran::new(&format!("known-{tag}{mode}"), program, standard, options);
             ran.assert_published("none");
             assert_eq!(ran.findings(), [""; 0], "{tag}{mode} {standard}");

@@ -12,6 +12,8 @@ use super::*;
 mod compiler_starts;
 #[path = "wp631_constants.rs"]
 mod constants;
+#[path = "wp631_engine.rs"]
+mod engine;
 #[path = "wp631_known_wrong.rs"]
 mod known_wrong;
 #[path = "wp631_refused_right.rs"]
