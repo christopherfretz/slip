@@ -21,7 +21,7 @@ use slip_model::json::Value;
 use slip_model::keys::RuleTable;
 use slip_model::migrate::MigrateRule;
 use slip_model::wire::{Decoder, Encoder};
-use slip_model::{Digest, End, Observer, Overlay, Phase, Shard, Status};
+use slip_model::{Digest, End, FileRef, Observer, Overlay, Phase, Shard, Status};
 
 use super::{json_obj, json_u64, path_covered_by, placement};
 use crate::args::RunArgs;
@@ -55,8 +55,8 @@ pub(crate) struct Request<'a> {
 /// Writes what `observer` starts before and after the overlay. The shard is
 /// the second parse's, without a digest.
 pub(crate) fn job(r: &Request<'_>, observer: &Observer, round: u64) -> Result<Shard, String> {
-    let pre = before(r, observer)?;
-    let (shard, post) = after(r, observer, round)?;
+    let (pre, inputs) = before(r, observer)?;
+    let (shard, post) = after(r, observer, round, &inputs)?;
     if let Some(post) = post {
         let mut e = Encoder::new();
         pre.encode(&mut e);
@@ -78,8 +78,8 @@ fn read(unit: &Unit<'_>, rule: &MigrateRule) -> Result<StartUp, String> {
 }
 
 /// The pre-image's answer: the store's, or a parse that read what the
-/// round-0 survey read.
-fn before(r: &Request<'_>, observer: &Observer) -> Result<StartUp, String> {
+/// round-0 survey read. With it, the files that survey read.
+fn before(r: &Request<'_>, observer: &Observer) -> Result<(StartUp, Vec<FileRef>), String> {
     let (shard, id) = r
         .store
         .read_shard(r.plan, Phase::Map, 0, &observer.id)
@@ -89,6 +89,7 @@ fn before(r: &Request<'_>, observer: &Observer) -> Result<StartUp, String> {
             s.observer == observer.id && s.round == 0 && s.outcome.status == Status::Ok
         })
         .ok_or("the round-0 survey has no parse of this unit")?;
+    let inputs = shard.inputs.clone().ok_or("the round-0 survey names no files of this unit")?;
     let cache = r.store.start_up();
     let key = survey_key::running_image()
         .and_then(|tool| pre_cache::start_up_key(observer, &shard, tool, &r.rule.to_key_rule()));
@@ -99,10 +100,10 @@ fn before(r: &Request<'_>, observer: &Observer) -> Result<StartUp, String> {
         && d.finish().is_ok()
         && pre_cache::unchanged(shard.clone(), id)
     {
-        return Ok(kept);
+        return Ok((kept, inputs));
     }
     let (now, ran) = parse_observer_with(observer, Phase::Map, ROUND, options(), |unit| {
-        (Some(unit.inputs()) == shard.inputs.as_deref()).then(|| read(unit, r.rule))
+        (unit.inputs() == inputs).then(|| read(unit, r.rule))
     })?;
     if now.outcome.status != Status::Ok {
         return Err(format!("the pre-image no longer parses: {}", now.outcome.message));
@@ -115,20 +116,23 @@ fn before(r: &Request<'_>, observer: &Observer) -> Result<StartUp, String> {
         // A full disk or a read-only store costs the next run a parse.
         let _ = cache.publish(key, e.into_bytes());
     }
-    Ok(answer)
+    Ok((answer, inputs))
 }
 
-/// The post-image's shard, and its answer when it parses.
+/// The post-image's shard, and its answer when it parses. As verify does,
+/// the parse starts with every overlay file that the pre-image read: a unit
+/// of which only the main file has moved need not compile.
 fn after(
     r: &Request<'_>,
     observer: &Observer,
     round: u64,
+    inputs: &[FileRef],
 ) -> Result<(Shard, Option<StartUp>), String> {
     let image = Image::from_post(r.store, &PostImage::Overlay(*r.overlay))?;
     let (id, overlay) = image.overlay_of().ok_or("the post-image is no overlay")?;
     let mut loaded = post::Loaded::new(overlay, id);
     loaded.index()?;
-    loaded.load(r.store, &mut std::iter::once(observer.main.path.as_slice()))?;
+    loaded.load(r.store, &mut inputs.iter().map(|f| f.path.as_slice()))?;
     loop {
         let mut opts = options();
         opts.overlay = loaded.entries();
