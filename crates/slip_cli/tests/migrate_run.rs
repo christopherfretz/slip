@@ -3340,6 +3340,12 @@ mod wp547_stringized_unknown;
 #[path = "migrate_run/wp567_member_qualifier.rs"]
 mod wp567_member_qualifier;
 
+#[path = "migrate_run/wp569_held_in_a_lambda.rs"]
+mod wp569_held_in_a_lambda;
+
+#[path = "migrate_run/wp569_limits.rs"]
+mod wp569_limits;
+
 #[path = "migrate_run/wp532.rs"]
 mod wp532;
 
