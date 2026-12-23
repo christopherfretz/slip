@@ -42,7 +42,7 @@ impl Projection {
             units.map(|(&key, &why)| (key, why)).collect()
         };
         // Before both comes less: the lookups that the plan itself breaks.
-        let mut apart = apart::broken(&m.places, &rejected, movers, table);
+        let mut apart = apart::broken(&m.places, &rejected, &self.survey, movers, table);
         let refold = basis.refold?;
         let pins = self.pins.clone();
         let with =

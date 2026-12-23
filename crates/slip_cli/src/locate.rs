@@ -400,6 +400,22 @@ pub fn fill(findings: &mut [Finding], locate: usize, pre: Option<&Side>, post: &
     }
 }
 
+/// For the judged control: what the units of a key refer to only after the
+/// edits, for each finding whose key both images have.
+pub(crate) fn found_after(findings: &mut [Finding], locate: usize, pre: &Side, post: &Side) {
+    let refs = |side: &Side, key: &Digest| -> std::collections::BTreeSet<Digest> {
+        let units = side.units_of(key).iter().filter_map(|u| side.trace_of(key, &u.digest));
+        units.flat_map(|t| t.refs.iter().map(|r| r.key)).collect()
+    };
+    for f in findings.iter_mut().take(locate) {
+        let (Some(key), Some(place)) = (&f.key, &mut f.location) else { continue };
+        if !pre.units_of(key).is_empty() && !post.units_of(key).is_empty() {
+            let after = refs(post, key);
+            place.post.refs = after.difference(&refs(pre, key)).copied().collect();
+        }
+    }
+}
+
 /// Diagnostic only. The first changed byte can point inside an allowed
 /// site. Also name changed reference targets from the two existing traces
 /// so a later change of overload remains visible.
@@ -534,7 +550,7 @@ fn first_mark(t: &Trace, what: &str) -> Site {
         line: m.line,
         column: m.column,
         node: m.node.to_owned(),
-        what: String::new(),
+        ..Site::default()
     });
     what.clone_into(&mut site.what);
     site
@@ -560,7 +576,7 @@ fn site(t: &Trace, d: u64, s: &Side) -> Site {
             line: m.line,
             column: m.column,
             node: m.node.to_owned(),
-            what: String::new(),
+            ..Site::default()
         },
         None => Site::default(),
     };

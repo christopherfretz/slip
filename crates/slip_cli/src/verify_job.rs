@@ -608,6 +608,11 @@ fn compare_live(
                     }
                 }
             }
+            if walk.ladders
+                && let Some(before) = &pre_side
+            {
+                locate::found_after(&mut v.findings, locate_n, before, &post_side);
+            }
             if !walk.ladders {
                 for place in v.findings.iter_mut().filter_map(|f| f.location.as_mut()) {
                     place.pre.source = None;

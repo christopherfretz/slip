@@ -77,6 +77,9 @@ pub struct Site {
     /// Temporary ladder evidence carried separately from the stable SHRD
     /// display fields. Absent on ordinary verdicts and bare shard reads.
     pub source: Option<SourcePoint>,
+    /// The entities that only this image's units of the key refer to, carried
+    /// like `source`. Read for the image after the edits.
+    pub refs: Vec<crate::Digest>,
     /// Subject path; empty if unknown.
     pub file: Vec<u8>,
     /// 1-based; 0 with `column` 0 if the node has no location.

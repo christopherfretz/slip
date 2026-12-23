@@ -374,7 +374,7 @@ fn dec_site(d: &mut Decoder<'_>, o: &mut SiteOffsets) -> Result<Site> {
     let node = d.str()?.to_owned();
     o.what = d.offset();
     let what = d.str()?.to_owned();
-    Ok(Site { source: None, file, line, column, node, what })
+    Ok(Site { source: None, refs: Vec::new(), file, line, column, node, what })
 }
 
 /// The section's payload, without checking the invariants (`violation`).
@@ -465,6 +465,7 @@ fn read_site(v: &Value, at: &At<'_>) -> JResult<Site> {
     let [file, line, column, node, what] =
         read_record(v, at, ["file", "line", "column", "node", "what"])?;
     Ok(Site {
+        refs: Vec::new(),
         source: None,
         file: read_bytes(file, &at.key("file"))?,
         line: read_uv(line, &at.key("line"))?,
