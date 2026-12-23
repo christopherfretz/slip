@@ -91,7 +91,7 @@ fn ran(tag: &str, mode: &[&str], declarations: &str, result: &str, policy: &str)
     let root = test_root(&format!("wp580-{tag}"));
     let files = [("a.cpp", source.as_str())];
     let (patch, report, summary) =
-        wp343_run_image(&root, tag, &files, &["a.cpp"], false, None, (&options, &on_image));
+        wp343_run_in(&root, tag, &files, &["a.cpp"], false, None, &options, &on_image);
     Ran { patch, report, summary }
 }
 

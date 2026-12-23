@@ -2668,8 +2668,22 @@ fn wp343_run_rebuilt(
     every_edited: bool,
     rebuilt: Option<&str>,
 ) -> (String, Value, Value) {
+    wp343_run_image(tag, files, tus, every_edited, rebuilt, &[], &|_, _| ())
+}
+
+/// [`wp343_run_rebuilt`] with further `migrate run` options, and `on_image`
+/// called with the sources and the overlay of the compiled post image.
+fn wp343_run_image(
+    tag: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+    every_edited: bool,
+    rebuilt: Option<&str>,
+    options: &[&str],
+    on_image: &dyn Fn(&Path, &Path),
+) -> (String, Value, Value) {
     let root = test_root(&format!("wp343-{tag}"));
-    wp343_run_at(&root, tag, files, tus, every_edited, rebuilt)
+    wp343_run_in(&root, tag, files, tus, every_edited, rebuilt, options, on_image)
 }
 
 /// Keep the migrate store available to tests that inspect the map decisions.
@@ -2681,22 +2695,21 @@ fn wp343_run_at(
     every_edited: bool,
     rebuilt: Option<&str>,
 ) -> (String, Value, Value) {
-    wp343_run_image(root, tag, files, tus, every_edited, rebuilt, (&[], &|_, _| ()))
+    wp343_run_in(root, tag, files, tus, every_edited, rebuilt, &[], &|_, _| ())
 }
 
-/// A check of the sources (first) under the overlay of a run's post image.
-type OnImage<'a> = &'a dyn Fn(&Path, &Path);
-
-/// [`wp343_run_at`] with further `migrate run` options, and `on_image` called
-/// with the sources and the overlay of the compiled post image.
-fn wp343_run_image(
+/// The body of [`wp343_run_image`] and [`wp343_run_at`]: the run in `root`, with
+/// the options and the call on the image of the first.
+#[allow(clippy::too_many_arguments, reason = "the inputs of both callers")]
+fn wp343_run_in(
     root: &Path,
     tag: &str,
     files: &[(&str, &str)],
     tus: &[&str],
     every_edited: bool,
     rebuilt: Option<&str>,
-    (options, on_image): (&[&str], OnImage<'_>),
+    options: &[&str],
+    on_image: &dyn Fn(&Path, &Path),
 ) -> (String, Value, Value) {
     let src = root.join("src");
     let dep = src.join("dep");
@@ -3320,6 +3333,9 @@ mod wp539_using_definition;
 
 #[path = "migrate_run/wp547_stringized_unknown.rs"]
 mod wp547_stringized_unknown;
+
+#[path = "migrate_run/wp567_member_qualifier.rs"]
+mod wp567_member_qualifier;
 
 #[path = "migrate_run/wp532.rs"]
 mod wp532;
