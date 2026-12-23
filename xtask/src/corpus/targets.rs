@@ -42,7 +42,7 @@ pub const HISTORY_DIR: &str = "bench/history/targets";
 
 pub const USAGE: &str = "\
 usage: cargo xtask corpus target list
-       cargo xtask corpus target run <target> [--site-ladders] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>] [--plan-only]
+       cargo xtask corpus target run <target> [--site-ladders] [--judged-control] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>] [--plan-only]
                [--no-tests] [--iteration] [--reuse-store <dir>] [--keep] [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--history-dir <dir>]
                [--test-timeout <seconds>] [--fresh-baseline] [--assert-flatten-i4]
@@ -869,6 +869,7 @@ pub struct RunOptions {
     pub plan_only: bool,
     pub assert_flatten_i4: bool,
     pub site_ladders: bool,
+    pub judged_control: bool,
     pub no_old_spelling_aliases: bool,
     pub passes: Option<u64>,
     pub judge_rounds: Option<u64>,
@@ -912,6 +913,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
         match arg.as_str() {
             "--assert-flatten-i4" if !o.assert_flatten_i4 => o.assert_flatten_i4 = true,
             "--site-ladders" if !o.site_ladders => o.site_ladders = true,
+            "--judged-control" if !o.judged_control => o.judged_control = true,
             "--no-old-spelling-aliases" if !o.no_old_spelling_aliases => {
                 o.no_old_spelling_aliases = true;
             }
@@ -950,6 +952,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             }
             "--fresh-baseline" if !o.fresh_baseline => o.fresh_baseline = true,
             "--site-ladders"
+            | "--judged-control"
             | "--no-old-spelling-aliases"
             | "--passes"
             | "--judge-rounds"
@@ -972,6 +975,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             a => return Err(format!("unexpected argument `{a}`")),
         }
     }
+    o.site_ladders |= o.judged_control;
     if o.no_old_spelling_aliases && !o.site_ladders {
         return Err("--no-old-spelling-aliases requires --site-ladders".into());
     }
@@ -1113,6 +1117,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         max_rounds: o.max_rounds.unwrap_or(t.max_rounds),
         residue_budget: t.residue_budget,
         site_ladders: o.site_ladders,
+        judged_control: o.judged_control,
         no_old_spelling_aliases: o.no_old_spelling_aliases,
         passes: o.passes,
         judge_rounds: o.judge_rounds,

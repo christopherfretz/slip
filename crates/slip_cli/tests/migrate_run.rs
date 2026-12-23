@@ -2595,6 +2595,22 @@ mod wp513;
 mod wp571_judge;
 #[path = "migrate_run/wp571_split.rs"]
 mod wp571_split;
+#[path = "migrate_run/wp584_comparisons.rs"]
+mod wp584_comparisons;
+#[path = "migrate_run/wp584_compilers.rs"]
+mod wp584_compilers;
+#[path = "migrate_run/wp584_control.rs"]
+mod wp584_control;
+#[path = "migrate_run/wp584_engine.rs"]
+mod wp584_engine;
+#[path = "migrate_run/wp584_operators.rs"]
+mod wp584_operators;
+#[path = "migrate_run/wp584_programs.rs"]
+mod wp584_programs;
+#[path = "migrate_run/wp584_readers.rs"]
+mod wp584_readers;
+#[path = "migrate_run/wp603_proposals.rs"]
+mod wp603_proposals;
 #[path = "migrate_run/wp631_start_up.rs"]
 mod wp631_start_up;
 
@@ -2629,9 +2645,7 @@ fn wp343_publish_overlay(migrate_store: &Path, verify_store: &Path, ov_id: &Dige
     let ov = Overlay::from_bytes(&ov_bytes).unwrap();
     let vstore = Store::open(verify_store, Access::Exclusive).unwrap();
     for f in &ov.files {
-        if f.post.content != f.pre.content {
-            vstore.publish_blob(&mstore.read_blob(&f.post.content).unwrap().unwrap()).unwrap();
-        }
+        vstore.publish_blob(&mstore.read_blob(&f.post.content).unwrap().unwrap()).unwrap();
     }
     vstore.publish_object(Object::Overlay, &ov_bytes).unwrap();
 }
