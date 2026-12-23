@@ -849,3 +849,6 @@ fn wp526_consteval_refuses() {
         }
     }
 }
+
+#[path = "stringized_constants.rs"]
+mod stringized_constants;
