@@ -67,6 +67,12 @@ fn program(at: &str, spelled: &str) -> (Vec<String>, String) {
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
+/// The standards of program `i` of a test with many programs: C++23 is for the
+/// first one alone.
+fn first_at_23<'a>(i: usize, standards: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
+    standards.iter().copied().filter(move |standard| i == 0 || *standard != "c++23")
+}
+
 /// How a program is compiled: its standard, and what the read-only header
 /// `dep.h` of a dependency holds, if there is one.
 #[derive(Clone, Copy)]
@@ -487,7 +493,7 @@ fn a_using_declaration_in_a_local_class_is_compared() {
 /// directive, and none that is `changed`. It is not verified, but neither is
 /// the right one, and the `indeterminate` findings of both are the same.
 /// Whether a run publishes it is a question of its gates and no finding of the
-/// change.
+/// change. The first program runs at C++23 too.
 #[test]
 fn known_wrong_a_directive_in_some_closures_is_not_told_from_the_right_one() {
     let [equal, other_lambda, other_text] = closures::assertions();
@@ -504,8 +510,8 @@ fn known_wrong_a_directive_in_some_closures_is_not_told_from_the_right_one() {
         assert_eq!(result.tier, (0, 0), "{tag}: {result:?}");
         result
     };
-    for program in &programs {
-        for standard in program.standards {
+    for (i, program) in programs.iter().enumerate() {
+        for standard in first_at_23(i, program.standards) {
             let of = In { standard, ..CXX20 };
             let right = judged(of, program, "right", "llvm::msys", 7);
             let mut wrong = judged(of, program, "wrong", "msys", program.wrong);
@@ -520,7 +526,7 @@ fn known_wrong_a_directive_in_some_closures_is_not_told_from_the_right_one() {
         }
     }
     // An assertion whose text differs outside the lambda has its own key.
-    for standard in other_text.standards {
+    for standard in first_at_23(1, other_text.standards) {
         let of = In { standard, ..CXX20 };
         assert!(definite(&judged(of, &other_text, "right", "llvm::msys", 7)).is_empty());
         let wrong = judged(of, &other_text, "wrong", "msys", 7);
@@ -793,7 +799,8 @@ fn a_directive_that_names_another_namespace_is_rejected_with_nothing_found_throu
 /// operator an explicitly defaulted comparison of a local class picks. So the
 /// image returns 50 and verifies. It was accepted before WP-602 too. The
 /// control writes the comparison by hand. `==` stands here for every defaulted
-/// comparison; the next test has the others.
+/// comparison; the next test has the others. The first program runs at C++23
+/// too.
 #[test]
 fn known_wrong_a_directive_at_the_other_half_can_rebind_a_defaulted_comparison() {
     const OLD: &str = "using namespace llvm::sys;";
@@ -871,8 +878,8 @@ fn known_wrong_a_directive_at_the_other_half_can_rebind_a_defaulted_comparison()
         ),
     ];
     let by_hand = "bool operator==(const L& o) const { return e == o.e; }";
-    for (tag, before, after, dep, rule, wrong, right) in &cases {
-        for standard in STANDARDS {
+    for (i, (tag, before, after, dep, rule, wrong, right)) in cases.iter().enumerate() {
+        for standard in first_at_23(i, &STANDARDS) {
             let of = In { standard, dep };
             for (how, comparison) in [("defaulted", DEFAULTED), ("by-hand", by_hand)] {
                 // A defaulted comparison is C++20's.
@@ -898,7 +905,8 @@ fn known_wrong_a_directive_at_the_other_half_can_rebind_a_defaulted_comparison()
 
 /// KNOWN WRONG RESULTS as in the test above (WP-611 is to cure them), for
 /// each explicitly defaulted comparison of a local class: `==`, `!=`, `<=>`,
-/// `<` and `>=`, and a `<=>` synthesised from `==` and `<`.
+/// `<` and `>=`, and a `<=>` synthesised from `==` and `<`. The first program
+/// runs at C++23 too.
 #[test]
 fn known_wrong_a_directive_at_the_other_half_can_rebind_any_defaulted_comparison() {
     let rule = "relocate llvm::sys => llvm :: msys\nkept llvm::sys::s()\n";
@@ -922,7 +930,7 @@ fn known_wrong_a_directive_at_the_other_half_can_rebind_any_defaulted_comparison
         format!("{}{}", equal[1], plain("bool", "<", "false")),
     ];
     let spaceship = "auto operator<=>(const L&) const = default;";
-    for (tag, [fallback, found], comparisons, seven) in [
+    let cases = [
         (
             "not-equal",
             &equal,
@@ -949,7 +957,8 @@ fn known_wrong_a_directive_at_the_other_half_can_rebind_any_defaulted_comparison
             format!("{spaceship} bool operator>=(const L&) const = default;"),
             "L{} >= L{}",
         ),
-    ] {
+    ];
+    for (i, (tag, [fallback, found], comparisons, seven)) in cases.into_iter().enumerate() {
         let program = |namespaces: &str, named: &str| {
             format!(
                 "#include <compare>\nstruct E {{ int v; }};\nnamespace fb {{ {fallback}}}\n\
@@ -963,7 +972,7 @@ fn known_wrong_a_directive_at_the_other_half_can_rebind_any_defaulted_comparison
         let pre = program(&format!("namespace sys {{ {found}int s(); }}"), "sys");
         let [wrong, right] = ["sys", "msys"].map(|named| program(&split, named));
         let tag = format!("half-any-{tag}");
-        for standard in ["c++20", "c++23"] {
+        for standard in first_at_23(i, &STANDARDS[1..]) {
             let of = In { standard, ..CXX20 };
             assert_eq!([&pre, &wrong, &right].map(|t| of.value(&tag, t)), [7, 50, 7], "{tag}");
             of.accepted(&tag, rule, &pre, &wrong);

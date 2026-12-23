@@ -495,6 +495,42 @@ fn a_directive_in_a_closure_of_a_type_is_withheld_right_or_wrong() {
     programs.iter().for_each(withheld);
 }
 
+/// KNOWN WRONG, not a wanted result: the same eight closures, where the
+/// namespace that holds them moves and not the one the directive names. The
+/// unedited `using namespace sys;` finds the destination's `sys`, no finding
+/// says so (`spec/verify.md` §8), and the ordinary mode publishes the image,
+/// which returns 50. Site ladders withhold it (WP-571).
+#[test]
+fn known_wrong_a_moved_closure_of_a_type_is_published_by_the_ordinary_mode() {
+    for program in closures::of_a_type() {
+        let mut text = program.text.clone();
+        for (from, to) in [
+            ("namespace llvm {\nnamespace sys {", "namespace sys {"),
+            (
+                "namespace w {\nnamespace msys { constexpr bool operator==(E, E) { return false; } }",
+                "namespace acme { namespace sys { constexpr bool operator==(E, E) { return false; } } }\n\
+                 namespace legacy {",
+            ),
+            (
+                "\n}\n}\nint main() { return llvm::w::g(); }",
+                "\n}\nint main() { return legacy::g(); }",
+            ),
+        ] {
+            assert_eq!(text.matches(from).count(), 1, "{}", program.tag);
+            text = text.replace(from, to);
+        }
+        let files = [("m.cpp", text.as_str())];
+        for standard in program.standards {
+            let tag = format!("{}-moved", program.tag);
+            let ran = run_in(standard, 50, &tag, ["legacy", "acme"], &files, None, false);
+            assert!(ran.published(), "{tag} {standard}");
+            let ran = run_in(standard, 7, &tag, ["legacy", "acme"], &files, None, true);
+            assert!(!ran.published(), "{tag} {standard}");
+            assert_eq!(ran.stop(), "reader_not_accepted", "{tag} {standard}");
+        }
+    }
+}
+
 /// As in the test above. No value depends on the directive here.
 #[test]
 fn a_directive_in_a_closure_measured_by_a_type_is_withheld_right_or_wrong() {
