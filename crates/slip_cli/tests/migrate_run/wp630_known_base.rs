@@ -1,6 +1,6 @@
-//! WP-630 (`docs/wp/WP-630.md`, "A known base behind a dependent object"): what the
-//! next Kiln pin has to bring back.
-use super::wp630_kiln_pin::{ENGINE, refused, run};
+//! WP-630 (`docs/wp/WP-630.md`): a qualifier after `.` or `->` that a specialization can
+//! look up again, on an object whose class the definition knows.
+use super::wp630_kiln_pin::{ENGINE, LADDERS, refused, run};
 use super::*;
 
 /// The judged engine moves a name `legacy::In::Base` after `.` or `->` when the class
@@ -11,11 +11,10 @@ use super::*;
 /// Each program moves as a whole, `slip verify` says `verified`, and the image returns
 /// 4 as before, with Clang and GCC. That is the answer of Kiln `93c1f65b6`.
 ///
-/// At `301d44dbb` this test FAILS, and it is not to be changed or ignored for that.
-/// Since Kiln's WP-5523 such a name has no lookup route, so nothing proposes a new
-/// spelling for it. It keeps `legacy::`, does not build after the move, and the engine
-/// rejects the image (`use of undeclared identifier 'legacy'`) and publishes nothing.
-/// The pin does not land before a front end that brings these programs back.
+/// `301d44dbb` gave such a name no lookup route (Kiln's WP-5523) and nothing in its
+/// place. It kept `legacy::`, and the engine rejected each image (`use of undeclared
+/// identifier 'legacy'`). Kiln's WP-5764 records what the definition finds, and the
+/// judge may try it.
 #[test]
 fn wp630_a_known_base_behind_a_dependent_object_moves_in_the_engine() {
     let nested = "namespace legacy { namespace In { struct Base { int m() { return 4; } }; } }\n";
@@ -119,92 +118,213 @@ fn wp630_the_definition_context_proves_no_edit() {
     }
 }
 
-/// Known wrong (WP-698), three programs. The class of the object has a dependent base
-/// itself. Clang looks the qualifier up in it at instantiation and finds the member of
-/// `Hides`, which leads to 50. The engine writes a name that no base hides, and the
-/// image returns 4. `slip verify` says `verified`: it does not see the lookup at
-/// instantiation. GCC finds the namespace before the edit too, and its value stays.
+/// One migration. The values are Clang's, of the program and of its published image.
+fn migrated(
+    tag: &str,
+    standard: &str,
+    options: &[&str],
+    source: &str,
+    dependency: &str,
+) -> (String, Value, Value, Vec<i32>) {
+    let values = std::cell::RefCell::new(Vec::new());
+    let (patch, report, summary) = wp343_run_standard(
+        &test_root(&format!("wp630-{tag}")),
+        tag,
+        standard,
+        &[("a.cpp", source), ("dep/dep.h", dependency)],
+        &["a.cpp"],
+        false,
+        None,
+        options,
+        &|src, vfs| {
+            let (main, program) = (src.join("a.cpp"), src.join("program"));
+            let mut image = vec![None];
+            image.extend(vfs.exists().then_some(Some(vfs)));
+            for vfs in image {
+                values.borrow_mut().push(clang_runs_standard(standard, &main, &program, vfs));
+            }
+        },
+    );
+    (patch, report, summary, values.into_inner())
+}
+
+const HIDDEN: &str = "namespace legacy {\nstruct B { int m() { return 4; } };\n\
+                      struct OB { int m() { return 50; } };\nnamespace In { typedef B IB; }\n}\n";
+const HIDES_IN: &str = "struct Hides : OB { struct In { typedef OB IB; }; };\nstruct Plain {};\n";
+const HIDES_LEGACY: &str = "struct Hides : legacy::OB {\n\
+                            struct legacy { typedef ::legacy::OB B; };\n};\nstruct Plain {};\n";
+
+/// The class of the object has a dependent base itself. Clang looks the qualifier up in
+/// it at instantiation and finds the member of `Hides`, which leads to 50. What the
+/// definition finds is `legacy::B`, and an image that names it returns 4, without a
+/// complaint from `slip verify`. So such a name gets no proposal, and the engine rejects
+/// the program. With `Plain`, which hides nothing, the same: a program is lost that
+/// could move. A record of what each specialization finds would tell the two apart
+/// (Kiln WP-5770).
 ///
-/// Kiln `93c1f65b6` ends the same way. At `301d44dbb` the engine rejects each program.
+/// These programs turned round with the pin move: Kiln `93c1f65b6` gave the name a
+/// proven route, and the engine published the wrong image.
 ///
-/// Right twins: `this`, whose qualifier Clang does not find in the base, and in each
-/// form a base that hides nothing.
+/// `this` keeps its proposal. Clang does not look its qualifier up in the base again.
 #[test]
-fn wp630_known_wrong_a_dependent_base_that_hides_the_qualifier() {
-    let declared = "namespace legacy {\nstruct B { int m() { return 4; } };\n\
-                    struct OB { int m() { return 50; } };\nnamespace In { typedef B IB; }\n}\n";
-    let inside = "struct Hides : OB { struct In { typedef OB IB; }; };\nstruct Plain {};\n";
-    let outside = "struct Hides : legacy::OB {\nstruct legacy { typedef ::legacy::OB B; };\n};\n\
-                   struct Plain {};\n";
-    let programs = [
+fn wp630_a_dependent_base_that_can_hide_the_qualifier_is_not_published() {
+    for (form, bases, class) in [
         (
             "local",
-            inside,
+            HIDES_IN,
             "template <class T> int f(T) {\n\
              struct L : T, In::IB {} l;\nreturn l.In::IB::m();\n}",
-            "l.legacy::In::IB::m()",
         ),
         (
             "nested",
-            inside,
+            HIDES_IN,
             "template <class T> struct O {\nstruct L : T, In::IB {};\n\
              static int g() { L l; return l.In::IB::m(); }\n};\n\
              template <class T> int f(T) { return O<T>::g(); }",
-            "l.legacy::In::IB::m()",
         ),
         (
             "written",
-            outside,
+            HIDES_LEGACY,
             "template <class T> int f(T) {\n\
              struct L : T, ::legacy::B {} l;\nreturn l.legacy::B::m();\n}",
-            "l.acme::B::m()",
         ),
         (
             "this",
-            inside,
+            HIDES_IN,
             "template <class T> struct C : T, In::IB {\n\
              int g() { return this->In::IB::m(); }\n};\n\
              template <class T> int f(T) { return C<T>{}.g(); }",
-            "this->legacy::In::IB::m()",
         ),
-    ];
-    for (form, bases, class, moved) in programs {
-        for (base, before) in [("Hides", if form == "this" { 4 } else { 50 }), ("Plain", 4)] {
+    ] {
+        for base in ["Hides", "Plain"] {
             // `legacy::In` stays, in a header that is only read, or everything moves.
             let (source, dependency) = if form == "written" {
-                (format!("{declared}{bases}{class}\nint main() {{ return f({base}{{}}); }}\n"), "")
+                (format!("{HIDDEN}{bases}{class}\nint main() {{ return f({base}{{}}); }}\n"), "")
             } else {
                 let source = format!(
                     "#include \"dep/dep.h\"\nnamespace legacy {{\n{bases}{class}\n}}\n\
                      int main() {{ return legacy::f(legacy::{base}{{}}); }}\n"
                 );
-                (source, declared)
+                (source, HIDDEN)
             };
             let tag = format!("hides-{form}-{base}");
-            let values = std::cell::RefCell::new(Vec::new());
-            let (patch, report, summary) = wp343_run_standard(
-                &test_root(&format!("wp630-{tag}")),
-                &tag,
-                "c++23",
-                &[("a.cpp", &source), ("dep/dep.h", dependency)],
-                &["a.cpp"],
-                false,
-                None,
-                ENGINE,
-                &|src, vfs| {
-                    let (main, program) = (src.join("a.cpp"), src.join("program"));
-                    let mut image = vec![None];
-                    image.extend(vfs.exists().then_some(Some(vfs)));
-                    for vfs in image {
-                        let value = clang_runs_standard("c++23", &main, &program, vfs);
-                        values.borrow_mut().push(value);
-                    }
-                },
+            let (patch, report, summary, values) =
+                migrated(&tag, "c++23", ENGINE, &source, dependency);
+            let stop = get_str(&summary, "stop_reason");
+            if form == "this" {
+                assert_eq!(stop, Some("refusal_free"), "{tag}");
+                wp343_verified(&tag, &report, &patch);
+                assert!(patch.contains("this->legacy::In::IB::m()"), "{tag}: {patch}");
+                assert_eq!(values, [4, 4], "{tag}");
+            } else {
+                assert_eq!((stop, patch.as_str()), (Some("rejected"), ""), "{tag}");
+                assert_eq!(values[0], if base == "Hides" { 50 } else { 4 }, "{tag}");
+            }
+        }
+    }
+}
+
+/// The loss that goes with it. The dependent base hides nothing in any specialization,
+/// but its class is not known where the template is defined, itself or one level up. A
+/// member class of the template counts as such a base too, whatever its own bases are.
+/// Such a name gets no proposal either, and the engine rejects the program. Kiln
+/// `93c1f65b6` moved all three (`refusal_free`, 4 before and after).
+///
+/// Right twin: a base that is an ordinary class. It moves.
+#[test]
+fn wp630_known_loss_a_harmless_dependent_base_keeps_the_file() {
+    for (level, base) in [("direct", "A<T>"), ("above", "M<T>"), ("member", "P"), ("ordinary", "Z")]
+    {
+        for standard in ["c++20", "c++23"] {
+            let source = format!(
+                "namespace legacy {{ struct B {{ int m() {{ return 4; }} }}; }}\n\
+                 struct Z {{}};\n\
+                 template <class T> struct A {{}};\n\
+                 template <class T> struct M : A<T> {{}};\n\
+                 template <class T> struct O {{\nstruct P {{}};\n\
+                 struct L : {base}, legacy::B {{}};\n\
+                 static int g() {{ L l; return l.legacy::B::m(); }}\n}};\n\
+                 int main() {{ return O<int>::g(); }}\n"
             );
-            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
-            wp343_verified(&tag, &report, &patch);
-            assert!(patch.contains(moved), "{tag}: {patch}");
-            assert_eq!(values.into_inner(), [before, 4], "{tag}");
+            let tag = format!("harmless-{level}-{standard}");
+            let (patch, report, summary) = run(&tag, standard, ENGINE, &source, "");
+            let stop = get_str(&summary, "stop_reason");
+            if level == "ordinary" {
+                assert_eq!(stop, Some("refusal_free"), "{tag}");
+                wp343_verified(&tag, &report, &patch);
+                assert!(patch.contains("l.acme::B::m()"), "{tag}: {patch}");
+            } else {
+                assert_eq!((stop, patch.as_str()), (Some("rejected"), ""), "{tag}");
+            }
+        }
+    }
+}
+
+/// Known wrong (WP-698). The class of the object has no dependent base as the template
+/// writes it, and an explicit specialization of the member class adds one that hides
+/// the qualifier. Clang finds the member of `Hides` at instantiation, which leads to
+/// 50, and the published image returns 4. `slip verify` says `verified`: it does not see
+/// that lookup. GCC finds the namespace before the edit too, and its value stays.
+///
+/// Kiln `93c1f65b6` ends the same way; `301d44dbb` publishes nothing.
+/// A record of what each specialization finds is the evidence that is missing (Kiln
+/// WP-5770). Right twin: a specialization whose base hides nothing.
+#[test]
+fn wp630_known_wrong_a_specialization_adds_a_base_that_hides_the_qualifier() {
+    for (base, before) in [("Hides", 50), ("Plain", 4)] {
+        for standard in ["c++20", "c++23"] {
+            let source = format!(
+                "{HIDDEN}{HIDES_LEGACY}template <class T> struct A {{\n\
+                 struct P : legacy::B {{}};\n\
+                 static int g() {{ P p; return p.legacy::B::m(); }}\n}};\n\
+                 template <> struct A<int>::P : {base}, ::legacy::B {{}};\n\
+                 int main() {{ return A<int>::g(); }}\n"
+            );
+            for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
+                let tag = format!("specialized-{base}-{standard}-{mode}");
+                let (patch, report, summary, values) =
+                    migrated(&tag, standard, options, &source, "");
+                assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+                wp343_verified(&tag, &report, &patch);
+                assert!(patch.contains("p.acme::B::m()"), "{tag}: {patch}");
+                assert_eq!(values, [before, 4], "{tag}");
+            }
+        }
+    }
+}
+
+/// Known wrong (WP-698), at Kiln `93c1f65b6` and `301d44dbb` as well. `k->AL::m()` names
+/// an alias of a class, and an explicit specialization of the member class `K` has a
+/// base with an `AL` of its own. Clang finds that one at instantiation, which leads to
+/// 2. Slip writes the name in full for all specializations, `k->::legacy::AL::m()`,
+/// and the image returns 1. `slip verify` says `verified`. GCC returns 1 before the edit
+/// too. The front end does not record the lookup at instantiation (Kiln WP-5595).
+///
+/// Right twin: `Q<char>`, whose `K` is not specialized.
+#[test]
+fn wp630_known_wrong_a_specialization_rebinds_an_alias_before_a_member() {
+    let dependency = "namespace legacy {\nstruct Base { int m() { return 1; } };\n\
+                      using AL = Base;\nstruct OB { int m() { return 2; } };\n\
+                      struct Rd { using AL = OB; };\n}\n";
+    for (argument, before) in [("int", 2), ("char", 1)] {
+        for standard in ["c++20", "c++23"] {
+            let source = format!(
+                "#include \"dep/dep.h\"\nnamespace legacy {{\n\
+                 template <class T> struct Q {{\nstruct K : Base {{}};\n\
+                 int g(K *k) {{ return k->AL::m(); }}\n}};\n\
+                 template <> struct Q<int>::K : Base, OB, Rd {{}};\n}}\n\
+                 int main() {{\nusing Q = legacy::Q<{argument}>;\n\
+                 Q::K k;\nreturn Q{{}}.g(&k);\n}}\n"
+            );
+            for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
+                let tag = format!("rebound-{argument}-{standard}-{mode}");
+                let (patch, report, summary, values) =
+                    migrated(&tag, standard, options, &source, dependency);
+                assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+                wp343_verified(&tag, &report, &patch);
+                assert!(patch.contains("k->::legacy::AL::m()"), "{tag}: {patch}");
+                assert_eq!(values, [before, 1], "{tag}");
+            }
         }
     }
 }

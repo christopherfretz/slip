@@ -59,7 +59,7 @@ fn gcc_returns_four(tag: &str, standard: &str, main: &Path, program: &Path) {
     );
 }
 
-const LADDERS: &[&str] = &["--site-ladders"];
+pub(super) const LADDERS: &[&str] = &["--site-ladders"];
 pub(super) const ENGINE: &[&str] = &["--judged-control", "--judge-rounds", "40"];
 
 /// The rows for which the judged engine publishes nothing: reason and message.

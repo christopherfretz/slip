@@ -43,9 +43,9 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
-    DefOnlyRoutes, DependentLookupKind, QualLink, QualStep, REF_DEPENDENT, REF_INEXACT,
-    ROUTES_AMBIGUOUS, RefLookup, RefRole, RefUdirPath, Route, RouteKind, RouteState, WrittenRef,
-    WrittenRefId, WrittenRefs,
+    DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, DependentLookupKind, QualLink, QualStep,
+    REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS, RefLookup, RefRole, RefUdirPath, Route,
+    RouteKind, RouteState, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::pp::{DefIx, Origin};
 use slip_kiln::kiln::source::{FileId, Span};
@@ -1144,8 +1144,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// context, of every component up to the anchor. They prove nothing about a
     /// specialization, so the answer is a proposal ([`Row::definition_only`]).
     ///
-    /// `None` when a component has no such record, or one that is incomplete or
-    /// ambiguous, and when the walk ends in no edit.
+    /// `None` when a component has no such record, or one that gives no proposal
+    /// ([`definition_routes`]), and when the walk ends in no edit.
     fn definition_only(
         &self,
         chain: &[WrittenRefId],
@@ -2801,12 +2801,35 @@ pub(super) fn exposes(kind: FoundKind) -> bool {
     matches!(kind, FoundKind::InnerNamespace | FoundKind::Alias)
 }
 
+/// Whether the definition context's routes may be proposed, by the form Kiln
+/// records for the object (`spec/ast.md` §18.16.9). The qualifier of an image that
+/// names them is not looked up in the object's class again, so a base that hides the
+/// written one there turns into another value.
+///
+/// - The current instantiation (`this->`): yes. Clang does not look the qualifier up
+///   in a dependent base again, and neither does GCC.
+/// - A local or a member class of a template: only when Kiln says that this class has
+///   no dependent base. A base of an explicit specialization is not covered.
+/// - An object of a dependent type: no. Its class is any class.
+fn proposable(site: DefOnlySite, dependent_base: DependentBaseAnswer) -> bool {
+    match site {
+        DefOnlySite::DependentBase => true,
+        DefOnlySite::TemplatedClass => dependent_base == DependentBaseAnswer::No,
+        DefOnlySite::DependentObject => false,
+    }
+}
+
 /// The definition context's routes of one component, for a proposal
-/// ([`Classifier::definition_only`]): `None` when Kiln could not compute one
-/// exactly, when the lookup was ambiguous, and when it found nothing. `written`
-/// tells a written using-directive step.
+/// ([`Classifier::definition_only`]): `None` when they may not be proposed
+/// ([`proposable`]), when Kiln could not compute one exactly, when the lookup was
+/// ambiguous, and when it found nothing. `written` tells a written using-directive
+/// step.
 fn definition_routes(set: &DefOnlyRoutes, written: impl Fn(QualStep) -> bool) -> Option<Read> {
-    if !set.complete || set.ambiguous || set.routes.is_empty() {
+    if !proposable(set.site, set.object_dependent_base)
+        || !set.complete
+        || set.ambiguous
+        || set.routes.is_empty()
+    {
         return None;
     }
     let paths = set.routes.iter().any(|r| r.steps.iter().any(|&s| written(s)));
@@ -3439,9 +3462,9 @@ mod tests {
 
     use slip_kiln::kiln::ast::ids::DeclId;
     use slip_kiln::kiln::ast::written_refs::{
-        DefOnlyRoute, DefOnlyRoutes, DefOnlySite, FOUND_ADL, FoundDecl, QualPath, REF_DEPENDENT,
-        ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, Route, RouteKind, SpecRef, WrittenRef,
-        WrittenRefs,
+        DefOnlyRoute, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, FOUND_ADL, FoundDecl,
+        QualPath, REF_DEPENDENT, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, Route,
+        RouteKind, SpecRef, WrittenRef, WrittenRefs,
     };
     use slip_kiln::kiln::source::{Loc, Span};
 
@@ -4432,22 +4455,43 @@ mod tests {
         assert_eq!(route_set_unseen(false, false), None);
     }
 
-    /// A record of `site` that found [`ROUTED`] once, without a step.
-    fn definition_only(site: DefOnlySite) -> DefOnlyRoutes {
+    /// A record that found [`ROUTED`] once, without a step.
+    fn definition_only((site, base): (DefOnlySite, DependentBaseAnswer)) -> DefOnlyRoutes {
         let route = DefOnlyRoute { found: ROUTED, scope: ENTITY, steps: Box::default() };
-        DefOnlyRoutes { site, complete: true, ambiguous: false, routes: Box::new([route]) }
+        DefOnlyRoutes {
+            site,
+            object_dependent_base: base,
+            complete: true,
+            ambiguous: false,
+            routes: Box::new([route]),
+        }
     }
 
-    /// What the definition context found is read for a proposal, for every reason a
-    /// specialization can look the name up again (Kiln `spec/ast.md` §18.16.9).
+    /// The records that may be proposed: `this`, whatever Kiln says of its bases, and
+    /// an object of a local or a member class without a dependent base.
+    const PROPOSABLE: [(DefOnlySite, DependentBaseAnswer); 4] = [
+        (DefOnlySite::DependentBase, DependentBaseAnswer::Yes),
+        (DefOnlySite::DependentBase, DependentBaseAnswer::No),
+        (DefOnlySite::DependentBase, DependentBaseAnswer::Unknown),
+        (DefOnlySite::TemplatedClass, DependentBaseAnswer::No),
+    ];
+
+    /// What the definition context found is read for a proposal at these records and at
+    /// no other (Kiln `spec/ast.md` §18.16.9). A base that Kiln cannot tell counts as a
+    /// dependent one.
     #[test]
-    fn wp630_definition_only_routes_are_read_for_a_proposal() {
+    fn wp630_definition_only_routes_are_proposed_where_no_base_can_hide_the_name() {
         for site in DefOnlySite::ALL {
-            let read = definition_routes(&definition_only(site), |_| false);
-            let Some(Read::Namespace { routes, exposure: None, selected: false }) = read else {
-                panic!("{site:?}")
-            };
-            assert_eq!(routes.iter().map(|r| r.0).collect::<Vec<_>>(), [ROUTED], "{site:?}");
+            for base in DependentBaseAnswer::ALL {
+                let read = definition_routes(&definition_only((site, base)), |_| false);
+                let may = PROPOSABLE.contains(&(site, base));
+                assert_eq!(read.is_some(), may, "{site:?} {base:?}");
+                let Some(read) = read else { continue };
+                let Read::Namespace { routes, exposure: None, selected: false } = read else {
+                    panic!("{site:?} {base:?}")
+                };
+                assert_eq!(routes.iter().map(|r| r.0).collect::<Vec<_>>(), [ROUTED], "{site:?}");
+            }
         }
     }
 
@@ -4455,9 +4499,10 @@ mod tests {
     /// changes nothing.
     #[test]
     fn wp630_incomplete_definition_only_routes_give_no_proposal() {
-        for site in DefOnlySite::ALL {
-            let listed = DefOnlyRoutes { complete: false, ..definition_only(site) };
-            for set in [DefOnlyRoutes::incomplete(site), listed] {
+        for record in PROPOSABLE {
+            let listed = DefOnlyRoutes { complete: false, ..definition_only(record) };
+            let none = DefOnlyRoutes { routes: Box::default(), ..listed.clone() };
+            for set in [listed, none] {
                 assert!(definition_routes(&set, |_| false).is_none(), "{set:?}");
             }
         }
@@ -4466,9 +4511,9 @@ mod tests {
     /// An ambiguous lookup named no single declaration, and an empty record none.
     #[test]
     fn wp630_ambiguous_definition_only_routes_give_no_proposal() {
-        for site in DefOnlySite::ALL {
-            let ambiguous = DefOnlyRoutes { ambiguous: true, ..definition_only(site) };
-            let empty = DefOnlyRoutes { routes: Box::default(), ..definition_only(site) };
+        for record in PROPOSABLE {
+            let ambiguous = DefOnlyRoutes { ambiguous: true, ..definition_only(record) };
+            let empty = DefOnlyRoutes { routes: Box::default(), ..definition_only(record) };
             for set in [ambiguous, empty] {
                 assert!(definition_routes(&set, |_| false).is_none(), "{set:?}");
             }
