@@ -17,7 +17,7 @@ runs:
         # the coordinator workspace's `scripts/provision.sh --full`:
         # clang-19 (clang++-19, clang-19), lld-19 (the linker below),
         # llvm-19 (llvm-config for Kiln's toolchain selection),
-        # libc++-19-dev and libc++abi-19-dev, build-essential (gcc, g++ and
+        # libc++-19-dev and libc++abi-19-dev, build-essential (gcc, g++-14 and
         # libstdc++'s headers, make), patch, coreutils (df), git, python3,
         # cmake, ninja-build, pkg-config; plus procps and time (the job's
         # resource record) and e2fsprogs and mount (the volume that folds
@@ -28,8 +28,15 @@ runs:
           ca-certificates curl git build-essential pkg-config patch coreutils \
           python3 cmake ninja-build procps time \
           clang-19 llvm-19 lld-19 libc++-19-dev libc++abi-19-dev e2fsprogs mount >/dev/null
+        # The tests build and run each image with g++ 13 and 14 beside clang
+        # (spec/harness.md §2). g++ 13 is a second compiler of its own, so
+        # its install is timed by itself.
+        start=$SECONDS
+        apt-get install -y -qq --no-install-recommends g++-13 >/dev/null
+        echo "g++-13 installed in $((SECONDS - start)) s"
         clang++-19 --version | head -1
-        g++ --version | head -1
+        g++-14 --version | head -1
+        g++-13 --version | head -1
         cmake --version | head -1
     # The checkout and the kiln submodule were written by the runner's
     # user; the container runs as root, and git refuses a repository owned
