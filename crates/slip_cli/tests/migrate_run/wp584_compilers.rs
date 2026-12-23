@@ -167,12 +167,11 @@ fn wp584_limit_two_compilers_that_disagree_on_a_deduction() {
     limit("decltype", DECLTYPE);
 }
 
-/// WP-622: the image is published, and with GCC the program then gives
-/// another value. The declaration of `hv` moves and its definition stays.
-/// With C linkage they are still one function, but GCC finds no body for it
-/// in a constant expression and drops the overload.
+/// WP-622: the declaration of `hv` would move and its definition stay. With
+/// C linkage they are still one function, but GCC finds no body for it in a
+/// constant expression and drops the overload: 1 before and 2 after.
 #[test]
-fn wp584_limit_a_split_constexpr_c_function_gives_another_value_with_gcc() {
+fn wp584_a_split_constexpr_c_function_is_not_published() {
     let main = "#define OPEN namespace legacy
 namespace legacy {
 struct N { int n; };
@@ -188,12 +187,7 @@ int main() { return pick<legacy::N>(0); }
 ";
     let root = test_root("wp584-compilers-constexpr");
     let summary = run_with_standard(&root, "40", main, "", &[], &["--judged-control"], STANDARD);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-    let programs = [root.join("src/m.cpp"), published(&root)];
-    let clang = programs.each_ref().map(|main| code(&root, oracle::oracle().link(), main));
-    assert_eq!(clang, [Some(1), Some(1)]);
-    if let Some(gcc) = gcc() {
-        let gcc = programs.each_ref().map(|main| code(&root, with_linker(&gcc), main));
-        assert_eq!(gcc, [Some(1), Some(2)]);
-    }
+    assert_eq!(get_str(&summary, "stop_reason"), Some("rejected"));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    assert!(patch.is_empty(), "{patch}");
 }
