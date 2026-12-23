@@ -1594,19 +1594,22 @@ pub(crate) fn unkept_destructor_type(w: &mut Walk<'_>) {
 }
 
 /// Refuse a `using enum` without a name's row, a splice, in the operand
-/// unit, as [`unkept_destructor_type`] does.
+/// unit, as [`unkept_destructor_type`] does. An instantiation's copy has no
+/// row of its own: it stands at the name of the one it was made from, so
+/// the rows are asked by that place.
 pub(crate) fn unnamed_using_enum(w: &mut Walk<'_>, d: DeclId) {
-    let refs = &w.ast.written_refs;
-    if !collecting(w) || !refs.is_on() {
+    let ast = w.ast;
+    if !collecting(w) || !ast.written_refs.is_on() {
         return;
     }
     let named = w.local.named_using_enums.get_or_insert_with(|| {
-        refs.iter()
+        ast.written_refs
+            .iter()
             .filter(|(_, r)| r.role == RefRole::UsingDecl)
-            .filter_map(|(_, r)| r.enclosing)
+            .filter_map(|(_, r)| Some(ast.decls.get(r.enclosing?).loc()))
             .collect()
     });
-    if !named.contains(&d) {
+    if !named.contains(&ast.decls.get(d).loc()) {
         target(w).push(Op::Unkept(crate::own_spelling::USING_ENUM));
     }
 }

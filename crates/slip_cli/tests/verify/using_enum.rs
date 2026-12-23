@@ -34,7 +34,9 @@ fn right(name: &str, pre: &str, dep: Option<&str>) {
 fn wrong(name: &str, pre: &str, post: &str, dep: Option<&str>) {
     let found = findings(name, pre, post, dep);
     let user = |at: &str| ["::f", "::S", "using_enum"].iter().any(|n| at.contains(n));
-    assert!(found.iter().any(|(k, at)| k == "changed" && user(at)), "{name}: {found:?}");
+    // At namespace scope the declaration is keyed by the enumeration.
+    let definite = |kind: &str| ["changed", "removed", "added"].contains(&kind);
+    assert!(found.iter().any(|(k, at)| definite(k) && user(at)), "{name}: {found:?}");
     assert!(found.iter().all(|(kind, _)| !kind.contains("indeterminate")), "{name}: {found:?}");
 }
 
@@ -157,13 +159,15 @@ fn an_enumerator_that_hides_a_name_changes_the_use() {
 }
 
 /// The enumeration stays `Q<8>::E`; the operand of its qualifier finds
-/// another function when the template is instantiated.
+/// another function. Compared when the template is instantiated, as every
+/// dependent lookup is.
 #[test]
 fn an_operand_of_the_qualifier_that_finds_another_function_changes() {
     let q = "template <unsigned long N> struct Q { enum class E { a }; };\nint hit(int);\n";
     let user =
         "template <class T> int f(T t) { using enum Q<sizeof(sizeof(hit(t)))>::E; return 0; }";
-    let at = |ns: &str| format!("{q}namespace {ns} {{ {user} }}\n");
+    let at =
+        |ns: &str| format!("{q}namespace {ns} {{ {user} }}\nint u() {{ return {ns}::f(1); }}\n");
     wrong("operand", &at("legacy"), &at("acme"), Some("namespace acme { int hit(long); }\n"));
     right("operand-twin", &at("legacy"), None);
 }
