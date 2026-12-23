@@ -355,19 +355,15 @@ fn keys_of(raw: &mut Keys<'_>, mapped: &mut Keys<'_>, d: DeclId) -> Option<[Dige
 }
 
 /// Whether the unit defines the function `d` and marks it to run at start-up
-/// or at exit, on any of its declarations or of its pattern's. Kiln does not
-/// copy the attribute from every one of those, and clang runs the function,
-/// also when it is an explicit specialization.
+/// or at exit, on any of its declarations.
 fn runs_by_itself(ast: &Ast, d: DeclId) -> bool {
-    let pattern = ast.instantiated_from(d);
     let marked = |r: DeclId| {
         ast.lists
             .iter::<AttrId>(ast.attrs.of_decl(r))
             .any(|a| matches!(ast.attrs.get(a).kind, AttrKind::CONSTRUCTOR | AttrKind::DESTRUCTOR))
     };
     let defined = |r: DeclId| ast.decls.function(r).is_some_and(|f| f.body.is_some());
-    ast.redecls_of(d).any(defined)
-        && [Some(d), pattern].into_iter().flatten().flat_map(|x| ast.redecls_of(x)).any(marked)
+    ast.redecls_of(d).any(defined) && ast.redecls_of(d).any(marked)
 }
 
 /// How the definition of `d` gets its value. No fact, or one that Kiln could

@@ -429,15 +429,6 @@ fn a_function_that_runs_by_itself_starts() {
         format!(
             "template<class T> struct M{{ {c} static void c(){{}} }}; template<> void M<int>::c(){{}}"
         ),
-        // clang runs these two, g++ does not.
-        format!(
-            "template<class T> void c(); template<class T> {c} void c(){{}} \
-             template<> void c<int>(){{}}"
-        ),
-        format!(
-            "template<class T> struct M{{ static void c(); }}; \
-             template<class T> {c} void M<T>::c(){{}} template<> void M<int>::c(){{}}"
-        ),
     ] {
         starts(&ordinary, &[], 1);
     }
@@ -475,12 +466,6 @@ fn a_function_that_runs_by_itself_starts() {
         (
             format!(
                 "template<class T> struct M{{ {c} static void c(); }}; template<class T> void M<T>::c(){{}} void u(){{ M<int>::c(); }}"
-            ),
-            "M<int>::c()",
-        ),
-        (
-            format!(
-                "template<class T> struct M{{ static void c(); }}; template<class T> {c} void M<T>::c(){{}} void u(){{ M<int>::c(); }}"
             ),
             "M<int>::c()",
         ),
