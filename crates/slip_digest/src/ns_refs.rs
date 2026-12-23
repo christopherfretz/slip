@@ -1626,6 +1626,13 @@ pub(crate) fn found_of(w: &Walk<'_>, e: slip_kiln::kiln::ast::ExprId) -> Option<
     found_list(w.ast, e)
 }
 
+/// What the qualifier of using-declaration `u` found: the entities its
+/// shadows stand for. The shadows themselves are what `u` puts in its own
+/// scope, and as found declarations they would name `u` (`Walk::route`).
+pub(crate) fn using_found(ast: &Ast, u: DeclId) -> Vec<DeclId> {
+    ast.using_shadows(u).map(|s| ast.strip_shadow(s)).collect()
+}
+
 /// [`found_of`] on an AST (for `spelling.rs`).
 pub(crate) fn found_list(ast: &Ast, e: slip_kiln::kiln::ast::ExprId) -> Option<Vec<DeclId>> {
     use slip_kiln::kiln::ast::ListId;

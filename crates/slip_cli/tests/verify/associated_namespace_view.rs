@@ -187,8 +187,12 @@ fn verdicts(f: &Fixture, programs: &[Program], standard: &str, lines: &str) -> V
 
 /// Checks the programs at each standard: their values, and what verify says.
 fn check(name: &str, programs: &[Program], lines: &str) {
+    check_at(&["c++20", "c++23"], name, programs, lines);
+}
+
+fn check_at(standards: &[&str], name: &str, programs: &[Program], lines: &str) {
     let mut wrong = Vec::new();
-    for standard in ["c++20", "c++23"] {
+    for &standard in standards {
         // `slip declare` reads at most 64 units.
         for (n, programs) in programs.chunks(64).enumerate() {
             let f = Fixture::new(&format!("associated-{name}-{standard}-{n}"));
@@ -486,6 +490,163 @@ fn a_using_declaration_is_not_mistaken_for_the_one_of_the_dependency() {
         }
     }
     check("using", &programs, "");
+}
+
+/// A using-declaration that moves into the namespace its qualifier names. The
+/// qualifier found the dependency's name, and not the using-declaration.
+#[test]
+fn a_name_imported_from_the_destination_moves_with_its_using_declaration() {
+    let dep = "namespace acme { constexpr int pick(int) { return 7; } struct A { int v = 7; };
+    inline namespace w { constexpr int deep(int) { return 7; } }
+    struct B { constexpr int f(int) const { return 7; } }; }\n";
+    let program =
+        |(name, source): (&str, &str)| moved(name, dep.to_owned(), format!("{source}\n"), Same);
+    let programs = [
+        (
+            "function",
+            "namespace legacy { using ::acme::pick; }
+namespace legacy { constexpr int g() { return pick(1); } }
+constexpr int value = legacy::g();",
+        ),
+        (
+            "relative",
+            "namespace legacy { using acme::A; }
+constexpr int value = legacy::A().v;",
+        ),
+        (
+            "dependent",
+            "namespace legacy { using ::acme::pick; }
+namespace legacy { template <class T> constexpr int f(T x) { return pick(x); } }
+constexpr int value = legacy::f(1);",
+        ),
+        (
+            "in_inline",
+            "namespace legacy { inline namespace v1 { using ::acme::pick; } }
+constexpr int value = legacy::pick(1);",
+        ),
+        (
+            "from_inline",
+            "namespace legacy { using ::acme::deep; }
+constexpr int value = legacy::deep(1);",
+        ),
+        (
+            "in_class",
+            "namespace legacy { struct D : ::acme::B { using B::f; }; }
+constexpr int value = legacy::D().f(1);",
+        ),
+    ]
+    .map(program);
+    check_at(&["c++17", "c++20", "c++23"], "import", &programs, "");
+
+    // A name found through another using-declaration of the namespace: the
+    // shadow keeps the function and not the way to it, so its key has every
+    // view of the namespace (`spec/digest.md` §3.4). A limit, not a fault.
+    let own = "namespace acme { constexpr int far(int) { return 7; } }\n";
+    let other = "namespace third { constexpr int far(int) { return 7; } }
+namespace acme { using third::far; }\n";
+    let refused = |name: &str, dep: &str, source: &str| {
+        let value = "constexpr int value = legacy::far(1) + legacy::in::far(0) - 7;\n";
+        moved(name, dep.to_owned(), format!("{source}\n{value}"), Refused)
+    };
+    let chains = [
+        refused(
+            "in_the_source",
+            own,
+            "namespace legacy { using ::acme::far; namespace in { using legacy::far; } }",
+        ),
+        refused(
+            "in_the_dependency",
+            other,
+            "namespace legacy { using ::acme::far; namespace in { using ::third::far; } }",
+        ),
+    ];
+    check_at(&["c++17", "c++20", "c++23"], "import-chain", &chains, "");
+    let dep = "namespace acme { enum class N { a = 7 }; }\n".to_owned();
+    let source =
+        "namespace legacy { using enum ::acme::N; }\nconstexpr int value = int(legacy::a);\n";
+    check("import-enum", &[moved("enumeration", dep, source.to_owned(), Same)], "");
+}
+
+/// The move changes what a using-declaration stands for.
+#[test]
+fn a_using_declaration_that_names_something_else_after_the_move_is_a_difference() {
+    let pick = "namespace acme { constexpr int pick(int) { return 7; } }\n";
+    let long = "namespace legacy { constexpr int pick(long) { return 9; } }\n";
+    let program = |name: &str, dep: &str, source: String| {
+        moved(name, dep.to_owned(), source + "\n", Wrong(9))
+    };
+    let mut programs = vec![
+        program(
+            "in_the_destination",
+            pick,
+            format!(
+                "{long}namespace acme {{ using ::acme::pick; constexpr int r = pick(1L); }}
+constexpr int value = acme::r;"
+            ),
+        ),
+        program(
+            "elsewhere",
+            pick,
+            format!(
+                "{long}namespace third {{ using ::acme::pick; }}
+constexpr int value = third::pick(1L);"
+            ),
+        ),
+        program(
+            "in_the_moved_namespace",
+            pick,
+            format!(
+                "{long}namespace legacy {{ namespace in {{ using ::acme::pick; }} }}
+constexpr int value = legacy::in::pick(1L);"
+            ),
+        ),
+        program(
+            "chain",
+            pick,
+            format!(
+                "{long}namespace legacy {{ namespace in {{ using ::acme::pick; }} }}
+namespace third {{ using legacy::in::pick; }}
+constexpr int value = third::pick(1L);"
+            ),
+        ),
+        program(
+            "chain_in_the_dependency",
+            "namespace third { constexpr int pick(int) { return 7; } }
+namespace acme { using third::pick; }\n",
+            format!(
+                "{long}namespace legacy {{ namespace in {{ using ::acme::pick; }} }}
+constexpr int value = legacy::in::pick(1L);"
+            ),
+        ),
+        program(
+            "in_class",
+            "struct Z7 { constexpr int f(int) const { return 7; } };
+struct Z9 { constexpr int f(int) const { return 9; } };
+using N = Z7;
+namespace acme { using N = Z9; }\n",
+            "namespace legacy { struct D : Z7, Z9 { using N::f; }; }
+constexpr int value = legacy::D().f(1);"
+                .to_owned(),
+        ),
+    ];
+    // The using-declaration stands for one overload fewer: it is before the
+    // other one now.
+    let import = "{ using ::acme::pick; constexpr int r = pick(1L); }\n";
+    let own = "namespace acme { constexpr int pick(long) { return 7; } }\n";
+    programs.push(Program {
+        name: "one_fewer".to_owned(),
+        dep: pick.replace('7', "9"),
+        before: format!("{own}namespace legacy {import}constexpr int value = legacy::r;\n"),
+        after: format!("namespace acme {import}{own}constexpr int value = acme::r;\n"),
+        expect: Wrong(9),
+    });
+    check_at(&["c++17", "c++20", "c++23"], "redirected", &programs, "");
+    let enumeration = program(
+        "enumeration",
+        "enum class N { a = 7 };\nnamespace acme { enum class N { a = 9 }; }\n",
+        "namespace legacy { using enum N; }\nconstexpr int value = int(legacy::a);".to_owned(),
+    );
+    check("redirected-enum", &[enumeration], "");
 }
 
 /// The other substitutions that can fail. Such a one records its failure and

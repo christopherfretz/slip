@@ -1257,7 +1257,7 @@ impl Check<'_, '_> {
                 // In the qualifier of a using-declaration (whose name
                 // Kiln does not record, §10.7): R1 with its shadows.
                 if let Some(u) = self.using_around(p)? {
-                    let found: Vec<DeclId> = ast.using_shadows(u).collect();
+                    let found = crate::ns_refs::using_found(ast, u);
                     let k = self.keys.ns_found_key(ns, &found);
                     return single(self, k);
                 }
@@ -1295,7 +1295,7 @@ impl Check<'_, '_> {
                     }
                     Role::UsingDecl => {
                         let Some(u) = self.using_of(r, referent)? else { return Err(None) };
-                        let found: Vec<DeclId> = ast.using_shadows(u).collect();
+                        let found = crate::ns_refs::using_found(ast, u);
                         let k = self.keys.ns_found_key(ns, &found);
                         single(self, k)
                     }
