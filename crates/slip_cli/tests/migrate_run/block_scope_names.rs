@@ -4,7 +4,7 @@
 use super::wp329_retained_spelling::verify;
 use super::*;
 
-const LL: [&str; 2] = ["llvm::sys", "llvm::msys"];
+pub(super) const LL: [&str; 2] = ["llvm::sys", "llvm::msys"];
 const MODES: [bool; 2] = [false, true];
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
@@ -17,7 +17,7 @@ fn beside_another(function: &str, call: &str) -> String {
     )
 }
 
-struct Ran {
+pub(super) struct Ran {
     root: case_scratch::Scratch,
     summary: Value,
 }
@@ -49,7 +49,7 @@ fn value(root: &Path, standard: &str, files: &[(&str, &str)], image: bool) -> i3
 }
 
 /// One migration of `files`. Its image, if there is one, returns 7 too.
-fn run(
+pub(super) fn run(
     tag: &str,
     names: [&str; 2],
     files: &[(&str, &str)],
@@ -61,7 +61,7 @@ fn run(
 
 /// One migration of a program that returns 7. Its image, if there is one,
 /// returns `after`. A dependency that opens `llvm` is read-only.
-fn run_in(
+pub(super) fn run_in(
     standard: &str,
     after: i32,
     tag: &str,
@@ -117,11 +117,11 @@ fn run_in(
 }
 
 impl Ran {
-    fn published(&self) -> bool {
+    pub(super) fn published(&self) -> bool {
         self.summary.get("overlay") != Some(&Value::Null)
     }
 
-    fn movers(&self) -> (u64, u64) {
+    pub(super) fn movers(&self) -> (u64, u64) {
         let census = self.summary.get("stayer_census").unwrap();
         (get_u64(census, "movers").unwrap(), get_u64(census, "stayers").unwrap())
     }
@@ -133,7 +133,7 @@ impl Ran {
     }
 
     /// `name`'s text in the run's image.
-    fn image(&self, name: &str) -> String {
+    pub(super) fn image(&self, name: &str) -> String {
         let store = Store::open(&self.root.join("store"), Access::Shared).unwrap();
         let overlay = Overlay::from_bytes(&self.overlay().1).unwrap();
         let path = place(&self.root, name);
@@ -147,7 +147,7 @@ impl Ran {
     }
 
     /// The exit code of a separate verify of the run's image.
-    fn verified(&self) -> i32 {
+    pub(super) fn verified(&self) -> i32 {
         let mut args = os(&["parse", "-j", "1"]);
         for (flag, path) in
             [("--db", "src/compile_commands.json"), ("--owned", "src"), ("--store", "verify-store")]
@@ -171,7 +171,7 @@ impl Ran {
     }
 
     /// Nothing moved: there is no image, or it is the program as it was.
-    fn assert_unmoved(&self, files: &[(&str, &str)], tag: &str) {
+    pub(super) fn assert_unmoved(&self, files: &[(&str, &str)], tag: &str) {
         assert_eq!(self.movers().0, 0, "{tag}");
         if self.published() {
             for (name, text) in files {
@@ -180,7 +180,7 @@ impl Ran {
         }
     }
 
-    fn frozen(&self) -> Vec<&str> {
+    pub(super) fn frozen(&self) -> Vec<&str> {
         let frozen = self.summary.get("frozen_observers").unwrap().as_array().unwrap();
         frozen.iter().map(|o| get_str(o, "cause").unwrap()).collect()
     }

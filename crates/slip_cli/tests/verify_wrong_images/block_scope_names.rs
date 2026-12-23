@@ -67,16 +67,16 @@ const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 /// How a program is compiled: its standard, and what the read-only header
 /// `dep.h` of a dependency holds, if there is one.
 #[derive(Clone, Copy)]
-struct In<'a> {
-    standard: &'a str,
-    dep: &'a str,
+pub(super) struct In<'a> {
+    pub(super) standard: &'a str,
+    pub(super) dep: &'a str,
 }
 
 const CXX20: In<'static> = In { standard: "c++20", dep: "" };
 
 impl In<'_> {
     /// Both images compile, then `slip` judges the second.
-    fn image(self, tag: &str, rule: &str, pre: &str, post: &str) -> (Run, Value) {
+    pub(super) fn image(self, tag: &str, rule: &str, pre: &str, post: &str) -> (Run, Value) {
         let tag = &format!("{tag}-{}", self.standard);
         let work = Scratch::from_root(common::work_root, &format!("block-scope-names-{tag}"))
             .unwrap()
@@ -105,7 +105,7 @@ impl In<'_> {
         (result, report)
     }
 
-    fn accepted(self, tag: &str, rule: &str, pre: &str, post: &str) {
+    pub(super) fn accepted(self, tag: &str, rule: &str, pre: &str, post: &str) {
         let (result, _) = self.image(tag, rule, pre, post);
         assert!(
             result.accepted() && result.findings.is_empty(),
@@ -115,7 +115,7 @@ impl In<'_> {
     }
 
     /// Rejected in both tiers, by exactly these findings.
-    fn rejected(
+    pub(super) fn rejected(
         self,
         tag: &str,
         rule: &str,
@@ -130,7 +130,7 @@ impl In<'_> {
     }
 
     /// Clang's value of a program.
-    fn value(self, tag: &str, text: &str) -> i32 {
+    pub(super) fn value(self, tag: &str, text: &str) -> i32 {
         let dir =
             Scratch::from_root(common::work_root, &format!("block-scope-value-{tag}")).unwrap();
         let (file, program) = (dir.join("a.cpp"), dir.join("a"));
@@ -144,11 +144,11 @@ impl In<'_> {
     }
 }
 
-fn image(tag: &str, rule: &str, pre: &str, post: &str) -> (Run, Value) {
+pub(super) fn image(tag: &str, rule: &str, pre: &str, post: &str) -> (Run, Value) {
     CXX20.image(tag, rule, pre, post)
 }
 
-fn accepted(tag: &str, rule: &str, pre: &str, post: &str) {
+pub(super) fn accepted(tag: &str, rule: &str, pre: &str, post: &str) {
     CXX20.accepted(tag, rule, pre, post);
 }
 
@@ -156,12 +156,12 @@ fn rejected(tag: &str, rule: &str, pre: &str, post: &str, findings: &[(&str, &st
     CXX20.rejected(tag, rule, pre, post, findings)
 }
 
-fn value(tag: &str, text: &str) -> i32 {
+pub(super) fn value(tag: &str, text: &str) -> i32 {
     CXX20.value(tag, text)
 }
 
 /// The findings that say something is another, in place or gone.
-fn definite(result: &Run) -> Vec<(&str, &str)> {
+pub(super) fn definite(result: &Run) -> Vec<(&str, &str)> {
     let of = |k: &str| matches!(k, "changed" | "removed" | "added");
     result.findings.iter().filter(|(k, _)| of(k)).map(|(k, n)| (k.as_str(), n.as_str())).collect()
 }
