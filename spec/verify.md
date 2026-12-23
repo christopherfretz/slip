@@ -76,6 +76,31 @@ outcome tier can accept the site while listing the difference (§9.3).
 for this run. The report still states the stored declaration and reports
 the premise as ineffective.
 
+**What the premise is for, and what happens without it.** If a unit
+outside the run instantiates a template of the run, the edit can change
+what that unit does, with no error from a compiler and no finding here.
+Two forms are known, both tested
+(`crates/slip_cli/tests/migrate_run/wp526.rs`, the tests named
+`known_limit`):
+
+- *A stringized argument whose bound is read* (WP-526). In the outside
+  unit the template's type parameter selects an overload that deduces the
+  length of `#x`. The name in the argument is shorter after the move, and
+  the unit goes from 24 to 22. The site is listed when no observer of the
+  run instantiates the template (§9.3). When one does and its call decays
+  the literal, nothing is listed, and the outside unit can change all the
+  same. A branch that no configuration of the run compiles is outside the
+  run too, also in a file the run reads.
+- *A lookup by the namespace of an argument's type*. The outside unit adds
+  an overload to the old namespace. The moved type no longer leads there,
+  and the unit goes from 50 to 7. No observer has a record of it, so
+  nothing is listed.
+
+With the outside unit in the run, the first form is a finding of that
+unit and the edit is refused. A unit in an owned directory that the run
+does not read stops `migrate run` (`closure_gap`), unless `--unobserved`
+names it. Such a unit is outside the run, and can change in the same way.
+
 ## 2. Declared changes
 
 ```
@@ -2744,13 +2769,19 @@ units) must be equal and determinate, accepted by step 2r (whatever its
 sites were, a changed string site included: WP-289), or among no group
 compared (§4.1). Those units write what each construct selected. A
 holder accepted through a changed string site discharges like any
-other: G-str passes a literal only as the operand of an array-to-pointer
-decay, in a frame that is otherwise equal (the relaxed digest covers
-every row but the literal's own), so the holder's every selection is the
-same in both images and only the pointer's target text differs. What
-reads the literal's bound (`sizeof`, a reference to the array, a
-template deducing `N`, an array initialised from it, a literal as a
-template argument) leaves no string site: the literal is then a
+other. G-str requires a same-stream array-to-pointer decay or a proven
+deferred pattern (§4.4, WP-526). A deferred call has no selection yet.
+Each instantiated use is checked in its own right. The relaxed frame
+still covers every row but the literal's own, so the selections in
+that holder must agree between the two images. A compiler builtin that
+reads the literal through a pointer (`__builtin_object_size`,
+`__builtin_strlen`) leaves a string site. It is accepted although its
+value changes when the call is evaluated at run time or initializes a
+local `const` or a `constinit` variable. As an enumerator, a case label,
+an array bound or the value of a `constexpr` variable, the changed value
+is a finding (§4.4). What reads the literal's array itself (`sizeof`, a
+reference to the array, a template deducing `N`, an array initialised from
+it, a literal as a template argument) leaves no string site: the literal is then a
 `changed` row of a holder step 2r does not accept, and the attempt
 stays. An attempt that fails for `T = char[N]` in each image (the
 stringized text changed its length) names the bound in its key only:
@@ -3164,6 +3195,53 @@ has the reason `string_qualified_name` (§7.4). Under `--strict-strings` (§7.1)
 finding of kind `strings_changed`, ranked with `names_changed`. Without a
 namespace rule the observer is accepted by outcome at best, never strict
 (§7.4 `strings_changed`).
+
+**Dependent calls (WP-526).** Patterns and instantiations both require
+the stringization and edited-argument proof in `digest.md` §9. A dependent
+call can have no array-to-pointer decay in the pattern's stream. In
+that case Kiln must prove the whole literal's aggregate use `Deferred`
+in an exact, nonempty enumeration of direct holders in that command.
+A single `Unknown` or `LengthObserved` holder prevents this proof.
+The pre and post images must agree on the use proof, including whether
+a concrete decay was observed. Neither image borrows a conversion,
+a holder, or a claim from the other. The comparison still checks every
+other byte and every specialization's own stream.
+
+The absence of an instantiation is never treated as evidence of a decay.
+An accepted pair records each changed string site its pattern defers in
+`changed`, with the `string` bit and `rows` 1 when an instantiation in
+this command decays the literal, else 0 (`model.md` §8.11). A site with
+no such row in the whole run is residue `pattern_unwitnessed`, as a set
+site is (§9.3): listed; under the closed-world premise (§1.1) it is
+accepted by outcome, not strict; without the premise `slip verify` still
+prints `verified` beside the list. A literal that the pattern's own stream
+decays needs no instantiation and is not recorded there.
+
+When the literal has no array-to-pointer conversion in its own stream, a
+use that Kiln answers `Unknown` keeps it strict, so the edit is refused. A
+literal with that conversion is accepted without asking Kiln, also where
+Kiln would answer `Unknown`. It stays strict in the condition of a
+`static_assert`, in a template argument and in a `decltype` operand. An
+argument of `__builtin_object_size` is a use that Kiln answers `Unknown`,
+and at run time the program's value changes.
+
+Many of these refusals are lost moves, not wrong images: every use decays
+the literal, and Kiln does not prove it. Known at this pin:
+
+- any use inside a lambda with an instantiation; a range `for`; a
+  `constexpr` function; a pack expansion; the initializer of a `static`
+  local variable, and what else Kiln's rule R1 excludes; an explicitly
+  specialized or befriended callee;
+- refused in the pattern alone, with the instantiation accepted: a call of
+  a function template of a namespace; a call of a non-static member
+  function through a dependent object (`T().rep(#x, x)`) or through `this`;
+  insertion into a stream-like class (`o << #x`); a literal that is an arm
+  of `?:`; a parameter of class type that is built from `const char *`.
+
+The list is not complete. Kiln's rules D1 to D3 and R1 to R3 say which uses
+of an instantiation it proves, and its rule for `Deferred` which uses of a
+pattern (`spec/ast.md` there). A default argument, a `requires` clause and a
+`noexcept` operand are no function body and have no holder at all.
 
 **Trusted base for every consumer** (WP-285). The string arm of step 2r, the
 claim checks above (`check_pre_string_claims`, `exact_name_claims` and the
@@ -4936,6 +5014,19 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   individual markers within one literal; a literal with two markers contributes
   `1`, while keeping the JSON field name `markers`), and `listed` is the first
   100 by `(name, key)`.
+  For accepted changed pattern literals with the deferred proof, the
+  optional `deferred` array has one row per such command in plan order.
+  Each gives the plan `index`, `main`, `count` of those sites, and the
+  `unwitnessed` subset with no concrete decay in this command. The job
+  emits the corresponding nonzero counters `verify.relaxed.deferred_strings`
+  and `verify.relaxed.unwitnessed_strings` only after the whole pair
+  passes. They equal the number of string sites recorded in `changed`
+  and of those with no row. A shard where they do not is not believed.
+  The array is per command; the residue is per run (§9.3), so a site
+  counted here is residue only if no other command instantiates it.
+  Text notes say `observer deferred
+  to instantiations` and, for a nonempty subset, `accepted with no
+  instantiation observed`. Nothing is added to other reports.
   Text output prints `note: stringised argument changed <file> <name> (<n>)`
   (at most 100, then `note: stringised argument changed: <n> more`). Under
   `--strict-strings`, each accepted pair with `strings > 0` of a `verified` or
@@ -5212,7 +5303,7 @@ order (`RunReason` of `edits.md` §8.5):
 | `kept_rejected` | a kept key the run rejects (§9.2) |
 | `ownership_conflict` | an ownership conflict or unkeyable entry (§9.6) |
 | `ownership_pending` | the declaration has a namespace rule and an observer's ownership is pending (§9.3) |
-| `pattern_premise_incomplete` | the closed world is not complete, and the comparison requested it or some changed set site has `CHANGED_OWNED` (C3: needed only beside such a site or a site the closed world waives; a transform does not request it) |
+| `pattern_premise_incomplete` | the closed world is not complete, and the comparison requested it or some changed site, a set site or a string site that a pattern defers (§4.4), has `CHANGED_OWNED` (C3: needed only beside such a site or a site the closed world waives; a transform does not request it) |
 | `pattern_residue` | an unwaived unwitnessed pattern site; or, when the comparison did not request the closed world (it does not attribute its sites to observers), any unwitnessed site |
 
 A `strict` run may list a reason (`partial`, `pattern_residue`): the
@@ -6578,7 +6669,8 @@ meanwhile. A shard that fails before its verdict (`failed`, `diagnosed`,
 **Cross-observer G-pat witness fold and residue `pattern_unwitnessed`** (WP-189).
 Over every `verified` and `mismatch` shard of this run (never `unverifiable`,
 matching `rule_use` and `spellings`), each `Accepted` entry of section 45 with
-non-empty `changed` folds its changed set sites by `(a.pattern, cs.index)`
+non-empty `changed` folds its changed sites, set sites and the string
+sites a pattern defers (§4.4, WP-526), by `(a.pattern, cs.index)`
 (per changed site, over the whole run, independent of observer order). A site
 is **witnessed** iff at least one folded shard reports `cs.rows > 0` for that
 `(pattern, index)`. Any changed site whose folded `rows == 0` across every

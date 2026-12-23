@@ -67,6 +67,11 @@ const NAMES_CHANGED: &str = "names_changed";
 /// `m4-trusted-base-gaps.md` §4.3; WP-188).
 const STRINGS_CHANGED: &str = "strings_changed";
 
+/// Accepted changes to stringized literals in dependent calls.
+pub const DEFERRED_STRINGS: &str = "verify.relaxed.deferred_strings";
+/// Of those, the sites with no concrete instantiation in this command.
+pub const UNWITNESSED_STRINGS: &str = "verify.relaxed.unwitnessed_strings";
+
 /// How many `rebuilt file` lines the text shows (WP-118 R7.3).
 const REBUILT_FILE_MAX: usize = 100;
 
@@ -803,6 +808,13 @@ struct StringGroup {
     count: u64,
 }
 
+#[derive(Clone, Debug)]
+struct DeferredStrings {
+    main: Vec<u8>,
+    count: u64,
+    unwitnessed: u64,
+}
+
 /// An entry of `not_verified` (§7.1).
 #[derive(Clone, Debug)]
 struct NotVerified {
@@ -1225,8 +1237,9 @@ struct PatternsFold {
     /// is per changed site and over the run (`m4-trusted-base-gaps.md` §3.3).
     by_site: BTreeMap<(Digest, u64), PatternSite>,
     participants: BTreeMap<u64, (Digest, Vec<u8>)>,
-    /// Some folded changed set site has `CHANGED_OWNED`: the closed world
-    /// backs it (`spec/verify.md` §1.1, §7.4; WP-284).
+    /// Some folded changed site, a set site or a deferred string site, has
+    /// `CHANGED_OWNED`: the closed world backs it (`spec/verify.md` §1.1,
+    /// §7.4; WP-284).
     any_owned: bool,
 }
 
@@ -1240,7 +1253,8 @@ pub struct PatternsReport {
     pub observers: u64,
     /// Total accepted pattern-pair records across folded observers.
     pub pairs: u64,
-    /// Total changed set sites across those records.
+    /// Total changed sites across those records: set sites, and string sites
+    /// that a pattern defers to its instantiations (WP-526).
     pub sites: u64,
     /// Per-key `pattern_accepted` notes for every distinct accepted pattern key
     /// with an exposed changed site (`CHANGED_EXPOSED`; WP-189 FR2 N-d: not for a
@@ -1248,7 +1262,7 @@ pub struct PatternsReport {
     /// since WP-189's interims were retired at Kiln pin `fba458ceb`),
     /// strictly ascending by `(file, name, key)` (WP-189 SF4).
     pub notes: Vec<AcceptedPatternNote>,
-    /// Changed set sites with `rows == 0` in every observer that accepted that
+    /// Changed sites with `rows == 0` in every observer that accepted that
     /// `(pattern, index)` (`pattern_unwitnessed` residue), strictly ascending
     /// by `(key, index, file, name)`.
     pub unwitnessed: Vec<UnwitnessedPattern>,
@@ -1422,6 +1436,9 @@ pub struct Report {
     /// The notes `strings_changed` of the `verified` and `mismatch` shards
     /// (`Accepted` entries with `strings > 0`), by key.
     strings: BTreeMap<Digest, StringGroup>,
+    /// Per-command proof counts. A specialization seen in one command
+    /// cannot witness another command's pattern.
+    deferred_strings: BTreeMap<u64, DeferredStrings>,
     /// Without a namespace rule, the `verified` and `mismatch` observers in
     /// which step 2r accepted a changed string literal, by plan position:
     /// how many (the sum of `Accepted.strings`). Each is accepted by outcome
@@ -1597,6 +1614,7 @@ impl Report {
             pattern_residue: OnceCell::new(),
             names: BTreeMap::new(),
             strings: BTreeMap::new(),
+            deferred_strings: BTreeMap::new(),
             strings_by_outcome: BTreeMap::new(),
             entities_by_outcome: BTreeMap::new(),
             sites_by_outcome: BTreeMap::new(),
@@ -2022,7 +2040,7 @@ impl Report {
         }
     }
 
-    /// Unwitnessed changed set sites across the run (`pattern_unwitnessed`
+    /// Unwitnessed changed sites across the run (`pattern_unwitnessed`
     /// residue, `m4-trusted-base-gaps.md` §3.3; WP-189), strictly ascending by
     /// `(key, index, file, name)`.
     pub fn unwitnessed_patterns(&self) -> Vec<UnwitnessedPattern> {
@@ -2049,7 +2067,7 @@ impl Report {
         out
     }
 
-    /// Whether any accepted changed set site has no witnessing observer
+    /// Whether any accepted changed site has no witnessing observer
     /// (`rows == 0` in every observer that accepted that `(pattern, index)`).
     pub fn has_unwitnessed_patterns(&self) -> bool {
         self.patterns.by_site.values().any(|s| !s.witnessed)
@@ -2345,6 +2363,17 @@ impl Report {
             if let Some(relaxed) = &s.relaxed {
                 self.check_relaxed(s, relaxed)?;
             }
+            // The counts and the sites say the same, so a note of a pattern
+            // without an instantiation never lacks its residue (§9.3).
+            let sites = s.relaxed.iter().flatten().flat_map(|a| &a.changed);
+            let (deferred, unwitnessed) = sites
+                .filter(|c| c.is_string())
+                .fold((0u64, 0u64), |(n, u), c| (n + 1, u + u64::from(c.rows == 0)));
+            if counter(s, DEFERRED_STRINGS).unwrap_or(0) != deferred
+                || counter(s, UNWITNESSED_STRINGS).unwrap_or(0) != unwitnessed
+            {
+                return Err("deferred string counts differ from the recorded sites".to_owned());
+            }
         }
         Ok(())
     }
@@ -2359,7 +2388,7 @@ impl Report {
                  strings is 0"
                 .to_owned());
         }
-        let any_changed = relaxed.iter().any(|a| !a.changed.is_empty());
+        let any_changed = relaxed.iter().any(|a| a.changed.iter().any(|c| !c.is_string()));
         let any_strings = relaxed.iter().any(|a| a.strings > 0);
         // G-str needs no namespace rule (WP-285); G-pat's changed set sites
         // do, and a used one.
@@ -3307,6 +3336,11 @@ impl Report {
         let notes = s.names.as_ref().map_or(&[][..], |n| n.notes.as_slice());
         for n in notes {
             self.note(index, main, n);
+        }
+        if let Some(count) = counter(s, DEFERRED_STRINGS).filter(|&n| n > 0) {
+            let unwitnessed = counter(s, UNWITNESSED_STRINGS).unwrap_or(0);
+            self.deferred_strings
+                .insert(index, DeferredStrings { main: main.to_vec(), count, unwitnessed });
         }
         let mut string_count = 0u64;
         for a in s.relaxed.as_deref().unwrap_or_default().iter().filter(|a| a.strings > 0) {
@@ -4389,11 +4423,27 @@ impl Report {
                 ])
             })
             .collect();
-        obj(vec![
+        let mut report = vec![
             ("changed", uv(self.strings.len() as u64)),
             ("markers", uv(self.string_markers())),
             ("listed", Value::Array(listed)),
-        ])
+        ];
+        if !self.deferred_strings.is_empty() {
+            let commands = self
+                .deferred_strings
+                .iter()
+                .map(|(&index, row)| {
+                    obj(vec![
+                        ("index", uv(index)),
+                        ("main", bytes(&row.main)),
+                        ("count", uv(row.count)),
+                        ("unwitnessed", uv(row.unwitnessed)),
+                    ])
+                })
+                .collect();
+            report.push(("deferred", Value::Array(commands)));
+        }
+        obj(report)
     }
 
     /// §9.4 `agreement`.
@@ -5011,6 +5061,22 @@ impl Report {
     /// WP-188), when the run has a string note: one per key, at most
     /// [`TEXT_MAX`], then how many more.
     fn strings_text(&self, out: &mut String) {
+        for (index, row) in &self.deferred_strings {
+            let _ = writeln!(
+                out,
+                "note: observer deferred to instantiations {} (command {index}, {})",
+                path(&row.main),
+                row.count
+            );
+            if row.unwitnessed > 0 {
+                let _ = writeln!(
+                    out,
+                    "note: accepted with no instantiation observed {} (command {index}, {})",
+                    path(&row.main),
+                    row.unwitnessed
+                );
+            }
+        }
         let strings = self.sorted_strings();
         for (_, g) in strings.iter().take(TEXT_MAX) {
             let _ = writeln!(
