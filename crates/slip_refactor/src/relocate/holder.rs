@@ -1099,6 +1099,8 @@ static_assert([] { return true; }());
 enum Underlying : decltype([] { return 1; }()) { u };
 template <int N> struct Q {};
 template struct Q<[] { return 1; }()>;
+template <int N> struct Holds { enum class Named { a }; };
+using enum Holds<[] { return 1; }()>::Named;
 }
 ";
         let expected = [
@@ -1110,6 +1112,7 @@ template struct Q<[] { return 1; }()>;
             ("static_assert", None),
             ("enum Underlying", None),
             ("template struct Q", None),
+            ("using enum", Some("legacy::Named")),
         ];
         let snippet =
             Snippet { files: &[("m.cpp", source)], main: "m.cpp", include: &[], std: "c++20" };
@@ -1127,7 +1130,7 @@ template struct Q<[] { return 1; }()>;
             };
             let mut files = FileCache::new(&owned, &subject_path);
             let mut cache = HolderCache::default();
-            let mut seen = [false; 8];
+            let mut seen = [false; 9];
             for d in ast.decls.ids() {
                 let is_local = ast.decls.get(d).kind() == DeclKind::CXXRecord
                     && slip_digest::display_name(ast, d).ends_with("Local");
@@ -1148,7 +1151,7 @@ template struct Q<[] { return 1; }()>;
                     assert_eq!(unit_key(ast, sm, &mut keys, &mut files, closure), None, "{text}");
                 }
             }
-            assert_eq!(seen, [true; 8]);
+            assert_eq!(seen, [true; 9]);
         })
         .unwrap();
     }
@@ -1205,6 +1208,8 @@ template struct Q<[] { return 1; }()>;
         ("extern template int v2<$>;", Some("v2")),
         ("template Arg<$> v3<Arg<4>>;", Some("v3")),
         ("template int Q9<$>::m;", Some("Q9")),
+        // A declaration that only its content names (WP-625).
+        ("static_assert($ == 4);", Some("")),
         // Here the written name's record names the namespace as well.
         ("enum : Int<$>::type { e6 };", None),
         ("using A7 __attribute__((aligned($))) = int;", None),

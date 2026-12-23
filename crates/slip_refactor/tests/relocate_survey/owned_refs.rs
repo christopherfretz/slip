@@ -755,7 +755,9 @@ fn wp580_owned_refs_of_a_using_enum_is_the_enumeration() {
 fn written(survey: &SurveyFixture, file: &str) -> Vec<Digest> {
     let payload = survey.row_payload(0, file, FACT_KIND_MEMBERS).unwrap();
     let openings = MembersFact::from_bytes(&payload).unwrap().openings;
-    openings.iter().flat_map(|opening| opening.members.iter().map(|m| m.key)).collect()
+    let members = openings.iter().flat_map(|opening| opening.members.iter().map(|m| m.key));
+    let texts = openings.iter().flat_map(|opening| &opening.unnamed);
+    members.chain(texts.filter(|u| !u.introduced()).map(|u| u.key)).collect()
 }
 
 const FORMS: &str = "#pragma once\n\
@@ -803,13 +805,14 @@ fn wp625_owned_refs_lists_no_unit_that_only_a_read_only_file_writes() {
 fn wp625_owned_refs_lists_a_unit_that_an_owned_file_writes_too() {
     for (tag, declaration, name) in [
         ("using", "using third::k;", "k(7)"),
+        ("using-enum", "using enum third::E;", "a"),
         ("alias", "namespace al = third;", "al::k(7)"),
         ("c-linkage", "extern \"C\" int ck(int);", "ck(7)"),
         ("function", "int own(int);", "own(7)"),
     ] {
         let both =
             format!("#pragma once\n#include \"dep/api.h\"\nnamespace legacy {{ {declaration} }}\n");
-        let user = format!("inline int u() {{ return legacy::{name}; }}\n");
+        let user = format!("inline auto u() {{ return legacy::{name}; }}\n");
         let survey = SurveyFixture::build(
             &format!("owned-refs-both-{tag}"),
             &[

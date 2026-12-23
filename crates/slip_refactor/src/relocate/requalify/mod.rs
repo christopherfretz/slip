@@ -51,6 +51,7 @@ pub use world::{HViolation, RefusedRoot, Side, World};
 
 use super::blocks::{MigrateClaimBuilder, plan_blocks};
 use super::holder;
+use super::members::text_pin;
 use super::{FileCache, NsCache, namespace_scope_unit, unit_key};
 
 /// What K1 learns about one unit: its rows, the breaks of H, and the counters.
@@ -418,7 +419,10 @@ pub(super) struct Movers {
 /// members fact records it as a unit, so the next fold would stop on its key
 /// (`unit_unknown`). One that moves is reported in [`Movers::set_aside`], and a
 /// unit the basis keeps in [`Movers::stayed`], so a site left with no pin names
-/// its cause. Nor is a closure type ever one (WP-569): the pin is the unit whose
+/// its cause. A namespace-scope `using enum` or `static_assert` that writes a refused
+/// name is the pin when the name has no other ([`text_pin`], WP-625): the fold keeps
+/// its text.
+/// Nor is a closure type ever one (WP-569): the pin is the unit whose
 /// text holds the lambda ([`World::text_unit`]), and there is none when Slip knows
 /// no such unit.
 pub(super) fn movers<L: BasisPartLoader>(
@@ -432,6 +436,7 @@ pub(super) fn movers<L: BasisPartLoader>(
     let ast = unit.ast();
     let sm = unit.sm();
     let mut out: BTreeMap<Digest, String> = BTreeMap::new();
+    let mut texts: BTreeMap<Digest, String> = BTreeMap::new();
     let mut set_aside = false;
     let mut stayed = false;
     for e in units {
@@ -439,7 +444,16 @@ pub(super) fn movers<L: BasisPartLoader>(
         if world.side(e) == Side::Out {
             continue;
         }
-        let Some(k) = unit_key(ast, sm, keys, file_cache, e) else { continue };
+        let Some(k) = unit_key(ast, sm, keys, file_cache, e) else {
+            if let Some((k, scope)) = text_pin(ast, keys, e)
+                && scope
+                    .is_none_or(|file| world.root_path(sm, file_cache, e) == Some(file.as_slice()))
+                && !basis.is_stay(&k)?
+            {
+                texts.insert(k, slip_digest::display_name(ast, e));
+            }
+            continue;
+        };
         if out.contains_key(&k) {
             continue;
         }
@@ -453,7 +467,8 @@ pub(super) fn movers<L: BasisPartLoader>(
         }
         out.insert(k, slip_digest::display_name(ast, e));
     }
-    Ok(Movers { keys: out.into_iter().collect(), set_aside, stayed })
+    let keys = if out.is_empty() { texts } else { out };
+    Ok(Movers { keys: keys.into_iter().collect(), set_aside, stayed })
 }
 
 /// The plan's bringer holders (WP-264, basis root extension 34) seen from
@@ -497,9 +512,9 @@ pub(super) fn bringer_holders<L: BasisPartLoader>(
 
 /// A declaration the members fact keys no unit for, whatever `unit_key` gives it
 /// (WP-378): a namespace (its openings are blocks, its members the units), the
-/// translation unit, or a name a `using enum` introduces (WP-580: the declaration
-/// is content-keyed, so neither it nor its shadows are member units, and no
-/// `stay` entry designates one).
+/// translation unit, or a name a `using enum` introduces (WP-580: the fact lists it
+/// where the declaration is, not as a member unit, and no `stay` entry designates
+/// one).
 fn no_unit(ast: &Ast, d: DeclId) -> bool {
     match ast.decls.get(d).kind() {
         DeclKind::Namespace | DeclKind::TranslationUnit => true,

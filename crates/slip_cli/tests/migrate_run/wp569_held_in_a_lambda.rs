@@ -824,14 +824,13 @@ fn ladders_in_both_forms(tag: &str, body: &str, policy: &str, lines: &[&str]) ->
 /// reports nothing and withholds the run (`not_verified`). The program, its image
 /// and the verdict are the same with the text in the function `make`. A lambda's
 /// tie used to name the closure, which verify looked for nowhere, and the run
-/// passed for that reason only. `run_wide` is false where the cause is
-/// `using_enum_unkept`.
-fn a_ladder_limit(tag: &str, body: &str, policy: &str, lines: &[&str], run_wide: bool) {
+/// passed for that reason only.
+fn a_ladder_limit(tag: &str, body: &str, policy: &str, lines: &[&str]) {
     for run in ladders_in_both_forms(tag, body, policy, lines) {
         assert_eq!(run.verdict(), "not_verified", "{tag}: {:?}", run.report);
         assert_eq!(run.causes(), BTreeSet::new(), "{tag}");
         let failed = get_field(&run.report, "run_wide_failure");
-        assert_eq!(failed, Some(&Value::Bool(run_wide)), "{tag}");
+        assert_eq!(failed, Some(&Value::Bool(true)), "{tag}");
     }
 }
 
@@ -855,14 +854,14 @@ const MAIN_MOVED: &str = "int main() { return acme::g(); }";
 fn wp569_ladder_limit_a_kept_using_declaration() {
     let body = macro_using(MAKE, "");
     let lines = [MAKE_MOVED, G_KEPT, MOVED];
-    a_ladder_limit("using", &body, "stay legacy::a\n", &lines, true);
+    a_ladder_limit("using", &body, "stay legacy::a\n", &lines);
 }
 
 /// Everything but `make` is kept by name.
 #[test]
 fn wp569_ladder_limit_everything_else_kept() {
     let policy = "stay legacy::FE\nstay legacy::a\nstay legacy::g\n";
-    a_ladder_limit("all", &macro_using(MAKE, ""), policy, &[MAKE_MOVED, MOVED], true);
+    a_ladder_limit("all", &macro_using(MAKE, ""), policy, &[MAKE_MOVED, MOVED]);
 }
 
 /// The using-declaration is kept by a wildcard.
@@ -881,7 +880,7 @@ fn wp569_ladder_limit_a_using_declaration_kept_by_a_wildcard() {
         &G_KEPT.replace("(a)", "(in2::a)"),
         MOVED,
     ];
-    a_ladder_limit("wildcard", &body, "stay legacy::in2::*\n", &lines, true);
+    a_ladder_limit("wildcard", &body, "stay legacy::in2::*\n", &lines);
 }
 
 /// A name the same macro stringizes keeps nothing: it is respelled
@@ -904,20 +903,25 @@ fn wp569_a_stringized_name_beside_the_using_declaration_is_respelled() {
     }
 }
 
-/// `using enum FE;` beside a kept `make`: the tie keeps the declaration, whose
-/// enumerators no `kept` line can name (`spec/migrate.md` §2.2,
-/// `using_enum_unkept`), with its user on the same line and on its own.
+/// `using enum FE;` beside a kept `make`: the tie keeps the declaration, and it is in
+/// the kept list with its enumerators (WP-625; no list had them before, and the image
+/// was `not_verified`), with its user on the same line and on its own.
 #[test]
-fn wp569_ladder_limit_a_using_enum_beside_a_kept_end() {
+fn wp569_a_using_enum_beside_a_kept_end_in_the_ladders() {
     let make = MAKE.replace("enum E", "enum class E").replace("return a;", "return E::a;");
     let user = "inline int g() { return static_cast<int>(a); }";
     let one_line = format!(
         "#define UE using enum FE;\nnamespace legacy {{ {make} }}\n// apart\n// apart\n\
          namespace legacy {{ UE {user} }}\nint main() {{ return legacy::g(); }}"
     );
-    a_ladder_limit("using-enum", &one_line, "stay legacy::make\n", &[MOVED], false);
     let apart = macro_using(MAKE, "").replace("using FE::x;", "using enum FE;");
-    a_ladder_limit("using-enum-apart", &apart, "stay legacy::make\n", &[G_KEPT, MOVED], false);
+    for (tag, body, lines) in
+        [("using-enum", &one_line, &[MOVED][..]), ("using-enum-apart", &apart, &[G_KEPT, MOVED])]
+    {
+        for run in ladders_in_both_forms(tag, body, "stay legacy::make\n", lines) {
+            wp343_verified(tag, &run.report, &run.lines.join("\n"));
+        }
+    }
 }
 
 /// The same tie where Kiln names no unit for the lambda (an explicit

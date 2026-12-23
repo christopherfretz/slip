@@ -5,10 +5,10 @@ use std::collections::BTreeSet;
 
 use super::*;
 
-const ORDINARY: &[&str] = &[];
-const LADDERS: &[&str] = &["--site-ladders", "--judge-rounds", "10"];
+pub(super) const ORDINARY: &[&str] = &[];
+pub(super) const LADDERS: &[&str] = &["--site-ladders", "--judge-rounds", "10"];
 /// The modes and C++ standards of the runs.
-const RUNS: [(&str, &[&str], &str); 6] = [
+pub(super) const RUNS: [(&str, &[&str], &str); 6] = [
     ("ordinary-17", ORDINARY, "c++17"),
     ("ordinary-20", ORDINARY, "c++20"),
     ("ordinary-23", ORDINARY, "c++23"),
@@ -16,29 +16,30 @@ const RUNS: [(&str, &[&str], &str); 6] = [
     ("ladders-20", LADDERS, "c++20"),
     ("ladders-23", LADDERS, "c++23"),
 ];
-const OTHER: &str = "namespace legacy { int other() { return 3; } }\n";
-const OTHER_MOVED: &str = "namespace acme { int other() { return 3; } }";
+pub(super) const OTHER: &str = "namespace legacy { int other() { return 3; } }\n";
+pub(super) const OTHER_MOVED: &str = "namespace acme { int other() { return 3; } }";
 
-struct Ran {
-    patch: String,
-    report: Value,
-    summary: Value,
+pub(super) struct Ran {
+    pub(super) root: case_scratch::Scratch,
+    pub(super) patch: String,
+    pub(super) report: Value,
+    pub(super) summary: Value,
 }
 
 impl Ran {
-    fn added(&self) -> Vec<&str> {
+    pub(super) fn added(&self) -> Vec<&str> {
         let lines = self.patch.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++"));
         lines.map(|l| &l[1..]).collect()
     }
 
     /// Verify accepts the image, in which the lines of `added` alone are new.
-    fn publishes(&self, tag: &str, added: &[&str]) {
+    pub(super) fn publishes(&self, tag: &str, added: &[&str]) {
         assert_eq!(get_str(&self.summary, "stop_reason"), Some("refusal_free"), "{tag}");
         assert_eq!(self.added(), added, "{tag}: {:?}", self.summary);
         wp343_verified(tag, &self.report, &self.patch);
     }
 
-    fn frozen(&self) -> usize {
+    pub(super) fn frozen(&self) -> usize {
         let frozen = get_field(&self.summary, "frozen_observers").and_then(Value::as_array);
         frozen.map_or(0, |f| f.len())
     }
@@ -76,7 +77,13 @@ fn value(tag: &str, standard: &str, src: &Path, tus: &[&str]) -> i32 {
 
 /// Migrates `files`, whose program returns `result` before and after the edit with
 /// Clang and GCC.
-fn ran(tag: &str, run: (&[&str], &str), files: &[(&str, &str)], policy: &str, result: i32) -> Ran {
+pub(super) fn ran(
+    tag: &str,
+    run: (&[&str], &str),
+    files: &[(&str, &str)],
+    policy: &str,
+    result: i32,
+) -> Ran {
     ran_linked(tag, run, files, &[], policy, result)
 }
 
@@ -130,15 +137,15 @@ fn ran_linked(
     let (patch, _, summary) =
         wp343_run_in(&root, &tag, files, &tus, false, None, &options, standard, &on_image);
     let report = verify_image(&root, &tag);
-    Ran { patch, report, summary }
+    Ran { root, patch, report, summary }
 }
 
 /// The report of `slip verify` on the whole image of the run in `root`: every
 /// translation unit is read, the unedited ones too, whose text stays by the
 /// declared kept list. `Null` if the run has no image.
-fn verify_image(root: &Path, tag: &str) -> Value {
+pub(super) fn verify_image(root: &Path, tag: &str) -> Value {
     let (src, image, report) = (root.join("src"), root.join("image"), root.join("whole.json"));
-    if !image.exists() {
+    if !image.exists() || !root.join("declared.decl").exists() {
         return Value::Null;
     }
     let store = root.join("whole-store");
@@ -169,7 +176,7 @@ fn verify_image(root: &Path, tag: &str) -> Value {
     json::parse(&fs::read(&report).unwrap()).unwrap()
 }
 
-const THIRD: &str = "#pragma once\n\
+pub(super) const THIRD: &str = "#pragma once\n\
     namespace third {\n\
     inline int k(int) { return 7; }\n\
     inline int k(long) { return 8; }\n\
@@ -180,7 +187,7 @@ const THIRD: &str = "#pragma once\n\
 
 /// A program whose `m.cpp` returns `result` and is frozen: once `legacy::f` is in
 /// `acme`, the call of `f` finds it, and verify refuses the edit.
-fn frozen_reader(before: &str, result: &str) -> String {
+pub(super) fn frozen_reader(before: &str, result: &str) -> String {
     format!(
         "#include \"dep/dep.h\"\n{before}\
          namespace acme {{ struct R {{ }}; char f(R, long); }}\n\
@@ -350,13 +357,13 @@ fn wp625_limit_a_frozen_file_keeps_a_declaration_no_kept_list_has() {
 
 /// `dep/dep.h` of the friend programs: `DEPK()` is 4 and names `legacy::B` in a
 /// read-only macro body, so what writes it is refused and stays.
-const HELD: &str = "#pragma once\n\
+pub(super) const HELD: &str = "#pragma once\n\
     namespace legacy { struct B { static constexpr int k() { return 4; } }; }\n\
     #define DEPK() B::k()\n";
-const APART: &str = "// apart\n// apart\n";
+pub(super) const APART: &str = "// apart\n// apart\n";
 const USED_MOVED: &str = "namespace acme { using other::Elsewhere; using Alias = Reader; }";
-const UNRELATED: &str = "namespace legacy { int unrelated() { return 0; } }\n";
-const UNRELATED_MOVED: &str = "namespace acme { int unrelated() { return 0; } }";
+pub(super) const UNRELATED: &str = "namespace legacy { int unrelated() { return 0; } }\n";
+pub(super) const UNRELATED_MOVED: &str = "namespace acme { int unrelated() { return 0; } }";
 /// What the friends run: each reads the private member `z`.
 const READER: &str = "template <class C> static int z(const C &c) { return c.z + c.a; }";
 
@@ -583,7 +590,7 @@ fn wp625_limit_a_friend_through_the_files_own_using_declaration_in_ladders() {
 }
 
 /// The names of the stale declared rows of a verify report.
-fn stale(report: &Value) -> Vec<&str> {
+pub(super) fn stale(report: &Value) -> Vec<&str> {
     let rows = get_field(report, "agreement").and_then(|a| get_field(a, "stale"));
     let rows = rows.and_then(Value::as_array).into_iter().flatten();
     rows.flat_map(|row| get_field(row, "entities").and_then(Value::as_array).unwrap())

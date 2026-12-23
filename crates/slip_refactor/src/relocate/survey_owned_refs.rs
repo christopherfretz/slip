@@ -17,6 +17,7 @@ use slip_model::Digest;
 use slip_model::migrate::OwnedRefsFact;
 
 use super::holder::{self, Holder, HolderCache, unit_holding};
+use super::members::text_pin;
 use super::witness_order::{NamespaceWitness, Site, Witness, first_before, position_order};
 use super::{FileCache, NsCache, is_synthetic_or_invalid, unit_key};
 
@@ -215,8 +216,15 @@ impl Reader<'_, '_, '_, '_, '_> {
             && let Holder::Unit(unit) = unit_holding(ast, self.keys, &mut self.params, owner)
             && self.ns.under_from(ast, unit)
         {
-            let key = unit_key(ast, self.sm, self.keys, self.files, unit);
-            if !self.keys.owned(unit) {
+            // A name that a `using enum` introduces is its declaration's text (WP-625),
+            // held where a members fact has the declaration.
+            let introduced = unit != decl && ast.decls.get(unit).kind() == DeclKind::UsingEnum;
+            let key = if introduced {
+                text_pin(ast, self.keys, unit).map(|(id, _)| id)
+            } else {
+                unit_key(ast, self.sm, self.keys, self.files, unit)
+            };
+            if introduced || !self.keys.owned(unit) {
                 self.dependencies.extend(key);
             }
             key

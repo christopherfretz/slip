@@ -2,7 +2,7 @@
 //! `docs/design/09-namespace-migration.md` §3.3, work package WP-192).
 //!
 //! Each type here is a pure raw fact payload carried inside a [`FactBlob`]
-//! row (shard section 40, `FACT_BLOB_FORMAT = 1`). All identifiers sit inside
+//! row (shard section 40, [`crate::migrate::FACT_BLOB_FORMAT`]). All identifiers sit inside
 //! WP-192's reserved block `16..=31`.
 
 use crate::Digest;

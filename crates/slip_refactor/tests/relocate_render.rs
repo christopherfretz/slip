@@ -2182,14 +2182,8 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // block or `Mixed` stayer run into `StaySetPart.kept`. 52 of the 64 pins verify;
         // the 6 `fr11_wj2_udir_*` pins narrow to `I_requires`, 3 inline-child pins narrow
         // to `stay_target_no_unit`, and 3 wildcard pins narrow to `stay_target_wildcard`.)
-        // Review 220e N1 (closing commit): a `using enum` whose text stays (a macro
-        // writes it with a kept unit: WP-228's `using_enum` cases) is content-keyed
-        // (`#content:… legacy::<using_enum …>`): no `kept` line can name it, and verify
-        // counts it `direct` (stale by a keyed unit), with its using-shadows, which the
-        // planner does not keep either (N1, blocked on the policy binder:
-        // `stay_set_holds_a_kept_using_enum_and_its_shadows`). A case to open, as for
-        // a using-directive.
-        "using_enum_unkept" => (P1, "P1: stale: a `using enum` that stays is in no kept list"),
+        // `using_enum_unkept` (3 pins) was retired by WP-625: a `using enum` whose text
+        // stays is exported with the names it introduces. The 3 pins verify.
         // WP-228 N-2 (main's `render_wp228_global_using_overload_split`, joining this
         // target in the closing commit's merge): `using ::legacy::inner::f;` whose
         // overloads split across the rule (`stay f(int)` or `stay f(long)`): the image
@@ -8255,8 +8249,11 @@ fn spans_of(r: &Done, rel: &str) -> BTreeMap<(u64, u64), BTreeSet<Digest>> {
             }
             if let Some(pl) = blob.row(FACT_KIND_MEMBERS) {
                 for op in MembersFact::from_bytes(pl).unwrap().openings {
-                    for u in op.members {
-                        m.entry((u.lo, u.hi)).or_default().insert(u.key);
+                    let unnamed = op.unnamed.iter().map(|u| (u.lo, u.hi, u.key));
+                    for (lo, hi, key) in
+                        op.members.iter().map(|u| (u.lo, u.hi, u.key)).chain(unnamed)
+                    {
+                        m.entry((lo, hi)).or_default().insert(key);
                     }
                 }
             }
@@ -10120,32 +10117,25 @@ fn stay_of_a_using_declaration_keeps_its_shadow() {
     }
 }
 
-/// Review 220e N1 (class: E1 is unmet for a declaration kind). A `using enum` has no key
-/// of its own (content-keyed), but each of its using-shadows (the enumerators it brings
-/// into `legacy`) is a unit `slip units` lists, whose text is the `using enum`'s. When a
-/// macro writes `struct K` and the `using enum` at one span (or a foreign declaration
-/// holds both), `stay legacy::K` keeps the span, so the shadows' text stays, and
-/// contract E1 (`spec/migrate.md` §5.2) puts their keys in `kept`. Today the planner
-/// keeps `K` alone and verify finds the shadows `stale … left` (a right image rejected,
-/// fail closed). Writing the shadows' rows (as for a using-declaration) is the fix, but
-/// a block the fold refuses then pins each shadow as `stay legacy::<enumerator>`, which
-/// the policy binder does not bind ("names no entity", `relocate_refusals` `open1`,
-/// `open3`, `sf_d1`): blocked on the binder (ledger row 73, or a Kiln designator for a
-/// using-shadow). The `using enum` itself would stay `stale` (`using_enum_unkept`).
+/// Review 220e N1, closed by WP-625. No `stay` entry names a `using enum` (it is
+/// content-keyed) or a name it introduces into `legacy` (ledger row 73), so they are
+/// unnamed units of the block, which stay where their text stays. When a macro writes
+/// `struct K` and the `using enum` at one span (or a foreign declaration holds both),
+/// `stay legacy::K` keeps the span, and contract E1 (`spec/migrate.md` §5.2) puts the
+/// declaration and each name in `kept`; verify found them `stale … left` before.
+/// The block stays whole, `h` too, as before: no run covers a text of two units.
 /// Variants: a scoped and an unscoped enumeration, one in another namespace, a foreign
 /// declaration. clang 19 compiles each pre and right post image.
 #[test]
-#[ignore = "blocked: a refused block's pin of a using-enum shadow names no entity \
-            (policy binder, ledger row 73); review 220e N1"]
 fn stay_set_holds_a_kept_using_enum_and_its_shadows() {
     kept_with_k(&[
-        ("e220_using_enum_macro", "#define DECLS {k} using enum ::dep_ns::E;\nDECLS\n", 2, true),
-        ("e220_ue_macro_unscoped", "#define DECLS {k} using enum ::dep_ns::F;\nDECLS\n", 2, true),
-        ("e220_ue_macro_other_ns", "#define DECLS {k} using enum ::other::G;\nDECLS\n", 1, true),
+        ("e220_using_enum_macro", "#define DECLS {k} using enum ::dep_ns::E;\nDECLS\n", 3, false),
+        ("e220_ue_macro_unscoped", "#define DECLS {k} using enum ::dep_ns::F;\nDECLS\n", 3, false),
+        ("e220_ue_macro_other_ns", "#define DECLS {k} using enum ::other::G;\nDECLS\n", 2, false),
         (
             "e220_ue_foreign",
             "#include \"begin.h\"\n{k}\nusing enum ::dep_ns::E;\n#include \"end.h\"\n",
-            2,
+            3,
             false,
         ),
     ]);

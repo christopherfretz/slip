@@ -1086,6 +1086,47 @@ fn survey_store_same_key_reuses() {
     assert_eq!(map_runs(&store, &plan), runs);
 }
 
+/// Publishes each fact blob of the shard as one of format 1.
+fn facts_of_format_1(shard: &mut Shard, store: &Store) {
+    for id in &mut shard.facts.as_mut().expect("shard facts").blobs {
+        let mut bytes = fs::read(store.blob_path(id)).unwrap();
+        assert_eq!(u64::from(bytes[0]), slip_model::migrate::FACT_BLOB_FORMAT);
+        bytes[0] = 1;
+        *id = store.publish_blob(&bytes).unwrap();
+    }
+    shard.facts.as_mut().unwrap().blobs.sort();
+}
+
+/// WP-625 (`spec/migrate.md` §2.1): fact blob format 2 says that a block has a `using
+/// enum`. A store of an older binary, whose facts say nothing of one, is mapped again;
+/// a shard under this binary's own key whose blobs have format 1 is refused, with what
+/// to do, and never read as having no such declaration.
+#[test]
+fn survey_store_of_fact_format_1_is_mapped_again_or_refused() {
+    let t = KeyTree::new("key-format", &["a", "b"]);
+    let store = t.store("store");
+    let seed = t.report(&store, &[]);
+    let (plan, observers) = plan_of(&store);
+    for (o, _) in &observers {
+        edit_shard(&store, &plan, o, |s, st| {
+            facts_of_format_1(s, st);
+            restamp_other_tool(s);
+        });
+    }
+    let runs = map_runs(&store, &plan);
+    assert_eq!(t.report(&store, &[]), seed, "an older binary's store");
+    assert_eq!(map_runs(&store, &plan), runs + 1, "round 0 was mapped again");
+
+    for (o, _) in &observers {
+        edit_shard(&store, &plan, o, facts_of_format_1);
+    }
+    let (code, out, err) = run_slip(&t.args(&store, &[]));
+    assert_ne!(code, 0, "{out}");
+    let why = "fact blob format other than the one this binary reads (another slip binary \
+               wrote the store; run again with an empty --store)";
+    assert!(err.contains(why), "{err}");
+}
+
 /// Design 254r2 §1.2: `survey.<plan>.meta` is never read. Absent, in fix round 2's
 /// format with a matching digest, or garbage: the same behaviour (a store whose
 /// shards another binary made is mapped again; one of this binary's is reused), and

@@ -721,6 +721,18 @@ impl<'u> World<'u> {
         None
     }
 
+    /// The path of the file with the root opening whose plan places `d`.
+    pub(super) fn root_path<'f>(
+        &self,
+        sm: &SourceManager,
+        files: &'f mut FileCache<'_>,
+        d: DeclId,
+    ) -> Option<&'f [u8]> {
+        let root = self.root_of(d)?;
+        let (file, _) = sm.offset_of(self.ast.decls.get(root).loc())?;
+        files.path(file)
+    }
+
     /// The opening that holds `d` lexically (`d` itself for an opening), past
     /// linkage and `export` blocks, classes, functions and enumerations; `None` when
     /// the chain reaches the translation unit first.

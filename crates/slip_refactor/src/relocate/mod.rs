@@ -295,8 +295,14 @@ pub fn extract_with_declarations(
     }
     let mut written_units = HashSet::new();
     for (file, fact) in mem_rows {
-        let members = fact.openings.iter().flat_map(|op| op.members.iter().map(|m| m.key));
-        written_units.extend(members.chain(fact.outside.iter().copied()));
+        for opening in &fact.openings {
+            written_units.extend(opening.members.iter().map(|m| m.key));
+            // An introduced name is no member, so an owned `using enum` does not make
+            // a dependency's `using E::a;` a unit the fold can keep.
+            let unnamed = opening.unnamed.iter().filter(|u| !u.introduced());
+            written_units.extend(unnamed.map(|u| u.unit_id(&file)));
+        }
+        written_units.extend(&fact.outside);
         by_file.entry(file).or_default().push(fact.into_row());
     }
     for (file, fact) in pri_rows {

@@ -389,34 +389,39 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
 #[allow(clippy::too_many_lines, reason = "one guard per reader rule, listed together")]
 #[test]
 fn fact_blob_and_payload_reader_guards() {
-    // Unsupported format version.
-    let mut e = Encoder::new();
-    e.uv(2).bytes(b"/src/a.h").count(1).uv(8).bytes(b"x");
-    assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::UnsupportedVersion);
+    // Another format version. A blob of format 1 says nothing of a `using enum` in an
+    // opening (WP-625, `spec/migrate.md` §2.1), so it is not read as having none.
+    for other in [1, FACT_BLOB_FORMAT + 1] {
+        let mut e = Encoder::new();
+        e.uv(other).bytes(b"/src/a.h").count(1).uv(8).bytes(b"x");
+        let err = FactBlob::from_bytes(e.as_bytes()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::UnsupportedVersion, "{other}");
+        assert!(err.to_string().contains("run again with an empty --store"), "{err}");
+    }
 
     // Relative path rejected.
     let mut e = Encoder::new();
-    e.uv(1).bytes(b"rel/a.h").count(1).uv(8).bytes(b"x");
+    e.uv(FACT_BLOB_FORMAT).bytes(b"rel/a.h").count(1).uv(8).bytes(b"x");
     assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
 
     // Empty rows rejected.
     let mut e = Encoder::new();
-    e.uv(1).bytes(b"/src/a.h").count(0);
+    e.uv(FACT_BLOB_FORMAT).bytes(b"/src/a.h").count(0);
     assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
 
     // Kind 0 rejected.
     let mut e = Encoder::new();
-    e.uv(1).bytes(b"/src/a.h").count(1).uv(0).bytes(b"x");
+    e.uv(FACT_BLOB_FORMAT).bytes(b"/src/a.h").count(1).uv(0).bytes(b"x");
     assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
 
     // Non-ascending rows rejected.
     let mut e = Encoder::new();
-    e.uv(1).bytes(b"/src/a.h").count(2).uv(9).bytes(b"a").uv(8).bytes(b"b");
+    e.uv(FACT_BLOB_FORMAT).bytes(b"/src/a.h").count(2).uv(9).bytes(b"a").uv(8).bytes(b"b");
     assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
 
     // The physical-friend annotation uses the same validated wire payload as primaries.
     let mut e = Encoder::new();
-    e.uv(1).bytes(b"/src/a.h").count(1).uv(FACT_KIND_PHYSICAL_FRIENDS).bytes(&[0]);
+    e.uv(FACT_BLOB_FORMAT).bytes(b"/src/a.h").count(1).uv(FACT_KIND_PHYSICAL_FRIENDS).bytes(&[0]);
     assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
 
     // OwnershipFact: empty, unsorted, invalid bool, empty name, overlapping entities & local.
@@ -1417,7 +1422,11 @@ fn lookup_holds_round_trip_and_reader_guards() {
     let mut bad_payload = Encoder::new();
     bad_payload.count(0);
     let mut e = Encoder::new();
-    e.uv(1).bytes(b"/src/a.h").count(1).uv(FACT_KIND_LOOKUP_HOLDS).bytes(bad_payload.as_bytes());
+    e.uv(FACT_BLOB_FORMAT)
+        .bytes(b"/src/a.h")
+        .count(1)
+        .uv(FACT_KIND_LOOKUP_HOLDS)
+        .bytes(bad_payload.as_bytes());
     assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
 }
 
@@ -1445,7 +1454,7 @@ fn ordinary_lookup_accepts_only_single_direct_dependent_routes() {
         let row = fact.into_ordinary_lookup_row();
         assert_eq!(row.kind, FACT_KIND_ORDINARY_LOOKUP);
         let mut e = Encoder::new();
-        e.uv(1).bytes(b"/src/a.h").count(1).uv(row.kind).bytes(&row.payload);
+        e.uv(FACT_BLOB_FORMAT).bytes(b"/src/a.h").count(1).uv(row.kind).bytes(&row.payload);
         let decoded = FactBlob::from_bytes(e.as_bytes());
         if accepted {
             assert_eq!(decoded.unwrap().row(row.kind), Some(row.payload.as_slice()));
@@ -2039,7 +2048,11 @@ fn destination_fact_and_extension_round_trip_and_guards() {
     let mut bad = Encoder::new();
     bad.count(1).uv(1).uv(9).uv(0).str("namespace").count(0);
     let mut e = Encoder::new();
-    e.uv(1).bytes(b"/src/a.h").count(1).uv(FACT_KIND_DESTINATION).bytes(bad.as_bytes());
+    e.uv(FACT_BLOB_FORMAT)
+        .bytes(b"/src/a.h")
+        .count(1)
+        .uv(FACT_KIND_DESTINATION)
+        .bytes(bad.as_bytes());
     assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
 
     // Fact guards: empty, depth 0, unknown kind, empty description, not ascending, trailing bytes.
@@ -2560,12 +2573,12 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
         MembersFact::from_bytes(&u_bytes[..u_bytes.len() - 4]).unwrap_err().kind,
         ErrorKind::Truncated
     );
-    // Design 232r §6.2: an unnamed unit's flags byte with a bit above 1 set is
+    // Design 232r §6.2: an unnamed unit's flags byte with a bit above 3 set is
     // malformed (the last unit's flags byte precedes `outside`'s count), and two units
     // equal in `(lo, hi, key)` are malformed whatever their flags.
     let flags_byte = u_bytes.len() - 2;
     assert_eq!(u_bytes[flags_byte], UnnamedUnit::TU_LOCAL);
-    for bad in [4u8, 0x80, 0xff] {
+    for bad in [16u8, 0x80, 0xff] {
         let mut b = u_bytes.clone();
         b[flags_byte] = bad;
         assert_eq!(MembersFact::from_bytes(&b).unwrap_err().kind, ErrorKind::Malformed, "{bad}");
@@ -2577,8 +2590,8 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
             ..op(Some((10, 16)))
         }],
     };
-    assert!(bad_unit(4).validate().is_err());
-    bad_unit(3).validate().unwrap();
+    assert!(bad_unit(16).validate().is_err());
+    bad_unit(15).validate().unwrap();
     let twice = MembersFact {
         outside: Vec::new(),
         openings: vec![NamespaceOpening {

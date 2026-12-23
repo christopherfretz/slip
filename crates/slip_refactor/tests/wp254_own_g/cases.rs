@@ -692,8 +692,8 @@ struct Differential {
 /// `a(header)` as `a.cpp`. The rebuilt image is checked by clang and (verify target)
 /// `slip verify`; the owned twin, the reference the key sets are compared with, by clang
 /// only, and every opening of the owned header stays. (The owned twin's verify verdict is
-/// the owned path's, outside WP-254: `not_verified` by the known classes
-/// `using_enum_unkept` (ledger row 73) and `c_linkage_stayer`, and by the TU-local
+/// the owned path's, outside WP-254: `not_verified` by the known class
+/// `c_linkage_stayer`, and by the TU-local
 /// using-shadow exported to `kept` by its scoped key, a pre-existing owned-path defect
 /// reported with fix round 2.)
 fn differential(tag: &str, k_text: &str, a: &dyn Fn(&str) -> String) -> (Done, Done, Differential) {
@@ -790,8 +790,6 @@ fn names(v: &[&str]) -> BTreeSet<String> {
 /// Class B differential (design 254r §3.2, §7.2): `254r-cxx/c12`'s header once as a
 /// rebuilt root and once as an owned opening whose units are all pinned gives the same
 /// `kept` and `local_kept` keys, except:
-/// - the `using enum`'s own content key and its two shadows, which only a rebuilt root
-///   writes (ledger row 73, `UsingEnumShadows::Written`);
 /// - `kc`, with C language linkage: in a rebuilt file it is read-only (P1, R2.2,
 ///   `c_linkage_in_rebuilt`), so only the owned side keeps it;
 /// - the using-declaration's shadow `o` in the unnamed namespace: both enumerate it, but
@@ -814,7 +812,7 @@ fn own_g_rebuilt_root_kept_equals_owned_all_stayers_kept() {
     assert_eq!(
         d,
         Differential {
-            only_rebuilt: vec!["legacy::KE".into(), "legacy::ka".into(), "legacy::kb".into()],
+            only_rebuilt: vec![],
             only_owned: names(&["<scoped> legacy::(anonymous namespace)::o", "legacy::kc()"]),
             local_only_rebuilt: vec!["legacy::(anonymous namespace)::o".into()],
         }
@@ -834,12 +832,12 @@ fn own_g_rebuilt_root_kept_equals_owned_all_stayers_kept() {
                 local_only_rebuilt: vec![],
             },
             "included" => Differential {
-                only_rebuilt: vec![format!("{q}::KE"), format!("{q}::ka"), format!("{q}::kb")],
+                only_rebuilt: vec![],
                 only_owned: names(&["legacy::kc()"]),
                 local_only_rebuilt: vec![],
             },
             _ => Differential {
-                only_rebuilt: vec![format!("{q}::KE"), format!("{q}::ka"), format!("{q}::kb")],
+                only_rebuilt: vec![],
                 only_owned: [
                     format!("<scoped> {q}::(anonymous namespace)::o"),
                     format!("{q}::kc()"),
@@ -875,11 +873,7 @@ fn own_g_rebuilt_root_kept_differential_variants() {
     assert_eq!(
         d,
         Differential {
-            only_rebuilt: vec![
-                "legacy::inner::KE".into(),
-                "legacy::inner::ka".into(),
-                "legacy::inner::kb".into()
-            ],
+            only_rebuilt: vec![],
             only_owned: names(&[
                 "<scoped> legacy::inner::(anonymous namespace)::o",
                 "legacy::inner::kc()"
@@ -903,7 +897,7 @@ fn own_g_rebuilt_root_kept_differential_variants() {
     assert_eq!(
         d,
         Differential {
-            only_rebuilt: vec!["legacy::KE".into(), "legacy::ka".into(), "legacy::kb".into()],
+            only_rebuilt: vec![],
             only_owned: names(&["<scoped> legacy::(anonymous namespace)::o", "legacy::kc()"]),
             local_only_rebuilt: vec!["legacy::(anonymous namespace)::o".into()],
         },
@@ -929,12 +923,9 @@ fn own_g_rebuilt_root_kept_differential_variants() {
             only_owned: names(&[
                 "<scoped> legacy::(anonymous namespace)::(anonymous namespace)::o"
             ]),
-            // TU-local here: the `using enum`'s units are `local_kept`.
+            // TU-local here: the `using enum`'s units are `local_kept` on both sides.
             local_only_rebuilt: vec![
-                "legacy::(anonymous namespace)::(anonymous namespace)::o".into(),
-                "legacy::(anonymous namespace)::KE".into(),
-                "legacy::(anonymous namespace)::ka".into(),
-                "legacy::(anonymous namespace)::kb".into(),
+                "legacy::(anonymous namespace)::(anonymous namespace)::o".into()
             ],
         },
         "unnamed namespace"

@@ -43,7 +43,7 @@ pub const CONSULT_ROOT_EXT_TAG: &str = "slip.migrate.consult.root_ext.v1";
 // Fact blob format and built-in fact kinds (spec/migrate.md §2)
 
 /// The encoding format version of a [`FactBlob`].
-pub const FACT_BLOB_FORMAT: u64 = 1;
+pub const FACT_BLOB_FORMAT: u64 = 2;
 /// The encoding format version of each basis part blob.
 pub const BASIS_PART_FORMAT: u64 = 1;
 
@@ -858,6 +858,10 @@ pub fn normalise_signature(text: &str) -> String {
 // ---------------------------------------------------------------------------
 // FactBlob and built-in fact payloads (spec/migrate.md §2)
 
+/// Why a blob of another [`FACT_BLOB_FORMAT`] is refused, and what to do.
+const OTHER_FORMAT: &str = "fact blob format other than the one this binary reads (another \
+     slip binary wrote the store; run again with an empty --store)";
+
 /// One typed fact row inside a [`FactBlob`] or [`FileBasisPart`].
 ///
 /// Built-in fact kinds `1..=5` are defined in this module; later packages add
@@ -873,7 +877,7 @@ pub struct FactRow {
 /// Content-addressed per-file raw facts blob (`spec/migrate.md` §2).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FactBlob {
-    /// Must be [`FACT_BLOB_FORMAT`] (1).
+    /// Must be [`FACT_BLOB_FORMAT`].
     pub format: u64,
     /// Canonical path of the file these facts come from ([`is_file_path`]).
     pub file: Vec<u8>,
@@ -898,7 +902,7 @@ impl FactBlob {
     /// Validates the blob header, row ordering, and every built-in row payload.
     pub fn validate(&self) -> Result<(), String> {
         if self.format != FACT_BLOB_FORMAT {
-            return Err(format!("format: unsupported FactBlob format {}", self.format));
+            return Err(format!("format {}: {OTHER_FORMAT}", self.format));
         }
         if !is_file_path(&self.file) {
             return Err("file: not a canonical file path".to_owned());
@@ -940,11 +944,7 @@ impl FactBlob {
         let fmt_at = d.offset();
         let format = d.uv()?;
         if format != FACT_BLOB_FORMAT {
-            return Err(Error::new(
-                ErrorKind::UnsupportedVersion,
-                fmt_at,
-                "unsupported FactBlob format",
-            ));
+            return Err(Error::new(ErrorKind::UnsupportedVersion, fmt_at, OTHER_FORMAT));
         }
         let file_at = d.offset();
         let file = d.bytes()?.to_vec();
@@ -1530,7 +1530,8 @@ pub struct MemberUnit {
 
 /// One keyed unit of an opening that is never a stayer by itself (`09` M6; WP-232,
 /// design 232r §3.1): a namespace-scope using-directive, `static_assert`, file-scope
-/// `asm`, consteval block, or the unnamed object of an anonymous union.
+/// `asm`, consteval block, `using enum` or a name one introduces (WP-625), or the
+/// unnamed object of an anonymous union.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct UnnamedUnit {
     /// File byte offset of the start of the member span that writes it.
@@ -1540,7 +1541,8 @@ pub struct UnnamedUnit {
     /// The unit's raw pre-image `KeyId` (for a TU-local unit, before
     /// `local_unit_key(key, file)` scopes it by this blob's file).
     pub key: Digest,
-    /// [`UnnamedUnit::USING_DIRECTIVE`] | [`UnnamedUnit::TU_LOCAL`]; bits 2..7 zero.
+    /// [`UnnamedUnit::USING_DIRECTIVE`] | [`UnnamedUnit::TU_LOCAL`] |
+    /// [`UnnamedUnit::USING_ENUM`] | [`UnnamedUnit::INTRODUCED`]; bits 4..7 zero.
     pub flags: u8,
 }
 
@@ -1550,8 +1552,14 @@ impl UnnamedUnit {
     /// Bit 1: `slip_digest::query::is_tu_local` of the unit: its unit id is
     /// `local_unit_key(key, file)`, `file` this blob's file.
     pub const TU_LOCAL: u8 = 2;
+    /// Bit 2: a `using enum` (WP-625).
+    pub const USING_ENUM: u8 = 4;
+    /// Bit 3: a name that a `using enum` introduces (WP-625). `using E::a;` declares a
+    /// unit of the same key, so this one names no text to keep.
+    pub const INTRODUCED: u8 = 8;
     /// Every flag bit defined; any other bit set is malformed.
-    pub const KNOWN: u8 = Self::USING_DIRECTIVE | Self::TU_LOCAL;
+    pub const KNOWN: u8 =
+        Self::USING_DIRECTIVE | Self::TU_LOCAL | Self::USING_ENUM | Self::INTRODUCED;
 
     /// Whether Kiln's declaration kind is a using-directive.
     #[must_use]
@@ -1563,6 +1571,25 @@ impl UnnamedUnit {
     #[must_use]
     pub fn tu_local(&self) -> bool {
         self.flags & Self::TU_LOCAL != 0
+    }
+
+    /// The unit's id in `file`'s blob (design 232r §3.1): its key, or
+    /// `local_unit_key(key, file)` when it is TU-local.
+    #[must_use]
+    pub fn unit_id(&self, file: &[u8]) -> Digest {
+        if self.tu_local() { local_unit_key(&self.key, file) } else { self.key }
+    }
+
+    /// Whether the unit is a name that a `using enum` introduces.
+    #[must_use]
+    pub fn introduced(&self) -> bool {
+        self.flags & Self::INTRODUCED != 0
+    }
+
+    /// Whether the unit is a `using enum` or a name one introduces.
+    #[must_use]
+    pub fn of_using_enum(&self) -> bool {
+        self.flags & (Self::USING_ENUM | Self::INTRODUCED) != 0
     }
 }
 
@@ -1769,7 +1796,7 @@ impl MembersFact {
                     );
                 }
                 if u.flags & !UnnamedUnit::KNOWN != 0 {
-                    return Err("NamespaceOpening unnamed unit flags have a bit above 1 set");
+                    return Err("NamespaceOpening unnamed unit flags have a bit above 3 set");
                 }
                 if j > 0 && unnamed_order(&op.unnamed[j - 1]) >= unnamed_order(u) {
                     return Err("NamespaceOpening unnamed units are not strictly ascending");
@@ -1996,7 +2023,7 @@ impl MembersFact {
                     if flags & !UnnamedUnit::KNOWN != 0 {
                         return Err(malformed(
                             flags_at,
-                            "NamespaceOpening unnamed unit flags have a bit above 1 set",
+                            "NamespaceOpening unnamed unit flags have a bit above 3 set",
                         ));
                     }
                     let unit = UnnamedUnit { lo, hi, key, flags };

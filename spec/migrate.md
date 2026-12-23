@@ -64,7 +64,7 @@ the store and must not rewrite an existing blob. A reader must verify
 ### 2.1 Binary encoding
 
 ```
-FactBlob := format: uv              must be 1 (FACT_BLOB_FORMAT)
+FactBlob := format: uv              must be 2 (FACT_BLOB_FORMAT)
             file:   path            canonical absolute file path (is_file_path)
             rows:   list<FactRow>   non-empty; strictly ascending by `kind`
 
@@ -76,7 +76,7 @@ Invariants checked by `FactBlob::from_bytes` and `FactBlob::validate`:
 
 | # | Rule | Error kind |
 |---|---|---|
-| 1 | `format == 1` | `UnsupportedVersion` |
+| 1 | `format == 2` | `UnsupportedVersion` |
 | 2 | `file` is a canonical file path (`is_file_path`) | `Malformed` |
 | 3 | `rows` is non-empty | `Malformed` |
 | 4 | Every `row.kind >= 1` | `Malformed` |
@@ -85,8 +85,15 @@ Invariants checked by `FactBlob::from_bytes` and `FactBlob::validate`:
 | 7 | For other kinds (`8..=15`, `30..=31` and `>= 37`), `row.payload` is accepted verbatim | — |
 
 Rule 7 guarantees forward extensibility: later packages add new fact kinds in
-the same shard section and the same `FactBlob` format (`format = 1`) with no
-version change to existing blobs.
+the same shard section and the same `FactBlob` format with no version change to
+existing blobs.
+
+Format 2 (WP-625) says of an owned opening's `using enum` that it is there (kind 3,
+`unnamed` flags bits 2 and 3). A blob of format 1 has no such row whether the block has
+a `using enum` or not, so it is refused, never read as having none. A shard that
+another binary made is mapped again (`survey_key`), so its blobs are not read; where a
+blob of another format is read all the same, the error says to run again with an empty
+`--store`. The notes below that name format 1 tell the history of that format.
 
 Kind 32 (WP-193 fix round 2) rides rule 7 by design: a reader older than it
 accepts the row verbatim and ignores it, so it neither fails on a blob that
@@ -466,7 +473,8 @@ NamespaceOpening := namespace_path:    list<bytes>     non-empty; components non
 
 MemberUnit    := lo: uv, hi: uv, key: digest           body_lo <= lo < hi <= body_hi
 UnnamedUnit   := lo: uv, hi: uv, key: digest, flags: u8   body_lo <= lo < hi <= body_hi
-                                                          bit 0 `using_directive`; bit 1 `tu_local`; bits 2..7 zero (malformed otherwise)
+                                                          bit 0 `using_directive`; bit 1 `tu_local`; bit 2 `using_enum`;
+                                                          bit 3 `introduced`; bits 4..7 zero (malformed otherwise)
 UnkeyedUnit   := lo: uv, hi: uv, name: str, cause: str body_lo <= lo < hi <= body_hi; name non-empty
 MemberPlacement := lo: uv, hi: uv, flags: u8          body_lo <= lo < hi <= body_hi
                                                       bit 0 `paste_before`; bit 1 `paste_after`; bits 2..7 zero
@@ -502,9 +510,12 @@ reading guard). A blob written before the field has bit 2 clear.
 
 `unnamed` (WP-232): the keyed units of the opening that are never stayers by
 themselves (`09` M6): a namespace-scope using-directive, `static_assert`,
-file-scope `asm`, consteval block, and the unnamed object of an anonymous union.
-`key` is the unit's `KeyId` (`Keys::content_key_id` for the first four, the
-canonical record's object `Keys::key_id` for the last). `tu_local` is
+file-scope `asm`, consteval block, `using enum` (`using_enum`, WP-625), each name
+that a `using enum` introduces (`introduced`, its using-shadow, at the span of the
+declaration), and the unnamed object of an anonymous union.
+`key` is the unit's `KeyId` (`Keys::content_key_id` for the first five, the
+canonical record's object `Keys::key_id` for the last, the shadow's own for an
+introduced name). `tu_local` is
 `query::is_tu_local` of the unit; its unit id is then `local_unit_key(key,
 file)` with `file` this blob's file (`model.md` §3.1), and the extract fails
 closed (`unit_unknown`) when `unit_id_of` scopes it by another file.
@@ -517,10 +528,21 @@ in a `StayerRun` of a `Mixed` block that is not refused. A staying unit is
 exported: to `StaySetPart.kept` by key, or to `local_kept` by (key, file) when
 `tu_local`.
 
+**A pin of the text (WP-625).** A refused name in the text of a namespace-scope
+`using enum` or `static_assert` that pins no other unit pins the declaration by its
+unit id, the holder a class or a function would be; and a frozen file that finds an
+enumerator through a `using enum` names the declaration (kind 29, S8b). An unnamed unit
+in the stay set is a member unit at its span, in every block that has a copy, so its
+text stays and what surrounds it moves: the `Unrecognised` barrier of a declaration
+that is no unit goes, unless a macro writes the text or a unit with no key is at the
+same span. An introduced name is never one by itself: `using E::a;` declares a unit of
+the same key, and where that one stays the `using enum` beside it is free.
+
 **Collision (design 232r §5.5).** Two units of one unit id, one staying and
 one moving: the fold fails with `FoldError::ContentKeySplit`, naming the unit id
 and the file and offset of a staying and of a moving copy (the first of each,
-for the smallest colliding id). Verify maps a key to one side, so both cannot be
+for the smallest colliding id). A `using enum` and an introduced name are excepted: such
+an id is in no kept list, as before WP-625, and the run goes on. Verify maps a key to one side, so both cannot be
 declared; and a pin or a kept root reaches other roots through the stay fixed
 point, where it can change a using-directive's side, and no record lists what
 later blocks of its namespace find through it. So the fold settles no
@@ -1886,8 +1908,8 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    means is the block renderer's question when it must split the opening, not
    an ownership question. The units of a **rebuilt root** are enumerated by the
    one derivation of a member's units (`members.rs::member_units`), as an owned
-   opening's are, with one named difference: a `using enum`'s own content key and its shadows are written for a
-   rebuilt root (ledger row 73). The kept export decides nothing about a key:
+   opening's are, with one named difference: the names a `using enum` introduces are units like any
+   other's in a rebuilt root, and unnamed units in an owned opening (§2.2, `unnamed`; ledger row 73). The kept export decides nothing about a key:
    every stayer whose text stays and that is not a dependency in every observer
    is exported to `StaySetPart.kept` / `local_kept`, a rebuilt root's as an owned
    block's (a non-unit key such as a member specialisation included, which
@@ -2081,13 +2103,7 @@ verify counts it `direct` (stale, `spec/verify.md` §9.2) and the run is
 the unnamed object of a namespace-scope anonymous union that stays
 (`anonymous_union_object`, keyed `legacy::(unnamed)`); a using-directive
 that stays, in a block a keyless unit holds or written by a macro with a
-kept unit (`using_directive_unkept`, keyed `legacy::(unnamed)`); and a
-`using enum` that stays (`using_enum_unkept`): it is content-keyed
-(`legacy::<using_enum …>`, so no `kept` line can name it), and its
-using-shadows are not kept either, since the fold's pin for a shadow,
-`stay legacy::<enumerator>`, binds no entity today (review 220e N1;
-`stay_set_holds_a_kept_using_enum_and_its_shadows`, ignored until the
-binder takes it); and a two-view migration that moves a class template
+kept unit (`using_directive_unkept`, keyed `legacy::(unnamed)`); and a two-view migration that moves a class template
 carrying an unresolved `FriendFormKind::Specialization` row while a staying
 old-root dependency retains a losing candidate (e.g. a `requires false`
 overload), where `verify` over-refuses because the unresolved row compares
@@ -3158,9 +3174,10 @@ lookup into shard section 41 (`consulted`):
   digest names (a namespace alias, a using-declaration, a C-linkage function)
   is recorded too, so `stay legacy::L` names the alias `L`. Only owned units
   are recorded (a read-only one would add an S1 stay). A using-directive, a
-  `static_assert`, an access specifier and an empty declaration are not
-  units, and `using enum` has no unit key: none is ever pinned, nor is a
-  shadow a `using enum` introduces (WP-580).
+  `static_assert`, an access specifier, an empty declaration and a `using enum`
+  are not units a `stay` entry can name, and a shadow a `using enum` introduces is
+  never pinned (WP-580). A `using enum` or `static_assert` whose own text is refused
+  is pinned by its unit id (§2.2, `unnamed`; WP-625).
 - **No user CLI caller before WP-194 (N-D2):** `plan_unit` must not get a user
   CLI caller until WP-194's wraps land. Until WP-252 a `Mixed` block was renamed
   whole (the rename half of M3), which moved a closure holder WP-175 ties to a

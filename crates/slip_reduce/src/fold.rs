@@ -848,12 +848,6 @@ struct PendingFile<'a> {
     extensions: Vec<FactRow>,
 }
 
-/// The unit id of an unnamed unit of `file`'s blob (design 232r §3.1): its key, or
-/// `local_unit_key(key, file)` when it is TU-local.
-fn unnamed_unit_id(u: &UnnamedUnit, file: &[u8]) -> Digest {
-    if u.tu_local() { local_unit_key(&u.key, file) } else { u.key }
-}
-
 /// Whether an unnamed unit of `op` stays: its text stays, in an `AllStayers` root or in a
 /// stayer run of its `Mixed` opening that is not refused (`spec/migrate.md` §2.2). Its
 /// side is positional; it has no stay reason of its own.
@@ -881,6 +875,43 @@ impl ContentKeyCollision {
     }
 }
 
+/// Makes each unnamed unit of a block that `stays` a member unit at its span, in every
+/// block that has a copy (WP-625). Its reason is a pin's (S6) or a frozen reader's (S8).
+/// A name that a `using enum` introduces is never one: in the stay set, its key is that
+/// of a `using E::a;`, and the `using enum` beside it is free. The barrier at its span
+/// said only that no unit has the text; it stays for text that a macro writes and for a
+/// unit with no key at the same span.
+fn pin_unnamed_units(
+    blocks_by_file: &mut BTreeMap<Vec<u8>, BTreeMap<u64, BlockAcc>>,
+    stays: &dyn Fn(&Digest) -> bool,
+    member_units: &mut HashSet<Digest>,
+    scoped_to_local: &mut BTreeMap<Digest, (Digest, Vec<u8>)>,
+) {
+    let mut pinned = Vec::new();
+    for (file, blocks) in blocks_by_file {
+        for acc in blocks.values_mut() {
+            for u in &acc.unnamed {
+                let key = u.unit_id(file);
+                if u.introduced() || !stays(&key) {
+                    continue;
+                }
+                acc.members.insert(MemberUnit { lo: u.lo, hi: u.hi, key });
+                let barrier = |kind| MemberBarrier { lo: u.lo, hi: u.hi, kind };
+                let own_text = !acc.barriers.contains(&barrier(BarrierKind::MacroExpansion))
+                    && !acc.unkeyed.iter().any(|other| (other.lo, other.hi) == (u.lo, u.hi));
+                if own_text {
+                    acc.barriers.remove(&barrier(BarrierKind::Unrecognised));
+                }
+                pinned.push(key);
+                if u.tu_local() {
+                    scoped_to_local.entry(key).or_insert_with(|| (u.key, file.clone()));
+                }
+            }
+        }
+    }
+    member_units.extend(pinned);
+}
+
 /// Pass 5b (design 232r §5.5, the fallback): two copies of one unit id collide when one
 /// stays and one moves. Verify maps a key to one side, and no pin or kept root can be
 /// shown to leave every using-directive on its side (a pin spreads through the stay
@@ -894,8 +925,10 @@ fn unnamed_collisions(files: &[PendingFile<'_>]) -> Vec<ContentKeyCollision> {
     let mut moving: BTreeMap<Digest, (usize, u64)> = BTreeMap::new();
     for (fi, pf) in files.iter().enumerate() {
         for op in &pf.openings {
-            for u in &op.acc.unnamed {
-                let id = unnamed_unit_id(u, pf.file);
+            // WP-625: a copy of a `using enum` can move while another stays, as before;
+            // it is then in no kept list (Pass 5c).
+            for u in op.acc.unnamed.iter().filter(|u| !u.of_using_enum()) {
+                let id = u.unit_id(pf.file);
                 let side = if unnamed_stays(pf, op, u) { &mut staying } else { &mut moving };
                 side.entry(id).or_insert((fi, u.lo));
             }
@@ -912,6 +945,27 @@ fn unnamed_collisions(files: &[PendingFile<'_>]) -> Vec<ContentKeyCollision> {
             })
         })
         .collect()
+}
+
+/// The ids of the `using enum` units with a copy that stays and one that moves (WP-625),
+/// a `using E::a;` that moves counted as a copy of the introduced name. Verify maps a key
+/// to one side, so none is in the kept list; the run goes on, as it did when the fact had
+/// no such unit.
+fn split_enum_names(files: &[PendingFile<'_>], stays: &dyn Fn(&Digest) -> bool) -> HashSet<Digest> {
+    let openings = || files.iter().flat_map(|pf| pf.openings.iter().map(move |op| (pf, op)));
+    let (mut staying, mut moving) = (HashSet::new(), HashSet::new());
+    for (pf, op) in openings() {
+        for u in op.acc.unnamed.iter().filter(|u| u.of_using_enum()) {
+            let side = if unnamed_stays(pf, op, u) { &mut staying } else { &mut moving };
+            side.insert(u.unit_id(pf.file));
+        }
+    }
+    if !staying.is_empty() {
+        let members = openings().flat_map(|(_, op)| &op.acc.members).map(|m| m.key);
+        moving.extend(members.filter(|k| !stays(k)));
+    }
+    staying.retain(|id| moving.contains(id));
+    staying
 }
 
 /// Whether the round refuses: some opening of some file records a block refusal (its
@@ -2422,6 +2476,15 @@ fn fold_from_summary(
         });
     }
 
+    // WP-625: a content-keyed unit in the stay set (a pin on its own refused name) keeps
+    // its text, so it is a member there, as a stayer with a key of its own is.
+    pin_unnamed_units(
+        &mut blocks_by_file,
+        &|k| stay_set.contains_key(k),
+        &mut all_member_units,
+        &mut scoped_to_local,
+    );
+
     // Post-fixpoint `adl_hold` guard (`spec/migrate.md` §4.3, F1-ADL §3.3):
     // every `lookup_holds` row must have at least one live route; fail closed otherwise.
     // WP-407: an `h_reach` row whose function stays and whose bringers all move is
@@ -3437,6 +3500,8 @@ fn fold_from_summary(
         Vec::new()
     };
 
+    let split_names = split_enum_names(&pending_files, &|k| stay_set.contains_key(k));
+
     // Pass 5c: export the staying unnamed units (to `kept` by key, or to `local_kept` by
     // `(key, file)` when TU-local; design 232r §3.1), and build the `FileBasisPart`s.
     let mut macro_block_pins = BTreeMap::<_, BTreeSet<_>>::new();
@@ -3452,7 +3517,10 @@ fn fold_from_summary(
                 if !stays {
                     continue;
                 }
-                let id = unnamed_unit_id(u, pf.file);
+                let id = u.unit_id(pf.file);
+                if u.of_using_enum() && split_names.contains(&id) {
+                    continue;
+                }
                 entries_map.entry(id).or_insert_with(|| vec![StayReason::S7Primary]);
                 prov.entry((id, StayReason::S7Primary)).or_insert_with(|| Prov {
                     at: Some((pf.file.clone(), u.lo)),
@@ -4904,7 +4972,8 @@ fn compute_stayer_runs(
     for &(nlo, nhi) in nested_spans {
         obstacle(nlo, nhi);
     }
-    for u in &acc.unnamed {
+    // WP-625: a `using enum` between two stayers is text of their run, as before.
+    for u in acc.unnamed.iter().filter(|u| !u.of_using_enum()) {
         obstacle(u.lo, u.hi);
     }
     for u in &acc.unkeyed {
