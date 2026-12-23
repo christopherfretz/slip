@@ -137,8 +137,8 @@ fn objects_and_overlays_reach_every_compiler() {
     assert_eq!(proc::built(&path("linked")).status().unwrap().code(), Some(4), "the overlay");
 }
 
-/// Where the gate runs the tests, a host without the required GCC fails. The
-/// other GCC may be absent there too.
+/// Where the gate runs the tests, a host without one of the GCCs fails.
+/// Elsewhere it prints what it skips.
 #[test]
 fn a_missing_gcc_fails_where_nothing_may_be_skipped() {
     const CHILD: &str = "SLIP_WP648_NO_GCC";
@@ -148,12 +148,13 @@ fn a_missing_gcc_fails_where_nothing_may_be_skipped() {
     }
     let (dir, path) = (scratch("wp648-missing"), std::env::var_os("PATH").unwrap());
     for (gate, tools, ok, line) in [
-        (false, &[][..], true, "skipped: g++-14: not on PATH"),
-        (true, &[], false, "no g++-14 on PATH (SLIP_REQUIRE_ALL=1)"),
+        (false, &[][..], true, "skipped: g++-13: not on PATH"),
         // GCC looks for the assembler and the linker on PATH.
-        (true, &["g++-14", "as", "ld"], true, "skipped: g++-13: not on PATH"),
+        (false, &["g++-13", "as", "ld"], true, "skipped: g++-14: not on PATH"),
+        (true, &["g++-14", "as", "ld"], false, "no g++-13 on PATH (SLIP_REQUIRE_ALL=1)"),
+        (true, &["g++-13", "as", "ld"], false, "no g++-14 on PATH (SLIP_REQUIRE_ALL=1)"),
     ] {
-        let bin = dir.join(format!("bin-{gate}-{ok}"));
+        let bin = dir.join(format!("bin-{gate}-{}", tools.concat()));
         std::fs::create_dir(&bin).unwrap();
         let link = |to: &Path, name: &str| std::os::unix::fs::symlink(to, bin.join(name)).unwrap();
         link(Path::new(oracle::oracle().as_command_word()), "clang++-19");

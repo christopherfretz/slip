@@ -24,9 +24,8 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use super::{Subject, find_subject, isolated_command};
 
-/// The compilers beside Clang. The gate requires the second one.
-pub const GCCS: [&str; 2] = ["g++-13", REQUIRED];
-const REQUIRED: &str = "g++-14";
+/// The compilers beside Clang. The gate requires both.
+pub const GCCS: [&str; 2] = ["g++-13", "g++-14"];
 
 /// What a GCC did otherwise than Clang, in building or running one image.
 pub type Difference = (&'static str, String);
@@ -151,7 +150,7 @@ fn runs(gcc: &str) -> Option<&'static Subject> {
     let found = installed(gcc);
     if found.is_none() {
         let required = std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1");
-        assert!(!(required && gcc == REQUIRED), "no {gcc} on PATH (SLIP_REQUIRE_ALL=1)");
+        assert!(!required, "no {gcc} on PATH (SLIP_REQUIRE_ALL=1): install apt package {gcc}");
         println!("skipped: {gcc}: not on PATH");
     }
     found

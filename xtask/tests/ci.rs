@@ -1191,11 +1191,8 @@ fn wp240_preflight_fails_for_each_missing_prerequisite() {
             DropItem::NoGcc,
             &["libstdc++", "build-essential", "scripts/provision.sh --full"],
         ),
-        (
-            "no-g++-14",
-            DropItem::File("fake_bin/g++-14"),
-            &["`g++-14`", "scripts/provision.sh --full"],
-        ),
+        ("no-g++-13", DropItem::File("fake_bin/g++-13"), &["`g++-13`", "package: g++-13"]),
+        ("no-g++-14", DropItem::File("fake_bin/g++-14"), &["`g++-14`", "package: g++-14"]),
         (
             "no-patch",
             DropItem::File("fake_bin/patch"),
@@ -1396,7 +1393,7 @@ fn wp240_preflight_and_host_line_variants() {
     let step_env6 = ci::StepEnv::isolated(Some(empty_bin.into_os_string()));
     let info6 = ci::probe_host_with_cargo(host6.f.root(), host6.fake_cargo.as_os_str(), &step_env6);
     let failures = ci::check_preflight(&info6, &step_env6);
-    assert_eq!(failures.len(), 12, "all 12 prerequisites missing: {failures:#?}");
+    assert_eq!(failures.len(), 13, "all 13 prerequisites missing: {failures:#?}");
     let line = ci::format_host_line(&info6);
     assert!(
         line.contains("rustc=missing")
@@ -2593,7 +2590,7 @@ fn wp246_only_the_gate_environment_reaches_children() {
         "fake_bin/git",
         &format!("dump_env={}/probe-git.env\nexec={}\n", dumps.display(), git_sh.display()),
     );
-    for tool in ["g++-14", "patch", "df", "cmake", "make"] {
+    for tool in ["g++-13", "g++-14", "patch", "df", "cmake", "make"] {
         let _ = write_script(&env.f, &format!("fake_bin/{tool}"), "exit 0\n");
     }
     let python = xtask::corpus::find_tool("python3", std::env::var_os("PATH").as_deref()).unwrap();

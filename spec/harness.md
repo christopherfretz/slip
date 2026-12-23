@@ -151,8 +151,8 @@ nothing runs.
 - `preflight` checks every gate prerequisite before `lint` on full runs.
   Every `PATH` entry must be an absolute path (any relative or empty
   `PATH` entry fails closed so Kiln's toolchain selection cannot depend
-  on working directory), and `clang++-19`, `clang-19`, `g++-14`, `patch`,
-  `df`, `git`, `python3`, `cmake`, and `make` must be on `PATH`. The manifest
+  on working directory), and `clang++-19`, `clang-19`, `g++-13`, `g++-14`,
+  `patch`, `df`, `git`, `python3`, `cmake`, and `make` must be on `PATH`. The manifest
   lint requires Python 3.11 or later with its standard-library `tomllib`.
   Kiln's own
   host toolchain is queried by building `slip` with
@@ -189,8 +189,8 @@ nothing runs.
   failures are reported together (the identity check does not
   short-circuit), each naming both selections or the apt package(s) to
   install (`llvm-19`, `clang-19`, `libc++-19-dev`, `libc++abi-19-dev`,
-  `lld-19`, `build-essential`, `g++-14`, `patch`, `coreutils`, `git`,
-  `python3`, `cmake`, `make`, `scripts/provision.sh --full`).
+  `lld-19`, `build-essential`, `g++-13`, `g++-14`, `patch`, `coreutils`,
+  `git`, `python3`, `cmake`, `make`, `scripts/provision.sh --full`).
 - `lint` runs in-process over the repository root and prints its
   violations (§3), or `lint: <error>` when the files cannot be listed.
 - `fmt`, `clippy` and `test` run the commands of the table without `-p`,
