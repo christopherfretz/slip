@@ -2365,9 +2365,13 @@ namespace use_site { ENABLE() }
                 let why = spell(ask, keys, Rung::Written, Side::M, view).err().unwrap();
                 assert_eq!(why, Why::from(R::AdmitImageLookupFailed));
                 let target = Some((Side::M, view));
-                assert!(refused_spellings(ask, keys, target, why).is_some());
+                assert!(
+                    refused_spellings(ask, keys, target, PostReason::LookupRefused(why)).is_some()
+                );
                 ask.head = true;
-                assert!(refused_spellings(ask, keys, target, why).is_none());
+                assert!(
+                    refused_spellings(ask, keys, target, PostReason::LookupRefused(why)).is_none()
+                );
             },
         );
     }

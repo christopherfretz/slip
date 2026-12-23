@@ -168,7 +168,9 @@ pub fn plan_unit_with_census<L: BasisPartLoader>(
     // requalifier's claims are not a block plan's, WP-249), taken before the
     // requalifier's claims join it.
     let mut builder = MigrateClaimBuilder::new();
-    builder.site_ladders = judge_sites && site_ladders;
+    if judge_sites && site_ladders {
+        builder.enable_site_ladders();
+    }
     if census {
         builder.enable_chains();
     }

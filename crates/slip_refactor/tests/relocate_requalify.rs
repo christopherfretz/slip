@@ -29,7 +29,8 @@ use slip_refactor::relocate::blocks::{MigrateClaimBuilder, plan_blocks};
 use slip_refactor::relocate::requalify::rejected::{SPELL_NOTE, SpellRejected};
 use slip_refactor::relocate::requalify::{
     BodySite, Cause, ContestTally, Judge, JudgeAction, JudgeCertificate, JudgeRung, JudgeSite,
-    Proposal, RefusedRoot, RowClass, Side, World, census_unit, survey_unit, write_claims_declining,
+    PostReason, Proposal, RefusedRoot, RowClass, Side, World, census_unit, survey_unit,
+    write_claims_declining,
 };
 use slip_refactor::relocate::{BlobSink, extract_facts, publish_facts};
 
@@ -224,6 +225,50 @@ fn judge_sidecar_uses_exact_owned_plain_sites_without_changing_claims() {
     assert_eq!(keep.candidates[0].expected, exact.candidates[0].expected);
     let body = u32::try_from(SOURCE.rfind("legacy::v").unwrap()).unwrap();
     assert!(offered(body, body + 9).is_none());
+}
+
+/// WP-630. What a template's definition finds for a name that a specialization can look
+/// up again gives the judge something to try. The claim stays the refusal it is without
+/// a judge, with the same pins, and no candidate has the plan's certificate.
+#[test]
+fn wp630_definition_only_routes_offer_and_never_certify() {
+    const SOURCE: &str = "namespace legacy { struct B { int m() { return 4; } }; }\n\
+                          template <class T> struct A {};\n\
+                          template <class T> struct C : A<T>, legacy::B {\n\
+                          int g() { return this->legacy::B::m(); }\n};\n\
+                          template <class T> int f(T) {\n\
+                          struct L : legacy::B {} l;\nreturn l.legacy::B::m();\n}\n\
+                          template <class T> int h(T t) { return t.legacy::B::m(); }\n";
+    let c = Case {
+        name: "wp630-definition-only",
+        files: &[("a.cpp", SOURCE)],
+        readonly: None,
+        policy: "",
+        mains: &["a.cpp"],
+        patch_a: None,
+        from: "legacy",
+        rebuilt: None,
+        plants: &[],
+        wraps: Wraps::Wired,
+        whole: false,
+        decline: &[],
+    };
+    let mut seen = run_with_judge_sites(&c, true);
+    let claims = seen.pop().unwrap().claims.unwrap();
+    for (written, offered) in [("this->", true), ("l.", true), ("t.", false)] {
+        let at = SOURCE.find(&format!("{written}legacy::B::m")).unwrap() + written.len();
+        let site = u32::try_from(at).unwrap();
+        let site = claims.judge_sites.iter().find(|s| (s.lo, s.hi) == (site, site + 9));
+        assert_eq!(site.is_some(), offered, "{written}: {:#?}", claims.judge_sites);
+        let Some(site) = site else { continue };
+        assert_eq!(site.original, Stance::Refuse, "{written}");
+        let replaced = JudgeAction::Replace(b"acme::B".to_vec());
+        assert!(site.candidates.iter().any(|c| c.action == replaced), "{written}: {site:#?}");
+        for candidate in &site.candidates {
+            let judged = JudgeCertificate::Post(PostReason::DefinitionOnlyRoutes);
+            assert_eq!(candidate.check, judged, "{written}: {site:#?}");
+        }
+    }
 }
 
 impl Seen {
@@ -565,6 +610,7 @@ fn claims_of(
         write(&mut plain)?;
         assert!(plain.take_judge_sites().is_empty());
         b.enable_judge_sites();
+        b.enable_site_ladders();
         Some(plain.finish(transform))
     } else {
         None

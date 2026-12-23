@@ -3439,8 +3439,9 @@ mod tests {
 
     use slip_kiln::kiln::ast::ids::DeclId;
     use slip_kiln::kiln::ast::written_refs::{
-        FOUND_ADL, FoundDecl, QualPath, REF_DEPENDENT, ROUTES_COMPLETE, RefLookup, RefQualifier,
-        RefRole, Route, RouteKind, SpecRef, WrittenRef, WrittenRefs,
+        DefOnlyRoute, DefOnlyRoutes, DefOnlySite, FOUND_ADL, FoundDecl, QualPath, REF_DEPENDENT,
+        ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, Route, RouteKind, SpecRef, WrittenRef,
+        WrittenRefs,
     };
     use slip_kiln::kiln::source::{Loc, Span};
 
@@ -3448,10 +3449,10 @@ mod tests {
     use super::RowClass;
     use super::{
         AnchorFound, Cause, Component, Death, Event, FirstPath, FoundKind, Lookup, NoHolder,
-        Outcome, Proposal, Start, View, Walk, anchor_of, carried_by, carries, denoted,
-        ends_in_namespace_target, exposes, exposure, first_path_steps, found_decls, is_adl,
-        name_class, not_in_scope_unseen, outcome, p0, placement_agrees, route_set_unseen,
-        spec_adl_entries, spell_toward, walk,
+        Outcome, Proposal, Read, Start, View, Walk, anchor_of, carried_by, carries,
+        definition_routes, denoted, ends_in_namespace_target, exposes, exposure, first_path_steps,
+        found_decls, is_adl, name_class, not_in_scope_unseen, outcome, p0, placement_agrees,
+        route_set_unseen, spec_adl_entries, spell_toward, walk,
     };
 
     /// `Event::Enter` of a hand-built view.
@@ -4429,6 +4430,49 @@ mod tests {
         assert_eq!(route_set_unseen(true, false), Some(Cause::RouteIncomplete));
         assert_eq!(route_set_unseen(true, true), Some(Cause::RouteIncomplete));
         assert_eq!(route_set_unseen(false, false), None);
+    }
+
+    /// A record of `site` that found [`ROUTED`] once, without a step.
+    fn definition_only(site: DefOnlySite) -> DefOnlyRoutes {
+        let route = DefOnlyRoute { found: ROUTED, scope: ENTITY, steps: Box::default() };
+        DefOnlyRoutes { site, complete: true, ambiguous: false, routes: Box::new([route]) }
+    }
+
+    /// What the definition context found is read for a proposal, for every reason a
+    /// specialization can look the name up again (Kiln `spec/ast.md` §18.16.9).
+    #[test]
+    fn wp630_definition_only_routes_are_read_for_a_proposal() {
+        for site in DefOnlySite::ALL {
+            let read = definition_routes(&definition_only(site), |_| false);
+            let Some(Read::Namespace { routes, exposure: None, selected: false }) = read else {
+                panic!("{site:?}")
+            };
+            assert_eq!(routes.iter().map(|r| r.0).collect::<Vec<_>>(), [ROUTED], "{site:?}");
+        }
+    }
+
+    /// Kiln could not compute a route exactly. It lists none then; a listed one
+    /// changes nothing.
+    #[test]
+    fn wp630_incomplete_definition_only_routes_give_no_proposal() {
+        for site in DefOnlySite::ALL {
+            let listed = DefOnlyRoutes { complete: false, ..definition_only(site) };
+            for set in [DefOnlyRoutes::incomplete(site), listed] {
+                assert!(definition_routes(&set, |_| false).is_none(), "{set:?}");
+            }
+        }
+    }
+
+    /// An ambiguous lookup named no single declaration, and an empty record none.
+    #[test]
+    fn wp630_ambiguous_definition_only_routes_give_no_proposal() {
+        for site in DefOnlySite::ALL {
+            let ambiguous = DefOnlyRoutes { ambiguous: true, ..definition_only(site) };
+            let empty = DefOnlyRoutes { routes: Box::default(), ..definition_only(site) };
+            for set in [ambiguous, empty] {
+                assert!(definition_routes(&set, |_| false).is_none(), "{set:?}");
+            }
+        }
     }
 
     /// Design 253r2 §2.3: a component looked up in a namespace or after `::`

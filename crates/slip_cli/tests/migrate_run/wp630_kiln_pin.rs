@@ -63,7 +63,7 @@ const LADDERS: &[&str] = &["--site-ladders"];
 pub(super) const ENGINE: &[&str] = &["--judged-control", "--judge-rounds", "40"];
 
 /// The rows for which the judged engine publishes nothing: reason and message.
-fn rejected<'a>(tag: &str, summary: &'a Value, patch: &str) -> Vec<(&'a str, &'a str)> {
+pub(super) fn rejected<'a>(tag: &str, summary: &'a Value, patch: &str) -> Vec<(&'a str, &'a str)> {
     assert_eq!(get_str(summary, "stop_reason"), Some("rejected"), "{tag}: {summary:?}");
     assert_eq!(patch, "", "{tag}");
     let control = report(summary).get("judged_control").unwrap();
@@ -81,7 +81,7 @@ fn rejected<'a>(tag: &str, summary: &'a Value, patch: &str) -> Vec<(&'a str, &'a
     rows
 }
 
-fn refused(summary: &Value, reason: &str) -> Option<u64> {
+pub(super) fn refused(summary: &Value, reason: &str) -> Option<u64> {
     let rounds = get_field(summary, "rounds").and_then(Value::as_array).unwrap();
     get_field(&rounds[0], "sites_by_reason").and_then(|sites| get_u64(sites, reason))
 }
