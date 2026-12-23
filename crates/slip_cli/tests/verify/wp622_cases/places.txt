@@ -350,6 +350,118 @@ namespace one { extern "C" int f(int, int = 1); }
 namespace two { extern "C" int f(int, int = 1); }
 namespace acme { template<class T, class = decltype(two::f(T{}))> int p(int) { return 1; } template<class T> int p(...) { return 2; } int m() { return p<int>(0); } }
 int main() { return acme::m(); }
+=== default argument that no call takes
+want changed ?
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int, int); }
+namespace two { extern "C" int f(int, int = 1); }
+namespace legacy { int m() { return two::f(1, 2); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int, int = 1); }
+namespace two { extern "C" int f(int, int); }
+namespace acme { int m() { return two::f(1, 2); } }
+int main() { return acme::m(); }
+=== default argument that no call takes added
+want changed ?
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int, int = 1); }
+namespace two { extern "C" int f(int, int); }
+namespace legacy { int m() { return two::f(1, 2); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int, int = 1); }
+namespace two { extern "C" int f(int, int = 1); }
+namespace acme { int m() { return two::f(1, 2); } }
+int main() { return acme::m(); }
+=== closures as default arguments, called
+want verified
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 7; }()); }
+namespace legacy { extern "C" int f(int a) { return a; } int m() { return one::f() * 10 + two::f(); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 7; }()); }
+namespace acme { extern "C" int f(int a) { return a; } int m() { return one::f() * 10 + two::f(); } }
+int main() { return acme::m(); }
+=== the second closure edited, called
+want changed ?
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 7; }()); }
+namespace legacy { extern "C" int f(int a) { return a; } int m() { return one::f() * 10 + two::f(); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 8; }()); }
+namespace acme { extern "C" int f(int a) { return a; } int m() { return one::f() * 10 + two::f(); } }
+int main() { return acme::m(); }
+=== closures change places, called
+want changed ?
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 7; }()); }
+namespace legacy { extern "C" int f(int a) { return a; } int m() { return one::f() * 10 + two::f(); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int = [] { return 7; }()); }
+namespace two { extern "C" int f(int = [] { return 5; }()); }
+namespace acme { extern "C" int f(int a) { return a; } int m() { return one::f() * 10 + two::f(); } }
+int main() { return acme::m(); }
+=== closures as default arguments, not called
+want verified
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 7; }()); }
+namespace legacy { extern "C" int f(int a) { return a; } int m() { return two::f(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 7; }()); }
+namespace acme { extern "C" int f(int a) { return a; } int m() { return two::f(1); } }
+int main() { return acme::m(); }
+=== the second closure edited, not called
+want changed ?
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 7; }()); }
+namespace legacy { extern "C" int f(int a) { return a; } int m() { return two::f(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 8; }()); }
+namespace acme { extern "C" int f(int a) { return a; } int m() { return two::f(1); } }
+int main() { return acme::m(); }
+=== closures change places, not called
+want changed ?
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" int f(int = [] { return 5; }()); }
+namespace two { extern "C" int f(int = [] { return 7; }()); }
+namespace legacy { extern "C" int f(int a) { return a; } int m() { return two::f(1); } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" int f(int = [] { return 7; }()); }
+namespace two { extern "C" int f(int = [] { return 5; }()); }
+namespace acme { extern "C" int f(int a) { return a; } int m() { return two::f(1); } }
+int main() { return acme::m(); }
 === friend
 want changed legacy::m()
 --- rule

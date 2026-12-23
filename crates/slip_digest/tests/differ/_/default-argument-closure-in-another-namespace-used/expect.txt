@@ -1,0 +1,2 @@
+changed x::c(int)
+changed g()
