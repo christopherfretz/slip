@@ -595,6 +595,7 @@ impl Walk<'_> {
                     | KeyKind::DefaultArgument
                     | KeyKind::Substitution
                     | KeyKind::Operands
+                    | KeyKind::InjectedFriend
             )
         {
             return false;

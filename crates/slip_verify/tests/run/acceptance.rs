@@ -186,7 +186,7 @@ fn s7_4_a_derived_changed_finding_is_never_by_outcome() {
     let mut s = tier_shard(2, 2, true);
     let v = s.verdict.as_mut().unwrap();
     v.findings[0].kind = FindingKind::DerivedChanged;
-    s.counters = super::counters_all([0, 0, 0, 0, 1, 1, 0, 0])
+    s.counters = super::counters_all([0, 0, 0, 0, 1, 1, 0, 0, 0])
         .into_iter()
         .chain([Counter { name: "verify.outcome.waived".into(), value: 2 }])
         .collect();

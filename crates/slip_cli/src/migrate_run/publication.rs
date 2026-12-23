@@ -24,7 +24,7 @@ use slip_model::overlay::Overlay;
 use slip_reduce::fold::FrozenMapFailure;
 use slip_verify::run::Report;
 use slip_verify::run::acceptance::Tier;
-use slip_verify::run::migration::{JudgeInput, MigrationReport, MigrationTier};
+use slip_verify::run::migration::{JudgeInput, MigrationReport, MigrationTier, Unplaced};
 use slip_verify::run::skipped_includes::Fold;
 
 use super::judge::{Basis, Driver, FIRST_JUDGE_ROUND};
@@ -108,7 +108,8 @@ pub(super) struct Verdict {
     /// published, and left out of every other field.
     pub no_pre_image: BTreeSet<Digest>,
     /// Readers with a definite rejection: a post-image that did not parse,
-    /// or a changed, removed or added unit other than a cleared nomination.
+    /// a changed, removed or added unit other than a cleared nomination, or
+    /// a side effect nothing places.
     pub rejected: BTreeMap<Digest, Rejection>,
     /// Readers whose only direct findings are dropped nominations Kiln's
     /// directive witnesses clear (WP-255). Counted as unverified.
@@ -132,8 +133,31 @@ pub(super) struct Rejection {
     pub points: Vec<(usize, u64)>,
     /// The overlay files the reader read.
     pub files: BTreeSet<usize>,
-    /// The units its listed direct findings name (changed, removed, added).
+    /// The units its listed direct findings name (changed, removed, added,
+    /// unplaced).
     pub units: BTreeSet<Digest>,
+    /// Its listed side effects that nothing places (WP-631).
+    pub unplaced: BTreeSet<Unplaced>,
+}
+
+impl Rejection {
+    /// The `unplaced` rows of the reader `track` in a round's `publication`
+    /// object, one for each.
+    pub fn unplaced_json(&self, track: &super::UnitTrack) -> Vec<super::Value> {
+        use super::Value;
+        let main = String::from_utf8_lossy(&track.main_path).into_owned();
+        let text = |s: &str| Value::Str(s.to_owned());
+        let row = |u: &Unplaced| {
+            super::json_obj(vec![
+                ("observer", Value::Str(track.observer.to_string())),
+                ("main", Value::Str(main.clone())),
+                ("finding", text("side_effect_unplaced")),
+                ("name", text(&u.name)),
+                ("cause", text(&u.cause)),
+            ])
+        };
+        self.unplaced.iter().map(row).collect()
+    }
 }
 
 /// By reader: the units holding a name P0 kept this round only because its
@@ -275,6 +299,7 @@ pub(super) fn verdict_of(
     points.extend(report.migration_refuted_spellings());
     let mut files = report.migration_post_files();
     let mut units = report.migration_finding_keys();
+    let mut unplaced = report.migration_unplaced();
     let rejected: BTreeMap<_, _> = definite
         .rejected
         .iter()
@@ -282,7 +307,8 @@ pub(super) fn verdict_of(
             let points = points.remove(&observer).unwrap_or_default();
             let files = files.remove(&observer).unwrap_or_default();
             let units = units.remove(&observer).unwrap_or_default();
-            (observer, Rejection { points, files, units })
+            let unplaced = unplaced.remove(&observer).unwrap_or_default();
+            (observer, Rejection { points, files, units, unplaced })
         })
         .collect();
     let unverified = checked
@@ -574,7 +600,7 @@ pub(super) mod tests {
     const READER: Digest = Digest([7; 32]);
 
     fn rejected(points: Vec<(usize, u64)>) -> Verdict {
-        let rejection = Rejection { points, files: BTreeSet::from([0]), units: BTreeSet::new() };
+        let rejection = Rejection { points, files: BTreeSet::from([0]), ..Rejection::default() };
         Verdict { rejected: BTreeMap::from([(READER, rejection)]), ..Verdict::default() }
     }
 

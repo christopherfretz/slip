@@ -854,6 +854,7 @@ fn synthetic_shard_with(
         "verify.findings.derived_changed",
         "verify.findings.derived_indeterminate",
         "verify.findings.derived_only_post",
+        "verify.findings.side_effect_unplaced",
         "verify.findings.derived_only_pre",
         "verify.findings.indeterminate",
         "verify.findings.removed",

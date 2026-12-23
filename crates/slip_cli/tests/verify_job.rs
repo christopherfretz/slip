@@ -268,7 +268,7 @@ fn rename_ns(from_post: &str, to_pre: &str) -> Rule {
 }
 
 /// The §7.2 counters every verdict shard has.
-const VERIFY_COUNTERS: [&str; 16] = [
+const VERIFY_COUNTERS: [&str; 17] = [
     "verify.derived.only_post",
     "verify.derived.only_post.emitted",
     "verify.derived.only_pre",
@@ -283,6 +283,7 @@ const VERIFY_COUNTERS: [&str; 16] = [
     "verify.findings.added",
     "verify.findings.indeterminate",
     "verify.findings.removed",
+    "verify.findings.side_effect_unplaced",
     "verify.groups.differing",
     "verify.reparsed",
 ];
