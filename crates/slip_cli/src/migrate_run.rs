@@ -600,8 +600,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut final_stop_reason = "no_rounds".to_owned();
     let mut final_edit_set: Option<(Digest, EditSet)> = None;
     let mut final_fold: Option<FoldOutput> = None;
-    let mut final_retained = RetainedSpellings::new();
-    let mut final_heads = HeadObligations::new();
     let mut final_judged: Option<(
         Digest,
         std::sync::Arc<slip_model::Overlay>,
@@ -1969,8 +1967,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             Some((edit_set_id, edit_set))
         };
         final_fold = Some(fold_out);
-        final_retained = retained;
-        final_heads = heads;
         final_stop_reason = stop_reason;
 
         if final_stop_reason != "continue" {
@@ -2086,10 +2082,19 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             write_round_record(a.rounds_dir.as_deref(), last)?;
         }
     }
+    #[cfg(test)]
+    passes::driver::unread(&mut final_judged);
     let judged = final_judged.as_ref().map(|(id, ..)| *id);
-    if final_edit_set.as_ref().is_some_and(|(_, set)| judge_driver.withholds(set.state, judged)) {
+    let withheld = final_edit_set.as_ref().and_then(|(_, set)| {
+        if judge_driver.withholds(set.state, judged) {
+            return Some("reader_not_accepted");
+        }
+        // Only an image that verify read is published (`spec/migrate.md` §8.3).
+        (set.state == SetState::Accepted && judged.is_none()).then_some("verify_rejected")
+    });
+    if let Some(stop) = withheld {
         final_edit_set = None;
-        "reader_not_accepted".clone_into(&mut final_stop_reason);
+        stop.clone_into(&mut final_stop_reason);
         for track in &mut tracks {
             track.mark_withheld_edits(publication::FROZEN_CAUSE);
         }
@@ -2122,14 +2127,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // ----- The start-up order of the final image (WP-631) --------------------
     let start_up_start = Instant::now();
     let mut start_up = start_up::Report::not_run(allowed.clone());
-    if let Some((set_id, edit_set)) = &final_edit_set
+    if let Some((_, edit_set)) = &final_edit_set
         && published(edit_set, &final_stop_reason, final_judged.is_some())
     {
-        if final_judged.is_none() {
-            let retained = std::mem::take(&mut final_retained);
-            final_judged = Some(build_image(&store, *set_id, edit_set, retained, &final_heads)?);
-        }
-        let (id, image, _) = final_judged.as_ref().expect("the image was just built");
+        let (id, image, _) = final_judged.as_ref().expect("verify read the image");
         if image.files.iter().any(|f| f.post.content != f.pre.content) {
             let readers: Vec<start_up::Reader<'_>> = selected
                 .iter()
@@ -2216,8 +2217,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     .map(|decl| (path, decl))
                 })
                 .transpose()?;
-            let (ov_id, built, counts) =
-                final_judged.expect("the start-up gate built the image of an accepted set");
+            let (ov_id, built, counts) = final_judged.expect("verify read the image");
             line_counts = counts;
             overlay_id = Some(ov_id);
             if a.assert_flatten_i4
@@ -2442,28 +2442,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 /// Whether the run publishes the image of `edit_set`.
 fn published(edit_set: &EditSet, stop_reason: &str, judged: bool) -> bool {
     edit_set.state == SetState::Accepted || (stop_reason == "base_verified" && judged)
-}
-
-/// Builds and stores the image of an edit set that no judge built.
-fn build_image(
-    store: &Store,
-    set_id: Digest,
-    edit_set: &EditSet,
-    retained: RetainedSpellings,
-    heads: &HeadObligations,
-) -> Result<(Digest, std::sync::Arc<slip_model::Overlay>, slip_apply::LineCounts)> {
-    let blobs = StoreBlobs(store);
-    let kept = kept_spellings(edit_set, retained)?;
-    let heads = head_obligations(edit_set, heads)?;
-    let (built, counts) =
-        slip_apply::build_counted(edit_set, set_id, &DiskFiles, &kept, &heads, &mut |_, bytes| {
-            blobs.put(bytes).map(|_| ())
-        })
-        .map_err(|e| Failure::Input(format!("migrate run: build overlay: {e:?}")))?;
-    let id = store
-        .publish_object(Object::Overlay, &built.to_bytes())
-        .map_err(|e| commands::store_failure(store.root(), &e))?;
-    Ok((id, std::sync::Arc::new(built), counts))
 }
 
 fn alias_key_published(
