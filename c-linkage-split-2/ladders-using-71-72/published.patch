@@ -1,0 +1,9 @@
+--- b.cpp
++++ b.cpp
+@@ -1,5 +1,5 @@
+ #include "own.h"
+-namespace legacy::in { extern "C" constexpr int hv(int a) { return a; } }
++namespace acme::in { extern "C" constexpr int hv(int a) { return a; } }
+ template<class T, int V = legacy::look(T{3})> int pick(int) { return 1; }
+ template<class T> int pick(...) { return 2; }
+ namespace legacy { int o() { return pick<int>(0); } }
