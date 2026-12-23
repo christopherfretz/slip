@@ -5529,6 +5529,20 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
 - **The order of start-up** (WP-631). An earlier instantiation can also change
   the order in which instantiated variables are initialized; §4 step 1b does
   not look at that, and such an image can be accepted (WP-631).
+- **An instantiation that only the compiler makes** (WP-631, WP-687). A
+  compiler can evaluate a part of a failed check that Kiln, or another
+  compiler, does not: clang 19 does so for the type constraint of
+  `{ fx() } noexcept -> Is<decltype(hit(t))>`, where `fx()` can throw. What
+  is instantiated only there has no row in either image. If it defines a
+  friend that is declared elsewhere, §4 step 1b does not see it, and the image
+  can be accepted by outcome although its value changes.
+- **An answer that a specialization keeps** (WP-631). A specialization that
+  asks whether a class is complete keeps the answer of its first
+  instantiation. If an edit moves that before the class's definition, a later
+  use has another value. Where Kiln makes the instantiation too, the changed
+  value is a `derived_changed` finding and the image is not accepted; ordinary
+  `slip migrate run` reports derived findings and can publish it. Where only
+  the compiler makes it, as above, the image can be accepted.
 - **Emitted, per translation unit** (WP-155). `derived_only_pre` says
   that this translation unit no longer instantiates an entity it emitted
   whether or not anything referred to it. Another translation unit of
