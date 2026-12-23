@@ -445,7 +445,7 @@ fn a_function_that_runs_by_itself_starts() {
             ),
             "c<int>()",
         ),
-        (format!("template<class T> {c} void c(){{}} auto p=&c<int>;"), "c<int>()"),
+        (format!("template<class T> {c} void c(){{}} void u(){{ (void)&c<int>; }}"), "c<int>()"),
         (format!("template<class T> {c} void c(){{}} template void c<int>();"), "c<int>()"),
         (
             format!(
@@ -617,7 +617,7 @@ fn an_initializer_that_reached_the_limit_of_the_command_starts() {
             assert!(read.starts.iter().all(|v| v.by == By::Runs), "{standard}\n{text}");
         }
     }
-    starts(&format!("{turns}int a=s(1000);"), &[], 0);
+    starts(&format!("{turns}constexpr int a=s(1000);"), &[], 0);
 }
 
 /// A compiler may give the value early and need not ([basic.start.static]/3).
