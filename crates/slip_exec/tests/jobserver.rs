@@ -439,3 +439,33 @@ fn s3_status_and_refill() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+/// The counting server of these tests, on both transports: a slot taken is
+/// counted as held, the same byte comes back, and a server that ended is
+/// seen. A machine without pseudo-terminals fails here.
+#[test]
+fn slot_server_counts_on_both_transports() {
+    use common::slot_server::{FORMS, Form, SlotServer};
+    use std::io::Read as _;
+    let dir = scratch("server");
+    for form in FORMS {
+        let mut server = SlotServer::start(form, 256, &dir);
+        let mut client = OpenOptions::new().read(true).write(true).open(server.path()).unwrap();
+        let mut slots = [0u8; 256];
+        client.read_exact(&mut slots).unwrap();
+        server.wait_held(256);
+        for slot in slots {
+            client.write_all(&[slot]).unwrap();
+        }
+        server.wait_held(0);
+        let count = server.count();
+        assert_eq!((count.high, count.unknown), (256, 0), "{form:?}");
+        assert_eq!(server.drain(), server.all(), "{form:?}");
+        server.end();
+        if form == Form::Terminal {
+            assert_eq!(client.read(&mut slots).map_err(|e| e.raw_os_error()).unwrap_or(0), 0);
+            assert!(client.write_all(b"x").is_err());
+        }
+        assert!(!server.path().exists(), "{form:?}");
+    }
+}
