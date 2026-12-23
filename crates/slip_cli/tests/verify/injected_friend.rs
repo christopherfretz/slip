@@ -404,7 +404,12 @@ fn the_exits_are_those_of_the_table() {
                     let source = f.write("m.cpp", &format!("{}{image}", p.dep));
                     let exe = f.path("m");
                     let mut c = match compiler {
-                        "g++" => gcc.command(),
+                        // g++ finds the linker by PATH.
+                        "g++" => {
+                            let mut c = gcc.command();
+                            c.env("PATH", std::env::var_os("PATH").unwrap());
+                            c
+                        }
                         _ => oracle::oracle().link(),
                     };
                     c.env("TMPDIR", f.path(""));
