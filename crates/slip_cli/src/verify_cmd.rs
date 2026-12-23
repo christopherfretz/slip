@@ -271,7 +271,11 @@ pub(crate) fn verify_pass(
         worker.args.push("--closed-world".into());
     }
     if let Some(evidence) = &mut evidence {
-        **evidence = crate::verify_diagnostics::Evidence::new();
+        let inputs = evidence.inputs.is_some().then(Default::default);
+        **evidence = crate::verify_diagnostics::Evidence {
+            inputs,
+            ..crate::verify_diagnostics::Evidence::new()
+        };
         worker.args.push("--verify-ladders".into());
     }
     observation_args(&mut worker.args, store, a.round, observe)?;
@@ -412,14 +416,18 @@ fn collect_ladder(
     verify: Option<&mut Shard>,
 ) {
     let Some(shard) = verify else { return };
+    let exact = shard.observer == observer
+        && shard.round == round
+        && shard.phase == Phase::Verify
+        && shard.binding == Some(binding);
+    if exact
+        && matches!(shard.outcome.status, Status::Ok | Status::Diagnosed | Status::Rejected)
+        && let (Some(read), Some(files)) = (&mut evidence.inputs, &shard.inputs)
+    {
+        read.insert(observer, files.iter().map(|f| f.path.clone()).collect());
+    }
     let bound = sidecars
-        .filter(|s| {
-            s.single.get(&observer) == Some(&true)
-                && shard.observer == observer
-                && shard.round == round
-                && shard.phase == Phase::Verify
-                && shard.binding == Some(binding)
-        })
+        .filter(|s| exact && s.single.get(&observer) == Some(&true))
         .zip(last.get(&observer).copied().flatten());
     if let Some(verdict) = &mut shard.verdict {
         let sides = bound
@@ -1039,6 +1047,47 @@ mod tests {
         unit.diagnostics.remove(0);
         write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
         lost(read(good(), binding));
+    }
+
+    /// The files that a reader opened are known only from a finished shard of
+    /// this comparison. Otherwise there is no list, not an empty one.
+    #[test]
+    fn wp584_the_files_of_a_reader_come_from_its_own_finished_shard() {
+        use crate::verify_diagnostics::Evidence;
+        use slip_model::{Binding, FileRef};
+        use std::collections::BTreeMap;
+
+        let observer = Digest([1; 32]);
+        let binding = Binding { overlay: Some(Digest([2; 32])), declared: Digest([3; 32]), pre: 1 };
+        let file = FileRef { path: b"/s/a.h".to_vec(), size: 8, content: Digest([7; 32]) };
+        let mut good = Shard::from_bytes(&shard(observer, "")).unwrap();
+        good.outcome.status = Status::Diagnosed;
+        good.binding = Some(binding);
+        good.inputs = Some(vec![file]);
+        let read = |change: &dyn Fn(&mut Shard)| {
+            let mut shard = good.clone();
+            change(&mut shard);
+            let mut evidence = Evidence { inputs: Some(BTreeMap::new()), ..Evidence::new() };
+            let expected = (observer, 0, binding);
+            collect_ladder(&mut evidence, None, &HashMap::new(), expected, Some(&mut shard));
+            evidence.inputs.unwrap()
+        };
+        let known = BTreeMap::from([(observer, BTreeSet::from([b"/s/a.h".to_vec()]))]);
+        for status in [Status::Diagnosed, Status::Rejected, Status::Ok] {
+            assert_eq!(read(&|s| s.outcome.status = status), known, "{status:?}");
+        }
+        let another = Binding { pre: 2, ..binding };
+        let changes: [&dyn Fn(&mut Shard); 6] = [
+            &|s| s.outcome.status = Status::Failed,
+            &|s| s.round = 1,
+            &|s| s.phase = Phase::Map,
+            &|s| s.observer = Digest([4; 32]),
+            &|s| s.binding = Some(another),
+            &|s| s.inputs = None,
+        ];
+        for (i, change) in changes.iter().enumerate() {
+            assert!(read(change).is_empty(), "{i}");
+        }
     }
 
     // §7: a shard is this run's only if its content id is the `shard` of

@@ -2597,6 +2597,20 @@ mod wp571_judge;
 mod wp571_split;
 #[path = "migrate_run/wp631_start_up.rs"]
 mod wp631_start_up;
+#[path = "migrate_run/wp584_comparisons.rs"]
+mod wp584_comparisons;
+#[path = "migrate_run/wp584_compilers.rs"]
+mod wp584_compilers;
+#[path = "migrate_run/wp584_control.rs"]
+mod wp584_control;
+#[path = "migrate_run/wp584_engine.rs"]
+mod wp584_engine;
+#[path = "migrate_run/wp584_operators.rs"]
+mod wp584_operators;
+#[path = "migrate_run/wp584_programs.rs"]
+mod wp584_programs;
+#[path = "migrate_run/wp584_readers.rs"]
+mod wp584_readers;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;

@@ -81,6 +81,9 @@ pub(crate) struct Evidence {
     pub created: std::collections::BTreeSet<(Digest, Digest)>,
     pub placement: std::collections::BTreeMap<Digest, bool>,
     pub missing: bool,
+    /// The files each reader opened in the image, if the caller asks. A
+    /// reader whose parse did not end has no entry.
+    pub inputs: Option<std::collections::BTreeMap<Digest, std::collections::BTreeSet<Vec<u8>>>>,
 }
 
 impl Evidence {

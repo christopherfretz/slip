@@ -2434,6 +2434,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         plan.closed_world,
         start_up.suffix(),
     );
+    for ladders in rounds.iter().filter_map(|r| r.ladder_report.as_ref()) {
+        sweep::control::text(out, ladders);
+    }
     if a.site_ladders
         && unpublished.is_none()
         && let Some(guards) = rounds

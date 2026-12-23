@@ -114,7 +114,7 @@ impl Run {
 
     /// All units of these programs have program-wide keys, so the stored
     /// declaration keeps exactly the reported stayers.
-    fn sides_agree(&self) {
+    pub fn sides_agree(&self) {
         let movers = self.side("movers");
         let Some(declared) = &self.declared else {
             assert!(movers.is_empty(), "{:?}", self.summary);
@@ -206,7 +206,7 @@ impl Run {
 
 /// The five programs: another file, header, or parameter holds the second
 /// opening. `planned` is whether planning already sees it.
-fn programs(mut each: impl FnMut(&str, &str, &[(&str, &str)], Option<&str>, bool)) {
+pub(super) fn programs(mut each: impl FnMut(&str, &str, &[(&str, &str)], Option<&str>, bool)) {
     let two = "#define BOTH OPEN { void f(); } namespace legacy { void f() {} }\n";
     let user = ("b.cpp", USER);
     each("two-file", &format!("{OPEN}{WRAP}{STRINGIZED}BOTH\n"), &[user], None, true);

@@ -118,10 +118,14 @@ pub(super) struct Verdict {
     pub unverified: BTreeSet<Digest>,
     /// Why each rejected or unverified reader is not verified.
     pub why: BTreeMap<Digest, Why>,
-    /// Whether verify accepts every reader (`spec/verify.md` §7.4).
-    pub all_accepted: bool,
-    /// Those it does not accept, for the report of a run they hold back.
-    pub unaccepted: super::unaccepted::Unaccepted,
+    /// The readers that verify accepts neither strictly nor by outcome
+    /// (`spec/verify.md` §7.4), the rejected ones among them. A reader of
+    /// tier `unchanged` is never one, and no other tier is exempt: verify
+    /// may be unable to decide a reader whose files no edit reached.
+    /// Whoever asks for the acceptance of every reader reads this set.
+    pub unaccepted: BTreeSet<Digest>,
+    /// The same readers, for the report of a run they hold back.
+    pub held_back_by: super::unaccepted::Unaccepted,
 }
 
 /// What verify says of a reader it did not accept (WP-609).
@@ -168,6 +172,8 @@ impl Rejection {
 pub(super) type BroughtKeeps = BTreeMap<Digest, BTreeSet<Digest>>;
 
 impl Verdict {
+    /// Nothing is certainly wrong. `unaccepted` is not asked: the ordinary
+    /// gate reports readers that verify cannot decide, and publishes.
     pub fn accepts(&self) -> bool {
         self.checked
             && self.missing.is_empty()
@@ -271,7 +277,8 @@ impl Basis<'_> {
             no_pre_image,
             (self.fold, self.tracks),
         )?;
-        driver.observe(overlay_id, &verdict);
+        driver.observe(&verdict);
+        driver.record(overlay_id, verdict.unaccepted.is_empty(), &verdict.held_back_by);
         Ok(Publication { image, verdict })
     }
 }
@@ -344,8 +351,13 @@ pub(super) fn verdict_of(
         nomination_only: definite.nomination_only,
         unverified,
         why,
-        all_accepted: acceptance.observers.iter().all(|o| o.tier != Tier::NotAccepted),
-        unaccepted: super::unaccepted::Unaccepted::of(acceptance),
+        unaccepted: acceptance
+            .observers
+            .iter()
+            .filter(|o| o.tier == Tier::NotAccepted)
+            .map(|o| o.observer)
+            .collect(),
+        held_back_by: super::unaccepted::Unaccepted::of(acceptance),
     }
 }
 

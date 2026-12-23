@@ -291,14 +291,32 @@ pub(super) fn splits(
     fold: &FoldOutput,
     tracks: &[super::UnitTrack],
 ) -> Vec<Issue> {
-    let reads = |observer: &Digest, file: &Vec<u8>| {
-        tracks.iter().find(|t| t.observer == *observer).is_none_or(|t| t.inputs.contains(file))
-    };
     split_rows(
         report.stale_entities().map(|(s, main, rows, more)| (s.observer, main, rows, more)),
         fold,
-        reads,
+        |observer, file| reads(tracks, observer, file),
     )
+}
+
+/// The movers that each reader's listed rows split. An unlisted row charges
+/// no reader: [`splits`] holds back the whole image for it.
+pub(super) fn split_movers(
+    report: &Report,
+    fold: &FoldOutput,
+    tracks: &[super::UnitTrack],
+) -> BTreeMap<Digest, BTreeSet<Digest>> {
+    let mut out = BTreeMap::<_, BTreeSet<_>>::new();
+    for (s, main, rows, _) in report.stale_entities() {
+        let own = std::iter::once((s.observer, main, rows, 0));
+        for issue in split_rows(own, fold, |observer, file| reads(tracks, observer, file)) {
+            out.entry(s.observer).or_default().extend(issue.entity);
+        }
+    }
+    out
+}
+
+fn reads(tracks: &[super::UnitTrack], observer: &Digest, file: &Vec<u8>) -> bool {
+    tracks.iter().find(|t| t.observer == *observer).is_none_or(|t| t.inputs.contains(file))
 }
 
 fn split_rows<'a>(
@@ -423,6 +441,23 @@ pub(super) mod tests {
         assert!(rows.iter().all(|i| i.cause == "ownership_unkeyable"));
         assert!(matches!(rows[0].source, Source::Made { key: PRE, .. }));
         assert!(matches!(rows[1].source, Source::Missing));
+    }
+
+    /// A reader that its plan covers and that read `files` before the edits.
+    pub(in super::super) fn track(observer: Digest, files: &[&str]) -> super::super::UnitTrack {
+        super::super::UnitTrack {
+            observer,
+            main_path: files[0].as_bytes().to_vec(),
+            pending_sites: None,
+            round0_status: slip_model::Status::Ok,
+            inputs: files.iter().map(|f| f.as_bytes().to_vec()).collect(),
+            refusal_reasons: BTreeSet::new(),
+            proposed_edits_last_round: false,
+            survey_indeterminate: BTreeMap::new(),
+            paired_routes: 0,
+            udir_witness: BTreeMap::new(),
+            rounds: vec![],
+        }
     }
 
     // Only the mover and member tables are used by attribution. Start
@@ -602,6 +637,22 @@ pub(super) mod tests {
         both.sort_unstable();
         assert_eq!(pins(&[row(How::Direct, LOCAL)], 0), Some(both.to_vec()));
         assert_eq!(pins(&[row(How::KeptVia, LOCAL)], 0), Some(vec![]));
+    }
+
+    /// A key local to a file stands for a mover of each file that declares
+    /// it. A reader is charged with those of the files it read.
+    #[test]
+    fn wp584_a_reader_is_charged_with_a_split_of_a_file_it_read() {
+        let reader = Digest([9; 32]);
+        let (report, ..) = super::super::judge_sites::tests::stale_reader(reader, LOCAL);
+        let files = ["/src/m.cpp", "/src/other.cpp"].map(|f| f.as_bytes().to_vec());
+        let [own, other] = files.each_ref().map(|f| local_unit_key(&LOCAL, f));
+        let mut fold = fold_with_movers(&[own, other]);
+        fold.local_movers = files.iter().map(|f| (LOCAL, f.clone())).collect();
+        let charged = split_movers(&report, &fold, &[track(reader, &["/src/m.cpp"])]);
+        assert_eq!(charged, BTreeMap::from([(reader, BTreeSet::from([own]))]));
+        let both = split_movers(&report, &fold, &[]);
+        assert_eq!(both[&reader], BTreeSet::from([own, other]), "its files are not known");
     }
 
     #[test]
