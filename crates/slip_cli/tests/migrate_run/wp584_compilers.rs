@@ -52,7 +52,7 @@ int main() { return g() + legacy::f(); }
 
 /// GCC 14, or `None` with a message that the test harness does not capture.
 /// The gate has the compiler (`SLIP_REQUIRE_ALL=1`), so it fails there.
-fn gcc() -> Option<oracle::Subject> {
+pub(super) fn gcc() -> Option<oracle::Subject> {
     let found = oracle::find_subject(&["g++-14", "g++"]).filter(|gcc| {
         let out = gcc.command().arg("-dumpversion").output().unwrap();
         String::from_utf8_lossy(&out.stdout).trim().split('.').next() == Some("14")
@@ -68,15 +68,24 @@ fn gcc() -> Option<oracle::Subject> {
 }
 
 /// GCC looks for the linker on `PATH`.
-fn with_linker(gcc: &oracle::Subject) -> Command {
+pub(super) fn with_linker(gcc: &oracle::Subject) -> Command {
     let mut command = gcc.command();
     command.env("PATH", std::env::var_os("PATH").unwrap());
     command
 }
 
 /// Builds `main` with one compiler and gives the exit code of the program.
-fn code(root: &Path, mut compiler: Command, main: &Path) -> Option<i32> {
-    compiler.arg(format!("-std={STANDARD}")).arg("-w").arg("-I").arg(root.join("src"));
+fn code(root: &Path, compiler: Command, main: &Path) -> Option<i32> {
+    code_at(STANDARD, root, compiler, main)
+}
+
+pub(super) fn code_at(
+    standard: &str,
+    root: &Path,
+    mut compiler: Command,
+    main: &Path,
+) -> Option<i32> {
+    compiler.arg(format!("-std={standard}")).arg("-w").arg("-I").arg(root.join("src"));
     let out = compiler.arg(main).arg("-o").arg(root.join("prog")).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     proc::program(root.join("prog")).status().unwrap().code()
@@ -100,7 +109,7 @@ fn limit(tag: &str, main: &str) {
 }
 
 /// The published `m.cpp`, the only file that these runs change.
-fn published(root: &Path) -> PathBuf {
+pub(super) fn published(root: &Path) -> PathBuf {
     let image = root.join("image.cpp");
     let vfs = fs::read_to_string(root.join("vfs.json")).unwrap();
     let vfs = vfs.split("\"external-contents\": \"").nth(1).unwrap();

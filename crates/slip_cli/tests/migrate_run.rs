@@ -2591,6 +2591,8 @@ mod wp513;
 mod wp571_judge;
 #[path = "migrate_run/wp571_split.rs"]
 mod wp571_split;
+#[path = "migrate_run/wp584_comparisons.rs"]
+mod wp584_comparisons;
 #[path = "migrate_run/wp584_compilers.rs"]
 mod wp584_compilers;
 #[path = "migrate_run/wp584_control.rs"]
