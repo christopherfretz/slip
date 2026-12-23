@@ -849,3 +849,6 @@ fn wp526_consteval_refuses() {
         }
     }
 }
+
+#[path = "zz_wp526_constants.rs"]
+mod zz_wp526_constants;
