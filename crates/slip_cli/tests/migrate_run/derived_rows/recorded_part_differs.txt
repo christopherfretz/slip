@@ -3,6 +3,9 @@ array of variable length, a closure in a type, `~L() = default` in a local
 class, a class that only an elaborated type specifier declares. No row says
 `changed`. The recorded part of the unit differs between the images, and that
 rejects (`spec/verify.md` §4 step 3).
+//== control_recorded c++20 7 7
+namespace llvm::sys { namespace control_recorded { inline int f() { return 7; } } }
+int main() { return llvm::sys::control_recorded::f(); }
 //== gain_outside c++20 7 -
 namespace llvm { namespace msys { namespace gain_outside { struct E { int v; }; template<class T> inline bool operator==(const T&, const T&) { return true; } } } namespace sys { namespace gain_outside { inline bool operator==(const msys::gain_outside::E&, const msys::gain_outside::E&) { return false; } } } }
 struct L { llvm::msys::gain_outside::E e; bool operator==(const L&) const; };
@@ -362,7 +365,7 @@ using namespace detail;
 namespace llvm::sys { namespace string_block_function_23 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
 inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
 int main() { void g(struct P *); return EX(detail::f(S{})) - 1; }
-//== plain_elaborated_17 c++17 0 0
+//== plain_elaborated_17 c++17 0 0/held
 //-- ../dep.h
 namespace llvm::sys { namespace plain_elaborated_17 { namespace detail { inline int fixed() { return 0; } } } }
 using namespace llvm::sys::plain_elaborated_17;
@@ -373,7 +376,7 @@ using namespace detail;
 namespace llvm::sys { namespace plain_elaborated_17 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
 inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
 int main() { struct Q *p = nullptr; return detail::f(S{}) - 1 + (p != nullptr); }
-//== plain_two_functions_17 c++17 0 0
+//== plain_two_functions_17 c++17 0 0/held
 //-- ../dep.h
 namespace llvm::sys { namespace plain_two_functions_17 { namespace detail { inline int fixed() { return 0; } } } }
 using namespace llvm::sys::plain_two_functions_17;
@@ -385,7 +388,7 @@ namespace llvm::sys { namespace plain_two_functions_17 { namespace detail { stru
 inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
 int g() { struct Q *p = nullptr; return detail::f(S{}) - 1 + (p != nullptr); }
 int main() { return detail::f(S{}) - 1 + g(); }
-//== plain_header_17 c++17 0 0
+//== plain_header_17 c++17 0 0/held
 //-- ../dep.h
 namespace llvm::sys { namespace plain_header_17 { namespace detail { inline int fixed() { return 0; } } } }
 using namespace llvm::sys::plain_header_17;
@@ -400,7 +403,7 @@ inline int hdr() { struct Q *p = nullptr; return detail::f(S{}) - 1 + (p != null
 //-- m.cpp
 #include "plain_header_17_h.h"
 int main() { return hdr(); }
-//== plain_cast_17 c++17 0 0
+//== plain_cast_17 c++17 0 0/held
 //-- ../dep.h
 namespace llvm::sys { namespace plain_cast_17 { namespace detail { inline int fixed() { return 0; } } } }
 using namespace llvm::sys::plain_cast_17;
@@ -411,7 +414,7 @@ using namespace detail;
 namespace llvm::sys { namespace plain_cast_17 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
 inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
 int main() { return detail::f(S{}) - 1 + ((struct Q *)0 != 0); }
-//== plain_condition_17 c++17 0 0
+//== plain_condition_17 c++17 0 0/held
 //-- ../dep.h
 namespace llvm::sys { namespace plain_condition_17 { namespace detail { inline int fixed() { return 0; } } } }
 using namespace llvm::sys::plain_condition_17;
@@ -422,7 +425,7 @@ using namespace detail;
 namespace llvm::sys { namespace plain_condition_17 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
 inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
 int main() { if (struct Q *p = nullptr) return 9; return detail::f(S{}) - 1; }
-//== plain_block_function_17 c++17 0 0
+//== plain_block_function_17 c++17 0 0/held
 //-- ../dep.h
 namespace llvm::sys { namespace plain_block_function_17 { namespace detail { inline int fixed() { return 0; } } } }
 using namespace llvm::sys::plain_block_function_17;
@@ -433,7 +436,7 @@ using namespace detail;
 namespace llvm::sys { namespace plain_block_function_17 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
 inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
 int main() { void g(struct P *); return detail::f(S{}) - 1; }
-//== plain_elaborated_20 c++20 0 0
+//== plain_elaborated_20 c++20 0 0/held
 //-- ../dep.h
 namespace llvm::sys { namespace plain_elaborated_20 { namespace detail { inline int fixed() { return 0; } } } }
 using namespace llvm::sys::plain_elaborated_20;
@@ -444,7 +447,7 @@ using namespace detail;
 namespace llvm::sys { namespace plain_elaborated_20 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
 inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
 int main() { struct Q *p = nullptr; return detail::f(S{}) - 1 + (p != nullptr); }
-//== plain_two_functions_20 c++20 0 0
+//== plain_two_functions_20 c++20 0 0/held
 //-- ../dep.h
 namespace llvm::sys { namespace plain_two_functions_20 { namespace detail { inline int fixed() { return 0; } } } }
 using namespace llvm::sys::plain_two_functions_20;
@@ -456,7 +459,7 @@ namespace llvm::sys { namespace plain_two_functions_20 { namespace detail { stru
 inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
 int g() { struct Q *p = nullptr; return detail::f(S{}) - 1 + (p != nullptr); }
 int main() { return detail::f(S{}) - 1 + g(); }
-//== plain_header_20 c++20 0 0
+//== plain_header_20 c++20 0 0/held
 //-- ../dep.h
 namespace llvm::sys { namespace plain_header_20 { namespace detail { inline int fixed() { return 0; } } } }
 using namespace llvm::sys::plain_header_20;
@@ -471,7 +474,7 @@ inline int hdr() { struct Q *p = nullptr; return detail::f(S{}) - 1 + (p != null
 //-- m.cpp
 #include "plain_header_20_h.h"
 int main() { return hdr(); }
-//== plain_cast_20 c++20 0 0
+//== plain_cast_20 c++20 0 0/held
 //-- ../dep.h
 namespace llvm::sys { namespace plain_cast_20 { namespace detail { inline int fixed() { return 0; } } } }
 using namespace llvm::sys::plain_cast_20;
@@ -482,7 +485,7 @@ using namespace detail;
 namespace llvm::sys { namespace plain_cast_20 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
 inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
 int main() { return detail::f(S{}) - 1 + ((struct Q *)0 != 0); }
-//== plain_condition_20 c++20 0 0
+//== plain_condition_20 c++20 0 0/held
 //-- ../dep.h
 namespace llvm::sys { namespace plain_condition_20 { namespace detail { inline int fixed() { return 0; } } } }
 using namespace llvm::sys::plain_condition_20;
@@ -493,7 +496,7 @@ using namespace detail;
 namespace llvm::sys { namespace plain_condition_20 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
 inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
 int main() { if (struct Q *p = nullptr) return 9; return detail::f(S{}) - 1; }
-//== plain_block_function_20 c++20 0 0
+//== plain_block_function_20 c++20 0 0/held
 //-- ../dep.h
 namespace llvm::sys { namespace plain_block_function_20 { namespace detail { inline int fixed() { return 0; } } } }
 using namespace llvm::sys::plain_block_function_20;
@@ -504,7 +507,7 @@ using namespace detail;
 namespace llvm::sys { namespace plain_block_function_20 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
 inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
 int main() { void g(struct P *); return detail::f(S{}) - 1; }
-//== plain_elaborated_23 c++23 0 0
+//== plain_elaborated_23 c++23 0 0/held
 //-- ../dep.h
 namespace llvm::sys { namespace plain_elaborated_23 { namespace detail { inline int fixed() { return 0; } } } }
 using namespace llvm::sys::plain_elaborated_23;
@@ -515,7 +518,7 @@ using namespace detail;
 namespace llvm::sys { namespace plain_elaborated_23 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
 inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
 int main() { struct Q *p = nullptr; return detail::f(S{}) - 1 + (p != nullptr); }
-//== plain_two_functions_23 c++23 0 0
+//== plain_two_functions_23 c++23 0 0/held
 //-- ../dep.h
 namespace llvm::sys { namespace plain_two_functions_23 { namespace detail { inline int fixed() { return 0; } } } }
 using namespace llvm::sys::plain_two_functions_23;
@@ -527,7 +530,7 @@ namespace llvm::sys { namespace plain_two_functions_23 { namespace detail { stru
 inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
 int g() { struct Q *p = nullptr; return detail::f(S{}) - 1 + (p != nullptr); }
 int main() { return detail::f(S{}) - 1 + g(); }
-//== plain_header_23 c++23 0 0
+//== plain_header_23 c++23 0 0/held
 //-- ../dep.h
 namespace llvm::sys { namespace plain_header_23 { namespace detail { inline int fixed() { return 0; } } } }
 using namespace llvm::sys::plain_header_23;
@@ -542,7 +545,7 @@ inline int hdr() { struct Q *p = nullptr; return detail::f(S{}) - 1 + (p != null
 //-- m.cpp
 #include "plain_header_23_h.h"
 int main() { return hdr(); }
-//== plain_cast_23 c++23 0 0
+//== plain_cast_23 c++23 0 0/held
 //-- ../dep.h
 namespace llvm::sys { namespace plain_cast_23 { namespace detail { inline int fixed() { return 0; } } } }
 using namespace llvm::sys::plain_cast_23;
@@ -553,7 +556,7 @@ using namespace detail;
 namespace llvm::sys { namespace plain_cast_23 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
 inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
 int main() { return detail::f(S{}) - 1 + ((struct Q *)0 != 0); }
-//== plain_condition_23 c++23 0 0
+//== plain_condition_23 c++23 0 0/held
 //-- ../dep.h
 namespace llvm::sys { namespace plain_condition_23 { namespace detail { inline int fixed() { return 0; } } } }
 using namespace llvm::sys::plain_condition_23;
@@ -564,7 +567,7 @@ using namespace detail;
 namespace llvm::sys { namespace plain_condition_23 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
 inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
 int main() { if (struct Q *p = nullptr) return 9; return detail::f(S{}) - 1; }
-//== plain_block_function_23 c++23 0 0
+//== plain_block_function_23 c++23 0 0/held
 //-- ../dep.h
 namespace llvm::sys { namespace plain_block_function_23 { namespace detail { inline int fixed() { return 0; } } } }
 using namespace llvm::sys::plain_block_function_23;

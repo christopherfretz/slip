@@ -1,6 +1,7 @@
 //! WP-509. The planner offers the write. The reader judges both copies.
 use super::wp438_judge::run_with_options;
 use super::wp463_ladders::{report, rows};
+use super::wp571_split::{LADDERS, migrate};
 use super::*;
 use slip_model::Shard;
 use slip_model::verdict::VerdictKind;
@@ -387,15 +388,20 @@ fn first_votes(root: &Path, source: &str, via: &str, expected: &[(&str, &str)]) 
     summary
 }
 
-/// A KNOWN LOST MOVE (WP-609). `label` is a constant whose value is a pointer
-/// to the stringized argument, and the argument is respelled, so its text
-/// changes. Nothing reads the text, and the program would return what it did.
-/// The row of `label` does not say that the text alone differs, and a changed
-/// row rejects: the file keeps its text. A rule that knows the text of a string
-/// brings the move back, and the write `acme::g(1)` with it.
-fn lost_to_the_text_of_a_constant(tag: &str, source: &str) {
+/// `label` holds the text of a call whose namespace moves. The program reads
+/// it: 22, and 12 once the text says `acme`. Its assertion holds either way,
+/// so it gives `g` no vote. The row of `label` does, a changed row of a
+/// constant: its reader is refused and keeps its text (WP-609). The row does
+/// not say that the text alone differs, so a program that never reads `label`
+/// is refused too.
+fn label_changes(tag: &str, check: &str) {
+    let source = format!(
+        "{F}{G}{check}\nCHECK(legacy::f(1),legacy::g(1));\n\
+         int main() {{ return legacy::f(1) + (label[0] == 'l' ? 20 : 10); }}\n\
+         namespace legacy {{ int spare; }}\n"
+    );
     let root = test_root(tag);
-    let summary = first_votes(&root, source, "stringized_tokens", &[("legacy::f", "root")]);
+    let summary = first_votes(&root, &source, "stringized_tokens", &[("legacy::f", "root")]);
     let passes = rows(report(&summary), "blame").iter().map(|pass| rows(pass, "refutations"));
     let last = passes.rev().find(|errors| !errors.is_empty()).unwrap();
     let [failure] = last else { panic!("{last:?}") };
@@ -409,6 +415,10 @@ fn lost_to_the_text_of_a_constant(tag: &str, source: &str) {
     assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
     assert!(rows(&summary, "changed_files").is_empty());
     assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+    // This builds the sources, and an image if one is published.
+    let run = migrate(&format!("{tag}-run"), &source, &[], "", LADDERS, None);
+    assert_eq!((run.stop(), run.code), ("base_verified", 22));
+    assert!(run.patch.is_empty(), "{}", run.patch);
 }
 
 #[test]
@@ -549,22 +559,18 @@ namespace legacy {{ int spare; }}
 
 #[test]
 fn wp509_stringization_outside_the_failed_condition_gets_no_vote() {
-    let source = format!(
-        r#"{F}{G}#define CHECK(x,y) static_assert(((void)(x),(void)(y), sizeof(#x) == 13), ""); constexpr const char* label = #y
-CHECK(legacy::f(1),legacy::g(1));
-{MAIN}"#
+    label_changes(
+        "wp509-label-after",
+        r#"#define CHECK(x,y) static_assert(((void)(x),(void)(y), sizeof(#x) == 13), ""); constexpr const char* label = #y"#,
     );
-    lost_to_the_text_of_a_constant("wp509-label-after", &source);
 }
 
 #[test]
 fn wp509_stringization_before_the_failed_condition_gets_no_vote() {
-    let source = format!(
-        r#"{F}{G}#define CHECK(x,y) constexpr const char* label = #y; static_assert(((void)(x),(void)(y), sizeof(#x) == 13), "")
-CHECK(legacy::f(1),legacy::g(1));
-{MAIN}"#
+    label_changes(
+        "wp509-label-before",
+        r#"#define CHECK(x,y) constexpr const char* label = #y; static_assert(((void)(x),(void)(y), sizeof(#x) == 13), "")"#,
     );
-    lost_to_the_text_of_a_constant("wp509-label-before", &source);
 }
 
 #[test]

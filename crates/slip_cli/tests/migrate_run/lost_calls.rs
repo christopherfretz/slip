@@ -39,7 +39,7 @@ const FAILS_FIRST: &str = "template <class T> concept C = \
                            requires (T t) { typename T::nope; } || requires (T t) { hit(t); };\n";
 
 /// Name, what is declared outside, the program, and its value: 7, and 50 in
-/// the published image. `X` is the class `E`, `N` the program's name.
+/// the image the ladders reach. `X` is the class `E`, `N` the program's name.
 #[allow(clippy::too_many_lines)]
 fn programs() -> Vec<(&'static str, String, String, &'static str)> {
     let int = || BASE.replace("RESULT", "int");
@@ -256,7 +256,8 @@ fn printed(root: &Path, standard: &str, name: &str, vfs: bool) -> Vec<String> {
     String::from_utf8(out.stdout).unwrap().lines().map(str::to_owned).collect()
 }
 
-/// One migration of all programs, a file each, at each standard.
+/// Two migrations of all programs, a file each, at each standard: with ladders
+/// and without.
 #[test]
 fn a_staying_call_that_finds_another_function_is_refused() {
     let programs = programs();
@@ -302,5 +303,11 @@ fn a_staying_call_that_finds_another_function_is_refused() {
             });
             assert!(stopped, "{standard}, {name}: {rows:?}");
         }
+
+        // Without ladders the call moves with its template. Until WP-609 the
+        // programs with `DESTINATION` were published, and printed 50.
+        let root = test_root(&format!("lost-calls-ordinary-{standard}"));
+        let summary = run_with_standard(&root, "20", &main, &policy, &files, &[], standard);
+        assert_eq!(printed(&root, standard, "post", true), all(7), "{standard}: {summary:?}");
     }
 }

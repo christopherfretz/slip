@@ -2,7 +2,8 @@ A lambda in a type whose using-directive or using-declaration names the moved
 namespace. A header that is not owned has another function in the destination:
 the better `k(char)` in each `_other_` program, which the lambda calls after the
 move, and `z` in its twin, which then means the same. A `_same_` twin
-moves, also where its closure has no number and its user is indeterminate.
+moves. Where its closure has no number its user is indeterminate, and site
+ladders hold it.
 No owned file here may open the destination: a directive for a nested moved
 namespace then stops the whole ordinary run (`unattributed_spelling`), as it
 did before WP-611.
@@ -248,7 +249,7 @@ constexpr int k(int) { return 7; }
 template<class T> using L = decltype([] { using namespace llvm::sys::open_alias_template_other_20; return k('a'); });
 int g() { return L<int>{}(); }
 int main() { return g(); }
-//== open_alias_template_same_20 c++20 7 7
+//== open_alias_template_same_20 c++20 7 7/held
 //-- ../dep.h
 namespace llvm::msys { namespace open_alias_template_same_20 { struct Dep { int v; }; constexpr int z(char) { return 50; } } }
 //-- m.cpp
@@ -268,7 +269,7 @@ constexpr int k(int) { return 7; }
 template<class T> using L = decltype([] { using namespace llvm::sys::open_alias_template_other_23; return k('a'); });
 int g() { return L<int>{}(); }
 int main() { return g(); }
-//== open_alias_template_same_23 c++23 7 7
+//== open_alias_template_same_23 c++23 7 7/held
 //-- ../dep.h
 namespace llvm::msys { namespace open_alias_template_same_23 { struct Dep { int v; }; constexpr int z(char) { return 50; } } }
 //-- m.cpp
@@ -288,7 +289,7 @@ constexpr int k(int) { return 7; }
 struct D : decltype([] { using namespace llvm::sys::open_base_other_20; return k('a'); }) { };
 int g() { return D{}(); }
 int main() { return g(); }
-//== open_base_same_20 c++20 7 7
+//== open_base_same_20 c++20 7 7/held
 //-- ../dep.h
 namespace llvm::msys { namespace open_base_same_20 { struct Dep { int v; }; constexpr int z(char) { return 50; } } }
 //-- m.cpp
@@ -308,7 +309,7 @@ constexpr int k(int) { return 7; }
 struct D : decltype([] { using namespace llvm::sys::open_base_other_23; return k('a'); }) { };
 int g() { return D{}(); }
 int main() { return g(); }
-//== open_base_same_23 c++23 7 7
+//== open_base_same_23 c++23 7 7/held
 //-- ../dep.h
 namespace llvm::msys { namespace open_base_same_23 { struct Dep { int v; }; constexpr int z(char) { return 50; } } }
 //-- m.cpp
@@ -329,7 +330,7 @@ template<class T> requires (decltype([] { using namespace llvm::sys::open_constr
 template<class T> int r(T) { return 50; }
 int g() { return r(0); }
 int main() { return g(); }
-//== open_constraint_same_20 c++20 7 7
+//== open_constraint_same_20 c++20 7 7/held
 //-- ../dep.h
 namespace llvm::msys { namespace open_constraint_same_20 { struct Dep { int v; }; constexpr int z(char) { return 50; } } }
 //-- m.cpp
@@ -351,7 +352,7 @@ template<class T> requires (decltype([] { using namespace llvm::sys::open_constr
 template<class T> int r(T) { return 50; }
 int g() { return r(0); }
 int main() { return g(); }
-//== open_constraint_same_23 c++23 7 7
+//== open_constraint_same_23 c++23 7 7/held
 //-- ../dep.h
 namespace llvm::msys { namespace open_constraint_same_23 { struct Dep { int v; }; constexpr int z(char) { return 50; } } }
 //-- m.cpp

@@ -2989,16 +2989,39 @@ nothing else speaks for the reader.
 
 Any other `indeterminate` or `derived_indeterminate` finding, and residue, say
 only that something was not recorded. They are report evidence and do not
-reject: the image is published, and the reader is *published, not verified*.
-The summary never leaves such a reader out. `publication.unverified` counts them,
-also in a round whose image is not published. In the last round
+reject: without site ladders the image is published, and the reader is
+*published, not verified*. With site ladders, or once an image split a mover,
+such a reader withholds the run instead
+([WP-477](landed/migrate/WP-477.md#every-reader-is-accepted)). So a reader
+whose findings are all indeterminate, and that verify does not accept by
+outcome, is published only when no unit that is indeterminate in both images
+has a recorded part that differs: in a unit indeterminate in both images, a
+part that is not recorded does not hide the rest
+(`wp609_gate::a_part_that_is_not_recorded_hides_no_change_beside_it`).
+
+**Limit: what the recorded parts cannot show.** Without site ladders the image
+is published although the program means something else in three cases, each
+pinned in `wp609_gate` as known wrong:
+
+- a unit is indeterminate in one image only. The other image has no recorded
+  part to compare with, so the whole unit can have changed;
+- the changed name is inside the part that is not recorded, as the element type
+  of an array of variable length;
+- a reflection (`^^e`) is used only as a template argument. It is recorded
+  neither by entity nor by name, and the program can depend on which
+  specialisation it makes (its static, its address, its type).
+
+The summary never leaves such a reader out. `publication.unverified` counts
+them, also in a round whose image is not published. In the last round
 `publication.published_not_verified` has one row for each whose image the run
 published, which is each that reads a file of the final edit; the run's last
-lines name the same ones. In every other round the member is empty. A row has the reader (`observer`, `main`), the `reasons` it
-is not accepted by itself (`verify.md` §7.1), its `findings` by kind, listed
-or not, and the `causes` of its listed indeterminate findings with their
-number. A row of `publication.rejected` has the same members. The gate also
-repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md)
+lines name the same ones. In every other round the member is empty. A row has
+the reader (`observer`, `main`), the `reasons` it is not accepted by itself
+(`verify.md` §7.1), its `findings` by kind, listed or not, and the `causes` of
+its listed indeterminate findings with their number. A row of
+`publication.rejected` has the same members. The gate also
+repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md),
+and pins a mover that a stale row names (the image splits that entity),
 even when every reader accepts independently. Verify accepts a dropped
 pair by outcome only under `verify.md` §4 step 5 R1 (WP-492). Outside that
 tier the gate keeps its separate WP-255 test. Kiln's directive witnesses
@@ -3012,8 +3035,8 @@ directive of the key is exact and has no witness reaching a moved
 declaration (an owned entity whose key a declared rule made): nothing in
 the reader looks a moved declaration up through it.
 Outside the outcome tier a reader whose only definite findings are cleared
-nominations is unverified. Outside the strict rollback above, it may
-be published and is counted as
+nominations is unverified. Outside the strict rollback above, and without
+[site ladders](landed/migrate/WP-477.md), it may be published and is counted as
 `nomination_only` (`verify.md` §7.1 `nominations_clear`). Every other
 nomination is rejected like any other finding: a directive whose nominee
 changed (a removed and an added directive of two nominees), a namespace alias, a directive with witnesses
