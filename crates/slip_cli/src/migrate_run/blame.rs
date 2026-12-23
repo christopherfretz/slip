@@ -33,6 +33,9 @@ pub(super) struct Survey {
     pub stringized: BTreeMap<(Vec<u8>, u64), BTreeSet<Site>>,
     pub directives: DirectivePaths,
     pub alias_slots: BTreeSet<Site>,
+    /// The judged search alone also places a finding where its token was
+    /// written, inside a macro's argument or body.
+    pub place_spelled: bool,
     pub old_components: BTreeMap<slip_reduce::ladder::Range, BTreeSet<(u64, u64)>>,
     pub directive_sites: BTreeMap<(Vec<u8>, u64), Site>,
     pending_sites: BTreeMap<Digest, Option<super::pending::Survey>>,
@@ -116,6 +119,13 @@ pub(super) enum Target {
 }
 
 impl Target {
+    fn site(&self) -> Option<&Site> {
+        match self {
+            Self::Edited(at) | Self::Unedited(at) => Some(at),
+            Self::Unit(_) | Self::Unattributed => None,
+        }
+    }
+
     fn name(&self) -> &'static str {
         match self {
             Self::Edited(_) => "edited",
@@ -455,7 +465,16 @@ impl<'a> Index<'a> {
                 }
             }
             located = true;
-            self.add(&mut found, Address { path, lo: point.offset, hi: point.offset, post }, 0);
+            // The written token is the nearer place: a site that only holds
+            // the start of the invocation is not charged beside it.
+            let mut rank = 0;
+            if self.survey.place_spelled
+                && let Some(at) = point.spelled
+            {
+                self.add(&mut found, Address { path, lo: at, hi: at, post }, rank);
+                rank = 1;
+            }
+            self.add(&mut found, Address { path, lo: point.offset, hi: point.offset, post }, rank);
         }
         if !located {
             return Target::Unattributed;
@@ -481,7 +500,7 @@ fn mark(m: &Mark) -> Value {
     ])
 }
 
-fn finding_detail(f: &Finding) -> Value {
+pub(super) fn finding_detail(f: &Finding) -> Value {
     json_obj(vec![
         ("kind", Value::Str(format!("{:?}", f.kind))),
         ("key", f.key.as_ref().map_or(Value::Null, digest)),
@@ -491,7 +510,7 @@ fn finding_detail(f: &Finding) -> Value {
     ])
 }
 
-fn diagnostic_detail(d: &Diagnostic) -> Value {
+pub(super) fn diagnostic_detail(d: &Diagnostic) -> Value {
     let sites = d
         .sites
         .iter()
@@ -582,6 +601,10 @@ pub(super) struct Round {
     pub units: BTreeMap<Digest, &'static str>,
     pub tags: BTreeMap<(Digest, usize), BTreeSet<(Digest, Site)>>,
     unit_tags: BTreeMap<Digest, BTreeSet<Site>>,
+    /// The sites of each reader's diagnostics and findings, by their
+    /// index in the evidence.
+    pub diagnostic_sites: BTreeMap<(Digest, usize), BTreeSet<Site>>,
+    pub finding_sites: BTreeMap<(Digest, usize), Site>,
     pub unattributed: BTreeSet<Digest>,
     pub(super) no_verdict: BTreeSet<Digest>,
     unplaced: BTreeSet<&'static str>,
@@ -672,6 +695,9 @@ impl Round {
                 } else {
                     index.finding(f)
                 };
+                if let Some(at) = target.site() {
+                    self.finding_sites.insert((id, i), at.clone());
+                }
                 self.add(Some(id), "finding", target, finding_detail(f));
             }
             if self.rows.len() == before {
@@ -723,6 +749,7 @@ impl Round {
                     fields.push(("hit_count".into(), json_u64(hits.len() as u64)));
                 }
                 if hits.len() > 1 {
+                    self.diagnostic_sites.insert((id, ordinal), hits.clone());
                     // One diagnostic can refute several live writes. None
                     // of those sites alone owns the first diagnostic.
                     for at in hits {
@@ -732,6 +759,9 @@ impl Round {
                     continue;
                 }
                 target = Target::Edited(hits.into_iter().next().unwrap());
+            }
+            if let Some(at) = target.site() {
+                self.diagnostic_sites.insert((id, ordinal), BTreeSet::from([at.clone()]));
             }
             if first {
                 self.first.insert(id, target.clone());
@@ -1009,6 +1039,7 @@ mod tests {
             column: 999,
             source: column.checked_sub(1).map(|offset| SourcePoint {
                 offset,
+                spelled: None,
                 buffer: content(bytes),
                 directive: None,
             }),
@@ -1064,6 +1095,34 @@ mod tests {
         let mut absent = finding(5, 8);
         absent.location = None;
         assert_eq!(lookup(absent), Target::Unattributed);
+    }
+
+    #[test]
+    fn wp603_a_finding_is_placed_where_its_token_was_written_in_the_judged_search_only() {
+        let (mut survey, image, ladders, movers) = fixture();
+        let at = |offset: u64, spelled| {
+            let mut f = finding(0, offset + 1);
+            f.location.as_mut().unwrap().post.source.as_mut().unwrap().spelled = spelled;
+            f
+        };
+        // The expansion starts in the first write, the token is in the second.
+        let nearer = at(1, Some(7));
+        // The expansion starts in no write.
+        let outside = at(5, Some(7));
+        // The token is in no write, so the start of the expansion places it.
+        let unwritten = at(1, Some(6));
+        let old = Index::new(&survey, &image, &ladders, &movers);
+        let targets = [&nearer, &outside, &unwritten].map(|f| old.finding(f));
+        assert_eq!(
+            targets,
+            [Target::Edited(range(0)), Target::Unit(KEY), Target::Edited(range(0))]
+        );
+        survey.place_spelled = true;
+        let judged = Index::new(&survey, &image, &ladders, &movers);
+        let targets = [&nearer, &outside, &unwritten].map(|f| judged.finding(f));
+        assert_eq!(targets, [4, 4, 0].map(|site| Target::Edited(range(site))));
+        // A place that names no byte of its buffer names no site.
+        assert_eq!(judged.finding(&at(5, None)), Target::Unit(KEY));
     }
 
     #[test]

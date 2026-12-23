@@ -1,0 +1,132 @@
+//! What one comparison of a whole image says. The ladder loop and the
+//! judged control both read it here, and no image of theirs is published
+//! for which `Judged::publishes` says no.
+use super::{
+    BTreeMap, BTreeSet, Basis, Context, Digest, MigrationReport, Overlay, Projection, Site,
+    SiteAnswer, blame, publication, publishable, withdraw,
+};
+use crate::verify_diagnostics::Evidence;
+use slip_verify::run::Report;
+use slip_verify::run::migration::CandidateSite;
+
+pub(super) struct Compared<'a> {
+    pub round: u64,
+    pub overlay: &'a Overlay,
+    pub report: &'a Report,
+    pub checked: &'a MigrationReport,
+    pub evidence: &'a Evidence,
+    /// The physical site of each candidate, in the same order.
+    pub slots: &'a [Site],
+    pub sites: &'a [CandidateSite],
+}
+
+#[derive(Default)]
+pub(super) struct Judged {
+    pub verdict: publication::Verdict,
+    pub blame: blame::Round,
+    pub refuted: withdraw::Refuted,
+    pub base_readers: BTreeSet<Digest>,
+    /// The readers which found another declaration at a refuted slot.
+    pub bindings: BTreeMap<Site, BTreeSet<Digest>>,
+    /// Directive pairs that a rejected reader reads.
+    pub undo: BTreeSet<Site>,
+    /// The comparison was not complete enough to attribute anything.
+    pub stop: Option<&'static str>,
+    clean: bool,
+}
+
+impl Judged {
+    /// This image may be published: it is `clean`, and verify accepts every
+    /// changed reader, strictly or by outcome.
+    pub fn publishes(&self) -> bool {
+        self.clean && self.verdict.unaccepted.is_empty()
+    }
+
+    /// NOT a leave to publish; ask `publishes` for that. Nothing refutes the
+    /// image, so no choice has anything left to repair, but verify may be
+    /// unable to decide a reader. The ladder loop ends on such an image.
+    pub fn clean(&self) -> bool {
+        self.clean
+    }
+}
+
+impl Projection {
+    pub(super) fn judge(
+        &mut self,
+        basis: &Basis<'_>,
+        context: Context<'_>,
+        movers: &BTreeSet<Digest>,
+        image: &Compared<'_>,
+        verdict: publication::Verdict,
+    ) -> Judged {
+        let &Compared { round, overlay, report, checked, evidence, slots, sites } = image;
+        let mut blame = blame::Round::default();
+        self.checked_slots.clear();
+        if !verdict.missing.is_empty() {
+            // A lost reader cannot refute an edit or confirm a retired
+            // reader's base image. Record this attempt without making
+            // any choice from the partial comparison.
+            self.last_round = round;
+            blame.no_verdict.clone_from(&verdict.missing);
+            let stop = Some("incomplete_verification");
+            return Judged { verdict, blame, stop, ..Judged::default() };
+        }
+        let mut base_readers = report.migration_base_readers();
+        withdraw::retain_original_base_readers(&mut base_readers, basis.tracks, overlay);
+        if self.withdrawal.retired.values().any(|readers| !readers.is_subset(&base_readers)) {
+            let stop = Some("pass_abandoned");
+            return Judged { verdict, blame, stop, ..Judged::default() };
+        }
+        self.tag_diagnostics(context.table, &verdict, overlay, &evidence.diagnosed, &mut blame);
+        self.directive_diagnostics(context, &verdict, overlay, &evidence.diagnosed);
+        let mut refuted = withdraw::Refuted::default();
+        let mut bindings = BTreeMap::new();
+        let found = report.migration_refuted_bindings();
+        for ((at, candidate), answer) in slots.iter().zip(sites).zip(&checked.sites) {
+            self.checked_slots.insert(at.clone(), *answer);
+            if *answer == SiteAnswer::Refuted {
+                blame.binding(at.clone(), self.ladders.sites[at].number() != 0);
+                let mut readers = BTreeSet::new();
+                refuted.observe(at, candidate, &found, &base_readers, &self.ladders, &mut readers);
+                blame.sites.entry(at.clone()).or_default().helped.extend(&readers);
+                bindings.insert(at.clone(), readers);
+            }
+        }
+        self.survey.alias_slots = self.trials.alias_slots();
+        blame.attribute(
+            &self.survey,
+            overlay,
+            &self.ladders,
+            movers,
+            &verdict,
+            report,
+            &evidence.diagnosed,
+        );
+        self.splits = std::mem::take(&mut blame.splits);
+        let undo = blame.rejected_pairs(
+            std::mem::take(&mut self.paired),
+            basis.tracks,
+            &verdict,
+            &self.ladders,
+        );
+        self.attribute(&verdict, overlay, &evidence.diagnosed, &mut blame.failures);
+        // A rejected spelling steps first. On exhaustion, keep the
+        // split entity together in the fresh plan. Missing readings
+        // and unkeyed stale counts never constitute a diagnosis.
+        for key in self.declarations.split_diagnostics(
+            context.table,
+            overlay,
+            &self.ladders,
+            &blame.failures,
+        ) {
+            blame.units.entry(key).or_insert("diagnostic");
+        }
+        // Ownership and unconditional spellings have independent
+        // evidence even when every candidate reader agrees. An unfit
+        // keep still does not identify a broken choice.
+        let clean = blame.can_accept()
+            && publishable(checked, &verdict, slots.len(), basis.plan.observers.len());
+        self.last_round = round;
+        Judged { verdict, blame, refuted, base_readers, bindings, undo, stop: None, clean }
+    }
+}

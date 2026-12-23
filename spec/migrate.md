@@ -4483,7 +4483,9 @@ applied image. A spelling §11.5 does not admit is `refuse` with §11.5's reason
 With `--site-ladders`, [WP-513](landed/migrate/WP-463.md#stringized-argument-offers-wp-513)
 also offers a refused moving argument's spelling when its stringized
 copies and all its landings are accounted for. The ordinary claim remains
-unchanged.
+unchanged. With `--judged-control`,
+[WP-603](landed/migrate/WP-603.md) gives some sites that have no answer here a
+spelling, and a directive its original text.
 
 **D-1, certify the selected spelling.** The table still fixes P0's initial
 choice. Read a site's candidates in the order below. Begin with P0's choice

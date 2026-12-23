@@ -23,11 +23,15 @@ use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 use slip_verify::run::migration::{MigrationReport, MigrationTier, SiteAnswer};
 
 mod census;
+pub(super) mod control;
 mod directives;
 mod evidence;
+mod gate;
+mod image;
 pub(super) mod ledger;
 mod transition;
 mod withdraw;
+use image::Built;
 use transition::{Batch, Impact, Source, Transition};
 
 use super::blame;
@@ -1250,6 +1254,11 @@ impl Projection {
         basis_id: Digest,
         err: &mut dyn Write,
     ) -> Result<Outcome> {
+        if basis.args.judged_control {
+            let pass =
+                control::run(self, basis, first_id, offers, plan, context, &declare, driver, err)?;
+            return Ok(Outcome::Done(pass));
+        }
         let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
         let mut previous_stays = BTreeSet::new();
         let mut counts = std::mem::take(&mut self.trace.counts);
@@ -1263,12 +1272,7 @@ impl Projection {
         let mut refutations = std::mem::take(&mut self.trace.refutations);
         let mut stop = "verify_rejected";
         let mut judges = self.trace.judges;
-        let complete = basis.selected.len() == basis.plan.observers.len()
-            && basis
-                .tracks
-                .iter()
-                .all(|t| t.round0_status == Status::Ok && t.final_map_failure().is_none())
-            && basis.pre_image_gaps(driver, err)?.is_empty();
+        let complete = unplanned(basis).is_empty() && complete_map(basis, driver, err)?;
         let budget = basis.args.judge_rounds;
         let mut terminal = None;
         let mut progress = Progress::default();
@@ -1311,38 +1315,13 @@ impl Projection {
             if !complete {
                 break;
             }
-            let (id, set) = if let Some(first_id) = initial.take() {
-                (first_id, basis.ordinary.clone())
-            } else {
-                let (id, set, _) = project(
-                    basis.store,
-                    basis.plan_id,
-                    basis.plan,
-                    basis.round,
-                    basis.selection,
-                    basis.request,
-                    basis.args.run.jobs.unwrap_or(1).max(1),
-                    &self.ladders,
-                )?;
-                (id, set)
+            let (id, set, unchanged) = match self.edits(basis, initial.take())? {
+                Ok(edits) => edits,
+                Err(why) => {
+                    stop = why.stop;
+                    break;
+                }
             };
-            let unchanged = set.state == SetState::Refused
-                && set.refusals.len() == 1
-                && set.refusals[0].cause == Cause::NoEdit
-                && set.insertions.refusals.is_empty()
-                && (!set.files.is_empty() || basis.pass.is_some_and(|p| p.bank.is_some()));
-            if !unchanged
-                && (set.state != SetState::Accepted
-                    || !set.refusals.is_empty()
-                    || !set.insertions.refusals.is_empty())
-            {
-                stop = "pass_abandoned";
-                break;
-            }
-            if unchanged && basis.pass.is_some_and(|p| p.bank.is_some()) {
-                stop = "no_advance";
-                break;
-            }
             let unmoved = Self::unchanged_declarations(context.table, &set);
             let holds = self.base_only(&movers, &unmoved, context.table);
             let stays = self
@@ -1382,66 +1361,10 @@ impl Projection {
                 }
                 previous_stays.clone_from(applied);
             }
-            let actions = offers.sweep_actions(&self.ladders);
-            let mut choices = offers.sweep_choices(&actions);
-            choices.retain(|site, choice| {
-                let Some(retired) = self.withdrawal.retired.get(&site.physical()) else {
-                    return true;
-                };
-                let before = choice.joined.readings.len();
-                choice.joined.readings.retain(|id, _| !retired.contains(id));
-                before == 0 || !choice.joined.readings.is_empty()
-            });
-            let mut kept = kept_spellings(&set, basis.retained.clone())?;
-            kept.retain(|(place, _)| set.kept.binary_search(place).is_ok());
-            let mut all_kept = kept.clone();
-            judge_sites::kept_spellings(&set, &choices, &mut all_kept);
-            let heads = head_obligations(&set, basis.heads)?;
-            let blobs = StoreBlobs(basis.store);
-            let (mut overlay, lines) = if unchanged {
-                (original(&set, id, &all_kept, &blobs)?, LineCounts::default())
-            } else {
-                slip_apply::build_counted(
-                    &set,
-                    id,
-                    basis.pass.map_or(&DiskFiles as &dyn slip_apply::Files, |p| p),
-                    &all_kept,
-                    &heads,
-                    &mut |_, bytes| blobs.put(bytes).map(|_| ()),
-                )
-                .map_err(|e| Failure::Input(format!("site ladder apply: {e:?}")))?
-            };
-            if let Some(bank) = basis.pass.and_then(|p| p.bank) {
-                super::passes::include_base(&mut overlay, &bank.overlay);
-            }
-            let mut sites = judge_sites::bind(&set, &mut overlay, &choices, &kept);
-            // Keep a retired reader in scope when a shared slot still has
-            // other trials. The judge must check its input identity afresh.
-            for (at, candidate) in choices.keys().zip(&mut sites) {
-                if let Some(retired) = self.withdrawal.retired.get(&at.physical())
-                    && let Some(readers) = &mut candidate.readers
-                {
-                    for &id in retired {
-                        readers
-                            .insert(id, slip_verify::run::migration::CandidateReading::BaseInputs);
-                    }
-                }
-            }
-            overlay.validate().map_err(Failure::Input)?;
-            let problem = |e| commands::store_failure(basis.store.root(), &e);
-            let overlay_id = basis
-                .store
-                .publish_object(Object::Overlay, &overlay.to_bytes())
-                .map_err(problem)?;
-            let overlay = Arc::new(overlay);
+            let built = self.build(basis, offers, (id, &set, unchanged), applied, &declare)?;
+            let built = built.map_err(|refused| Failure::Input(refused.why))?;
+            let Built { overlay_id, overlay, lines, sites, choices, declared, declared_id } = built;
             let image = Image::overlay(overlay_id, Arc::clone(&overlay));
-            // EDTS NoEdit is an identity image. The judge and the emitted
-            // declaration must agree that *all* keys stayed, including any
-            // sharing the opening undone for a different, pinned subject.
-            let created = self.trials.created(&set);
-            let declared = declare(applied, &created)?;
-            let declared_id =
-                basis.store.publish_declared(&declared.to_bytes()).map_err(problem)?;
             let round = if recheck {
                 let round = driver.take_gate_round()?;
                 self.withdrawal.rechecks.push(round);
@@ -1466,15 +1389,23 @@ impl Projection {
                 err,
             )?;
             pending = Some(round);
-            let mut blame = blame::Round::default();
+            let slots: Vec<_> = choices.iter().map(judge_sites::Site::physical).collect();
+            let compared = gate::Compared {
+                round,
+                overlay: &overlay,
+                report: &report,
+                checked: &checked,
+                evidence: &evidence,
+                slots: &slots,
+                sites: &sites,
+            };
+            let read = self.judge(basis, context, &movers, &compared, verdict);
+            driver.record(overlay_id, read.publishes(), &read.verdict.held_back_by);
+            let clean = read.clean();
+            let gate::Judged { verdict, mut blame, refuted, base_readers, undo, stop: cut, .. } =
+                read;
             let live = movers.difference(applied).copied().collect();
-            if !verdict.missing.is_empty() {
-                // A lost reader cannot refute an edit or confirm a retired
-                // reader's base image. Record this attempt without making
-                // any choice from the partial comparison.
-                self.last_round = round;
-                self.checked_slots.clear();
-                blame.no_verdict.clone_from(&verdict.missing);
+            if let Some(why) = cut {
                 self.observe_judgment(
                     basis.round,
                     context.table,
@@ -1487,93 +1418,16 @@ impl Projection {
                     overlay_id,
                 );
                 self.blame.push(blame.json(round, &overlay_id, &checked, &report));
-                self.summarize(self.evidence.len(), self.trials.records.len());
-                if choosing {
-                    record(&mut counts, &checked, round, cpu, overlay_id, &blame);
+                if !verdict.missing.is_empty() {
+                    self.summarize(self.evidence.len(), self.trials.records.len());
+                    if choosing {
+                        record(&mut counts, &checked, round, cpu, overlay_id, &blame);
+                    }
+                    gate = Some(verdict);
                 }
-                gate = Some(verdict);
-                stop = "incomplete_verification";
+                stop = why;
                 break;
             }
-            let mut base_readers = report.migration_base_readers();
-            withdraw::retain_original_base_readers(&mut base_readers, basis.tracks, &overlay);
-            if self.withdrawal.retired.values().any(|readers| !readers.is_subset(&base_readers)) {
-                self.checked_slots.clear();
-                self.observe_judgment(
-                    basis.round,
-                    context.table,
-                    &plan.pins.pins,
-                    &live,
-                    &checked,
-                    &verdict,
-                    &BTreeSet::new(),
-                    &mut blame,
-                    overlay_id,
-                );
-                self.blame.push(blame.json(round, &overlay_id, &checked, &report));
-                stop = "pass_abandoned";
-                break;
-            }
-            self.tag_diagnostics(
-                context.table,
-                &verdict,
-                &overlay,
-                &evidence.diagnosed,
-                &mut blame,
-            );
-            self.directive_diagnostics(context, &verdict, &overlay, &evidence.diagnosed);
-            let mut refuted = withdraw::Refuted::default();
-            self.checked_slots.clear();
-            let bindings = report.migration_refuted_bindings();
-            for ((at, candidate), answer) in choices.keys().zip(&sites).zip(&checked.sites) {
-                self.checked_slots.insert(at.physical(), *answer);
-                if *answer == SiteAnswer::Refuted {
-                    blame.binding(at.physical(), self.ladders.sites[&at.physical()].number() != 0);
-                    refuted.observe(
-                        &at.physical(),
-                        candidate,
-                        &bindings,
-                        &base_readers,
-                        &self.ladders,
-                        &mut blame.sites.entry(at.physical()).or_default().helped,
-                    );
-                }
-            }
-            self.survey.alias_slots = self.trials.alias_slots();
-            blame.attribute(
-                &self.survey,
-                &overlay,
-                &self.ladders,
-                &movers,
-                &verdict,
-                &report,
-                &evidence.diagnosed,
-            );
-            self.splits = std::mem::take(&mut blame.splits);
-            let undo = blame.rejected_pairs(
-                std::mem::take(&mut self.paired),
-                basis.tracks,
-                &verdict,
-                &self.ladders,
-            );
-            self.attribute(&verdict, &overlay, &evidence.diagnosed, &mut blame.failures);
-            // A rejected spelling steps first. On exhaustion, keep the
-            // split entity together in the fresh plan. Missing readings
-            // and unkeyed stale counts never constitute a diagnosis.
-            for key in self.declarations.split_diagnostics(
-                context.table,
-                &overlay,
-                &self.ladders,
-                &blame.failures,
-            ) {
-                blame.units.entry(key).or_insert("diagnostic");
-            }
-            // Ownership and unconditional spellings have independent
-            // evidence even when every candidate reader agrees. An unfit
-            // keep still does not identify a broken choice.
-            let clean = blame.can_accept()
-                && publishable(&checked, &verdict, choices.len(), basis.plan.observers.len());
-            self.last_round = round;
             self.observe_judgment(
                 basis.round,
                 context.table,
@@ -1624,7 +1478,7 @@ impl Projection {
                     set_id: id,
                     set,
                     final_image: Some((overlay_id, overlay, lines)),
-                    sites: choices.into_keys().collect(),
+                    sites: choices.into_iter().collect(),
                     rejected: None,
                 });
                 stop = if unchanged { "base_verified" } else { "refusal_free" };
@@ -1919,6 +1773,20 @@ impl Projection {
         }
         changed
     }
+}
+
+/// The readers without a plan. Their edits and readings are not known.
+fn unplanned(basis: &Basis<'_>) -> BTreeSet<Digest> {
+    let failed = basis.tracks.iter().filter(|t| t.final_map_failure().is_some());
+    failed.map(|t| t.observer).collect()
+}
+
+/// Every reader has a survey, and each one with a plan has a pre-image to
+/// compare with.
+fn complete_map(basis: &Basis<'_>, driver: &mut Driver, err: &mut dyn Write) -> Result<bool> {
+    Ok(basis.selected.len() == basis.plan.observers.len()
+        && basis.tracks.iter().all(|t| t.round0_status == Status::Ok)
+        && basis.pre_image_gaps(driver, err)?.is_subset(&unplanned(basis)))
 }
 
 fn record(
