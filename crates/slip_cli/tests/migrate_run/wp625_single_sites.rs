@@ -347,3 +347,323 @@ fn wp625_limit_a_frozen_file_keeps_a_declaration_no_kept_list_has() {
         assert_eq!(get_str(&ran.report, "verdict"), Some("not_verified"), "{tag}");
     }
 }
+
+/// `dep/dep.h` of the friend programs: `DEPK()` is 4 and names `legacy::B` in a
+/// read-only macro body, so what writes it is refused and stays.
+const HELD: &str = "#pragma once\n\
+    namespace legacy { struct B { static constexpr int k() { return 4; } }; }\n\
+    #define DEPK() B::k()\n";
+const APART: &str = "// apart\n// apart\n";
+const USED_MOVED: &str = "namespace acme { using other::Elsewhere; using Alias = Reader; }";
+const UNRELATED: &str = "namespace legacy { int unrelated() { return 0; } }\n";
+const UNRELATED_MOVED: &str = "namespace acme { int unrelated() { return 0; } }";
+/// What the friends run: each reads the private member `z`.
+const READER: &str = "template <class C> static int z(const C &c) { return c.z + c.a; }";
+
+/// `a.cpp` with each of `blocks` as text of its own, and a `main` returning `result`.
+fn friends(before: &str, blocks: &[&str], after: &str, result: &str) -> String {
+    format!(
+        "#include \"dep/dep.h\"\n{before}\n{APART}{}\n{APART}{UNRELATED}{APART}{after}\n\
+         int main() {{ return {result}; }}\n",
+        blocks.join(&format!("\n{APART}"))
+    )
+}
+
+/// A class that stays (a refused name, or a policy) and names a friend outside the
+/// root: the friend moves nowhere, so nothing is tied to it, and it still reads the
+/// private member of the class that stays.
+#[test]
+fn wp625_a_held_class_with_a_friend_outside_the_root_does_not_stop_the_run() {
+    let before = format!(
+        "struct Reader {{ {READER} }};\n\
+         template <int> struct Arg {{ {READER} }};\n\
+         namespace other {{ struct Elsewhere {{ {READER} }}; }}\n\
+         namespace {{ struct Hidden {{ {READER} }}; }}\n\
+         auto closure = [](const auto &c) {{ return c.a + 1; }};\n\
+         static int fixed();\n{APART}\
+         namespace legacy {{ using other::Elsewhere; using Alias = Reader; }}"
+    );
+    // The form, the class, its name and the friend's read of it. The closure reads the
+    // public member only: GCC 14 gives a closure type that is a friend no access.
+    let forms = [
+        ("type", "struct F0 { friend Reader; HELD };", "F0", "Reader::z"),
+        ("specialization", "struct F1 { friend struct Arg<4>; HELD };", "F1", "Arg<4>::z"),
+        ("nested", "struct F2 { struct N { friend Reader; HELD }; };", "F2::N", "Reader::z"),
+        (
+            "template",
+            "template <class T> struct F3 { friend Reader; HELD };",
+            "F3<int>",
+            "Reader::z",
+        ),
+        (
+            "policy",
+            "struct F4 { friend Reader; int a = 4; private: int z = 1; };",
+            "F4",
+            "Reader::z",
+        ),
+        ("using", "struct F5 { friend Elsewhere; HELD };", "F5", "other::Elsewhere::z"),
+        ("alias", "struct F6 { friend Alias; HELD };", "F6", "Reader::z"),
+        (
+            "parameter",
+            "template <class T> struct F7 { friend T; HELD };",
+            "F7<Reader>",
+            "Reader::z",
+        ),
+        ("closure", "struct F8 { friend decltype(closure); HELD };", "F8", "closure"),
+        ("unnamed", "struct F9 { friend Hidden; HELD };", "F9", "Hidden::z"),
+        ("static", "struct S { friend Reader; friend int ::fixed(); HELD };", "S", "Reader::z"),
+        ("global", "struct G { friend struct ::Reader; HELD };", "G", "Reader::z"),
+    ];
+    let held = "int a = DEPK(); private: int z = 1;";
+    let check = |tag: &str,
+                 (options, standard): (&[&str], &str),
+                 of: &[(&str, &str, &str, &str)]| {
+        let blocks: Vec<String> = of
+            .iter()
+            .map(|f| format!("namespace legacy {{ {} }}", f.1.replace("HELD", held)))
+            .collect();
+        let blocks: Vec<&str> = blocks.iter().map(String::as_str).collect();
+        let reads: Vec<String> =
+            of.iter().map(|f| format!("{}(legacy::{}{{}})", f.3, f.2)).collect();
+        let after = "static int fixed() { return 0; }";
+        // The file's own using-declaration is in no kept list with ladders
+        // (`wp625_limit_a_friend_through_the_files_own_using_declaration_in_ladders`).
+        let before = match options {
+            LADDERS => before.replace("using other::Elsewhere; ", ""),
+            _ => before.clone(),
+        };
+        let main = friends(&before, &blocks, after, &format!("{} + fixed()", reads.join(" + ")));
+        let files = [("dep/dep.h", HELD), ("a.cpp", &main), ("b.cpp", OTHER)];
+        let result = 5 * i32::try_from(of.len()).unwrap();
+        let policy = if of.iter().any(|f| f.0 == "policy") { "stay legacy::F4\n" } else { "" };
+        let ran = ran(tag, (options, standard), &files, policy, result);
+        // In the ladders the whole file of a refused name stays.
+        if options == LADDERS && of.iter().any(|f| f.1.contains("HELD")) {
+            return ran.publishes(tag, &[OTHER_MOVED]);
+        }
+        // The using-declaration and the alias move; a class that names one follows.
+        let mut added = vec![USED_MOVED.to_owned()];
+        for block in &blocks {
+            for name in ["Elsewhere", "Alias"] {
+                if block.contains(&format!("friend {name};")) {
+                    added.push(block.replace(name, &format!("::acme::{name}")));
+                }
+            }
+        }
+        added.extend([UNRELATED_MOVED.to_owned(), OTHER_MOVED.to_owned()]);
+        ran.publishes(tag, &added.iter().map(String::as_str).collect::<Vec<_>>());
+    };
+    for form in forms {
+        let tag = format!("friend-{}", form.0);
+        check(&tag, (ORDINARY, "c++20"), &[form]);
+    }
+    for (mode, options, standard) in RUNS {
+        let listed = |f: &(&str, &str, &str, &str)| options != LADDERS || f.0 != "using";
+        let of: Vec<_> = forms.into_iter().filter(listed).collect();
+        check(&format!("friend-all-{mode}"), (options, standard), &of);
+    }
+}
+
+/// The class that moves beside a friend outside the root, which reads its private
+/// member before and after.
+#[test]
+fn wp625_a_class_moves_away_from_a_friend_outside_the_root() {
+    let before = format!("struct Reader {{ {READER} }};\nnamespace acme {{ struct Other {{ }}; }}");
+    let class = "namespace legacy { struct F { friend Reader; int a = 4; private: int z = 1; }; }";
+    let main = friends(&before, &[class], "", "Reader::z(legacy::F{})");
+    for (mode, options, standard) in RUNS {
+        let tag = format!("friend-class-moves-{mode}");
+        let files = [("dep/dep.h", HELD), ("a.cpp", main.as_str())];
+        let ran = ran(&tag, (options, standard), &files, "", 5);
+        ran.publishes(
+            &tag,
+            &[
+                &class.replace("legacy", "acme"),
+                UNRELATED_MOVED,
+                "int main() { return Reader::z(acme::F{}); }",
+            ],
+        );
+    }
+}
+
+/// A friend under the root is tied as before, so the class and its friend end on
+/// one side: a friend of the root, of a namespace inside it, one kept by a policy,
+/// and one that the friend declaration in the class declares first, which belongs
+/// to the class's own namespace.
+#[test]
+fn wp625_a_friend_under_the_root_stays_with_its_class() {
+    let held = "int a = DEPK(); private: int z = 1;";
+    let free = "int a = 4; private: int z = 1;";
+    let forms = [
+        (
+            "root",
+            format!("namespace legacy {{ struct Beside {{ {READER} }}; }}"),
+            format!("namespace legacy {{ struct F {{ friend Beside; {held} }}; }}"),
+            "legacy::Beside::z(legacy::F{})",
+            "",
+        ),
+        (
+            "inside",
+            format!("namespace legacy {{ namespace in {{ struct Beside {{ {READER} }}; }} }}"),
+            format!(
+                "namespace legacy {{ using in::Beside; }}\n{APART}\
+                 namespace legacy {{ struct F {{ friend Beside; {held} }}; }}"
+            ),
+            "legacy::in::Beside::z(legacy::F{})",
+            "",
+        ),
+        (
+            "friend-kept",
+            format!("namespace legacy {{ namespace in {{ struct Beside {{ {READER} }}; }} }}"),
+            format!(
+                "namespace legacy {{ using in::Beside; }}\n{APART}\
+                 namespace legacy {{ struct F {{ friend Beside; {free} }}; }}"
+            ),
+            "legacy::in::Beside::z(legacy::F{})",
+            "stay legacy::in::Beside\n",
+        ),
+        (
+            "first-declared-class",
+            format!("namespace legacy {{ struct F {{ friend struct Later; {held} }}; }}"),
+            format!("namespace legacy {{ struct Later {{ {READER} }}; }}"),
+            "legacy::Later::z(legacy::F{})",
+            "",
+        ),
+        (
+            "first-declared-function",
+            format!("namespace legacy {{ struct F {{ friend int later(const F &); {held} }}; }}"),
+            "namespace legacy { int later(const F &f) { return f.z + f.a; } }".to_owned(),
+            "later(legacy::F{})",
+            "",
+        ),
+    ];
+    for (form, first, second, result, policy) in forms {
+        let main = friends("struct Later { };", &[&first, &second], "", result);
+        for (mode, options, standard) in RUNS {
+            if form == "inside" && options == LADDERS {
+                // `wp625_limit_a_friend_through_the_files_own_using_declaration_in_ladders`.
+                continue;
+            }
+            let tag = format!("friend-{form}-{mode}");
+            let files = [("dep/dep.h", HELD), ("a.cpp", main.as_str()), ("b.cpp", OTHER)];
+            let ran = ran(&tag, (options, standard), &files, policy, 5);
+            if options == LADDERS && policy.is_empty() {
+                ran.publishes(&tag, &[OTHER_MOVED]);
+                continue;
+            }
+            let mut added = vec![UNRELATED_MOVED, OTHER_MOVED];
+            // The using-declaration moves alone, and the class names it there.
+            let class = second.lines().last().unwrap().replace("friend ", "friend ::acme::");
+            if second.contains("using in::Beside;") {
+                added.splice(..0, ["namespace acme { using ::legacy::in::Beside; }", &class]);
+            }
+            ran.publishes(&tag, &added);
+        }
+    }
+}
+
+/// Limit, as before WP-625: with ladders the held file's own using-declaration is in
+/// no kept list, here the one through which the class names its friend. The image is
+/// right and `not_verified`, by one stale row: the name `legacy::Gl`.
+#[test]
+fn wp625_limit_a_friend_through_the_files_own_using_declaration_in_ladders() {
+    let before = format!(
+        "namespace other {{ struct Gl {{ {READER} }}; }}\nnamespace legacy {{ using other::Gl; }}"
+    );
+    let class = "namespace legacy { struct F { friend Gl; int a = DEPK(); private: int z = 1; }; }";
+    let main = friends(&before, &[class], "", "other::Gl::z(legacy::F{})");
+    for (mode, options, standard) in &RUNS[3..] {
+        let tag = format!("friend-own-using-{mode}");
+        let files = [("dep/dep.h", HELD), ("a.cpp", main.as_str()), ("b.cpp", OTHER)];
+        let ran = ran(&tag, (options, standard), &files, "", 5);
+        assert_eq!(ran.added(), [OTHER_MOVED], "{tag}");
+        assert_eq!(get_str(&ran.report, "verdict"), Some("not_verified"), "{tag}");
+        assert_eq!(stale(&ran.report), ["legacy::Gl"], "{tag}");
+    }
+}
+
+/// The names of the stale declared rows of a verify report.
+fn stale(report: &Value) -> Vec<&str> {
+    let rows = get_field(report, "agreement").and_then(|a| get_field(a, "stale"));
+    let rows = rows.and_then(Value::as_array).into_iter().flatten();
+    rows.flat_map(|row| get_field(row, "entities").and_then(Value::as_array).unwrap())
+        .map(|entity| get_str(entity, "name").unwrap())
+        .collect()
+}
+
+/// Limit, as before WP-625 and owned by WP-655: a class of an owned file whose friend
+/// function only a read-only header declares otherwise stops the run in the survey,
+/// before the fold, though nothing is held. Once an owned file defines the function
+/// too, the run publishes.
+#[test]
+fn wp625_limit_a_friend_function_of_a_read_only_header_stops_the_run() {
+    let class = "namespace legacy { struct F { friend int cf(int); int a = 4; }; }";
+    for (form, declared, defined) in [
+        ("plain", "namespace legacy { inline int cf(int) { return 5; } }", false),
+        ("c", "namespace legacy { extern \"C\" inline int cf(int) { return 5; } }", false),
+        ("plain-defined", "namespace legacy { int cf(int); }", true),
+        ("c-defined", "namespace legacy { extern \"C\" int cf(int); }", true),
+    ] {
+        let definition = match (defined, form) {
+            (false, _) => "",
+            (_, "plain-defined") => "namespace legacy { int cf(int) { return 5; } }",
+            _ => "namespace legacy { extern \"C\" int cf(int) { return 5; } }",
+        };
+        let dep = format!("#pragma once\n{declared}\n");
+        let main = friends("", &[class], definition, "legacy::cf(legacy::F{}.a)");
+        for (mode, options, standard) in RUNS {
+            let tag = format!("friend-read-only-{form}-{mode}");
+            let files = [("dep/dep.h", dep.as_str()), ("a.cpp", &main), ("b.cpp", OTHER)];
+            if defined {
+                let ran = ran(&tag, (options, standard), &files, "", 5);
+                assert_eq!(ran.frozen(), 0, "{tag}");
+                assert_eq!(get_str(&ran.summary, "stop_reason"), Some("refusal_free"), "{tag}");
+                assert!(ran.added().contains(&OTHER_MOVED), "{tag}: {}", ran.patch);
+                wp343_verified(&tag, &ran.report, &ran.patch);
+                continue;
+            }
+            let (code, text) = stopped(&tag, (options, standard), &files);
+            assert_eq!(code, 1, "{tag}: {text}");
+            assert!(text.contains(FRIEND_STOP), "{tag}: {text}");
+            assert!(
+                text.contains("(fold_error), plan refused, 0 changed file(s)"),
+                "{tag}: {text}"
+            );
+        }
+    }
+}
+
+const FRIEND_STOP: &str = "a.cpp but is recorded as no member of any opening and not as outside \
+    one; its text could not be moved or kept (spec/migrate.md §2.2, kind 3)";
+
+/// The exit code and output of a run of `files` that stops.
+fn stopped(
+    tag: &str,
+    (options, standard): (&[&str], &str),
+    files: &[(&str, &str)],
+) -> (i32, String) {
+    let root = test_root(&format!("wp625-{tag}"));
+    let src = root.join("src");
+    for (path, text) in files {
+        let path = src.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let tus: Vec<&str> = files.iter().map(|f| f.0).filter(|f| f.ends_with(".cpp")).collect();
+    assert_eq!(value(tag, standard, &src, &tus), 5, "{tag}");
+    let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &tus, standard);
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    for (flag, path) in [
+        ("--db", &cdb),
+        ("--owned", &src),
+        ("--readonly", &src.join("dep")),
+        ("--store", &root.join("store")),
+        ("--patch", &root.join("final.patch")),
+        ("--relative-to", &src),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    args.extend(os(options));
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    (code, format!("{out}\n{err}"))
+}

@@ -1126,6 +1126,11 @@ pub(super) fn friend_ties(
         let mut tie_to = |target| {
             let target = ast.described_template(target).unwrap_or(target);
             let friend_ent = holder::unit_or_closure(ast, keys, &mut holders, target);
+            // A friend outside the root never moves, so it cannot part from the class
+            // (WP-625): a tie would put a unit with no member row in the stay set.
+            if !ns_cache.under_from(ast, friend_ent) {
+                return;
+            }
             record_friend_unit(
                 unit,
                 keys,

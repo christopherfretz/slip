@@ -691,7 +691,9 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   class under `from`, including substituted rows. An unqualified friend
   binds the class's unit to the recorded entity's unit. If it introduces
   an entity, the edge comes only from an ordinary namespace-scope
-  redeclaration of that entity. A pattern with Kiln's
+  redeclaration of that entity. An entity that is not under `from` moves
+  nowhere, so it gets no edge (WP-625): the friend declaration still names it
+  wherever the class ends. A pattern with Kiln's
   `DeferredToInstantiation` status (WP-4560) adds no binding edge. Its
   instance rows carry the bindings, and the fold unions their edges across
   observers. An unresolved friend with neither a dependent `FriendForm`

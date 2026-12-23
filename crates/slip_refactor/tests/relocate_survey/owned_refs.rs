@@ -826,3 +826,62 @@ fn wp625_owned_refs_lists_a_unit_that_an_owned_file_writes_too() {
         assert!(written(&survey, "both.h").contains(&listed.units[0]), "{tag}");
     }
 }
+
+/// WP-625 (`spec/migrate.md` section 2.2, WJ3; C++20): a class is tied to a
+/// friend under the root, and to none outside it.
+#[test]
+fn wp625_a_class_is_tied_to_a_friend_under_the_root_only() {
+    let text = "struct Gl {}; template <int> struct Arg {}; int gf();\n\
+        namespace other { struct Gl {}; }\n\
+        namespace acme { struct Dest {}; }\n\
+        namespace { struct Hidden {}; }\n\
+        auto closure = [] { return 0; };\n\
+        namespace legacy {\n\
+        namespace in { struct In {}; }\n\
+        struct Beside {}; template <int> struct Pattern {}; using A = Gl; using B = Beside;\n\
+        using in::In; using C = other::Gl; using D = acme::Dest;\n\
+        struct O0 { friend Gl; }; struct O1 { friend struct Arg<4>; }; struct O2 { friend C; };\n\
+        struct O3 { friend D; }; struct O4 { friend Hidden; }; struct O5 { friend A; };\n\
+        struct O6 { friend decltype(closure); }; template <class T> struct O7 { friend Gl; };\n\
+        struct O8 { struct N { friend Gl; }; }; template <class T> struct O9 { friend T; };\n\
+        inline int user() { return sizeof(O9<Gl>) + sizeof(O7<int>); }\n\
+        struct U0 { friend In; }; struct U1 { friend Beside; }; struct U2 { friend B; };\n\
+        struct U3 { friend struct Pattern<4>; }; struct U4 { friend struct First; };\n\
+        struct First {}; namespace in { struct U5 { friend Beside; }; }\n\
+        }\n";
+    let survey = SurveyFixture::build(
+        "friend-ties-root",
+        &[("main.cpp", text)],
+        &[("main.cpp", &[])],
+        false,
+    );
+    let owned = survey.row_payload(0, "main.cpp", FACT_KIND_OWNERSHIP).unwrap();
+    let names: BTreeMap<Digest, String> = OwnershipFact::from_bytes(&owned)
+        .unwrap()
+        .entities
+        .into_iter()
+        .map(|entity| (entity.key, entity.name))
+        .collect();
+    let links = survey.row_payload(0, "main.cpp", FACT_KIND_PRIMARIES).unwrap();
+    let ties: BTreeSet<(String, String)> = PrimariesFact::from_bytes(&links)
+        .unwrap()
+        .links
+        .iter()
+        .map(|link| {
+            let name = |key| names.get(&key).cloned().unwrap_or_else(|| format!("{key}"));
+            (name(link.dependent), name(link.primary))
+        })
+        // Not a specialization's link to its template, or a using-declaration's to its name.
+        .filter(|(friend, class)| !friend.starts_with(class.as_str()) && class != "legacy::In")
+        .collect();
+    let expected = [
+        ("legacy::in::In", "legacy::U0"),
+        ("legacy::Beside", "legacy::U1"),
+        ("legacy::Beside", "legacy::U2"),
+        ("legacy::Pattern", "legacy::U3"),
+        ("legacy::First", "legacy::U4"),
+        ("legacy::Beside", "legacy::in::U5"),
+    ];
+    let expected = expected.map(|(friend, class)| (friend.to_owned(), class.to_owned()));
+    assert_eq!(ties, BTreeSet::from(expected));
+}
