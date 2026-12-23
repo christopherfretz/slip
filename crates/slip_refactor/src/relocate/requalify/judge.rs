@@ -44,6 +44,17 @@ pub struct JudgeSite {
     pub candidates: Vec<JudgeCandidate>,
 }
 
+/// The rooted spelling of a site whose claim renames the written qualifier.
+/// The judged search tries it once the image refutes the claim there. No
+/// binding is promised, so there is none to check: the image alone decides.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NextRung {
+    pub file: FileRef,
+    pub lo: u32,
+    pub hi: u32,
+    pub text: Vec<u8>,
+}
+
 pub(super) struct Offer {
     pub(super) start: JudgeRung,
     pub(super) candidates: Vec<JudgeCandidate>,

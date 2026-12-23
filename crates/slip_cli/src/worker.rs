@@ -76,6 +76,7 @@ pub struct MigratePlanWorker {
     pub sites_dir: Option<std::path::PathBuf>,
     pub judge_sites: bool,
     pub physical: bool,
+    pub judged: bool,
     pre: bool,
     /// The refusal-chain census (`spec/harness.md` §6.6).
     pub census: bool,
@@ -1531,7 +1532,7 @@ fn map_shard_migrate_plan(
                     &classify_path,
                     mp.judge_sites,
                     mp.census,
-                    mp.physical,
+                    (mp.physical, mp.judged),
                 )?;
                 Ok::<_, String>((digest_out, obs_facts, plan, rq))
             })?
@@ -1645,7 +1646,8 @@ fn map_shard_migrate_plan(
             }
             let regular = ("sites", encode_site_proposals(&rq.sites, &rq.brought));
             let judge = mp.judge_sites.then(|| {
-                let mut raw = crate::migrate_run::judge_sites::encode(&plan.judge_sites);
+                let mut raw =
+                    crate::migrate_run::judge_sites::encode(&plan.judge_sites, &plan.next_rungs);
                 raw.extend(pasted);
                 ("judge", raw)
             });
@@ -1931,6 +1933,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
                 sites_dir: args.migrate_sites_dir.clone(),
                 judge_sites: args.migrate_judge_sites,
                 physical: args.migrate_physical,
+                judged: args.migrate_judged,
                 pre: args.migrate_pre,
                 census: args.migrate_census,
                 placement,

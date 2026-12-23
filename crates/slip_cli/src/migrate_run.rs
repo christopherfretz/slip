@@ -394,6 +394,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     // Initialise per-observer tracking from round-0 shards.
     let mut ladder_survey = blame::Survey::default();
+    ladder_survey.place_spelled = a.judged_control;
     let mut definitions = (!plan.excluded.is_empty()).then(BTreeSet::new);
     let mut tracks: Vec<UnitTrack> = Vec::with_capacity(selected.len());
     for (pos, obs) in selected.iter().enumerate() {
@@ -797,7 +798,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 basis_id,
                 transform_id,
                 dir,
-                (judge, census, a.site_ladders),
+                (judge, census, a.site_ladders, a.judged_control),
                 (a.passes > 1 && judge, bank.as_ref().map(|b| b.id)),
                 &a.run,
                 err,
@@ -2359,6 +2360,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
+    for ladders in rounds.iter().filter_map(|r| r.ladder_report.as_ref()) {
+        sweep::control::text(out, ladders);
+    }
     if a.site_ladders
         && unpublished.is_none()
         && let Some(guards) = rounds
@@ -3457,7 +3461,7 @@ fn run_plan_map(
     basis_id: Digest,
     transform_id: Digest,
     sites_dir: &Path,
-    (collect_judge, census, physical): (bool, bool, bool),
+    (collect_judge, census, physical, judged): (bool, bool, bool, bool),
     (pre, base_image): (bool, Option<Digest>),
     run_args: &crate::args::RunArgs,
     err: &mut dyn Write,
@@ -3481,6 +3485,9 @@ fn run_plan_map(
     }
     if collect_judge {
         worker.args.push("--migrate-judge-sites".into());
+    }
+    if physical && collect_judge && judged {
+        worker.args.push("--migrate-judged".into());
     }
     if census {
         worker.args.push("--migrate-census".into());
