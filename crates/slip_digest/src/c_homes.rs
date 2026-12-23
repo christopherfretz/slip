@@ -71,7 +71,9 @@ fn homes(w: &mut Walk<'_>, e: DeclId) -> Vec<Home> {
     let mut homes: Vec<Home> = Vec::new();
     for &d in w.redecls(e).iter().rev() {
         let namespace = place(w, d);
-        let mapped = namespace.is_some_and(|ns| w.c_linkage_ns_view(d, ns).0);
+        // Ownership is not asked under no rule.
+        let mapped =
+            !w.rules.is_empty() && namespace.is_some_and(|ns| w.c_linkage_ns_view(d, ns).0);
         match homes.iter_mut().find(|h| h.namespace == namespace) {
             Some(h) => h.mapped |= mapped,
             None => homes.push(Home { namespace, mapped, defines: definition == Some(namespace) }),

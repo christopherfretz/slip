@@ -984,7 +984,7 @@ fn selected_shadows(w: &Walk<'_>, pp: Option<&PpRecord>) -> BTreeSet<DeclId> {
 /// Kiln link. A resident or unmapped target supplies no moving route.
 pub(crate) fn imports(
     c: Option<&Counting>,
-    w: &Walk<'_>,
+    w: &mut Walk<'_>,
     pp: Option<&PpRecord>,
 ) -> Vec<slip_model::agreement::CreatedImport> {
     use slip_model::agreement::CreatedImport;
@@ -1021,6 +1021,9 @@ pub(crate) fn imports(
                 }
                 return chain(c, owner, entry.dep_chain);
             }
+            if w.keyed_c_linkage(target) {
+                return Some((BTreeSet::new(), moved_homes(c, w, target)));
+            }
             chain(c, target, target_entry.dep_chain)
         });
         for rule in direct.intersection(&counts(c, intro, outer).direct) {
@@ -1034,6 +1037,28 @@ pub(crate) fn imports(
         }
     }
     rows.into_iter().collect()
+}
+
+/// The rules that matched a namespace around an owned declaration of `e`, an
+/// entity with C language linkage: its key names no namespace, so it has no
+/// [`chain`]. Whether each declaration is where the rules put it is asked in
+/// `c_homes.rs`.
+fn moved_homes(c: &Counting, w: &mut Walk<'_>, e: DeclId) -> BTreeSet<usize> {
+    let mut via = BTreeSet::new();
+    for d in w.redecls(e) {
+        // A declaration at block scope is one of the namespace around it.
+        let mut at = Some(w.ast.enclosing_namespace_by_ctx(d)).filter(|&ns| ns != w.ast.tu);
+        if !w.in_owned_file(d) {
+            continue;
+        }
+        while let Some(ns) = at {
+            if let Some(Trace::Via(rule)) = c.level(w.entity(ns)) {
+                via.insert(*rule);
+            }
+            at = w.enclosing_namespace(ns);
+        }
+    }
+    via
 }
 
 /// What [`finish`] gives `Output`.

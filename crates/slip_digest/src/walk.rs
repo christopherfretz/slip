@@ -2158,7 +2158,7 @@ fn run_decided<R>(
     );
     let existing_use = existing_use(&w, options);
     let token_homes = w.token_homes(&written);
-    let imports = crate::rule_use::imports(counting.as_ref(), &w, pp);
+    let imports = crate::rule_use::imports(counting.as_ref(), &mut w, pp);
     let finished =
         crate::rule_use::finish(counting, &|e| crate::names::display_name(w.ast, e), &|e| {
             crate::query::no_ownership_row(w.ast.decls.get(e).kind())

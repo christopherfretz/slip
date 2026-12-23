@@ -5883,7 +5883,8 @@ shadow to its introducing declaration and target.
 A reader sets `resolved` only when Kiln records a selected lookup route
 through that shadow (including the selection for an instantiation) and
 the target's namespace chain was mapped by the same rule. An injected
-enumerator takes that chain from its enclosing enum. Presence among the
+enumerator takes that chain from its enclosing enum, an entity with C
+language linkage from each of its owned declarations. Presence among the
 candidates, a lookup that bypasses the import and a target that stayed
 in another namespace supply no such evidence. Nor does the first name of
 a member access on a type-dependent object (`Name` in `this->Name::m()`):
