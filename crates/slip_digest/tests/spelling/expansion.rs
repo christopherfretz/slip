@@ -15,6 +15,16 @@ fn run(pre: &str, post: &str, witness: &str) -> Option<Spelling> {
 }
 
 fn run_site(pre: &str, post: &str, witness: &str, site: &str) -> Option<Spelling> {
+    run_with(pre, post, witness, site, vec![])
+}
+
+fn run_with(
+    pre: &str,
+    post: &str,
+    witness: &str,
+    site: &str,
+    mut others: Vec<OverlayFile>,
+) -> Option<Spelling> {
     let (a, old) = unmark(pre);
     let (b, new) = unmark(post);
     assert_eq!(old.len(), new.len());
@@ -40,14 +50,15 @@ fn run_site(pre: &str, post: &str, witness: &str, site: &str) -> Option<Spelling
         post_lo: at.post_lo,
         post_hi: at.post_hi,
     };
+    others.push(OverlayFile {
+        path: edit.file.clone(),
+        pre: Content { size: a.len() as u64, content: Digest([1; 32]) },
+        post: Content { size: b.len() as u64, content: Digest([2; 32]) },
+        spans,
+    });
     let overlay = Overlay {
         edits: Digest([0; 32]),
-        files: vec![OverlayFile {
-            path: edit.file.clone(),
-            pre: Content { size: a.len() as u64, content: Digest([1; 32]) },
-            post: Content { size: b.len() as u64, content: Digest([2; 32]) },
-            spans,
-        }],
+        files: others,
         spellings: vec![],
         heads: vec![],
         spelling_roles: vec![],
@@ -263,4 +274,93 @@ void use() { CALL(1); CALL(1L); }
             "expansion at main.cpp:{first}: different overload family: n::operator+(n::S, int)"
         ),
     );
+}
+
+// One expansion gives the argument to two scopes. The first call gets a
+// better match in the image and the second does not.
+#[test]
+fn wp610_two_deliveries_of_one_expansion_that_select_two_functions_have_no_answer() {
+    let pre = calls("void use() { CALL(x); }").replace(
+        "#define CHECK(v) check(#v, v)",
+        "«»#define CHECK(v) { short x = 1; check(#v, v); } { long x = 1; check(#v, v); }",
+    );
+    let post = moved(&pre).replace("«»", "«namespace moved { int f(short); }\n»");
+    failure(run(&pre, &post, "n::f(long)"), "ambiguous deliveries");
+}
+
+#[test]
+fn wp610_an_expansion_without_an_answer_on_the_new_side_only_fails() {
+    let pre = calls("#if «0»\ntemplate <class T> void use(T t) { CALL(t); }\n#endif");
+    let post = moved(&pre).replace("«0»", "«1»");
+    failure(run(&pre, &post, INT), "missing or unresolved selection");
+}
+
+/// `CALL` is defined by two reads of one text. The invocation is the same
+/// before and after, the definition it uses is not.
+#[test]
+fn wp610_an_invocation_that_gets_another_definition_is_another_expansion() {
+    let pre = format!(
+        r#"#ifndef ONCE
+#define ONCE
+{}#undef CALL
+#include "main.cpp"
+#if «1»
+#undef CALL
+#include "main.cpp"
+#endif
+void use() {{ CALL(1); }}
+#else
+#define CALL(v) CHECK(«n::f»(v))
+#endif
+"#,
+        calls("").replace("#define CALL(v) CHECK(«n::f»(v))\n", "#define CALL(v)\n")
+    );
+    assert_eq!(run(&pre, &moved(&pre), INT), Some(Spelling::Holds));
+    let post = moved(&pre).replace("«1»", "«0»");
+    failure(run(&pre, &post, INT), "missing after edit");
+}
+
+/// An overlay can say that a file changed and not where. Nothing places an
+/// invocation in it.
+#[test]
+fn wp610_an_invocation_in_a_file_that_changed_without_spans_has_no_place() {
+    let pre = calls("#define ARG 1\nvoid use() {\n#include \"calls.inc\"\n}");
+    let other = |post| OverlayFile {
+        path: b"calls.inc".to_vec(),
+        pre: Content { size: 11, content: Digest([3; 32]) },
+        post: Content { size: 11, content: Digest([post; 32]) },
+        spans: vec![],
+    };
+    let run = |post| run_with(&pre, &moved(&pre), INT, "n::f", vec![other(post)]);
+    assert_eq!(run(3), Some(Spelling::Holds));
+    failure(run(4), "unaligned invocation");
+}
+
+/// The edit is a part of the written name, or has a token beside it. Only an
+/// edit of the whole name is a call that the expansions can answer.
+#[test]
+fn wp610_an_edit_that_is_not_the_whole_written_name_is_no_call() {
+    let pre = calls("void use() { CALL(1); CALL(1L); }");
+    for (whole, text, new) in [
+        ("«n::f»", "::«n::f»", "::«moved::f»"),
+        ("«n::f»", "«-n::f»", "«-moved::f»"),
+        ("«n::f»", "«n::f»", "«moved::f»"),
+    ] {
+        let pre = pre.replace(whole, text);
+        let post = pre.replace("«n»", "«moved»").replace(text, new);
+        let site = if text.contains('-') { "-n::f" } else { "n::f" };
+        let want = (text == whole).then_some(Spelling::Holds);
+        assert_eq!(run_site(&pre, &post, INT, site), want, "{text}");
+    }
+}
+
+/// The conversion function's name has the edited class name at its end.
+#[test]
+fn wp610_a_longer_name_that_ends_with_the_edit_is_no_answer() {
+    let pre = r"namespace «n» { struct S {}; }
+#define CONVERT(T) (&T::operator «n::S»)
+template <class T> auto use() { return CONVERT(T); }
+";
+    let post = pre.replace("«n»", "«moved»").replace("«n::S»", "«::moved::S»");
+    assert_eq!(run_site(pre, &post, "n::S", "n::S"), None);
 }

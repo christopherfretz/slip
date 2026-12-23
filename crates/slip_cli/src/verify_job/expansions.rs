@@ -31,17 +31,7 @@ impl BodyChecks {
         indices: &[u64],
         requirements: &[Option<Requirement>],
     ) -> Self {
-        let edits: Vec<_> = edits
-            .iter()
-            .filter(|m| {
-                let Ok(i) = indices.binary_search(&m.claim_id) else { return false };
-                matches!(
-                    requirements.get(i).copied().flatten(),
-                    None | Some(Requirement::Role(Role::Expr))
-                )
-            })
-            .cloned()
-            .collect();
+        let edits = expressions(edits, indices, requirements);
         let edits = body_edits(unit, input, edits);
         let after = post_expansion_selections(unit, input, walk, &edits);
         Self { edits, after, ..Self::default() }
@@ -138,6 +128,26 @@ impl BodyChecks {
     }
 }
 
+/// The edits of which this observer requires no role, or an expression. A
+/// call says nothing about a name that has to be anything else.
+fn expressions(
+    edits: &[MarkableEdit],
+    indices: &[u64],
+    requirements: &[Option<Requirement>],
+) -> Vec<MarkableEdit> {
+    edits
+        .iter()
+        .filter(|m| {
+            let Ok(i) = indices.binary_search(&m.claim_id) else { return false };
+            matches!(
+                requirements.get(i).copied().flatten(),
+                None | Some(Requirement::Role(Role::Expr))
+            )
+        })
+        .cloned()
+        .collect()
+}
+
 pub(super) fn holds(answers: &Answers, pre: &HashSet<u64>, post: &HashSet<u64>, id: u64) -> bool {
     match answers.get(&id) {
         Some(answer) => matches!(answer, Spelling::Holds),
@@ -182,5 +192,40 @@ mod tests {
         }
         assert_eq!(with_post_binding(keyed(2), &keyed(1)), keyed(2));
         assert_eq!(with_post_binding(Spelling::Holds, &keyed(1)), Spelling::Holds);
+    }
+
+    // The string rule reads this for every claim in a literal's range. A
+    // claim that is held on both sides does not outvote the expansions.
+    #[test]
+    fn wp610_a_failed_expansion_answer_does_not_hold_the_literal() {
+        let held = HashSet::from([7]);
+        let fails = Spelling::Fails { found: None, found_name: "x".into() };
+        for (answer, want) in [(Some(Spelling::Holds), true), (Some(fails), false), (None, true)] {
+            let answers: Answers = answer.into_iter().map(|a| (7, a)).collect();
+            assert_eq!(holds(&answers, &held, &held, 7), want);
+        }
+    }
+
+    /// A reader that has to have a using-declaration of the name can have a
+    /// call from the macro too. That call says nothing of the declaration.
+    #[test]
+    fn wp610_only_an_expression_can_be_answered_by_expansions() {
+        let edits = [4, 5, 6, 7, 8].map(|claim_id| MarkableEdit {
+            file: b"t.h".to_vec(),
+            key: Digest([1; 32]),
+            claim_id,
+            pre_lo: 4,
+            pre_hi: 8,
+            post_lo: 4,
+            post_hi: 8,
+        });
+        let requirements = [
+            None,
+            Some(Requirement::Role(Role::Expr)),
+            Some(Requirement::Role(Role::UsingDecl)),
+            Some(Requirement::DefinitionCandidates),
+        ];
+        let compared = expressions(&edits, &[4, 5, 6, 7], &requirements);
+        assert_eq!(compared.iter().map(|m| m.claim_id).collect::<Vec<_>>(), [4, 5]);
     }
 }

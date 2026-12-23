@@ -977,6 +977,10 @@ impl Frame {
         let Some(declared) = reconcile(pass, attempt, reason)? else {
             return Ok(self.previous());
         };
+        // Keys of T(0), as the summary has them. These sides hold only until
+        // the replay ends: it returns this image only from a clean gate, and
+        // `census::recount` then takes both sides from the placement that
+        // the gate observed. Without placement every unit is a stayer.
         let movers = self.movers.difference(&unmoved).map(|&k| self.first(k)).collect();
         Ok(Some(Repair { set: flat, image, lines, declared, movers }))
     }
@@ -1044,6 +1048,7 @@ pub(super) fn replay(
             event.push(("abandoned".into(), Value::Str(reason)));
         }
         let Some(mut candidate) = rebuilt else { break };
+        // As in `rebuild`, a recount after the clean gate replaces these.
         for f in frames.iter().take(pass as usize - 1) {
             candidate.movers.extend(f.movers.iter().map(|&k| f.first(k)));
         }
