@@ -17,7 +17,7 @@ mod oracle;
 #[path = "../../../tests/common/proc.rs"]
 mod proc;
 
-use std::{env, fs, process::ExitCode};
+use std::{env, fs, path::Path, process::ExitCode};
 
 use slip_exec::store::{Access, Object, Store};
 use slip_model::{
@@ -26,15 +26,22 @@ use slip_model::{
     json::{self, Value},
 };
 
-const CASES: [(&str, &str); 3] = [
+const CASES: [(&str, &str); 10] = [
     ("wp530_unreconciled_pass_publishes_the_first_bank", "abandon"),
     ("wp530_second_frame_rebuild_carries_or_refuses_the_forwarder", "rebuild"),
     ("wp530_replay_drops_the_first_pass_forwarder", "drop"),
+    ("wp571_the_ordinary_gate_refutes_a_split", "ordinary"),
+    ("wp571_the_ordinary_judge_refutes_a_split", "judge"),
+    ("wp571_the_ordinary_gate_accepts_the_repair_of_a_split", "repair"),
+    ("wp571_the_last_gate_refutes_a_split", "last"),
+    ("wp571_the_last_gate_knows_a_mover_the_report_lacks", "unplaced"),
+    ("wp571_a_replay_declares_what_it_left_behind", "declared"),
+    ("wp571_an_unedited_replay_keeps_every_mover", "unedited"),
 ];
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    if env::var_os("WP530_CASE").is_some() {
+    if env::var_os("WP530_CASE").or(env::var_os("WP571_LOSE")).is_some() {
         let code = run(&args, &mut std::io::stdout().lock(), &mut std::io::stderr());
         return slip_exec::signals::finish(code);
     }
@@ -51,7 +58,13 @@ fn main() -> ExitCode {
             println!("{name}: test");
         } else {
             println!("running {name}");
-            check(case);
+            match case {
+                "ordinary" | "judge" | "last" | "unplaced" => check_split(case),
+                "repair" => check_repair(),
+                "declared" => check_declared(),
+                "unedited" => check_unedited(),
+                _ => check(case),
+            }
             println!("test {name} ... ok");
         }
         count += 1;
@@ -67,6 +80,19 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Two declarations of one function. The run loses its edit of the second.
+const SPLIT: &str = "namespace legacy { void f(); }\nnamespace legacy { void f() {} }\n";
+/// The ordinary plan offers a judge the dependent call.
+const OFFER: &str = "namespace legacy { template<class T> int pick(T t) { return int(t); }\n\
+                     int pick(int t) { return t; } }\n\
+                     template<class T> int call(T t) { return legacy::pick(t); }\n\
+                     int instantiate() { return call(42); }\n";
+/// No opening of the namespace declares the specialization.
+const UNOPENED: &str = "namespace legacy { template<class T> struct V { int a; }; }\n\
+                        template<> struct legacy::V<int> { int b; };\n";
+/// A mover beside the split one. The ordinary plan cannot move part of WRAP.
+const PLAIN: &str = "namespace legacy { int other(){return 0;} }\n\
+                     int main(){return legacy::other();}\n";
 const WRAP: &str = "namespace acme { using S=int; }\n\
                     namespace legacy { struct S; int other(){return 0;} }\n\
                     int main(){return legacy::other();}\n";
@@ -87,14 +113,156 @@ fn id(v: &Value, k: &str) -> Digest {
     Digest::from_hex(field(v, k)).unwrap()
 }
 
+const LADDERS: [&str; 5] = ["--site-ladders", "--judge-rounds", "3", "--passes", "2"];
+
 fn run_case(case: &str) -> case_scratch::Scratch {
+    run_with(case, ("WP530_CASE", case), WRAP, &LADDERS)
+}
+
+fn summary(root: &Path) -> Value {
+    json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap()
+}
+
+/// `slip verify` of the published image, apart from the run that made it.
+fn verify(root: &Path, summary: &Value) {
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let raw = store.read_object(Object::Overlay, &id(summary, "overlay")).unwrap().unwrap();
+    let src = root.join("src");
+    let post = root.join("post");
+    fs::create_dir(&post).unwrap();
+    for name in ["m.cpp", "b.cpp"] {
+        fs::copy(src.join(name), post.join(name)).unwrap();
+    }
+    for file in Overlay::from_bytes(&raw).unwrap().files {
+        let name = file.path.rsplit(|&b| b == b'/').next().unwrap();
+        let text = store.read_blob(&file.post.content).unwrap().unwrap();
+        fs::write(post.join(std::str::from_utf8(name).unwrap()), text).unwrap();
+    }
+    let slip = |args: &[&str]| {
+        let mut command = proc::program(env::current_exe().unwrap());
+        command.env("SLIP_HARNESS", "1").env("WP530_CASE", "verify").args(args);
+        let out = command.args(["-j", "1", "--store"]).arg(root.join("alone")).output().unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {text}{err}");
+        text
+    };
+    let text = |p: &Path| p.to_str().unwrap().to_owned();
+    let (src, post, declared) = (text(&src), text(&post), text(&root.join("declared")));
+    let db = text(&root.join("compile_commands.json"));
+    let parsed = slip(&["parse", "--db", &db, "--owned", &src]);
+    let plan = parsed.lines().find_map(|l| l.strip_prefix("plan ")).unwrap();
+    let round = ["verify", "--round", "1", "--plan", plan, "--declared", &declared];
+    let out = slip(&[&round[..], &["--root", &src, "--post", &post]].concat());
+    assert!(out.lines().any(|l| l == "verdict verified"), "{out}");
+}
+
+/// The replay drops the write of the opening of `operator+`, but keeps the
+/// spelling of its parameters. The function stays, and DECL says so.
+fn check_declared() {
+    let root = run_case("drop");
+    let summary = summary(&root);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace legacy { int operator+(::legacy::T"), "{patch}");
+    let [replay] = rows(&summary, "replays") else { panic!("{summary:?}") };
+    assert_eq!(field(replay, "action"), "step_back");
+    let census = summary.get("stayer_census").unwrap();
+    let name = "legacy::operator+(legacy::T, legacy::T)";
+    let row = rows(census, "rows").iter().find(|r| field(r, "name") == name).unwrap();
+    assert_eq!(field(row, "rule"), "S6:pin");
+    let declared = Declared::from_bytes(&fs::read(root.join("declared")).unwrap()).unwrap();
+    assert!(declared.kept().contains(&id(row, "key")), "{:?}", declared.kept());
+    verify(&root, &summary);
+}
+
+/// The hook checks the declaration of an image with no edit left.
+fn check_unedited() {
+    let main = format!("{WRAP}{UNOPENED}");
+    run_with("unedited", ("WP530_CASE", "unedited"), &main, &LADDERS);
+}
+
+/// The image keeps one declaration of f and moves the other. It verifies.
+/// The gate has to name f, and the run steps back its edits alone.
+fn check_split(mode: &str) {
+    let start = match mode {
+        "ordinary" => PLAIN.to_owned(),
+        "judge" => format!("{PLAIN}{OFFER}"),
+        _ => WRAP.to_owned(),
+    };
+    let main = start + SPLIT;
+    let from = main.rfind("namespace").unwrap().to_string();
+    let options: &[&str] = match mode {
+        "ordinary" => &["--judge-rounds", "0"],
+        "judge" => &["--judge-rounds", "3"],
+        _ => &LADDERS,
+    };
+    let root = run_with(mode, ("WP571_LOSE", &from), &main, options);
+    let summary = summary(&root);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    let moved = |l: &str| l.starts_with('+') && l.contains("void f()");
+    assert!(!patch.lines().any(moved), "{patch}");
+    assert!(patch.contains("acme::other()"), "{patch}");
+    if matches!(mode, "last" | "unplaced") {
+        assert_eq!(rows(&summary, "passes").len(), 2);
+        // f has two openings. A replay drops one and is refuted, the next
+        // drops the other.
+        let actions: Vec<_> =
+            rows(&summary, "replays").iter().map(|r| field(r, "action")).collect();
+        assert_eq!(actions, ["step_back", "step_back"]);
+        // Without the placement records the report has no row for f. The
+        // separate verify below still checks the declaration.
+        if mode == "last" {
+            let census = summary.get("stayer_census").unwrap();
+            let row = rows(census, "rows").iter().find(|r| field(r, "name") == "legacy::f()");
+            let declared = Declared::from_bytes(&fs::read(root.join("declared")).unwrap()).unwrap();
+            assert!(declared.kept().contains(&id(row.unwrap(), "key")), "{:?}", declared.kept());
+        }
+        assert!(patch.contains("+namespace acme { int operator+(::legacy::T"), "{patch}");
+        verify(&root, &summary);
+    } else {
+        let [split] = rows(&summary, "refutations") else { panic!("{summary:?}") };
+        assert_eq!((field(split, "cause"), field(split, "name")), ("split", "legacy::f()"));
+        assert!(split.get("pin").is_some());
+        let passes = summary.get("judge_passes").map_or(0, |p| p.as_array().unwrap().len());
+        assert_eq!(passes > 0, mode == "judge", "{summary:?}");
+    }
+}
+
+/// The judge refutes the image that splits `pick`. With the pin the plan
+/// offers no call, so the gate alone checks the next image.
+fn check_repair() {
+    let main = format!(
+        "{PLAIN}namespace legacy {{ template<class T> int pick(T t); }}\n\
+         template<class T> int call(T t) {{ return legacy::pick(t); }}\n\
+         int instantiate() {{ return call(42); }}\n\
+         namespace legacy {{ template<class T> int pick(T t) {{ return int(t); }} }}\n"
+    );
+    let from = main.rfind("namespace").unwrap().to_string();
+    let root = run_with("repair", ("WP571_LOSE", &from), &main, &["--judge-rounds", "3"]);
+    let summary = summary(&root);
+    let [split] = rows(&summary, "refutations") else { panic!("{summary:?}") };
+    assert_eq!((field(split, "cause"), field(split, "name")), ("split", "legacy::pick"));
+    assert_eq!(rows(&summary, "judge_passes").len(), 1, "{summary:?}");
+    assert_eq!(field(&summary, "stop_reason"), "refusal_free");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("acme::other()"), "{patch}");
+    let edited = |l: &str| l.starts_with('+') && l.contains("pick");
+    assert!(!patch.lines().any(edited), "{patch}");
+}
+
+fn run_with(
+    case: &str,
+    (variable, value): (&str, &str),
+    main: &str,
+    options: &[&str],
+) -> case_scratch::Scratch {
     let root = case_scratch::Scratch::in_test_root_or_temp(&format!("wp530-{case}"))
         .unwrap()
         .canonicalized()
         .unwrap();
     let src = root.join("src");
     fs::create_dir_all(&src).unwrap();
-    fs::write(src.join("m.cpp"), WRAP).unwrap();
+    fs::write(src.join("m.cpp"), main).unwrap();
     fs::write(src.join("b.cpp"), ADL).unwrap();
     fs::write(root.join("policy"), "stay legacy::T\n").unwrap();
     let cc = oracle::oracle().as_command_word().display();
@@ -105,22 +273,10 @@ fn run_case(case: &str) -> case_scratch::Scratch {
     fs::write(root.join("compile_commands.json"), format!("[{}]", db.join(","))).unwrap();
     let output = proc::program(env::current_exe().unwrap())
         .env("SLIP_HARNESS", "1")
-        .env("WP530_CASE", case)
-        .args([
-            "migrate",
-            "run",
-            "--from",
-            "legacy",
-            "--to",
-            "acme",
-            "-j",
-            "1",
-            "--site-ladders",
-            "--judge-rounds",
-            "3",
-            "--passes",
-            "2",
-        ])
+        .env(variable, value)
+        .envs((case == "unplaced").then_some(("WP571_UNPLACED", "1")))
+        .args(["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"])
+        .args(options)
         .arg("--db")
         .arg(root.join("compile_commands.json"))
         .arg("--policy")
@@ -151,7 +307,7 @@ fn run_case(case: &str) -> case_scratch::Scratch {
 
 fn check(mode: &str) {
     let root = run_case(mode);
-    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    let summary = summary(&root);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     let bytes = fs::read(root.join("declared")).unwrap();
     let declared = Declared::from_bytes(&bytes).unwrap();

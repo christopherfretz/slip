@@ -341,6 +341,12 @@ fn tier_refusal(shard: &Shard) -> Option<String> {
     })
 }
 
+/// The entities of `rule` that `shard` does not list and that have no
+/// ownership row (§9.1, WP-571).
+fn rowless(shard: &Shard, rule: u64) -> u64 {
+    counter(shard, &format!("{}.{rule}", RuleUse::UNLISTED_ROWLESS)).unwrap_or(0)
+}
+
 /// The `changed`, `removed` and `added` findings of a verdict: units of
 /// the program itself, not derived and not indeterminate (WP-250's
 /// publication gate).
@@ -899,6 +905,23 @@ fn named_agrees(u: &RuleUse) -> Result<(), String> {
     Ok(())
 }
 
+/// The unlisted entities with no ownership row are among those a rule's
+/// rows leave out (§9.1, WP-571). Run after [`named_agrees`].
+fn rowless_agrees(shard: &Shard, u: &RuleUse) -> Result<(), String> {
+    for x in &u.uses {
+        let listed = u.named.iter().filter(|n| n.how != How::KeptUnfit && n.rule == x.rule);
+        let more = x.direct.saturating_add(x.kept_via).saturating_sub(listed.count() as u64);
+        let rowless = rowless(shard, x.rule);
+        if rowless > more {
+            return Err(format!(
+                "the shard counts {rowless} unlisted entities of rule {} with no ownership row; its rows leave out {more}",
+                x.rule
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// A stale pair with the main file of its observer, for the report.
 #[derive(Clone, Debug)]
 struct StaleAt {
@@ -909,6 +932,8 @@ struct StaleAt {
     entities: Vec<slip_model::agreement::Named>,
     /// How many of its `direct + kept_via` the shard did not list.
     entities_more: u64,
+    /// Those of `entities_more` with no ownership row (WP-571).
+    rowless_more: u64,
 }
 
 /// One observer's section 44 (`ownership_pending`, §9.3; WP-180 fix round
@@ -2234,6 +2259,7 @@ impl Report {
                         ));
                     }
                     named_agrees(u)?;
+                    rowless_agrees(s, u)?;
                     self.check_imports(u)?;
                 }
                 None => {}
@@ -2988,7 +3014,7 @@ impl Report {
     /// Folds the `rule_use` of a `verified` or `mismatch` shard (§9.2): the
     /// rules used, the stale pairs with the entities they stand for, the
     /// kept keys seen and their names. Whether the observer is stale.
-    fn fold_rule_use(&mut self, index: u64, observer: &Digest, main: &[u8], u: &RuleUse) -> bool {
+    fn fold_rule_use(&mut self, index: u64, main: &[u8], shard: &Shard, u: &RuleUse) -> bool {
         let mut is_stale = false;
         self.rule_use_folded += 1;
         for x in &u.uses {
@@ -2999,7 +3025,7 @@ impl Report {
             if x.direct != 0 || x.kept_via != 0 {
                 let pair = Stale {
                     rule: x.rule,
-                    observer: *observer,
+                    observer: shard.observer,
                     direct: x.direct,
                     kept_via: x.kept_via,
                 };
@@ -3012,7 +3038,9 @@ impl Report {
                 // `named_agrees` checked the rows are no more than the
                 // counts.
                 let entities_more = (x.direct + x.kept_via) - entities.len() as u64;
-                let at = StaleAt { stale: pair, main: main.to_vec(), entities, entities_more };
+                let rowless_more = rowless(shard, x.rule);
+                let main = main.to_vec();
+                let at = StaleAt { stale: pair, main, entities, entities_more, rowless_more };
                 is_stale = true;
                 if self.stale.insert((x.rule, index), at).is_none() {
                     self.stale_count += 1;
@@ -3116,7 +3144,7 @@ impl Report {
             }
         }
         if let (true, Some(u)) = (fold, &s.rule_use) {
-            is_stale = self.fold_rule_use(index, observer, main, u);
+            is_stale = self.fold_rule_use(index, main, s, u);
             if !u.created.is_empty() {
                 self.fold_imports(index, u, s);
                 is_stale = u.uses.iter().any(|x| self.stale.contains_key(&(x.rule, index)));
@@ -3501,6 +3529,18 @@ impl Report {
     /// Every stale pair (§9.2), sorted by `(rule, plan position)`.
     pub fn stale(&self) -> &[Stale] {
         self.stale_flat.get_or_init(|| self.stale.values().map(|s| s.stale).collect())
+    }
+
+    /// The entities each stale pair stands for, in the order of
+    /// [`Report::stale`]: what the shard listed, and how many with an
+    /// ownership row it did not. No plan moves the others (WP-571).
+    pub fn stale_entities(
+        &self,
+    ) -> impl Iterator<Item = (&Stale, &[u8], &[slip_model::agreement::Named], u64)> {
+        self.stale.values().map(|s| {
+            let more = s.entities_more.saturating_sub(s.rowless_more);
+            (&s.stale, s.main.as_slice(), s.entities.as_slice(), more)
+        })
     }
 
     /// The rules no `ok` shard of this run used (§9.2), ascending: indices

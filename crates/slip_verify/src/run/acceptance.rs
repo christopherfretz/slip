@@ -132,7 +132,7 @@ impl Reason {
         }
     }
 
-    fn to_json(&self) -> Value {
+    pub fn to_json(&self) -> Value {
         let mut m = vec![("reason", Value::Str(self.name().to_owned()))];
         match self {
             Reason::Finding { kind, n } => {

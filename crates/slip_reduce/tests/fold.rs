@@ -3969,6 +3969,9 @@ fn fold_mfb_internal_linkage_scoped_by_declaring_file() {
         out_pin.stay_set.local_kept,
         vec![LocalResident { key: raw_helper, file: b"/src/b.cpp".to_vec() }]
     );
+    // Only the movers are listed (WP-571), and the pin leaves none.
+    assert_eq!(out.local_movers, [(raw_helper, b"/src/b.cpp".to_vec())].into());
+    assert!(out_pin.local_movers.is_empty());
 }
 
 /// SF-A: `ObserverErrors` prefers the shard's main input over a header location prefix
