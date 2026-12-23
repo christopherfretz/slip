@@ -11,15 +11,38 @@ pub(super) const STANDARDS: [&str; 2] = ["-std=c++20", "-std=c++23"];
 const PICK: &str = "template <class T, int V = legacy::look(T{3})> int pick(int) { return 1; }\n\
                     template <class T> int pick(...) { return 2; }\n";
 
+/// GCC 14, else GCC 13, and its version. The values below were taken with
+/// both, so another version is no substitute.
+fn gcc_tool() -> Option<&'static (oracle::Subject, String)> {
+    static TOOL: std::sync::OnceLock<Option<(oracle::Subject, String)>> =
+        std::sync::OnceLock::new();
+    let version = |gcc: &oracle::Subject| {
+        let out = gcc.command().arg("-dumpfullversion").output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    TOOL.get_or_init(|| {
+        let found = |major: &str| {
+            [format!("g++-{major}"), "g++".to_owned()].iter().find_map(|name| {
+                let gcc = oracle::find_subject(&[name])?;
+                let version = version(&gcc);
+                version.starts_with(&format!("{major}.")).then_some((gcc, version))
+            })
+        };
+        found("14").or_else(|| found("13"))
+    })
+    .as_ref()
+}
+
 /// What GCC's programs of `sources` and of `run`'s image return at `-O2`.
 /// GCC is not optional where every tool is required.
 pub(super) fn gcc(run: &Run, tag: &str, standard: &str, units: &[&str]) -> Option<[i32; 2]> {
-    let Some(gcc) = oracle::find_subject(&["g++-14", "g++"]) else {
+    let Some((gcc, version)) = gcc_tool() else {
         let required = std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1");
-        assert!(!required, "{tag}: no g++ on PATH (SLIP_REQUIRE_ALL=1)");
-        eprintln!("SKIP {tag}, GCC half: no g++ on PATH");
+        assert!(!required, "{tag}: neither GCC 14 nor GCC 13 on PATH (SLIP_REQUIRE_ALL=1)");
+        eprintln!("SKIP {tag}, GCC half: neither GCC 14 nor GCC 13 on PATH");
         return None;
     };
+    eprintln!("{tag}: GCC {version}, -O2");
     let src = run.root.join("src");
     let returned = |image: &str| {
         let program = run.root.join("gcc-prog");

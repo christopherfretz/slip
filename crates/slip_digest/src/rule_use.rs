@@ -359,8 +359,7 @@ pub(crate) fn map(w: &mut Walk<'_>, e: DeclId, key: Key, rank: u32, keyed: bool)
 /// Structural: no key is computed. Not asked of a namespace.
 pub(crate) fn fit(w: &Walk<'_>, e: DeclId, key: &Key) -> bool {
     match key.parent {
-        Parent::Root => true,
-        Parent::CLinkage => true,
+        Parent::Root | Parent::CLinkage => true,
         Parent::Builtin => false,
         Parent::Unit(_) => w.key_namespace(e).is_some(),
     }

@@ -450,15 +450,16 @@ const OTHER_DEFAULT: u64 = 1;
 /// nothing, so equal defaults are not told apart.
 pub(crate) fn other_default(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     let ast = w.ast;
-    let p = ast.exprs.default_arg_param(e);
-    let Some(data) = ast.decls.param(p) else { return };
-    let function = ast.decls.get(p).ctx().filter(|&f| ast.decls.function(f).is_some());
-    let (Some(used), Some(f)) = (data.default_arg, function) else { return };
+    let param = ast.exprs.default_arg_param(e);
+    let Some(data) = ast.decls.param(param) else { return };
+    let function = ast.decls.get(param).ctx().filter(|&f| ast.decls.function(f).is_some());
+    let (Some(used), Some(function)) = (data.default_arg, function) else { return };
     // An instantiated declaration's is the `default_argument` unit's (§11.4).
-    if !w.is_local_extern(f) && crate::decl_func::instantiated_decl(w, f) {
+    if !w.is_local_extern(function) && crate::decl_func::instantiated_decl(w, function) {
         return;
     }
-    let read = crate::units::read_decl(w, w.entity(f));
+    let entity = w.entity(function);
+    let read = crate::units::read_decl(w, entity);
     let written = ast
         .decls
         .function(read)
@@ -467,24 +468,25 @@ pub(crate) fn other_default(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     if written == Some(used) {
         return;
     }
-    let e = w.entity(f);
-    let h = default_digest(w, e, used);
-    if h.cause.is_none() && written.is_some_and(|x| default_digest(w, e, x).digest == h.digest) {
+    let hashed = default_digest(w, entity, used);
+    if hashed.cause.is_none()
+        && written.is_some_and(|x| default_digest(w, entity, x).digest == hashed.digest)
+    {
         return;
     }
-    s.uv(OTHER_DEFAULT).absorb(h.cause).digest(&h.digest);
+    s.uv(OTHER_DEFAULT).absorb(hashed.cause).digest(&hashed.digest);
 }
 
-/// The digest of the default argument `x` of a declaration of function `f`,
+/// The digest of the default argument `init` of a declaration of `function`,
 /// in a unit state of its own: what it says does not depend on the use.
-fn default_digest(w: &mut Walk<'_>, f: DeclId, x: ExprId) -> crate::stream::Hashed {
+fn default_digest(w: &mut Walk<'_>, function: DeclId, init: ExprId) -> crate::stream::Hashed {
     let saved = w.take_unit();
     // Names in it are its declaration's, not the asking unit's.
     let names = w.names_off();
-    w.unit.local.holder = Some(f);
+    w.unit.local.holder = Some(function);
     w.dropped += 1;
     let mut s = Stream::new();
-    child(w, &mut s, x);
+    child(w, &mut s, init);
     w.dropped -= 1;
     w.names_end(names);
     w.restore_unit(saved);
