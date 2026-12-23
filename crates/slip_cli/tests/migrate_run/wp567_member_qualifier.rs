@@ -568,7 +568,7 @@ fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
 /// `slip verify` of the image the run in `root` wrote, over every unit, edited or
 /// not, with the declared set of the run. It reads `store`, the run's own, which
 /// has the blob of an image equal to the text as written too.
-fn verify_whole_image(root: &Path, store: &str) -> Value {
+pub(super) fn verify_whole_image(root: &Path, store: &str) -> Value {
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     let Some(overlay) = get_str(&summary, "overlay") else { return Value::Null };
     let (src, store) = (root.join("src"), root.join(store));

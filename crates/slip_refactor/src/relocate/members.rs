@@ -710,7 +710,7 @@ pub(super) fn collect(
 
     // Build per-file opening containment index (O(K log K)) and Pass-3a merged member spans
     // so Pass 3b attributes explicit instantiations (and any other member-level `decl_extents`
-    // rows not in `ast.decls.members(ns)`, WA1) in O(log K + depth).
+    // rows not in `ast.decls.members(ns)`, WA1).
     let file_openings = build_file_opening_index(&candidates);
     let merged_3a: Vec<Vec<(u64, u64)>> =
         states.iter().map(|s| merge_non_contained_spans(s.member_spans.clone())).collect();
@@ -821,20 +821,17 @@ pub(super) fn collect(
         let Some((mf, _)) = sm.offset_of(exp_lo) else { continue };
         // MF1: openings are indexed per inclusion (buffer range), not per file.
         let entry_key = sm.entry_bounds(exp_lo).map_or(exp_lo, |(lo, _)| lo);
-        let slots = file_openings.get(&entry_key);
         let inc_targets = inc_targets_cache.entry(entry_key).or_insert_with(|| {
             compute_include_targets(sm, exp_lo, &file_openings, &pp_by_file, pp_barrier_checks)
         });
         let span = file_span_offsets(sm, ext.full).filter(|&(sf, _, _)| sf == mf);
-        let inner = match (slots, span) {
-            // The openings of one invocation share its range, so the range cannot tell
-            // which of them holds a declaration the invocation writes. Its context can.
-            // An opening around the `#include` of this file has offsets of another file.
-            (Some(slots), Some((_, mlo, mhi))) => enclosing_candidate(ast, raw_d, &cand_of_decl)
-                .filter(|&i| candidates[i].incl == entry_key)
-                .or_else(|| innermost_opening(slots, mlo, mhi, pp_barrier_checks)),
-            _ => None,
-        };
+        // The opening that holds a declaration is its context, never the one whose range it
+        // has: the openings of one invocation share its range with each other and with what
+        // the invocation writes at file scope. An opening around the `#include` of this
+        // file has offsets of another file.
+        let inner = span
+            .and_then(|_| enclosing_candidate(ast, raw_d, &cand_of_decl))
+            .filter(|&i| candidates[i].incl == entry_key);
         if inner.is_none() && inc_targets.is_empty() {
             // MF3: a unit under `--from` written in an owned file outside every opening
             // under `--from` (a qualified file-scope declaration) gets the accepted status
@@ -1563,6 +1560,7 @@ fn opening_candidate(
     // An opening can be a whole macro argument that the macro writes beside other text
     // (`#define TWICE(x) x namespace other { x }`). Its own range is then the argument's,
     // but each part of it, and so each member, has the range of the whole invocation.
+    // The other openings hold their braces already, so for them this would change nothing.
     let (open_offset, close_offset) = if whole_macro_invocation {
         (open_offset.min(brace_lo), close_offset.max(brace_hi))
     } else {
@@ -1831,7 +1829,7 @@ fn spans_inclusions(sm: &SourceManager, span: Span) -> bool {
     }
 }
 
-/// The nearest lexical ancestor of foreign namespace `f` that is an opening under
+/// The nearest lexical ancestor of `f` that is an opening under
 /// `--from` of this translation unit (through foreign namespaces, linkage specifications
 /// and namespaces that are no opening), if any (MF-F1).
 fn enclosing_candidate(

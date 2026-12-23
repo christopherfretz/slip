@@ -4,7 +4,8 @@
 //! program here is built and run before and after the migration.
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::rows;
-use super::wp571_split::{LADDERS, OPEN, Run, WRAP, migrate};
+use super::wp567_member_qualifier::verify_whole_image;
+use super::wp571_split::{LADDERS, OPEN, Run, WRAP, migrate, migrate_at};
 use super::*;
 
 /// The other translation unit of most programs.
@@ -14,8 +15,13 @@ int main() { return legacy::f() - legacy::A{3}.x; }
 const F: &str = "int f() { return 3; }";
 const A: &str = "struct A { int x; };";
 
-/// The movers and stayers with ladders, and a line of the published patch.
-type Moved<'a> = (usize, usize, &'a str);
+/// How a run ends: the stop reason, the movers and stayers, and a line of the
+/// published patch. An empty line stands for no patch.
+type Moved<'a> = (&'a str, usize, usize, &'a str);
+
+/// The standards of the programs that do not run at C++20.
+const STANDARDS: [&str; 2] = ["c++17", "c++23"];
+const MODES: [(&str, &[&str]); 2] = [("plain", &[]), ("ladders", LADDERS)];
 
 fn counts(run: &Run) -> (usize, usize) {
     (run.side("movers").len(), run.side("stayers").len())
@@ -27,23 +33,41 @@ fn no_fold_error(name: &str, run: &Run) {
     }
 }
 
+fn ends(name: &str, run: &Run, (stop, movers, stayers, line): Moved<'_>) {
+    no_fold_error(name, run);
+    assert_eq!(run.stop(), stop, "{name}: {:?}", run.summary);
+    assert_eq!(counts(run), (movers, stayers), "{name}: {:?}", run.summary);
+    assert_eq!(line.is_empty(), run.patch.is_empty(), "{name}: {}", run.patch);
+    assert!(run.patch.contains(line), "{name}: {}", run.patch);
+}
+
+/// The refused sites of the first round for `reason`.
+fn sites(run: &Run, reason: &str) -> Option<u64> {
+    get_u64(get_field(&rows(&run.summary, "rounds")[0], "sites_by_reason").unwrap(), reason)
+}
+
 /// Without ladders the invocation is one refused site and every unit in it
 /// stays. With them the run gives `moved`.
 fn both(name: &str, main: &str, extra: &[(&str, &str)], policy: &str, moved: Moved<'_>) {
-    let (movers, stayers, line) = moved;
-    let run = migrate(&format!("wp594-{name}-plain"), main, extra, policy, &[], None);
-    no_fold_error(name, &run);
-    assert_eq!(run.stop(), "refusal_free", "{name}: {:?}", run.summary);
-    assert_eq!(counts(&run), (0, movers + stayers), "{name}: {:?}", run.summary);
-    assert!(run.patch.is_empty(), "{name}: {}", run.patch);
-    let reasons = get_field(&rows(&run.summary, "rounds")[0], "sites_by_reason").unwrap();
-    assert!(get_u64(reasons, "macro_body").is_some_and(|n| n > 0), "{name}: {reasons:?}");
+    both_at("c++20", name, main, extra, policy, moved);
+}
 
-    let run = migrate(&format!("wp594-{name}-ladders"), main, extra, policy, LADDERS, None);
-    no_fold_error(name, &run);
-    assert_eq!(counts(&run), (movers, stayers), "{name}: {:?}", run.summary);
-    assert_eq!(line.is_empty(), run.patch.is_empty(), "{name}: {}", run.patch);
-    assert!(run.patch.contains(line), "{name}: {}", run.patch);
+fn both_at(
+    standard: &str,
+    name: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    moved: Moved<'_>,
+) {
+    let tag = format!("wp594-{name}-{standard}-plain");
+    let run = migrate_at(standard, &tag, main, extra, policy, &[], None);
+    ends(&tag, &run, ("refusal_free", 0, moved.1 + moved.2, ""));
+    assert!(sites(&run, "macro_body").is_some_and(|n| n > 0), "{tag}: {:?}", run.summary);
+
+    let tag = format!("wp594-{name}-{standard}-ladders");
+    let run = migrate_at(standard, &tag, main, extra, policy, LADDERS, None);
+    ends(&tag, &run, moved);
 }
 
 /// `A` is only in the first opening, or `f` only in the last. The definition
@@ -64,7 +88,7 @@ fn wp594_a_unit_of_one_opening_moves_with_the_other() {
         ),
     ] {
         let main = format!("#define BOTH {body}\nBOTH\n");
-        both(name, &main, &user, "", (2, 0, "+#define BOTH namespace acme"));
+        both(name, &main, &user, "", ("refusal_free", 2, 0, "+#define BOTH namespace acme"));
     }
 }
 
@@ -75,11 +99,8 @@ fn wp594_an_instantiation_beside_an_empty_opening() {
     let main = "#define ALL namespace legacy { template <class T> struct S { T v; int m() { return 3; } }; } \
          namespace legacy { template struct S<int>; } namespace legacy { }\n\
          ALL\nint main() { return legacy::S<int>().m() - 3; }\n";
-    for (mode, options) in [("plain", &[][..]), ("ladders", LADDERS)] {
-        let run = migrate(&format!("wp594-instantiation-{mode}"), main, &[], "", options, None);
-        no_fold_error(mode, &run);
-        assert_eq!(counts(&run), (0, 1), "{mode}: {:?}", run.summary);
-    }
+    // Only the empty opening moves.
+    both("instantiation", main, &[], "", ("refusal_free", 0, 1, "} namespace acme { }"));
 }
 
 /// Only one of the two openings can be written. An image that writes that one
@@ -92,13 +113,19 @@ fn wp594_an_opening_that_cannot_be_written_keeps_its_units() {
             "{OPEN}#define BOTH(N) OPEN {{ {A} {declared} }} namespace N {{ {F} }}\nBOTH(legacy)\n"
         )
     };
-    both("argument", &both_of("int f();"), &[user], "", (0, 2, ""));
+    both("argument", &both_of("int f();"), &[user], "", ("base_verified", 0, 2, ""));
     // The first opening has nothing the second one needs, so `A` moves.
-    both("disjoint", &both_of(""), &[user], "", (1, 1, "+#define OPEN namespace acme"));
+    both(
+        "disjoint",
+        &both_of(""),
+        &[user],
+        "",
+        ("refusal_free", 1, 1, "+#define OPEN namespace acme"),
+    );
     let main = format!(
         "{WRAP}#define BOTH namespace legacy {{ {A} int f(); }} WRAP(namespace legacy {{ {F} }})\nBOTH\n"
     );
-    both("stringized", &main, &[user], "", (0, 2, ""));
+    both("stringized", &main, &[user], "", ("base_verified", 0, 2, ""));
     let header = format!(
         "#pragma once\n{OPEN}#define BOTH(N) OPEN {{ {A} int f(); }} namespace N {{ {F} }}\n"
     );
@@ -111,10 +138,16 @@ fn wp594_an_opening_that_cannot_be_written_keeps_its_units() {
             ("both.h", &header),
         ],
         "",
-        (0, 2, ""),
+        ("base_verified", 0, 2, ""),
     );
     let two = format!("#define TWO(P, Q) namespace P {{ {A} }} namespace Q {{ {F} }}\n");
-    both("two-arguments", &format!("{two}TWO(legacy, legacy)\n"), &[user], "", (0, 2, ""));
+    both(
+        "two-arguments",
+        &format!("{two}TWO(legacy, legacy)\n"),
+        &[user],
+        "",
+        ("base_verified", 0, 2, ""),
+    );
 }
 
 /// The last opening goes on in the file, so the openings of the invocation
@@ -123,26 +156,25 @@ fn wp594_an_opening_that_cannot_be_written_keeps_its_units() {
 fn wp594_an_opening_that_goes_on_in_the_file() {
     let user = [("b.cpp", USER)];
     let head = format!("#define HEAD namespace legacy {{ {A} }} namespace legacy");
-    let moved = (1, 1, "+#define HEAD namespace acme");
+    let moved = ("refusal_free", 1, 1, "+#define HEAD namespace acme");
     both("tail", &format!("{head} {{\nHEAD\n{F}\n}}\n"), &user, "", moved);
     both("tail-brace", &format!("{head}\nHEAD {{\n{F}\n}}\n"), &user, "", moved);
     let main = format!("{head} {{\nHEAD\n{F}\nint g() {{ return 1; }}\n}}\n");
-    let moved = (1, 2, "+#define HEAD namespace acme");
+    let moved = ("refusal_free", 1, 2, "+#define HEAD namespace acme");
     both("tail-stay", &main, &user, "stay legacy::g\n", moved);
     // Only the empty opening moves. A file cut at `A` cannot leave the first one.
     let empty = "#define HEAD namespace legacy { } namespace legacy {\nHEAD\n";
-    let moved = (0, 2, "+#define HEAD namespace acme { } namespace legacy");
+    let moved = ("refusal_free", 0, 2, "+#define HEAD namespace acme { } namespace legacy");
     both("tail-empty", &format!("{empty}{A}\n{F}\n}}\n"), &user, "", moved);
     let main = format!(
         "#define HEAD namespace legacy {{ {A} {F} }} namespace other {{\nHEAD\nint o();\n}}\n"
     );
-    both("tail-other", &main, &user, "", (2, 0, "+#define HEAD namespace acme"));
+    both("tail-other", &main, &user, "", ("refusal_free", 2, 0, "+#define HEAD namespace acme"));
     let main = format!(
         "#define HEAD namespace other {{ int o(); }} namespace legacy {{\nHEAD\n{A}\n{F}\n}}\n"
     );
     let run = migrate("wp594-other-first", &main, &user, "", &[], None);
-    no_fold_error("other-first", &run);
-    assert_eq!(counts(&run), (2, 0), "{:?}", run.summary);
+    ends("other-first", &run, ("refusal_free", 2, 0, "namespace acme { struct A { int x; };"));
 }
 
 /// Two openings of one macro body, one inside the other, end at different
@@ -155,11 +187,14 @@ int main() { return legacy::a::f() - legacy::g(); }
     let main = format!(
         "#define O namespace legacy {{ namespace a {{\nO {F} }} int g() {{ return 3; }} }}\n"
     );
-    for (mode, options) in [("plain", &[][..]), ("ladders", LADDERS)] {
+    for (mode, options) in MODES {
         let tag = format!("wp594-nested-{mode}");
         let run = migrate(&tag, &main, &[("b.cpp", user)], "", options, None);
-        no_fold_error(mode, &run);
-        assert_eq!(counts(&run), (2, 0), "{mode}: {:?}", run.summary);
+        ends(
+            &tag,
+            &run,
+            ("refusal_free", 2, 0, "namespace acme { namespace a { int f() { return 3; } }"),
+        );
     }
 }
 
@@ -168,7 +203,13 @@ int main() { return legacy::a::f() - legacy::g(); }
 fn wp594_a_stay_in_one_opening() {
     let main =
         format!("#define BOTH namespace legacy {{ {A} }} namespace legacy {{ {F} }}\nBOTH\n");
-    both("stay", &main, &[("b.cpp", USER)], "stay legacy::f\n", (1, 1, "+namespace acme"));
+    both(
+        "stay",
+        &main,
+        &[("b.cpp", USER)],
+        "stay legacy::f\n",
+        ("refusal_free", 1, 1, "+namespace acme"),
+    );
 }
 
 /// The opening is an argument. The macro can write it beside other text, or
@@ -177,18 +218,18 @@ fn wp594_a_stay_in_one_opening() {
 fn wp594_an_opening_given_as_an_argument() {
     let user = [("b.cpp", USER)];
     let whole = format!("#define M namespace legacy {{ {A} {F} }}\n");
-    let moved = (2, 0, "+#define M namespace acme");
+    let moved = ("refusal_free", 2, 0, "+#define M namespace acme");
     both("only-argument", &format!("{whole}#define ID(x) x\nID(M)\n"), &user, "", moved);
     let main = format!("{whole}#define THEN(x) x int z = 1;\nTHEN(M)\n");
     both("argument-then-text", &main, &user, "", moved);
     let twice = "#define TWICE(x) x namespace other { x }\n";
-    both("twice", &format!("{whole}{twice}TWICE(M)\n"), &user, "", (0, 2, ""));
+    both("twice", &format!("{whole}{twice}TWICE(M)\n"), &user, "", ("base_verified", 0, 2, ""));
     // The program wa_k2_one_expansion_two_copies_keeps_both checks by site.
     let header =
         format!("#define M namespace legacy {{ inline int g() {{ return 1; }} }}\n{twice}");
     let main =
         "#include \"m.h\"\nTWICE(M)\nint main() { return legacy::g() + other::legacy::g(); }\n";
-    both("two-copies", main, &[("m.h", &header)], "", (0, 1, ""));
+    both("two-copies", main, &[("m.h", &header)], "", ("base_verified", 0, 1, ""));
 }
 
 /// The refusal of an argument's opening names the cause, although the
@@ -223,11 +264,10 @@ int main() { return legacy::f() - legacy::g(); }
         ("lower-last", format!("{include}#define Q\n{include}{rest}")),
         ("lower-first", format!("#define Q\n{include}#undef Q\n{include}{rest}")),
     ] {
-        for (mode, options) in [("plain", &[][..]), ("ladders", LADDERS)] {
+        for (mode, options) in MODES {
             let tag = format!("wp594-{name}-{mode}");
             let run = migrate(&tag, &main, &[("x.h", header)], "", options, None);
-            no_fold_error(&tag, &run);
-            assert_eq!(counts(&run), (2, 0), "{tag}: {:?}", run.summary);
+            ends(&tag, &run, ("refusal_free", 2, 0, "+namespace acme\n #ifdef Q"));
         }
     }
 }
@@ -247,6 +287,239 @@ fn wp594_an_instantiation_in_a_file_included_in_an_opening() {
     header.push_str(&"-".repeat(dashes));
     header.push_str("\nINSTANTIATE_S\n");
     let run = migrate("wp594-included", &main, &[("x.h", &header)], "", &[], None);
-    no_fold_error("included", &run);
-    assert_eq!(counts(&run), (4, 0), "{:?}", run.summary);
+    ends("included", &run, ("refusal_free", 4, 0, "+int main() { return acme::S<int>().v; }"));
+}
+
+/// The class is in one opening and its members are defined in the other one.
+/// When the last opening goes on in the file, its members are plain text and
+/// the class stays with them.
+#[test]
+fn wp594_class_members_out_of_line_across_two_openings() {
+    let class = "struct S { int v; int m(); static int c; };";
+    let user = format!(
+        "namespace legacy {{ {class} }}\n\
+         int main() {{ legacy::S s{{3}}; return s.m() + legacy::S::c - 7; }}\n"
+    );
+    let user = [("b.cpp", user.as_str())];
+    let members = "int S::m() { return v; } int S::c = 4;";
+    let body = format!(
+        "#define BOTH namespace legacy {{ {class} }} namespace legacy {{ {members} }}\nBOTH\n"
+    );
+    let tail = format!(
+        "#define HEAD namespace legacy {{ {class} }} namespace legacy {{\nHEAD\n{members}\n}}\n"
+    );
+    for standard in STANDARDS {
+        let moved = ("refusal_free", 1, 0, "+#define BOTH namespace acme");
+        both_at(standard, "members-body", &body, &user, "", moved);
+        both_at(standard, "members-tail", &tail, &user, "", ("base_verified", 0, 1, ""));
+    }
+}
+
+/// A limit. The unit an invocation writes stays when a plain opening declares,
+/// defines or instantiates it later, in the same file or in another one. This
+/// is so for one opening too. The first three programs moved these units while
+/// the second opening of an invocation was dropped.
+#[test]
+fn wp594_a_later_declaration_in_a_plain_opening_keeps_the_unit() {
+    let instantiated = "#define BOTH namespace legacy { template <class T> struct J { static T x; }; \
+         template <class T> T J<T>::x = 6; } namespace legacy { struct E { int e; }; }\n\
+         BOTH\nnamespace legacy { template int J<int>::x; }\n\
+         int main() { return legacy::J<int>::x - 6; }\n";
+    let twice = "#define M namespace legacy { struct S; }\n#define TWICE(x) x x\nTWICE(M)\n\
+         namespace legacy { struct S { int v; }; }\n\
+         int main() { return legacy::S{0}.v; }\n";
+    let nested = "#define B(N) namespace legacy::a { int g(); } namespace N { int z(); }\n\
+         B(legacy)\nnamespace legacy::a { int g() { return 1; } }\n\
+         int main() { return legacy::a::g() - 1; }\n";
+    let one = "#define M namespace legacy { int f(); }\nM\n\
+         int main() { return legacy::f() - 3; }\n";
+    let other = [("b.cpp", "namespace legacy { int f() { return 3; } }\n")];
+    for standard in STANDARDS {
+        let only_e = ("refusal_free", 1, 1, "} namespace acme { struct E { int e; }; }");
+        both_at(standard, "later-instantiation", instantiated, &[], "", only_e);
+        both_at(standard, "later-definition", twice, &[], "", ("base_verified", 0, 1, ""));
+        both_at(standard, "later-nested", nested, &[], "", ("base_verified", 0, 2, ""));
+        both_at(standard, "later-in-a-file", one, &other, "", ("base_verified", 0, 1, ""));
+    }
+}
+
+/// The report counts an invocation by where it is written. `M` is one token
+/// that opens a root block and one that opens `other::legacy`.
+#[test]
+fn wp594_one_invocation_is_counted_once() {
+    let macros = "#define M namespace legacy { inline int g() { return 1; } }\n\
+         #define TWICE(x) x namespace other { x }\n";
+    let user = "int main() { return legacy::g() - other::legacy::g(); }\n";
+    for standard in STANDARDS {
+        for (name, uses, count) in
+            [("one", "TWICE(M)", 1), ("two-on-a-line", "TWICE(M) namespace q { M }", 2)]
+        {
+            let main = format!("{macros}{uses}\n{user}");
+            let tag = format!("wp594-count-{name}-{standard}");
+            let run = migrate_at(standard, &tag, &main, &[], "", LADDERS, None);
+            ends(&tag, &run, ("base_verified", 0, 1, ""));
+            let ladders = get_field(&rows(&run.summary, "rounds")[0], "site_ladders").unwrap();
+            let [body] = rows(ladders, "macro_definitions") else { panic!("{tag}: {ladders:?}") };
+            assert_eq!(get_str(body, "name"), Some("M"), "{tag}");
+            assert_eq!(get_u64(body, "owned_invocations"), Some(count), "{tag}: {body:?}");
+        }
+    }
+}
+
+const DECLARED: &str = "#pragma once\nnamespace legacy { struct A { int x; }; int f(); \
+     template <class T> int t(T) { return 2; } }\n";
+
+/// The invocation also writes text at file scope. That is in no opening,
+/// although it has the range of one, so its declarator changes and it moves.
+#[test]
+fn wp594_text_at_file_scope_beside_an_opening() {
+    let main = |body: &str| {
+        format!("#include \"h.h\"\n#define B {body}\nB\nint main() {{ return legacy::f() - 3; }}\n")
+    };
+    let empty = main("namespace legacy { } int legacy::f() { return 3; }");
+    let member = main(
+        "namespace legacy { int g(); } template int legacy::t<int>(int); int legacy::f() { return 3; }",
+    );
+    let header = [("h.h", DECLARED)];
+    for standard in STANDARDS {
+        for (name, main, plain, moved) in [
+            (
+                "empty",
+                &empty,
+                (2, 1),
+                (3, "+#define B namespace acme { } int acme::f() { return 3; }"),
+            ),
+            (
+                "member",
+                &member,
+                (1, 3),
+                (
+                    4,
+                    "+#define B namespace acme { int g(); } template int acme::t<int>(int); \
+                     int acme::f() { return 3; }",
+                ),
+            ),
+        ] {
+            let tag = format!("wp594-file-scope-{name}-{standard}-plain");
+            let run = migrate_at(standard, &tag, main, &header, "", &[], None);
+            let line = "+namespace acme { struct A { int x; }; }";
+            ends(&tag, &run, ("refusal_free", plain.0, plain.1, line));
+            let tag = format!("wp594-file-scope-{name}-{standard}-ladders");
+            let run = migrate_at(standard, &tag, main, &header, "", LADDERS, None);
+            ends(&tag, &run, ("refusal_free", moved.0, 0, moved.1));
+        }
+    }
+}
+
+/// The invocation is in a file included in an opening. What it writes beside
+/// `a` belongs to that opening, at the `#include`, and not to `a`.
+#[test]
+fn wp594_text_beside_an_opening_in_an_included_file() {
+    let main = "namespace legacy { template <class T> int t(T) { return 2; } }\n\
+         namespace legacy {\n#include \"x.h\"\n}\nint main() { return legacy::k() - 3; }\n";
+    let header = "#define B namespace a { } template int t<int>(int); int k() { return 3; }\nB\n";
+    for standard in STANDARDS {
+        for (mode, options) in MODES {
+            let tag = format!("wp594-beside-included-{standard}-{mode}");
+            let run = migrate_at(standard, &tag, main, &[("x.h", header)], "", options, None);
+            ends(&tag, &run, ("refusal_free", 2, 0, "+namespace acme {\n #include \"x.h\""));
+        }
+    }
+}
+
+/// A limit. The declarator at file scope is spelled by a macro argument, which
+/// no ladder edits. It crosses the argument, so with ladders nothing of the
+/// program moves, as it is without the empty opening.
+#[test]
+fn wp594_an_argument_that_names_a_declarator_at_file_scope() {
+    let header = [("h.h", DECLARED)];
+    for standard in STANDARDS {
+        for (name, opening) in [("beside", "namespace N { } "), ("alone", "")] {
+            let main = format!(
+                "#include \"h.h\"\n#define B(N) {opening}int N::f() {{ return 3; }}\nB(legacy)\n\
+                 int main() {{ return legacy::f() - 3; }}\n"
+            );
+            let tag = format!("wp594-argument-{name}-{standard}-plain");
+            let run = migrate_at(standard, &tag, &main, &header, "", &[], None);
+            let line = "+namespace acme { struct A { int x; }; }";
+            ends(&tag, &run, ("refusal_free", 2, 1, line));
+            assert_eq!(sites(&run, "crossing"), Some(1), "{tag}: {:?}", run.summary);
+            let tag = format!("wp594-argument-{name}-{standard}-ladders");
+            let run = migrate_at(standard, &tag, &main, &header, "", LADDERS, None);
+            ends(&tag, &run, ("base_verified", 0, 3, ""));
+        }
+    }
+}
+
+/// `h(A)` stays in the last opening, whose text is also a string, while `A` and
+/// the generic `h` can move. `c` would then call the generic one and return 2.
+/// Verify does not accept the image, so with ladders nothing is published. The
+/// last program has the same without a macro. Without the string or the policy
+/// all of it moves.
+#[test]
+fn wp594_a_kept_overload_beside_a_unit_of_one_opening() {
+    let types = "namespace legacy { struct A { int x; }; }\n\
+         namespace legacy { template <class T> int h(T) { return 2; } }\n";
+    let main = "template <class T> int c(T a) { return h(a); }\n\
+         int main() { return c(legacy::A{1}); }\n";
+    let program = |first: &str, linkage: &str| {
+        format!(
+            "{WRAP}{types}#define BOTH {first}{linkage}int h(A); }} \
+             WRAP(namespace legacy {{ {linkage}int h(A) {{ return 1; }} }})\nBOTH\n{main}"
+        )
+    };
+    let z = "namespace legacy { struct Z { int q; }; ";
+    let three = format!("{z}}} namespace legacy {{ ");
+    let plain = format!("{types}namespace legacy {{ int h(A) {{ return 1; }} }}\n{main}");
+    let stay = "stay legacy::h(legacy::A)\n";
+    for standard in STANDARDS {
+        for (name, main, policy) in [
+            ("two", program(z, ""), ""),
+            ("c-linkage", program(z, "extern \"C\" "), ""),
+            ("three", program(&three, ""), ""),
+            ("no-other-unit", program("namespace legacy { ", ""), ""),
+            ("no-macro", plain.clone(), stay),
+        ] {
+            let tag = format!("wp594-overload-{name}-{standard}");
+            let run = migrate_at(standard, &tag, &main, &[], policy, LADDERS, None);
+            run.withheld(&tag);
+            assert_eq!(run.code, 1, "{tag}");
+        }
+        let tag = format!("wp594-overload-free-{standard}");
+        let run = migrate_at(standard, &tag, &plain, &[], "", LADDERS, None);
+        ends(&tag, &run, ("refusal_free", 3, 0, "+namespace acme { int h(A) { return 1; } }"));
+        assert_eq!(run.code, 1, "{tag}");
+    }
+}
+
+/// What a run does today, not what it should do. A stay by a macro argument
+/// keeps the first two openings, and one of them has a using-directive. With
+/// ladders the published image is right, but a separate `slip verify` of it
+/// has one stale row: the declared set says nothing of the directive.
+#[test]
+fn wp594_a_directive_in_an_opening_named_by_an_argument() {
+    let main = "#define B(N1) namespace legacy { namespace q2 { inline int dr() { return 5; } } } \
+         namespace N1 { using namespace q2; inline int gr() { return dr(); } }\n\
+         B(legacy)\nnamespace legacy { inline int w() { return 5; } }\n\
+         int main() { return legacy::gr() - legacy::w(); }\n";
+    for standard in STANDARDS {
+        for ((mode, options), stayers, verdict, stale) in [
+            (MODES[0], 3, "verified", &[][..]),
+            (MODES[1], 2, "not_verified", &["legacy::(unnamed)"][..]),
+        ] {
+            let tag = format!("wp594-directive-{standard}-{mode}");
+            let run = migrate_at(standard, &tag, main, &[], "", options, None);
+            let line = "+namespace acme { inline int w() { return 5; } }";
+            ends(&tag, &run, ("refusal_free", 1, stayers, line));
+            let report = verify_whole_image(&run.root, "store");
+            assert_eq!(get_str(&report, "verdict"), Some(verdict), "{tag}: {report:?}");
+            let groups = rows(get_field(&report, "agreement").unwrap(), "stale");
+            let names: Vec<_> = groups
+                .iter()
+                .flat_map(|group| rows(group, "entities"))
+                .map(|entity| get_str(entity, "name").unwrap())
+                .collect();
+            assert_eq!(names, stale, "{tag}: {report:?}");
+        }
+    }
 }
