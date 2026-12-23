@@ -24,6 +24,12 @@ pub(crate) mod excluded;
 #[derive(Clone, Debug)]
 pub(crate) enum Pass {
     Preprocess,
+    /// The start-up of each unit of the plan, before and after the overlay
+    /// (WP-631).
+    StartUp {
+        plan: Digest,
+        overlay: Digest,
+    },
     Discover,
     Rediscover(BTreeSet<String>),
     /// The A5 names, A6 arms and A8 cuts every command answers for.
@@ -39,7 +45,7 @@ impl Pass {
             }
             Self::Rediscover(names) => PlacementOptions::with_a5_allowlist(names.iter().cloned())
                 .with_a6_observed_configurations(true),
-            Self::Check(..) | Self::Preprocess => PlacementOptions::off(),
+            Self::Check(..) | Self::Preprocess | Self::StartUp { .. } => PlacementOptions::off(),
             Self::Plan(names, closed) => PlacementOptions::with_a5_allowlist(names.iter().cloned())
                 .with_a6_observed_configurations(!closed.arms.is_empty()),
         }
@@ -55,7 +61,7 @@ impl Pass {
             Self::Plan(_, closed) if !closed.is_empty() || !closed.withheld_files.is_empty() => {
                 Some(Policy::Checked(closed))
             }
-            Self::Check(..) | Self::Plan(..) | Self::Preprocess => None,
+            Self::Check(..) | Self::Plan(..) | Self::Preprocess | Self::StartUp { .. } => None,
         }
     }
 
@@ -68,6 +74,9 @@ impl Pass {
         match self {
             Self::Preprocess => {
                 enc.u8(4);
+            }
+            Self::StartUp { plan, overlay } => {
+                enc.u8(5).digest(plan).digest(overlay);
             }
             Self::Discover => {
                 enc.u8(0);
@@ -152,6 +161,7 @@ impl Pass {
             }
             3 => Self::Rediscover(decode_names(&mut dec)?),
             4 => Self::Preprocess,
+            5 => Self::StartUp { plan: decode(dec.digest())?, overlay: decode(dec.digest())? },
             _ => return Err("invalid placement pass".to_owned()),
         };
         dec.finish().map_err(|err| err.to_string())?;
@@ -161,7 +171,9 @@ impl Pass {
     pub(crate) fn evidence(&self, unit: &Unit<'_>) -> Evidence {
         let input = input_digest(unit.inputs());
         match self {
-            Self::Preprocess => unreachable!("excluded readers have no semantic evidence"),
+            Self::Preprocess | Self::StartUp { .. } => {
+                unreachable!("this pass has no placement evidence")
+            }
             Self::Discover | Self::Rediscover(_) => {
                 let discovery = unit.take_placement_discovery();
                 Evidence {
@@ -563,12 +575,12 @@ fn decode_groups(dec: &mut Decoder<'_>) -> Result<BTreeSet<Group>, String> {
     Ok(groups)
 }
 
-fn create(dir: &Path, pass: &Pass) -> Result<(), Failure> {
+pub(super) fn create(dir: &Path, pass: &Pass) -> Result<(), Failure> {
     fs::create_dir(dir).map_err(|err| Failure::Input(format!("{}: {err}", dir.display())))?;
     pass.write(dir)
 }
 
-fn publish_file(dir: &Path, name: &str, bytes: Vec<u8>) -> Result<(), String> {
+pub(super) fn publish_file(dir: &Path, name: &str, bytes: Vec<u8>) -> Result<(), String> {
     let path = dir.join(name);
     // test-scratch: one case owner: the CLI test supplies a private output tree.
     let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));

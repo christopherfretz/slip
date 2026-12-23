@@ -658,7 +658,8 @@ pub struct Store {
     inner: Arc<Inner>,
 }
 
-/// A judge run's optional cache of completed verification pre-images.
+/// A cache of what was read of pre-images, one entry by request: the
+/// completed snapshots of a judge run, or the start-up answers.
 #[derive(Debug)]
 pub struct VerifyPre<'a> {
     store: &'a Store,
@@ -1018,6 +1019,14 @@ impl Store {
         let LockText::Whole(pid, Some(nonce)) = lock_state(&text) else { return None };
         let dir = self.inner.tmp_dir().join(format!("{pid}.d/verify-pre-{nonce}"));
         dir.is_dir().then_some(VerifyPre { store: self, dir })
+    }
+
+    /// `start-up/<key>`: what a second parse answered about the start-up of a
+    /// unit's pre-image (`spec/landed/migrate/WP-631.md`). Unlike
+    /// [`Store::verify_pre`] it outlives the run. An entry is a cache: losing
+    /// it costs one parse.
+    pub fn start_up(&self) -> VerifyPre<'_> {
+        VerifyPre { store: self, dir: self.root().join("start-up") }
     }
 
     // -- shards --------------------------------------------------------------

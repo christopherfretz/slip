@@ -50,6 +50,14 @@ pub(in super::super) fn unplaced(evidence: &mut crate::verify_diagnostics::Evide
     evidence.missing |= std::env::var_os("WP571_UNPLACED").is_some();
 }
 
+/// WP-631. The run reaches its end with an accepted set of which verify read
+/// no image.
+pub(in super::super) fn unread<T>(judged: &mut Option<T>) {
+    if std::env::var("WP530_CASE").is_ok_and(|case| case == "unread") {
+        *judged = None;
+    }
+}
+
 pub(in super::super) fn challenge(
     basis: &Basis<'_>,
     frames: &mut [Frame],

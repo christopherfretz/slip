@@ -401,6 +401,7 @@ fn wp553_pass_one_gives_the_same_verdict_from_both_survey_lookups() {
             main_path: b"/a.cpp".to_vec(),
             round0_status: Status::Ok,
             inputs: BTreeSet::new(),
+            inputs_known: true,
             refusal_reasons: BTreeSet::new(),
             proposed_edits_last_round: false,
             survey_indeterminate: BTreeMap::new(),
