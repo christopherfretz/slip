@@ -253,6 +253,58 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     Ok(post.finish(&mut shard, verdict))
 }
 
+/// THROWAWAY MEASUREMENT (WP-631), E1 ONLY: one JSON line per comparison
+/// into the file `SLIP_E1_CENSUS` names.
+fn zz_e1_census(observer: &Observer, pre: &[Counter], post: &[Counter]) {
+    let of = |cs: &[Counter]| {
+        cs.iter()
+            .filter_map(|c| c.name.strip_prefix("zz.e1."))
+            .map(|hex| {
+                let byte = |i| hex.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok());
+                let row: Vec<u8> = (0..hex.len()).step_by(2).filter_map(byte).collect();
+                let row = String::from_utf8_lossy(&row).into_owned();
+                row.split('|').map(str::to_owned).collect::<Vec<_>>()
+            })
+            .filter(|r| r.len() == 7)
+            .collect::<Vec<_>>()
+    };
+    // Entity, class and place by key; the names (1, 3, 5) are shown only.
+    let keys = |rows: &[Vec<String>]| {
+        let mut k: Vec<_> = rows
+            .iter()
+            .map(|r| (r[6].parse::<u32>().ok(), r[0].clone(), r[2].clone(), r[4].clone()))
+            .collect();
+        k.sort();
+        k.into_iter().map(|(_, a, b, c)| (a, b, c)).collect::<Vec<_>>()
+    };
+    let (pre, post) = (of(pre), of(post));
+    let (a, b) = (keys(&pre), keys(&post));
+    let show = |rows: &[Vec<String>]| {
+        let q = |x: &str| format!("\"{}\"", x.replace('\\', "\\\\").replace('"', "\\\""));
+        let row = |r: &Vec<String>| format!("[{},{},{}]", q(&r[1]), q(&r[3]), q(&r[5]));
+        format!("[{}]", rows.iter().map(row).collect::<Vec<_>>().join(","))
+    };
+    zz_line(&format!(
+        "{{\"census\":\"E1 only\",\"row\":\"e1\",\"observer\":\"{:?}\",\"main\":\"{}\",\"changed\":{},\"pre\":{},\"post\":{}}}",
+        observer.id,
+        String::from_utf8_lossy(&observer.main.path),
+        a != b,
+        show(&pre),
+        show(&post)
+    ));
+}
+
+/// THROWAWAY MEASUREMENT (WP-631): one line, one write.
+fn zz_line(row: &str) {
+    use std::io::Write;
+    let Some(path) = std::env::var_os("SLIP_E1_CENSUS") else { return };
+    let line = format!("{row}\n");
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
+    if let Ok(mut f) = file {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
 /// State kept while the front end owns the post unit. Only the final
 /// loading iteration consumes the pre shard and runs the comparison.
 struct VerifyWalk<'a> {
@@ -341,6 +393,7 @@ fn compare_live(
         .iter()
         .find(|c| c.name == "digest.invalid.unmarked")
         .map_or(0, |c| c.value);
+    zz_e1_census(observer, &pre.shard.counters, &post.counters);
     let Some(pre_digests) = pre.shard.digests.as_ref() else {
         return unverifiable_now(post, "pre-image: the map shard has no digests");
     };
@@ -491,6 +544,10 @@ fn compare_live(
         post.by_kind[kind_index(f.kind)] += 1;
     }
     post.operands_one_sided = comparison.operands_one_sided;
+    zz_line(&format!(
+        "{{\"census\":\"E1 only\",\"row\":\"derived\",\"observer\":\"{:?}\",\"only_pre\":{},\"only_post\":{}}}",
+        observer.id, comparison.only_pre, comparison.only_post
+    ));
     post.counters.extend(crate::verify_sites::counters(accepted, &decided));
     // WP-279: what the tier did not waive, and each indeterminate
     // finding's cause; informational, read by no verdict.

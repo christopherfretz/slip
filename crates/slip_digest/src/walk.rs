@@ -2354,6 +2354,7 @@ fn extra_counters(w: &mut Walk<'_>, counters: &mut Vec<slip_model::Counter>) {
         value: crate::units::unmarked_invalid(w.ast),
     });
     crate::ns_refs::counters(w, counters);
+    crate::effects_census::counters(w, counters);
     // Dependent names compared mapped (`tokens.rs`): counted only when the
     // walk was given tokens, so no other walk's output moves.
     if w.respell.declared {
