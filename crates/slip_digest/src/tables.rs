@@ -110,6 +110,7 @@ pub(crate) mod property {
 pub(crate) mod walk_row {
     pub(crate) const BACKREF: u32 = 1537;
     pub(crate) const ENCLOSING: u32 = 1538;
+    pub(crate) const ADDED: u32 = 1539;
 }
 
 /// `kiln_ast::types::kinds::Quals`.

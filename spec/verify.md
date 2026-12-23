@@ -2158,10 +2158,12 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    It is a finding of kind `derived_only_*`, so no tier waives it by
    outcome (R1).
 
-   The rule acts where an image is verified. `slip migrate run` does that
-   before it publishes with `--judged-control` or `--site-ladders`; its
-   ordinary mode verifies nothing and writes a candidate, which
-   `slip verify` then refuses.
+   With `--judged-control` or `--site-ladders`, `slip migrate run`
+   publishes only an image whose every reader verify accepts, so an
+   image with this finding is not published. The ordinary mode verifies
+   through the publication gate, which rejects only direct findings and
+   failed parses; a derived finding does not stop it. It reports this
+   one and publishes, and `slip verify` refuses that image.
 
    What this includes and what it does not:
    - An own unit in one image only is not declared by both; the unit
@@ -2187,12 +2189,38 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
      use, a constant address) either asks for the body or keeps its value
      on the three compilers of the tests. That is an observation, not a
      proof.
-   - *Limit*: a declaration an instantiation makes that is **not** a
-     definition is not read, whatever it adds to the entity (an attribute,
-     a default argument).
    - *Limit*: the order of definitions is not compared. Two images with
      the same definitions made in another order (functions of one linker
      section, for example) are equal here.
+
+   **Added by an instantiation in one image only** (WP-696). A
+   declaration that an instantiation makes of a function outside itself
+   can say something that no other declaration of the function does: an
+   attribute, `inline`, a default argument. The function's own unit holds
+   that (`digest-kinds.md` §1.7 "The row `added`"), so when one image only
+   has it the unit differs, and the finding is the `changed` of step 2 or
+   the `derived_changed` of this step, as for any other difference. No
+   tier waives a determinate difference by outcome (R1). Its field in the
+   blame of step 5 is `added_by_instantiation`.
+   - A declaration that repeats what another one says adds nothing and is
+     no difference: `friend void reg();` in an instantiated class, or a
+     friend that has again an attribute of the first declaration.
+   - *By design*: every attribute counts, whether or not a compiler acts
+     on it there. g++ 13 and 14 act on a `constructor` and on a `const`
+     that such a friend adds, and clang++ 19 on neither. An attribute that
+     only warns counts too: `nodiscard` and `deprecated` are in the unit of
+     every function (`digest.md` §11), and under `-Werror` one can stop the
+     build.
+   - *Limit*: so a right program whose image gains only a `nodiscard` or a
+     `deprecated` from an instantiation is refused. The parses of one
+     program over 47 headers of libstdc++ 13 and 14, in C++20 and C++23,
+     had no function to which an instantiation adds anything. That says
+     nothing about other code.
+   - *Known loss*: a friend that is a member of an instantiated class
+     (`friend int S<T>::f();`) is not instantiated outside its class
+     (`digest.md` §2.2), so the unit of `S<int>::f()` reads it like any
+     other declaration. When one image only makes it, the unit differs and
+     a right program is refused, whatever the friend says.
 
 4. **Declared on one side, derived on the other.** Where step 2 would
    give `removed` for a key that has a unit in `Vq`, or `added` for a
@@ -2541,7 +2569,11 @@ The observer is **verified** when there is no finding.
      `head`, `slots`, `rows`, `edges` or `attempt`, `digest.md` §2.5),
      and without one the node of the trace's last mark at or before that
      byte (a Clang node class, or the key kind of the unit's first mark).
-     Only the pre-image's trace is read, and only these names are used.
+     The row `added` is a section, `added_by_instantiation`, of the unit
+     that has it.
+     Only the pre-image's trace is read, but for a section that only the
+     post-image's unit has (`added_by_instantiation`, WP-696), and only
+     these names are used.
    The traces are those of §6.1, over the traced keys, which add to the
    located keys the keys of up to the first 256 `changed` and
    `derived_changed` findings with a unit on each side; tracing changes

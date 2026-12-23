@@ -6,6 +6,7 @@
 //! Each program is built and run before and after the move with the compilers
 //! of the machine, in C++17, C++20 and C++23. A wrong form gives 50 where it
 //! gave 7. A right twin gives 7 on both sides.
+use std::io::Write as _;
 use std::path::Path;
 use std::process::Command;
 
@@ -14,7 +15,7 @@ use super::{
     proc, rename_ns, write,
 };
 
-const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
+pub(super) const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 /// The candidate that is lost, and the call that tries it.
 const TOUCH: &str = "int touch(...);\nnamespace acme { int touch(const K<int> &); }\n";
 const MOVE: &str = "namespace legacy { struct E { int v; }; }
@@ -37,13 +38,13 @@ const RUNS: &str = "int main() { return run<Tag>(); }\n";
 const SEVEN: &str = "int main() { return 7; }\n";
 
 /// The value of `main` before and after the move.
-type Values = [i32; 2];
-const WRONG: Values = [7, 50];
-const RIGHT: Values = [7, 7];
+pub(super) type Values = [i32; 2];
+pub(super) const WRONG: Values = [7, 50];
+pub(super) const RIGHT: Values = [7, 7];
 
-struct Program {
-    name: &'static str,
-    dep: String,
+pub(super) struct Program {
+    pub(super) name: &'static str,
+    pub(super) dep: String,
     pre: String,
     post: String,
 }
@@ -56,7 +57,7 @@ fn images(name: &'static str, dep: &str, pre: &str, post: &str) -> Program {
 }
 
 /// The usual form: `dep` and the lost candidate, the move, and `main`.
-fn program(name: &'static str, dep: &str, main: &str) -> Program {
+pub(super) fn program(name: &'static str, dep: &str, main: &str) -> Program {
     candidate(name, dep, "", main)
 }
 
@@ -66,23 +67,30 @@ fn candidate(name: &'static str, dep: &str, after: &str, main: &str) -> Program 
     images(name, &format!("{dep}{TOUCH}{after}"), &pre, &pre.replace("legacy", "acme"))
 }
 
-/// The compilers: the Clang oracle, then GCC 13 and GCC 14. The gate has
-/// them all (`SLIP_REQUIRE_ALL=1`); elsewhere a missing GCC is `None`.
+/// The compilers: the Clang oracle, GCC 14 and GCC 13. With
+/// `SLIP_REQUIRE_ALL=1` a missing GCC 14 is a failure; GCC 13 runs where the
+/// machine has it. A GCC that is left out is `None`, and named on stderr.
 fn compilers() -> [Option<Command>; 3] {
-    let gcc = |name: &str| {
-        let found = oracle::find_subject(&[name]).map(|gcc| {
+    let gcc = |version: &str, names: &[&str]| {
+        let found = oracle::find_subject(names).filter(|gcc| {
+            let out = gcc.command().arg("-dumpversion").output().unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().split('.').next() == Some(version)
+        });
+        let found = found.map(|gcc| {
             let mut command = gcc.command();
             command.env("PATH", std::env::var_os("PATH").unwrap());
             command
         });
-        let gate = std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1");
-        assert!(found.is_some() || !gate, "no {name} on PATH (SLIP_REQUIRE_ALL=1)");
         if found.is_none() {
-            eprintln!("*** SKIPPED: the {name} part. No {name} on PATH. ***");
+            let said = format!("\n*** SKIPPED: WP-696, the GCC {version} part. Not on PATH. ***\n");
+            std::io::stderr().write_all(said.as_bytes()).unwrap();
         }
         found
     };
-    [Some(oracle::oracle().link()), gcc("g++-13"), gcc("g++-14")]
+    let new = gcc("14", &["g++-14", "g++"]);
+    let gate = std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1");
+    assert!(new.is_some() || !gate, "no g++ 14 on PATH (SLIP_REQUIRE_ALL=1)");
+    [Some(oracle::oracle().link()), new, gcc("13", &["g++-13"])]
 }
 
 /// The exit code. GCC answers `__builtin_constant_p` in a function that is no
@@ -97,7 +105,7 @@ fn value(mut compiler: Command, standard: &str, dir: &Path, second: Option<&Path
 
 /// Verifies the move of `p` after a check of its values: `clang`, and `gcc`
 /// for both versions of GCC.
-fn verify(p: &Program, standard: &str, clang: Values, gcc: Values) -> Shard {
+pub(super) fn verify(p: &Program, standard: &str, clang: Values, gcc: Values) -> Shard {
     verify_with(p, standard, clang, gcc, None)
 }
 

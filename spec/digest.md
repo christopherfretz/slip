@@ -192,7 +192,8 @@ no part of a declared unit: everything a declared unit reads over the
 redeclaration chain (the declarations merged, the definition, the
 pattern an entity was instantiated from) leaves it out, so a use that
 instantiates a class does not change the units of the entities it
-befriends (rule 5 of §1). An entity all of whose declarations are
+befriends (rule 5 of §1), but for what such a declaration says and no
+other does (the row `added`, `digest-kinds.md` §1.7, WP-696). An entity all of whose declarations are
 instantiated outside their class is a derived unit; it is keyed as a
 friend is (§3: a member-like friend in the class specialisation that
 declares it, any other in its namespace). Its unit is read from one
@@ -218,7 +219,8 @@ class) is no declaration a unit reads, and an entity declared only by
 such declarations is no unit. Kiln chains the pattern's declaration to no
 other ([temp.spec.general]/2), and an instantiation's declaration repeats
 the pattern's: the entity it names is the one its pattern's declaration
-names. Instantiating the function makes or moves no unit.
+names. Instantiating the function makes or moves no unit; an attribute it
+adds to a function is in the row `added`.
 
 What an instantiation adds to an
 entity that also has written declarations (a friend's definition) is the
@@ -3798,7 +3800,8 @@ digest. No baseline of scheme 4 is recorded, so WP-475 retains scheme 4.
 WP-696 adds unit flag bit 4 ("Defined by another instantiation", below),
 which is part of a group's digest, and makes `scheme` **11**. A digest
 made without the flag must not meet one that has it: a definition that
-exists in one image only would be missed on the side without it.
+exists in one image only would be missed on the side without it. The row
+`added` (`digest-kinds.md` §1.7) belongs to the same scheme.
 
 **Defined by another instantiation** (WP-696,
 `crates/slip_digest/src/added.rs`). Flag bit 4 is on the **own** unit of
@@ -4287,8 +4290,8 @@ true by mechanism, not by review alone.
 - **Demand independence** (`tests/demand/`): a source, and the same source
   with an added declaration that only *uses* existing entities (forcing
   implicit members and instantiations); every unit present in both must
-  be equal, but for flag bit 4, which follows what is instantiated
-  (§11, WP-696). One pair at least per `demand` row.
+  be equal, but for flag bit 4 and the row `added`, which follow what
+  is instantiated (§11; `digest-kinds.md` §1.7; WP-696). One pair at least per `demand` row.
 - **Indeterminate** (`tests/indeterminate/`): a source holding a construct
   decided `unsupported`; the unit that holds it must have the flag.
 - **Inert rules** (§3.4, `tests/inert.rs`): every source of every pair

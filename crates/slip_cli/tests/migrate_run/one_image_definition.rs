@@ -1,15 +1,17 @@
 //! A read-only `acme` has a candidate that is tried and lost. Trying it
 //! completes `K<int>`, whose friend defines a function that both images
 //! declare and use (`spec/verify.md` §4 step 3 "Defined in one image only",
-//! WP-696). The engine and the ladders verify an image before they publish
-//! it, and refuse these. The ordinary mode verifies nothing: its patch is a
-//! candidate, and `slip verify` refuses it.
+//! WP-696). The engine and the ladders refuse the image. The ordinary mode
+//! verifies through the publication gate, which rejects only direct findings
+//! and failed parses; a derived finding does not stop it. It publishes these
+//! programs, and `slip verify` refuses its image.
 use super::wp438_judge::run_with_standard;
-use super::wp584_compilers::{code_at, published, with_linker};
+use super::wp584_compilers::{code_at, gcc, published, with_linker};
 use super::*;
+use std::io::Write as _;
 use std::process::Command;
 
-const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
+pub(super) const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 /// The candidate, and the call that tries it.
 const TOUCH: &str = "int touch(...);\nnamespace acme { int touch(const K<int> &); }\n";
 const MOVE: &str = "#include \"dep/dep.h\"
@@ -28,45 +30,50 @@ const RUN: &str =
 const RUNS: &str = "int main() { return run<Tag>(); }\n";
 const SEVEN: &str = "int main() { return 7; }\n";
 
-/// The stop of a refused image in each mode; `None` where nothing is
-/// verified.
-const ENGINE: Mode = ("engine", &["--judged-control"], Some("rejected"));
-const LADDERS: Mode = ("ladders", &["--site-ladders"], Some("reader_not_accepted"));
-const ORDINARY: Mode = ("ordinary", &[], None);
-type Mode = (&'static str, &'static [&'static str], Option<&'static str>);
+/// The stop of a refused image in each mode; `None` where the mode publishes
+/// it.
+pub(super) const ENGINE: Mode = ("engine", &["--judged-control"], Some("rejected"));
+pub(super) const LADDERS: Mode = ("ladders", &["--site-ladders"], Some("reader_not_accepted"));
+pub(super) const ORDINARY: Mode = ("ordinary", &[], None);
+pub(super) type Mode = (&'static str, &'static [&'static str], Option<&'static str>);
 
-struct Program {
-    name: &'static str,
-    dep: String,
-    main: String,
+pub(super) struct Program {
+    pub(super) name: &'static str,
+    pub(super) dep: String,
+    pub(super) main: String,
 }
 
-fn program(name: &'static str, dep: &str, main: &str) -> Program {
+pub(super) fn program(name: &'static str, dep: &str, main: &str) -> Program {
     Program { name, dep: format!("#pragma once\n{dep}{TOUCH}"), main: format!("{MOVE}{main}") }
 }
 
-/// The values of `main` with Clang 19, GCC 13 and GCC 14. The gate has them
-/// all (`SLIP_REQUIRE_ALL=1`); elsewhere a missing GCC is left out. GCC
-/// answers `__builtin_constant_p` in a function that is no template with
-/// `true` only when it optimises.
-fn values(root: &Path, standard: &str, main: &Path) -> Vec<i32> {
-    let mut compilers = vec![oracle::oracle().link()];
-    for name in ["g++-13", "g++-14"] {
-        let gcc = oracle::find_subject(&[name]);
-        let gate = std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1");
-        assert!(gcc.is_some() || !gate, "no {name} on PATH (SLIP_REQUIRE_ALL=1)");
-        compilers.extend(gcc.map(|gcc| with_linker(&gcc)));
+/// Clang 19, GCC 14, and GCC 13 where the machine has it. With
+/// `SLIP_REQUIRE_ALL=1` a missing GCC 14 is a failure; otherwise the test says
+/// on stderr which GCC it leaves out.
+pub(super) fn compilers() -> Vec<Command> {
+    let old = oracle::find_subject(&["g++-13"]);
+    if old.is_none() {
+        let said = "\n*** SKIPPED: WP-696, the GCC 13 part. No g++-13 on PATH. ***\n";
+        std::io::stderr().write_all(said.as_bytes()).unwrap();
     }
+    let gccs = gcc().into_iter().chain(old);
+    [oracle::oracle().link()].into_iter().chain(gccs.map(|gcc| with_linker(&gcc))).collect()
+}
+
+/// The values of `main` with each compiler. GCC answers
+/// `__builtin_constant_p` in a function that is no template with `true` only
+/// when it optimises.
+fn values(root: &Path, standard: &str, main: &Path) -> Vec<i32> {
     let value = |mut compiler: Command| {
         compiler.arg("-O1");
         code_at(standard, root, compiler, main).unwrap()
     };
-    compilers.into_iter().map(value).collect()
+    compilers().into_iter().map(value).collect()
 }
 
 /// `slip verify` on a fresh parse of the sources and on `image` as files:
 /// its text, and its report.
-fn verify_report(at: &str, root: &Path, image: &Path) -> (String, Value) {
+pub(super) fn verify_report(at: &str, root: &Path, image: &Path) -> (String, Value) {
     let (src, post, store) = (root.join("src"), root.join("post"), root.join("verify-store"));
     fs::create_dir_all(post.join("dep")).unwrap();
     fs::copy(image, post.join("m.cpp")).unwrap();
@@ -98,7 +105,7 @@ fn verify_report(at: &str, root: &Path, image: &Path) -> (String, Value) {
 }
 
 /// Migrates `p` in one mode, and gives the summary and the published image.
-fn migrate(
+pub(super) fn migrate(
     p: &Program,
     at: &str,
     standard: &str,
@@ -156,7 +163,7 @@ fn wrong(p: &Program, entity: &str) {
 }
 
 /// `p` gives 7 before and after the move, and each mode publishes it.
-fn right(programs: &[Program]) {
+pub(super) fn right(programs: &[Program]) {
     for p in programs {
         for (mode, options, _) in [ENGINE, LADDERS, ORDINARY] {
             // The published image is the same text in every mode.

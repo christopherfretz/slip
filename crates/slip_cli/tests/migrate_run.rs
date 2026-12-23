@@ -3415,6 +3415,8 @@ mod wp553_changed;
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 
+#[path = "migrate_run/one_image_addition.rs"]
+mod one_image_addition;
 #[path = "migrate_run/one_image_definition.rs"]
 mod one_image_definition;
 

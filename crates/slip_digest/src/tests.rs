@@ -1105,3 +1105,99 @@ fn the_own_unit_says_that_an_instantiation_defines_the_function() {
         assert_eq!(defined_by(none), (vec![], vec![]), "{none}");
     }
 }
+
+/// `spec/digest-kinds.md` §1.7 "The row `added`" (WP-696): the unit of
+/// `g(int)` or of template `g`, by what the instantiated friends say.
+#[test]
+fn the_own_unit_holds_what_an_instantiation_adds() {
+    let unit = |src: &str, name: &str| {
+        let o = walk(&[("main.cpp", src)]);
+        assert!(o.causes.is_empty(), "{src}: {:?}", o.causes);
+        let units = by_name(&o);
+        let [u] = units.get(name).unwrap_or_else(|| panic!("{src}: {:?}", units.keys())).as_slice()
+        else {
+            panic!("{src}")
+        };
+        u.2
+    };
+    let of = |first: &str, friend: &str, uses: &str| {
+        unit(
+            &format!("{first} template <class T> struct K {{ friend {friend} }}; {uses}"),
+            "g(int)",
+        )
+    };
+    let (one, two) = ("K<int> a;", "K<char> b; K<int> a;");
+    // The first declaration, a friend that adds nothing, one that adds.
+    for (first, nothing, adds) in [
+        ("void g(int);", "void g(int);", "__attribute__((constructor)) void g(int);"),
+        (
+            "__attribute__((cold)) void g(int);",
+            "__attribute__((cold)) void g(int);",
+            "__attribute__((hot)) void g(int);",
+        ),
+        ("inline void g(int);", "inline void g(int);", "inline __attribute__((weak)) void g(int);"),
+        ("void g(int);", "void g(int b);", "inline void g(int);"),
+        ("void g(int = 1);", "void g(int);", "__attribute__((weak)) void g(int);"),
+        (
+            "void g(int a) __attribute__((enable_if(a > 0, \"\")));",
+            "void g(int b) __attribute__((enable_if(b > 0, \"\")));",
+            "__attribute__((weak)) void g(int b) __attribute__((enable_if(b > 0, \"\")));",
+        ),
+        ("void g(int);", "void g(int b);", "void g(int b __attribute__((unused)));"),
+        (
+            "void g(int a __attribute__((unused)));",
+            "void g(int b __attribute__((unused)));",
+            "__attribute__((weak)) void g(int b __attribute__((unused)));",
+        ),
+    ] {
+        let none = of(first, nothing, "");
+        assert_eq!(none, of(first, nothing, one), "{nothing}");
+        assert_eq!(none, of(first, nothing, two), "{nothing}");
+        // The class template itself adds nothing.
+        assert_eq!(none, of(first, adds, ""), "{adds}");
+        let added = of(first, adds, one);
+        assert_ne!(none, added, "{adds}");
+        assert_eq!(added, of(first, adds, two), "{adds}: a set");
+    }
+    // Kiln copies a parameter's attributes and defaults to a later
+    // declaration, whoever gives them.
+    let unused = "void g(int b __attribute__((unused)));";
+    for (friend, later) in [
+        ("__attribute__((weak)) void g(int);", "void g(int c) { }"),
+        (unused, "void g(int c) { }"),
+        ("void g(int = 1) { }", "void g(int);"),
+    ] {
+        let with = |uses: &str| of("void g(int);", friend, &format!("{uses} {later}"));
+        assert_ne!(with(""), with(one), "{friend} {later}");
+    }
+    for first in ["__attribute__((weak)) void g(int);", unused, "void g(int = 1);"] {
+        for later in ["", "void g(int c) { }"] {
+            let with = |uses: &str| of(first, "void g(int b);", &format!("{uses} {later}"));
+            assert_eq!(with(""), with(one), "{first} {later}");
+        }
+    }
+    // A default argument, whose class is in the row.
+    let default = |uses| of("void g(int);", "void g(int = sizeof(T)) { }", uses);
+    assert_ne!(default(""), default(one));
+    assert_ne!(default("K<char> b;"), default(one));
+    // A template, and a block-scope declaration of an instantiated function.
+    let template = |attribute: &str, uses: &str| {
+        let src = format!(
+            "template <class U> void g(U); template <class T> struct K {{ \
+             template <class U> friend {attribute} void g(U); }}; {uses}"
+        );
+        unit(&src, "template <class> void g(type-parameter-0-0)")
+    };
+    let cold = "__attribute__((cold))";
+    assert_eq!(template("", ""), template("", one));
+    assert_ne!(template(cold, ""), template(cold, one));
+    let block = |attribute: &str, uses: &str| {
+        let src = format!(
+            "void g(int); template <class T> void in() {{ extern {attribute} void g(int); }} {uses}"
+        );
+        unit(&src, "g(int)")
+    };
+    let uses = "void use() { in<int>(); }";
+    assert_eq!(block("", ""), block("", uses));
+    assert_ne!(block(cold, ""), block(cold, uses));
+}

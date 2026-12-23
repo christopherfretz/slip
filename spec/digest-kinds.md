@@ -217,6 +217,7 @@ gives each as a constant of `walk_row`.
 |---|---|---|
 | 1537 | `backref` | in place of a statement or expression node that the stream has written already in the same state: `tag 1537`, then `uv` the node's count (digest §4.3 "Back-references"); the node's rows and children are not written again |
 | 1538 | `enclosing` | at the end of the stream of a unit at namespace scope (§5.1 item 6): what the entity takes from its enclosing namespaces other than their names (rule below) |
+| 1539 | `added` | after `enclosing`, in the unit of a function or function template to which an instantiation of another entity adds something (WP-696, "The row `added`" below) |
 
 The row `enclosing` is written for the unit (not a declaration walked
 in place, §2.4) of every entity that is not a namespace, not
@@ -331,7 +332,52 @@ content-keyed unit (a `static_assert`, a using-directive, file-scope
 `asm`, a `consteval` block) declares no entity with linkage or a
 symbol.
 
-Every name a key holds is rewritten by a rule; what this row holds is
+**The row `added`** (WP-696, `crates/slip_digest/src/added.rs`). A
+declaration that an instantiation makes of an entity outside itself is no
+part of the entity's unit (digest §2.2). It can still say something that
+no other declaration says, and compilers act on it: GCC runs a function
+at start-up when a friend declaration of an instantiated class has the
+attribute `constructor`. The row holds what such declarations add.
+
+The declarations *made* are, of a function or function template `e`, those
+instantiated outside their class (digest §2.2) and the block-scope
+`extern` declarations of instantiated functions. The *carriers* are the
+declarations the unit reads (`Walk::redecls`). There is no row when no
+declaration is made, when the unit itself is read from one (every
+declaration of `e` is made by instantiation), or when nothing is added.
+Else `tag 1539`, then
+
+1. the attributes of the made declarations, for a template also of their
+   patterns, that no carrier has: `count`, then `record AttrNode` for each;
+2. `flags`: bit 0, a made declaration is written `inline` and no carrier is;
+3. `count`, then for each parameter, by position, that has a default
+   argument in a made declaration and in no carrier: `uv` its position,
+   and `ref` to the instantiated class whose friend gives it. The class
+   and its pattern's unit say what the default is. The defaults of a
+   block-scope declaration are its own ([dcl.fct.default]/4) and are not
+   read;
+4. `count`, then for each parameter, by position, with attributes in a
+   made declaration that the same parameter of no carrier has: `uv` its
+   position, `count`, and `record AttrNode` for each.
+
+Attributes are equal when their records have the same bytes, parameter i
+of every declaration being one local entity. Each list is a set, sorted by
+those bytes: two instantiations that add the same attribute add it once,
+and neither their number nor their order is in the unit. A default
+argument that Kiln copies from an earlier declaration to a later one is
+the earlier one's, so the earliest declaration that has it decides: a
+friend adds nothing when a declaration before it gave the default, and it
+does when a later one has the default from the friend. In the same way an
+`inherited` attribute of a carrier written in source is not the carrier's.
+
+What Kiln records on the instantiated declaration is what is read. It does
+not copy `visibility` to it, as clang does not, and neither clang++ 19 nor
+g++ 13 and 14 give the symbol the visibility of such a friend. The other
+properties of a declaration cannot be added: an exception specification or
+a default template argument that another declaration does not have is
+ill-formed there, and Kiln diagnoses it.
+
+Every name a key holds is rewritten by a rule; what the row `enclosing` holds is
 not, so a relocation that changes it changes the unit
 (`spec/landed/digest/WP-113.md`). An entity inside a class or a
 function takes all of it from that class or function, whose unit holds

@@ -1,0 +1,141 @@
+//! A declaration that an instantiation makes of a function in one image, and
+//! that says what no other declaration of the function does
+//! (`spec/verify.md` §4 step 3 "Added by an instantiation in one image only",
+//! WP-696). The programs are those of `one_image_definition`: `legacy` moves
+//! to `acme`, where a candidate is tried and lost, and trying it completes
+//! `K<int>`, whose friend redeclares `probe`. The standards are C++17, C++20
+//! and C++23.
+use super::one_image_definition::{Program, RIGHT, STANDARDS, Values, WRONG, program, verify};
+use super::{Shard, VerdictKind, kind};
+
+const START: &str = "inline int n = 7;\n";
+/// `probe` runs at start-up when a declaration makes it a constructor.
+const CONSTRUCTOR: &str = "int probe() { n = 50; return 1; }\nint main() { return n; }\n";
+const CALL: &str = "int probe() { return 1; }\nint main() { return probe() + 6; }\n";
+const CALL_7: &str = "int main() { return probe(7); }\n";
+
+/// `first` declares the function, and the friend of `K` is `friend`.
+fn friend(name: &'static str, first: &str, friend: &str, main: &str) -> Program {
+    program(
+        name,
+        &format!("{START}{first}\ntemplate <class T> struct K {{ friend {friend} }};\n"),
+        main,
+    )
+}
+
+/// The finding of `v`: `entity`'s own unit, for what the instantiation adds.
+fn found(at: &str, v: &Shard, entity: &str) {
+    let verdict = v.verdict.as_ref().unwrap();
+    assert_eq!(verdict.kind, VerdictKind::Mismatch, "{at}: {verdict:?}");
+    // R1: no tier waives it.
+    assert!(v.by_outcome.is_none(), "{at}");
+    assert!(verdict.findings.iter().any(|f| f.name == entity), "{at}: {:?}", verdict.findings);
+    let blame = v.blame.as_ref().unwrap();
+    assert!(blame.names.iter().any(|n| n == "added_by_instantiation"), "{at}: {:?}", blame.names);
+}
+
+/// Each program with its values for Clang and for GCC.
+fn wrong(entity: &str, programs: &[(Program, Values, Values)]) {
+    for standard in STANDARDS {
+        for (p, clang, gcc) in programs {
+            let v = verify(p, standard, *clang, *gcc);
+            found(&format!("{} {standard}", p.name), &v, entity);
+        }
+    }
+}
+
+fn right(programs: &[Program]) {
+    for standard in STANDARDS {
+        for p in programs {
+            let v = verify(p, standard, RIGHT, RIGHT);
+            assert_eq!(kind(&v), VerdictKind::Verified, "{} {standard}: {:?}", p.name, v.verdict);
+        }
+    }
+}
+
+/// GCC merges an attribute of the friend into the function. Clang does not.
+#[test]
+fn an_attribute_that_a_friend_adds_is_found() {
+    let constructor = "__attribute__((constructor)) int probe();";
+    wrong(
+        "probe()",
+        &[(friend("constructor", "int probe();", constructor, CONSTRUCTOR), RIGHT, WRONG)],
+    );
+    let folds = "__attribute__((noinline)) int probe(int) { n += 1; __asm__(\"\"); return 1; }
+int main() { int s = probe(1); s += probe(1); return n == 9 ? 7 : 50 + 0 * s; }\n";
+    let pure = "__attribute__((const)) int probe(int);";
+    wrong("probe(int)", &[(friend("const", "int probe(int);", pure, folds), RIGHT, WRONG)]);
+}
+
+/// By design: these keep the value, and are refused.
+#[test]
+fn everything_that_a_friend_adds_is_found() {
+    let adds = |name, text| (friend(name, "int probe();", text, CALL), RIGHT, RIGHT);
+    wrong(
+        "probe()",
+        &[
+            adds("inline", "inline int probe();"),
+            adds("weak", "__attribute__((weak)) int probe();"),
+            adds("nodiscard", "__attribute__((warn_unused_result)) int probe();"),
+        ],
+    );
+    let nonnull = "int probe(int *p __attribute__((nonnull)));";
+    let main = "int probe(int *p) { return *p; }\nint main() { int v = 7; return probe(&v); }\n";
+    wrong(
+        "probe(int *)",
+        &[(friend("parameter", "int probe(int *);", nonnull, main), RIGHT, RIGHT)],
+    );
+    let member = "struct S { int f(); };";
+    let main = "int S::f() { return 7; }\nint main() { return S().f(); }\n";
+    wrong(
+        "S::f()",
+        &[(friend("member", member, "__attribute__((cold)) int S::f();", main), RIGHT, RIGHT)],
+    );
+}
+
+/// The friend declares the function again, and says nothing new.
+#[test]
+fn a_friend_that_adds_nothing_is_accepted() {
+    let constructor = "__attribute__((constructor)) int probe();";
+    let started = CONSTRUCTOR.replace("return n;", "return n - 43;");
+    let template = "template <class U> int probe(U u) { return u; }";
+    right(&[
+        friend("plain", "int probe();", "int probe();", CONSTRUCTOR),
+        friend("again-constructor", constructor, constructor, &started),
+        friend(
+            "again-inline",
+            "inline int probe();",
+            "inline int probe();",
+            &format!("inline {CALL}"),
+        ),
+        // Kiln copies the default of the first declaration to the friend.
+        friend(
+            "again-default",
+            "int probe(int = 1);",
+            "int probe(int);",
+            "int probe(int a) { return a; }\nint main() { return probe() + 6; }\n",
+        ),
+        // The two declarations name their parameters.
+        friend(
+            "again-parameter",
+            "int probe(int *a __attribute__((nonnull)), int);",
+            "int probe(int *b __attribute__((nonnull)), int);",
+            "int probe(int *p, int) { return *p; }\nint main() { int v = 7; return probe(&v, 1); }\n",
+        ),
+        program(
+            "plain-template",
+            &format!(
+                "{template}\ntemplate <class T> struct K {{ template <class U> friend int probe(U); }};\n"
+            ),
+            CALL_7,
+        ),
+    ]);
+}
+
+/// `K<char>` adds the attribute in both images, `K<int>` again in one.
+#[test]
+fn what_two_instantiations_add_is_added_once() {
+    let mut p = friend("both", "int probe();", "__attribute__((constructor)) int probe();", CALL);
+    p.dep.push_str("constexpr int z = sizeof(K<char>);\n");
+    right(&[p]);
+}

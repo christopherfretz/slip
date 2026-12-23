@@ -6281,6 +6281,8 @@ mod default_argument_operands;
 #[path = "verify_job/default_argument_uses.rs"]
 mod default_argument_uses;
 
+#[path = "verify_job/one_image_addition.rs"]
+mod one_image_addition;
 #[path = "verify_job/one_image_definition.rs"]
 mod one_image_definition;
 

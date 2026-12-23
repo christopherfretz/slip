@@ -102,9 +102,16 @@ fn at_namespace_scope(w: &Walk<'_>, e: DeclId) -> bool {
     }
 }
 
-/// The row `enclosing` of the unit of `e`, at the end of its stream;
-/// nothing for an entity that is not at namespace scope.
+/// The rows at the end of the stream of the unit of `e`: `enclosing`, then
+/// `added` (`added::write`), each where it applies.
 pub(crate) fn write(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
+    row(w, s, e);
+    crate::added::write(w, s, e);
+}
+
+/// The row `enclosing`; nothing for an entity that is not at namespace
+/// scope.
+fn row(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
     if !at_namespace_scope(w, e) {
         return;
     }

@@ -14,6 +14,8 @@
 //! `"AttrNode/b"`), and so does a value outside what a row's note allows
 //! (`Unaccounted("AttrNode/<row>")`).
 
+use std::collections::BTreeMap;
+
 use slip_kiln::kiln::ast::StringLitId;
 use slip_kiln::kiln::ast::annot::Annotation;
 use slip_kiln::kiln::ast::attr::{
@@ -848,8 +850,39 @@ fn param_nodes(w: &Walk<'_>, s: &mut Stream, x: DeclId, p: DeclId) -> Vec<AttrNo
     attr_ids(w, s, ast.attrs.of_decl(p)).into_iter().map(|a| *ast.attrs.get(a)).collect()
 }
 
+/// The distinct nodes of the declarations `made` that none of `carried`
+/// has (§1.7 "The row `added`", WP-696), each with its bytes, ascending.
+/// Each element is a function declaration, and it or a parameter of it.
+/// `inherited` copies are read as [`param_nodes`] does: a carrier that was
+/// written in source can have one from a made declaration before it.
+pub(crate) fn added_nodes(
+    w: &mut Walk<'_>,
+    s: &mut Stream,
+    made: &[(DeclId, DeclId)],
+    carried: &[(DeclId, DeclId)],
+) -> BTreeMap<Vec<u8>, AttrNode> {
+    let read = |w: &mut Walk<'_>, s: &mut Stream, decls: &[(DeclId, DeclId)]| {
+        let mut out = BTreeMap::new();
+        for &(function, d) in decls {
+            for n in param_nodes(w, s, function, d) {
+                let mut one = Stream::scratch();
+                attr_node(w, &mut one, &n);
+                out.insert(one.as_bytes().to_vec(), n);
+            }
+        }
+        out
+    };
+    let mut added = read(w, s, made);
+    if !added.is_empty() {
+        for bytes in read(w, s, carried).keys() {
+            added.remove(bytes);
+        }
+    }
+    added
+}
+
 /// `count` then `record AttrNode` for each of `nodes`.
-fn node_list(w: &mut Walk<'_>, s: &mut Stream, nodes: &[AttrNode]) {
+pub(crate) fn node_list(w: &mut Walk<'_>, s: &mut Stream, nodes: &[AttrNode]) {
     s.count(nodes.len());
     for n in nodes {
         attr_node(w, s, n);

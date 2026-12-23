@@ -886,6 +886,14 @@ pub(crate) fn instantiated_outside_class(w: &Walk<'_>, d: DeclId) -> bool {
     lexically && !in_implicit_instantiation(w, d)
 }
 
+/// Declaration `d` was made by the instantiation of an entity that does
+/// not contain what it declares (WP-696): [`instantiated_outside_class`],
+/// or a block-scope `extern` declaration of an instantiated function.
+pub(crate) fn made_by_another(w: &Walk<'_>, d: DeclId) -> bool {
+    instantiated_outside_class(w, d)
+        || (w.is_local_extern(d) && implicit_from(w, w.ast.decls.lexical_ctx(d)))
+}
+
 /// Declaration `d` is one an instantiation made outside its class for a
 /// member of a class specialisation: its semantic context is a class, its
 /// lexical context another, and it was made by instantiation
