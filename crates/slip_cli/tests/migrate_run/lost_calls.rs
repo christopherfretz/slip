@@ -366,12 +366,18 @@ int g() { return legacy::add(legacy::T{0}); }
 /// expectations round. `by_clang` is the value of the image with Clang. With
 /// GCC it is 50.
 fn start_up_order(tag: &str, dep: &str, main: &str, by_clang: i32) {
+    wrong_value(&format!("start-up-{tag}"), dep, main, by_clang);
+}
+
+/// Every mode publishes an image whose program returns `by_clang`, or 50 with
+/// GCC, and the sources return 7.
+fn wrong_value(tag: &str, dep: &str, main: &str, by_clang: i32) {
     // Prints that GCC's half is skipped where GCC 14 is not installed.
-    let gcc = gcc(&format!("the order at start-up ({tag})"));
+    let gcc = gcc(&format!("a known wrong image ({tag})"));
     let extra = [("dep/dep.h", dep)];
     for standard in ["c++20", "c++23"] {
         for mode in [&[][..], &["--site-ladders"], &["--judged-control"]] {
-            let at = format!("start-up-{tag}-{standard}{}", mode.concat());
+            let at = format!("{tag}-{standard}{}", mode.concat());
             let root = test_root(&at);
             let declared = root.join("declared.decl").into_os_string().into_string().unwrap();
             let options = [mode, &["--declared", &declared]].concat();
@@ -428,6 +434,55 @@ template <class T> auto touch() { return &v<T>; }
 template <class T> struct K { char c[sizeof(touch<T>())]; };
 ";
     variable_order("template", variables, ["v<int>", "v<long>"]);
+}
+
+/// `touch` in the destination takes a `K<int>`. After the move the call finds
+/// it and rejects it, and has to instantiate `K<int>` to do so. The call
+/// itself selects the same function as before.
+#[test]
+fn known_wrong_a_rejected_candidate_that_instantiates_a_class_changes_the_value() {
+    let dep = "#pragma once
+inline int n = 7;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 7 : 50);
+template <class T> struct K { char c[&St<T>::v ? 1 : 2]; };
+int touch(...);
+namespace acme { int touch(const K<int> &); }
+";
+    let main = "#include \"dep/dep.h\"
+namespace legacy { struct E { int v; }; }
+static_assert(sizeof(touch(legacy::E{})) == 4);
+int *b = &St<long>::v;
+int *a = &St<int>::v;
+int z = sizeof(K<int>);
+int main() { return n; }
+";
+    start_up_order("rejected-candidate", dep, main, 50);
+}
+
+/// KNOWN WRONG, not a wanted result. `touch` as in the test above, but `K<int>`
+/// defines the friend `flag`. The image can evaluate `flag` where `pf` asks
+/// for that, and `pf` is another function. No code runs at the start, so only
+/// the comparison of what an instantiation adds (WP-631, Part A) can find it.
+#[test]
+fn known_wrong_a_rejected_candidate_that_defines_a_friend_changes_the_value() {
+    let dep = "#pragma once
+struct Tag {};
+constexpr int flag(Tag);
+template <class T> struct K { friend constexpr int flag(Tag) { return 1; } };
+int touch(...);
+namespace acme { int touch(const K<int> &); }
+inline int seven() { return 7; }
+inline int fifty() { return 50; }
+";
+    let main = "#include \"dep/dep.h\"
+namespace legacy { struct E { int v; }; }
+static_assert(sizeof(touch(legacy::E{})) == 4);
+int (*const pf)() = __builtin_constant_p(flag(Tag{})) ? fifty : seven;
+int z = sizeof(K<int>);
+int main() { return pf(); }
+";
+    wrong_value("rejected-candidate-friend", dep, main, 50);
 }
 
 /// After the move, the call of `hit` has to look into `K<int>`, and that
