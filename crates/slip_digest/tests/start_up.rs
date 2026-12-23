@@ -244,6 +244,12 @@ fn a_variable_of_a_function_that_is_no_longer_constant_is_a_finding() {
         )
     };
     compare(&two(0), Some(&two(1)), Some(&changed(&["o()::v"])));
+    // Of three, each answers for itself.
+    let three = format!(
+        "{ASKS}namespace legacy{{ inline int o(){{ {{ static int v=g(0); }} \
+         {{ static int v=g(1); }} {{ static int v=g(0); return v; }} }} }}"
+    );
+    compare(&three, None, None);
     let lambda = |i: u8| {
         format!(
             "{ASKS}template<class T> int t(){{ return []{{ static int v=g(sizeof(T)*{i}); return v; }}(); }} \
