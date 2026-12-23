@@ -47,18 +47,18 @@ pub fn dispatch(invocation: Invocation, out: &mut dyn Write, err: &mut dyn Write
         Invocation::Parse(_)
         | Invocation::Verify(_)
         | Invocation::Declare(_)
+        | Invocation::Units(_)
+        | Invocation::Toolchain { .. }
         | Invocation::Map(_)
         | Invocation::Rename(_)
         | Invocation::Check(_)
         | Invocation::MigrateSurvey(_)
         | Invocation::MigrateRun(_) => true,
-        Invocation::Units(a) => a.diff.is_none(),
         Invocation::Version
         | Invocation::Help
         | Invocation::Plan(_)
         | Invocation::Dump { .. }
         | Invocation::Resource { .. }
-        | Invocation::Toolchain { .. }
         | Invocation::Reduce(_)
         | Invocation::Apply(_)
         | Invocation::Panic
@@ -625,7 +625,6 @@ pub(crate) fn refuse_kiln_switch() -> Result<()> {
 /// coordinator's `KILN_*` variables. `verify` appends its own two options
 /// (§8.7).
 pub(crate) fn worker_command(a: &RunArgs) -> Result<WorkerCommand> {
-    refuse_kiln_switch()?;
     let program = WORKER_PROGRAM_OVERRIDE.with(|slot| slot.borrow().clone()).map_or_else(
         || {
             std::env::current_exe()
