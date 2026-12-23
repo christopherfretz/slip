@@ -91,6 +91,7 @@ pub(crate) fn observations(store: &Store, verify: u64) -> Result<PathBuf> {
 mod repairs;
 mod requal_chains;
 mod rollback;
+pub(crate) mod start_up;
 mod sweep;
 
 /// [`BasisPartLoader`] reading basis parts from a [`Store`].
@@ -233,6 +234,8 @@ struct UnitTrack {
     main_path: Vec<u8>,
     round0_status: Status,
     inputs: BTreeSet<Vec<u8>>,
+    /// The round-0 parse recorded what it read, so `inputs` is all of it.
+    inputs_known: bool,
     refusal_reasons: BTreeSet<String>,
     proposed_edits_last_round: bool,
     survey_indeterminate: BTreeMap<String, u64>,
@@ -312,6 +315,22 @@ impl UnitTrack {
     }
 }
 
+/// The real paths of `paths`, sorted, no two equal. One that does not exist
+/// is an input error.
+fn real_paths(paths: &[PathBuf]) -> Result<Vec<Vec<u8>>> {
+    let mut real = paths
+        .iter()
+        .map(|p| {
+            slip_spelling::real_path(p)
+                .map(|r| r.as_os_str().as_bytes().to_vec())
+                .map_err(|e| Failure::Input(format!("{}: {}", p.display(), e.detail())))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    real.sort();
+    real.dedup();
+    Ok(real)
+}
+
 /// Entry point for hidden harness-only `slip migrate run`.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> {
@@ -339,17 +358,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     let ownership = commands::ownership(&a.owned, &a.readonly, &a.rebuilt)?
         .ok_or_else(|| Failure::Usage("`migrate run` needs `--owned`".to_owned()))?;
-    let mut unobserved: Vec<Vec<u8>> = a
-        .unobserved
-        .iter()
-        .map(|p| {
-            slip_spelling::real_path(p)
-                .map(|r| r.as_os_str().as_bytes().to_vec())
-                .map_err(|e| Failure::Input(format!("{}: {}", p.display(), e.detail())))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    unobserved.sort();
-    unobserved.dedup();
+    let unobserved = real_paths(&a.unobserved)?;
+    let allowed = real_paths(&a.allow_startup_order)?;
 
     let store = commands::open_store(&a.run.store, Access::Exclusive)?;
     signals::install(Box::new(pool::cleanup_on_signal(&store)));
@@ -398,6 +408,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             pending_sites: None,
             round0_status: Status::Failed,
             inputs: BTreeSet::new(),
+            inputs_known: false,
             refusal_reasons: BTreeSet::new(),
             proposed_edits_last_round: false,
             survey_indeterminate: BTreeMap::new(),
@@ -427,6 +438,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 definitions = None;
             }
             if let Some(inputs) = &shard.inputs {
+                track.inputs_known = true;
                 for f in inputs {
                     track.inputs.insert(f.path.clone());
                 }
@@ -2068,6 +2080,61 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     }
     let plan_metrics = PhaseMetrics { wall_ns: elapsed_ns(plan_start), peaks: plan_peaks };
 
+    // ----- The start-up order of the final image (WP-631) --------------------
+    let start_up_start = Instant::now();
+    let mut start_up = start_up::Report::not_run(allowed.clone());
+    if let Some((set_id, edit_set)) = &final_edit_set
+        && published(edit_set, &final_stop_reason, final_judged.is_some())
+    {
+        if final_judged.is_none() {
+            let retained = std::mem::take(&mut final_retained);
+            final_judged = Some(build_image(&store, *set_id, edit_set, retained, &final_heads)?);
+        }
+        let (id, image, _) = final_judged.as_ref().expect("the image was just built");
+        if image.files.iter().any(|f| f.post.content != f.pre.content) {
+            let readers: Vec<start_up::Reader<'_>> = selected
+                .iter()
+                .zip(&tracks)
+                .map(|(observer, t)| start_up::Reader {
+                    observer,
+                    inputs: t.inputs_known.then_some(&t.inputs),
+                })
+                .collect();
+            let gate = start_up::Gate { store: &store, key: &key, args: &a.run, allowed };
+            start_up = start_up::gate(gate, (*id, image), &readers, err)?;
+        }
+    }
+    let withheld = start_up.refused();
+    if withheld {
+        start_up.write_refusal(err);
+        start_up::STOP.clone_into(&mut final_stop_reason);
+        final_edit_set = None;
+        final_judged = None;
+        final_declared = None;
+        for t in &mut tracks {
+            t.mark_withheld_edits(start_up::STOP);
+        }
+        if let Some(last) = rounds.last_mut() {
+            last.stop_reason.clone_from(&final_stop_reason);
+            last.edit_set_id = None;
+            last.edit_set_state = None;
+            last.edits = 0;
+            if let Some(report) = last.ladder_report.as_mut() {
+                reconcile_published_aliases(
+                    report,
+                    false,
+                    None,
+                    &sweep_created,
+                    &pass_log.replays,
+                    last.round,
+                );
+            }
+        }
+    }
+    start_up.write_accepted(out);
+    let start_up_metrics =
+        PhaseMetrics { wall_ns: elapsed_ns(start_up_start), peaks: start_up.peaks };
+
     // ----- Phase 3: final overlay, patch, VFS overlay, DECL, summary ---------
     retain_published_aliases(&mut aliases, final_declared.as_ref(), &sweep_created);
     let apply_start = Instant::now();
@@ -2078,10 +2145,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // What apply did to line numbers (`spec/landed/edits/WP-390.md` §3, §4).
     let mut line_counts = slip_apply::LineCounts::default();
 
-    if let Some((set_id, edit_set)) = &final_edit_set {
-        if edit_set.state == SetState::Accepted
-            || (final_stop_reason == "base_verified" && final_judged.is_some())
-        {
+    if let Some((_, edit_set)) = &final_edit_set {
+        if published(edit_set, &final_stop_reason, final_judged.is_some()) {
             if let Some(fold) = &final_fold
                 && let Some(file) = unvouched_edit(edit_set, &fold.frozen_explain, &tracks)
             {
@@ -2112,26 +2177,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     .map(|decl| (path, decl))
                 })
                 .transpose()?;
-            let (ov_id, built, counts) = if let Some(judged) = final_judged {
-                judged
-            } else {
-                let blobs = StoreBlobs(&store);
-                let kept = kept_spellings(edit_set, final_retained)?;
-                let heads = head_obligations(edit_set, &final_heads)?;
-                let (built, counts) = slip_apply::build_counted(
-                    edit_set,
-                    *set_id,
-                    &DiskFiles,
-                    &kept,
-                    &heads,
-                    &mut |_, bytes| blobs.put(bytes).map(|_| ()),
-                )
-                .map_err(|e| Failure::Input(format!("migrate run: build overlay: {e:?}")))?;
-                let id = store
-                    .publish_object(Object::Overlay, &built.to_bytes())
-                    .map_err(|e| commands::store_failure(store.root(), &e))?;
-                (id, std::sync::Arc::new(built), counts)
-            };
+            let (ov_id, built, counts) =
+                final_judged.expect("the start-up gate built the image of an accepted set");
             line_counts = counts;
             overlay_id = Some(ov_id);
             if a.assert_flatten_i4
@@ -2197,7 +2244,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // A completed sweep already reconciled even its identity and abandoned
     // images. Without a fold both drivers fall back to survey ownership.
     let unpublished =
-        (changed_files.is_empty() && (!a.site_ladders || final_fold.is_none())).then(|| {
+        (changed_files.is_empty() && (withheld || !a.site_ladders || final_fold.is_none())).then(|| {
             Unpublished::new(
                 &final_stop_reason,
                 final_fold.as_ref(),
@@ -2254,6 +2301,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             &survey_metrics,
             &plan_metrics,
             &apply_metrics,
+            &start_up_metrics,
             &coordinator_metrics,
             &tracks,
             &frozen,
@@ -2268,6 +2316,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         {
             fields.push(("old_spelling_aliases".into(), Value::Bool(!a.no_old_spelling_aliases)));
             fields.push(("alias_count".into(), json_u64(alias_count)));
+        }
+        if let Value::Object(fields) = &mut doc {
+            fields.push(("startup_order".into(), start_up.json()));
         }
         if a.passes > 1 {
             if overlay_id.is_some()
@@ -2306,13 +2357,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         placement_report.status_tag().map_or_else(String::new, |tag| format!(", {tag}"));
     let _ = writeln!(
         out,
-        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}, {ownership_issues} ownership issues, {failed_spellings} failed spellings{share}{assumptions_suffix}",
+        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}, {ownership_issues} ownership issues, {failed_spellings} failed spellings{share}{assumptions_suffix}{}",
         rounds.len(),
         changed_files.len(),
         line_counts.directives,
         line_counts.shifted_edits,
         frozen.len(),
         plan.closed_world,
+        start_up.suffix(),
     );
     if a.site_ladders
         && unpublished.is_none()
@@ -2341,6 +2393,37 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let _ = writeln!(out, "moved 0/{} ({final_stop_reason})", stopped.owned.len());
     }
     Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
+}
+
+/// Whether the run publishes the image of `edit_set`.
+fn published(edit_set: &EditSet, stop_reason: &str, judged: bool) -> bool {
+    edit_set.state == SetState::Accepted || (stop_reason == "base_verified" && judged)
+}
+
+/// Builds and stores the image of an edit set that no judge built.
+fn build_image(
+    store: &Store,
+    set_id: Digest,
+    edit_set: &EditSet,
+    retained: RetainedSpellings,
+    heads: &HeadObligations,
+) -> Result<(Digest, std::sync::Arc<slip_model::Overlay>, slip_apply::LineCounts)> {
+    let blobs = StoreBlobs(store);
+    let kept = kept_spellings(edit_set, retained)?;
+    let heads = head_obligations(edit_set, heads)?;
+    let (built, counts) = slip_apply::build_counted(
+        edit_set,
+        set_id,
+        &DiskFiles,
+        &kept,
+        &heads,
+        &mut |_, bytes| blobs.put(bytes).map(|_| ()),
+    )
+    .map_err(|e| Failure::Input(format!("migrate run: build overlay: {e:?}")))?;
+    let id = store
+        .publish_object(Object::Overlay, &built.to_bytes())
+        .map_err(|e| commands::store_failure(store.root(), &e))?;
+    Ok((id, std::sync::Arc::new(built), counts))
 }
 
 fn alias_key_published(
@@ -4024,6 +4107,7 @@ fn render_summary_json(
     survey: &PhaseMetrics,
     plan: &PhaseMetrics,
     apply: &PhaseMetrics,
+    start_up: &PhaseMetrics,
     coordinator: &PhaseMetrics,
     tracks: &[UnitTrack],
     frozen: &BTreeMap<Digest, FrozenMapFailure>,
@@ -4097,6 +4181,7 @@ fn render_summary_json(
                 ("survey", phase_val(survey)),
                 ("plan", phase_val(plan)),
                 ("apply", phase_val(apply)),
+                ("startup_order", phase_val(start_up)),
                 ("coordinator", phase_val(coordinator)),
             ]),
         ),
@@ -4639,6 +4724,7 @@ mod tests {
             pending_sites: None,
             round0_status: Status::Ok,
             inputs: BTreeSet::new(),
+            inputs_known: true,
             refusal_reasons: BTreeSet::new(),
             proposed_edits_last_round: false,
             survey_indeterminate: BTreeMap::new(),

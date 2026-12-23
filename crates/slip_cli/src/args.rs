@@ -214,7 +214,8 @@ pub struct RunArgs {
     pub worker_stack: u64,
 }
 
-/// `slip verify` (§8.7).
+/// `slip verify` (§8.7). Its verdict says nothing about the start-up order of
+/// instantiated variables (`spec/landed/verify/WP-631.md`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifyArgs {
     /// `--plan <id prefix or file>`, as given.
@@ -511,6 +512,9 @@ pub struct MigrateRunArgs {
     pub readonly: Vec<PathBuf>,
     pub rebuilt: Vec<PathBuf>,
     pub unobserved: Vec<PathBuf>,
+    /// `--allow-startup-order`: units published although the order of their
+    /// start-up is not proven, by main file or by a directory above it.
+    pub allow_startup_order: Vec<PathBuf>,
     pub unlisted_readonly: bool,
     pub policy: Option<PathBuf>,
     pub max_rounds: u64,
@@ -1583,6 +1587,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--readonly",
         "--rebuilt",
         "--unobserved",
+        "--allow-startup-order",
         "--unlisted-readonly",
         "--policy",
         "--max-rounds",
@@ -1603,7 +1608,15 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let values = options_only(
         args,
         &with_run_options(&own),
-        &["--db", "--only", "--owned", "--readonly", "--rebuilt", "--unobserved"],
+        &[
+            "--db",
+            "--only",
+            "--owned",
+            "--readonly",
+            "--rebuilt",
+            "--unobserved",
+            "--allow-startup-order",
+        ],
     )?;
     let source = plan_or_db(&values, "migrate run")?;
     let closed_world = values.flag("--closed-world");
@@ -1625,6 +1638,8 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let readonly: Vec<PathBuf> = values.all("--readonly").map(PathBuf::from).collect();
     let rebuilt: Vec<PathBuf> = values.all("--rebuilt").map(PathBuf::from).collect();
     let unobserved: Vec<PathBuf> = values.all("--unobserved").map(PathBuf::from).collect();
+    let allow_startup_order: Vec<PathBuf> =
+        values.all("--allow-startup-order").map(PathBuf::from).collect();
     let unlisted_readonly = values.flag("--unlisted-readonly");
     let policy = values.one("--policy").map(PathBuf::from);
     let max_rounds = values.number("--max-rounds", 1)?.unwrap_or(DEFAULT_MIGRATE_MAX_ROUNDS);
@@ -1653,6 +1668,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         readonly,
         rebuilt,
         unobserved,
+        allow_startup_order,
         unlisted_readonly,
         policy,
         max_rounds,
