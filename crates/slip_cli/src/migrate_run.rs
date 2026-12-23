@@ -2243,16 +2243,17 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     // A completed sweep already reconciled even its identity and abandoned
     // images. Without a fold both drivers fall back to survey ownership.
-    let unpublished =
-        (changed_files.is_empty() && (withheld || !a.site_ladders || final_fold.is_none())).then(|| {
-            Unpublished::new(
-                &final_stop_reason,
-                final_fold.as_ref(),
-                initial_surveys,
-                &blob_store,
-                &rule,
-            )
-        });
+    let unpublished = (changed_files.is_empty()
+        && (withheld || !a.site_ladders || final_fold.is_none()))
+    .then(|| {
+        Unpublished::new(
+            &final_stop_reason,
+            final_fold.as_ref(),
+            initial_surveys,
+            &blob_store,
+            &rule,
+        )
+    });
     if let Some(last) = rounds.last_mut() {
         if let Some(stopped) = &unpublished {
             stopped.project(last, final_fold.as_ref().map(|f| stayer_census(f, &pinned_by)));
@@ -2411,15 +2412,11 @@ fn build_image(
     let blobs = StoreBlobs(store);
     let kept = kept_spellings(edit_set, retained)?;
     let heads = head_obligations(edit_set, heads)?;
-    let (built, counts) = slip_apply::build_counted(
-        edit_set,
-        set_id,
-        &DiskFiles,
-        &kept,
-        &heads,
-        &mut |_, bytes| blobs.put(bytes).map(|_| ()),
-    )
-    .map_err(|e| Failure::Input(format!("migrate run: build overlay: {e:?}")))?;
+    let (built, counts) =
+        slip_apply::build_counted(edit_set, set_id, &DiskFiles, &kept, &heads, &mut |_, bytes| {
+            blobs.put(bytes).map(|_| ())
+        })
+        .map_err(|e| Failure::Input(format!("migrate run: build overlay: {e:?}")))?;
     let id = store
         .publish_object(Object::Overlay, &built.to_bytes())
         .map_err(|e| commands::store_failure(store.root(), &e))?;

@@ -80,7 +80,8 @@ fn a_parse_without_the_facts_has_no_answer() {
     assert_eq!(e, "the parse recorded no start-up facts");
 }
 
-const X: &str = "int f(); template<class T> struct X{ static int m; }; template<class T> int X<T>::m=";
+const X: &str =
+    "int f(); template<class T> struct X{ static int m; }; template<class T> int X<T>::m=";
 
 #[test]
 fn an_instantiated_definition_that_runs_something_starts() {
@@ -130,8 +131,8 @@ fn a_registered_destructor_starts_something() {
     );
 }
 
-/// A variable of a function starts at its first call, under its own guard,
-/// also in an instantiated function.
+/// A variable of a function gets its value at the first call, under its own
+/// guard, also in an instantiated function. It has no place in the order.
 #[test]
 fn thread_local_variables_count_and_those_of_a_function_do_not() {
     starts("int f(); thread_local int a=f();", &[], 1);
@@ -206,6 +207,63 @@ fn a_swap_of_what_starts_is_a_finding() {
     compare(&swap("int"), None, None);
 }
 
+/// The value of an initializer that asks whether it is evaluated as a
+/// constant.
+const ASKS: &str = "int r(); constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; } \
+     constexpr int g(int i){ return i?r():f(0); } ";
+
+/// A variable of a function that was constant gives another value at its first
+/// call when it is not, so it is asked too. It is matched in its own function.
+#[test]
+fn a_variable_of_a_function_that_is_no_longer_constant_is_a_finding() {
+    for storage in ["static", "static thread_local", "thread_local", "static const"] {
+        let pre = format!(
+            "{ASKS}namespace legacy{{ struct E; inline int o(){{ {storage} int v=g(0); return v; }} \
+             inline int p(){{ {storage} int v=g(1); return v; }} }}"
+        );
+        let post = pre.replace("legacy", "acme").replace("v=g(0)", "v=g(1)");
+        compare(&pre, Some(&post), changed(&["acme::o()::v"]));
+        compare(&pre, None, None);
+        // The way back, and one that only the post-image has.
+        compare(&post, Some(&pre), None);
+        let only_o = pre.split_once("inline int p").unwrap().0.to_owned() + "}";
+        compare(&only_o, Some(&pre), None);
+    }
+    // The second of a name in one function, and one of a lambda.
+    let two = |i: u8| {
+        format!(
+            "{ASKS}inline int o(){{ {{ static int v=g(1); }} {{ static int v=g({i}); return v; }} }}"
+        )
+    };
+    compare(&two(0), Some(&two(1)), changed(&["o()::v"]));
+    let lambda = |i: u8| {
+        format!(
+            "{ASKS}template<class T> int t(){{ return []{{ static int v=g(sizeof(T)*{i}); return v; }}(); }} \
+             int u(){{ return t<int>(); }}"
+        )
+    };
+    compare(&lambda(0), Some(&lambda(0)), None);
+    for standard in STANDARDS {
+        let read = |i| read_with(&lambda(i), standard, true).unwrap();
+        let Some(Why::NoLongerConstant(names)) = why(&read(0), &read(1)) else { panic!() };
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert!(names[0].contains("::operator()()") && names[0].ends_with("::v"), "{names:?}");
+    }
+}
+
+/// The destructor of a variable that was constant runs in both images. Its
+/// value is still no longer constant.
+#[test]
+fn a_registered_destructor_does_not_hide_that_a_value_is_no_longer_constant() {
+    let x = |i: u8| {
+        format!(
+            "{ASKS}struct R{{ int v; constexpr R(int i):v(i){{}} ~R(); }}; R a=g({i}); R b=g(1);"
+        )
+    };
+    compare(&x(0), Some(&x(1)), changed(&["a"]));
+    compare(&x(0), None, None);
+}
+
 /// A name of the moved namespace is the same variable, also as a template
 /// argument. One that stays, and one that was in the
 /// destination already, keep their own.
@@ -213,12 +271,16 @@ fn a_swap_of_what_starts_is_a_finding() {
 fn a_moved_variable_answers_for_itself() {
     compare("int f(); namespace legacy{ struct E{}; int a=f(); }", None, None);
     compare(
-        &format!("{X}f(); namespace legacy{{ struct E{{}}; }} int u(){{ return X<legacy::E>::m; }}"),
+        &format!(
+            "{X}f(); namespace legacy{{ struct E{{}}; }} int u(){{ return X<legacy::E>::m; }}"
+        ),
         None,
         None,
     );
     let g = "int f(); constexpr int g(){ return 1; } ";
-    let pre = format!("{g}namespace acme{{ int a=f(); }} namespace legacy{{ int a=g(); int c=f(); }}");
-    let post = format!("{g}namespace acme{{ int a=f(); int c=f(); }} namespace legacy{{ int a=f(); }}");
+    let pre =
+        format!("{g}namespace acme{{ int a=f(); }} namespace legacy{{ int a=g(); int c=f(); }}");
+    let post =
+        format!("{g}namespace acme{{ int a=f(); int c=f(); }} namespace legacy{{ int a=f(); }}");
     compare(&pre, Some(&post), changed(&["legacy::a"]));
 }

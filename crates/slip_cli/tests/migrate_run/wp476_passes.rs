@@ -81,7 +81,8 @@ fn wp476_one_parse_job_per_command_for_judge_and_next_survey() {
         .map(|f| RunRecord::from_bytes(&fs::read(f.unwrap().path()).unwrap()).unwrap())
         .collect();
     runs.sort_by_key(|r| r.run.started_unix_ns);
-    assert_eq!(runs.len(), 4, "{runs:?}");
+    // The last one is the publication's parse for the start-up order.
+    assert_eq!(runs.len(), 5, "{runs:?}");
     let mut observers = std::collections::BTreeMap::new();
     for run in &runs {
         assert_eq!(run.jobs.len(), 2);
@@ -90,10 +91,10 @@ fn wp476_one_parse_job_per_command_for_judge_and_next_survey() {
             assert!(j.shard.is_some());
         }
     }
-    assert_eq!(observers.values().copied().collect::<Vec<_>>(), [4, 4]);
+    assert_eq!(observers.values().copied().collect::<Vec<_>>(), [5, 5]);
     assert_eq!(
         runs.iter().map(|r| r.run.phase).collect::<Vec<_>>(),
-        [Phase::Map, Phase::Map, Phase::Verify, Phase::Map]
+        [Phase::Map, Phase::Map, Phase::Verify, Phase::Map, Phase::Map]
     );
     assert_eq!(get_u64(&result, "sweeps"), Some(4));
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();

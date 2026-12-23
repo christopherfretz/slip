@@ -209,7 +209,7 @@ impl Row {
                 format!("instantiated variables start in one image only: {started}")
             }
             Cause::Unproven(Why::NoLongerConstant(list)) => format!(
-                "constant or not there before the move, and starts after it: {}",
+                "not constant after the move, and constant or not there before it: {}",
                 names(&mut list.iter().map(String::as_str))
             ),
             Cause::Undecided { timed_out: true, message } => {
@@ -421,10 +421,7 @@ pub(super) fn gate(
         .map_err(|e| commands::store_failure(g.store.root(), &e))?
         // test-scratch: one case owner: the CLI test supplies a private store.
         .join(format!("start-up-{}", std::process::id()));
-    placement::create(
-        &dir,
-        &placement::Pass::StartUp { plan: g.key.plan, overlay: overlay_id },
-    )?;
+    placement::create(&dir, &placement::Pass::StartUp { plan: g.key.plan, overlay: overlay_id })?;
     let summary = run_survey_pool(g.store, g.key, &reached, ROUND, Some(&dir), g.args, err);
     let summary = summary?;
     report.peaks = WorkerPeaks::from_run(&summary.run);
@@ -516,9 +513,10 @@ mod tests {
     /// is a finding that says how it ended, and it can be accepted.
     #[test]
     fn a_second_parse_without_an_answer_is_undecided() {
-        for (timed_out, how, said) in
-            [(false, "failed", "the second parse failed"), (true, "timed_out", "the second parse timed out")]
-        {
+        for (timed_out, how, said) in [
+            (false, "failed", "the second parse failed"),
+            (true, "timed_out", "the second parse timed out"),
+        ] {
             let answer = || Err("some reason".to_owned());
             let r = report(row(&unit(b"/src/a.cpp"), answer(), timed_out, &[]), &[]);
             assert!(r.refused());
