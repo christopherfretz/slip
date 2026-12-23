@@ -2683,7 +2683,7 @@ fn wp343_run_image(
     on_image: &dyn Fn(&Path, &Path),
 ) -> (String, Value, Value) {
     let root = test_root(&format!("wp343-{tag}"));
-    wp343_run_in(&root, tag, files, tus, every_edited, rebuilt, options, on_image)
+    wp343_run_in(&root, tag, files, tus, every_edited, rebuilt, options, "c++20", on_image)
 }
 
 /// Keep the migrate store available to tests that inspect the map decisions.
@@ -2695,11 +2695,11 @@ fn wp343_run_at(
     every_edited: bool,
     rebuilt: Option<&str>,
 ) -> (String, Value, Value) {
-    wp343_run_in(root, tag, files, tus, every_edited, rebuilt, &[], &|_, _| ())
+    wp343_run_in(root, tag, files, tus, every_edited, rebuilt, &[], "c++20", &|_, _| ())
 }
 
 /// The body of [`wp343_run_image`] and [`wp343_run_at`]: the run in `root`, with
-/// the options and the call on the image of the first.
+/// the options and the call on the image of the first, parsed as `standard`.
 #[allow(clippy::too_many_arguments, reason = "the inputs of both callers")]
 fn wp343_run_in(
     root: &Path,
@@ -2709,6 +2709,7 @@ fn wp343_run_in(
     every_edited: bool,
     rebuilt: Option<&str>,
     options: &[&str],
+    standard: &str,
     on_image: &dyn Fn(&Path, &Path),
 ) -> (String, Value, Value) {
     let src = root.join("src");
@@ -2720,7 +2721,7 @@ fn wp343_run_in(
     for (path, text) in files {
         fs::write(src.join(path), text).unwrap();
     }
-    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), tus);
+    let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), tus, standard);
     let migrate_store = root.join("migrate-store");
     let verify_store = root.join("verify-store");
     let (patch, vfs, decl, summary, report) = (
@@ -2797,6 +2798,7 @@ fn wp343_run_in(
     }
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert!(matches!(code, 0 | 1), "{tag}: verify: {out}\n{err}");
+    fs::write(root.join("verify-output.txt"), out).unwrap();
     (patch_text, json::parse(&fs::read(&report).unwrap()).unwrap(), summary)
 }
 
@@ -3336,6 +3338,12 @@ mod wp547_stringized_unknown;
 
 #[path = "migrate_run/wp567_member_qualifier.rs"]
 mod wp567_member_qualifier;
+
+#[path = "migrate_run/wp569_held_in_a_lambda.rs"]
+mod wp569_held_in_a_lambda;
+
+#[path = "migrate_run/wp569_limits.rs"]
+mod wp569_limits;
 
 #[path = "migrate_run/wp532.rs"]
 mod wp532;
