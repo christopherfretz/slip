@@ -6,7 +6,7 @@ use super::*;
 
 /// One run over `a.cpp`: its patch, verify's report and the summary. Clang and GCC
 /// build the program before and after the edit at `standard`, and each returns 4.
-fn run(
+pub(super) fn run(
     tag: &str,
     standard: &str,
     options: &[&str],
@@ -60,7 +60,7 @@ fn gcc_returns_four(tag: &str, standard: &str, main: &Path, program: &Path) {
 }
 
 const LADDERS: &[&str] = &["--site-ladders"];
-const ENGINE: &[&str] = &["--judged-control", "--judge-rounds", "40"];
+pub(super) const ENGINE: &[&str] = &["--judged-control", "--judge-rounds", "40"];
 
 /// The rows for which the judged engine publishes nothing: reason and message.
 fn rejected<'a>(tag: &str, summary: &'a Value, patch: &str) -> Vec<(&'a str, &'a str)> {
