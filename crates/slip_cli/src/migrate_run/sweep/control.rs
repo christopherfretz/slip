@@ -8,6 +8,8 @@ use super::*;
 use crate::migrate_run::protocol;
 use protocol::{Delta, Unit};
 use std::rc::Rc;
+#[cfg(test)]
+mod audit;
 mod compare;
 mod prepare;
 mod proposals;
@@ -172,15 +174,27 @@ impl protocol::Driver for Engine<'_, '_> {
     }
 
     fn propose(&mut self, c: &Control, ledger: &protocol::Ledger) -> Result<Vec<Unit>> {
+        #[cfg(test)]
+        self.audit(c)?;
         self.next_units(&c.judgment.evidence, ledger)
     }
 
     fn project(&mut self, c: &Control, units: &[Unit]) -> Result<Option<Prepared>> {
-        c.judgment.evidence.frame.restore(self.p);
-        if !self.apply_units(units) {
+        let deltas = units.iter().flat_map(|u| &u.deltas);
+        if !self.apply(&c.judgment.evidence.frame, deltas) {
             return Ok(None);
         }
         Ok(self.prepare(None)?.ok())
+    }
+}
+
+impl Engine<'_, '_> {
+    fn search(&mut self, first: Prepared) -> Result<protocol::Outcome<Prepared, Measured>> {
+        let readers = self.basis.selected.iter().map(|o| o.id.0).collect();
+        let result = protocol::run(self, first, readers, self.basis.args.judge_rounds)?;
+        #[cfg(test)]
+        result.control.iter().try_for_each(|c| self.audit(c))?;
+        Ok(result)
     }
 }
 
@@ -225,10 +239,7 @@ pub(super) fn run(
         Err("incomplete_verification".into())
     };
     let searched = match first {
-        Ok(first) => {
-            let readers = basis.selected.iter().map(|o| o.id.0).collect();
-            Ok(protocol::run(&mut engine, first, readers, basis.args.judge_rounds)?)
-        }
+        Ok(first) => Ok(engine.search(first)?),
         Err(why) => Err(why),
     };
     let Engine { counts, judges, outside, unavailable, steps, stopped, .. } = engine;

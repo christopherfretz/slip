@@ -1,5 +1,6 @@
 //! What one comparison of a whole image says. The ladder loop and the
-//! judged control both read it here, and publish by `Judged::publishes` alone.
+//! judged control both read it here, and no image of theirs is published
+//! for which `Judged::publishes` says no.
 use super::{
     BTreeMap, BTreeSet, Basis, Context, Digest, MigrationReport, Overlay, Projection, Site,
     SiteAnswer, blame, publication, publishable, withdraw,
@@ -31,13 +32,21 @@ pub(super) struct Judged {
     pub undo: BTreeSet<Site>,
     /// The comparison was not complete enough to attribute anything.
     pub stop: Option<&'static str>,
-    publishes: bool,
+    clean: bool,
 }
 
 impl Judged {
-    /// This image may be published.
+    /// This image may be published: it is `clean`, and verify accepts every
+    /// changed reader, strictly or by outcome.
     pub fn publishes(&self) -> bool {
-        self.publishes
+        self.clean && self.verdict.unaccepted.is_empty()
+    }
+
+    /// NOT a leave to publish; ask `publishes` for that. Nothing refutes the
+    /// image, so no choice has anything left to repair, but verify may be
+    /// unable to decide a reader. The ladder loop ends on such an image.
+    pub fn clean(&self) -> bool {
+        self.clean
     }
 }
 
@@ -115,9 +124,9 @@ impl Projection {
         // Ownership and unconditional spellings have independent
         // evidence even when every candidate reader agrees. An unfit
         // C-linkage keep still does not identify a broken choice.
-        let publishes = blame.can_accept()
+        let clean = blame.can_accept()
             && publishable(checked, &verdict, slots.len(), basis.plan.observers.len());
         self.last_round = round;
-        Judged { verdict, blame, refuted, base_readers, bindings, undo, stop: None, publishes }
+        Judged { verdict, blame, refuted, base_readers, bindings, undo, stop: None, clean }
     }
 }

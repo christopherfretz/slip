@@ -1911,8 +1911,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     // WP-378: the site stays refused for its reason, with no pin; its
                     // cause is counted and noted at the site, never silent.
                     // `no_unit_holder`: its holder (or a found declaration) is a moving
-                    // namespace, which was pinned before and stopped the next fold
-                    // (`unit_unknown`). `units_stay`: every unit it names stays
+                    // namespace or a moving `using enum`'s shadow (WP-580), which was
+                    // pinned before and stopped the next fold (`unit_unknown`).
+                    // `units_stay`: every unit it names stays
                     // already, so no pin cures it (a name Kiln holds by a declaration
                     // whose unit stays, though the text moves: an explicit
                     // instantiation's parameter types until Kiln WP-5011).
@@ -2280,8 +2281,9 @@ pub(in crate::relocate) const FALLBACK_NOTE: &str = "directive_fallback: ";
 pub(in crate::relocate) const PIN_NONE_NOTE: &str = "pin_none: ";
 
 /// The cause of a refusal left with no pin (WP-378), from what [`movers`] left
-/// out of its pin set: `no_unit_holder` when a moving namespace or translation
-/// unit was set aside (it would have been the pin, but is no unit),
+/// out of its pin set: `no_unit_holder` when a moving namespace, translation
+/// unit or `using enum`'s shadow (WP-580) was set aside (it would have been the
+/// pin, but is no unit),
 /// `units_stay` when a unit it names stays already (the basis keeps it, so no
 /// pin cures the site). `None`: neither (no unit inside the root to name).
 fn pin_none_cause(set_aside: bool, stayed: bool) -> Option<&'static str> {

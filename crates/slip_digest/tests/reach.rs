@@ -304,6 +304,11 @@ fn reach_gate_all_pairs() {
     // WP-433: the audit misses the requirement operand as written in the
     // linked friend head. The net must still refuse its affected units.
     let friend_head = "equal/_/friend-head-constraint-requires-fn";
+    // WP-620: `using enum` with a splice in a templated body. Kiln records
+    // neither a qualifier nor a `using-decl` row for it, so the refusal is in
+    // `g::<operands>` (its row is what is missing, and a unit's own digest does
+    // not depend on the rows), while the audit asks the cause of `g` itself.
+    let splice = "indeterminate/_/spelling-using-enum-splice";
     unaccounted.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(
         unaccounted.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(),
@@ -314,16 +319,42 @@ fn reach_gate_all_pairs() {
             format!(
                 "{friend_head} (B): main.cpp:9:47 BinaryOperator unit=\"template <class, CB<requires (U a, U b) {{ a + b; }}>> void ff()\""
             ),
+            format!(
+                "{splice} (A): main.cpp:11:65 UnresolvedLookupExpr unit=\"template <class> int g(type-parameter-0-0)\""
+            ),
+            format!(
+                "{splice} (B): main.cpp:9:65 UnresolvedLookupExpr unit=\"template <class> int g(type-parameter-0-0)\""
+            ),
         ],
         "reach gate found {} unaccounted unreached audited node(s):\n  {}",
         unaccounted.len(),
         unaccounted.iter().map(|(_, d)| d.as_str()).collect::<Vec<_>>().join("\n  ")
     );
     refused.sort();
+    let (friend_units, other_units): (Vec<String>, Vec<String>) =
+        refused.iter().cloned().partition(|r| r.starts_with(friend_head));
     assert!(
-        refused.len() == 6 && refused.iter().all(|r| r.starts_with(friend_head)),
-        "the reach net must refuse only the six friend-head units, got:\n  {}",
+        friend_units.len() == 6,
+        "the reach net must refuse the six friend-head units, got:\n  {}",
         refused.join("\n  ")
+    );
+    assert_eq!(
+        other_units,
+        [
+            format!(
+                "{splice} (A): template <class> int g(type-parameter-0-0) unaccounted spelling/unreached"
+            ),
+            format!(
+                "{splice} (A): template <class> int g(type-parameter-0-0)::<operands> unaccounted spelling/unreached"
+            ),
+            format!(
+                "{splice} (B): template <class> int g(type-parameter-0-0) unaccounted spelling/unreached"
+            ),
+            format!(
+                "{splice} (B): template <class> int g(type-parameter-0-0)::<operands> unaccounted spelling/unreached"
+            ),
+        ],
+        "beside the friend head the reach net must refuse only the units of {splice}"
     );
 
     let got = format_table(&buckets);
@@ -679,7 +710,7 @@ struct S {
     // 1. Dependent type / template-id with no expression:
     using R1 = typename T::type;
     using R2 = typename T::template X<U>;
-    // 2. using enum (WP-041 rule 11, spelling/using-enum):
+    // 2. using enum (WP-041 rule 11, its qualifier read since WP-620):
     void f_using_enum() { using enum B::E; (void)a; }
     // 3. Qualified pseudo-destructor (WP-041 rule 11):
     using I = int;

@@ -1,11 +1,23 @@
 //! WP-584. The judged control publishes an image that one comparison
 //! accepted whole, or none. It never pins.
-use super::wp438_judge::run_with_options;
+use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
-use super::wp571_split::{OPEN, Run, USER, migrate, programs};
+use super::wp571_split::{LADDERS, OPEN, Run, USER, migrate_at, programs};
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control"];
+
+/// Each program gives the same result as C++20 and C++23, and runs as C++23.
+pub(super) fn migrate(
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    options: &[&str],
+    define: Option<&str>,
+) -> Run {
+    migrate_at("c++23", tag, main, extra, policy, options, define)
+}
 
 fn control(summary: &Value) -> &Value {
     assert_eq!(get_u64(summary, "pins_added"), Some(0));
@@ -50,7 +62,7 @@ fn unpublished<'a>(summary: &'a Value, patch: &str, main: &str) -> Vec<(&'a str,
 
 fn run(tag: &str, source: &str, extra: &[(&str, &str)]) -> (Value, String) {
     let root = test_root(tag);
-    let summary = run_with_options(&root, "40", source, "", extra, JUDGED);
+    let summary = run_with_standard(&root, "40", source, "", extra, JUDGED, "c++23");
     (summary, fs::read_to_string(root.join("final.patch")).unwrap_or_default())
 }
 
@@ -200,7 +212,7 @@ fn wp584_a_split_between_two_readers_is_not_published() {
         fs::write(moved.join(file), text).unwrap();
     }
     let mut clang = oracle::oracle().link();
-    clang.arg("-std=c++20").args(["m.cpp", "b.cpp"].map(|f| moved.join(f)));
+    clang.arg("-std=c++23").args(["m.cpp", "b.cpp"].map(|f| moved.join(f)));
     let out = clang.arg("-o").arg(moved.join("prog")).output().unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && err.contains("acme::f()"), "{err}");
@@ -228,7 +240,7 @@ namespace legacy { namespace sys { int moved() { return 2; } } }
     let run = |tag: &str, main: &str| {
         let root = test_root(tag);
         let main = format!("#include \"a.h\"\n{main}int main() {{ return g(); }}\n");
-        let summary = run_with_options(&root, "20", &main, "", &extra, &options);
+        let summary = run_with_standard(&root, "20", &main, "", &extra, &options, "c++23");
         (summary, fs::read_to_string(root.join("final.patch")).unwrap_or_default())
     };
     let programs = [
@@ -279,7 +291,7 @@ fn stopped_by_verify_alone(run: &Run, name: &str) {
 /// `g` calls an operator through a directive, in the bound of a
 /// variable-length array. The digest does not support that type, so verify
 /// cannot decide `g`.
-fn bound(name: &str, hidden: &str) -> Run {
+fn bound(name: &str, hidden: &str, mode: &str) -> Run {
     let header = "enum U { u0, u1 };
 namespace legacy { namespace sys {
 inline int operator+(U, U) { return 7; }
@@ -294,7 +306,7 @@ int g() {{ using namespace sys; return sizeof(char[u0 + u0 + 1]) == 8 ? 7 : 50; 
 int main() {{ return legacy::w::g(); }}
 "
     );
-    let options = ["--judged-control", "--from", "legacy::sys", "--to", "legacy::msys"];
+    let options = [mode, "--from", "legacy::sys", "--to", "legacy::msys"];
     migrate(&format!("wp584-bound-{name}"), &main, &[("a.h", header)], "", &options, None)
 }
 
@@ -312,14 +324,16 @@ fn undecided(run: &Run, name: &str) {
 /// `w::msys`, so the operator is lost: 7 before the move and 50 after it.
 #[test]
 fn wp584_a_changed_answer_that_verify_cannot_decide_is_not_published() {
-    undecided(&bound("wrong", "namespace msys { }"), "wrong");
+    undecided(&bound("wrong", "namespace msys { }", JUDGED[0]), "wrong");
 }
 
 /// A STATED LIMIT, not wanted behaviour, and the price of the rule above.
 /// Without `w::msys` the image is right, and the reader is undecided too.
+/// The ladder loop has the same gate, and finds nothing else to repair.
 #[test]
 fn wp584_limit_a_right_image_that_verify_cannot_decide_is_not_published() {
-    undecided(&bound("right", ""), "right");
+    undecided(&bound("right", "", JUDGED[0]), "right");
+    bound("right-ladders", "", LADDERS[0]).withheld("right-ladders");
 }
 
 const UNRELATED: &str = "namespace legacy { int unrelated() { return 0; } }\n";
@@ -368,9 +382,19 @@ int main() {{ return call(legacy::h, 1L); }}
 {UNRELATED}"
     );
     let run = migrate("wp584-part-stays", &main, &[("dep/dep.h", dep)], "", JUDGED, None);
-    let left = unpublished(&run.summary, &run.patch, "/m.cpp");
-    assert_eq!(left.iter().filter(|(why, _)| *why == "finding").count(), 1, "{left:?}");
+    // The reader itself found another function at the call.
+    let mut left = unpublished(&run.summary, &run.patch, "/m.cpp");
+    left.sort_unstable();
+    assert_eq!(left, [("binding", true), ("finding", true)]);
     assert!(rows(control(&run.summary), "stopped_by_verify_alone").is_empty());
+    let text = fs::read_to_string(run.root.join("stdout")).unwrap();
+    let (file, lo) = (run.root.join("src/m.cpp"), main.find("call(legacy::h").unwrap());
+    let file = file.display();
+    let first = format!("judged control: rejected, 1 judgment(s)\nrejected {file} rows=2\n");
+    assert!(text.contains(&first), "{text}");
+    for why in ["binding", "finding"] {
+        assert!(text.contains(&format!("\n  {why} at {file}:{lo}\n")), "{text}");
+    }
 }
 
 const TYPE: &str = "namespace legacy { struct A {}; }\n";

@@ -812,7 +812,7 @@ impl Offers {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -1580,12 +1580,12 @@ mod tests {
         }
     }
 
-    /// The only reader verifies, no spelling fails and every other fact lets
-    /// both drivers publish. Its stale row decides, and only for a mover.
-    #[test]
-    fn wp571_a_verified_image_that_splits_a_mover_is_refuted() {
-        use super::super::issues::{self, SPLIT};
-        use super::super::publication::{self, Decision};
+    /// The answers for an image that `reader` verified. It kept the name of
+    /// `left`, as its stale row says.
+    pub(in super::super) fn stale_reader(
+        reader: Digest,
+        left: Digest,
+    ) -> (slip_verify::run::Report, slip_verify::run::migration::MigrationReport, Overlay) {
         use slip_model::Status;
         use slip_model::agreement::{How, Named, RuleUse, Use};
         use slip_model::declared::Declared;
@@ -1594,8 +1594,7 @@ mod tests {
         use slip_verify::ownership::OwnershipFoldResult;
         use slip_verify::run::migration::JudgeInput;
         use slip_verify::run::{Header, MapShard, Report};
-        let [reader, old, new, left, image, plan, declared_id, other] =
-            [1, 2, 3, 4, 5, 6, 7, 8].map(|v| Digest([v; 32]));
+        let [old, new, image, plan, declared_id] = [2, 3, 5, 6, 7].map(|v| Digest([v; 32]));
         let rule = MigrateRule::parse("acme", "legacy").unwrap().to_key_rule();
         let declared = Declared::new(vec![rule], vec![], vec![], vec![]).unwrap();
         let header = Header {
@@ -1654,6 +1653,17 @@ mod tests {
                 sites: &[],
             })
             .unwrap();
+        (report, checked, overlay)
+    }
+
+    /// The only reader verifies, no spelling fails and every other fact lets
+    /// both drivers publish. Its stale row decides, and only for a mover.
+    #[test]
+    fn wp571_a_verified_image_that_splits_a_mover_is_refuted() {
+        use super::super::issues::{self, SPLIT};
+        use super::super::publication::{self, Decision};
+        let [reader, left, other] = [1, 4, 8].map(|v| Digest([v; 32]));
+        let (report, checked, overlay) = stale_reader(reader, left);
         for (mover, splits) in [(left, true), (other, false)] {
             let fold = issues::tests::fold_with_movers(&[mover]);
             let none = BTreeSet::new();

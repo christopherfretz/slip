@@ -1584,6 +1584,11 @@ fn names_overload_set(ast: &Ast, row: &WrittenRef) -> bool {
     let Some(using) = super::super::holder::using_decl_of_row(ast, row) else {
         return false;
     };
+    // `using_named` lists the enumerators a `using enum` introduces; its row
+    // names the enumeration, one entity (WP-580).
+    if ast.decls.get(using).kind() == DeclKind::UsingEnum {
+        return false;
+    }
     let mut targets = ast.using_named(using);
     targets.len() > 1
         || targets.any(|named| {

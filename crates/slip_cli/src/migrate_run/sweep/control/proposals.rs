@@ -12,9 +12,12 @@ pub(super) fn site_id(ladders: &Ladders, at: &Site, rung: &Rung) -> Digest {
     tagged_digest("slip.control.site.v1", e.as_bytes())
 }
 
-fn step(ladders: &Ladders, at: &Site, rung: &Rung) -> Delta {
+pub(super) fn step(ladders: &Ladders, at: &Site, rung: &Rung) -> Delta {
     Delta::Step { site: site_id(ladders, at, rung).0, write: rung.content_id().0 }
 }
+
+/// One step, and where it leads.
+pub(super) type Step = (Delta, Site, Rung);
 
 /// Whether `at` is the target of a written using-directive, or the slot
 /// after its semicolon where a pair writes the companion directive. A wrap
@@ -30,22 +33,28 @@ pub(super) fn directive(table: &Physical, at: &Site) -> bool {
 }
 
 impl Engine<'_, '_> {
-    /// Replay each step on the restored control. It must give exactly the
-    /// content its delta names, in a half of a trial too.
-    pub(super) fn apply_units(&mut self, units: &[Unit]) -> bool {
-        units.iter().flat_map(|u| &u.deltas).all(|delta| {
+    /// Set the projection to the control and replay each step on it. A step
+    /// must give exactly the content its delta names, in a half of a trial
+    /// too.
+    pub(super) fn apply<'d>(
+        &mut self,
+        control: &Frame,
+        mut deltas: impl Iterator<Item = &'d Delta>,
+    ) -> bool {
+        control.restore(self.p);
+        deltas.all(|delta| {
             let Some((at, rung)) = self.steps.get(delta) else { return false };
             self.p.ladders.retry(at, rung) && step(&self.p.ladders, at, rung) == *delta
         })
     }
 
-    /// The next step of each refuted site. A step that no image can take is
-    /// passed over, for the one after it, and does not hold up the others.
-    pub(super) fn next_units(
+    /// For each site that the control's comparison refuted, the steps that
+    /// are left, in order.
+    pub(super) fn wanted(
         &mut self,
         m: &Measured,
         ledger: &protocol::Ledger,
-    ) -> Result<Vec<Unit>> {
+    ) -> Vec<VecDeque<Step>> {
         m.frame.restore(self.p);
         let ladders = &self.p.ladders;
         let refuted: BTreeSet<_> =
@@ -78,22 +87,23 @@ impl Engine<'_, '_> {
         for (delta, at, rung) in wanted.iter().flatten() {
             self.steps.insert(delta.clone(), (at.clone(), rung.clone()));
         }
+        wanted
+    }
+
+    /// The next step of each refuted site. A step that no image can take is
+    /// passed over, for the one after it, and does not hold up the others.
+    pub(super) fn next_units(
+        &mut self,
+        m: &Measured,
+        ledger: &protocol::Ledger,
+    ) -> Result<Vec<Unit>> {
+        let wanted = self.wanted(m, ledger);
         let (taken, left) = fit(wanted, |steps| {
-            m.frame.restore(self.p);
-            for (_, at, rung) in steps {
-                self.p.ladders.retry(at, rung);
-            }
+            self.apply(&m.frame, steps.iter().map(|(delta, ..)| delta));
             Ok(self.prepare(None)?.err().map(|refused| refused.why))
         })?;
         self.unavailable.extend(left.into_iter().map(|((delta, ..), why)| (delta, why)));
-        Ok(taken
-            .into_iter()
-            .map(|(delta, at, _)| {
-                let mut unit = Unit::one(delta);
-                unit.requesters = m.requests.get(&at).cloned().unwrap_or_default();
-                unit
-            })
-            .collect())
+        Ok(taken.into_iter().map(|(delta, at, _)| m.unit(delta, &at)).collect())
     }
 }
 

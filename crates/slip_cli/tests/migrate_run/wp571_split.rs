@@ -65,14 +65,40 @@ pub(super) fn migrate_values(
     options: &[&str],
     define: Option<&str>,
 ) -> (Run, [(i32, String); 2]) {
+    let flags = [Some(format!("-std={standard}")), define.map(|text| format!("-D{text}"))];
+    let flags: Vec<_> = flags.iter().flatten().map(String::as_str).collect();
+    values_with(&flags, tag, main, extra, policy, options)
+}
+
+/// As [`migrate_at`], with `flags` as those of every unit.
+pub(super) fn migrate_flags(
+    flags: &[&str],
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    options: &[&str],
+) -> Run {
+    let (run, [before, after]) = values_with(flags, tag, main, extra, policy, options);
+    assert_eq!(before.0, after.0, "{tag}: {}", run.patch);
+    run
+}
+
+fn values_with(
+    flags: &[&str],
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    options: &[&str],
+) -> (Run, [(i32, String); 2]) {
     let root = test_root(tag);
     let declared = root.join("declared.decl");
     let options: Vec<_> =
         options.iter().copied().chain(["--declared", declared.to_str().unwrap()]).collect();
     let summary = run_configured(&root, "5", main, policy, extra, &options, |db| {
         let raw = fs::read_to_string(db).unwrap();
-        let flag = define.map(|text| format!(", \"-D{text}\"")).unwrap_or_default();
-        let with = format!("\"-std={standard}\"{flag}");
+        let with = format!("\"{}\"", flags.join("\", \""));
         fs::write(db, raw.replace("\"-std=c++20\"", &with)).unwrap();
     });
     let src = root.join("src");
@@ -80,8 +106,7 @@ pub(super) fn migrate_values(
     let units: Vec<_> = units.filter(|p| Path::new(p).extension().unwrap() == "cpp").collect();
     let build = |vfs: Option<PathBuf>| {
         let mut clang = oracle::oracle().link();
-        clang.arg(format!("-std={standard}")).arg(format!("-I{}", src.display()));
-        clang.args(define.map(|text| format!("-D{text}")));
+        clang.args(flags).arg(format!("-I{}", src.display()));
         if let Some(vfs) = vfs {
             clang.arg("-ivfsoverlay").arg(vfs);
         }
@@ -130,8 +155,16 @@ impl Run {
         assert!(kept.is_disjoint(&movers));
     }
 
+    /// The main files of the readers the summary lists as not accepted.
+    pub(super) fn held_back_by(&self) -> Vec<&str> {
+        let Some(list) = get_field(&self.summary, "not_accepted") else { return vec![] };
+        let mains = rows(list, "readers").iter().map(|r| get_str(r, "main").unwrap());
+        mains.map(|main| main.rsplit_once('/').unwrap().1).collect()
+    }
+
     /// Verify does not accept a reader of the last image, so nothing is
-    /// published, and the last round says so as the summary does.
+    /// published, and the last round says so as the summary does. Both list
+    /// the readers, each with its first reason, and the printed line has one.
     pub(super) fn withheld(&self, tag: &str) {
         assert_eq!(self.stop(), "reader_not_accepted", "{tag}: {:?}", self.summary);
         assert!(self.patch.is_empty(), "{tag}: {}", self.patch);
@@ -148,6 +181,24 @@ impl Run {
         }
         let ladders = get_field(last, "site_ladders").unwrap();
         assert!(rows(ladders, "aliases").is_empty(), "{tag}: {ladders:?}");
+        let unaccepted = get_field(&self.summary, "not_accepted").unwrap();
+        assert_eq!(get_field(last, "not_accepted"), Some(unaccepted), "{tag}");
+        let readers = rows(unaccepted, "readers");
+        assert!(!readers.is_empty(), "{tag}: {last:?}");
+        assert_eq!(
+            get_u64(unaccepted, "count"),
+            Some(readers.len() as u64),
+            "{tag}: {unaccepted:?}"
+        );
+        assert_eq!(get_u64(unaccepted, "omitted"), Some(0), "{tag}: {unaccepted:?}");
+        for reader in readers {
+            let reason = get_field(reader, "reason").unwrap();
+            assert!(get_str(reason, "reason").is_some(), "{tag}: {reader:?}");
+        }
+        let main = get_str(&readers[0], "main").unwrap();
+        let line = format!(", {} reader(s) not accepted, first {main}\n", readers.len());
+        let printed = fs::read_to_string(self.root.join("stdout")).unwrap();
+        assert!(printed.contains(&line), "{tag}: {printed}");
         let refused = Value::Str("edit_set_refused:verify_rejected".into());
         let units = rows(&self.summary, "units");
         // A unit refused for a reason of its own keeps that reason only.
