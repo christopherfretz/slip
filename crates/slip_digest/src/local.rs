@@ -822,6 +822,44 @@ fn find_unit(w: &mut Walk<'_>, d: DeclId) -> Option<DeclId> {
     None
 }
 
+/// The nearest unit around the declaration `d` whose streams write `d`
+/// where it stands, `d`'s own entity if that is a unit: what a place in
+/// `d` is a place of (`attempts.rs`, WP-641). Each step is Kiln's record:
+/// the declaration a parameter of a function type is written in, the owner
+/// of a closure, else the declaration's context. `None` where nothing is
+/// known to write what a step leaves:
+///
+/// - a local type without a number: its owner's streams do not declare it;
+/// - a member of a local class, or of a class nested in one: of a member
+///   defaulted on its first declaration no unit has the body;
+/// - an entity that is not local, or whose scope has no owner
+///   ([`scope_owner`]).
+pub(crate) fn written_in(w: &mut Walk<'_>, d: DeclId) -> Option<DeclId> {
+    let ast = w.ast;
+    let mut x = w.entity(ast.written_refs.text_owner(d));
+    for _ in 0..CHAIN_LIMIT {
+        if crate::units::unit_class_cached(w, x).is_some() {
+            return Some(x);
+        }
+        if !w.is_local(x) {
+            return None;
+        }
+        x = if is_local_type(w, x) {
+            known_number(w, x)?.0
+        } else {
+            let c = ast.decls.get(x).ctx()?;
+            if is_closure(w, c) || ast.decls.get(c).kind() == DeclKind::Enum {
+                w.entity(c)
+            } else if ast.decls.record(c).is_some() {
+                return None;
+            } else {
+                scope_owner(w, c).ok()?
+            }
+        };
+    }
+    None
+}
+
 /// `e` is an entity under a local type that is a derived unit all the
 /// same (digest §4.3): a specialisation of a member template of a local
 /// type (a generic lambda's call operator, conversion function or

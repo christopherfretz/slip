@@ -6272,6 +6272,9 @@ mod proc;
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
 
+#[path = "verify_job/attempt_holders.rs"]
+mod attempt_holders;
+
 #[path = "verify_job/default_arguments.rs"]
 mod default_arguments;
 
