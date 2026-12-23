@@ -7,23 +7,16 @@
 //! 14.2 before and after the move, at -O0 and -O2, and g++ 13.3 has the same.
 //! clang 19.1 exits with one value for both images: the second one of the row,
 //! and 0 in the two rows with a destructor.
+//!
+//! No program demands a constant, so each one is refused.
 
 use super::*;
 
-/// What `slip migrate run` does today with a program that g++ changes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Today {
-    /// The gate withholds it, as `order_sensitive`.
-    #[allow(dead_code)]
-    Refused,
-    /// KNOWN WRONG.
-    Published,
-}
-use Today::{Published, Refused};
-
 struct Row {
     tag: &'static str,
-    today: Today,
+    /// Nothing runs by the front end's word. It says so of the values here,
+    /// but not of the destructors.
+    only_undeclared: bool,
     /// g++, before and after the move.
     exits: (u8, u8),
     /// Those at which the exits differ.
@@ -135,7 +128,7 @@ const ROWS: [Row; 9] = [
     // A table of string references, as LLVM writes them.
     Row {
         tag: "strings",
-        today: Published,
+        only_undeclared: true,
         exits: (3, 33),
         standards: &STANDARDS,
         header: asks!(
@@ -151,7 +144,7 @@ template<class T> const Ref X<T>::t[2]={"a","abc"};
     },
     Row {
         tag: "overflow",
-        today: Published,
+        only_undeclared: true,
         exits: (3, 33),
         standards: &STANDARDS,
         header: member!(
@@ -163,7 +156,7 @@ template<class T> const Ref X<T>::t[2]={"a","abc"};
     },
     Row {
         tag: "division-by-zero",
-        today: Published,
+        only_undeclared: true,
         exits: (1, 11),
         standards: &STANDARDS,
         header: member!("", "double", "=1.0/0.0*sizeof(T)"),
@@ -172,7 +165,7 @@ template<class T> const Ref X<T>::t[2]={"a","abc"};
     // g++ gives a loop up 262,144 times round.
     Row {
         tag: "loop-for",
-        today: Published,
+        only_undeclared: true,
         exits: (3, 33),
         standards: &STANDARDS,
         header: member!(
@@ -184,7 +177,7 @@ template<class T> const Ref X<T>::t[2]={"a","abc"};
     },
     Row {
         tag: "loop-while",
-        today: Published,
+        only_undeclared: true,
         exits: (3, 33),
         standards: &STANDARDS,
         header: member!(
@@ -196,7 +189,7 @@ template<class T> const Ref X<T>::t[2]={"a","abc"};
     },
     Row {
         tag: "loop-constructor",
-        today: Published,
+        only_undeclared: true,
         exits: (3, 33),
         standards: &STANDARDS,
         header: member!(
@@ -209,7 +202,7 @@ template<class T> const Ref X<T>::t[2]={"a","abc"};
     // From C++20 on it is a constant to g++ too: 33 -> 33.
     Row {
         tag: "shift",
-        today: Published,
+        only_undeclared: true,
         exits: (3, 33),
         standards: &["c++17"],
         header: member!("constexpr int f(int n){ return 5+(n<<1); }", "int", "=f(-1)"),
@@ -217,7 +210,7 @@ template<class T> const Ref X<T>::t[2]={"a","abc"};
     },
     Row {
         tag: "destructor",
-        today: Published,
+        only_undeclared: false,
         exits: (30, 57),
         standards: &["c++20", "c++23"],
         header: destroyed!("", "R", "(sizeof(T)==4?1:3)"),
@@ -225,7 +218,7 @@ template<class T> const Ref X<T>::t[2]={"a","abc"};
     },
     Row {
         tag: "destructor-of-a-member",
-        today: Published,
+        only_undeclared: false,
         exits: (30, 57),
         standards: &["c++20", "c++23"],
         header: destroyed!("struct W{ R r; };\n", "W", "={sizeof(T)==4?1:3}"),
@@ -233,8 +226,8 @@ template<class T> const Ref X<T>::t[2]={"a","abc"};
     },
 ];
 
-/// Each row of `ROWS` does what its column `today` says, with and without
-/// ladders. With them another rule comes first for `strings` from C++20 on:
+/// Each row of `ROWS` is refused, with and without ladders. With them another
+/// rule comes first for `strings` from C++20 on:
 /// verify does not accept a unit of `<string>` there.
 #[track_caller]
 fn rows_at(standard: &str) {
@@ -252,13 +245,9 @@ fn rows_at(standard: &str) {
                 assert_eq!(ran.patch(), "", "nothing is published");
                 continue;
             }
-            match row.today {
-                Refused => ran.assert_refused(ORDER),
-                Published => {
-                    ran.assert_published("none");
-                    assert_eq!(ran.findings(), [""; 0], "{tag}");
-                }
-            }
+            ran.assert_refused(ORDER);
+            let only = get_field(ran.row(0), "only_undeclared");
+            assert_eq!(only, Some(&Value::Bool(row.only_undeclared)), "{tag} {standard}");
         }
     }
 }

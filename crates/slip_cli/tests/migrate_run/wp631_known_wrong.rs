@@ -41,10 +41,10 @@ template<class T> int hit(const B&,T,char(*)[sizeof(sl<T>())]=0); }
 /// KNOWN WRONG: published although g++ and clang change 30 -> 55. The move
 /// makes a lookup instantiate a specialization before the constexpr function
 /// that its initializer calls is defined. The initializer calls it directly,
-/// or through something constant. The last program is `late_constexpr` of the
-/// probes: `X<long>::m` reads `X<int>::m`, and g++ changes 5 -> 55 (clang
-/// 55 -> 55). Kiln decides with the later definition in sight and calls each
-/// one constant in both images. Kiln WP-5584 is to give the record.
+/// or through something constant. Kiln decides with the later definition in
+/// sight and calls each one constant in both images. Kiln WP-5584 is to give
+/// the record. The gate refuses the same change of a variable that is not in a
+/// function, as that is not declared `constexpr`.
 #[test]
 fn a_constant_that_calls_a_function_defined_later_is_missed() {
     const UNIT: &[(&str, &str)] = &[(
@@ -75,59 +75,104 @@ int main(){ return sl<int>(); }
     ] {
         published(tag, Program { header, units: UNIT });
     }
-    published(
-        "place",
-        Program {
-            header: "constexpr int f(int); int f(long);
-template<class T> struct X{ static int m; }; template<class T> int X<T>::m=f(T());
-template<class T> auto af(){ return X<T>::m; }
-struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
-namespace legacy{ } namespace acme{
-template<class T> int hit(const B&,T,char(*)[sizeof(af<T>())]=0); }
-",
-            units: &[(
-                "m.cpp",
-                r#"#include "dep/d.h"
-namespace legacy{ struct E:B{}; }
-int x=sizeof(hit(legacy::E{},0));
-int z=sizeof(af<long>())+sizeof(af<int>());
-constexpr int f(int){ return 5; }
-int f(long){ return X<int>::m; }
-int main(){ return X<long>::m*10+X<int>::m; }
-"#,
-            )],
-        },
-    );
 }
 
 /// KNOWN WRONG: published although g++ 14.2 changes 8 -> 4 at -O0 and 4 -> 8 at
 /// -O2 (clang 8 -> 8; with g++ 13.3 the program does not link). The variables
 /// that a template puts in a named section are read as an array, and their
-/// order there is that in which the compiler defines them. Both are constant,
-/// so nothing starts.
+/// order there is that in which the compiler defines them. Both are declared
+/// `constexpr`, so nothing starts. The twin without `constexpr` has the same
+/// values, and is refused for its start-up.
 #[test]
 fn the_first_entry_of_a_section_is_missed() {
-    published(
-        "section",
-        Program {
-            header: r#"template<class T> struct X{ __attribute__((section("tab"))) static int m; };
-template<class T> int X<T>::m=sizeof(T);
-extern int __start_tab[];
+    macro_rules! section {
+        ($member:literal) => {
+            Program {
+                header: concat!(
+                    $member,
+                    r#"extern const int __start_tab[];
 template<class T> auto af(){ return &X<T>::m; } template<class T> struct C{ decltype(af<T>()) k; };
 struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
 namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }
-"#,
-            units: &[(
-                "m.cpp",
-                r#"#include "dep/d.h"
+"#
+                ),
+                units: &[(
+                    "m.cpp",
+                    r#"#include "dep/d.h"
 namespace legacy{ struct E:B{}; }
 int x=hit(legacy::E{},0);
-int* q=&X<long>::m;
+const int* q=&X<long>::m;
 int z=sizeof(C<int>);
-int* r=&X<int>::m;
+const int* r=&X<int>::m;
 int main(){ return __start_tab[0]; }
 "#,
-            )],
-        },
+                )],
+            }
+        };
+    }
+    published(
+        "section",
+        section!(
+            r#"template<class T> struct X{ __attribute__((section("tab"))) static constexpr int m=sizeof(T); };
+"#
+        ),
+    );
+    let twin = section!(
+        r#"template<class T> struct X{ __attribute__((section("tab"))) static const int m; };
+template<class T> const int X<T>::m=sizeof(T);
+"#
+    );
+    for standard in STANDARDS {
+        Ran::new("known-section-twin", twin, standard, &[]).assert_refused(ORDER);
+    }
+}
+
+/// KNOWN WRONG: published although g++ changes 3 -> 33, at -O0 and -O2 (clang
+/// 33 -> 33). A constant that is initialized in the class counts as one, and
+/// g++ gives these their value at run time: a floating-point result that is
+/// not finite, without a call; a loop that goes round more than 262,144 times;
+/// and a builtin. A front-end record of such initializers is to tell them
+/// apart.
+#[test]
+fn an_in_class_constant_that_only_clang_folds_is_missed() {
+    macro_rules! in_class {
+        ($what:literal, $init:literal) => {
+            Program {
+                header: concat!(
+                    $what,
+                    "template<class T> struct X{ static const int m=",
+                    $init,
+                    "; };
+template<class T> const int X<T>::m;
+template<class T> auto af(){ return &X<T>::m; } template<class T> struct C{ decltype(af<T>()) k; };
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }
+"
+                ),
+                units: &[(
+                    "m.cpp",
+                    r#"#include "dep/d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int rd(); int a=rd();
+int z=sizeof(C<int>);
+int rd(){ return *&X<int>::m; }
+int main(){ return a*10+X<int>::m; }
+"#,
+                )],
+            }
+        };
+    }
+    published("in-class-overflow", in_class!("", "sizeof(T)*1e308>1?3:4"));
+    published(
+        "in-class-loop",
+        in_class!(
+            "constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) ++r; return r?3:4; }\n",
+            "f(300000)"
+        ),
+    );
+    published(
+        "in-class-builtin",
+        in_class!("constexpr char os[3]={};\n", "__builtin_object_size(os,0)+0*sizeof(T)"),
     );
 }
