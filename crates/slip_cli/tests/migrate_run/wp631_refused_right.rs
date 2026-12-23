@@ -53,7 +53,7 @@ fn run(programs: &[Right], standard: &str, tag: &str, options: &[String]) -> (Va
         fs::create_dir_all(&dep).unwrap();
         for (name, text) in &p.files {
             fs::write(if *name == "d.h" { &dep } else { &src }.join(name), text).unwrap();
-            if name.ends_with(".cpp") {
+            if Path::new(name).extension().is_some_and(|e| e == "cpp") {
                 let (src, dep) = (src.display(), dep.display());
                 entries.push(format!(
                     r#"{{"directory":"{src}","file":"{name}","arguments":["{clang}","-std={standard}","-I{dep}","-c","{name}"]}}"#
