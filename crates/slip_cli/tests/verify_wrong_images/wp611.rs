@@ -576,13 +576,25 @@ fn wp611_an_initialiser_added_on_use() {
     }
 }
 
+/// Refused: the only cause is a body in no unit, a row on the unit of the
+/// order. It is what WP-681 has to remove.
+fn lost(r: &Run) {
+    assert_eq!((r.verdict.as_str(), r.tier.0), ("not_verified", 0), "{r:?}");
+    let only = r.causes.iter().all(|(cause, _)| cause == "unaccounted digest/body-unheld");
+    assert!(only && !r.causes.is_empty(), "{r:?}");
+    let row = ("indeterminate".to_owned(), "<order>".to_owned());
+    assert!(r.findings.contains(&row), "{r:?}");
+}
+
+/// Known lost (WP-681).
 /// One function with C linkage, and a default argument in each of two
 /// namespaces: the function has one unit, which writes one of them. The
 /// other is in no unit, so an image that changes it is refused, and so is the
 /// right twin, for `unaccounted digest/body-unheld`. The declarations stay in
-/// their namespaces, so the rule of WP-622 for that says nothing here. No
-/// package has the cure: every declaration's default argument in the
-/// function's unit, and in a call the declaration whose argument it uses.
+/// their namespaces, so the rule of WP-622 for that says nothing here. WP-681
+/// is to give the right twin back: every declaration's default argument in the
+/// function's unit, and in a call the declaration whose argument it uses. The
+/// wrong image has to stay refused.
 #[test]
 fn wp611_known_loss_a_default_argument_in_a_second_namespace() {
     let uses = "namespace a { extern \"C\" int c(int = 5); }
@@ -592,20 +604,17 @@ int g() { return b::c(); }";
     for standard in ["c++17", "c++20", "c++23"] {
         for (function, after) in [("f", 50), ("k", 7)] {
             let r = moved(standard, "second-default", uses, function, (7, after));
-            assert_eq!((r.verdict.as_str(), r.tier.0), ("not_verified", 0), "{function}: {r:?}");
-            assert!(
-                r.causes.iter().any(|(cause, _)| cause.contains("body-unheld")),
-                "{function}: {r:?}"
-            );
+            lost(&r);
         }
     }
 }
 
+/// Known lost (WP-681).
 /// A statement expression in a `decltype`, which declares an initialised
 /// variable or a local type: what it declares is in an operand unit or in
 /// none, so no image is accepted, a right one neither, for
-/// `unaccounted digest/body-unheld`. The wrong image has its row besides. No
-/// package has the cure. In `sizeof`, and without a declaration, the program is
+/// `unaccounted digest/body-unheld`. The wrong image has its row besides, and has
+/// to stay refused when WP-681 gives the right one back. In `sizeof`, and without a declaration, the program is
 /// accepted. g++ 14 does not build the one with a type.
 #[test]
 fn wp611_known_loss_a_statement_expression_in_a_type() {
@@ -622,13 +631,7 @@ fn wp611_known_loss_a_statement_expression_in_a_type() {
             let uses = format!("int g() {{ {body} }}");
             let right = moved(standard, &tag, &uses, "k", (7, 7));
             if i < 2 {
-                assert_eq!(
-                    (right.verdict.as_str(), right.tier.0),
-                    ("not_verified", 0),
-                    "{right:?}"
-                );
-                let only = right.causes.iter().all(|(cause, _)| cause.contains("body-unheld"));
-                assert!(only && !right.causes.is_empty(), "{right:?}");
+                lost(&right);
             } else {
                 accepted(&tag, &right);
             }
