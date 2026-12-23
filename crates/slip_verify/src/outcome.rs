@@ -532,13 +532,25 @@ fn facts_of<'a>(keys: &'a [KeyFacts], key: &Digest) -> Option<&'a KeyFacts> {
 /// cause the post-image's walk records for the key when it has the key
 /// indeterminate, else the pre-image's; `None` when neither walk has it
 /// (inputs that disagree). The first cause is the one the walk met first
-/// (`digest.md` §10 "Every cause is kept").
+/// (`digest.md` §10 "Every cause is kept"). A cause that rejects the reader
+/// ([`not_written`]) goes before every other one, in either image: the
+/// report names what rejects, and a gap of the pre-image alone counts too.
 pub fn finding_cause<'a>(
     key: &Digest,
     pre: &'a [KeyFacts],
     post: &'a [KeyFacts],
 ) -> Option<&'a str> {
-    facts_of(post, key).or_else(|| facts_of(pre, key))?.causes.first().map(String::as_str)
+    let (post, pre) = (facts_of(post, key), facts_of(pre, key));
+    let mut all = post.into_iter().chain(pre).flat_map(|k| &k.causes).map(String::as_str);
+    all.find(|c| not_written(c)).or_else(|| Some(post.or(pre)?.causes.first()?.as_str()))
+}
+
+/// Whether `cause`, a cause of a unit as the walk prints it, says that the
+/// digest has no form for a part of the unit (`unsupported ...`): what the
+/// part names is in no digest, and no other unit speaks for it. The word
+/// decides, not the node: a cause goes when its part is written.
+pub fn not_written(cause: &str) -> bool {
+    cause.starts_with("unsupported ")
 }
 
 /// The fixed words [`not_waived`] gives where no walk cause stands (§4

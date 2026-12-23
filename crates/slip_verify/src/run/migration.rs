@@ -437,11 +437,16 @@ pub(super) const NO_CAUSE: &str = "not recorded";
 /// not a `changed` one: what changed is not named.
 pub const RECORDED_PART_DIFFERS: &str = "recorded_part_differs";
 
+/// The name of an indeterminate finding with a part the digest has no form
+/// for (WP-617). Its cause names the form.
+pub const PART_NOT_WRITTEN: &str = "part_not_written";
+
 /// What a report says of a reader that verify did not accept (WP-609).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReaderFindings {
     /// Its findings by kind, listed or not, and of the indeterminate ones
-    /// those under [`RECORDED_PART_DIFFERS`]; no name without one.
+    /// those under [`RECORDED_PART_DIFFERS`] and [`PART_NOT_WRITTEN`]; no
+    /// name without one.
     pub kinds: BTreeMap<&'static str, u64>,
     /// Its listed indeterminate findings by cause.
     pub causes: BTreeMap<String, u64>,
@@ -456,7 +461,10 @@ impl Report {
                 let kinds = super::BY_KIND
                     .iter()
                     .map(|&(kind, _)| (kind_name(kind), entry.kinds[kind_index(kind)]))
-                    .chain([(RECORDED_PART_DIFFERS, entry.recorded)])
+                    .chain([
+                        (RECORDED_PART_DIFFERS, entry.recorded),
+                        (PART_NOT_WRITTEN, entry.not_written),
+                    ])
                     .filter(|&(_, n)| n > 0)
                     .collect();
                 (entry.observer, ReaderFindings { kinds, causes: entry.causes.clone() })

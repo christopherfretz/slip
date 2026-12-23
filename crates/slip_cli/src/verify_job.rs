@@ -520,6 +520,13 @@ fn compare_live(
         let name = slip_verify::run::RECORDED_PART_COUNTER.to_owned();
         post.counters.push(Counter { name, value: comparison.recorded_part_differs });
     }
+    // WP-617: read by the publication gate alone. Two images that read the
+    // same files are one program: nothing in it can have changed.
+    let not_written = post.finding_causes.values().filter(|c| outcome::not_written(c)).count();
+    if not_written > 0 && pre.shard.inputs.as_deref() != Some(post_inputs) {
+        let name = slip_verify::run::NOT_WRITTEN_COUNTER.to_owned();
+        post.counters.push(Counter { name, value: not_written as u64 });
+    }
     // WP-255: Kiln's witnesses of each dropped nomination's directives.
     post.counters.extend(nomination_witness_counters(
         &outcome::dropped_directives(
