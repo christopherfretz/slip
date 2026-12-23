@@ -176,8 +176,8 @@ pub enum Reason {
     // 29 is reserved (`inline_unknown`, WP-193 package K1 to WP-298): Kiln records
     // whether each opening is written `inline` (WP-3850), so it is never unknown.
     // Not reused.
-    // 30 is reserved (`content_key_split`, WP-232 fix rounds 1 and 2): a content-key
-    // collision is a fold error now (design 232r §5.5). Not reused.
+    // 30 is reserved (`content_key_split`, WP-232): copies of one content-keyed unit on
+    // two sides refuse nothing (`spec/migrate.md` §2.2). Not reused.
     /// A root opening the plan would rename holds a stayer that no stayer run
     /// covers, so the rename would move what must stay (rule H-F, design 195-Ka
     /// §2.2; `migrate.md` §4.4). The fold's `BlockRefusalKind::StayNotHonoured`,

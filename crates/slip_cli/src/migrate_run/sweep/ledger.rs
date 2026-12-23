@@ -204,8 +204,10 @@ pub(crate) struct Baseline {
     pub pins: BTreeSet<Digest>,
     pub chosen: BTreeMap<SiteId, WriteId>,
     pub rejected: BTreeSet<Digest>,
-    /// The readers the comparison did not reject, not those verify accepts.
+    /// Neither rejected nor left without a verdict: verify accepts each.
     pub accepted: BTreeSet<Digest>,
+    /// Neither accepted nor rejected: verify left them without a verdict.
+    pub no_verdict: BTreeSet<Digest>,
     pub base_readers: BTreeSet<Digest>,
     pub refuted: BTreeSet<SiteId>,
     pub overlay: Digest,
@@ -240,6 +242,7 @@ impl Ledger {
             ("refuted", json_u64(b.refuted.len() as u64)),
             ("rejected", json_u64(b.rejected.len() as u64)),
             ("accepted", json_u64(b.accepted.len() as u64)),
+            ("no_verdict", json_u64(b.no_verdict.len() as u64)),
             ("base_readers", json_u64(b.base_readers.len() as u64)),
         ])
     }
@@ -347,17 +350,14 @@ impl Projection {
         }
         *ledger.would_skip.entry(map).or_default() += repeats;
         let rejected: BTreeSet<_> = verdict.rejected.keys().copied().collect();
-        let accepted = checked
-            .observers
-            .iter()
-            .map(|o| o.observer)
-            .filter(|id| {
-                !rejected.contains(id)
-                    && !blame.no_verdict.contains(id)
-                    && !verdict.missing.contains(id)
-                    && !verdict.no_pre_image.contains(id)
-            })
-            .collect();
+        let judged = checked.observers.iter().map(|o| o.observer).filter(|id| {
+            !rejected.contains(id)
+                && !blame.no_verdict.contains(id)
+                && !verdict.missing.contains(id)
+                && !verdict.no_pre_image.contains(id)
+        });
+        let unverified = verdict.no_verdict();
+        let (no_verdict, accepted) = judged.partition(|id| unverified.contains_key(id));
         let pins: BTreeSet<_> = pins.iter().chain(&self.pins).copied().collect();
         let uncertain: BTreeSet<_> = verdict.missing.union(&blame.no_verdict).copied().collect();
         let score = (
@@ -371,6 +371,7 @@ impl Projection {
             chosen,
             rejected,
             accepted,
+            no_verdict,
             base_readers: base_readers.clone(),
             refuted,
             overlay,
@@ -444,6 +445,60 @@ mod tests {
             )));
         }
         assert_eq!(trace.ledger.refuted.len(), 2);
+    }
+
+    /// `spec/landed/migrate/WP-509.md`: a baseline's accepted readers are those verify
+    /// accepted. A reader it left without a verdict is counted beside them, and is still
+    /// newly rejected when the next image is rejected in it.
+    #[test]
+    fn wp574_a_reader_without_a_verdict_is_not_an_accepted_one_in_a_baseline() {
+        let table = Physical::default();
+        let mut checked = publication_tests::checked();
+        let first = checked.observers[0].clone();
+        checked.observers = [1, 2, 3]
+            .map(|n| {
+                let mut row = first.clone();
+                row.observer = Digest([n; 32]);
+                row
+            })
+            .to_vec();
+        let [good, unverified, nominated] = [1, 2, 3].map(|n| Digest([n; 32]));
+        let mut projection = Sweep::default().finish(&Offers::default(), &ContestTally::default());
+        let mut verdict = publication::Verdict {
+            verify_round: 1,
+            checked: true,
+            unverified: BTreeMap::from([(unverified, BTreeSet::from(["stale"]))]),
+            nomination_only: BTreeSet::from([nominated]),
+            ..publication::Verdict::default()
+        };
+        let mut observe = |verdict: &publication::Verdict| {
+            let mut blame = blame::Round::default();
+            projection.observe_judgment(
+                verdict.verify_round,
+                &table,
+                &[],
+                &BTreeSet::new(),
+                &checked,
+                verdict,
+                &BTreeSet::new(),
+                &mut blame,
+                good,
+            );
+            (projection.trace.ledger.previous.clone().unwrap(), blame.newly_rejected.len())
+        };
+        let (baseline, _) = observe(&verdict);
+        assert_eq!(baseline.accepted, BTreeSet::from([good]));
+        assert_eq!(baseline.no_verdict, BTreeSet::from([unverified, nominated]));
+        let row = Ledger::baseline(&baseline);
+        assert_eq!(row.get("accepted"), Some(&json_u64(1)));
+        assert_eq!(row.get("no_verdict"), Some(&json_u64(2)));
+
+        verdict.verify_round = 2;
+        verdict.unverified.clear();
+        verdict.rejected.insert(unverified, publication::Rejection::default());
+        let (baseline, newly_rejected) = observe(&verdict);
+        assert_eq!(newly_rejected, 1);
+        assert_eq!(baseline.no_verdict, BTreeSet::from([nominated]));
     }
 
     #[test]

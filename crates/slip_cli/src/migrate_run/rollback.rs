@@ -337,7 +337,7 @@ mod tests {
         assert!(!rollback.holds(&verdict, false));
         verdict.checked = true;
         assert!(rollback.holds(&verdict, false));
-        verdict.unverified.insert(track().observer);
+        verdict.unverified.insert(track().observer, BTreeSet::from(["stale"]));
         assert!(!rollback.holds(&verdict, false));
         verdict.unverified.clear();
         verdict.no_pre_image.insert(track().observer);
@@ -472,7 +472,9 @@ mod tests {
         let verdict = publication::Verdict {
             checked: true,
             no_pre_image: BTreeSet::from([gap]),
-            unverified: BTreeSet::from([held, plain, nomination]),
+            unverified: [held, plain, nomination]
+                .map(|reader| (reader, BTreeSet::from(["mismatch"])))
+                .into(),
             nomination_only: BTreeSet::from([nomination]),
             ..publication::Verdict::default()
         };
@@ -490,7 +492,7 @@ mod tests {
         assert!(tracks[1].refusal_reasons.contains("unverified"));
         assert!(tracks[2].refusal_reasons.contains("nomination_only"));
         rollback.record(&repairs, &BTreeSet::new());
-        assert_eq!(rollback.readers, verdict.unverified);
+        assert!(rollback.readers.iter().eq(verdict.unverified.keys()));
         // All three are held now. Repeating the same verdict cannot
         // grow the round limit or turn an unverified image into a pass.
         assert!(!rollback.holds(&verdict, false));
@@ -536,7 +538,11 @@ mod tests {
         // remaining writer can still be pinned by the shared retry.
         let verdict = publication::Verdict {
             checked: true,
-            unverified: rollback.readers.clone(),
+            unverified: rollback
+                .readers
+                .iter()
+                .map(|&reader| (reader, BTreeSet::from(["stale"])))
+                .collect(),
             ..publication::Verdict::default()
         };
         assert!(

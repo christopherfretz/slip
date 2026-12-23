@@ -454,14 +454,6 @@ pub enum FoldError {
     /// while `FoldOptions::unlisted_readonly` is `false`. Lists the canonical
     /// paths of every such file, sorted ascending.
     UnlistedDeclaringFiles { files: Vec<Vec<u8>> },
-    /// WP-232 (design 232r §5.5, the fallback): two content-keyed units of one unit id
-    /// `id` lie across a stay/move split. Verify maps a key to one side, and a pin or a
-    /// kept root can change a using-directive's side through the stay fixed point, where
-    /// no record lists the directive's users, so the fold settles no collision. Names a
-    /// staying and a moving copy by `(file, offset)`. Raised only in a round with no block
-    /// refusal (WP-243); a refused round records its collisions in
-    /// `FoldOutput::provisional_collisions` instead.
-    ContentKeySplit { id: Digest, staying: (Vec<u8>, u64), moving: (Vec<u8>, u64) },
 }
 
 impl FoldError {
@@ -601,16 +593,6 @@ impl fmt::Display for FoldError {
                     list.join(", ")
                 )
             }
-            FoldError::ContentKeySplit { id, staying, moving } => write!(
-                f,
-                "fold: content_key_split: unit {id} stays at {}@{} and moves at {}@{}, and the \
-                 fold settles no such split (design 232r §5.5): remove one copy by hand, or \
-                 make the two blocks end on one side by policy",
-                String::from_utf8_lossy(&staying.0),
-                staying.1,
-                String::from_utf8_lossy(&moving.0),
-                moving.1,
-            ),
             FoldError::FriendFirstDeclaration { dependent, primary } => write!(
                 f,
                 "fold: friend_first_declaration: tie {dependent} -> {primary} (a friend-first or block-scope declaration, or an S7 link) has one end staying and one moving"
@@ -642,7 +624,7 @@ pub struct StayWhy {
     /// held by its declared-only members, counted by the first arm that holds each:
     /// virtual, used by some observer, or counted as used by an observer whose use
     /// record is incomplete); `policy` or `outside_only` (S3); `pin` (S6); `primary_to_dependent`,
-    /// `dependent_to_primary`, `unit_text` or `unnamed_positional` (S7),
+    /// `dependent_to_primary`, `unit_text`, `unnamed_positional` or `directive_tie` (S7),
     /// `physical_friend` (shared friend text); a rule's own
     /// (S4: `adl:<hold class>`).
     pub arm: String,
@@ -653,7 +635,8 @@ pub struct StayWhy {
     /// How many keys hold it under the arm (S2: members).
     pub via_count: u64,
     /// Where it was recorded: S2, the least file that declares it (or its first member)
-    /// only; S4, the witnessing site; S7 `unnamed_positional`, the unit's file and offset.
+    /// only; S4, the witnessing site; S7 `unnamed_positional`, the unit's file and offset;
+    /// S7 `directive_tie`, the copy that stayed by its place.
     pub at: Option<(Vec<u8>, u64)>,
 }
 
@@ -770,14 +753,15 @@ pub struct FoldOutput {
     /// Root blocks that hold a unit with no unit key (`NamespaceOpening::unkeyed`) and so
     /// keep their name (WP-175 FR10): the plan's count of `unkeyed_unit` pins.
     pub unkeyed_blocks: u64,
-    /// Review 243 SF-2: in a round with a block refusal, the content-key collisions Pass 5b
-    /// reads there (by the logic that fails a round with no block refusal), in id order.
-    /// They are provisional: such a round applies nothing, and its sides may change once
-    /// its pins are added. Empty in a round with no block refusal, where a collision fails
-    /// the fold (`FoldError::ContentKeySplit`). `slip migrate survey` reports them
-    /// (`spec/migrate.md` §10); whoever applies an accepted round can raise the error from
-    /// them (SF-1).
-    pub provisional_collisions: Vec<ContentKeyCollision>,
+    /// WP-574: the using-directives held on every copy because one copy stays by its
+    /// place (`spec/migrate.md` §2.2), in id order.
+    pub directive_ties: Vec<DirectiveTie>,
+    /// WP-574: in a round with a block refusal, the using-directives whose copies lie on
+    /// both sides there, in id order. Such a round applies nothing and its sides may
+    /// change once its pins are added, so nothing is held for them; the first round with
+    /// no refusal decides. Empty in every other round. `slip migrate survey` reports them
+    /// (`spec/migrate.md` §10).
+    pub provisional_ties: Vec<DirectiveTie>,
     /// WP-254 (OWN-G2): canonical paths of files covered by none of `--owned`,
     /// `--readonly` or `--rebuilt` that declared an entity under `--from`,
     /// sorted ascending (non-empty only when `FoldOptions::unlisted_readonly` is
@@ -832,8 +816,8 @@ pub struct T2Entity {
     pub declaration: Vec<u8>,
 }
 
-/// Per-opening intermediate fold state before Pass 5b's cross-file content-key
-/// collision check (WP-232, design 232r Rule C).
+/// Per-opening intermediate fold state before Pass 5b reads the using-directives with
+/// copies on both sides (WP-574).
 struct PendingOpening<'a> {
     open_offset: u64,
     acc: &'a BlockAcc,
@@ -859,7 +843,8 @@ fn unnamed_unit_id(u: &UnnamedUnit, file: &[u8]) -> Digest {
 
 /// Whether an unnamed unit of `op` stays: its text stays, in an `AllStayers` root or in a
 /// stayer run of its `Mixed` opening that is not refused (`spec/migrate.md` §2.2). Its
-/// side is positional; it has no stay reason of its own.
+/// side is that of its place, whatever another copy of the same meaning does; it has no
+/// stay reason of its own. A using-directive is the exception: [`hold_ties`].
 fn unnamed_stays(pf: &PendingFile<'_>, op: &PendingOpening<'_>, u: &UnnamedUnit) -> bool {
     pf.openings[op.root].disposition == BlockDisposition::AllStayers
         || (op.disposition == BlockDisposition::Mixed
@@ -867,54 +852,80 @@ fn unnamed_stays(pf: &PendingFile<'_>, op: &PendingOpening<'_>, u: &UnnamedUnit)
             && op.runs.iter().any(|run| run.lo <= u.lo && u.hi <= run.hi))
 }
 
-/// A content-key collision Pass 5b reads (design 232r §5.5): two copies of unit `id`, one
-/// staying and one moving, named by `(file, offset)` as `FoldError::ContentKeySplit`
-/// names them (the first staying and the first moving copy of `id`).
+/// WP-574 (`spec/migrate.md` §2.2): one using-directive written in several places of
+/// which some stay and some move. A name found through a directive does not record which
+/// copy served it, so its copies go together: every copy stays.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ContentKeyCollision {
+pub struct DirectiveTie {
+    /// The unit id the copies share.
     pub id: Digest,
+    /// The first copy that stays by its place, `(file, offset)`.
     pub staying: (Vec<u8>, u64),
-    pub moving: (Vec<u8>, u64),
+    /// The copies that would have moved, `(file, offset)`, in order.
+    pub held: Vec<(Vec<u8>, u64)>,
 }
 
-impl ContentKeyCollision {
-    /// The fold's error for this collision.
-    fn into_error(self) -> FoldError {
-        FoldError::ContentKeySplit { id: self.id, staying: self.staying, moving: self.moving }
-    }
-}
-
-/// Pass 5b (design 232r §5.5, the fallback): two copies of one unit id collide when one
-/// stays and one moves. Verify maps a key to one side, and no pin or kept root can be
-/// shown to leave every using-directive on its side (a pin spreads through the stay
-/// fixed point into other roots, re-check c WA 1), so in a round with no refusal the
-/// first collision (the smallest colliding id) fails the fold with
-/// `FoldError::ContentKeySplit`. Refusing the minimum is design work (232r CS-1).
-/// Returns every colliding id in id order, each with its first staying and first moving
-/// copy.
-fn unnamed_collisions(files: &[PendingFile<'_>]) -> Vec<ContentKeyCollision> {
-    let mut staying: BTreeMap<Digest, (usize, u64)> = BTreeMap::new();
-    let mut moving: BTreeMap<Digest, (usize, u64)> = BTreeMap::new();
-    for (fi, pf) in files.iter().enumerate() {
+/// The using-directives of `files` with a copy on each side, in id order. No other
+/// unnamed unit is read: nothing looks a name up through a `static_assert`, an `asm` or a
+/// `consteval` block, so each copy goes where its own text goes.
+fn split_directives(files: &[PendingFile<'_>]) -> Vec<DirectiveTie> {
+    let mut sides: BTreeMap<Digest, (Vec<_>, Vec<_>)> = BTreeMap::new();
+    for pf in files {
         for op in &pf.openings {
-            for u in &op.acc.unnamed {
-                let id = unnamed_unit_id(u, pf.file);
-                let side = if unnamed_stays(pf, op, u) { &mut staying } else { &mut moving };
-                side.entry(id).or_insert((fi, u.lo));
+            for u in op.acc.unnamed.iter().filter(|u| u.using_directive()) {
+                let (staying, moving) = sides.entry(unnamed_unit_id(u, pf.file)).or_default();
+                let side = if unnamed_stays(pf, op, u) { staying } else { moving };
+                side.push((pf.file, u.lo));
             }
         }
     }
-    moving
-        .iter()
-        .filter_map(|(id, &(mf, mlo))| {
-            let &(sf, slo) = staying.get(id)?;
-            Some(ContentKeyCollision {
-                id: *id,
-                staying: (files[sf].file.clone(), slo),
-                moving: (files[mf].file.clone(), mlo),
-            })
+    let own = |(file, lo): (&Vec<u8>, u64)| (file.clone(), lo);
+    sides
+        .into_iter()
+        .filter(|(_, (_, moving))| !moving.is_empty())
+        .filter_map(|(id, (staying, moving))| {
+            let staying = own(*staying.first()?);
+            Some(DirectiveTie { id, staying, held: moving.into_iter().map(own).collect() })
         })
         .collect()
+}
+
+/// Makes every copy of a tied using-directive a member of its opening, so that the stay
+/// set decides its side and a stayer run can hold it alone. The barrier Pass 2 records at
+/// the unit's own text says only that the text is no named unit, and goes; a macro's or
+/// an `#include`'s barrier stays, and with it rule H-F. Returns the ids found, each with
+/// `(key, file)` when it is TU-local.
+///
+/// A rule that holds one copy of an unnamed unit and not the others does it here too: `u`
+/// and `file` name the copy.
+fn hold_ties(
+    ties: &BTreeMap<Digest, DirectiveTie>,
+    blocks_by_file: &mut BTreeMap<Vec<u8>, BTreeMap<u64, BlockAcc>>,
+) -> BTreeMap<Digest, Option<(Digest, Vec<u8>)>> {
+    let mut found = BTreeMap::new();
+    if ties.is_empty() {
+        return found;
+    }
+    for (file, blocks) in blocks_by_file {
+        for acc in blocks.values_mut() {
+            let (barriers, members) = (&mut acc.barriers, &mut acc.members);
+            acc.unnamed.retain(|u| {
+                let id = unnamed_unit_id(u, file);
+                if !u.using_directive() || !ties.contains_key(&id) {
+                    return true;
+                }
+                barriers.remove(&MemberBarrier {
+                    lo: u.lo,
+                    hi: u.hi,
+                    kind: BarrierKind::Unrecognised,
+                });
+                members.insert(MemberUnit { lo: u.lo, hi: u.hi, key: id });
+                found.insert(id, u.tu_local().then(|| (u.key, file.clone())));
+                false
+            });
+        }
+    }
+    found
 }
 
 /// Whether the round refuses: some opening of some file records a block refusal (its
@@ -959,6 +970,8 @@ struct Pass1Summary {
     owned_inputs: Vec<Vec<Vec<u8>>>,
     total_blob_refs: u64,
     shard_opens: u64,
+    /// WP-574: the using-directives earlier passes tied, by unit id.
+    ties: BTreeMap<Digest, DirectiveTie>,
 }
 
 /// True if `path` ends with a C/C++/ObjC/CUDA translation-unit source extension.
@@ -1137,8 +1150,34 @@ pub fn fold(
         owned_inputs,
         total_blob_refs,
         shard_opens,
+        ties: BTreeMap::new(),
     };
-    fold_from_summary(summary, blobs, options)
+    fold_passes(summary, blobs, options)
+}
+
+/// Folds the summary, and again while a pass ties using-directives.
+fn fold_passes(
+    mut summary: Pass1Summary,
+    blobs: &dyn BlobStore,
+    options: &mut FoldOptions,
+) -> Result<FoldOutput, FoldError> {
+    let mut work = FoldWork::default();
+    // WP-574: a pass that reads a using-directive on both sides holds its copies and
+    // folds again. A held id is no unnamed unit in the next pass, so each pass ties an id
+    // that was not tied, and there are finitely many.
+    loop {
+        match fold_from_summary(&summary, blobs, options, &mut work)? {
+            Folded::Done(out) => return Ok(*out),
+            Folded::Tied(ties) => summary.ties.extend(ties.into_iter().map(|t| (t.id, t))),
+        }
+    }
+}
+
+/// What one pass over the blobs gives.
+enum Folded {
+    Done(Box<FoldOutput>),
+    /// Using-directives to hold on every copy ([`DirectiveTie`]): fold again.
+    Tied(Vec<DirectiveTie>),
 }
 
 /// WP-193 K2: appends `observer`'s owned inputs (`FoldOptions::ownership`), the
@@ -1201,10 +1240,11 @@ fn validate_options(options: &FoldOptions) -> Result<(), FoldError> {
     reason = "streaming fold passes over blobs, fixed-point stay set, nested blocks and basis parts"
 )]
 fn fold_from_summary(
-    summary: Pass1Summary,
+    summary: &Pass1Summary,
     blobs: &dyn BlobStore,
     options: &mut FoldOptions,
-) -> Result<FoldOutput, FoldError> {
+    work: &mut FoldWork,
+) -> Result<Folded, FoldError> {
     let Pass1Summary {
         observers,
         incomplete_observers,
@@ -1214,14 +1254,16 @@ fn fold_from_summary(
         owned_inputs,
         total_blob_refs,
         shard_opens,
+        ties,
     } = summary;
+    work.shard_opens = *shard_opens;
 
     if let Some(observer) = options.frozen.keys().find(|id| !observers.contains(*id)) {
         return Err(FoldError::InvalidOptions(format!(
             "frozen observer {observer} is absent from the round-zero facts"
         )));
     }
-    let unvouched = unvouched_files(&observer_ids, &owned_inputs, &options.frozen);
+    let unvouched = unvouched_files(observer_ids, owned_inputs, &options.frozen);
     let mut frozen_blobs = HashMap::new();
 
     // Reset per-fold state on every registered rule so reusing `FoldOptions` never leaks rows.
@@ -1300,10 +1342,8 @@ fn fold_from_summary(
     // WP-254 (OWN-G2): canonical paths of files in none of `--owned`, `--readonly` or
     // `--rebuilt` that carry an ownership row declaring an entity under `--from`.
     let mut unlisted_root_files: BTreeSet<Vec<u8>> = BTreeSet::new();
-    let mut blob_decodes: u64 = 0;
-    let mut row_visits: u64 = 0;
 
-    for (&blob_id, &(multiplicity, blob_idx)) in &blob_counts {
+    for (&blob_id, &(multiplicity, blob_idx)) in blob_counts {
         let bytes = blobs
             .get(&blob_id)
             .map_err(|detail| FoldError::BadBlob { blob: blob_id, detail })?
@@ -1319,7 +1359,7 @@ fn fold_from_summary(
                 detail: format!("blob bytes hash to {actual}, not {blob_id}"),
             });
         }
-        blob_decodes += 1;
+        work.blob_decodes += 1;
         let blob = FactBlob::from_bytes(&bytes)
             .map_err(|e| FoldError::BadBlob { blob: blob_id, detail: e.to_string() })?;
         let mut frozen_blob = unvouched
@@ -1373,7 +1413,7 @@ fn fold_from_summary(
 
         let mut blob_primaries = Vec::new();
         for row in &blob.rows {
-            row_visits += 1;
+            work.row_visits += 1;
             match row.kind {
                 FACT_KIND_OWNERSHIP => {
                     let fact = OwnershipFact::from_bytes(&row.payload).map_err(|e| {
@@ -1912,7 +1952,7 @@ fn fold_from_summary(
     // SF2' (`09` §4 S2): an observer with an incomplete use record counts as using
     // ONLY the declared-only members that observer saw; never pooled across observers.
     if !incomplete_blob_ids.is_empty() && !blob_doms.is_empty() {
-        for obs_blobs in &observer_blobs {
+        for obs_blobs in observer_blobs {
             if obs_blobs.iter().any(|b| incomplete_blob_ids.contains(b)) {
                 for b in obs_blobs {
                     if let Some(members_here) = blob_doms.get(b) {
@@ -1928,7 +1968,7 @@ fn fold_from_summary(
     }
     // WP-193 K2 (`spec/migrate.md` §4.3): every owned input of every shard has a blob
     // with a `ReadingFact`, or a missing row would read as "did not read the file".
-    for ((obs, obs_blobs), owned) in observer_ids.iter().zip(&observer_blobs).zip(&owned_inputs) {
+    for ((obs, obs_blobs), owned) in observer_ids.iter().zip(observer_blobs).zip(owned_inputs) {
         let read: HashSet<&[u8]> =
             obs_blobs.iter().filter_map(|b| reading_blob_file.get(b).map(Vec::as_slice)).collect();
         if let Some(p) = owned.iter().find(|p| !read.contains(p.as_slice())) {
@@ -1941,7 +1981,7 @@ fn fold_from_summary(
     }
     // WP-193 K2: an observer of each blob with a reading, for the guard's notes.
     let mut reading_observer: HashMap<u32, Digest> = HashMap::new();
-    for (obs, obs_blobs) in observer_ids.iter().zip(&observer_blobs) {
+    for (obs, obs_blobs) in observer_ids.iter().zip(observer_blobs) {
         for b in obs_blobs {
             if reading_blob_file.contains_key(b) {
                 reading_observer.entry(*b).or_insert(*obs);
@@ -1950,7 +1990,7 @@ fn fold_from_summary(
     }
     let mut frozen_observers = Vec::new();
     let mut direct_pins = BTreeMap::<Digest, usize>::new();
-    for ((&id, inputs), blobs) in observer_ids.iter().zip(&owned_inputs).zip(&observer_blobs) {
+    for ((&id, inputs), blobs) in observer_ids.iter().zip(owned_inputs).zip(observer_blobs) {
         if let Some(failure) = options.frozen.get(&id) {
             let entry = explain_observer(id, failure, inputs, &unvouched, blobs, &frozen_blobs);
             for &key in entry.units.keys() {
@@ -1959,8 +1999,15 @@ fn fold_from_summary(
             frozen_observers.push(entry);
         }
     }
+    // WP-574: a using-directive an earlier pass tied is a stayer on every copy.
+    let tied = hold_ties(ties, &mut blocks_by_file);
+    for (&id, local) in &tied {
+        all_member_units.insert(id);
+        if let Some(local) = local {
+            scoped_to_local.entry(id).or_insert_with(|| local.clone());
+        }
+    }
     drop(frozen_blobs);
-    drop(observer_blobs);
     drop(reading_blob_file);
     drop(blob_doms);
     drop(incomplete_blob_ids);
@@ -2276,6 +2323,15 @@ fn fold_from_summary(
         }
     }
 
+    // S7: the copies of a tied using-directive (WP-574), on the side of the one that stays.
+    for key in tied.keys() {
+        stay_set.entry(*key).or_default().insert(StayReason::S7Primary);
+        prov.entry((*key, StayReason::S7Primary)).or_insert_with(|| Prov {
+            at: ties.get(key).map(|t| t.staying.clone()),
+            ..Prov::arm("directive_tie")
+        });
+    }
+
     // S8: seed only from unvouched files. Explicit `moves` can override S2 alone.
     for &key in direct_pins.keys() {
         stay_set.entry(key).or_default().insert(StayReason::S8Frozen);
@@ -2555,9 +2611,9 @@ fn fold_from_summary(
     parts_bytes.insert(pins_digest, pins_bytes);
 
     // Per-file parts: nested block dispositions (B1) + mandatory-file-bytes M3 runs (SF3)
-    // + pluggable extensions. Collected into `pending_files` first so Pass 5b can detect
-    // cross-block / cross-file content-key collisions (WP-232 FR1 R3) before finalising
-    // `FileBasisPart`s and `StaySetPart`.
+    // + pluggable extensions. Collected into `pending_files` first so Pass 5b can read
+    // the using-directives with copies on both sides, across blocks and files (WP-574),
+    // before finalising `FileBasisPart`s and `StaySetPart`.
     let mut file_parts: BTreeMap<Vec<u8>, FileBasisPart> = BTreeMap::new();
     let mut file_refs: Vec<BasisFilePartRef> = Vec::new();
     let mut pending_files: Vec<PendingFile<'_>> = Vec::with_capacity(touched_files.len());
@@ -3418,27 +3474,16 @@ fn fold_from_summary(
         }
     }
 
-    // Pass 5b (WP-232, design 232r §5.5): content-key collisions across every file and
-    // opening, decided from the extract's records only (no lookup, no name). In a round
-    // with no block refusal, any collision fails the fold, so no colliding id reaches an
-    // applied plan. WP-243 (check d N-1): a round with a block refusal applies nothing,
-    // and its sides are provisional (for example, a unit in a refused span or a
-    // `block_refused` opening reads as moving, although its refusal's pins keep it in
-    // place next round; and a pin reaches other blocks through the stay fixed point), so
-    // its collisions, read by the same logic, are only recorded
-    // (`FoldOutput::provisional_collisions`, which the survey reports, review 243 SF-2):
-    // the driver adds the pins and folds again, and the first round with no block refusal
-    // is checked. A refusal the map writes (`inline_mismatch`) is no
-    // block refusal, so such a round is still checked: it fails closed (review 243 SF-1).
-    let collisions = unnamed_collisions(&pending_files);
-    let provisional_collisions = if round_refuses(&pending_files) {
-        collisions
-    } else {
-        if let Some(c) = collisions.into_iter().next() {
-            return Err(c.into_error());
-        }
-        Vec::new()
-    };
+    // Pass 5b (WP-574, `spec/migrate.md` §2.2): a using-directive with a copy on each side
+    // is held on every copy, and the fold runs again from the same summary. A round with a
+    // block refusal applies nothing and its sides are provisional (for example, a unit in
+    // a refused span or a `block_refused` opening reads as moving, although its refusal's
+    // pins keep it in place next round), so it holds nothing and records the pairs. The
+    // ladder pass takes no pins from a refusal: its first round is the one it judges.
+    let provisional_ties = split_directives(&pending_files);
+    if !provisional_ties.is_empty() && (options.physical_only || !round_refuses(&pending_files)) {
+        return Ok(Folded::Tied(provisional_ties));
+    }
 
     // Pass 5c: export the staying unnamed units (to `kept` by key, or to `local_kept` by
     // `(key, file)` when TU-local; design 232r §3.1), and build the `FileBasisPart`s.
@@ -3569,7 +3614,7 @@ fn fold_from_summary(
     let basis = BasisRoot {
         rule: options.rule.clone(),
         policy: options.policy.clone(),
-        observers: observers.into_iter().collect(),
+        observers: observers.iter().copied().collect(),
         stay_set: stay_digest,
         residents: res_digest,
         pins: pins_digest,
@@ -3635,7 +3680,9 @@ fn fold_from_summary(
     // the report, with the rule and arm that keep it.
     only_stayer_notes(&bindings, &stay_why, &mut notes);
     let physical_friend_links = physical_friends.len() as u64;
-    Ok(FoldOutput {
+    let directive_ties: Vec<DirectiveTie> = ties.values().cloned().collect();
+    let tie_held = directive_ties.iter().map(|t| t.held.len() as u64).sum();
+    Ok(Folded::Done(Box::new(FoldOutput {
         physical,
         basis,
         root_digest,
@@ -3644,17 +3691,18 @@ fn fold_from_summary(
         pins: pins_part,
         file_parts,
         parts_bytes,
-        incomplete_observers: incomplete_observers.into_iter().collect(),
+        incomplete_observers: incomplete_observers.iter().copied().collect(),
         distinct_blobs: blob_counts.len() as u64,
-        total_blob_refs,
+        total_blob_refs: *total_blob_refs,
         fixed_point_steps,
         physical_friend_links,
-        work: FoldWork { shard_opens, blob_decodes, row_visits },
+        work: *work,
         bindings,
         notes,
         macro_block_pins,
         unkeyed_blocks,
-        provisional_collisions,
+        directive_ties,
+        provisional_ties,
         unlisted_root_files,
         stay_why,
         local_movers: local_entities
@@ -3709,8 +3757,17 @@ fn fold_from_summary(
                 .is_some()
                 .then(|| Counter { name: "m4.fold.outside_only".to_owned(), value: outside_only }),
         )
+        .chain(
+            [
+                ("m4.fold.directive_ties", ties.len() as u64),
+                ("m4.fold.directive_tie_held", tie_held),
+            ]
+            .into_iter()
+            .filter(|_| !ties.is_empty())
+            .map(|(name, value)| Counter { name: name.to_owned(), value }),
+        )
         .collect(),
-    })
+    })))
 }
 
 // ---------------------------------------------------------------------------
@@ -5315,8 +5372,9 @@ fn verify_basis_evidence(
         owned_inputs,
         total_blob_refs,
         shard_opens,
+        ties: BTreeMap::new(),
     };
-    let folded = fold_from_summary(summary, blobs, options)?;
+    let folded = fold_passes(summary, blobs, options)?;
 
     // Check (a): compare folded basis with expected basis.
     if folded.root_digest == expected_id {

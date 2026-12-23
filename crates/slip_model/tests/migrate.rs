@@ -857,8 +857,8 @@ fn basis_root_and_parts_round_trip_and_guards() {
     assert_eq!(BlockRefusalKind::from_code(5), Some(BlockRefusalKind::ToAmbiguous));
     assert_eq!(BlockRefusalKind::ToAmbiguous.code(), 5);
     assert_eq!(BlockRefusalKind::ToAmbiguous.name(), "to_ambiguous");
-    // WP-232 (design 232r §5.5): 6 (`content_key_split`, fix rounds 1 and 2) is reserved
-    // and malformed, as is the unlisted 8. WP-252: 7 is `stay_not_honoured` (rule H-F).
+    // 6 (`content_key_split`, WP-232) is reserved and malformed, as is the unlisted 8.
+    // WP-252: 7 is `stay_not_honoured` (rule H-F).
     assert_eq!(BlockRefusalKind::from_code(6), None);
     assert_eq!(BlockRefusalKind::from_code(7), Some(BlockRefusalKind::StayNotHonoured));
     assert_eq!(BlockRefusalKind::StayNotHonoured.code(), 7);

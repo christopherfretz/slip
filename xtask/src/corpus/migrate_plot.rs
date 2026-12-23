@@ -12,6 +12,7 @@ use std::process::ExitCode;
 use slip_model::json::{self, Value};
 
 use crate::corpus::migrate::{self, OutcomeTotals, history_path};
+use crate::corpus::no_verdict;
 
 pub const USAGE: &str = "usage: cargo xtask corpus migrate-plot <corpus>";
 
@@ -40,6 +41,9 @@ pub struct HistoryPoint {
     pub written: Option<(u64, u64)>,
     /// A `--plan-only` target run: no judge ran.
     pub plan_only: bool,
+    /// WP-574: the published image's readers without a verdict; absent on a line
+    /// written before the count, and when no gate read the image.
+    pub no_verdict: Option<u64>,
     /// WP-463. Absent on historical and default runs.
     pub site_ladders: Option<bool>,
     pub old_spelling_aliases: Option<bool>,
@@ -193,6 +197,7 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
             movers_final: get_u64(&val, "movers_final").unwrap_or(0),
             owned: migrate::movement(&val),
             written: val.get("written_declarations").and_then(migrate::movement),
+            no_verdict: get_u64(&val, "no_verdict_readers"),
             plan_only: matches!(get_field(&val, "plan_only"), Some(Value::Bool(true))),
             site_ladders: val.get("site_ladders").and_then(Value::as_bool),
             old_spelling_aliases: val.get("old_spelling_aliases").and_then(Value::as_bool),
@@ -209,7 +214,7 @@ pub fn render_table(corpus: &str, points: &[HistoryPoint]) -> String {
     let _ = writeln!(out, "corpus: {corpus} ({} run(s))", points.len());
     let _ = writeln!(
         out,
-        "{:<20} {:<10} {:>3} {:>6} {:>5} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>5} {:>5} {:>8} {:>8}",
+        "{:<20} {:<10} {:>3} {:>6} {:>5} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>5} {:>5} {:>5} {:>8} {:>8}",
         "date",
         "commit",
         "rnd",
@@ -224,6 +229,7 @@ pub fn render_table(corpus: &str, points: &[HistoryPoint]) -> String {
         "crej%",
         "unch",
         "indet",
+        "nover",
         "wall_s",
         "rss_MiB"
     );
@@ -231,7 +237,7 @@ pub fn render_table(corpus: &str, points: &[HistoryPoint]) -> String {
         let short_commit: String = p.commit.chars().take(10).collect();
         let _ = writeln!(
             out,
-            "{:<20} {:<10} {:>3} {:>6} {:>5} {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5} {:>5} {:>8.2} {:>8.1}{}",
+            "{:<20} {:<10} {:>3} {:>6} {:>5} {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5} {:>5} {:>5} {:>8.2} {:>8.1}{}",
             p.date,
             short_commit,
             p.rounds,
@@ -246,6 +252,7 @@ pub fn render_table(corpus: &str, points: &[HistoryPoint]) -> String {
             p.pct(p.totals.clang_rejected),
             p.totals.unchanged,
             p.totals.indeterminate,
+            no_verdict::field(p.no_verdict),
             p.wall_secs(),
             p.peak_rss_mib(),
             p.judge_label(),

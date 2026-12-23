@@ -4849,8 +4849,8 @@ fn rq_step_from_file_scope_directive() {
 /// an opening that would move): two `Ordinary` routes to one declaration, both
 /// selected (`sel=**`), and both read. §8's shape (two `using namespace x;` in
 /// `legacy`, one staying, one moving) has no fold basis: two directives to one
-/// target in one namespace on two sides are one content key, which the fold
-/// refuses (`ContentKeySplit`); through `using namespace legacy;` at file scope
+/// target in one namespace on two sides are one content key, whose copies the
+/// fold ties (WP-574: both stay); through `using namespace legacy;` at file scope
 /// the call is two hops, which extraction refuses (kind 7); and here the
 /// fold's S4 hold keeps every directive on the call's routes with its staying
 /// holder, so `legacy::mv` stays and the walk keeps, rightly. The walk's rule

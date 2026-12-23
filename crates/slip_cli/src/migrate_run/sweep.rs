@@ -1621,6 +1621,7 @@ impl Projection {
                 winning_holds = holds;
                 winner = Some(Winner {
                     carried: None,
+                    no_verdict: decision.no_verdict(),
                     set_id: id,
                     set,
                     final_image: Some((overlay_id, overlay, lines)),

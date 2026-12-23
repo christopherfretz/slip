@@ -40,6 +40,7 @@ use crate::corpus::asked::{self, KeptCounts, PolicyCounts, Sides, Witness, Witne
 use crate::corpus::iteration::{
     self, AUDIT_SKIPPED, SurveyReuse, SurveySnapshot, VERIFY_SOURCE_TOOL_JUDGE,
 };
+use crate::corpus::no_verdict::{self, NoVerdict};
 use crate::corpus::{self, Corpus, Layout, judge, rename, rows};
 use crate::slip_run;
 use crate::transform::run::{Bounded, Finished, run_measured, run_sampled};
@@ -219,7 +220,8 @@ pub enum UnitOutcome {
     ClangRejected,
     Unchanged,
     Indeterminate,
-    /// The migration admitted residue observed by this unit.
+    /// The migration admitted residue observed by this unit, or the published
+    /// image has no verdict for it ([`no_verdict`]).
     Unverified,
     /// A unit a judge would decide, in a `--plan-only` run (`spec/harness.md`
     /// §6.6.1): no judge ran. `corpus migrate` never has one.
@@ -1803,6 +1805,8 @@ fn execute_run(
     // Units clang judged and verify accepted only by outcome (WP-342): counted
     // apart from `judged`, never summed with it; `wrong` is over both.
     let mut judged_by_outcome = 0u64;
+    // Units whose acceptance [`no_verdict::withhold`] took back.
+    let mut withheld = 0u64;
     let mut clang_failed = 0u64;
     // A residue observer is unverified before either judge's grade is used.
     // The ordinary sound-plan checks still apply to all other observers.
@@ -1823,15 +1827,6 @@ fn execute_run(
             clang: clang_verdicts.get(&u.observer),
             verify,
         };
-        if ev.clang.is_some()
-            && matches!(ev.verify, Some(VerifyVerdict::Accepted | VerifyVerdict::Rejected { .. }))
-        {
-            judged += 1;
-        }
-        if ev.clang.is_some() && matches!(ev.verify, Some(VerifyVerdict::AcceptedByOutcome { .. }))
-        {
-            judged_by_outcome += 1;
-        }
         let (outcome, cause) = if opts.plan_only
             && !ev.verify.is_some_and(VerifyVerdict::is_residue)
             && needs_judges(u.edited, &u.round0_status)
@@ -1840,6 +1835,18 @@ fn execute_run(
         } else {
             classify_unit(&ev)
         };
+        let earned = outcome;
+        let reasons = summary.no_verdict.as_ref().and_then(|n| n.reasons(&u.observer));
+        let (outcome, cause) = no_verdict::withhold((outcome, cause), reasons);
+        // A unit whose acceptance is withheld is decided by neither judge.
+        withheld += u64::from(outcome != earned);
+        if ev.clang.is_some() && outcome == earned {
+            match ev.verify {
+                Some(VerifyVerdict::Accepted | VerifyVerdict::Rejected { .. }) => judged += 1,
+                Some(VerifyVerdict::AcceptedByOutcome { .. }) => judged_by_outcome += 1,
+                _ => {}
+            }
+        }
         if matches!(ev.clang, Some(ClangVerdict::Rejected { .. })) {
             clang_failed += 1;
             if sound_plan && outcome == UnitOutcome::Refused {
@@ -1886,10 +1893,11 @@ fn execute_run(
         say(out, &format!("  BROKEN {}: {detail}", u.main));
     }
     let assumptions_status = assumptions_status_text(summary.assumptions.as_ref());
+    let no_verdict_total = summary.no_verdict.as_ref().map(NoVerdict::total);
     let mut outcomes_line = format!(
         "outcomes (total={}): moved={} wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
          refused={} verify_rejected={} clang_rejected={} unchanged={} indeterminate={} \
-         clang_failed={clang_failed} wrong_by_outcome={wrong_by_outcome} unobserved={} unread_headers={} {}{judge_label}",
+         unverified={} no_verdict={} clang_failed={clang_failed} wrong_by_outcome={wrong_by_outcome} unobserved={} unread_headers={} {}{judge_label}",
         totals.total,
         summary.pins.moved_text(),
         totals.wrong,
@@ -1902,6 +1910,8 @@ fn execute_run(
         totals.clang_rejected,
         totals.unchanged,
         totals.indeterminate,
+        totals.unverified,
+        no_verdict::field(no_verdict_total),
         summary.unobserved_files.len(),
         summary.unread_owned_headers.len(),
         premise_text(opts.closed_world, Some(selection)),
@@ -1935,6 +1945,14 @@ fn execute_run(
             }
         }
     }
+    if let Some(readers) = summary.no_verdict.as_ref().filter(|n| n.total() > 0) {
+        let reasons: Vec<_> =
+            readers.by_reason().into_iter().map(|(reason, n)| format!("{reason}={n}")).collect();
+        say(out, &format!("no verdict: {} reader(s) ({})", readers.total(), reasons.join(" ")));
+    }
+    if let Some((groups, held)) = summary.directive_ties.filter(|&(groups, _)| groups > 0) {
+        say(out, &format!("directive ties: {groups} group(s) hold {held} moving copy(ies)"));
+    }
     if totals.unjudged > 0 {
         say(out, &format!("unjudged={} (plan only: no judge ran)", totals.unjudged));
     }
@@ -1955,7 +1973,7 @@ fn execute_run(
                 "residue: {} site(s) of budget {}, {} unverified observer(s)",
                 summary.residue.sites.len(),
                 budget,
-                totals.unverified,
+                totals.unverified - withheld,
             ),
         );
         for site in &summary.residue.sites {
@@ -1983,6 +2001,8 @@ fn execute_run(
     } else {
         Vec::new()
     };
+
+    let gate_fields = gate_fields(&summary);
 
     // ----- Step 4: write last-run JSON & append history JSONL ----------------
     let total_wall_ns = elapsed_ns(total_start);
@@ -2127,6 +2147,14 @@ fn execute_run(
                                 u.cause.as_ref().map_or(Value::Null, |s| Value::Str(s.clone())),
                             ),
                         ];
+                        if let Some(reasons) =
+                            summary.no_verdict.as_ref().and_then(|n| n.reasons(&u.observer))
+                        {
+                            fields.push((
+                                "no_verdict",
+                                Value::Array(reasons.iter().cloned().map(Value::Str).collect()),
+                            ));
+                        }
                         if u.outcome == UnitOutcome::Unverified
                             && let Some(ClangVerdict::Rejected { detail }) =
                                 clang_verdicts.get(&u.observer)
@@ -2170,6 +2198,7 @@ fn execute_run(
         fields.extend(aliases.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
         fields.extend(judge_fields(opts, used).into_iter().map(|(k, v)| (k.to_owned(), v)));
         fields.extend(residue_fields.iter().map(|(key, value)| ((*key).to_owned(), value.clone())));
+        fields.extend(gate_fields.iter().map(|(key, value)| ((*key).to_owned(), value.clone())));
         if let Some(reuse) = survey_reuse {
             fields.push((
                 "survey_reuse".to_owned(),
@@ -2229,6 +2258,7 @@ fn execute_run(
     history.extend(judge_fields(opts, used));
     history.extend(aliases);
     history.extend(residue_fields);
+    history.extend(gate_fields);
     history.extend(summary.pins.fields());
     if let Some(written) = summary.pins.stayer_census.get("written_declarations") {
         history.push(("written_declarations", written.clone()));
@@ -3486,6 +3516,12 @@ struct MigrateSummary {
     coordinator: PhaseMetrics,
     units: Vec<SummaryUnit>,
     residue: Residue,
+    /// The readers of the published image without a verdict (WP-574); `None` from
+    /// a slip that does not report them, or when no gate read the image.
+    no_verdict: Option<NoVerdict>,
+    /// The using-directives the fold tied and the copies that holds (WP-574);
+    /// `None` from a slip that does not report them.
+    directive_ties: Option<(u64, u64)>,
 }
 
 impl MigrateSummary {
@@ -3958,8 +3994,19 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         Ok(PhaseMetrics { wall_ns: summary_number(p, "wall_ns")?, rss: RssPeaks { max, sum } })
     };
 
-    let units =
+    let units: Vec<SummaryUnit> =
         summary_array(v, "units")?.iter().map(parse_summary_unit).collect::<Result<_, _>>()?;
+    let no_verdict = NoVerdict::parse(v)?;
+    if let Some(readers) = &no_verdict {
+        let known: BTreeSet<_> = units.iter().map(|u| u.observer.as_str()).collect();
+        if let Some(id) = readers.observers().find(|id| !known.contains(id)) {
+            return Err(format!("migration summary `no_verdict` names {id}, which is no unit"));
+        }
+    }
+    let directive_ties = match get_field(v, "directive_ties") {
+        None | Some(Value::Null) => None,
+        Some(t) => Some((summary_number(t, "groups")?, summary_number(t, "held_copies")?)),
+    };
     Ok(MigrateSummary {
         plan_id,
         rounds_run,
@@ -3985,6 +4032,8 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         coordinator: phase("coordinator")?,
         units,
         residue,
+        no_verdict,
+        directive_ties,
     })
 }
 
@@ -4116,6 +4165,22 @@ fn build_top_causes(
     flat.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)).then_with(|| a.1.cmp(&b.1)));
     flat.truncate(limit);
     flat
+}
+
+/// WP-574: the readers without a verdict, in total and by reason, and the
+/// directive ties, for the result and the history; none from a slip that does
+/// not report them.
+fn gate_fields(summary: &MigrateSummary) -> RunFields {
+    let mut fields = Vec::new();
+    if let Some(readers) = &summary.no_verdict {
+        fields.push(("no_verdict_readers", u64_val(readers.total())));
+        fields.push(("no_verdict_by_reason", readers.by_reason_json()));
+    }
+    if let Some((groups, held)) = summary.directive_ties {
+        fields.push(("directive_tie_groups", u64_val(groups)));
+        fields.push(("directive_tie_held", u64_val(held)));
+    }
+    fields
 }
 
 fn totals_json(t: &OutcomeTotals) -> Value {

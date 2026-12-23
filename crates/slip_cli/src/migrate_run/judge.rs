@@ -259,6 +259,8 @@ impl Pass {
 
 pub(super) struct Winner {
     pub carried: Option<publication::Verdict>,
+    /// The readers of `final_image` its judge gave no verdict.
+    pub no_verdict: publication::NoVerdict,
     pub set_id: Digest,
     pub set: EditSet,
     pub final_image: Option<(Digest, Arc<Overlay>, LineCounts)>,
@@ -429,6 +431,7 @@ impl Basis<'_> {
                 return Ok((
                     Some(Winner {
                         carried: None,
+                        no_verdict: publication::NoVerdict::new(),
                         set_id,
                         set,
                         final_image: None,
@@ -499,6 +502,7 @@ impl Basis<'_> {
                 }
                 let carried =
                     (!verdict.carried.is_empty() && verdict.accepts()).then(|| verdict.clone());
+                let no_verdict = verdict.no_verdict();
                 let rejected = (!verdict.accepts()).then(|| (overlay.clone(), verdict));
                 let final_image = rejected.is_none().then_some((overlay_id, overlay, line_counts));
                 if final_image.is_some() {
@@ -509,7 +513,7 @@ impl Basis<'_> {
                 }
                 let sites = choices.into_keys().collect();
                 return Ok((
-                    Some(Winner { carried, set_id, set, final_image, sites, rejected }),
+                    Some(Winner { carried, no_verdict, set_id, set, final_image, sites, rejected }),
                     counts,
                 ));
             }
@@ -543,6 +547,7 @@ impl Basis<'_> {
                         set_id,
                         set,
                         carried: None,
+                        no_verdict: publication::NoVerdict::new(),
                         final_image: None,
                         sites: confirmed.into_keys().collect(),
                         rejected: None,

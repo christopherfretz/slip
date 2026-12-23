@@ -84,6 +84,45 @@ pub(super) fn decide(
     }
 }
 
+/// Readers a gate gave no verdict, each with the reasons (`spec/migrate.md`
+/// §8.3, WP-574). None of them is accepted or rejected.
+pub(super) type NoVerdict = BTreeMap<Digest, BTreeSet<&'static str>>;
+
+/// The summary's `no_verdict_readers` and `no_verdict`: how many readers of
+/// the published image have no verdict, and which. A run that published
+/// nothing has none; both are null when no gate read the published image.
+pub(super) fn no_verdict_json(
+    readers: Option<&NoVerdict>,
+    tracks: &[super::UnitTrack],
+) -> [(&'static str, super::Value); 2] {
+    use super::Value;
+    let rows = |readers: &NoVerdict| {
+        let mut rows: Vec<_> = readers
+            .iter()
+            .map(|(reader, reasons)| {
+                let main = tracks.iter().find(|t| t.observer == *reader);
+                let main = main.map(|t| t.main_path.clone()).unwrap_or_default();
+                (String::from_utf8_lossy(&main).into_owned(), reader, reasons)
+            })
+            .collect();
+        rows.sort();
+        rows.into_iter()
+            .map(|(main, reader, reasons)| {
+                let reasons = reasons.iter().map(|r| Value::Str((*r).to_owned())).collect();
+                super::json_obj(vec![
+                    ("observer", Value::Str(reader.to_string())),
+                    ("main", Value::Str(main)),
+                    ("reasons", Value::Array(reasons)),
+                ])
+            })
+            .collect()
+    };
+    [
+        ("no_verdict_readers", readers.map_or(Value::Null, |r| super::json_u64(r.len() as u64))),
+        ("no_verdict", readers.map_or(Value::Null, |r| Value::Array(rows(r)))),
+    ]
+}
+
 /// The image a stop would publish, and verify's reading of it.
 pub(super) struct Publication {
     pub image: (Digest, Arc<Overlay>, LineCounts),
@@ -110,8 +149,8 @@ pub(super) struct Verdict {
     /// directive witnesses clear (WP-255). Counted as unverified.
     pub nomination_only: BTreeSet<Digest>,
     /// Retain the exact readers for a strict rollback. An ordinary image
-    /// reports their count without withdrawing them.
-    pub unverified: BTreeSet<Digest>,
+    /// reports them, with verify's reasons, without withdrawing them.
+    pub unverified: NoVerdict,
     /// Whether verify accepts every reader (`spec/verify.md` §7.4).
     pub all_accepted: bool,
     /// Those it does not accept, for the report of a run they hold back.
@@ -138,6 +177,19 @@ impl Verdict {
             && self.missing.is_empty()
             && self.rejected.is_empty()
             && self.issues.is_empty()
+    }
+
+    /// The readers of the published image that have no verdict: those verify
+    /// left unverified, and those it had no pre-image to read.
+    pub fn no_verdict(&self) -> NoVerdict {
+        let mut readers = self.unverified.clone();
+        for reader in &self.nomination_only {
+            readers.entry(*reader).or_default().insert("nomination_only");
+        }
+        for reader in &self.no_pre_image {
+            readers.entry(*reader).or_default().insert(NO_PRE_IMAGE_CAUSE);
+        }
+        readers
     }
 
     pub fn attribute(&mut self, fold: &super::FoldOutput, image: &Overlay, set: &EditSet) {
@@ -280,7 +332,7 @@ pub(super) fn verdict_of(
         .filter(|row| row.tier == MigrationTier::Unverified)
         .filter(|row| !rejected.contains_key(&row.observer))
         .filter(|row| !no_pre_image.contains(&row.observer))
-        .map(|row| row.observer)
+        .map(|row| (row.observer, row.reasons.iter().map(|reason| reason.name()).collect()))
         .collect();
     let (missing, complete) = report.migration_coverage();
     let acceptance = report.acceptance();
@@ -333,7 +385,7 @@ pub(super) fn strict_repair(
     let mut repairs = Repairs::default();
     for track in tracks {
         let id = track.observer;
-        if withheld.contains(&id) || !verdict.unverified.contains(&id) {
+        if withheld.contains(&id) || !verdict.unverified.contains_key(&id) {
             continue;
         }
         let cause =

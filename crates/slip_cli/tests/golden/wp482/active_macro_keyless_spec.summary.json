@@ -61,6 +61,11 @@
   "carried_pending_count": 0,
   "changed_files": [],
   "closed_world": true,
+  "directive_ties": {
+    "groups": 0,
+    "held_copies": 0,
+    "ties": []
+  },
   "from": "legacy",
   "frozen_observers": [],
   "judge_passes": [],
@@ -85,6 +90,8 @@
   "macro_pin_none": 0,
   "macro_pin_none_by_reason": {},
   "max_rounds": 4,
+  "no_verdict": [],
+  "no_verdict_readers": 0,
   "overlay": "<normalized>",
   "paired_routes": 0,
   "phases": {

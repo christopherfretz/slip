@@ -78,6 +78,8 @@ mod wp512_created;
 mod wp557_import_evidence;
 #[path = "verify/wp567_member_qualifier.rs"]
 mod wp567_member_qualifier;
+#[path = "verify/wp574_entity_split.rs"]
+mod wp574_entity_split;
 
 use std::collections::BTreeMap;
 use std::io::Read;

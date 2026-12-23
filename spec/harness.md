@@ -2378,10 +2378,26 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   - `unchanged`: unedited with no refusal and clean round-0 parse.
   - `unverified`: an observer of an admitted residue site. Its cause is
     `residue`. Clang and verify can report independent evidence for it.
+    So is a unit whose reader has no verdict in the published image
+    (`migrate.md` §8.3, the summary's `no_verdict`) and whose outcome would
+    otherwise accept it: `verified`, `verified_by_outcome` or `unchanged`.
+    Its cause is `no_verdict:<reasons>`. The independent verify's own reading
+    does not restore it, also where a closed world waives what the gate
+    counts (`pattern_residue`, `verify.md` §7.4).
   - `indeterminate`: an unmapped TU needed judging and a verdict is missing
     or indeterminate, or a mapped TU has an indeterminate verdict. Causes
     include `clang_report`, `verify_report` and verify's own indeterminate
     cause. Digest `unaccounted` and `unsupported` stay as diagnostic counts.
+
+  **Readers without a verdict (WP-574).** The outcomes line prints the
+  published image's total as `no_verdict=` beside the outcomes (`-` when the
+  slip reports none), and the next line its reasons. The result and the history
+  point carry `no_verdict_readers`, `no_verdict_by_reason`,
+  `directive_tie_groups` and `directive_tie_held`; a listed unit's row carries
+  its `no_verdict` reasons. The migrate plot's and the target plot's tables
+  print the total (`nover`), and a target's run line prints `no_verdict=`. A
+  unit withheld this way is outside both judged denominators. The moved shares
+  count entities, not readers, so the total stands beside them and changes none.
 
   `clang_failed` counts every TU `clang` rejected, across all outcomes. A
   `complete`, `partial` or `residue` plan must never classify a clang
@@ -2646,7 +2662,7 @@ in `verified_by_outcome`.
   - Last, it prints the run's line, `key=value` pairs: `target`, `commit`,
     `kiln_pin`, `units`, `verified`, `vbo`, `unchanged`, `indet`,
     `verify_rejected`, `refused`, `frozen`, `broken`, `unjudged` (when
-    present), `wrong`, `status`, `stop_reason`, `rounds`, `movers` (round 1
+    present), `wrong`, `no_verdict` (when the slip reports it), `status`, `stop_reason`, `rounds`, `movers` (round 1
     `->` final), `moved` (`movers_final / movers_round1`, a percentage with
     one decimal; `-` when round 1 moved none), `pins` (`pins_added`), `wraps`
     (the last round's), `policy` (entries asked `/` honoured), `witnesses`

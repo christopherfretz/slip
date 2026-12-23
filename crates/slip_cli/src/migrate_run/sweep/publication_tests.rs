@@ -135,3 +135,25 @@ fn wp471_run_wide_lists_issues_even_without_a_global_failure() {
         );
     }
 }
+
+/// WP-574 (`spec/migrate.md` §8.3): the readers without a verdict are those verify left
+/// unverified, those the image only nominated and those with no pre-image, each once
+/// with every reason. A rejected or a missing reader is not among them.
+#[test]
+fn wp574_every_kind_of_reader_without_a_verdict_is_listed() {
+    let id = |n: u8| Digest([n; 32]);
+    let mut verdict = publication::Verdict { checked: true, ..publication::Verdict::default() };
+    assert!(verdict.no_verdict().is_empty());
+    verdict.unverified.insert(id(1), BTreeSet::from(["stale", "coverage"]));
+    verdict.unverified.insert(id(2), BTreeSet::from(["mismatch"]));
+    verdict.nomination_only.insert(id(2));
+    verdict.no_pre_image.insert(id(3));
+    verdict.missing.insert(id(4));
+    let listed: Vec<_> = verdict.no_verdict().into_iter().collect();
+    let want: [(Digest, &[&'static str]); 3] = [
+        (id(1), &["coverage", "stale"]),
+        (id(2), &["mismatch", "nomination_only"]),
+        (id(3), &["pre_image_unavailable"]),
+    ];
+    assert_eq!(listed, want.map(|(id, reasons)| (id, reasons.iter().copied().collect())));
+}

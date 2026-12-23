@@ -34,6 +34,7 @@ pub mod iteration;
 pub mod judge;
 pub mod migrate;
 pub mod migrate_plot;
+pub mod no_verdict;
 pub mod rename;
 pub mod rows;
 pub mod script;

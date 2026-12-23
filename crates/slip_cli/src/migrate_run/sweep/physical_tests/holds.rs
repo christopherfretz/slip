@@ -66,6 +66,7 @@ fn wp465_later_pin_replaces_a_shared_hold_even_at_base_verified() {
     assert!(p.ladders.sites.values().all(|l| l.number() == 0));
     let winner = Winner {
         carried: None,
+        no_verdict: BTreeMap::new(),
         set_id: Digest([4; 32]),
         set: EditSet::original_image(Digest([5; 32]), Digest([6; 32])),
         final_image: None,

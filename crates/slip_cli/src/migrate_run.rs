@@ -595,6 +595,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         std::sync::Arc<slip_model::Overlay>,
         slip_apply::LineCounts,
     )> = None;
+    // Set wherever `final_judged` is: the readers of that image without a
+    // verdict (WP-574). `None` when no gate read the published image.
+    let mut final_no_verdict: Option<publication::NoVerdict> = None;
     let mut sweep_pins = BTreeSet::new();
     let mut sweep_created = BTreeSet::new();
     let mut aliases = BTreeSet::new();
@@ -1349,6 +1352,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 rs.edits = winner.set.edits.len() as u64;
                 rs.edit_set_id = Some(winner.set_id.to_string());
                 rs.edit_set_state = Some(winner.set.state.name().to_owned());
+                final_no_verdict = winner.final_image.is_some().then_some(winner.no_verdict);
                 final_judged = winner.final_image;
                 final_edit_set = Some((winner.set_id, winner.set));
             }
@@ -1423,6 +1427,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut carried_gate = None;
         let mut judged_gate: Option<(GateRecord, publication::Repairs)> = None;
         final_judged = None;
+        final_no_verdict = None;
         if let (Some(mut offers), Some(proposals)) = (judge_offers, &residue_proposals)
             && failed.is_empty()
             && selected.len() == plan.observers.len()
@@ -1483,6 +1488,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             } else if let Some(winner) = winner {
                 edit_set_id = winner.set_id;
                 edit_set = winner.set;
+                final_no_verdict = winner.final_image.is_some().then_some(winner.no_verdict);
                 final_judged = winner.final_image;
                 carried_gate = winner.carried.as_ref().map(|v| gate_record(v, &mut tracks));
                 if final_judged.is_some() {
@@ -1726,6 +1732,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     "base_verified".clone_into(&mut stop_reason);
                 }
                 gate = Some(gate_record(verdict, &mut tracks));
+                final_no_verdict = Some(verdict.no_verdict());
                 final_judged = Some(checked.image);
             } else if decision == publication::Decision::Publish {
                 let record = gate_record(verdict, &mut tracks);
@@ -2034,8 +2041,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             } else {
                 final_edit_set = None;
                 final_judged = None;
+                final_no_verdict = None;
                 "verify_rejected".clone_into(&mut final_stop_reason);
             }
+        }
+        if final_judged.is_some() {
+            final_no_verdict = Some(checked.verdict.no_verdict());
         }
         if checked.clean
             && let Some(fold) = &mut final_fold
@@ -2262,6 +2273,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 || (t.final_map_failure().is_some() && !frozen.contains_key(&t.observer))
         })
         .count();
+    // A run that publishes no image has no reader of one.
+    let no_verdict =
+        if overlay_id.is_some() { final_no_verdict } else { Some(publication::NoVerdict::new()) };
     let plan_state = plan_state(
         &final_stop_reason,
         final_edit_set.as_ref().map(|(_, set)| set),
@@ -2301,6 +2315,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             unpublished.as_ref(),
             final_edit_set.as_ref().map_or(&[], |(_, set)| set.residue.as_slice()),
             &closure,
+            no_verdict.as_ref(),
         );
         if a.site_ladders
             && let Value::Object(fields) = &mut doc
@@ -2321,17 +2336,22 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         write_file_atomic(summary_path, text.as_bytes())?;
     }
 
+    let without = no_verdict.as_ref().map_or(0, BTreeMap::len);
     let mut share = String::new();
+    if without > 0 {
+        share = format!(", {without} reader(s) without a verdict");
+    }
     if a.site_ladders
         && let Some(fold) = &final_fold
     {
+        use std::fmt::Write as _;
         let (m, s) = (fold.mover_units.len(), fold.stayer_units.len());
-        share = format!(
+        let _ = write!(
+            share,
             ", {m} movers, {s} stayers, old_spelling_aliases={} alias_count={alias_count}",
             !a.no_old_spelling_aliases
         );
         if let Value::Float(p) = moved_pct_json(m as u64, s as u64) {
-            use std::fmt::Write as _;
             let _ = write!(share, ", {p:.1}% moved");
         }
         let census = stayer_census(fold, &pinned_by);
@@ -3682,7 +3702,6 @@ fn fold_kind(error: &slip_reduce::fold::FoldError) -> &'static str {
         FoldError::ToParent { .. } => "to_parent",
         FoldError::MissingReading { .. } => "missing_reading",
         FoldError::UnlistedDeclaringFiles { .. } => "unlisted_declaring_file",
-        FoldError::ContentKeySplit { .. } => "content_key_split",
     }
 }
 
@@ -4078,6 +4097,7 @@ fn render_summary_json(
     unpublished: Option<&Unpublished<'_>>,
     residue: &[ResidueSite],
     closure: &ClosureCheck,
+    no_verdict: Option<&publication::NoVerdict>,
 ) -> Value {
     let frozen_explain = final_fold.map(|fold| &fold.frozen_explain);
     let changed_json: Vec<Value> =
@@ -4149,6 +4169,8 @@ fn render_summary_json(
         ("rounds", Value::Array(rounds.iter().map(round_to_json).collect())),
         ("units", Value::Array(units_json)),
     ]);
+    fields.extend(publication::no_verdict_json(no_verdict, tracks));
+    fields.push(("directive_ties", final_fold.map_or(Value::Null, directive_ties_json)));
     if let Some(readers) = rounds.last().and_then(|r| r.not_accepted.as_ref()) {
         fields.push(("not_accepted", readers.json()));
     }
@@ -4178,6 +4200,31 @@ fn render_summary_json(
         fields.extend(judge_fields(&total));
     }
     json_obj(fields)
+}
+
+/// The using-directives whose copies the last fold tied (`spec/migrate.md`
+/// §2.2, WP-574): how many groups, how many moving copies a tie holds, and
+/// where each copy stands.
+fn directive_ties_json(fold: &FoldOutput) -> Value {
+    let place = |(file, at): &(Vec<u8>, u64)| {
+        json_obj(vec![
+            ("file", Value::Str(String::from_utf8_lossy(file).into_owned())),
+            ("at", json_u64(*at)),
+        ])
+    };
+    let ties = &fold.directive_ties;
+    let rows = ties.iter().map(|tie| {
+        json_obj(vec![
+            ("unit", Value::Str(tie.id.to_string())),
+            ("staying", place(&tie.staying)),
+            ("held", Value::Array(tie.held.iter().map(place).collect())),
+        ])
+    });
+    json_obj(vec![
+        ("groups", json_u64(ties.len() as u64)),
+        ("held_copies", json_u64(ties.iter().map(|tie| tie.held.len() as u64).sum())),
+        ("ties", Value::Array(rows.collect())),
+    ])
 }
 
 fn residue_json(site: &ResidueSite) -> Value {

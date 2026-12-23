@@ -348,7 +348,7 @@ fn wp553_judge_restores_only_a_previously_applied_matching_group() {
             assert_eq!(verdict.carried.len(), 1);
             let expected =
                 if applied == 0 { BTreeSet::from([Digest([1; 32])]) } else { BTreeSet::new() };
-            assert_eq!(verdict.unverified, expected);
+            assert_eq!(verdict.unverified.keys().copied().collect::<BTreeSet<_>>(), expected);
         }
     });
 }

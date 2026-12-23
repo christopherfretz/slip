@@ -517,33 +517,48 @@ in a `StayerRun` of a `Mixed` block that is not refused. A staying unit is
 exported: to `StaySetPart.kept` by key, or to `local_kept` by (key, file) when
 `tu_local`.
 
-**Collision (design 232r §5.5).** Two units of one unit id, one staying and
-one moving: the fold fails with `FoldError::ContentKeySplit`, naming the unit id
-and the file and offset of a staying and of a moving copy (the first of each,
-for the smallest colliding id). Verify maps a key to one side, so both cannot be
-declared; and a pin or a kept root reaches other roots through the stay fixed
-point, where it can change a using-directive's side, and no record lists what
-later blocks of its namespace find through it. So the fold settles no
-collision, and no colliding id is exported. The fold reads collisions only in a
-round with no block refusal (`BlockDecision::refusals`; WP-243): a round with a
-block refusal applies nothing, and its sides are provisional (for example, a
-unit in a refused span or a refused block reads as moving, although its
-refusal's pins keep it in place next round; and a pin reaches other blocks
-through the stay fixed point), so the check waits for the first round with no
-block refusal, where a collision still fails the fold. A round with a block
-refusal computes its collisions by the same logic and records them, without an
-error, in `FoldOutput::provisional_collisions` (in id order, each with its
-first staying and first moving copy, as the error names them); `slip migrate
-survey` reports them (§10). A round the map refuses (any refusal the map writes,
-for example `inline_mismatch`, W3 `include_split` for an
-opening with no basis decision, or a tier-1 site reason; the fold, running
-first, does not see them) is still read,
-which fails closed: its collision is an error although the round is never
-applied (review 243 SF-1, a known limit). The full fix is for whoever applies
-an accepted round to raise the error from the fold's collision data, and the
-provisional collisions are a step toward that. Refusing the minimum is design
-work (232r CS-1). `BlockRefusalKind` 6 (`content_key_split` of WP-232's fix rounds 1
-and 2) is reserved: a reader rejects a part that holds it as malformed. No name is matched; a unit with no key stays out. A blob written
+**One key on two sides (WP-574).** Copies of one `static_assert`, file-scope
+`asm`, consteval block or using-directive share a unit id, since the key records
+no location. Their blocks may go to different sides:
+
+- Nothing looks a name up through a `static_assert`, an `asm` or a consteval
+  block, so each copy stays or moves by its own place, as above. The key is
+  exported for the staying copies; verify, which has one side for a key, then
+  gives a reader of a moved copy no verdict (`stale`, `verify.md` §2.3), so such
+  a reader is listed with the readers without a verdict (§8.3) and counts nowhere
+  as accepted.
+- A name found through a using-directive does not say which copy served it. The
+  copies are therefore **tied**: when one stays by its place, every copy stays,
+  with reason `S7Primary` (arm `directive_tie`, at the copy that stayed by its
+  place). The fold holds them and folds again from the same facts, until no
+  directive has a copy on each side; each pass ties an id that was not tied
+  before, so this ends. A held copy is a member of its opening like any other
+  stayer, and the unnamed unit's own barrier goes with that, so a stayer run can
+  hold it alone. Names that lose the directive by it are requalified (§11).
+  `FoldOutput::directive_ties` lists each tied id with the first copy that stays
+  by its place and the copies the tie holds, by file and offset.
+
+TU-local copies in different files have different unit ids and are not tied. A
+round with a block refusal ties nothing: it applies nothing, and its sides are
+provisional (a unit in a refused span reads as moving, although its refusal's
+pins keep it in place next round). It lists what it would tie in
+`FoldOutput::provisional_ties`, which `slip migrate survey` reports (§10); the
+first round with no block refusal decides. The site-ladder pass takes no pins
+from a refusal, so its fold ties at once. A tie can hold a directive in a block
+that no cut can split, such as a linkage block. That opening is refused, and a
+definition beside the directive stays, while its declaration in another file can
+move. The gate refutes such an image like any that splits a mover (cause `split`,
+[WP-477](landed/migrate/WP-477.md)), and the entity is pinned. An overload beside
+the directive stays as well, while its parameter type and the template that calls it
+can move, and the call then finds another function. That splits no entity. With site
+ladders, or after a split, the run publishes only an image of which verify accepts
+every reader (the same document), so there it publishes nothing. A reader that is only
+`stale`, as with an assert on two sides, is accepted by its own comparison and
+withholds nothing. The ladders can withdraw a file after the
+fold; that ties nothing, and a copy in another file stays moved. Verify compares
+what each reader finds, and the withdrawn reader, whose kept copy the plan does
+not list, has no verdict (§8.3). `BlockRefusalKind` 6 (`content_key_split`,
+WP-232) is reserved: a reader rejects a part that holds it as malformed. No name is matched; a unit with no key stays out. A blob written
 before the field has bit 3 clear.
 
 **Foreign openings (WP-175 fix round 6).** A namespace under `from` whose
@@ -2609,7 +2624,7 @@ BlockRefusal     := lo: uv, hi: uv, kind: BlockRefusalKind, pins: list<digest>
                     open_offset <= lo < hi <= close_offset; pins strictly ascending
 BlockRefusalKind := include_split = 1 | macro_body = 2 | unkeyed_unit = 3 | nested_opening = 4
                   | to_ambiguous = 5 | stay_not_honoured = 7 (WP-252, rule H-F, §4.4)
-                    6 is reserved (content_key_split, WP-232 fix rounds 1-2), never reused
+                    6 is reserved (content_key_split, WP-232), never reused
 
 StayerRun        := lo: uv, hi: uv, keys: list<digest>
                     body_lo <= lo < hi <= body_hi; non-overlapping; keys non-empty, strictly ascending
@@ -3029,6 +3044,23 @@ verify read it, rejected no reader and found no outstanding ownership
 or ordinary spelling refutation. The gate decides before and after verify. Every other reader is checked as above. A reader that cannot be
 frozen (no main file) leaves no repair. The gate never publishes a reader it
 did not check, and one such reader does not withhold the rest.
+
+**Readers without a verdict (WP-574).** A reader the gate checked and could
+neither accept nor reject does not stop an ordinary publication, so the run
+names each one. With site ladders the image is published only when the comparison of
+each such reader is accepted, as for one that is only `stale`
+([WP-477](landed/migrate/WP-477.md)). The summary's `no_verdict` lists the readers of the published
+image that have no verdict, sorted by main file: `observer`, `main` and
+`reasons`, the names of verify's reasons (`stale`, `mismatch`, `coverage`, …)
+or `nomination_only` or `pre_image_unavailable`. `no_verdict_readers` is their
+number. Both come from the last gate that read the image as published. They are
+`0` and an empty list when the run publishes no image, and null when no gate
+read the published one. The run's last line adds `, <n> reader(s) without a
+verdict` when there are any. Such a reader is accepted in no count (`harness.md`
+§6.6); `plan_state` does not change for it. `directive_ties` gives the final
+fold's ties (§2.2): `groups`, `held_copies` and `ties`, each with its `unit`,
+its `staying` copy and its `held` copies (`file`, `at`); null without a final
+fold.
 
 Each such round extends the round bound by one. Pins, freezes and bringer
 holders only grow, so the loop ends. When no repair is left, the run stops
@@ -3610,20 +3642,14 @@ slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
    `m4.fold.unlisted_root_files` (count of unlisted declaring files). A
    non-clean census (indeterminate keys or unparsed observers) still prints the
    diagnostic report and exits 0 (N6).
-5. Content-key collisions (§2.2 kind 3, review 243 SF-2). When round 0 has no
-   block refusal, a collision fails the fold, and the survey with it (status 3,
-   `slip: fold: content_key_split: …`). When round 0 has a block refusal (as on
-   any large tree), the fold records the collisions it reads there as
-   provisional (`FoldOutput::provisional_collisions`) and the survey reports
-   them as one line of the report's notes (text `notes:`, JSON `notes`), not as
-   an error, and its exit status is unchanged:
-   `content_key_split provisional: <count> in a refused round (not an error;
-   read again once its refusals' pins are added): unit <id> stays at
-   <file>@<offset> and moves at <file>@<offset>; …`, naming the first 5
-   collisions in id order (files relative to `--relative-to`), then `; and <n>
-   more` when there are more. A provisional collision may vanish once the
-   refusals' pins are added, or remain and fail the first round with no block
-   refusal; design 232r §5.4's CS-1 trigger counts them.
+5. Tied using-directives (§2.2, WP-574) are one line of the report's notes (text
+   `notes:`, JSON `notes`): `directive_tie: <n> using-directive(s) with copies on
+   both sides, <m> moving cop(ies) held: unit <id> stays at <file>@<offset> and
+   would move at <file>@<offset>; …`, naming the first 5 in id order (files
+   relative to `--relative-to`), then `; and <n> more` when there are more. When
+   round 0 has a block refusal (as on any large tree) nothing is tied yet: the
+   line then begins `directive_tie provisional:` and says that the copies are
+   held if the refused round's sides last.
 
 ### 10.2 Report sections and JSON format (`slip.survey.v1`)
 

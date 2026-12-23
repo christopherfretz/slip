@@ -2297,6 +2297,22 @@ fn corpus_residue_excludes_pre_and_post_readers_from_the_judged_tiers() {
     assert_eq!(get_u64(&latest, "judged"), Some(3));
     assert_eq!(get_u64(&latest, "judged_by_outcome"), Some(0));
 
+    // WP-574: a reader the published image has no verdict for is unverified for a
+    // reason of its own. The residue line counts the residue's readers alone, one of
+    // which is listed here too and keeps its cause.
+    list_no_verdict(&fx, &["ok_tu.cpp", "unchanged_tu.cpp"], "stale");
+    let mut out = Vec::new();
+    assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut out).unwrap());
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("residue: 1 site(s) of budget 1, 2 unverified observer(s)"), "{out}");
+    assert!(out.contains(" unverified=3 no_verdict=2 "), "{out}");
+    let doc = read_json(&result_path(&fx.repo, "mini", "legacy", "acme"));
+    for (file, cause) in [("ok_tu.cpp", "no_verdict:stale"), ("unchanged_tu.cpp", "residue")] {
+        let unit = row_named(&doc, "main", file);
+        assert_eq!(get_field(unit, "cause").and_then(Value::as_str), Some(cause), "{file}");
+    }
+    write_json(&summary_path, &summary);
+
     // A mismatch behind the residue marker explains exit 1 but remains
     // independent evidence, with the observer excluded from both tiers.
     let mut mismatch = residue(&pre);
@@ -5268,6 +5284,155 @@ fn by_outcome_is_a_bucket_of_its_own_never_summed_with_verified() {
     let last = &points.last().unwrap().totals;
     assert_eq!((last.verified, last.verified_by_outcome), (1, 1));
     assert_eq!(last.sum(), last.total);
+}
+
+/// Lists the readers of `files` in the summary as readers without a verdict
+/// (`spec/migrate.md` §8.3, WP-574), each for `reason`.
+fn list_no_verdict(fx: &MigrateFixture, files: &[&str], reason: &str) {
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    let rows: Vec<Value> = get_field(&summary, "units")
+        .and_then(Value::as_array)
+        .unwrap()
+        .iter()
+        .filter_map(|unit| {
+            let main = get_field(unit, "main_path")?.as_str()?;
+            files.iter().any(|f| main.ends_with(f)).then(|| {
+                object(&[
+                    ("observer", get_field(unit, "observer").unwrap().clone()),
+                    ("main", Value::Str(main.to_owned())),
+                    ("reasons", Value::Array(vec![Value::Str(reason.to_owned())])),
+                ])
+            })
+        })
+        .collect();
+    assert_eq!(rows.len(), files.len());
+    let Value::Object(fields) = &mut summary else { unreachable!() };
+    fields.retain(|(name, _)| !name.starts_with("no_verdict") && name != "directive_ties");
+    fields.push(("no_verdict_readers".to_owned(), Value::Int(rows.len() as i128)));
+    fields.push(("no_verdict".to_owned(), Value::Array(rows)));
+    fields.push((
+        "directive_ties".to_owned(),
+        object(&[("groups", Value::Int(2)), ("held_copies", Value::Int(5))]),
+    ));
+    write_json(&path, &summary);
+}
+
+/// `spec/harness.md` §6.6 (WP-574): a reader without a verdict in the published
+/// image counts in no accepting outcome (`verified`, `verified_by_outcome`,
+/// `unchanged`) and in no judged denominator, whatever the independent verify
+/// says of it. The line prints the total beside the outcomes; the result, the
+/// history point and the plot's table carry it.
+#[test]
+fn a_reader_without_a_verdict_counts_nowhere_as_accepted() {
+    let fx = MigrateFixture::new(false);
+    list_by_outcome(&fx, &["verify_rejected_tu.cpp"]);
+    let run = |fx: &MigrateFixture| {
+        let mut out = Vec::new();
+        assert!(migrate::run(&fx.repo, &fixture_args(fx, "1"), &fx.env(), &mut out).unwrap());
+        (String::from_utf8(out).unwrap(), fixture_result(fx))
+    };
+    // A slip that reports no list: the total is unknown, not zero.
+    let (before, old) = run(&fx);
+    assert!(before.contains(" unverified=0 no_verdict=- "), "{before}");
+    assert_eq!(get_field(&old, "no_verdict_readers"), None);
+    let count = |doc: &Value, name: &str| {
+        get_u64(get_field(doc, "totals").unwrap(), name).unwrap_or_default()
+    };
+    let accepting = ["verified", "verified_by_outcome", "unchanged"];
+    assert_eq!(accepting.map(|name| count(&old, name)), [1, 1, 1]);
+
+    // An empty list: every reader has a verdict, and nothing changes.
+    list_no_verdict(&fx, &[], "stale");
+    let (none, empty) = run(&fx);
+    assert!(none.contains(" unverified=0 no_verdict=0 "), "{none}");
+    assert!(!none.contains("no verdict:"), "{none}");
+    assert_eq!(get_field(&empty, "totals"), get_field(&old, "totals"));
+    assert_eq!(get_u64(&empty, "no_verdict_readers"), Some(0));
+
+    // One reader of each accepting outcome, and one of an outcome that accepts
+    // nothing, which keeps it.
+    let listed =
+        ["ok_tu.cpp", "verify_rejected_tu.cpp", "unchanged_tu.cpp", "indeterminate_tu.cpp"];
+    list_no_verdict(&fx, &listed, "pattern_residue");
+    let (line, doc) = run(&fx);
+    assert!(
+        line.contains("verified=0 verified_by_outcome=0 ")
+            && line.contains(" unchanged=0 indeterminate=1 unverified=3 no_verdict=4 ")
+            && line.contains("no verdict: 4 reader(s) (pattern_residue=4)")
+            && line.contains("directive ties: 2 group(s) hold 5 moving copy(ies)"),
+        "{line}"
+    );
+    assert_eq!(accepting.map(|name| count(&doc, name)), [0, 0, 0]);
+    assert_eq!((count(&doc, "unverified"), count(&doc, "indeterminate")), (3, 1));
+    for file in listed {
+        let row = row_named(&doc, "main", file);
+        let reasons = get_field(row, "no_verdict").and_then(Value::as_array).unwrap();
+        assert_eq!(
+            reasons.iter().filter_map(Value::as_str).collect::<Vec<_>>(),
+            ["pattern_residue"]
+        );
+        let outcome = get_field(row, "outcome").and_then(Value::as_str);
+        let cause = get_field(row, "cause").and_then(Value::as_str);
+        if file == "indeterminate_tu.cpp" {
+            assert_eq!(outcome, Some("indeterminate"));
+        } else {
+            let withheld = (Some("unverified"), Some("no_verdict:pattern_residue"));
+            assert_eq!((outcome, cause), withheld, "{file}");
+        }
+    }
+    let history = fs::read_to_string(history_path(&fx.repo, "mini")).unwrap();
+    let points: Vec<Value> =
+        history.lines().map(|line| json::parse(line.as_bytes()).unwrap()).collect();
+    let [old, _, new] = points.as_slice() else { panic!("three runs: {history}") };
+    // `judged` loses the strict reader alone: the rejected one is still judged.
+    assert_eq!(get_u64(new, "judged").unwrap() + 1, get_u64(old, "judged").unwrap(), "{history}");
+    assert_eq!(get_u64(old, "judged_by_outcome"), Some(1));
+    assert_eq!(get_u64(new, "judged_by_outcome"), Some(0));
+    for point in [new, &doc] {
+        assert_eq!(get_u64(point, "no_verdict_readers"), Some(4));
+        let reasons = get_field(point, "no_verdict_by_reason").unwrap();
+        assert_eq!(get_u64(reasons, "pattern_residue"), Some(4));
+        assert_eq!(get_u64(point, "directive_tie_groups"), Some(2));
+        assert_eq!(get_u64(point, "directive_tie_held"), Some(5));
+    }
+    assert!(targets::line(new, Some(&doc)).contains(" no_verdict=4 "));
+    assert!(!targets::line(old, None).contains("no_verdict="));
+
+    let points = parse_history_jsonl(&history).unwrap();
+    let totals: Vec<_> = points.iter().map(|p| p.no_verdict).collect();
+    assert_eq!(totals, [None, Some(0), Some(4)]);
+    let nover = |table: &str| -> Vec<String> {
+        let mut lines = table.lines().map(|l| l.split_whitespace().collect::<Vec<_>>());
+        let at = lines.by_ref().find_map(|l| l.iter().position(|w| *w == "nover")).unwrap();
+        lines.filter_map(|l| l.get(at).map(|w| (*w).to_owned())).collect()
+    };
+    let table = migrate_plot::render_table("mini", &points);
+    assert_eq!(nover(&table), ["-", "0", "4"], "{table}");
+    let histories = BTreeMap::from([("mini".to_owned(), points)]);
+    let table = targets::render_table(&histories);
+    assert_eq!(nover(&table), ["4"], "{table}");
+}
+
+/// `spec/harness.md` §6.6 (WP-574): a list that names no unit of the run, or whose total
+/// is not its length, is a broken summary: the run fails and counts nobody.
+#[test]
+fn a_no_verdict_list_must_name_the_runs_own_readers() {
+    for wrong_total in [false, true] {
+        let fx = MigrateFixture::new(false);
+        list_no_verdict(&fx, &["ok_tu.cpp"], "stale");
+        let path = fx.stage.join("summary.json");
+        let mut summary = read_json(&path);
+        if wrong_total {
+            *edit_field(&mut summary, "no_verdict_readers") = Value::Int(2);
+        } else {
+            let Value::Array(rows) = edit_field(&mut summary, "no_verdict") else { unreachable!() };
+            *edit_field(&mut rows[0], "observer") = Value::Str("no such reader".into());
+        }
+        write_json(&path, &summary);
+        let run = migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut Vec::new());
+        assert!(run.is_err(), "wrong_total={wrong_total}");
+    }
 }
 
 /// `spec/harness.md` §6.6 (WP-342): `wrong` is counted over both tiers. An

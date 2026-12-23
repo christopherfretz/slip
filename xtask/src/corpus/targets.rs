@@ -30,6 +30,7 @@ use crate::corpus::build_env::{BuildEnv, Jobserver};
 use crate::corpus::closure;
 use crate::corpus::migrate::{self, Database, Env, Failure, Options, Record, TargetRecord};
 use crate::corpus::migrate_plot::{self, HistoryPoint};
+use crate::corpus::no_verdict;
 use crate::corpus::target_tests;
 use crate::corpus::{self, Corpus, Layout, find_tool, rows};
 use crate::lint::manifest::{self, Entry};
@@ -1337,6 +1338,10 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
             + if key == "wrong" { tests.and_then(|t| num(t, "wrong")).unwrap_or(0) } else { 0 };
         put(label, Some(n.to_string()));
     }
+    // WP-574: readers no gate judged stand beside the units it did.
+    if let Some(count) = num(point, "no_verdict_readers") {
+        put("no_verdict", Some(count.to_string()));
+    }
     put("status", text(point, "status"));
     put("stop_reason", text(point, "stop_reason"));
     put("rounds", num(point, "rounds").map(|n| n.to_string()));
@@ -1565,8 +1570,17 @@ pub fn render_table(histories: &BTreeMap<String, Vec<HistoryPoint>>) -> String {
     let mut s = String::new();
     let _ = writeln!(
         s,
-        "{:<26} {:>4} {:<10} {:>6} {:>8} {:>6} {:>8} {:>5} {:>8}",
-        "target", "runs", "commit", "units", "ver+vbo%", "wrong", "moved%", "rnd", "wall_s"
+        "{:<26} {:>4} {:<10} {:>6} {:>8} {:>6} {:>6} {:>8} {:>5} {:>8}",
+        "target",
+        "runs",
+        "commit",
+        "units",
+        "ver+vbo%",
+        "nover",
+        "wrong",
+        "moved%",
+        "rnd",
+        "wall_s"
     );
     for (name, points) in histories {
         let Some(p) = points.last() else { continue };
@@ -1578,12 +1592,13 @@ pub fn render_table(histories: &BTreeMap<String, Vec<HistoryPoint>>) -> String {
         let moved = p.moved_pct().map_or_else(|| "-".to_owned(), |m| format!("{m:.1}"));
         let _ = writeln!(
             s,
-            "{:<26} {:>4} {:<10} {:>6} {:>8} {:>6} {:>8} {:>5} {:>8.0}{}",
+            "{:<26} {:>4} {:<10} {:>6} {:>8} {:>6} {:>6} {:>8} {:>5} {:>8.0}{}",
             name,
             points.len(),
             p.commit.chars().take(10).collect::<String>(),
             p.totals.total,
             ver,
+            no_verdict::field(p.no_verdict),
             p.totals.wrong,
             moved,
             p.rounds,
