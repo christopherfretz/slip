@@ -570,8 +570,9 @@ impl<'u> World<'u> {
     /// finds its entity on. A namespace, a namespace alias, a using-directive or
     /// a using-shadow is never redeclared outside its namespace: its π. Any
     /// other declaration: [`found_side_chain`] over [`in_own_opening`], Kiln's
-    /// `Ast::prev` and π. `None` when the chain passes its bound (the component
-    /// is `unseen`, `placement`). Memoised.
+    /// `Ast::prev` and π. A specialisation with no earlier declaration is found
+    /// through its template, wherever it is written (WP-577). `None` when the chain
+    /// passes its bound (the component is `unseen`, `placement`). Memoised.
     pub fn found_side(&mut self, d: DeclId) -> Option<Side> {
         if let Some(&s) = self.found_memo.get(&d) {
             return s;
@@ -601,7 +602,7 @@ impl<'u> World<'u> {
                             |y| ast.enclosing_namespace(y),
                         )
                     },
-                    |x| ast.prev(x),
+                    |x| ast.prev(x).or_else(|| super::super::specialised_template(ast, x)),
                     |x| this.compute_side(x),
                 )
             }

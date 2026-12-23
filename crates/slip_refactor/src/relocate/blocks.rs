@@ -682,7 +682,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
     let sites = Sites::new(unit, ownership);
     let mut ns_cache = NsCache::new(rule);
     let mut file_cache = FileCache::new(ownership, subject_path);
-    let ties = friend_ties(unit, keys, &mut ns_cache, &mut file_cache)?;
+    let mut ties = friend_ties(unit, keys, &mut ns_cache, &mut file_cache)?;
 
     let old_ident = rule.from.last().ok_or("migrate rule `from` is empty")?.as_slice();
     let new_tail = if rule.from.len() == 1 {
@@ -762,6 +762,11 @@ pub fn plan_blocks<L: BasisPartLoader>(
         )?;
         h_verdict(unit, &mut file_cache, &roots)?;
     }
+
+    // What an opening moves that is written outside it or in a body it holds. H-M reads
+    // the friends only: these stay or move with a unit it already judges.
+    super::block_scope_ties(unit, keys, &mut ns_cache, &mut file_cache, &mut ties)?;
+    super::specialisation_outside_ties(unit, keys, &mut ns_cache, &mut file_cache, &mut ties);
 
     for d in ast.decls.ids() {
         if ast.decls.get(d).kind() != DeclKind::Namespace || is_synthetic_or_invalid(ast, d) {
@@ -2205,11 +2210,22 @@ fn collect_block_movers<L: BasisPartLoader>(
                 let disp = mover_display(ast, keys, ns_cache, rule, unit_ent, k);
                 movers.insert(k, disp);
             }
-            // Include any friend-first entity tied to `unit_ent` (WB4 / U4) if it moves.
-            if let Some(friends) = ties.by_class.get(&k) {
-                for &fk in friends {
-                    if seen_units.insert(fk) && !basis.is_stay(&fk)? {
-                        movers.entry(fk).or_insert_with(|| format!("{fk}"));
+            // Include every unit tied to `unit_ent` that moves: a friend-first entity (WB4 /
+            // U4), a declaration only its body writes, a specialisation written outside
+            // the namespace, and what is tied to those in turn.
+            let mut tied = vec![k];
+            while let Some(writer) = tied.pop() {
+                for &tk in ties.by_class.get(&writer).into_iter().flatten() {
+                    if !seen_units.insert(tk) {
+                        continue;
+                    }
+                    tied.push(tk);
+                    if !basis.is_stay(&tk)? {
+                        let disp = ties.entities.get(&tk).map_or_else(
+                            || format!("{tk}"),
+                            |&e| mover_display(ast, keys, ns_cache, rule, e, tk),
+                        );
+                        movers.entry(tk).or_insert(disp);
                     }
                 }
             }
