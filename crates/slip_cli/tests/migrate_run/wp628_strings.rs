@@ -579,13 +579,13 @@ fn assert_unnamed(
 }
 
 /// Three wrong publications: the program's value changes and nothing says so.
-/// The class that only `struct Q *` declares is in no list of the front end,
-/// so its function is `indeterminate` (cause `undeclared_local`), and verify
-/// does not note the string in it.
+/// The class that only `struct Q *` declares is in no declaration list of the
+/// front end, so its function is `indeterminate` (cause `undeclared_local`),
+/// and verify does not note the string in it.
 ///
 /// WP-609 is to refuse them, since the two digests of that row differ: `after`
-/// is then `None` and nothing is listed. When the front end lists the class,
-/// the string is named instead.
+/// is then `None` and nothing is listed. Once the class is recorded, the
+/// string is named instead.
 #[test]
 fn wp628_known_wrong_a_class_only_a_pointer_declares_hides_the_string() {
     let function = |name: &str| {
@@ -602,11 +602,12 @@ fn wp628_known_wrong_a_class_only_a_pointer_declares_hides_the_string() {
 }
 
 /// Three more wrong publications of the same cause. Here clang lists the class
-/// nowhere either; asked of the front end.
+/// nowhere either.
 ///
 /// The two digests of `main()` differ in each, so WP-609 is to refuse them:
-/// `after` is then `None`. With a record of the class the string is named, as
-/// the pair at the end shows: `struct Q;` before the use puts it in a list.
+/// `after` is then `None`. Once the class is recorded, the string is named
+/// instead, as in the pair at the end: `struct Q;` before the use puts the
+/// class in a declaration list.
 #[test]
 fn wp628_known_wrong_a_class_that_clang_lists_nowhere_hides_the_string() {
     for (tag, body) in [
