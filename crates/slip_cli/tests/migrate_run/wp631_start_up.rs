@@ -640,9 +640,15 @@ int x=sizeof(hit(legacy::E{},0));
 const LATE: &[(&str, &str)] =
     local_unit!("constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; }\n");
 
-/// g++ 30 -> 55, clang 30 -> 55, at C++17, C++20 and C++23. The function runs in both images, so
-/// nothing about an order is in question. Kiln's fact is constant before the
-/// move and early-static after it.
+/// g++ 30 -> 55, clang 30 -> 55, at C++17, C++20 and C++23. The function runs
+/// in both images, so nothing about an order is in question. Kiln's fact is
+/// constant before the move and early-static after it.
+///
+/// Verify sees this change too: the definition of `sl<int>` is another one at
+/// `f(T())` (`derived_changed`), so the unit is a mismatch. With ladders a run
+/// publishes only an image of which every reader is accepted (WP-571). It
+/// stops before the gate, which is then not asked. Without ladders only the
+/// gate withholds the image.
 #[test]
 fn a_variable_of_a_function_that_is_no_longer_constant_is_not_published() {
     let form = Program {
@@ -660,13 +666,25 @@ fn a_variable_of_a_function_that_is_no_longer_constant_is_not_published() {
         units: local_unit!(""),
     };
     for standard in STANDARDS {
-        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
-            let ran = Ran::new(&format!("local{mode}"), form, standard, options);
-            ran.assert_refused(&["m.cpp: no_longer_constant"]);
-            assert_eq!(strs(ran.row(0), "no_longer_constant"), ["sl<int>()::v"]);
-            assert!(strs(ran.row(0), "variables").is_empty());
-            assert_eq!(get_u64(ran.row(0), "ordinary"), Some(0));
-        }
+        let ran = Ran::new("local", form, standard, &[]);
+        ran.assert_refused(&["m.cpp: no_longer_constant"]);
+        assert_eq!(strs(ran.row(0), "no_longer_constant"), ["sl<int>()::v"]);
+        assert!(strs(ran.row(0), "variables").is_empty());
+        assert_eq!(get_u64(ran.row(0), "ordinary"), Some(0));
+
+        let ran = Ran::new("local-ladders", form, standard, LADDERS);
+        assert_eq!(ran.state(), "not_run", "{}{}", ran.stdout, ran.stderr);
+        assert_eq!(get_str(&ran.summary, "stop_reason"), Some("reader_not_accepted"));
+        let readers = get_field(&ran.summary, "not_accepted").unwrap();
+        let Some(Value::Array(readers)) = get_field(readers, "readers") else { panic!() };
+        let [reader] = &readers[..] else { panic!("{readers:?}") };
+        assert!(get_str(reader, "main").unwrap().ends_with("/m.cpp"));
+        let reason = get_field(reader, "reason").unwrap();
+        assert_eq!(get_str(reason, "kind"), Some("derived_changed"));
+        assert_eq!(get_field(&ran.summary, "overlay"), Some(&Value::Null));
+        assert_eq!(get_field(&ran.summary, "changed_files"), Some(&Value::Array(vec![])));
+        assert_eq!(ran.patch(), "", "nothing is published");
+
         // The twin, defined before the use: 30 -> 30 for both.
         Ran::new("local-twin", defined, standard, &[]).assert_published("none");
     }
