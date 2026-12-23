@@ -428,16 +428,7 @@ pub(super) fn collect(
         // Using-shadows and content-keyed units (`UsingDirective`, `StaticAssert`,
         // `FileScopeAsm`, `ConstevalBlock`, `UsingEnum`) have no ownership row of their
         // own; a rebuilt root's are recorded from `rebuilt_units` (design 254r §3.2).
-        if matches!(
-            kind,
-            DeclKind::UsingShadow
-                | DeclKind::ConstructorUsingShadow
-                | DeclKind::UsingDirective
-                | DeclKind::StaticAssert
-                | DeclKind::FileScopeAsm
-                | DeclKind::ConstevalBlock
-                | DeclKind::UsingEnum
-        ) {
+        if slip_digest::query::no_ownership_row(kind) {
             continue;
         }
         if matches!(
