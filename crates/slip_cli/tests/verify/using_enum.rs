@@ -191,7 +191,7 @@ fn an_operand_of_the_qualifier_that_finds_another_function_changes() {
 /// The user's `using enum` names the enumeration through an alias that would
 /// name the destination's if it moved. An image that leaves the alias (declared
 /// `kept`), and roots the name in the moved user, verifies: `migrate run` publishes
-/// nothing for these two programs because it pins the user with its alias
+/// nothing for these programs because it pins the user with its alias
 /// (`migrate_run`'s `using_enum::*_stays_with_it`), not because of the
 /// comparison. The cure is WP-626. Without the rooted name the user has a
 /// definite row.
@@ -217,6 +217,36 @@ fn an_image_that_leaves_only_the_alias_verifies() {
             "H::A",
             "::legacy::H::A",
             "E",
+        ),
+        (
+            "alias",
+            "namespace acme { enum class E { a = 50 }; }\n",
+            "enum class E { a = 7 };\n",
+            "using A = E;",
+            "legacy::A",
+            "A",
+            "::legacy::A",
+            "E",
+        ),
+        (
+            "derived-class",
+            "namespace acme { struct B { enum class E { a = 50 }; }; }\n",
+            "struct B { enum class E { a = 7 }; };\n",
+            "struct W : B {};",
+            "legacy::W",
+            "W::E",
+            "::legacy::W::E",
+            "B::E",
+        ),
+        (
+            "using-declaration",
+            "namespace acme { namespace q { enum class E { a = 50 }; } }\n",
+            "namespace q { enum class E { a = 7 }; }\n",
+            "using q::E;",
+            "legacy::<using q::E>\nkept legacy::<shadow q::E>",
+            "E",
+            "::legacy::E",
+            "q::E",
         ),
     ] {
         let user = |name: &str| {
@@ -246,4 +276,43 @@ fn an_image_that_leaves_only_the_alias_verifies() {
         );
         assert!(found.iter().all(|(k, _)| !k.contains("indeterminate")), "{tag}: {found:?}");
     }
+}
+
+/// The same for a call that takes an enumerator: the image that leaves
+/// `pick`, and roots it in the moved call, verifies. `migrate run` pins the
+/// caller with it
+/// (`using_enum::a_user_whose_call_takes_an_enumerator_stays_with_the_function`).
+#[test]
+fn an_image_that_leaves_only_the_called_function_verifies() {
+    let dep = "namespace acme { template <class T> int pick(T, int) { return 50; } }\n";
+    let pick = "template <class T> int pick(T, long) { return 7; }";
+    let user = |callee: &str| {
+        format!(
+            "enum class E {{ a = 7 }}; \
+             template <class T> int f() {{ using enum E; return {callee}(a, 0); }}"
+        )
+    };
+    let pre = format!(
+        "namespace legacy {{ {pick} {} }}\nint u() {{ return legacy::f<int>(); }}\n",
+        user("pick")
+    );
+    let under = |at: &str, callee| {
+        let post = format!(
+            "namespace legacy {{ {pick} }}\nnamespace acme {{ {} }}\n\
+             int u() {{ return acme::f<int>(); }}\n",
+            user(callee)
+        );
+        findings_under(
+            &format!("{RULE}\nkept template <class> int legacy::pick(type-parameter-0-0, long)"),
+            at,
+            &pre,
+            &post,
+            Some(dep),
+        )
+    };
+    let found = under("call-left", "::legacy::pick");
+    assert!(found.is_empty(), "{found:?}");
+    let found = under("call-lost", "pick");
+    assert!(found.iter().any(|(k, at)| k == "changed" && at.contains("::f")), "{found:?}");
+    assert!(found.iter().all(|(k, _)| !k.contains("indeterminate")), "{found:?}");
 }
