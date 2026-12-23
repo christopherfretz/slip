@@ -2110,11 +2110,12 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
 
    *Limit of `slip migrate run` and `slip rename`.* An observer that has a
    friend defined in a class template and declared outside it, with the
-   class instantiated, is refused whatever the change is, a move or a
-   rename. `slip rename` then writes nothing. `slip migrate run` publishes
+   class instantiated, is refused whatever the change to a file it reads
+   is, a move or a rename. `slip rename` then writes nothing. `slip migrate run` publishes
    no edit of a file that such an observer reads, for any reader of the
-   run, right or wrong; the edits of other files can still be published
-   (`wp631_a_refused_reader_keeps_the_files_it_reads`). A rename
+   run, right or wrong. The edits of other files can still be published:
+   the run builds and verifies a new image without the withheld ones, for
+   every reader (`wp631_what_a_refused_reader_leaves_is_judged_again`). A rename
    moves nothing, but a new name can make another function a candidate of a
    call, and looking at that candidate can instantiate the class earlier
    (`wp631_a_rename_that_instantiates_the_class_earlier`: 7 becomes 50, in

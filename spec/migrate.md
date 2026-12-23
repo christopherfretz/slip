@@ -2967,8 +2967,8 @@ is *rejected* when its post-image does not parse, or when it has a `changed`,
 outside the outcome tier. The last kind is never in that tier and never
 cleared: Kiln's tables do not order the effect against what reads it
 (`verify.md` §4 step 1b, WP-631), so no mode publishes it. A reader of an
-image that edits no file it reads does not have it (`verify.md` §5.5). Derived and
-indeterminate findings and residue remain report evidence. The gate also
+image that edits no file it reads does not have it (`verify.md` §5.5). Derived
+and indeterminate findings and residue remain report evidence. The gate also
 repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md),
 and pins a mover that a stale row names (the image splits that entity),
 even when every reader accepts independently. Verify accepts a dropped
