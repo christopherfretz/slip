@@ -1314,6 +1314,46 @@ wrong_images! {
     wp571_split_in_one_file => "wp571/split-in-one-file";
     wp571_split_across_files => "wp571/split-across-files";
     wp571_split_across_files_right => "wp571/split-across-files-right";
+    wp622_block_extern_left => "wp622/block-extern-left";
+    wp622_block_extern_moved => "wp622/block-extern-moved";
+    wp622_block_extern_variable_left => "wp622/block-extern-variable-left";
+    wp622_block_extern_variable_moved => "wp622/block-extern-variable-moved";
+    wp622_default_arguments_move_together => "wp622/default-arguments-move-together";
+    wp622_default_edited => "wp622/default-edited";
+    wp622_default_in_destination => "wp622/default-in-destination";
+    wp622_default_in_destination_equal => "wp622/default-in-destination-equal";
+    wp622_default_in_destination_template => "wp622/default-in-destination-template";
+    wp622_default_in_destination_template_equal => "wp622/default-in-destination-template-equal";
+    wp622_default_names_a_mover => "wp622/default-names-a-mover";
+    wp622_default_names_another => "wp622/default-names-another";
+    wp622_default_of_another_block => "wp622/default-of-another-block";
+    wp622_default_of_another_block_equal => "wp622/default-of-another-block-equal";
+    wp622_default_source_line => "wp622/default-source-line";
+    wp622_default_source_line_equal => "wp622/default-source-line-equal";
+    wp622_default_through_another_using => "wp622/default-through-another-using";
+    wp622_default_through_another_using_equal => "wp622/default-through-another-using-equal";
+    wp622_definition_stays_in_linkage_block => "wp622/definition-stays-in-linkage-block";
+    wp622_definition_stays_in_linkage_block_inline => "wp622/definition-stays-in-linkage-block-inline";
+    wp622_dep_declares_definition_moved => "wp622/dep-declares-definition-moved";
+    wp622_dep_declares_definition_stays => "wp622/dep-declares-definition-stays";
+    wp622_friend_definition_moved => "wp622/friend-definition-moved";
+    wp622_halves_joined => "wp622/halves-joined";
+    wp622_halves_joined_address => "wp622/halves-joined-address";
+    wp622_halves_joined_called => "wp622/halves-joined-called";
+    wp622_left_behind => "wp622/left-behind";
+    wp622_left_behind_kept => "wp622/left-behind-kept";
+    wp622_no_reader_sees_both => "wp622/no-reader-sees-both";
+    wp622_own_first_definition_moved => "wp622/own-first-definition-moved";
+    wp622_own_first_definition_stays => "wp622/own-first-definition-stays";
+    wp622_owned_declaration_moved => "wp622/owned-declaration-moved";
+    wp622_stays_beside_movers => "wp622/stays-beside-movers";
+    wp622_stays_body_edited => "wp622/stays-body-edited";
+    wp622_stays_default_edited => "wp622/stays-default-edited";
+    wp622_three_namespaces_moved => "wp622/three-namespaces-moved";
+    wp622_three_namespaces_split => "wp622/three-namespaces-split";
+    wp622_variable_joined => "wp622/variable-joined";
+    wp622_variable_moved => "wp622/variable-moved";
+    wp622_variable_stays => "wp622/variable-stays";
 }
 
 /// WP-238 (FD-1) and WP-241 (Kiln WP-4018, #1079, pin `647e2d61f`):

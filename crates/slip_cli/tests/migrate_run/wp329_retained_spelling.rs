@@ -217,10 +217,10 @@ fn wp329_retained_c_linkage_in_cpp_linkage() {
     );
 }
 
-/// Recheck each published image independently. Default migration counts
-/// unverified readers but does not put their verify reasons in its JSON.
-fn unfit_keep(ladders: bool) -> (Vec<u8>, String) {
-    let root = test_root(if ladders { "wp463-unfit-ladders" } else { "wp463-unfit-default" });
+/// The patch of a run that keeps a function with C language linkage, which
+/// two namespaces declare. The published image is verified again by itself.
+fn c_linkage_keep(ladders: bool) -> Vec<u8> {
+    let root = test_root(if ladders { "wp463-keep-ladders" } else { "wp463-keep-default" });
     let header = r#"namespace legacy {
 int outside() { return 0; }
 namespace sys {
@@ -255,7 +255,7 @@ int main() { sys::run(); return sys::c_fn(0) + outside() + sys::moving() + sys::
     assert_eq!(get_u64(&summary, "pins_added"), Some(0));
     let round = &summary.get("rounds").unwrap().as_array().unwrap()[0];
     let gate = round.get("publication").unwrap();
-    assert_eq!(get_u64(gate, "unverified"), Some(1));
+    assert_eq!(get_u64(gate, "unverified"), Some(0));
     assert!(gate.get("rejected").unwrap().as_array().unwrap().is_empty());
     let patch = fs::read(root.join("final.patch")).unwrap();
     assert!(!patch.is_empty());
@@ -280,37 +280,16 @@ int main() { sys::run(); return sys::c_fn(0) + outside() + sys::moving() + sys::
     let id = Digest::from_hex(get_str(&summary, "overlay").unwrap()).unwrap();
     wp343_publish_overlay(&root.join("store"), &root.join("verify-store"), &id);
     let (code, report) = verify(&root, plan, id);
-    assert_eq!(code, 1, "{report:?}");
+    assert_eq!(code, 0, "{report:?}");
     assert_eq!(get_u64(report.get("observers").unwrap(), "verified"), Some(1));
     let kept = report.get("agreement").unwrap().get("kept").unwrap().as_array().unwrap();
-    let unfit: Vec<_> = kept.iter().filter(|k| get_u64(k, "unfit") == Some(1)).collect();
-    assert_eq!(unfit.len(), 1, "{kept:?}");
-    let key = get_str(unfit[0], "key").unwrap();
-    if ladders {
-        let sweep = round.get("site_ladders").unwrap();
-        assert_eq!(get_u64(sweep, "step_back_rounds"), Some(0));
-        let blame = sweep.get("blame").unwrap().as_array().unwrap();
-        assert_eq!(blame.len(), 1);
-        assert!(blame[0].get("refutations").unwrap().as_array().unwrap().is_empty());
-        assert!(
-            sweep.get("sites").unwrap().as_array().unwrap().iter().all(|s| s
-                .get("refutations")
-                .unwrap()
-                .as_array()
-                .unwrap()
-                .is_empty())
-        );
-        let wide = blame[0].get("run_wide").unwrap();
-        assert_eq!(wide.get("reasons"), Some(&Value::Array(vec![Value::Str("stale".into())])));
-        let keys = wide.get("kept").unwrap().as_array().unwrap();
-        assert_eq!(keys.len(), 1);
-        assert_eq!(get_str(&keys[0], "key"), Some(key));
-        assert_eq!(get_u64(&keys[0], "unfit"), Some(1));
-    }
-    (patch, key.to_owned())
+    assert!(!kept.is_empty() && kept.iter().all(|k| get_u64(k, "unfit") == Some(0)), "{kept:?}");
+    patch
 }
 
+/// Verify counts the namespaces of such a function (WP-622), so the keep is
+/// proved. Before, it was `unfit` in both modes and the reader unverified.
 #[test]
-fn wp463_unfit_c_linkage_keep_is_evidence_in_both_modes() {
-    assert_eq!(unfit_keep(false), unfit_keep(true));
+fn wp463_a_c_linkage_keep_is_proved_in_both_modes() {
+    assert_eq!(c_linkage_keep(false), c_linkage_keep(true));
 }

@@ -3312,7 +3312,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  4; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  7; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -3364,17 +3364,21 @@ section id 19 and assigns id 22 to `digests` (`spec/model.md` §8);
 `scheme` stays 3 because no stream, key or table row changes and no
 baseline is voided.
 
-From the first release, `scheme` changes with every change to a stream,
-a key or a table of this spec, without exception. Before that release no
-shard outlives the build that wrote it (shards are stored by plan, and
-the cache keys of `spec/exec.md` that will replace the plan name the
-tool's version), so no shard of one scheme meets a reader of another, and
-`scheme` changes before then only when a change makes units differ that
-compared equal under some rule table (a wrong equal closed): a recorded
-baseline of the earlier scheme must then be recorded again. Such changes
-that land before any baseline of the current scheme is recorded share its
-number: the number exists to void recorded baselines, and there is none
-to void. It is 2 since WP-113 (the row `enclosing`, `spec/digest-kinds.md`
+**The rule** (WP-622). Every change to what a mark, a stream, a key or a
+table of this spec means takes a `scheme` number of its own, with a
+permanent test that a store of an older scheme ends closed: no `verified`,
+a status other than 0, and nothing published over it. Two changes made
+beside each other do not share a number: the one that merges later takes
+the merged number plus one.
+
+A store can outlive the build that wrote it (`slip verify --plan` reads the
+map shards of any earlier `slip parse`), and two builds with one number
+compare their digests as if they meant the same. Whether a baseline was
+recorded does not matter. Changes before WP-622 went by another rule, which
+the history below cites: a number was shared as long as no baseline of it
+was recorded.
+
+It became 2 with WP-113 (the row `enclosing`, `spec/digest-kinds.md`
 §1.7); WP-107's rule 9 (an aligned typedef is written as sugar,
 `spec/digest-kinds.md` §4.2) landed in it the same day, before a baseline
 of scheme 2 was recorded. WP-140 (a namespace's unit in each view,
@@ -3793,6 +3797,20 @@ that scheme.
 WP-475 changes the discriminator of a content-keyed unit with operands
 (§3.3). A class that writes the key of such a member also changes its
 digest. No baseline of scheme 4 is recorded, so WP-475 retains scheme 4.
+
+WP-622 moves `scheme` to **7** (changes made beside it take 5 and 6). A
+function or variable with C language linkage that more than one namespace
+declares writes which of its declarations share a namespace
+(`spec/digest-kinds.md` §5.6, "C language linkage in more than one
+namespace"). A store of an older scheme does not say that its namespaces are
+not written: its unit of an entity declared in two namespaces is the unit
+this scheme gives one that is declared in one. An
+image that joined the two namespaces was then accepted over an older store
+and refused over a new one
+(`slip_cli` `verify::wp622_an_older_store_is_refused`). The same number
+covers the second change of this package: a call that takes another default
+argument than the unit of the function writes says which
+(`spec/digest-kinds.md` §7, "Which default a call uses").
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
@@ -4443,7 +4461,7 @@ change to a fact of its parent.
 | **Local references** (`local.rs`, `refs.rs`) | `REF_LOCAL_PLACE` + `LocalPlace` (mapped written `(offset, len)` or implicit ordinal) | Referencing `DeclRefExpr`, `GotoStmt`, `AddrLabelExpr`, lambda capture, etc. |
 | **Non-defining redeclarations' spellings** (`digest-kinds.md` §4.4 "Spellings" rule 13) | the `Redecl` entry `own_spelling::redecl_spellings` writes (each redeclaration whose own-spelling facts differ from the read declaration's), and the causes of its readings | The node of declaration `d` where the flat walk writes it (`decl_node(d, e)`): a template's node (the root of its tree; the pattern writes nothing), a member's or a variable's root, a block-scope declaration's own node (the eager children, `ParamList` and `CtorInitList`, take no fact of the node's: see above) |
 
-**Context facts and how verify covers them.** Five cross-declaration context
+**Context facts and how verify covers them.** Six cross-declaration context
 facts are also checked by the flat entity digest and attributed onto the
 owning root/parameter node in `t(n)` so `differ` corpus attribution holds
 with zero misses:
@@ -4477,6 +4495,9 @@ with zero misses:
   the flat walk's own `own_spelling::redecl_spellings` with the same
   `(d, e)` and guards; a redeclaration that agrees writes nothing, so the
   node's digest is what it was without it (WP-185 fix round 3).
+- **Namespaces of a C-linkage entity's declarations** (`digest-kinds.md`
+  §5.6): the numbers `decl_func::linkage_homes` writes are in the entity's
+  root node as well (WP-622).
 
 **`noexcept(expr)` and `explicit(expr)`.** As in the flat digest, a
 computed exception specification is **value-based**: `noexcept(e)` writes

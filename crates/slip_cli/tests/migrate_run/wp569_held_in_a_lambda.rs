@@ -452,9 +452,8 @@ fn wp569_a_lambda_two_owners_deep_keeps_the_variable() {
     }
 }
 
-/// A held name in a lambda in an `extern "C"` block. Verify finds nothing wrong
-/// in the unit and still withholds the run as a whole, as it does with no lambda
-/// there.
+/// A held name in a lambda in an `extern "C"` block. The variable stays with
+/// every declaration of it, and verify proves that (WP-622).
 #[test]
 fn wp569_a_holder_in_a_linkage_block_stays_too() {
     let body = format!(
@@ -465,13 +464,11 @@ fn wp569_a_holder_in_a_linkage_block_stays_too() {
     assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
     assert_eq!(run.lines, [MOVED]);
     assert_eq!(run.refused("spell_rejected:dependent_member_qualifier"), Some(1));
-    assert_eq!(run.verdict(), "not_verified", "{:?}", run.report);
+    assert_eq!(run.verdict(), "verified", "{:?}", run.report);
     assert_eq!(run.causes(), BTreeSet::new());
-    assert_eq!(get_field(&run.report, "run_wide_failure"), Some(&Value::Bool(true)));
 }
 
-/// What verify withholds beside a linkage block is the function or variable with
-/// C linkage, not the block: a class, an alias or a static function kept there
+/// Nor does a linkage block withhold what has no C linkage: a class, an alias or a static function kept there
 /// verifies (`beside_unrelated` asserts it), with a lambda as with the name alone.
 /// The same holds for the members of a nested class, where only a lambda in its
 /// head is unaccounted.

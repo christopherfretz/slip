@@ -1,0 +1,1 @@
+As `dep-declares-definition-moved`, with an owned declaration in front of the read-only one: the order of the declarations does not decide. Refused by the one `changed` row of the function: the digest of a C-linkage entity numbers the namespaces of its declarations.

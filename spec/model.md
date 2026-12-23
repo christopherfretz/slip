@@ -120,6 +120,7 @@ Two ways of using it:
 | `slip.unit.v1` | a unit's stream | `digest.md` §4 |
 | `slip.content-operands.v1` | content-keyed unit digest followed by its operand digest | `digest.md` §3.3 |
 | `slip.type.v1` | a type's stream | `digest.md` §4.2 |
+| `slip.default.v1` | a default argument's stream, at a call that takes another than the function's unit writes | `digest-kinds.md` §7 |
 | `slip.value.v1` | a constant's stream, where a pointer names the constant | `digest.md` §7 |
 | `slip.group.v1` | `list<Unit>` | `digest.md` §11 |
 | `slip.tu.v1` | `list<GroupSum>` | `digest.md` §11 |
