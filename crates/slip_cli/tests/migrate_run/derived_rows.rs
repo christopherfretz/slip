@@ -295,6 +295,18 @@ fn changed_lookup_records_alone_do_not_reject() {
     check("lookup", include_str!("derived_rows/lookup_records.txt"), moved);
 }
 
+/// The row is on the unit WP-611 gives such a body (`spec/digest.md` §2.2);
+/// without it the change is in a lookup record, or in no row.
+#[test]
+fn a_body_of_a_local_type_rejects() {
+    check("local-bodies", include_str!("derived_rows/local_bodies.txt"), kept);
+}
+
+#[test]
+fn a_body_of_a_local_type_that_keeps_its_meaning_moves() {
+    check("local-right", include_str!("derived_rows/local_bodies_right.txt"), moved);
+}
+
 /// Published wrong by the site ladders only, before WP-609.
 #[test]
 fn programs_of_the_standard_library_keep_their_meaning_and_move() {
@@ -327,7 +339,6 @@ fn known_lost_moves_of_uncovered_entities() {
 /// programs to the fixture of what then holds.
 #[test]
 fn known_wrong_publications() {
-    check("wrong-wp611", include_str!("derived_rows/wrong_local_bodies.txt"), changed);
     check("wrong-wp616", include_str!("derived_rows/wrong_indeterminate.txt"), changed);
     check("wrong", include_str!("derived_rows/wrong_known.txt"), changed);
 }
