@@ -2512,3 +2512,42 @@ fn wp603_a_taken_call_in_an_argument_is_rejected_at_the_call() {
         }
     }
 }
+
+const LATER: &str = "#include \"dep/d.h\"
+#define CHECK(c) (c)
+template <class T> int use(const T &) { return 1; }
+namespace llvm { struct W {}; template <class T> W pick(T) { return {}; } }
+template <class T> int call(T x) { ";
+
+/// KNOWN LIMIT, open: `W` moves, so the unqualified `use` also finds
+/// `mason::use` in the image, and it is better. Nothing instantiates `call`,
+/// so no reader has a row for that. The image is published, and the run does
+/// not list the site. An instantiation added later would call the other
+/// function. The spelled argument is not the cause: the programs without the
+/// macro end the same. Where `call` is instantiated, the reader is rejected.
+#[test]
+fn wp603_known_limit_a_later_instantiation_would_call_another_function() {
+    let dep = "#pragma once\nnamespace mason { template <class T> int use(T &&) { return 2; } }\n";
+    for (form, body) in [
+        ("local", "auto w = CHECK(llvm::pick(x)); return use(w); }"),
+        ("result", "return CHECK(use(llvm::pick(x))); }"),
+        ("local-without-macro", "auto w = llvm::pick(x); return use(w); }"),
+        ("result-without-macro", "return use(llvm::pick(x)); }"),
+    ] {
+        for standard in ["c++17", "c++20", "c++23"] {
+            let ends = [("0", "refusal_free"), ("call(1)", "rejected")];
+            let plain = form.ends_with("without-macro");
+            if plain && standard != "c++20" {
+                continue;
+            }
+            for (main, stop) in ends.into_iter().take(if plain { 1 } else { 2 }) {
+                let tag = format!("wp603-later-{form}-{stop}-{standard}");
+                let main = format!("{LATER}{body}\nint main() {{ return {main}; }}\n");
+                let extra = [("dep/d.h", dep)];
+                let run = migrate_at(standard, &tag, &main, &extra, "", JUDGED, None);
+                assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
+                assert_eq!(run.patch.is_empty(), stop == "rejected", "{tag}: {}", run.patch);
+            }
+        }
+    }
+}
