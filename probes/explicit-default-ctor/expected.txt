@@ -1,0 +1,30 @@
+c++17 plain_call clang++-19: returns 2
+c++17 plain_call g++-14: error: error: call of overloaded ‘k(<brace-enclosed initializer list>, int)’ is ambiguous
+c++17 sfi_bound.before clang++-19: returns 7
+c++17 sfi_bound.before g++-14: returns 7
+c++17 sfi_bound.after clang++-19: returns 7
+c++17 sfi_bound.after g++-14: returns 50
+c++20 plain_call clang++-19: returns 2
+c++20 plain_call g++-14: error: error: call of overloaded ‘k(<brace-enclosed initializer list>, int)’ is ambiguous
+c++20 requires_call clang++-19: returns 7
+c++20 requires_call g++-14: returns 50
+c++20 req_bound.before clang++-19: returns 7
+c++20 req_bound.before g++-14: returns 7
+c++20 req_bound.after clang++-19: returns 7
+c++20 req_bound.after g++-14: returns 50
+c++20 sfi_bound.before clang++-19: returns 7
+c++20 sfi_bound.before g++-14: returns 7
+c++20 sfi_bound.after clang++-19: returns 7
+c++20 sfi_bound.after g++-14: returns 50
+c++23 plain_call clang++-19: returns 2
+c++23 plain_call g++-14: error: error: call of overloaded ‘k(<brace-enclosed initializer list>, int)’ is ambiguous
+c++23 requires_call clang++-19: returns 7
+c++23 requires_call g++-14: returns 50
+c++23 req_bound.before clang++-19: returns 7
+c++23 req_bound.before g++-14: returns 7
+c++23 req_bound.after clang++-19: returns 7
+c++23 req_bound.after g++-14: returns 50
+c++23 sfi_bound.before clang++-19: returns 7
+c++23 sfi_bound.before g++-14: returns 7
+c++23 sfi_bound.after clang++-19: returns 7
+c++23 sfi_bound.after g++-14: returns 50
