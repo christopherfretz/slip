@@ -1,0 +1,1764 @@
+using-enum/outside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: rejected, published nothing
+      m.cpp: rq_unemitted, spell_rejected, verify_rejected
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      m.cpp: rq_unemitted, spell_rejected, verify_rejected
+  ordinary: verify_rejected, published nothing
+      round 1: spell_rejected 1
+      round 1: m4.rq.pin_none.no_unit_holder 1
+      round 1: rq_unemitted 1
+      round 2: m4.rq.pin_none.no_unit_holder 1
+      pins-explain.1: spell_rejected at bytes 88-97 of m.cpp: none=no_unit_holder spell=requal_not_namespace_member
+      m.cpp: spell_rejected
+      far.cpp: edit_set_refused:verify_rejected
+using-enum/outside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: rejected, published nothing
+      m.cpp: rq_unemitted, spell_rejected, verify_rejected
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      m.cpp: rq_unemitted, spell_rejected, verify_rejected
+  ordinary: verify_rejected, published nothing
+      round 1: spell_rejected 1
+      round 1: m4.rq.pin_none.no_unit_holder 1
+      round 1: rq_unemitted 1
+      round 2: m4.rq.pin_none.no_unit_holder 1
+      pins-explain.1: spell_rejected at bytes 88-97 of m.cpp: none=no_unit_holder spell=requal_not_namespace_member
+      m.cpp: spell_rejected
+      far.cpp: edit_set_refused:verify_rejected
+using-enum/inside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+using-enum/inside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+using-enum/none/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+using-enum/none/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+using-enum-unscoped/outside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +int use() { return int(acme::a); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +int use() { return int(acme::a); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +int use() { return int(acme::a); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+using-enum-unscoped/outside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +int use() { return int(acme::a); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +int use() { return int(acme::a); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +int use() { return int(acme::a); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+using-enum-unscoped/inside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+using-enum-unscoped/inside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+using-enum-unscoped/none/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+using-enum-unscoped/none/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::acme::N; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+using-enum-elsewhere/outside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: rejected, published nothing
+      m.cpp: rq_unemitted, spell_rejected, verify_rejected
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      m.cpp: rq_unemitted, spell_rejected, verify_rejected
+  ordinary: verify_rejected, published nothing
+      round 1: spell_rejected 1
+      round 1: m4.rq.pin_none.no_unit_holder 1
+      round 1: rq_unemitted 1
+      round 2: m4.rq.pin_none.no_unit_holder 1
+      pins-explain.1: spell_rejected at bytes 89-98 of m.cpp: none=no_unit_holder spell=requal_not_namespace_member
+      m.cpp: spell_rejected
+      far.cpp: edit_set_refused:verify_rejected
+using-enum-elsewhere/outside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: rejected, published nothing
+      m.cpp: rq_unemitted, spell_rejected, verify_rejected
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      m.cpp: rq_unemitted, spell_rejected, verify_rejected
+  ordinary: verify_rejected, published nothing
+      round 1: spell_rejected 1
+      round 1: m4.rq.pin_none.no_unit_holder 1
+      round 1: rq_unemitted 1
+      round 2: m4.rq.pin_none.no_unit_holder 1
+      pins-explain.1: spell_rejected at bytes 89-98 of m.cpp: none=no_unit_holder spell=requal_not_namespace_member
+      m.cpp: spell_rejected
+      far.cpp: edit_set_refused:verify_rejected
+using-enum-elsewhere/inside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::other::N; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::other::N; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::other::N; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+using-enum-elsewhere/inside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::other::N; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::other::N; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::other::N; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+using-enum-elsewhere/none/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::other::N; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::other::N; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::other::N; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+using-enum-elsewhere/none/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::other::N; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::other::N; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using enum ::other::N; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+scoped-enumerator/outside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: rejected, published nothing
+      m.cpp: rq_unemitted, spell_rejected, verify_rejected
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      m.cpp: rq_unemitted, spell_rejected, verify_rejected
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+      round 1: spell_rejected 1
+      round 1: rq_unemitted 1
+      pins-explain.1: spell_rejected at bytes 86-95 of m.cpp: none= spell=requal_not_namespace_member
+scoped-enumerator/outside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: rejected, published nothing
+      m.cpp: rq_unemitted, spell_rejected, verify_rejected
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      m.cpp: rq_unemitted, spell_rejected, verify_rejected
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+      round 1: spell_rejected 1
+      round 1: rq_unemitted 1
+      pins-explain.1: spell_rejected at bytes 86-95 of m.cpp: none= spell=requal_not_namespace_member
+scoped-enumerator/inside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::N::a; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::N::a; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::N::a; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+scoped-enumerator/inside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::N::a; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::N::a; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::N::a; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+scoped-enumerator/none/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::N::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::N::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::N::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+scoped-enumerator/none/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::N::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::N::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::N::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+enumerator-elsewhere/outside/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +int use() { return int(acme::a); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +int use() { return int(acme::a); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +int use() { return int(acme::a); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+enumerator-elsewhere/outside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +int use() { return int(acme::a); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +int use() { return int(acme::a); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +int use() { return int(acme::a); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+enumerator-elsewhere/outside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +int use() { return int(acme::a); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +int use() { return int(acme::a); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +int use() { return int(acme::a); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+enumerator-elsewhere/inside/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+enumerator-elsewhere/inside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+enumerator-elsewhere/inside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +namespace acme { inline int own() { return int(a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+enumerator-elsewhere/none/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+enumerator-elsewhere/none/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+enumerator-elsewhere/none/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::other::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+enumerator/outside/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify not_verified
+      removed legacy::<using ::acme::a>: no_pair
+      added acme::<using ::acme::a>: no_pair
+  engine: rejected, published nothing
+      m.cpp: verify_rejected
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      m.cpp: verify_rejected
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+enumerator/outside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify not_verified
+      removed legacy::<using ::acme::a>: no_pair
+      added acme::<using ::acme::a>: no_pair
+  engine: rejected, published nothing
+      m.cpp: verify_rejected
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      m.cpp: verify_rejected
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+enumerator/outside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify not_verified
+      removed legacy::<using ::acme::a>: no_pair
+      added acme::<using ::acme::a>: no_pair
+  engine: rejected, published nothing
+      m.cpp: verify_rejected
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      m.cpp: verify_rejected
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+enumerator/inside/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify not_verified
+      removed legacy::<using ::acme::a>: no_pair
+      added acme::<using ::acme::a>: no_pair
+  engine: rejected, published nothing
+      m.cpp: verify_rejected
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      m.cpp: verify_rejected
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+enumerator/inside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify not_verified
+      removed legacy::<using ::acme::a>: no_pair
+      added acme::<using ::acme::a>: no_pair
+  engine: rejected, published nothing
+      m.cpp: verify_rejected
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      m.cpp: verify_rejected
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+enumerator/inside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify not_verified
+      removed legacy::<using ::acme::a>: no_pair
+      added acme::<using ::acme::a>: no_pair
+  engine: rejected, published nothing
+      m.cpp: verify_rejected
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      m.cpp: verify_rejected
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+enumerator/none/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify not_verified
+      removed legacy::<using ::acme::a>: no_pair
+      added acme::<using ::acme::a>: no_pair
+  engine: rejected, published nothing
+      m.cpp: verify_rejected
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      m.cpp: verify_rejected
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+enumerator/none/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify not_verified
+      removed legacy::<using ::acme::a>: no_pair
+      added acme::<using ::acme::a>: no_pair
+  engine: rejected, published nothing
+      m.cpp: verify_rejected
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      m.cpp: verify_rejected
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+enumerator/none/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify not_verified
+      removed legacy::<using ::acme::a>: no_pair
+      added acme::<using ::acme::a>: no_pair
+  engine: rejected, published nothing
+      m.cpp: verify_rejected
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      m.cpp: verify_rejected
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+function/outside/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+function/outside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+function/outside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+function/inside/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a(); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a(); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a(); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+function/inside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a(); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a(); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a(); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+function/inside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a(); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a(); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a(); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+function/none/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+function/none/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+function/none/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+variable/outside/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+variable/outside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+variable/outside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+variable/inside/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+variable/inside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+variable/inside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+variable/none/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+variable/none/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+variable/none/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+type/outside/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a().v; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a().v; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a().v; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+type/outside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a().v; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a().v; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a().v; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+type/outside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a().v; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a().v; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +int use() { return acme::a().v; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+type/inside/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a().v; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a().v; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a().v; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+type/inside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a().v; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a().v; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a().v; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+type/inside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a().v; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a().v; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int own() { return a().v; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+type/none/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+type/none/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+type/none/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme { using ::acme::a; }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+plain-enumerator/outside/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+plain-enumerator/outside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+plain-enumerator/outside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+plain-enumerator/inside/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int own() { return int(::acme::a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int own() { return int(::acme::a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int own() { return int(::acme::a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+plain-enumerator/inside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int own() { return int(::acme::a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int own() { return int(::acme::a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int own() { return int(::acme::a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+plain-enumerator/inside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int own() { return int(::acme::a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int own() { return int(::acme::a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int own() { return int(::acme::a); } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+plain-enumerator/none/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+plain-enumerator/none/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+plain-enumerator/none/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+plain-variable/outside/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+plain-variable/outside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+plain-variable/outside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+plain-variable/inside/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int own() { return ::acme::a; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int own() { return ::acme::a; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int own() { return ::acme::a; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+plain-variable/inside/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int own() { return ::acme::a; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int own() { return ::acme::a; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int own() { return ::acme::a; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+plain-variable/inside/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int own() { return ::acme::a; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int own() { return ::acme::a; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int own() { return ::acme::a; } }
+      +int use() { return acme::own(); }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+plain-variable/none/c++17: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+plain-variable/none/c++20: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+plain-variable/none/c++23: source [7, 7, 7], image by hand [7, 7, 7], verify verified
+  engine: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ladders: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
+  ordinary: refusal_free, published [7, 7, 7]
+      +namespace acme { inline int other() { return 0; } }
+      +int far() { return acme::other(); }
+      +namespace acme {  }
+      +namespace acme { inline int same() { return 0; } }
+      +int main() { return use() + acme::same() + far(); }
