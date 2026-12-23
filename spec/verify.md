@@ -2717,11 +2717,12 @@ that holder must agree between the two images. A compiler builtin that
 reads the literal through a pointer (`__builtin_object_size`,
 `__builtin_strlen`) leaves a string site. It is accepted although its
 value changes when the call is evaluated at run time, or initializes a
-local `const` variable that is not `static`, or a `constinit` variable
-that is not `const`. As an enumerator, a case label, an array bound or
-the value of a `constexpr` variable, the changed value is a finding, in
-a template for each instantiation. In a template that no unit of the run
-instantiates it can be accepted, and is not listed. What reads the
+variable that is not `constexpr` and is not a `static` or
+namespace-scope `const` variable of integral or enumeration type that is
+neither `volatile` nor `thread_local`. As an enumerator, a case label,
+an array bound or the value of such a variable, the changed value is a
+finding, in a template for each instantiation. In a template that no
+unit of the run instantiates it can be accepted, and is not listed. What reads the
 literal's array itself (`sizeof`, a
 reference to the array, a template deducing `N`, an array initialised from
 it, a literal as a template argument) leaves no string site: the literal is then a
