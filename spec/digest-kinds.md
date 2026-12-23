@@ -8107,9 +8107,10 @@ its unit, or only in that of the operand unit. There the declaration has a
 - each such declaration it holds, if it is indeterminate;
 - each such declaration its stream did not meet, if it is determinate.
 
-A declaration that an instantiation made has none, because the unit of the
-pattern holds its text. Neither has one in a `static_assert` at namespace
-scope from the namespace's unit: the assertion's unit holds it.
+A declaration that an instantiation made has none unless the stream of its
+unit met it: the unit of the pattern holds its text. A declaration in a
+`static_assert` at namespace scope has none from the namespace's unit: the
+assertion's unit holds it.
 
 Its key: `KeyKind` `nominee` (§3.1), `Name` `local(n)` (§3.2), parent the
 unit's key, no discriminator. `n` counts the unit's nominee units from 0, first

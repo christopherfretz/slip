@@ -71,7 +71,8 @@ fn named(w: &mut Walk<'_>) -> Arc<Named> {
     out
 }
 
-/// Notes `d` for the unit whose own stream it is written into.
+/// Notes `d` for the unit whose own stream it is written into. The only other
+/// stream seen to come here numbers an owner, and its unit state is dropped.
 pub(crate) fn note(w: &mut Walk<'_>, d: DeclId) {
     if w.in_own_stream() && !w.unit.nominees.contains(&d) {
         w.unit.nominees.push(d);
@@ -92,7 +93,8 @@ pub(crate) fn note_unwritten(w: &mut Walk<'_>, t: DeclId) {
 /// The nominee units of `owner`, whose stream met `met`: for each
 /// declaration the digest of `owner` does not compare. That is every one of
 /// an indeterminate unit, and of a determinate one those in a closure that is
-/// in no stream, as one in a type is. None for what an instantiation made.
+/// in no stream, as one in a type is. A derived unit has none, and `met` alone
+/// can hold what an instantiation made.
 pub(crate) fn units(w: &mut Walk<'_>, owner: &Written, met: &[DeclId]) -> Vec<Written> {
     if owner.class == GroupClass::Derived {
         return Vec::new();

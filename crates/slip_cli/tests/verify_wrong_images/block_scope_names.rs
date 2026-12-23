@@ -774,6 +774,42 @@ fn a_block_scope_declaration_of_an_indeterminate_function_has_a_finding() {
     }
 }
 
+/// What an instantiation made of a declaration has no unit of its own where
+/// the unit of the pattern holds the text: neither in a derived function nor
+/// for a closure in a type.
+#[test]
+fn a_block_scope_declaration_an_instantiation_made_is_compared_in_the_pattern() {
+    let closure = "template<class T> void g() { using TT = decltype([] { # }); } \
+                   template void g<int>();";
+    let used = "template<class T> void g(int n) { int a[n]; # } inline void h() { g<int>(3); }";
+    for (tag, first, text, pattern, instance) in [
+        ("used", 0, used, "template <class> void llvm::w::g(int)", "llvm::w::g<int>(int)"),
+        ("closure", 1, closure, "template <class> void llvm::w::g()", "llvm::w::g<int>()"),
+    ] {
+        let program = |at: &str, named: &str| {
+            let text = text.replace('#', &format!("using namespace {named};"));
+            format!(
+                "namespace llvm {{ namespace {at} {{ int f(); }} namespace w {{ \
+                 namespace msys {{ int f(); }}\n{text}\n}} }}\n"
+            )
+        };
+        let tag = format!("instance-{tag}");
+        let nominee = |unit: &str| format!("{unit}::<using_directive 0>");
+        for standard in &STANDARDS[first..] {
+            let of = In { standard, ..CXX20 };
+            let (result, _) =
+                of.image(&tag, MOVES, &program("sys", "sys"), &program("msys", "msys"));
+            assert_eq!(definite(&result), [("changed", &*nominee(pattern))], "{tag}: {result:?}");
+            let of_instance = |(_, name): &&(String, String)| name.starts_with(instance);
+            assert!(result.findings.iter().any(|f| of_instance(&f)), "{tag}: {result:?}");
+            assert!(
+                result.findings.iter().all(|(_, name)| *name != nominee(instance)),
+                "{tag}: {result:?}"
+            );
+        }
+    }
+}
+
 /// A closure in a type, a template argument or a `noexcept` is in no stream
 /// that decides, and its declarations are compared beside the unit it is in.
 #[test]
