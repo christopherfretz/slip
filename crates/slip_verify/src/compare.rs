@@ -17,9 +17,9 @@ use slip_model::digests::{
 use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
-    Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, ChangedSite,
-    RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE,
-    SCOPED_STAYER, SiteKind, pattern_digest, set_payload_digest_checked,
+    Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING,
+    ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING,
+    SCOPED_RULE, SCOPED_STAYER, SiteKind, pattern_digest, set_payload_digest_checked,
 };
 use slip_model::transform::Ownership;
 use slip_model::verdict::{
@@ -305,6 +305,10 @@ pub struct RelaxedStats {
     pub patterns: u64,
     /// `verify.relaxed.strings`: accepted pairs with at least one changed string site.
     pub strings: u64,
+    /// Changed string sites accepted on Kiln's deferred pattern proof.
+    pub deferred_strings: u64,
+    /// Of those, how many had no concrete holder in this command.
+    pub unwitnessed_strings: u64,
     /// `verify.relaxed.refused`: pairs where both units had a `RelaxedUnit` yet
     /// step 2r did not accept them.
     pub refused: u64,
@@ -1133,14 +1137,17 @@ fn site_passes(
         // G-str holds for any edit with a claim on the edited name, with or
         // without a namespace rule (`m4-trusted-base-gaps.md` §4.2, §5.1;
         // WP-285): no step of its argument reads a rule.
-        SiteKind::String => {
+        SiteKind::String | SiteKind::DeferredString | SiteKind::UnwitnessedString => {
             if pre_s.marks.is_empty() || pre_s.marks != post_s.marks {
                 return None;
             }
             if !pre_s.marks.iter().all(|&c| (cx.claim_holds)(c)) {
                 return None;
             }
-            Some(SitePass::Changed(0))
+            if pre_s.kind == SiteKind::String {
+                return Some(SitePass::Changed(0));
+            }
+            Some(SitePass::Changed(CHANGED_STRING | if owned { CHANGED_OWNED } else { 0 }))
         }
     }
 }
@@ -1184,6 +1191,8 @@ fn try_step_2r(
     }
     let mut changed: Vec<ChangedSite> = Vec::new();
     let mut strings: u64 = 0;
+    let mut deferred = 0;
+    let mut unwitnessed = 0;
     let mut set_payloads: Vec<(Digest, Digest)> = Vec::new();
     let owned = cx
         .closed_world
@@ -1198,8 +1207,17 @@ fn try_step_2r(
             if let SitePass::Changed(flags) = differs {
                 changed.push(ChangedSite { index: idx as u64, rows: post_s.rows, flags });
             }
-        } else if matches!(differs, SitePass::Changed(_)) {
+        } else if let SitePass::Changed(flags) = differs {
             strings += 1;
+            // A literal its own stream decays needs no instantiation. One a
+            // pattern defers does: it is residue until some observer of the
+            // run shows a decay (§9.3).
+            if flags & CHANGED_STRING != 0 {
+                let rows = u64::from(pre_s.kind == SiteKind::DeferredString);
+                deferred += 1;
+                unwitnessed += 1 - rows;
+                changed.push(ChangedSite { index: idx as u64, rows, flags });
+            }
         }
     }
     let file = first_file(pk, |o| o.differs)
@@ -1213,11 +1231,14 @@ fn try_step_2r(
     let raw_name = if pre_u.name.is_empty() { &post_u.name } else { &pre_u.name };
     let name = clip_name(raw_name);
     stats.accepted += 1;
-    if !changed.is_empty() {
+    if changed.iter().any(|c| !c.is_string()) {
         stats.patterns += 1;
     }
     if strings > 0 {
+        // A later, refused site must not leave an acceptance note behind.
         stats.strings += 1;
+        stats.deferred_strings += deferred;
+        stats.unwitnessed_strings += unwitnessed;
     }
     Ok(Some(Accepted {
         class,
