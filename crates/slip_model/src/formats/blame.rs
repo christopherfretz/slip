@@ -343,7 +343,7 @@ pub(super) fn decode_lookup_records(
     b: &mut Blame,
     o: &mut Offsets,
 ) -> Result<()> {
-    b.lookup_records = dec_list(d, Some(&mut o.lookup_records), |d| Ok(d.uv()?))?;
+    b.lookup_records = dec_list(d, Some(&mut o.lookup_records), Decoder::uv)?;
     Ok(())
 }
 
