@@ -1,0 +1,25 @@
+3:27-3:28  type  'T' -> T@3:17 in=St::v@3:31
+3:24-3:26  nns  'St' -> St@2:27 in=St::v@3:31 routes=ord(::->St@2:27)
+3:31-3:32  redecl  'v' -> St::v@2:43 q=3:24 in=St::v@3:31
+3:36-3:37  expr  'n' -> n@1:12 in=St::v@3:31 routes=ord(::->n@1:12)
+3:47-3:48  type  'T' -> T@3:17 in=St::v@3:31
+4:42-4:43  type  'T' -> T@4:17 in=K::c@4:36
+4:39-4:41  nns  'St' -> St@2:27 in=K::c@4:36 routes=ord(::->St@2:27)
+4:46-4:47  expr  'v' -> (dependent) q=4:39 in=K::c@4:36 dep-lookup=type-member
+4:46-4:47  expr  'v' -> St<int>::v@2:43 spec=K<int>@4:27
+4:38-4:39  operator  '&' -> (dependent) in=K::c@4:36 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+4:38-4:39  operator  '&' -> (builtin) spec=K<int>@4:27 how=builtin routes=none
+6:34-6:35  template  'K' -> K@4:27 in=(anonymous)@6:41 routes=ord(::->K@4:27)
+9:22-9:27  expr  'touch' -> touch@5:5 in=static_assert@9:1 adl-ns=legacy@8:11 adl-cls=legacy::E@8:27 adl-bring=legacy@8:11<-legacy::E@8:27 routes=ord(::->touch@5:5)
+9:28-9:34  nns  'legacy' -> legacy@8:11 in=static_assert@9:1 routes=ord(::->legacy@8:11)
+9:36-9:37  type  'E' -> legacy::E@8:27 q=9:28 in=static_assert@9:1 routes=qual(legacy@8:11->legacy::E@8:27)
+11:11-11:13  nns  'St' -> St@2:27 in=b@11:6 routes=ord(::->St@2:27)
+11:21-11:22  expr  'v' -> St<long>::v@2:43 q=11:11 in=b@11:6
+12:11-12:13  nns  'St' -> St@2:27 in=a@12:6 routes=ord(::->St@2:27)
+12:20-12:21  expr  'v' -> St<int>::v@2:43 q=12:11 in=a@12:6
+13:16-13:17  template  'K' -> K@4:27 in=z@13:5 routes=ord(::->K@4:27)
+14:21-14:22  expr  'n' -> n@1:12 in=main@14:5 routes=ord(::->n@1:12)
+token-less  3:53  builtin-conversion -> (builtin) in=St::v@3:31 how=builtin
+token-less  4:38  builtin-conversion -> (builtin) in=K@4:27 spec=K<int>@4:27 how=builtin
+token-less  9:45  builtin-conversion -> (builtin) in=static_assert@9:1 how=builtin
+token-less  13:9  builtin-conversion -> (builtin) in=z@13:5 how=builtin
