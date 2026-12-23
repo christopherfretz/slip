@@ -554,13 +554,9 @@ fn wp611_an_initialiser_added_on_use() {
     for standard in ["c++17", "c++20", "c++23"] {
         for (what, class, row) in ADDED {
             // Every variable in one program: nothing stands against the twin.
-            let mut all = format!("{class}\n");
-            for (variable, _) in VARIABLES {
-                all.push_str(variable);
-                all.push('\n');
-            }
+            let variables = VARIABLES.map(|(variable, _)| variable).join("\n");
             let values = VARIABLES.map(|(_, value)| value).join(" == 7 && ");
-            all.push_str(&format!("int g() {{ return {values} == 7 ? 7 : 50; }}"));
+            let all = format!("{class}\n{variables}\nint g() {{ return {values} == 7 ? 7 : 50; }}");
             accepted(what, &moved(standard, what, &all, "k", (7, 7)));
             for (i, (variable, value)) in VARIABLES.into_iter().enumerate() {
                 // One variable is enough for the other two classes.

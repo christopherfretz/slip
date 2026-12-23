@@ -343,7 +343,10 @@ whose bodies are written more than once.
   for each name.
 
 Such a body is compared at every place that writes it, so a difference in it is unequal
-at least once and none is hidden. `digest.bodies.twice` counts the bodies written more often than there are
+at least once and none is hidden. A limit: `slip migrate run` charges a difference to the
+edit at its place, else to its unit if that unit moves, so it can hold a unit more when the
+second copy is in another moving unit and nothing is edited at the difference; no program
+with that was found. `digest.bodies.twice` counts the bodies written more often than there are
 declarations that hold them (Kiln gives an instantiation its pattern's
 expression where nothing in it depends on the arguments, so one expression
 can be the body of several declarations). It is no cause of anything: it is 0 over every

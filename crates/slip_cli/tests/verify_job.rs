@@ -999,18 +999,17 @@ fn r2_digests_that_differ_in_a_definition() {
     };
     let [tree, other] = ["7", "9"]
         .map(|init| Tree::new(&format!("r2-definition-{init}"), &[("a.cpp", &file(init))]));
-    let [o, p] = [tree.observer(), other.observer()];
-    let (mut m, n) = (tree.map(&o), other.map(&p));
-    assert_eq!(kind(&tree.verify(&o)), VerdictKind::Verified);
-    let differ = |a: &Shard, b: &Shard| {
-        let [a, b] = [a, b].map(|m| m.digests.as_ref().unwrap().groups.clone());
-        assert_eq!(a.len(), b.len());
-        a.iter().zip(&b).filter(|(a, b)| a.digest != b.digest).count()
-    };
-    assert_eq!(differ(&m, &n), 1, "the group of the variable's definition");
-    m.digests = n.digests;
-    tree.put_map(&o, &m);
-    let v = tree.verify(&o);
+    let observer = tree.observer();
+    let (mut map, newer) = (tree.map(&observer), other.map(&other.observer()));
+    assert_eq!(kind(&tree.verify(&observer)), VerdictKind::Verified);
+    let groups = |shard: &Shard| shard.digests.as_ref().unwrap().groups.clone();
+    let (left, right) = (groups(&map), groups(&newer));
+    assert_eq!(left.len(), right.len());
+    let differ = left.iter().zip(&right).filter(|(a, b)| a.digest != b.digest).count();
+    assert_eq!(differ, 1, "the group of the variable's definition");
+    map.digests = newer.digests;
+    tree.put_map(&observer, &map);
+    let v = tree.verify(&observer);
     assert_eq!(reason(&v), "pre-image: its digests are not those of the map shard");
     check_post_shard(&v);
 }
