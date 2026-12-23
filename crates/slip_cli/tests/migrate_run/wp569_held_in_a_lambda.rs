@@ -320,7 +320,7 @@ fn beside_unrelated(
     (run.stop().to_owned(), unpinned, run.lines)
 }
 
-/// What a held name gives that pins the declaration around it: all else moves.
+/// What a held name gives that pins the declaration around it: both functions move.
 fn only_the_holder_stays() -> (String, Option<u64>, Vec<String>) {
     let lines = [MOVED, "namespace acme { int elsewhere() { return 0; } }"];
     ("refusal_free".to_owned(), Some(0), lines.map(str::to_owned).to_vec())
@@ -330,7 +330,7 @@ const LAMBDA: &str = "[] { return DEPK(); }()";
 
 /// A declaration that holds a lambda Kiln's `closure_owner` gives to the
 /// namespace (`spec/landed/migrate/WP-569.md`, "Kiln names the namespace"). The
-/// name alone at `$` pins the declaration and all else moves. In a lambda it
+/// name alone at `$` pins the declaration and both functions move. In a lambda it
 /// pins nothing, and the run ends without an image, for the other translation
 /// unit too. The missing answer is the declaration, which Kiln does record as
 /// the written name's holder. Once `closure_owner` gives it, the lambda pins the
@@ -819,7 +819,7 @@ fn ladders_in_both_forms(tag: &str, body: &str, policy: &str, lines: &[&str]) ->
     })
 }
 
-/// A stated limit (`spec/landed/migrate/WP-569.md`): in the site ladders a tie
+/// Pinned here and named in `spec/landed/migrate/WP-569.md`: in the site ladders a tie
 /// says an end stays that the ladders do not keep, so verify accepts the unit,
 /// reports nothing and withholds the run (`not_verified`). The program, its image
 /// and the verdict are the same with the text in the function `make`. A lambda's
