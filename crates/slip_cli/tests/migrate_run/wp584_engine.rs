@@ -517,3 +517,35 @@ namespace legacy { int spare(){return 4;} }
     let expected = ["b.cpp", "m.cpp"].map(|main| (main.to_owned(), row("shared.h", lo)));
     assert_eq!(left, expected);
 }
+
+/// The plan moves `make(int)`, and the image keeps it, because a macro writes
+/// a using-declaration that names its type. The set that `legacy::make(t)`
+/// may name is read again for that image, so the call is refuted too. No pin
+/// and no withdrawal takes part.
+#[test]
+fn wp584_a_call_of_a_definition_that_stays_is_read_again() {
+    let main = "#define UE(x) using FE::x;
+namespace legacy {
+inline auto make(int = 0) { enum E { a = 7 }; return a; }
+inline int make(const char *) { return 50; }
+using FE = decltype(make());
+}
+namespace legacy { UE(a) }
+template <class T> auto u(T t) { return legacy::make(t); }
+namespace legacy { inline int g() { return a; } }
+int main() { return legacy::g() + u(0) - 7; }
+";
+    let policy = "stay legacy::FE\nstay legacy::a\nstay legacy::g\n";
+    let stays =
+        &["split: legacy::make(int)", "finding: Changed: all of m.cpp: legacy::make(const char *)"];
+    let then = Then { stop: "base_verified", stays, value: 7 };
+    let run = first_answer("c++23", &then, parts, |rounds, mark| {
+        let tag = format!("wp584-read-again-{mark}");
+        migrate_within(rounds, &tag, main, &[], policy, JUDGED, None)
+    });
+    assert!(run.patch.is_empty(), "{}", run.patch);
+    let [(_, rows)] = &rejected(&run.summary)[..] else { panic!("{:?}", run.summary) };
+    let call = main.find("legacy::make(t)").unwrap() as u64;
+    let binding: Vec<_> = rows.iter().filter(|(reason, _)| reason == "binding").collect();
+    assert_eq!(binding, [&("binding".to_owned(), vec![("m.cpp".to_owned(), call)])], "{rows:?}");
+}

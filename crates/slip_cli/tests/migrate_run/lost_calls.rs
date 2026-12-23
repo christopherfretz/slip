@@ -553,3 +553,17 @@ int main() { return __start_regset[0]; }
 ";
     attribute_order("section", ["long", template, main], 7);
 }
+
+/// KNOWN WRONG, not a wanted result (`spec/verify.md` section 8, names in
+/// strings the toolchain resolves). The assembler name of `wk` is the mangled
+/// name of `legacy::f`. The function moves, the string stays, and the linker
+/// leaves the weak symbol at zero instead of failing.
+#[test]
+fn known_wrong_a_weak_assembler_name_of_a_moved_function_binds_nothing() {
+    let main = "#include \"dep/dep.h\"
+namespace legacy { int f() { return 7; } }
+extern int wk() __asm__(\"_ZN6legacy1fEv\") __attribute__((weak));
+int main() { return wk ? wk() : 50; }
+";
+    wrong_value("weak-assembler-name", "#pragma once\n", main, 50);
+}
