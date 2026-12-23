@@ -2080,6 +2080,21 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    a `b` in another file), never removes `a` when `a ∈ Pg` (preserving
    C6), and adds `b` even when `a ∈ Pg` (matching C7). Steps 2 and 4 run
    on `Dp` and this `Dq`.
+1b. **A friend that an instantiation defines** (WP-631; `digest.md`
+   §2.1a). Every key that has a unit with flag bit 4 in `Dp` or in `Dq` is
+   one finding `side_effect_unplaced`, also when both images have the same
+   unit: where the friend is defined is not known, and a later use can
+   have another meaning in the other image. This step comes before step 1,
+   so the key has no `indeterminate` finding. No exemption prevents the
+   finding, step 2r does not see the key, and step 5 never accepts an
+   observer that has one, whatever file declares the friend, a read-only
+   one included.
+
+   One friend is one finding. If only one image has the friend at all, its
+   own key would give `removed` or `added` in step 2; the finding of this
+   step takes the place of that row, which is neither listed nor counted.
+   A `changed` row of the friend's own unit is another fact (its text
+   differs) and stays.
 2. **By key.** For each other key `k`, let `P(k)` and `Q(k)` be the
    multisets of digests of that key in `Dp` and `Dq`, and let
    `R(k) = P(k) − Q(k)` and `A(k) = Q(k) − P(k)` be their differences as
@@ -2967,7 +2982,8 @@ Per image, the pre-image first:
    - the units are strictly ascending by `(key, digest)` (`digest.md` §11)
      (`UnitsNotAscending`; this covers duplicates, and two units of one key
      and digest that differ only in flags);
-   - every unit's `flags` has no bit above bit 3 (`BadFlags`);
+   - every unit's `flags` has no bit above bit 4, and bit 4 only on an
+     indeterminate unit of the `tu` group (`BadFlags`);
    - `count` is the number of units (`CountMismatch`);
    - `indeterminate` is the number of units with the flag
      (`IndeterminateMismatch`);

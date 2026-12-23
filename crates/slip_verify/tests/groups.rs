@@ -87,9 +87,14 @@ fn class_for(rng: &mut Rng) -> GroupClass {
 
 /// The mark "emitted unreferenced" (WP-155) of a new unit: on every third
 /// derived key, from the key alone, so that the generator draws what it
-/// drew before the mark.
+/// drew before the mark. Every fifth `tu` key is a friend an instantiation
+/// defines (WP-631).
 fn marked(class: GroupClass, k: u64) -> u64 {
-    if class == GroupClass::Derived && k.is_multiple_of(3) { Unit::EMITTED } else { 0 }
+    match class {
+        GroupClass::Derived if k.is_multiple_of(3) => Unit::EMITTED,
+        GroupClass::Tu if k.is_multiple_of(5) => Unit::INDETERMINATE | Unit::INJECTED_FRIEND,
+        _ => 0,
+    }
 }
 
 fn base(rng: &mut Rng) -> Image {
@@ -201,6 +206,8 @@ fn edit(rng: &mut Rng, img: &mut Image, next_key: &mut u64, cov: &mut Coverage) 
                 GroupClass::Derived | GroupClass::Tu => GroupClass::Declared,
             };
             img[at].0 = class;
+            // Only a unit of the `tu` group is an injected friend's.
+            img[at].2.flags &= !Unit::INJECTED_FRIEND;
             img[at].1 = file_for(rng, class);
         }
     }
@@ -501,11 +508,7 @@ fn s4_1_through_groups_equals_over_all_units() {
     );
     eprintln!("groups.rs coverage: {msg}");
     assert!(cov.edits.iter().all(|&n| n > 500), "{msg}");
-    // No comparison gives a `side_effect_unplaced` finding yet.
-    let unplaced = kind_index(FindingKind::SideEffectUnplaced);
-    for (i, &n) in cov.findings.iter().enumerate() {
-        assert!(if i == unplaced { n == 0 } else { n > 50 }, "{msg}");
-    }
+    assert!(cov.findings.iter().all(|&n| n > 50), "{msg}");
     assert!(cov.equal > 1000 && cov.used > 500, "{msg}");
     assert!(cov.only_pre > 200 && cov.only_post > 200, "{msg}");
     assert!(cov.straddling > 200 && cov.indeterminate_unchanged > 200, "{msg}");

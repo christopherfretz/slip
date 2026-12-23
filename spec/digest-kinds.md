@@ -485,6 +485,8 @@ no other row takes it. Which key kind each `DeclKind` has is in §5.2.
 | 33 | `unresolved_if_exists` | the placeholder of a `using_if_exists` declaration whose name does not exist |
 | 34 | `substitution` | a substitution unit (digest §2.5, WP-267): what a committed key of Kiln's substitution table bound, read from its root; its parent is the unit of the key's template (a `PartialMatch` key: the partial specialisation), or the root for a sentinel |
 | 35 | `operands` | the operand unit (digest §2.4, §11.11): the operands written in a unit's holders of a written type; its parent is that unit |
+| 36 | reserved | unassigned here |
+| 37 | `injected_friend` | a friend that an instantiation defines (digest §2.1a); its parent is the friend's unit |
 
 ### 3.2 Name
 
@@ -507,6 +509,7 @@ no other row takes it. Which key kind each `DeclKind` has is in §5.2.
 | 15 | `parameter` | `uv`: the parameter's index (a default argument unit) |
 | 16 | `substitution` | `uv`: the key's kind `k` (1 `PartialMatch`; 2 `Satisfaction`; 3 `DefaultArg`; 4 `Alias`; 5 `Deduction`; 6 `NttpType`; 7 `BaseClause`; 8 `VarInit`; 9 `ConstexprBody`; 0 a sentinel, digest §2.5) |
 | 17 | `operands` | nothing (an operand unit, §11.11) |
+| 18 | `injected_friend` | nothing (a friend that an instantiation defines, digest §2.1a) |
 
 A class's constructors and destructor are named `constructor` and
 `destructor`, never by the class name: renaming the class changes their

@@ -1625,7 +1625,7 @@ fn collisions(
         let mut keys = HashSet::new();
         let mut with_unit = HashSet::new();
         for u in written {
-            if u.kind == KeyKind::Order || u.owner().is_some() {
+            if matches!(u.kind, KeyKind::Order | KeyKind::InjectedFriend) || u.owner().is_some() {
                 continue;
             }
             with_unit.insert(u.key);

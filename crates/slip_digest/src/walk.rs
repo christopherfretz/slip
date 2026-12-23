@@ -2061,6 +2061,7 @@ fn run_decided<R>(
     let mut order = crate::units::order_unit(&mut w);
     // Its operand unit: the ledger's (L0, `operands::order`).
     let order_operands = crate::operands::order(&mut w, &order);
+    let injected = crate::injected::units(&mut w, &written);
     // Free the ledger, operand type-scan cache, and presence masks once
     // `<order>`'s operand unit is finished, unless a caller (`trace.rs`)
     // keeps `w` for replay (WP-210).
@@ -2089,6 +2090,7 @@ fn run_decided<R>(
     }
     written.push(order);
     written.extend(order_operands);
+    written.extend(injected);
     if !w.rules.is_empty() {
         w.init_inclusions();
     }

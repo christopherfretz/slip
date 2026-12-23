@@ -553,7 +553,7 @@ fn check_groups(groups: &[&Group], post: bool) -> Result<(), CompareError> {
         if units.windows(2).any(|w| (w[0].key, w[0].digest) >= (w[1].key, w[1].digest)) {
             return Err(CompareError::UnitsNotAscending { class, file: file(), post });
         }
-        if units.iter().any(|u| u.flags & !Unit::FLAGS != 0) {
+        if units.iter().any(|u| !u.flags_allowed(class)) {
             return Err(CompareError::BadFlags { class, file: file(), post });
         }
         if u64::try_from(units.len()).ok() != Some(g.count) {
@@ -595,6 +595,8 @@ struct Occ<'a> {
     operand: bool,
     /// The unit records a failed or rejected substitution attempt (WP-318).
     substitution_attempt: bool,
+    /// The unit says an instantiation defines a friend (flag bit 4, WP-631).
+    injected_friend: bool,
     class: GroupClass,
     file: &'a [u8],
     /// The group's unit list is not the same in both of the images given
@@ -624,6 +626,7 @@ impl<'a> Multisets<'a> {
             emitted: u.is_emitted(),
             operand: u.is_operand(),
             substitution_attempt: u.is_substitution_attempt(),
+            injected_friend: u.is_injected_friend(),
             class,
             file,
             differs,
@@ -1283,13 +1286,23 @@ pub fn compare_groups_full(
     // ascending: step 3 does not count them.
     let mut step4: Vec<Digest> = Vec::new();
 
-    // §4 steps 1, 2, 2r and 4, over D.
+    // The keys of step 1b's findings, ascending.
+    let mut injected: Vec<Digest> = Vec::new();
+
+    // §4 steps 1b, 1, 2, 2r and 4, over D.
     runs(
         &before.declared,
         &after.declared,
         |o| o.key,
         |key, pk, qk| {
             if step2r_err.is_some() {
+                return;
+            }
+            // Step 1b: an instantiation defines this friend, in either image.
+            // No exemption, no step 2r and no tier admits it.
+            if pk.iter().chain(qk).any(|o| o.injected_friend) {
+                injected.push(key);
+                findings.push(indeterminate(FindingKind::SideEffectUnplaced, key, pk, qk));
                 return;
             }
             // Step 1: an indeterminate unit on either side; no exemption applies.
@@ -1364,6 +1377,15 @@ pub fn compare_groups_full(
     );
     if let Some(e) = step2r_err {
         return Err(e);
+    }
+
+    // Step 1b: a friend that only one image has is one finding, step 1b's.
+    if !injected.is_empty() {
+        findings.retain(|f| {
+            let one_sided = matches!(f.kind, FindingKind::Removed | FindingKind::Added);
+            let row = f.key.filter(|_| one_sided).map(|k| Key::injected_friend(k).id());
+            row.is_none_or(|k| injected.binary_search(&k).is_err())
+        });
     }
 
     // §4 step 3 and 2r, over V. No exemption applies to a derived key.
