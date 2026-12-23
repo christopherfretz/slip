@@ -320,9 +320,10 @@ struct Count {
     failed: Vec<Value>,
     /// How many failed for each kind of reason.
     classes: BTreeMap<String, u64>,
-    /// Read units in which an instantiated variable starts, also alone.
+    /// Read units in which an instantiated variable or function starts, also
+    /// alone.
     instantiated: u64,
-    /// Read units in which any variable starts.
+    /// Read units in which any variable or function starts.
     any: u64,
     levels: BTreeMap<Option<u32>, u64>,
     /// The C++ libraries that were read.
@@ -506,22 +507,28 @@ impl Count {
         let _ = writeln!(t, "\nWider readings, of the {parsed} units that were read:");
         let _ = writeln!(
             t,
-            "{:>9}  an instantiated variable starts, also if it is the only one: {}",
+            "{:>9}  an instantiated variable or function starts, also if it is the only one: {}",
             self.instantiated,
             share(self.instantiated, parsed)
         );
-        let _ = writeln!(t, "{:>9}  any variable starts: {}", self.any, share(self.any, parsed));
+        let _ = writeln!(
+            t,
+            "{:>9}  any variable or function starts: {}",
+            self.any,
+            share(self.any, parsed)
+        );
         let _ = writeln!(
             t,
             "\nWhat counts: the count follows the start-up rule that Slip is to have. A variable that\n\
-             is made from a template is taken as fixed only if the program demands it: `constexpr`,\n\
-             `constinit`, or a `const` integral or enumeration member with its value in the class.\n\
+             is made from a template is taken as fixed only if it is just zeroed or the program\n\
+             demands it: `constexpr`, `constinit`, or a `const` integral or enumeration member with\n\
+             its value in the class.\n\
              `int X<T>::m = 3;` outside the class counts as a start, although nothing may run for it.\n\
              For other variables the front end's word is taken, and no compiler is asked. So a start\n\
              that only one compiler has can be missing: g++ runs `double d = 1.0 / 0.0;` and a\n\
              constexpr loop of more than 262144 turns, clang runs `double d = __builtin_sqrt(2.0);`.\n\
-             Functions that run at start-up or exit because of their attribute (constructor,\n\
-             destructor) are not counted: a unit that starts only these \"would not be refused\"."
+             Functions with the attribute `constructor` or `destructor` count, except a member of a\n\
+             class template that has it only on its definition outside the class."
         );
     }
 

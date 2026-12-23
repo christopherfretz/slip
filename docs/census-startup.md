@@ -1,11 +1,11 @@
 # How many units the start-up rule would refuse
 
 `slip census start-up` counts the units of a compilation database that the start-up rule would refuse IF it were applied
-([the rule](../spec/landed/exec/WP-651.md)). It is not a verdict of any run. For one move it is no bound: units that the
-move does not reach make the count too high, a start-up that it adds makes it too low. The rule is the one that Slip is
-to have: a variable made from a template counts as fixed only if the program demands it (`constexpr`, `constinit`, or a
-`const` integral or enumeration member with its value in the class); `int X<T>::m = 3;` is a start. For others the
-front end's word is taken: a start that only g++ has (`1.0 / 0.0`) or only clang (`__builtin_sqrt(2.0)`) can be missing.
+([the rule](../spec/landed/exec/WP-651.md)). It is no verdict. For one move it is no bound: units that the move does not
+reach make the count too high, a start-up that it adds makes it too low. Slip is to have this rule: a variable made from
+a template is fixed only if just zeroed or if the program demands it (`constexpr`, `constinit`, a `const` integral or
+enumeration member with its value in the class). So `int X<T>::m = 3;` is a start, as is a `constructor` function. Else
+the front end's word is taken: a start of g++ only (`1.0 / 0.0`) or clang only (`__builtin_sqrt(2.0)`) can be missing.
 ```bash
 git clone --recurse-submodules https://github.com/christopherfretz/slip.git && cd slip && git rev-parse HEAD
 KILN_DEFAULT_GCC=/path/to/g++ cargo build --release -p slip_cli --bin slip

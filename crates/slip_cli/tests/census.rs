@@ -160,14 +160,17 @@ fn it_counts_the_units_that_the_rule_would_refuse() {
             "{summary}"
         );
         assert!(
-            summary.contains("2  an instantiated variable starts, also if it is the only one"),
+            summary.contains("2  an instantiated variable or function starts, also if"),
             "{summary}"
         );
-        assert!(summary.contains("3  any variable starts"), "{summary}");
-        for limit in ["rule that Slip is to have", "g++ runs `double d = 1.0 / 0.0;`"] {
+        assert!(summary.contains("3  any variable or function starts"), "{summary}");
+        for limit in [
+            "rule that Slip is to have",
+            "g++ runs `double d = 1.0 / 0.0;`",
+            "Functions with the attribute `constructor` or `destructor` count, except",
+        ] {
             assert!(summary.contains(limit), "{summary}");
         }
-        assert!(summary.contains("Functions that run at start-up or exit"), "{summary}");
         assert!(summary.contains("4  22\n"), "the default level: {summary}");
         // Where the newest GCC is not that of `g++`, the headers are doubted.
         let others = summary.replace("WARNING: the compiler of 4 units may", "");
@@ -179,6 +182,28 @@ fn it_counts_the_units_that_the_rule_would_refuse() {
         );
         assert_eq!(tree.rows("units.jsonl"), [row]);
         assert_eq!(files(&tree.root.join("src")), before, "nothing is written in the source");
+    }
+}
+
+/// `spec/landed/exec/WP-651.md` §2: the second start of a unit can be a
+/// function, a member with its constant outside the class counts, and one with
+/// it in the class does not.
+#[test]
+fn a_function_that_runs_by_itself_and_an_undeclared_constant_count() {
+    let marked = format!("{ALONE}__attribute__((constructor)) static void g(){{ f(); }}\n");
+    let class = |member: &str| {
+        format!(
+            "int f(); int a=f(); template<class T> struct C{{ {member} \
+             const int* p(){{ return &C<int>::m; }}\n"
+        )
+    };
+    let outside = class("static const int m; }; template<class T> const int C<T>::m=3;");
+    let inside = class("static const int m=3; }; template<class T> const int C<T>::m;");
+    for standard in ["c++20", "c++23"] {
+        for (text, refused) in [(&marked, 1), (&outside, 1), (&inside, 0)] {
+            let summary = Tree::new("rule", &[("g++", standard, text)]).count(&[]);
+            assert_eq!(numbers(&summary), [1, refused, 1 - refused, 0], "{text}\n{summary}");
+        }
     }
 }
 
