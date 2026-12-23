@@ -2593,6 +2593,8 @@ mod wp571_judge;
 mod wp571_split;
 #[path = "migrate_run/wp584_control.rs"]
 mod wp584_control;
+#[path = "migrate_run/wp584_operators.rs"]
+mod wp584_operators;
 #[path = "migrate_run/wp584_programs.rs"]
 mod wp584_programs;
 
