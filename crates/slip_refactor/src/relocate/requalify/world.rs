@@ -693,8 +693,14 @@ impl<'u> World<'u> {
     /// declaration. Such a closure belongs to namespace or class scope
     /// ([expr.prim.lambda.closure]/2) while its text, and every name written in it,
     /// is the declaration's. Any other declaration: Kiln's lexical context.
-    fn text_ctx(&self, x: DeclId) -> Option<DeclId> {
+    pub(super) fn text_ctx(&self, x: DeclId) -> Option<DeclId> {
         super::super::holder::closure_text_ctx(self.ast, &mut self.holders.borrow_mut(), x)
+    }
+
+    /// The unit whose text holds declaration `d`
+    /// ([`text_unit`](super::super::holder::text_unit)).
+    pub(super) fn text_unit(&self, keys: &Keys<'_>, d: DeclId) -> Option<DeclId> {
+        super::super::holder::text_unit(self.ast, keys, &mut self.holders.borrow_mut(), d)
     }
 
     /// The root opening whose plan places `d`: the one on the lexical chain of the
