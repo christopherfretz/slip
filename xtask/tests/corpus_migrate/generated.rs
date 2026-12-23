@@ -550,8 +550,9 @@ fi
 /// WP-586 §2-§4: a target without tests that inherits its list, and one with two
 /// test binaries and no `closure_targets`, each with a read-only generated header
 /// beside the owned ones. The build writes none of the owned files, whatever
-/// makes them, and every compile reads the migrated ones, however it is spelled:
-/// the tests say so. The same with g++ for the migrated side.
+/// makes them, and every compile that opens a file at its owned path, also by
+/// another name for that path, reads the frozen bytes: the tests say so. §5 has
+/// the exceptions. The same with g++ for the migrated side.
 fn a_target_with_generated_files_migrates_and_builds_them(corpus: &RealCorpus) {
     for target in ["own.child", "own.tests", "own.gxx"] {
         let (r, transcript) = corpus.run(target);

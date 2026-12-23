@@ -191,6 +191,31 @@ impl Migrated {
         self.build(&self.run(), |b| b.build("tiny", &BTreeSet::new()))
             .expect_err("the build passed")
     }
+
+    /// Runs the build with a test's own `rules`: it passes, and each object, which
+    /// holds the value of `MADE` that its compile read, has the one given.
+    #[track_caller]
+    fn passes_with_objects(&self, rules: &str, objects: &[(&str, &str)]) {
+        self.write("src/extra.mk", rules);
+        self.write(
+            "src/v.cpp",
+            "#include \"made.inc\"\n#define TEXT(x) #x\n#define SHOW(x) TEXT(x)\n\
+             extern const char got[] = \"is \" SHOW(MADE);\n",
+        );
+        self.build(&self.run(), |builds| {
+            for (object, expected) in objects {
+                let built = builds.build(object, &BTreeSet::new())?;
+                assert!(built.ok, "{object}: {:?}", built.failures);
+                let bytes = fs::read(self.side.file("build").join(object)).unwrap();
+                assert!(
+                    bytes.windows(expected.len()).any(|w| w == expected.as_bytes()),
+                    "{object} has not the value `{expected}`"
+                );
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
 }
 
 #[track_caller]
@@ -327,30 +352,54 @@ fn known_limit_a_directory_moved_away_and_back_is_not_seen() {
             ),
         );
     }
-    m.write("src/extra.mk", &rules);
-    m.write(
-        "src/v.cpp",
-        "#include \"made.inc\"\n#define TEXT(x) #x\n#define SHOW(x) TEXT(x)\n\
-         extern const char got[] = \"is \" SHOW(MADE);\n",
+    m.passes_with_objects(
+        &rules,
+        &[
+            ("clang++-19.plain.o", "is 2"),
+            ("clang++-19.dir.o", "is \"other\""),
+            ("clang++-19.link.o", "is \"other\""),
+            ("g++.plain.o", "is 2"),
+            ("g++.dir.o", "is \"other\""),
+            ("g++.link.o", "is \"other\""),
+        ],
     );
-    m.build(&m.run(), |builds| {
-        for cc in ["clang++-19", "g++"] {
-            for (how, expected) in
-                [("plain", "is 2"), ("dir", "is \"other\""), ("link", "is \"other\"")]
-            {
-                let object = format!("{cc}.{how}.o");
-                let built = builds.build(&object, &BTreeSet::new())?;
-                assert!(built.ok, "{object}: {:?}", built.failures);
-                let bytes = fs::read(m.side.file("build").join(&object)).unwrap();
-                assert!(
-                    bytes.windows(expected.len()).any(|w| w == expected.as_bytes()),
-                    "{object} has not the value `{expected}`"
-                );
-            }
-        }
-        Ok(())
-    })
-    .unwrap();
+}
+
+/// WP-586 §5, the other known limit of the ledger: an option that leads the
+/// OWNED name to another file is not seen, and options are not refused. The
+/// object has the other value.
+#[test]
+fn known_limit_an_option_over_the_owned_name_is_not_seen() {
+    let options = [
+        ("plain.o", ""),
+        ("ivfs.o", "-ivfsoverlay other.json"),
+        ("vfs.o", "-vfsoverlay other.json"),
+        ("cc1.o", "-Xclang -ivfsoverlay -Xclang other.json"),
+        ("remap.o", "-Xclang -remap-file -Xclang 'include/made.inc;other.inc'"),
+    ];
+    let mut rules = "other:\n\techo '#define MADE 3' > other.inc\n\techo '{\"version\": 0, \
+                     \"roots\": [{\"type\": \"file\", \"name\": \"$(CURDIR)/include/made.inc\", \
+                     \"external-contents\": \"$(CURDIR)/other.inc\"}]}' > other.json\n"
+        .to_owned();
+    for (object, option) in options {
+        let _ = std::fmt::Write::write_fmt(
+            &mut rules,
+            format_args!(
+                "{object}: other\n\tclang++-19 {option} -I$(CURDIR)/include -Iinclude \
+                 -c ../src/v.cpp -o $@\n"
+            ),
+        );
+    }
+    Migrated::new().passes_with_objects(
+        &rules,
+        &[
+            ("plain.o", "is 2"),
+            ("ivfs.o", "is 3"),
+            ("vfs.o", "is 3"),
+            ("cc1.o", "is 3"),
+            ("remap.o", "is 3"),
+        ],
+    );
 }
 
 /// WP-586 §3: the ledger is checked after each kind of step, and the error names
@@ -413,6 +462,65 @@ fn a_step_starts_in_a_later_tick_than_the_ledger_s_newest_entry() {
             })
             .unwrap();
     }
+}
+
+/// WP-586 §3: the clock is past the newest of all entries, not of one of them.
+#[test]
+fn a_step_waits_for_the_newest_of_several_entries() {
+    let m = Migrated::new();
+    let run = m.run();
+    let _reaper = m.reaper(&run);
+    let mut frozen = m.prepare(&run).unwrap().frozen.unwrap();
+    let names: Vec<String> = frozen.files.keys().cloned().collect();
+    assert!(names.len() > 1, "{names:?}");
+    for name in &names {
+        frozen.put(&m.side, name, SystemTime::now()).unwrap();
+    }
+    for name in &names {
+        let (s, ns) = frozen.clock.now().unwrap().ctime;
+        let ahead = ns + 50_000_000;
+        let ahead = (s + ahead / 1_000_000_000, ahead % 1_000_000_000);
+        let entry = &mut frozen.ledger.entries.get_mut(name).unwrap().0.ctime;
+        let real = std::mem::replace(entry, ahead);
+        let mut began = None;
+        // The entry is not the file's any more, so the step ends in an error.
+        let error = frozen
+            .step(&m.side, "a step", || {
+                began = Some(frozen.clock.now()?.ctime);
+                Ok(())
+            })
+            .unwrap_err();
+        assert_part(&error, &format!("frozen-changed: {name} (ctime)"));
+        assert!(began.unwrap() > ahead, "{name}: {began:?} {ahead:?}");
+        frozen.ledger.entries.get_mut(name).unwrap().0.ctime = real;
+    }
+}
+
+/// WP-586 §3: a frozen file that cannot be looked at is not one that is as it was.
+#[test]
+fn a_frozen_file_behind_a_link_to_itself_is_an_error() {
+    let m = Migrated::new();
+    m.write("src/extra.mk", "t:\n\tmv include k && ln -s include include\n");
+    let error = m.build(&m.run(), |b| b.build("t", &BTreeSet::new())).map(|b| b.ok).unwrap_err();
+    assert_part(&error, "frozen-changed: ");
+    assert_part(&error, "build/include/made.inc (");
+    assert_part(&error, "(found after the build of t)");
+}
+
+/// WP-586 §3: a tool that a later build makes again runs its generator again.
+#[test]
+fn a_tool_built_again_runs_its_generator_and_fails() {
+    let m = Migrated::new();
+    m.write("src/extra.mk", "late: age\n\t$(MAKE) tiny\nage:\n\trm tool\n");
+    let error = m
+        .build(&m.run(), |b| {
+            assert!(b.build("tiny", &BTreeSet::new())?.ok);
+            b.build("late", &BTreeSet::new())
+        })
+        .map(|b| b.ok)
+        .unwrap_err();
+    assert_part(&error, "frozen-changed: build/include/made.inc (");
+    assert_part(&error, "(found after the build of late)");
 }
 
 /// WP-586 §3: a wrong `generated_stages` ends in an error, never in a build of

@@ -3,7 +3,8 @@
 //! The build has rules that write those files, from generators the migration
 //! does not touch. The judge compiles the migrated copies instead: they lie at
 //! the owned paths themselves from before the first `make` to after the last
-//! step, so that every compile reads them, however it is spelled.
+//! step, so that every compile that opens a file at its owned path reads the
+//! frozen bytes; §5 has the exceptions.
 //!
 //! The [`Ledger`] is what proves it. After every step each file must be the one
 //! the harness put there, untouched. That make leaves the rules of these files
