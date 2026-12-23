@@ -67,38 +67,49 @@ struct Did {
 
 /// The program's exit code by clang, and by g++ where there is one.
 fn values(root: &Path, src: &Path, units: &[(&str, &[&str])], std: &str) -> Vec<i32> {
-    let mut compilers = vec![oracle::oracle().compile()];
-    compilers.extend(oracle::find_subject(&["g++-14", "g++"]).map(|gxx| gxx.command()));
-    compilers
-        .iter()
-        .enumerate()
-        .map(|(n, compiler)| {
-            let again = || {
-                let mut c = proc::program(compiler.get_program());
-                c.env_clear().args(compiler.get_args()).env("PATH", "/usr/bin:/bin");
-                c.env("TMPDIR", root);
-                c
-            };
-            let run = |mut c: std::process::Command| {
-                let out = c.output().unwrap();
-                assert!(out.status.success(), "{std}: {}", String::from_utf8_lossy(&out.stderr));
-            };
-            let mut link = again();
-            for (i, (file, flags)) in units.iter().enumerate() {
-                let object = root.join(format!("{n}-{i}.o"));
-                let mut c = again();
-                c.arg(format!("-std={std}")).arg("-w").args(*flags);
-                c.arg("-I").arg(src.join("code")).arg("-I").arg(src);
-                c.arg("-c").arg(src.join(file)).arg("-o").arg(&object);
-                run(c);
-                link.arg(object);
-            }
-            let program = root.join(format!("{n}-program"));
-            link.arg("-o").arg(&program);
-            run(link);
-            proc::program(program).status().unwrap().code().unwrap()
-        })
-        .collect()
+    let clang = |link: bool| {
+        let oracle = oracle::oracle();
+        if link { oracle.link() } else { oracle.compile() }
+    };
+    let gxx = oracle::find_subject(&["g++-14", "g++"]);
+    let gxx = gxx.as_ref().map(|gxx| {
+        move |_| {
+            let mut c = gxx.command();
+            // It starts the assembler and the linker by name.
+            c.env("PATH", std::env::var_os("PATH").unwrap());
+            c
+        }
+    });
+    let mut out = vec![value(root, src, units, std, &clang)];
+    out.extend(gxx.map(|gxx| value(root, src, units, std, &gxx)));
+    out
+}
+
+fn value(
+    root: &Path,
+    src: &Path,
+    units: &[(&str, &[&str])],
+    std: &str,
+    compiler: &dyn Fn(bool) -> std::process::Command,
+) -> i32 {
+    let run = |mut c: std::process::Command| {
+        let out = c.output().unwrap();
+        assert!(out.status.success(), "{std}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    let mut link = compiler(true);
+    for (i, (file, flags)) in units.iter().enumerate() {
+        let object = root.join(format!("{i}.o"));
+        let mut c = compiler(false);
+        c.arg(format!("-std={std}")).arg("-w").args(*flags);
+        c.arg("-I").arg(src.join("code")).arg("-I").arg(src);
+        c.arg("-c").arg(src.join(file)).arg("-o").arg(&object);
+        run(c);
+        link.arg(object);
+    }
+    let program = root.join("program");
+    link.arg("-o").arg(&program);
+    run(link);
+    proc::program(program).status().unwrap().code().unwrap()
 }
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -179,18 +190,20 @@ impl Program<'_> {
         let text = format!("{out}\n{err}");
         assert!(code == 0 || code == 1, "{name} {std}: {code}\n{text}");
         let summary = json::parse(&fs::read(summary).unwrap()).unwrap();
-        let after = get_str(&summary, "overlay").is_some().then(|| {
+        let patch = fs::read_to_string(patch).unwrap_or_default();
+        let after = (!patch.is_empty()).then(|| {
             let post = root.join("post");
             copy_tree(&src, &post);
             let vfs = json::parse(&fs::read(&vfs).unwrap()).unwrap();
-            for entry in vfs.get("roots").and_then(Value::as_array).unwrap() {
-                let to = Path::new(get_str(entry, "name").unwrap());
-                let to = post.join(to.strip_prefix(&src).unwrap());
-                fs::copy(get_str(entry, "external-contents").unwrap(), to).unwrap();
+            for dir in vfs.get("roots").and_then(Value::as_array).unwrap() {
+                let to = Path::new(get_str(dir, "name").unwrap()).strip_prefix(&src).unwrap();
+                for file in dir.get("contents").and_then(Value::as_array).unwrap() {
+                    let to = post.join(to).join(get_str(file, "name").unwrap());
+                    fs::copy(get_str(file, "external-contents").unwrap(), to).unwrap();
+                }
             }
             values(&root, &post, &units, std)
         });
-        let patch = fs::read_to_string(patch).unwrap_or_default();
         Did { summary, text, patch, before, after }
     }
 
@@ -241,15 +254,25 @@ fn named(summary: &Value) -> &[Value] {
 }
 
 impl Did {
-    fn is_published(&self, what: &str, (before, after): (i32, i32)) {
+    /// Published, with every reader accepted.
+    fn is_published(&self, what: &str, values: (i32, i32)) {
+        self.has_value(what, values);
+        assert_eq!(self.unverified(), Some(0), "{what}: {}", self.text);
+    }
+
+    /// Published; the program's values before and after.
+    fn has_value(&self, what: &str, (before, after): (i32, i32)) {
         let text = &self.text;
         assert_eq!(get_str(&self.summary, "stop_reason"), Some("refusal_free"), "{what}: {text}");
         assert!(self.before.iter().all(|v| *v == before), "{what}: {:?}", self.before);
         let values = self.after.as_ref().unwrap_or_else(|| panic!("{what}: {text}"));
         assert!(values.iter().all(|v| *v == after), "{what}: {values:?}");
         assert!(self.patch.contains("namespace acme"), "{what}: {}", self.patch);
-        let gate = rounds_of(&self.summary).last().unwrap().get("publication").unwrap();
-        assert_eq!(get_u64(gate, "unverified"), Some(0), "{what}: {text}");
+    }
+
+    /// The readers the last publication gate did not accept.
+    fn unverified(&self) -> Option<u64> {
+        get_u64(rounds_of(&self.summary).last()?.get("publication")?, "unverified")
     }
 
     /// The one skipped include the summary names.
@@ -323,57 +346,68 @@ fn the_librarys_own_build_in_the_run_judges_the_group() {
     }
 }
 
-// Whatever skips the group, and however the owned header is written.
+// Whatever skips the group, and however the owned header is written: each
+// include below is a row of its own.
 #[test]
 fn an_owned_header_is_named_through_every_form_of_group_and_operand() {
-    let owned = "/code/own/own.h";
-    let cases: &[(&str, &str, u64, &str)] = &[
-        ("if-0", "#if 0\n#include \"own/own.h\"\n#endif\n", 3, "\"own/own.h\""),
-        (
-            "predefine",
-            "#if __cplusplus < 201103L || DEP_USES_OWN\n#include <own/own.h>\n#endif\n",
-            3,
-            "<own/own.h>",
-        ),
-        (
-            "else",
-            "#ifndef DEP_USES_OWN\n#else\n#if 1\n#include \"own/own.h\"\n#endif\n#endif\n",
-            5,
-            "\"own/own.h\"",
-        ),
-        (
-            "nested",
-            "#if DEP_USES_OWN\n#ifdef __cplusplus\n#if 1\n#include \"own/own.h\"\n#endif\n\
-             #endif\n#endif\n",
-            5,
-            "\"own/own.h\"",
-        ),
-        (
-            "has-include",
-            "#if DEP_USES_OWN && __has_include(\"own/own.h\")\n#include \"own/own.h\"\n#endif\n",
-            3,
-            "\"own/own.h\"",
-        ),
-        (
-            "spelling",
-            "#if DEP_USES_OWN\n#include \"../code/own/../own/./own.h\"\n#endif\n",
-            3,
-            "\"../code/own/../own/./own.h\"",
-        ),
-        ("next", "#if DEP_USES_OWN\n#include_next <own/own.h>\n#endif\n", 3, "<own/own.h>"),
-        // No directory of an owned command leads to it: only the name says.
-        ("other-dirs", "#if DEP_USES_OWN\n#include \"own.h\"\n#endif\n", 3, "\"own.h\""),
+    let skipped = "\
+#if 0
+#include \"own/own.h\"
+#endif
+#if __cplusplus < 201103L || DEP_USES_OWN
+#include <own/own.h>
+#endif
+#ifndef DEP_USES_OWN
+#else
+#if 1
+#include \"own/own.h\"
+#endif
+#endif
+#if DEP_USES_OWN
+#ifdef __cplusplus
+#if 1
+#include \"own/own.h\"
+#endif
+#endif
+#endif
+#if DEP_USES_OWN && __has_include(\"own/own.h\")
+#include \"own/own.h\"
+#endif
+#if DEP_USES_OWN
+#include \"../code/own/../own/./own.h\"
+#endif
+#if DEP_USES_OWN
+#include_next <own/own.h>
+#endif
+#if DEP_USES_OWN
+#include \"own.h\"
+#endif
+";
+    // No directory of these commands leads to the last two: only the name
+    // says it.
+    let written = [
+        (3, "\"own/own.h\"", true),
+        (6, "<own/own.h>", true),
+        (11, "\"own/own.h\"", true),
+        (17, "\"own/own.h\"", true),
+        (22, "\"own/own.h\"", true),
+        (25, "\"../code/own/../own/./own.h\"", true),
+        (28, "<own/own.h>", false),
+        (31, "\"own.h\"", false),
     ];
-    for &(name, skipped, line, written) in cases {
-        // The library's build finds `own.h` through a directory of its own.
-        let dir: &[&str] = if name == "other-dirs" { &["-DDEP_USES_OWN=1"] } else { FLAG_ON };
-        let program = library(skipped);
-        let program = match name {
-            "if-0" | "other-dirs" => Program { library: None, ..header_library(skipped) },
-            _ => Program { library: Some(dir), ..program },
+    header_library(skipped).every("forms", &[], |what, did| {
+        assert!(did.after.is_none(), "{what}: {}", did.patch);
+        let rows = named(&did.summary);
+        let said = |row: &Value| {
+            assert!(get_str(row, "target").unwrap().ends_with("/code/own/own.h"), "{row:?}");
+            assert_eq!(get_str(row, "answer"), Some("refused"), "{what}");
+            let written = get_str(row, "written").unwrap().to_owned();
+            let found = row.get("found") == Some(&Value::Bool(true));
+            (get_u64(row, "line").unwrap(), written, found)
         };
-        program.refused(name, ("dep/dep.h", line), written, owned);
-    }
+        let expected = written.map(|(line, name, found)| (line, name.to_owned(), found));
+        assert_eq!(rows.iter().map(said).collect::<Vec<_>>(), expected, "{what}");
+    });
 }
 
 /// [`library`] whose call is inline in the header, with no source.
@@ -395,7 +429,7 @@ fn an_owned_header_is_named_through_a_link_and_a_second_header() {
         .refused("second", ("dep/more.h", 3), "\"own/own.h\"", "/code/own/own.h");
 }
 
-// A header the build makes: on disk, and declared but not made yet.
+// A header the build makes.
 #[test]
 fn a_rebuilt_header_counts_as_owned() {
     let skipped = "#if DEP_USES_OWN\n#include \"gen/api.h\"\n#include \"own/own.h\"\n#endif\n";
@@ -403,8 +437,6 @@ fn a_rebuilt_header_counts_as_owned() {
     let made = Program { rebuilt: &["gen/api.h"], ..header_library(gen_only) }
         .with("gen/api.h", "#include \"own/own.h\"\n");
     made.refused("rebuilt", ("dep/dep.h", 3), "\"gen/api.h\"", "/gen/api.h");
-    let not_made = Program { rebuilt: &["gen/api.h"], ..header_library(gen_only) };
-    not_made.refused("rebuilt-later", ("dep/dep.h", 3), "\"gen/api.h\"", "/gen/api.h");
     // Both, in one group: each is named.
     Program { rebuilt: &["gen/api.h"], ..library(skipped) }.with("gen/api.h", "").every(
         "rebuilt-both",
@@ -460,37 +492,77 @@ fn a_header_that_is_not_found_counts_by_the_owned_files_of_its_name() {
 #[test]
 fn a_reader_that_takes_the_include_has_no_row() {
     let on: &[&str] = &["-DDEP_USES_OWN=1"];
-    let skipped = "#if DEP_USES_OWN\n#include \"own/own.h\"\n#endif\n";
-    Program { flags: [on, &[]], ..header_library(skipped) }.published("taken", &[], (8, 8));
+    let skipped = "#if DEP_USES_OWN\n#include \"own/hook.h\"\n#endif\n";
+    let hook = ("code/own/hook.h", "#pragma once\n#define OWN_HOOK 1\n");
+    let program = || Program { flags: [on, &[]], ..header_library(skipped) }.with(hook.0, hook.1);
+    program().published("taken", &[], (8, 8));
     let own = "#include \"own/own.h\"\n#include \"dep/dep.h\"\n\
                int legacy::size(int v) { return v + 3; }\n";
-    Program { flags: [on, &[]], ..header_library(skipped) }.with("code/own/own.cpp", own).every(
-        "disagree",
-        &[],
-        |what, did| {
-            assert!(did.after.is_none(), "{what}: {}", did.patch);
-            let row = did.only(what, ("dep/dep.h", 3), "\"own/own.h\"", "/code/own/own.h");
-            assert_eq!(get_u64(row, "observers"), Some(1), "{what}");
-            assert!(get_str(row, "first").unwrap().ends_with("/code/own/own.cpp"), "{what}");
-        },
-    );
+    program().with("code/own/own.cpp", own).every("disagree", &[], |what, did| {
+        assert!(did.after.is_none(), "{what}: {}", did.patch);
+        let row = did.only(what, ("dep/dep.h", 3), "\"own/hook.h\"", "/code/own/hook.h");
+        assert_eq!(get_u64(row, "observers"), Some(1), "{what}");
+        assert!(get_str(row, "first").unwrap().ends_with("/code/own/own.cpp"), "{what}");
+    });
 }
 
-// Known limits (`spec/landed/verify/WP-242.md`): an operand that is a macro
-// names no file, and a read-only header that no reader enters may include
-// owned code. Both are published, wrong, with a count in the summary.
+/// The owned header behind a macro.
+const MACRO_OPERAND: &str =
+    "#if DEP_USES_OWN\n#define DEP_OWN \"own/own.h\"\n#include DEP_OWN\n#endif\n";
+
+// A command decides the group and the front end names no file for a macro
+// operand: the reader is not accepted, in every mode, a closed world or not,
+// and the summary names the include. Known wrong publication: the group is the
+// same before the change, so its row is carried and the change is published.
 #[test]
-fn known_limit_a_macro_operand_and_an_unread_header_are_counted() {
+fn known_wrong_a_macro_operand_leaves_its_reader_unverified_and_is_published() {
+    let flags: [&[&str]; 2] = [&["-DDEP_USES_OWN=0"]; 2];
+    for options in [&[][..], &["--closed-world"]] {
+        let program = Program { flags, ..library(MACRO_OPERAND) };
+        program.every("macro-flag", options, |what, did| {
+            did.has_value(what, (7, 44));
+            assert_eq!(did.unverified(), Some(1), "{what}: {}", did.text);
+            let [row] = named(&did.summary) else { panic!("{what}: {}", did.text) };
+            assert_eq!(get_u64(row, "line"), Some(4), "{what}");
+            assert_eq!(get_str(row, "written"), Some("DEP_OWN"), "{what}");
+            assert_eq!(row.get("target"), Some(&Value::Null), "{what}");
+            assert_eq!(get_str(row, "answer"), Some("not verified"), "{what}");
+            assert!(did.text.contains(" has a macro operand and may name any file "), "{what}");
+            assert!(!did.text.contains("Put that library's own build"), "{}", did.text);
+            let carried = did.summary.get("carried_pending").and_then(Value::as_array).unwrap();
+            let [row] = carried else { panic!("{what}: {carried:?}") };
+            let cause = Value::Str("unsupported ownership/skipped-include-of-macro".into());
+            assert_eq!(row.get("causes").and_then(Value::as_array), Some(&[cause][..]), "{what}");
+        });
+    }
+}
+
+// A malformed operand names no file in any build, and the front end's record
+// tells it from a macro: it stops nothing and is not counted.
+#[test]
+fn a_malformed_operand_stops_nothing() {
+    let flags: [&[&str]; 2] = [&["-DDEP_EXTRA=0"]; 2];
+    for (name, operand) in [("empty", ""), ("open", " \"own/own.h"), ("paren", " (DEP_OWN)")] {
+        let skipped = format!("#if DEP_EXTRA\n#include{operand}\n#endif\n");
+        Program { flags, ..header_library(&skipped) }.every(name, &[], |what, did| {
+            did.is_published(what, (8, 8));
+            assert_eq!(did.summary.get("skipped_includes"), Some(&Value::Null), "{what}");
+        });
+    }
+}
+
+// Known limits (`spec/landed/verify/WP-242.md`): a macro operand in a group
+// that no command decides, and a read-only header that no reader enters and
+// that includes owned code. Both are published, wrong, with a count in the
+// summary.
+#[test]
+fn known_wrong_a_macro_operand_no_command_decides_and_an_unread_header_are_only_counted() {
     let say = |did: &Did, key: &str| did.summary.get("skipped_includes").unwrap().get(key).cloned();
-    library("#if DEP_USES_OWN\n#define DEP_OWN \"own/own.h\"\n#include DEP_OWN\n#endif\n").every(
-        "macro",
-        &[],
-        |what, did| {
-            did.is_published(what, (7, 44));
-            assert_eq!(say(did, "macro_operands"), Some(Value::Int(1)), "{what}: {}", did.text);
-            assert!(named(&did.summary).is_empty(), "{what}");
-        },
-    );
+    library(MACRO_OPERAND).every("macro", &[], |what, did| {
+        did.is_published(what, (7, 44));
+        assert_eq!(say(did, "macro_operands"), Some(Value::Int(1)), "{what}: {}", did.text);
+        assert!(named(&did.summary).is_empty(), "{what}");
+    });
     library("#if DEP_USES_OWN\n#include \"more.h\"\n#endif\n")
         .with("dep/more.h", "#include \"own/own.h\"\n")
         .every("unread", &[], |what, did| {

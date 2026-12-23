@@ -128,7 +128,8 @@ impl<'a> ReadOnly<'a> {
 
     /// With the check of the skipped `#include`s of read-only files
     /// (`spec/verify.md` §2.1 limit (iii), WP-242). A walk without it (the
-    /// map phase, a survey, the pre-image) says nothing of them.
+    /// map phase, a survey, the pre-image) says nothing of those that name
+    /// a file, only of a macro operand.
     #[must_use]
     pub fn with_skipped_includes(self, policy: &'a SkippedIncludePolicy<'a>) -> ReadOnly<'a> {
         ReadOnly { skipped: Some(policy), ..self }
@@ -481,6 +482,11 @@ const SKIPPED_GROUP_READS_OWNED_MACRO: Cause =
 /// whatever decided the group in this run.
 const SKIPPED_INCLUDE_OF_OWNED: Cause =
     Cause::Unsupported("ownership/skipped-include-of-owned-file");
+
+/// Limit (iii) (WP-242): a group of a read-only file that a command-line
+/// `-D` or `-U` skipped holds an `#include` whose operand is a macro. Kiln
+/// names no file for it, so it may be an owned one.
+const SKIPPED_INCLUDE_OF_MACRO: Cause = Cause::Unsupported("ownership/skipped-include-of-macro");
 
 /// A probe key could not be formed without a more specific cause.
 const PROBE_ABORT: Cause = Cause::Unaccounted("existing/probe");
@@ -1438,8 +1444,8 @@ impl Walk<'_> {
             self.propagate_skipped_rebuilt(inc, &entered, &edges, &tainted, rebuilt_seeds);
         let mut walk = None;
         self.check_tainted_skipped_groups(inc, &tainted, &row_sites, &mut walk);
-        self.check_read_only_skipped_groups(inc, &row_sites, &tainted, walk);
-        self.check_skipped_includes(inc);
+        self.check_read_only_skipped_groups(inc, &row_sites, &tainted, &mut walk);
+        self.check_skipped_includes(inc, walk.as_ref());
         self.owned_state.skipped =
             SkippedInclusions::Ready { tainted, tainted_cutters, skipped_rebuilt };
     }
@@ -1752,13 +1758,13 @@ impl Walk<'_> {
         inc: &slip_kiln::inclusions::Inclusions,
         row_sites: &[SiteChain],
         tainted: &HashMap<FileId, Option<FileId>>,
-        mut walk: Option<crate::macro_walk::WalkResult>,
+        walk: &mut Option<crate::macro_walk::WalkResult>,
     ) {
         let mut first = None;
         if inc.main_file.is_some_and(|m| self.file_class(m) == Class::ReadOnly) {
             for cond in &inc.main_skipped_conds {
                 self.visit_ro_skipped_cond(
-                    &mut walk,
+                    walk,
                     &mut first,
                     inc,
                     row_sites,
@@ -1790,7 +1796,7 @@ impl Walk<'_> {
                 let exempt_self =
                     if cond.reads_earlier_self && row_tainted { row.file } else { None };
                 self.visit_ro_skipped_cond(
-                    &mut walk,
+                    walk,
                     &mut first,
                     inc,
                     row_sites,
@@ -1810,7 +1816,7 @@ impl Walk<'_> {
                 continue;
             }
             self.visit_ro_skipped_cond(
-                &mut walk,
+                walk,
                 &mut first,
                 inc,
                 row_sites,
@@ -1822,7 +1828,7 @@ impl Walk<'_> {
                 None,
             );
         }
-        let first = first.or(self.inclusion_hit(&mut walk, inc, row_sites, tainted));
+        let first = first.or(self.inclusion_hit(walk, inc, row_sites, tainted));
         self.count_cmdline_skips(inc, first);
         if let Some(loc) = first {
             self.owned_state.pending.push(SKIPPED_GROUP_READS_OWNED_MACRO);
@@ -1839,17 +1845,43 @@ impl Walk<'_> {
     /// the directive (it asks for a file of the toolchain's build). A found
     /// read-only file this unit did not read is only listed: what it would
     /// include is unknown.
-    fn check_skipped_includes(&mut self, inc: &slip_kiln::inclusions::Inclusions) {
-        let Some(policy) = self.read_only.skipped.filter(|_| !self.rules.is_empty()) else {
+    ///
+    /// A macro operand names no file in Kiln's record. Where a command-line
+    /// `-D` or `-U` decided the group (`walk`, as `cmdline_skipped_groups`),
+    /// the group is a pending row of its own cause in every walk under a
+    /// rule table, a closed world or not, and is carried where the change
+    /// leaves it alone; elsewhere the include is counted. A malformed
+    /// operand names no file in any build: the record says which of the two
+    /// it is, and it has no entry here.
+    fn check_skipped_includes(
+        &mut self,
+        inc: &slip_kiln::inclusions::Inclusions,
+        walk: Option<&crate::macro_walk::WalkResult>,
+    ) {
+        if self.rules.is_empty() {
             return;
-        };
+        }
+        let policy = self.read_only.skipped;
         let mut unread: BTreeSet<Vec<u8>> = BTreeSet::new();
-        let mut first = None;
+        let (mut first, mut first_macro) = (None, None);
         for x in &inc.skipped_incs {
             if x.file.is_some_and(|f| self.file_class(f) != Class::ReadOnly) {
                 continue;
             }
+            // The group a command decided, for a macro operand.
+            let mut decided = None;
             let (target, found) = match x.target {
+                SkippedTarget::Computed { group } => {
+                    decided = group
+                        .zip(walk)
+                        .filter(|((cond, _), walk)| walk.cmdline_macros.contains_key(cond));
+                    if decided.is_none() {
+                        self.owned_state.skipped_includes.computed += 1;
+                        continue;
+                    }
+                    (Vec::new(), false)
+                }
+                _ if policy.is_none() => continue,
                 SkippedTarget::Found(f) if self.file_class(f) != Class::ReadOnly => {
                     ((self.subject_path)(f), true)
                 }
@@ -1860,13 +1892,11 @@ impl Walk<'_> {
                     }
                     continue;
                 }
-                SkippedTarget::Missing => match (policy.owned_named)(x.header_name()) {
-                    Some(target) => (target, false),
-                    None => continue,
-                },
-                SkippedTarget::Computed => {
-                    self.owned_state.skipped_includes.computed += 1;
-                    continue;
+                SkippedTarget::Missing => {
+                    match policy.and_then(|p| (p.owned_named)(x.header_name())) {
+                        Some(target) => (target, false),
+                        None => continue,
+                    }
                 }
             };
             let (file, line, column) = self.sm.line_col(x.hash).map_or_else(
@@ -1880,13 +1910,20 @@ impl Walk<'_> {
                 written: x.written.to_string(),
                 target,
                 found,
-                refused: !policy.closed_world,
+                refused: decided.is_some() || policy.is_some_and(|p| !p.closed_world),
             };
             if row.refused {
-                first.get_or_insert(x.hash);
-                self.record_pending_group(x.hash, SKIPPED_INCLUDE_OF_OWNED, inc, None);
-                if let Some(group) = self.pending_group_at(x.hash) {
-                    group.include.get_or_insert_with(|| row.clone());
+                if let Some(((cond, group), walk)) = decided {
+                    // Carried as any group that the change leaves alone.
+                    first_macro.get_or_insert(group);
+                    let defs = walk.owned_defs.get(&cond);
+                    self.record_pending_group(group, SKIPPED_INCLUDE_OF_MACRO, inc, defs);
+                } else {
+                    first.get_or_insert(x.hash);
+                    self.record_pending_group(x.hash, SKIPPED_INCLUDE_OF_OWNED, inc, None);
+                    if let Some(group) = self.pending_group_at(x.hash) {
+                        group.include.get_or_insert_with(|| row.clone());
+                    }
                 }
             }
             self.owned_state.skipped_includes.named.push(row);
@@ -1897,6 +1934,10 @@ impl Walk<'_> {
         said.unread = unread.into_iter().filter(|p| !p.is_empty()).collect();
         if let Some(loc) = first {
             self.owned_state.pending.push(SKIPPED_INCLUDE_OF_OWNED);
+            self.record_skipped_group_opener(loc);
+        }
+        if let Some(loc) = first_macro {
+            self.owned_state.pending.push(SKIPPED_INCLUDE_OF_MACRO);
             self.record_skipped_group_opener(loc);
         }
     }

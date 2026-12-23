@@ -2009,7 +2009,7 @@ fn wp290_open_configuration(shape: Shape<'_>, want: &str, mains: &[&str], at: &s
         ran.text.lines().filter(|l| l.starts_with("limit open_configuration at ")).collect();
     assert_eq!(lines.len(), mains.len(), "{}", ran.text);
     for (l, m) in lines.iter().zip(mains) {
-        assert!(l.contains(cause) && l.contains(at) && l.contains(m), "{l}");
+        assert!(l.contains(&cause.replace(',', ", ")) && l.contains(at) && l.contains(m), "{l}");
     }
     assert!(ran.json.get("agreement").and_then(|a| a.get("ownership_pending")).is_none());
     let Some(Value::Array(limits)) = ran.json.get("limits") else {
@@ -2019,7 +2019,8 @@ fn wp290_open_configuration(shape: Shape<'_>, want: &str, mains: &[&str], at: &s
     for (l, m) in limits.iter().zip(mains) {
         assert_eq!(l.get("limit").and_then(Value::as_str), Some("open_configuration"));
         let causes = l.get("causes").and_then(Value::as_array).unwrap();
-        assert_eq!(causes.iter().filter_map(Value::as_str).collect::<Vec<_>>(), [cause]);
+        let causes: Vec<&str> = causes.iter().filter_map(Value::as_str).collect();
+        assert_eq!(causes.join(","), cause);
         let main = l.get("main").and_then(Value::as_str).unwrap();
         assert!(main.ends_with(m), "{main}");
         let file = l.get("file").and_then(Value::as_str).unwrap();
@@ -2346,7 +2347,7 @@ fn wp180_sf_e1_unverifiable_witness_still_carries_section_44() {
         Some(slip_model::verdict::VerdictKind::Unverifiable)
     );
     let pending = v2.ownership_pending.as_ref().expect("unverifiable shard still carries s44");
-    assert!(pending.causes.iter().any(|c| c.contains(PENDING)), "{pending:?}");
+    assert_eq!(pending.causes.join(","), PENDING);
 
     let header = Header {
         plan: Digest([7; 32]),
@@ -2378,7 +2379,7 @@ fn wp180_sf_e1_unverifiable_witness_still_carries_section_44() {
     let text = report.to_text();
     assert!(
         text.contains("ownership pending")
-            && text.contains(PENDING)
+            && text.contains(&PENDING.replace(',', ", "))
             && text.contains("dep/dep.h:1:1"),
         "{text}"
     );

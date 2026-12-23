@@ -5605,6 +5605,54 @@ fn wp216_limit_iii_only_a_group_with_a_skipped_inclusion() {
     wp216_run_cases(cases);
 }
 
+/// WP-242: a macro operand names no file in Kiln's record. In a group that a
+/// command-line `-D` or `-U` decided, itself or as the `#else` of one, it
+/// makes `<order>` indeterminate with a cause of its own, however deep the
+/// groups within; in a group nothing on the command line decided it does not,
+/// nor does a malformed operand anywhere.
+#[test]
+fn a_skipped_macro_operand_counts_where_the_command_line_decides() {
+    let unknown = Some(Cause::Unsupported("ownership/skipped-include-of-macro"));
+    let cases: &[Wp216Case] = &[
+        ("macro-d", "#if CMD_M\n#include OWN_H\n#endif\n", &[b"-DCMD_M=0"], unknown, 1),
+        ("macro-call", "#if CMD_M\n#import OWN(h)\n#endif\n", &[b"-DCMD_M=0"], unknown, 1),
+        ("macro-next", "#if CMD_M\n#include_next OWN_H\n#endif\n", &[b"-DCMD_M=0"], unknown, 1),
+        (
+            "macro-nested",
+            "#ifndef CMD_M\n#ifdef OTHER\n#else\n#if 1\n#include OWN_H\n#endif\n#endif\n#endif\n",
+            &[b"-DCMD_M"],
+            unknown,
+            1,
+        ),
+        (
+            "macro-elif",
+            "#ifdef CMD_M\nint on();\n#elif 1\n#include OWN_H\n#endif\n",
+            &[b"-DCMD_M"],
+            unknown,
+            1,
+        ),
+        (
+            "macro-undef",
+            "#ifdef CMD_M\n#include OWN_H\n#endif\n",
+            &[b"-DCMD_M", b"-UCMD_M"],
+            unknown,
+            1,
+        ),
+        // Another group is the command line's, not this one.
+        (
+            "macro-other",
+            "#if CMD_M\nint on();\n#endif\n#if OTHER\n#include OWN_H\n#endif\n",
+            &[b"-DCMD_M=0"],
+            None,
+            1,
+        ),
+        ("macro-unset", "#if CMD_M\n#include OWN_H\n#endif\n", &[], None, 0),
+        ("macro-embed", "#if CMD_M\n#embed OWN_H\n#endif\n", &[b"-DCMD_M=0"], None, 1),
+        ("malformed", "#if CMD_M\n#include\n#include <\n#endif\n", &[b"-DCMD_M=0"], None, 1),
+    ];
+    wp216_run_cases(cases);
+}
+
 /// Runs [`Wp216Case`]s: each read-only `dep/dep.h` (with a declaration
 /// appended) is included after the owned `own/own.h` by an owned main file.
 fn wp216_run_cases(cases: &[Wp216Case]) {

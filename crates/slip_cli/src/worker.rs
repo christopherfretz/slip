@@ -1096,8 +1096,8 @@ fn finish_survey(
         shard.pending_sites = crate::migrate_run::pending::publish(
             store,
             output.ownership_pending.as_ref().or(applied),
-            // Judged on the post-image alone: a survey's walk says nothing.
-            &output.skipped_includes,
+            // The verify walk names them.
+            &slip_model::ownership::SkippedIncludes::default(),
         )?;
         let cover_records = cover_records
             .as_deref()

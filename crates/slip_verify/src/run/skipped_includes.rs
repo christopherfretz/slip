@@ -25,6 +25,8 @@ pub const SKIPPED_INCLUDE_MACRO_COUNTER: &str = "verify.ownership.skipped_includ
 pub enum Answer {
     /// The observer's order is indeterminate.
     Refused,
+    /// The same for a macro operand: what it names is not known.
+    Unverified,
     /// The same where no rule matched a key and none is a namespace rule: the
     /// limit `open_configuration` (§9.3).
     Limit,
@@ -36,6 +38,7 @@ impl Answer {
     fn name(self) -> &'static str {
         match self {
             Answer::Refused => "refused",
+            Answer::Unverified => "not verified",
             Answer::Limit => "limit open_configuration",
             Answer::ClosedWorld => "closed world declared",
         }
@@ -67,6 +70,7 @@ impl Fold {
             let answer = match (x.refused, limit) {
                 (false, _) => Answer::ClosedWorld,
                 (true, true) => Answer::Limit,
+                (true, false) if x.target.is_empty() => Answer::Unverified,
                 (true, false) => Answer::Refused,
             };
             let first = (position, main.to_vec());
@@ -97,12 +101,13 @@ impl Fold {
         self.named.is_empty() && self.computed == 0 && self.unread_files().next().is_none()
     }
 
-    /// The includes that name an owned file, each with its observers.
+    /// The includes that name an owned file, or have a macro operand in a
+    /// group a command decided, each with its observers.
     pub fn named(&self) -> impl Iterator<Item = (Answer, &SkippedInclude, u64)> {
         self.named.iter().map(|((answer, x), r)| (*answer, x, r.observers))
     }
 
-    /// Some include made an observer indeterminate.
+    /// Some include of an owned file made an observer indeterminate.
     pub fn refused(&self) -> bool {
         self.named.keys().any(|(answer, _)| *answer == Answer::Refused)
     }
@@ -133,12 +138,15 @@ impl Fold {
             } else {
                 format!("{}:{}:{}", path(&x.file), x.line, x.column)
             };
-            let what = if x.found { "names" } else { "is not found and may name" };
+            let what = match (&*x.target, x.found) {
+                ([], _) => "has a macro operand and may name any file".to_owned(),
+                (target, true) => format!("names owned {}", path(target)),
+                (target, false) => format!("is not found and may name owned {}", path(target)),
+            };
             let _ = writeln!(
                 out,
-                "skipped include {} at {at} {what} owned {} in {} observer(s) (first {}): {}",
+                "skipped include {} at {at} {what} in {} observer(s) (first {}): {}",
                 text(&x.written),
-                path(&x.target),
                 readers.observers,
                 path(&readers.first.1),
                 answer.name(),
@@ -189,7 +197,7 @@ impl Fold {
                     ("line", uv(x.line)),
                     ("column", uv(x.column)),
                     ("written", Value::Str(x.written.clone())),
-                    ("target", bytes(&x.target)),
+                    ("target", if x.target.is_empty() { Value::Null } else { bytes(&x.target) }),
                     ("found", Value::Bool(x.found)),
                     ("answer", Value::Str(answer.name().to_owned())),
                     ("observers", uv(readers.observers)),

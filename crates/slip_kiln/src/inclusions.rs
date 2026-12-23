@@ -134,7 +134,12 @@ pub enum SkippedTarget {
     /// (`ParseOptions::resolve_skipped_includes`; a record Kiln restored).
     Missing,
     /// A macro operand. Kiln does not expand one in a skipped group.
-    Computed,
+    Computed {
+        /// The skipped group in live code that holds it (nested ones are
+        /// within it): its `CondIx` and the directive's `#`. `None`: not
+        /// placed.
+        group: Option<(u32, Loc)>,
+    },
 }
 
 /// Where a directive of [`PpStream`] lies.
@@ -917,6 +922,16 @@ fn inclusion_rows(
         .collect()
 }
 
+/// The conditional around `innermost` whose group the preprocessor skipped
+/// from live code: the ones within it were never judged.
+fn skipped_group(record: &MeteredRecord<'_>, innermost: Option<CondIx>) -> Option<(u32, Loc)> {
+    std::iter::successors(innermost, |&c| record.enclosing(c)).find_map(|c| {
+        let cond = record.conds().get(c.index())?;
+        matches!(cond.outcome(), CondOutcome::NotTaken | CondOutcome::NotEvaluated)
+            .then_some((c.index() as u32, cond.hash))
+    })
+}
+
 /// One row per inclusion directive in a skipped group that could name a
 /// C++ file, with the end of its line in `directive_ends`.
 fn skipped_incs(
@@ -933,7 +948,9 @@ fn skipped_incs(
         }
         let target = match (x.operand_kind, x.resolution) {
             (SkippedIncOperandKind::Malformed, _) => continue,
-            (SkippedIncOperandKind::Macro, _) => SkippedTarget::Computed,
+            (SkippedIncOperandKind::Macro, _) => {
+                SkippedTarget::Computed { group: skipped_group(record, x.cond()) }
+            }
             (SkippedIncOperandKind::HeaderName, SkippedIncResolution::Found(f)) => {
                 SkippedTarget::Found(f)
             }

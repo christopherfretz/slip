@@ -67,6 +67,8 @@ impl Dir {
                             Some(path) => format!("found, not read: {}", short(&path.unwrap())),
                             None => format!("found: {}", short(unit.real_path(f).unwrap())),
                         },
+                        SkippedTarget::Missing => "Missing".to_owned(),
+                        SkippedTarget::Computed { group: Some(_) } => "Computed".to_owned(),
                         other => format!("{other:?}"),
                     };
                     (file, x.written.to_string(), target, inc.in_toolchain_file(x))
@@ -80,8 +82,9 @@ impl Dir {
 }
 
 // What each operand names: a file the unit read, one it did not, none, a
-// macro, `#include_next`, groups in groups. `#embed`, a malformed operand and
-// a taken directive have no row.
+// macro, `#include_next`, groups in groups. `#embed` and a taken directive
+// have no row. Nor has a malformed operand in any of its forms: Kiln records
+// it as one, apart from a macro, and no build finds a file for it.
 #[test]
 fn a_skipped_include_names_the_file_the_front_end_finds() {
     let d = Dir::new(
@@ -94,6 +97,7 @@ fn a_skipped_include_names_the_file_the_front_end_finds() {
                 "late/dep.h",
                 "#include \"read.h\"\n#if 0\n#include \"read.h\"\n#include <unread.h>\n\
                  #include <none.h>\n#include NAME\n#embed \"read.h\"\n#include\n\
+                 #include \"read.h\n#include <>\n#include (NAME)\n\
                  #include_next <dep.h>\n#ifdef X\n#import \"../inc/unread.h\"\n#endif\n#endif\n",
             ),
             ("a.cpp", "#include <dep.h>\n"),
