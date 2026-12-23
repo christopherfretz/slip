@@ -365,8 +365,8 @@ fn var_spec(
     let ast = w.ast;
     let specs: Vec<VarSpec> =
         w.redecls(e).iter().filter_map(|&x| ast.decls.var(x).map(|v| v.spec)).collect();
-    if rebuild_var_spec(spec).bits() != spec.bits()
-        || specs.iter().any(|&x| rebuild_var_spec(x).bits() != x.bits())
+    if rebuild_var_spec(spec).bits() != spec.without_static_init_fact().bits()
+        || specs.iter().any(|&x| rebuild_var_spec(x).bits() != x.without_static_init_fact().bits())
     {
         s.indeterminate(VAR_SPEC_UNACCOUNTED);
     }
