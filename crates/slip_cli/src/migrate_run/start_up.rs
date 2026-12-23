@@ -475,6 +475,7 @@ fn answer(dir: &Path, observer: &Digest) -> Result<(StartUp, StartUp), String> {
 
 #[cfg(test)]
 mod tests {
+    use slip_exec::store::Access;
     use slip_model::{FileRef, Language, Origin};
 
     use super::*;
@@ -549,6 +550,40 @@ mod tests {
         assert_eq!(answer(&dir, &id), Ok(Default::default()));
         fs::write(dir.join(id.to_string()), [e.as_bytes(), b"x"].concat()).unwrap();
         assert!(answer(&dir, &id).unwrap_err().starts_with("a damaged answer: "));
+    }
+
+    /// `spec/landed/exec/WP-631.md`: the answer for the pre-image is that of
+    /// the files the round-0 parse read, whether it is kept or not.
+    #[test]
+    fn a_file_that_changed_since_the_survey_has_no_answer() {
+        for standard in ["c++17", "c++20", "c++23"] {
+            let scratch = crate::case_scratch::Scratch::in_temp("slip-start-up-changed").unwrap();
+            let text = b"int f(); int a=f();\n";
+            let tree = slip_kiln::tree::Tree::new(&scratch, "tree", &[("a.cpp", text)]).unwrap();
+            let observer = tree.observer("a.cpp", standard, &[]);
+            let store = Store::open(&scratch.join("store"), Access::Exclusive).unwrap();
+            let shard = crate::worker::map_observer(&observer, 0, true).unwrap();
+            let plan = Digest([1; 32]);
+            store.publish_shard(&plan, Phase::Map, 0, &observer.id, &shard.to_bytes()).unwrap();
+            let rule = MigrateRule::parse("legacy", "acme").unwrap();
+            let request = Request {
+                store: &store,
+                dir: &scratch,
+                plan: &plan,
+                overlay: &Digest([2; 32]),
+                rule: &rule,
+            };
+            let main = tree.root().join("a.cpp");
+            let changed = "a file of the pre-image changed since the round-0 survey";
+
+            fs::write(&main, "int f(); int a=1;\n").unwrap();
+            assert_eq!(before(&request, &observer).unwrap_err(), changed, "nothing is kept");
+            fs::write(&main, text).unwrap();
+            assert_eq!(before(&request, &observer).unwrap().ordinary(), 1);
+            assert_eq!(fs::read_dir(store.root().join("start-up")).unwrap().count(), 1);
+            fs::write(&main, "int f(); int a=1;\n").unwrap();
+            assert_eq!(before(&request, &observer).unwrap_err(), changed, "it is kept");
+        }
     }
 
     /// The option in the refusal is one that a shell passes on as the path.
