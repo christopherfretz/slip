@@ -76,6 +76,31 @@ outcome tier can accept the site while listing the difference (§9.3).
 for this run. The report still states the stored declaration and reports
 the premise as ineffective.
 
+**What the premise is for, and what happens without it.** If a unit
+outside the run instantiates a template of the run, the edit can change
+what that unit does, with no error from a compiler and no finding here.
+Two forms are known, both tested
+(`crates/slip_cli/tests/migrate_run/wp526.rs`, the tests named
+`known_limit`):
+
+- *A stringized argument whose bound is read* (WP-526). In the outside
+  unit the template's type parameter selects an overload that deduces the
+  length of `#x`. The name in the argument is shorter after the move, and
+  the unit goes from 24 to 22. The site is listed when no observer of the
+  run instantiates the template (§9.3). When one does and its call decays
+  the literal, nothing is listed, and the outside unit can change all the
+  same. A branch that no configuration of the run compiles is outside the
+  run too, also in a file the run reads.
+- *A lookup by the namespace of an argument's type*. The outside unit adds
+  an overload to the old namespace. The moved type no longer leads there,
+  and the unit goes from 50 to 7. No observer has a record of it, so
+  nothing is listed.
+
+With the outside unit in the run, the first form is a finding of that
+unit and the edit is refused. A unit in an owned directory that the run
+does not read stops `migrate run` (`closure_gap`), unless `--unobserved`
+names it. Such a unit is outside the run, and can change in the same way.
+
 ## 2. Declared changes
 
 ```
@@ -2080,6 +2105,67 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    a `b` in another file), never removes `a` when `a ∈ Pg` (preserving
    C6), and adds `b` even when `a ∈ Pg` (matching C7). Steps 2 and 4 run
    on `Dp` and this `Dq`.
+1b. **A friend that an instantiation defines** (WP-631; `digest.md`
+   §2.1a). Every key that has a unit with flag bit 4 in `Dp` or in `Dq` is
+   one finding `side_effect_unplaced`, also when both images have the same
+   unit. Kiln's tables say in which top-level declaration a class was
+   completed, but not where inside it, nor its order against the
+   initialization of variables, nor whether a compiler may instantiate it
+   later. Images that agree there can still differ in value, so the friend's
+   presence refuses. This step comes before step 1,
+   so the key has no `indeterminate` finding. No exemption prevents the
+   finding, step 2r does not see the key, and step 5 never accepts an
+   observer that has one, whatever file declares the friend, a read-only
+   one included.
+
+   One friend is one finding. If only one image has the friend at all, its
+   own key would give `removed` or `added` in step 2; the finding of this
+   step takes the place of that row, which is neither listed nor counted.
+   A `changed` row of the friend's own unit is another fact (its text
+   differs) and stays.
+
+   *Not for an unchanged observer* (§5.5). In the overlay form an observer
+   whose post-image has the `inputs` of its pre shard, byte for byte, and
+   whose pre shard is of no base image, is the program it was: this step
+   gives it no finding. The other steps are as for every observer.
+
+   *What the step does not look at.* An earlier instantiation can also change
+   the order in which instantiated variables are initialized; this step does
+   not look at that, and such an image can be accepted (WP-631).
+
+   *Limit of `slip migrate run` and `slip rename`.* An observer that has a
+   friend defined in a class template and declared outside it, with the
+   class instantiated, is refused whatever the change to a file it reads
+   is, a move or a rename. `slip rename` then writes nothing. In ordinary
+   mode and with `--site-ladders`, `slip migrate run` publishes
+   no edit of a file that such an observer reads, for any reader of the
+   run, right or wrong. The edits of other files can still be published:
+   the run builds and verifies a new image without the withheld ones, for
+   every reader (`wp631_what_a_refused_reader_leaves_is_judged_again`). With
+   `--judged-control` nothing is held back file by file. The search can try
+   another spelling at a site, which can remove a friend that only the
+   image after the move has. If a reader is still refused at the end, the
+   run publishes nothing (`wp631_the_engine_and_a_reader_with_a_friend`).
+   A rename
+   moves nothing, but a new name can make another function a candidate of a
+   call, and looking at that candidate can instantiate the class earlier
+   (`wp631_a_rename_that_instantiates_the_class_earlier`: 7 becomes 50, in
+   one program with g++ only). Right images are lost with the wrong ones
+   (`right_programs_that_the_rule_costs`,
+   `wp631_right_renames_that_the_rule_costs`). In real code no reader had
+   such a friend: 0 of 157 in the LLVM Support slice and 0 of 398 in the
+   closure of `support`, before or after the move, and 0 of 300 in a sample
+   of all of LLVM, read as it is (a friend that only an edited image
+   instantiates is not counted there). A stage that places the friend
+   instead would need a record the front end does not give: for each class
+   specialisation its place in the order of the unit's instantiations and
+   initializers, the chain of requesters up to written code, and for each
+   link whether the language demands the instantiation there or the
+   compiler may make it later. The location Kiln records
+   (`SpecInfo::point_of_instantiation`) is not enough: for two of the four
+   renames of that test it is the same for the class in both images (values
+   printed, C++17, C++20 and C++23), and for a class instantiated for a
+   candidate's parameter it is invalid.
 2. **By key.** For each other key `k`, let `P(k)` and `Q(k)` be the
    multisets of digests of that key in `Dp` and `Dq`, and let
    `R(k) = P(k) − Q(k)` and `A(k) = Q(k) − P(k)` be their differences as
@@ -2417,8 +2503,8 @@ The observer is **verified** when there is no finding.
    signature exponential in the source. The census depends only on the
    findings, the walks, the groups and the number of step 2r pairs.
 
-   **Causes** (WP-279). Every `indeterminate` and `derived_indeterminate`
-   finding whose key a walk has indeterminate names its *cause*: the
+   **Causes** (WP-279). Every `indeterminate`, `derived_indeterminate` and
+   `side_effect_unplaced` finding whose key a walk has indeterminate names its *cause*: the
    first cause the post-image's walk records for the key (`digest.md`
    §2.5, §10 "Every cause is kept": the one the walk met first) when that
    walk has the key indeterminate, else the pre-image's. The causes form
@@ -2683,13 +2769,19 @@ units) must be equal and determinate, accepted by step 2r (whatever its
 sites were, a changed string site included: WP-289), or among no group
 compared (§4.1). Those units write what each construct selected. A
 holder accepted through a changed string site discharges like any
-other: G-str passes a literal only as the operand of an array-to-pointer
-decay, in a frame that is otherwise equal (the relaxed digest covers
-every row but the literal's own), so the holder's every selection is the
-same in both images and only the pointer's target text differs. What
-reads the literal's bound (`sizeof`, a reference to the array, a
-template deducing `N`, an array initialised from it, a literal as a
-template argument) leaves no string site: the literal is then a
+other. G-str requires a same-stream array-to-pointer decay or a proven
+deferred pattern (§4.4, WP-526). A deferred call has no selection yet.
+Each instantiated use is checked in its own right. The relaxed frame
+still covers every row but the literal's own, so the selections in
+that holder must agree between the two images. A compiler builtin that
+reads the literal through a pointer (`__builtin_object_size`,
+`__builtin_strlen`) leaves a string site. It is accepted although its
+value changes when the call is evaluated at run time or initializes a
+local `const` or a `constinit` variable. As an enumerator, a case label,
+an array bound or the value of a `constexpr` variable, the changed value
+is a finding (§4.4). What reads the literal's array itself (`sizeof`, a
+reference to the array, a template deducing `N`, an array initialised from
+it, a literal as a template argument) leaves no string site: the literal is then a
 `changed` row of a holder step 2r does not accept, and the attempt
 stays. An attempt that fails for `T = char[N]` in each image (the
 stringized text changed its length) names the bound in its key only:
@@ -2967,7 +3059,8 @@ Per image, the pre-image first:
    - the units are strictly ascending by `(key, digest)` (`digest.md` §11)
      (`UnitsNotAscending`; this covers duplicates, and two units of one key
      and digest that differ only in flags);
-   - every unit's `flags` has no bit above bit 3 (`BadFlags`);
+   - every unit's `flags` has no bit above bit 4, and bit 4 only on an
+     indeterminate unit of the `tu` group (`BadFlags`);
    - `count` is the number of units (`CountMismatch`);
    - `indeterminate` is the number of units with the flag
      (`IndeterminateMismatch`);
@@ -3102,6 +3195,53 @@ has the reason `string_qualified_name` (§7.4). Under `--strict-strings` (§7.1)
 finding of kind `strings_changed`, ranked with `names_changed`. Without a
 namespace rule the observer is accepted by outcome at best, never strict
 (§7.4 `strings_changed`).
+
+**Dependent calls (WP-526).** Patterns and instantiations both require
+the stringization and edited-argument proof in `digest.md` §9. A dependent
+call can have no array-to-pointer decay in the pattern's stream. In
+that case Kiln must prove the whole literal's aggregate use `Deferred`
+in an exact, nonempty enumeration of direct holders in that command.
+A single `Unknown` or `LengthObserved` holder prevents this proof.
+The pre and post images must agree on the use proof, including whether
+a concrete decay was observed. Neither image borrows a conversion,
+a holder, or a claim from the other. The comparison still checks every
+other byte and every specialization's own stream.
+
+The absence of an instantiation is never treated as evidence of a decay.
+An accepted pair records each changed string site its pattern defers in
+`changed`, with the `string` bit and `rows` 1 when an instantiation in
+this command decays the literal, else 0 (`model.md` §8.11). A site with
+no such row in the whole run is residue `pattern_unwitnessed`, as a set
+site is (§9.3): listed; under the closed-world premise (§1.1) it is
+accepted by outcome, not strict; without the premise `slip verify` still
+prints `verified` beside the list. A literal that the pattern's own stream
+decays needs no instantiation and is not recorded there.
+
+When the literal has no array-to-pointer conversion in its own stream, a
+use that Kiln answers `Unknown` keeps it strict, so the edit is refused. A
+literal with that conversion is accepted without asking Kiln, also where
+Kiln would answer `Unknown`. It stays strict in the condition of a
+`static_assert`, in a template argument and in a `decltype` operand. An
+argument of `__builtin_object_size` is a use that Kiln answers `Unknown`,
+and at run time the program's value changes.
+
+Many of these refusals are lost moves, not wrong images: every use decays
+the literal, and Kiln does not prove it. Known at this pin:
+
+- any use inside a lambda with an instantiation; a range `for`; a
+  `constexpr` function; a pack expansion; the initializer of a `static`
+  local variable, and what else Kiln's rule R1 excludes; an explicitly
+  specialized or befriended callee;
+- refused in the pattern alone, with the instantiation accepted: a call of
+  a function template of a namespace; a call of a non-static member
+  function through a dependent object (`T().rep(#x, x)`) or through `this`;
+  insertion into a stream-like class (`o << #x`); a literal that is an arm
+  of `?:`; a parameter of class type that is built from `const char *`.
+
+The list is not complete. Kiln's rules D1 to D3 and R1 to R3 say which uses
+of an instantiation it proves, and its rule for `Deferred` which uses of a
+pattern (`spec/ast.md` there). A default argument, a `requires` clause and a
+`noexcept` operand are no function body and have no holder at all.
 
 **Trusted base for every consumer** (WP-285). The string arm of step 2r, the
 claim checks above (`check_pre_string_claims`, `exact_name_claims` and the
@@ -4297,6 +4437,7 @@ Finding := kind:  FindingKind
 FindingKind := changed = 0 | removed = 1 | added = 2 | indeterminate = 3
              | derived_changed = 4 | derived_indeterminate = 5
              | derived_only_pre = 6 | derived_only_post = 7          (WP-155)
+             | side_effect_unplaced = 8                              (WP-631)
 ```
 
 Findings are ordered by `(rank, file, key)`: `file` and `key` by their
@@ -4310,8 +4451,9 @@ bytes, and `rank` from the kind:
 | `derived_changed` | 4 | 3 |
 | `derived_only_pre` | 6 | 4 |
 | `derived_only_post` | 7 | 5 |
-| `indeterminate` | 3 | 6 |
-| `derived_indeterminate` | 5 | 7 |
+| `side_effect_unplaced` | 8 | 6 |
+| `indeterminate` | 3 | 7 |
+| `derived_indeterminate` | 5 | 8 |
 
 - The findings that say a unit differs come before those that say a unit
   is unknown: a `derived_changed` finding is within the first `limit`
@@ -4354,7 +4496,7 @@ are the same whether or not the comparison was restricted to `G`:
   (which no group sum holds, step 1), is not the same. Groups are paired across the images by `(class, file)`; so given
   only the groups of `G` the comparison decides the same as given all
   groups, since a group outside `G` has the same units in both.
-- For `indeterminate` and `derived_indeterminate`: `pre` is the digest of
+- For `indeterminate`, `derived_indeterminate` and `side_effect_unplaced`: `pre` is the digest of
   the key's indeterminate unit in the pre-image when there is exactly one
   such unit (counting multiplicity: one unit in two groups is two), else
   absent; `post` likewise. `file` is the file of the first
@@ -4560,7 +4702,7 @@ say without recording where each node ends ("Open questions").
 | `derived_only_post` | as `added` |
 | `changed` of §4 step 4 (declared in one image, derived in the other) | the first mark of the declared unit in its image, and in the other image the first mark of the derived unit (where the template's pattern is); `what` empty |
 | `added` | `post`: the unit's first mark, with `what` carrying any `Output::namespace_openings` (WP-143 F3: `add an owned opening \`namespace <name> {}\` before the directives`) or `Output::namespace_parts` (WP-141: `does not name …`) note for the unit, cut to 4096 bytes; `pre`: the empty site |
-| `indeterminate`, `derived_indeterminate` | in each image that has an indeterminate unit of the key: the unit's first mark, with `what` every cause of the key as the walk prints it (`unsupported ExprKind/CXXReflectExpr`, `collision`, `pending stmt`), first cause first, joined by `; ` (`Output::all_causes`, `digest.md` §10, WP-341), cut to 4096 bytes; the empty site in the other |
+| `indeterminate`, `derived_indeterminate`, `side_effect_unplaced` | in each image that has an indeterminate unit of the key: the unit's first mark, with `what` every cause of the key as the walk prints it (`unsupported ExprKind/CXXReflectExpr`, `collision`, `pending stmt`), first cause first, joined by `; ` (`Output::all_causes`, `digest.md` §10, WP-341), cut to 4096 bytes; the empty site in the other |
 
 For `changed` findings on a unit with an `Output::namespace_openings` or `Output::namespace_parts` note (such as a namespace alias in A4), `where.post.what` carries that note as well (appended after `; ` if `what` is already non-empty, cut to 4096 bytes).
 
@@ -4757,7 +4899,7 @@ FindingGroup := { "kind": <FindingKind by name>, "key": <id>, "name": <str>,
                   "observers": <n>, "first": <main file of the first of them in plan order>,
                   "file": <path>, "pre": <id or null>, "post": <id or null>,
                   "where": <Where of spec/model.md §10, or null>,
-                  "cause": <str or null> /* indeterminate and derived_indeterminate only; WP-279 */,
+                  "cause": <str or null> /* indeterminate, derived_indeterminate and side_effect_unplaced only; WP-279 */,
                   "field": <str> /* only when its shard names one; WP-287 */,
                   "reason": <str> /* only when its shard names one; WP-287 */ }
 
@@ -4872,6 +5014,19 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   individual markers within one literal; a literal with two markers contributes
   `1`, while keeping the JSON field name `markers`), and `listed` is the first
   100 by `(name, key)`.
+  For accepted changed pattern literals with the deferred proof, the
+  optional `deferred` array has one row per such command in plan order.
+  Each gives the plan `index`, `main`, `count` of those sites, and the
+  `unwitnessed` subset with no concrete decay in this command. The job
+  emits the corresponding nonzero counters `verify.relaxed.deferred_strings`
+  and `verify.relaxed.unwitnessed_strings` only after the whole pair
+  passes. They equal the number of string sites recorded in `changed`
+  and of those with no row. A shard where they do not is not believed.
+  The array is per command; the residue is per run (§9.3), so a site
+  counted here is residue only if no other command instantiates it.
+  Text notes say `observer deferred
+  to instantiations` and, for a nonempty subset, `accepted with no
+  instantiation observed`. Nothing is added to other reports.
   Text output prints `note: stringised argument changed <file> <name> (<n>)`
   (at most 100, then `note: stringised argument changed: <n> more`). Under
   `--strict-strings`, each accepted pair with `strings > 0` of a `verified` or
@@ -4961,7 +5116,7 @@ Counters of a verify shard, added to those of the parse and of
 |---|---|
 | `verify.groups.differing` | groups of `G` (§4.1); 0 when the sums were equal |
 | `verify.findings` | findings (`total`) |
-| `verify.findings.changed`, `.removed`, `.added`, `.indeterminate`, `.derived_changed`, `.derived_indeterminate`, `.derived_only_pre`, `.derived_only_post` | findings of each kind, all eight always present when there is a verdict (the last two since WP-155) |
+| `verify.findings.changed`, `.removed`, `.added`, `.indeterminate`, `.derived_changed`, `.derived_indeterminate`, `.derived_only_pre`, `.derived_only_post`, `.side_effect_unplaced` | findings of each kind, all nine always present when there is a verdict |
 | `verify.derived.only_pre`, `verify.derived.only_post` | derived keys counted by §4 step 3: one-sided and not marked |
 | `verify.derived.only_pre.emitted`, `verify.derived.only_post.emitted` | one-sided derived keys that step 3 found marked (WP-155): the findings `derived_only_pre` and `derived_only_post`, as the two counters by kind; present with every verdict |
 | `verify.exemptions.used` | exemptions that prevented a finding |
@@ -4990,7 +5145,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.relaxed.attempts_accepted`, `.attempts_unproven` | keys of failed substitution attempts whose units differ (§4 step 3, WP-345): accepted through the selection they fed, and kept as a finding because their places prove nothing or a unit of their holders differs; each emitted only when not 0 |
 
 A shard without a verdict has none of them; a shard with a verdict has
-`verify.findings` and the eight by kind always (the job writes them with
+`verify.findings` and the nine by kind always (the job writes them with
 every verdict), and one without any of them is not believed: the
 observer is `failed`, "the shard has no counter <name>" (§7, WP-114).
 The counters by kind are what
@@ -5148,7 +5303,7 @@ order (`RunReason` of `edits.md` §8.5):
 | `kept_rejected` | a kept key the run rejects (§9.2) |
 | `ownership_conflict` | an ownership conflict or unkeyable entry (§9.6) |
 | `ownership_pending` | the declaration has a namespace rule and an observer's ownership is pending (§9.3) |
-| `pattern_premise_incomplete` | the closed world is not complete, and the comparison requested it or some changed set site has `CHANGED_OWNED` (C3: needed only beside such a site or a site the closed world waives; a transform does not request it) |
+| `pattern_premise_incomplete` | the closed world is not complete, and the comparison requested it or some changed site, a set site or a string site that a pattern defers (§4.4), has `CHANGED_OWNED` (C3: needed only beside such a site or a site the closed world waives; a transform does not request it) |
 | `pattern_residue` | an unwaived unwitnessed pattern site; or, when the comparison did not request the closed world (it does not attribute its sites to observers), any unwitnessed site |
 
 A `strict` run may list a reason (`partial`, `pattern_residue`): the
@@ -5468,6 +5623,9 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   instantiated (WP-153 review, `zz153-q2`). The rule of §4 step 3 is as
   good as the match between the front end's compatibility level and the
   compiler of the compilation database.
+- **The order of start-up** (WP-631). An earlier instantiation can also change
+  the order in which instantiated variables are initialized; §4 step 1b does
+  not look at that, and such an image can be accepted (WP-631).
 - **Emitted, per translation unit** (WP-155). `derived_only_pre` says
   that this translation unit no longer instantiates an entity it emitted
   whether or not anything referred to it. Another translation unit of
@@ -6511,7 +6669,8 @@ meanwhile. A shard that fails before its verdict (`failed`, `diagnosed`,
 **Cross-observer G-pat witness fold and residue `pattern_unwitnessed`** (WP-189).
 Over every `verified` and `mismatch` shard of this run (never `unverifiable`,
 matching `rule_use` and `spellings`), each `Accepted` entry of section 45 with
-non-empty `changed` folds its changed set sites by `(a.pattern, cs.index)`
+non-empty `changed` folds its changed sites, set sites and the string
+sites a pattern defers (§4.4, WP-526), by `(a.pattern, cs.index)`
 (per changed site, over the whole run, independent of observer order). A site
 is **witnessed** iff at least one folded shard reports `cs.rows > 0` for that
 `(pattern, index)`. Any changed site whose folded `rows == 0` across every

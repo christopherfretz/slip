@@ -137,6 +137,51 @@ other unit holds. An instantiated variable is not listed: its dynamic
 initialisation is unordered ([basic.start.dynamic]), and where the front
 end happens to emit it depends on where it was first used.
 
+### 2.1a A friend that an instantiation defines
+
+Instantiating a class specialisation declares its friends. A friend
+function or function template that is defined there is defined from that
+point of the translation unit on. If the entity is declared elsewhere too,
+a program can name it without the class, and so tell whether the class has
+been instantiated yet:
+
+```cpp
+struct Tag { friend constexpr int flag(Tag); };
+template <class T> struct Inj { friend constexpr int flag(Tag) { return 1; } };
+template <class T, class = decltype(flag(T{}))> /* ... */
+```
+
+What a later `flag(Tag{})` means, or whether it can be evaluated, depends
+on which declarations came before it, and a candidate that overload
+resolution drops can be the one that instantiates `Inj<int>`. Kiln's tables
+say in which top-level declaration a class was completed, but not where inside
+it, nor its order against the initialization of variables, nor whether a
+compiler may instantiate it later. Images that agree there can still differ in
+value, so the friend's presence refuses.
+
+So each such friend has one more unit (kind `injected_friend`, in the `tu`
+group). Its parent is the friend's own unit, so there is one unit for a
+friend however many specialisations declare it. It is always
+indeterminate, with the cause `effects/injected-friend`, its stream is
+a single 0 and it has flag bit 4 (§11). The comparison refuses it in either
+image (`verify.md` §4 step 1b).
+
+A friend has the unit when all of these hold for one of its declarations:
+
+- The declaration is made by an instantiated class specialisation or by a
+  member class of one. **An explicit instantiation counts too**: Kiln
+  records it in place of an implicit one that came before, and it says
+  nothing of when the class was first instantiated.
+- The declaration is **a definition**. That includes one that is deleted or
+  defaulted, and one whose body Kiln has not instantiated because nothing
+  needed it.
+- The entity has **a declaration elsewhere**: any declaration outside that
+  specialisation. One that another specialisation of the same class
+  template makes counts.
+
+A friend declared only in its own class is found through that class alone,
+when the class is complete already. It has no such unit.
+
 ### 2.2 Declared and derived units
 
 A unit is **declared** if the entity has a declaration written in source,
@@ -3162,10 +3207,29 @@ the pre-image walk reads `[pre_lo, pre_hi)` and the post-image walk reads
 A `StringLiteral` candidate is admitted as a **string site** (byte `2`) iff all
 five conditions hold (any failure keeps byte `0`, strict):
 
-1. **Decayed.** Operand, through parentheses only, of an `ArrayToPointerDecay`
-   written in the same stream (`decayed && by_value == 0`). A literal whose
-   array bound or object is read (`sizeof`, array initialisation, reference to
-   array, `constexpr` pointer) is strict.
+1. **Use (WP-526).** Require `by_value == 0`. The ordinary proof is an
+   operand, through parentheses only, of an `ArrayToPointerDecay` written
+   in the same stream. When there is no such decay, a dependent call
+   can instead defer observation to its instantiations. Query Kiln's
+   `stringized_literal_holders` with this literal's `ExprId` in this
+   image. Require an exact, nonempty answer and the aggregate verdict
+   `Deferred`. This proves that at least one direct holder defers use
+   and that every other holder either defers use or proves a runtime
+   decay. `LengthObserved`, `Unknown`, an inexact enumeration and a
+   missing record all fail this proof. A lambda's direct holder is its
+   call operator. No holder is inferred from a name or location.
+   Keep the proof kind in memory, distinguishing a deferred pattern
+   with a concrete decay from one with only deferred uses. Both use the
+   existing string site byte and marked content. A literal whose array
+   is read itself (`sizeof`, array initialisation, reference to array) and
+   the initializer of a `constexpr` pointer stay strict. The argument of a
+   compiler builtin that takes a pointer does not: with
+   `__builtin_object_size` or `__builtin_strlen` it has the conversion in
+   its own stream. It is accepted although its value changes when the call
+   is evaluated at run time or initializes a local `const` or a `constinit`
+   variable. As an enumerator, a case label, an array bound or the value of
+   a `constexpr` variable, the changed value is a finding (`verify.md`
+   §4.4).
 2. **Stringise origin.** Ordinary `StringKind`; walking zero or more plain
    `Origin::Arg` hops from `loc` (each with `ParamUse::Plain` at `use_tok` and
    not `ExpFlags::REGROUPED`, cycle-checked and bounded at 256 hops) reaches
@@ -3312,7 +3376,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  4; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  5; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -3349,7 +3413,10 @@ GroupClass  := declared = 0 | derived = 1 | tu = 2
 Unit        := key: digest, digest: digest, flags: uv      flags bit 0: indeterminate; bit 1: emitted
                                                              unreferenced (WP-155, below); bit 2: operand
                                                              unit (WP-156, below); bit 3: substitution
-                                                             attempt (WP-318); other bits must be 0
+                                                             attempt (WP-318); bit 4: a friend that an
+                                                             instantiation defines (WP-631, §2.1a), on an
+                                                             indeterminate unit of the `tu` group only;
+                                                             other bits must be 0
 ```
 
 For a determinate group `(class, file)` with non-empty alternates `alts`,
@@ -3793,6 +3860,15 @@ that scheme.
 WP-475 changes the discriminator of a content-keyed unit with operands
 (§3.3). A class that writes the key of such a member also changes its
 digest. No baseline of scheme 4 is recorded, so WP-475 retains scheme 4.
+
+WP-631 adds the unit of a friend that an instantiation defines (§2.1a) and
+flag bit 4, and moves `scheme` to **5**. It closes a wrong equal: two
+images that differ only in where the friend is defined compared equal. An
+image recorded under scheme 4 does not say whether it has such a friend,
+and a reader must not take that for "none", so it refuses the older number
+and the image is digested again. No stream and no other unit's key
+changes: an image without such a friend has the group and `tu` digests it
+had.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
@@ -4278,6 +4354,7 @@ A pair test's directory (`spec/digest-kinds.md` §1.5) may hold
 | `added <name>` | side B has declared or `tu` units under a key of the name and side A has none |
 | `removed <name>` | the other way round |
 | `indeterminate <name>` | a unit of the name is flagged for a cause other than `Pending` (§10) |
+| `indeterminate-a <name>`, `indeterminate-b <name>` | the same of side A or side B alone |
 | `derived-added <name>` | side B has a derived unit (§2.2) under a key of the name and side A has none |
 | `derived-removed <name>` | the other way round |
 | `derived-changed <name>` | the derived units under a key of the name differ in any way, presence included; under `exact derived`, both sides have one and they differ |
@@ -4302,14 +4379,18 @@ A pair test's directory (`spec/digest-kinds.md` §1.5) may hold
    the `derived-*` lines are. A `derived-added` or `derived-removed` line
    that does not hold fails the test, with or without the directive.
    Without the directive a derived difference no line names is free.
-4. **`demand`** reads `added` and `derived-added` lines and the
-   directive. Every unit both sides have is equal; the declared keys only
+4. **`demand`** reads `added`, `derived-added` and `indeterminate-b`
+   lines and the directive. The units of side B flagged for a cause other
+   than `Pending` are exactly those the `indeterminate-b` lines name, and
+   side A has none (WP-631: a use that instantiates a class can define a
+   friend, §2.1a). Every unit both sides have is equal; the declared keys only
    B has are exactly the `added` lines and A has none B lacks; every
    `derived-added` line holds, and under the directive the derived
    differences are exactly those lines, so that an unnamed instantiation
    only B has, or any derived unit only A has, fails.
-5. **`equal`** reads no line but `names-changed` (rule 6) and no
-   directive: every unit both sides have
+5. **`equal`** reads no line but `names-changed` (rule 6) and
+   `indeterminate <name>` (the units flagged on both sides, as in rule 3,
+   but compared like any other), and no directive: every unit both sides have
    is equal already, and a unit only one side has, declared or derived,
    fails the test (the derived groups are part of the `Digests`
    compared). **`indeterminate`** reads `indeterminate` lines only.

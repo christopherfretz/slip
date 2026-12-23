@@ -34,6 +34,11 @@ pub enum SiteKind {
     Set = 1,
     /// String site (byte `2` in `stream'`; marked content follows).
     String = 2,
+    /// Same string payload and stream byte as `String`. The template pattern
+    /// has a deferred observer and Kiln saw a concrete decay in this unit.
+    DeferredString = 3,
+    /// Same as `DeferredString`, with only deferred holders in this unit.
+    UnwitnessedString = 4,
 }
 
 /// One element of a set site's found set (`spec/digest.md` §8,
@@ -129,7 +134,7 @@ pub struct RelaxedSite {
     pub marks: Vec<u64>,
 }
 
-/// One unwitnessed changed set site folded over a verify run
+/// One unwitnessed changed site (set or string) folded over a verify run
 /// (`spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §3.3; WP-189).
 ///
 /// Residue of category `dependent`, reason `pattern_unwitnessed`: causes a
@@ -142,7 +147,7 @@ pub struct UnwitnessedPattern {
     pub file: Vec<u8>,
     /// Display name of the unit (clipped to at most 4096 bytes).
     pub name: String,
-    /// 0-based index of the changed set site in the unit's `sites`.
+    /// 0-based index of the changed site in the unit's `sites`.
     pub index: u64,
 }
 
@@ -165,17 +170,27 @@ pub struct RelaxedUnit {
     pub name: String,
 }
 
-/// One set site whose strict payload differed in an accepted relaxed pair
-/// (`spec/model.md` §8, `spec/verify.md` §4 step 2r).
+/// One set site whose strict payload differed in an accepted relaxed pair,
+/// or one string site accepted on the front end's answer for a pattern
+/// ([`CHANGED_STRING`]) (`spec/model.md` §8, `spec/verify.md` §4 step 2r).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ChangedSite {
     /// 0-based index into the unit's sites (in `stream'`, then `list'` order).
     pub index: u64,
     /// Number of selection rows of kind 1 or 2 in the post-image at this site.
+    /// At a string site: 1 if an instantiation in this command decays the
+    /// literal, else 0.
     pub rows: u64,
-    /// [`CHANGED_EXPOSED`], [`CHANGED_MAIN_FILE`] and [`CHANGED_OWNED`]; no other bit
-    /// (`spec/model.md` §8.11; WP-189 FR2).
+    /// [`CHANGED_EXPOSED`], [`CHANGED_MAIN_FILE`], [`CHANGED_OWNED`] and
+    /// [`CHANGED_STRING`]; no other bit (`spec/model.md` §8.11; WP-189 FR2).
     pub flags: u64,
+}
+
+impl ChangedSite {
+    /// Whether this is a string site ([`CHANGED_STRING`]), not a set site.
+    pub fn is_string(&self) -> bool {
+        self.flags & CHANGED_STRING != 0
+    }
 }
 
 /// `ChangedSite::flags` bit 0: the site can select a user-defined function,
@@ -190,10 +205,16 @@ pub const CHANGED_EXPOSED: u64 = 1;
 /// (WP-189 FR2 MF3; `spec/verify.md` §4 step 2r, §8).
 pub const CHANGED_MAIN_FILE: u64 = 2;
 /// Every bit `ChangedSite::flags` may have.
-pub const CHANGED_FLAGS: u64 = CHANGED_EXPOSED | CHANGED_MAIN_FILE | CHANGED_OWNED;
+pub const CHANGED_FLAGS: u64 = CHANGED_EXPOSED | CHANGED_MAIN_FILE | CHANGED_OWNED | CHANGED_STRING;
 
 /// Bit 2: both pattern groups are in owned files under the closed-world premise.
 pub const CHANGED_OWNED: u64 = 4;
+
+/// Bit 3: a string site of a template pattern whose use the front end defers
+/// to the instantiations (WP-526). With no instantiation in the run it is
+/// residue, like a set site without a selection row (`spec/verify.md` §9.3).
+/// Never with [`CHANGED_EXPOSED`] or [`CHANGED_MAIN_FILE`].
+pub const CHANGED_STRING: u64 = 8;
 
 /// One pair of units accepted by step 2r (`spec/model.md` §8,
 /// `spec/verify.md` §4 step 2r).
@@ -210,9 +231,11 @@ pub struct Accepted {
     /// `pattern_digest(class, key, frame, set_payloads)`: identifies the
     /// pattern across observers without its per-observer selection rows.
     pub pattern: Digest,
-    /// Set sites whose strict payloads differed, strictly ascending by `index`.
+    /// Set sites whose strict payloads differed and the changed string sites
+    /// that a pattern defers, strictly ascending by `index`.
     pub changed: Vec<ChangedSite>,
-    /// Number of string sites whose strict payloads differed.
+    /// Number of string sites whose strict payloads differed, those in
+    /// `changed` included.
     pub strings: u64,
     /// The file of the unit's differing group, as a finding's `file`
     /// (`spec/verify.md` §6.1).
