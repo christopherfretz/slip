@@ -250,17 +250,18 @@ template <class T> int show(const T &v) {
 }
 ";
 
+const INFO_H: &str = "#pragma once\nnamespace legacy {\nstruct Info {\n  int v;\n};\n}\n";
+
 /// What the printer tries first differs, and a deduction has no digest in
 /// either image. The file's own function stays, which cures neither. Then all
 /// that the file reads stays, and the file that is independent of it moves.
 #[test]
 fn wp636_all_that_a_file_reads_stays_last_when_it_has_a_difference() {
-    let info = "#pragma once\nnamespace legacy {\nstruct Info {\n  int v;\n};\n}\n";
     let main = "#include \"dep/d.h\"\n#include \"dep/kit.h\"\n#include \"a.h\"
 namespace legacy { static int q() { return kit::show(Info{3}); } }
 int main() { return legacy::q(); }\n";
     let other = "namespace legacy { int z() { return 1; } }\n";
-    let files = [("dep/d.h", STREAM_H), ("dep/kit.h", KIT_H), ("a.h", info), ("z.cpp", other)];
+    let files = [("dep/d.h", STREAM_H), ("dep/kit.h", KIT_H), ("a.h", INFO_H), ("z.cpp", other)];
     for standard in ["c++17", "c++20", "c++23"] {
         let root = test_root(&format!("wp636-difference-last-{standard}"));
         let options = ["--judged-control"];
@@ -274,5 +275,34 @@ int main() { return legacy::q(); }\n";
         let census = get_field(&summary, "stayer_census").unwrap();
         assert_eq!(get_u64(census, "movers"), Some(1));
         same_value(standard, &root, &summary, 40);
+    }
+}
+
+/// The same two causes in a file that has no moving declaration of its own.
+/// All that it reads stays at once, a class that has no part in it too. A
+/// class that only another file reads moves.
+#[test]
+fn wp636_a_class_that_the_rejected_file_does_not_read_moves() {
+    let main = "#include \"dep/d.h\"\n#include \"dep/kit.h\"\n#include \"a.h\"\n#include \"b.h\"
+int main() { return kit::show(legacy::Info{3}) + legacy::Other{2}.w; }\n";
+    let files = [
+        ("dep/d.h", STREAM_H),
+        ("dep/kit.h", KIT_H),
+        ("a.h", INFO_H),
+        ("b.h", "#pragma once\nnamespace legacy {\nstruct Other {\n  int w;\n};\n}\n"),
+        ("c.h", "#pragma once\nnamespace legacy {\nstruct Third {\n  int t;\n};\n}\n"),
+        ("b.cpp", "#include \"c.h\"\nint other() { return legacy::Third{2}.t; }\n"),
+    ];
+    for standard in ["c++17", "c++20", "c++23"] {
+        let root = test_root(&format!("wp636-class-not-read-{standard}"));
+        let options = ["--judged-control"];
+        let summary = run_with_standard(&root, "", main, "", &files, &options, standard);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+        let cause = "unaccounted substitution/unaccounted: all that m.cpp reads: ";
+        let stays = causes(&root, &summary);
+        assert_eq!(stays, [format!("{cause}legacy::Info; legacy::Other")]);
+        let census = get_field(&summary, "stayer_census").unwrap();
+        assert_eq!(get_u64(census, "movers"), Some(1));
+        same_value(standard, &root, &summary, 42);
     }
 }
