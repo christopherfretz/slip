@@ -434,13 +434,13 @@ const NO_INCLUSIONS: Cause = Cause::Unaccounted("owned/no-inclusions");
 /// entered instance contains a skipped conditional group whose hidden
 /// directives Kiln's preprocessing record does not yet record.
 const SKIPPED_GROUP_IN_TAINTED: Cause =
-    Cause::Unsupported("ownership/skipped-group-in-tainted-file");
+    Cause::Unsupported(slip_model::ownership::GROUP_IN_TAINTED_FILE);
 
 /// Interim fail-closed guard (WP-180 fix round 2, WA1–WA3): a skipped
 /// conditional group in a read-only file or in an instance on a read-only
 /// include chain read a macro definition located in a non-read-only file.
 const SKIPPED_GROUP_READS_OWNED_MACRO: Cause =
-    Cause::Unsupported("ownership/skipped-group-reads-owned-macro");
+    Cause::Unsupported(slip_model::ownership::GROUP_READS_OWNED_MACRO);
 
 /// Limit (iii) (`spec/verify.md` §2.1; WP-216, operator decision D2 of
 /// 2026-11-30): a skipped conditional group in a read-only file or on a
@@ -454,7 +454,8 @@ const SKIPPED_GROUP_READS_OWNED_MACRO: Cause =
 /// `<order>` is indeterminate until it does (ledger row 15). A group whose
 /// only configuration input is a predefine is counted instead
 /// (`Output::predefine_skipped_includes`, WP-216 round 4, ledger row 86).
-const SKIPPED_GROUP_READS_CMDLINE_MACRO: Cause = Cause::Unsupported("kiln/skipped-include-rows");
+const SKIPPED_GROUP_READS_CMDLINE_MACRO: Cause =
+    Cause::Unsupported(slip_model::ownership::GROUP_READS_COMMAND_LINE);
 
 /// A probe key could not be formed without a more specific cause.
 const PROBE_ABORT: Cause = Cause::Unaccounted("existing/probe");
@@ -542,6 +543,16 @@ fn reads_predefine(walk: Option<&crate::macro_walk::WalkResult>, cond: u32) -> b
 struct SkippedOpeners {
     owned: Option<Loc>,
     cmdline: Option<Loc>,
+}
+
+#[cfg(test)]
+impl OwnedState {
+    /// Leaves nothing of the skipped-group causes found.
+    pub(crate) fn forget_pending(&mut self) {
+        self.pending.clear();
+        self.pending_opener = None;
+        self.pending_groups.clear();
+    }
 }
 
 impl Walk<'_> {
@@ -2109,7 +2120,10 @@ impl Walk<'_> {
 
     /// Applies the pending skipped-group causes to `<order>` and keeps
     /// their opener, as they were applied when found before the deferral
-    /// (`units::apply_taints` reads `Walk::taints`). Once.
+    /// (`units::apply_taints` reads `Walk::taints`). Once. `<order>` is
+    /// written by then: these causes are annotations of a finished unit
+    /// (`slip_model::ownership::SKIPPED_GROUP_CAUSES`) and never enter a
+    /// stream, so its digest is the one of the input without them.
     pub(crate) fn apply_pending_taints(&mut self) {
         if self.owned_state.pending_applied {
             return;

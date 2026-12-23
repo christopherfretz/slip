@@ -434,6 +434,13 @@ fn compare_live(
     // Step 5: the verdict from the comparison.
     let mut comparison = compared(comparison, observer)?;
     comparison.notes = notes;
+    // WP-617: a unit with annotations only is whole in both images.
+    comparison.recorded_part_differs += outcome::settle_annotated(
+        &mut comparison.findings,
+        &comparison.one_indeterminate,
+        &pre_image.keys,
+        &post.outcome_keys,
+    );
     post.relaxed = std::mem::take(&mut comparison.accepted);
     post.relaxed_stats = comparison.relaxed_stats;
     post.indeterminate_attempts = std::mem::take(&mut comparison.indeterminate_attempts);
@@ -519,6 +526,16 @@ fn compare_live(
     if comparison.recorded_part_differs > 0 {
         let name = slip_verify::run::RECORDED_PART_COUNTER.to_owned();
         post.counters.push(Counter { name, value: comparison.recorded_part_differs });
+    }
+    // WP-617: read by the publication gate alone. Two images that read the
+    // same files are one program: nothing in it can have changed.
+    let lacks = |f: &&Finding| {
+        f.key.and_then(|k| post.finding_causes.get(&k)).is_some_and(|c| outcome::lacks_a_part(f, c))
+    };
+    let not_written = comparison.findings.iter().filter(lacks).count();
+    if not_written > 0 && pre.shard.inputs.as_deref() != Some(post_inputs) {
+        let name = slip_verify::run::NOT_WRITTEN_COUNTER.to_owned();
+        post.counters.push(Counter { name, value: not_written as u64 });
     }
     // WP-255: Kiln's witnesses of each dropped nomination's directives.
     post.counters.extend(nomination_witness_counters(

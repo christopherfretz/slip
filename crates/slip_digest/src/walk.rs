@@ -2047,6 +2047,8 @@ fn run_decided<R>(
     w.init_presence();
     if !options.rules.is_empty() {
         w.init_inclusions();
+        #[cfg(test)]
+        late_tests::found(&mut w);
     }
     crate::units::collect(&mut w);
     crate::local::number_all(&mut w);

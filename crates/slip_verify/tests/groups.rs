@@ -412,6 +412,7 @@ fn check(pre: &Digests, post: &Digests, ex: &Exemptions, cov: &mut Coverage) -> 
                     unproven: Vec::new(),
                     indeterminate_attempts: Vec::new(),
                     recorded_part_differs: 0,
+                    one_indeterminate: vec![],
                 })
             {
                 return Err(format!("at_sums: Equal, but the full comparison is {full:?}"));
@@ -605,6 +606,7 @@ fn s4_4_through_groups() {
             unproven: Vec::new(),
             indeterminate_attempts: Vec::new(),
             recorded_part_differs: 0,
+            one_indeterminate: vec![],
         };
         assert_eq!(cmp, found);
         assert_eq!(through_groups(pre, post, &not_changed).0, found);

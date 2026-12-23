@@ -403,6 +403,11 @@ pub struct Comparison {
     /// digest among them that the other has not. The publication gate reads
     /// it; [`verdict`] does not.
     pub recorded_part_differs: u64,
+    /// The declared keys of which one image alone has an indeterminate unit
+    /// and the other a complete one in its place, ascending, each with the
+    /// digests of the two, pre-image first
+    /// ([`crate::outcome::settle_annotated`], WP-617).
+    pub one_indeterminate: Vec<(Digest, [Digest; 2])>,
 }
 
 /// First failed check of an attempt, read only after the decision.
@@ -944,6 +949,26 @@ fn recorded_differs(p: &[Occ<'_>], q: &[Occ<'_>]) -> bool {
     lacks(&p, &q) && lacks(&q, &p)
 }
 
+/// The digests of the one unit of `p` and the one of `q` that are left when
+/// each unit both have is taken away once, if exactly one of the two is
+/// indeterminate. Units outside `G` are the same in both images, so the
+/// answer is the one over all units (§4.1).
+fn one_flagged(p: &[Occ<'_>], q: &[Occ<'_>]) -> Option<[Digest; 2]> {
+    let of = |o: &Occ<'_>| (o.digest, o.indeterminate);
+    let (mut p, mut q): (Vec<_>, Vec<_>) = (p.iter().map(of).collect(), q.iter().map(of).collect());
+    p.retain(|u| match q.iter().position(|v| u == v) {
+        Some(at) => {
+            q.swap_remove(at);
+            false
+        }
+        None => true,
+    });
+    match (&p[..], &q[..]) {
+        (&[(pre, a)], &[(post, b)]) if a != b => Some([pre, post]),
+        _ => None,
+    }
+}
+
 /// §4 over the unit lists of the groups given: the groups of `G` from each
 /// image (§4.1 step 2), or all of them; the result is the same (§4.1).
 /// Steps 1 to 4: step 4 (a key declared in one image and derived in the
@@ -1302,6 +1327,7 @@ pub fn compare_groups_full(
     // ascending: step 3 does not count them.
     let mut step4: Vec<Digest> = Vec::new();
     let mut recorded_part_differs = 0u64;
+    let mut one_indeterminate: Vec<(Digest, [Digest; 2])> = Vec::new();
 
     // §4 steps 1, 2, 2r and 4, over D.
     runs(
@@ -1316,6 +1342,7 @@ pub fn compare_groups_full(
             if pk.iter().chain(qk).any(|o| o.indeterminate) {
                 findings.push(indeterminate(FindingKind::Indeterminate, key, pk, qk));
                 recorded_part_differs += u64::from(recorded_differs(pk, qk));
+                one_indeterminate.extend(one_flagged(pk, qk).map(|d| (key, d)));
                 return;
             }
             // Step 2, on the differences.
@@ -1526,6 +1553,7 @@ pub fn compare_groups_full(
         unproven,
         indeterminate_attempts,
         recorded_part_differs,
+        one_indeterminate,
     })
 }
 
@@ -1919,6 +1947,7 @@ pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: 
         unproven: _,
         indeterminate_attempts: _,
         recorded_part_differs: _,
+        one_indeterminate: _,
     } = comparison;
     let total = findings.len() as u64;
     let kind = if findings.is_empty() { VerdictKind::Verified } else { VerdictKind::Mismatch };

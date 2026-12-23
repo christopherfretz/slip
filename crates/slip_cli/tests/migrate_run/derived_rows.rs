@@ -303,6 +303,15 @@ fn a_changed_row_rejects() {
     check("indeterminate", include_str!("derived_rows/indeterminate.txt"), kept);
 }
 
+/// What the digest writes is equal in both images and the values are not: the
+/// changed name is in a part that the digest has no form for (WP-617).
+#[test]
+fn a_part_that_is_not_written_rejects() {
+    let fixture = include_str!("derived_rows/not_written.txt");
+    check("not-written", fixture, kept);
+    has_causes("not-written", fixture);
+}
+
 /// No unit is exempt: what a lookup found is a row like any other.
 #[test]
 fn a_changed_row_of_an_operand_or_a_substitution_rejects() {
@@ -342,21 +351,23 @@ fn a_constraint_that_is_satisfied_as_before_does_not_reject() {
 fn a_unit_not_recorded_in_either_image_does_not_reject() {
     let fixture = include_str!("derived_rows/published_not_verified.txt");
     check("not-recorded", fixture, moved);
-    let root = test_root("wp609-causes");
-    for p in &programs(fixture) {
+    has_causes("not-recorded", fixture);
+}
+
+/// The programs that are not a control are `indeterminate` for the causes
+/// their `//cause` lines name, and no other.
+fn has_causes(tag: &str, fixture: &str) {
+    let root = test_root(&format!("wp609-causes-{tag}"));
+    for p in programs(fixture).iter().filter(|p| !p.name.starts_with("control_")) {
         assert!(!p.causes.is_empty(), "{}: no cause", p.name);
         assert_eq!(causes(&root, p), p.causes, "{}", p.name);
     }
 }
 
+/// A cause that annotates an order unit whose digest is whole and equal.
 #[test]
-fn an_order_unit_that_is_not_complete_does_not_reject() {
-    let fixture = include_str!("derived_rows/order_unit.txt");
-    check("order", fixture, moved);
-    let root = test_root("wp609-order-causes");
-    for p in programs(fixture).iter().filter(|p| p.name.starts_with("pragma_lib_")) {
-        assert_eq!(causes(&root, p), p.causes, "{}", p.name);
-    }
+fn an_order_unit_with_an_annotation_does_not_reject() {
+    check("order", include_str!("derived_rows/order_unit.txt"), moved);
 }
 
 /// The value is equal by chance, and the image is refused all the same.
@@ -371,6 +382,9 @@ fn known_lost_moves() {
     check("lost-lookup", include_str!("derived_rows/lost_lookup_records.txt"), lost);
     check("lost-string", include_str!("derived_rows/lost_string_constant.txt"), lost);
     check("lost-recorded", include_str!("derived_rows/lost_recorded_part.txt"), lost);
+    let fixture = include_str!("derived_rows/lost_not_written.txt");
+    check("lost-not-written", fixture, lost);
+    has_causes("lost-not-written", fixture);
 }
 
 /// A template that stays, and whose call finds a function that the destination

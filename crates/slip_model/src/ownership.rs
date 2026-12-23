@@ -82,6 +82,32 @@ pub struct OwnershipList {
     pub fixed: Vec<FixedEntry>,
 }
 
+/// The skipped-group causes (`spec/verify.md` §2.1 rule (2)), by their name
+/// after `unsupported `: annotations, and the only ones. Each says that
+/// another build of a read-only file may take a group this one skipped, and
+/// that who owns what the group would bring in is not known. None says that
+/// something of this image is not written: the walk writes `<order>` whole
+/// and attaches them to the finished unit, so its digest is the digest of
+/// the same input without them. A cause that stands for a part the digest
+/// has no form for is no annotation and does not belong here.
+pub const SKIPPED_GROUP_CAUSES: [&str; 3] =
+    [GROUP_IN_TAINTED_FILE, GROUP_READS_OWNED_MACRO, GROUP_READS_COMMAND_LINE];
+
+/// A skipped group, holding an inclusion, of a file that is not read-only
+/// and that a read-only file includes.
+pub const GROUP_IN_TAINTED_FILE: &str = "ownership/skipped-group-in-tainted-file";
+/// A skipped group of a read-only file whose condition read an owned macro.
+pub const GROUP_READS_OWNED_MACRO: &str = "ownership/skipped-group-reads-owned-macro";
+/// A skipped group, holding an inclusion, of a read-only file whose condition
+/// read a macro of the command line.
+pub const GROUP_READS_COMMAND_LINE: &str = "kiln/skipped-include-rows";
+
+/// Whether `cause`, as the walk prints it, is an annotation
+/// ([`SKIPPED_GROUP_CAUSES`]).
+pub fn is_annotation(cause: &str) -> bool {
+    cause.strip_prefix("unsupported ").is_some_and(|c| SKIPPED_GROUP_CAUSES.contains(&c))
+}
+
 /// Section 44 (`ownership_pending`) of a verify shard (`spec/model.md` §8,
 /// `spec/verify.md` §2.1 rule (2) and §9.3; work package WP-180 fix round 4,
 /// MF-D1): the skipped-group causes of `<order>` the post-image walk dropped

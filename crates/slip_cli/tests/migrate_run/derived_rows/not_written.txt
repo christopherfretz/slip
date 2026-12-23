@@ -1,0 +1,49 @@
+The program does something else after the move, and what the digest writes is
+equal in both images. The changed name is in a part that the digest has no form
+for, which its `//cause` line names, and nothing else that verify reports is a
+change. Before WP-617 both modes published these.
+`ind_wrong_`: the defaulted destructor of the local class has an exception
+specification the front end has not resolved; `new L` calls a constructor of
+`M` that is chosen by a call of `f`.
+//== control_wrong_17 c++17 7 7
+namespace llvm::sys { namespace control_wrong_17 { inline int f() { return 7; } } }
+int main() { return llvm::sys::control_wrong_17::f(); }
+//== control_wrong_20 c++20 7 7
+namespace llvm::sys { namespace control_wrong_20 { inline int f() { return 7; } } }
+int main() { return llvm::sys::control_wrong_20::f(); }
+//== control_wrong_23 c++23 7 7
+namespace llvm::sys { namespace control_wrong_23 { inline int f() { return 7; } } }
+int main() { return llvm::sys::control_wrong_23::f(); }
+//== ind_wrong_17 c++17 7 -
+//cause unsupported local/deferred-exception-spec
+namespace llvm::msys { namespace ind_wrong_17 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
+struct Z { int k = 0; ~Z() { } };
+struct M { int v; template<class U = llvm::msys::ind_wrong_17::E, class V = decltype(f(U{}, 0))> M() : v(7) { } template<class... A> M(A...) : v(50) { } M(const M&) = default; };
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace ind_wrong_17 { template<class T> char f(const T&, int); } }
+inline int u4() { M m; return m.v; }
+namespace llvm::sys { namespace ind_wrong_17 { char f(msys::ind_wrong_17::E&&, long); inline int other() { return 1; } } }
+int u1() { struct L { M m; Z z; L() = default; ~L() = default; }; L *l = new L; return l->m.v; }
+int main() { return u1(); }
+//== ind_wrong_20 c++20 7 -
+//cause unsupported local/deferred-exception-spec
+namespace llvm::msys { namespace ind_wrong_20 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
+struct Z { int k = 0; ~Z() { } };
+struct M { int v; template<class U = llvm::msys::ind_wrong_20::E, class V = decltype(f(U{}, 0))> M() : v(7) { } template<class... A> M(A...) : v(50) { } M(const M&) = default; };
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace ind_wrong_20 { template<class T> char f(const T&, int); } }
+inline int u4() { M m; return m.v; }
+namespace llvm::sys { namespace ind_wrong_20 { char f(msys::ind_wrong_20::E&&, long); inline int other() { return 1; } } }
+int u1() { struct L { M m; Z z; L() = default; ~L() = default; }; L *l = new L; return l->m.v; }
+int main() { return u1(); }
+//== ind_wrong_23 c++23 7 -
+//cause unsupported local/deferred-exception-spec
+namespace llvm::msys { namespace ind_wrong_23 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
+struct Z { int k = 0; ~Z() { } };
+struct M { int v; template<class U = llvm::msys::ind_wrong_23::E, class V = decltype(f(U{}, 0))> M() : v(7) { } template<class... A> M(A...) : v(50) { } M(const M&) = default; };
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace ind_wrong_23 { template<class T> char f(const T&, int); } }
+inline int u4() { M m; return m.v; }
+namespace llvm::sys { namespace ind_wrong_23 { char f(msys::ind_wrong_23::E&&, long); inline int other() { return 1; } } }
+int u1() { struct L { M m; Z z; L() = default; ~L() = default; }; L *l = new L; return l->m.v; }
+int main() { return u1(); }

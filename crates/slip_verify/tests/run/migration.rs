@@ -362,6 +362,44 @@ fn wp609_the_gate_rejects_a_recorded_part_that_differs() {
     }
 }
 
+/// WP-617: an indeterminate row rejects if its cause says that the digest has
+/// no form for a part and verify counted it, which it does not for a reader
+/// whose two images are the same files. The report names it apart.
+#[test]
+fn wp617_the_gate_rejects_a_part_that_is_not_written() {
+    use slip_model::Counter;
+    use slip_verify::run::NOT_WRITTEN_COUNTER;
+    for kind in INDETERMINATE {
+        for (count, waived, rejects) in
+            [(0, false, false), (1, false, true), (1, true, false), (0, true, false)]
+        {
+            // This tier waives a derived row only.
+            if waived && kind == FindingKind::Indeterminate {
+                continue;
+            }
+            let mut shard = mismatch(1, vec![finding(kind, 3, "/s/shared.h", "f<int>")]);
+            if waived {
+                shard.by_outcome = tier_shard(1, 1, true).by_outcome;
+                shard.counters.push(Counter { name: "verify.outcome.waived".into(), value: 1 });
+            }
+            if count > 0 {
+                let name = NOT_WRITTEN_COUNTER.to_owned();
+                shard.counters.push(Counter { name, value: count });
+                shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+            }
+            let mut report = report(waived, false);
+            add_parse(&mut report, 0, shard);
+            assert_compared(&report);
+            let case = format!("{kind:?}, count {count}, waived {waived}");
+            let rejected = report.migration_definite_rejections().rejected.contains(&d(1));
+            assert_eq!(rejected, rejects, "{case}");
+            let found = report.migration_reader_findings().remove(&d(1));
+            let named = found.is_some_and(|f| f.kinds.contains_key("part_not_written"));
+            assert_eq!(named, rejects, "{case}");
+        }
+    }
+}
+
 #[test]
 fn migration_file_readers_preserve_indeterminate_outcomes() {
     let mut report = report(false, false);

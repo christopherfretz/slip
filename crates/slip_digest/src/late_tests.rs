@@ -18,6 +18,16 @@ thread_local! {
     static HIDE: Cell<bool> = const { Cell::new(false) };
     /// How many times a walk ran again for a late match.
     static RERUNS: Cell<u32> = const { Cell::new(0) };
+    /// Forget the skipped-group causes as soon as they are found, before
+    /// any unit is written (WP-617).
+    static FORGET: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The walk has found its skipped-group causes and has written nothing.
+pub(super) fn found(w: &mut Walk<'_>) {
+    if FORGET.with(Cell::get) {
+        w.owned_state.forget_pending();
+    }
 }
 
 /// One walk's state (`Walk::late_test`): per walk, so that a walk run
@@ -54,7 +64,9 @@ pub(super) fn rerun() {
 }
 
 mod tests {
-    use super::{HIDE, RERUNS};
+    use std::collections::BTreeSet;
+
+    use super::{FORGET, HIDE, RERUNS};
     use crate::{Detail, Input, Options, Output, ReadOnly, ReadOnlyFiles};
     use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
     use slip_model::transform::Ownership;
@@ -189,6 +201,87 @@ mod tests {
         assert_eq!((String::from_utf8_lossy(&file).as_ref(), line, column), ("dep/dep.h", 4, 1));
         assert_eq!(o[2].ownership_pending, None);
         assert_eq!(o[1].digests, o[2].digests, "the digests are the empty table's");
+    }
+
+    /// Every unit of the output, its key and its digest.
+    fn units(o: &Output) -> Vec<(slip_model::Digest, slip_model::Digest)> {
+        let groups = o.digests.groups.iter();
+        groups.flat_map(|g| g.units.as_ref().unwrap()).map(|u| (u.key, u.digest)).collect()
+    }
+
+    /// WP-617: the skipped-group causes are annotations. The same input with
+    /// one of them and without it gives byte-equal digests, `<order>`'s
+    /// included: without it because the walk forgets it before it writes a
+    /// unit, and because the skipped group holds no inclusion. An input with
+    /// the variables in another order gives another `<order>`, with the
+    /// cause as without.
+    #[test]
+    fn wp617_a_skipped_group_cause_leaves_every_digest_as_it_is() {
+        const GROUP: &str = "#include \"missing.h\"\n";
+        let x = |g: &str| format!("#pragma once\n#if FLAG\n{g}#endif\n");
+        let owned = |g: &str| format!("#ifndef OWN\n{g}#endif\n");
+        let line = |g: &str| format!("#ifndef SWITCH\n{g}#endif\n");
+        let through = "#include \"x.h\"\n".to_owned();
+        let order =
+            Key { kind: KeyKind::Order, parent: Parent::Root, name: Name::Order, disc: None };
+        let order = order.id();
+        let legacy = table("legacy");
+        for (cause, x_h, dep_h) in [
+            (
+                "ownership/skipped-group-in-tainted-file",
+                [x(GROUP), x("")],
+                [through.clone(), through],
+            ),
+            (
+                "ownership/skipped-group-reads-owned-macro",
+                [x(""), x("")],
+                [owned(GROUP), owned("")],
+            ),
+            ("kiln/skipped-include-rows", [x(""), x("")], [line(GROUP), line("")]),
+        ] {
+            let run = |text: usize, vars: &str, forget: bool| {
+                let main = format!(
+                    "#define FLAG 0\n#define OWN 1\n#include \"x.h\"\nint first();\n\
+                     namespace legacy {{ int a = first(); }}\n#include \"dep/dep.h\"\n{vars}"
+                );
+                let files =
+                    [("dep/dep.h", dep_h[text].as_str()), ("x.h", &x_h[text]), ("main.cpp", &main)];
+                let mut out = None;
+                fixture_with(&files, &["SWITCH"], |input, ro| {
+                    FORGET.with(|c| c.set(forget));
+                    out = Some(crate::digest(input, &options(&legacy, ro)));
+                    FORGET.with(|c| c.set(false));
+                });
+                out.unwrap()
+            };
+            let one = "int b = first();\nint c = first();\n";
+            let other = "int c = first();\nint b = first();\n";
+            let with = run(0, one, false);
+            let cause = format!("unsupported {cause}");
+            assert!(slip_model::ownership::is_annotation(&cause));
+            // The causes of `<order>`, and those of every other unit but its
+            // operand unit, which repeats them.
+            let causes = |o: &Output| -> (Vec<String>, BTreeSet<String>) {
+                let of = |c: &[crate::Cause]| c.iter().map(ToString::to_string).collect::<Vec<_>>();
+                let (own, rest): (Vec<_>, Vec<_>) =
+                    o.all_causes.iter().partition(|(key, _)| *key == order);
+                let own = own.iter().flat_map(|(_, c)| of(c)).collect();
+                let other = |c: &String| *c != cause;
+                (own, rest.iter().flat_map(|(_, c)| of(c)).filter(other).collect())
+            };
+            let (own, rest) = causes(&with);
+            assert_eq!(own, [cause.clone()]);
+            for (how, without) in
+                [("forgotten", run(0, one, true)), ("no group", run(1, one, false))]
+            {
+                assert_eq!(causes(&without), (vec![], rest.clone()), "{cause}, {how}");
+                assert_eq!(units(&with), units(&without), "{cause}, {how}");
+            }
+            let of = |o: &Output| units(o).into_iter().find(|u| u.0 == order).unwrap().1;
+            for forget in [false, true] {
+                assert_ne!(of(&with), of(&run(0, other, forget)), "{cause}: reordered");
+            }
+        }
     }
 
     #[test]

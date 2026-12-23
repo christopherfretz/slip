@@ -2987,25 +2987,45 @@ not known by name. The relaxed comparison of step 2r is no way out of it: it
 accepts a changed string (`strings_changed`), and beside an unrecorded part
 nothing else speaks for the reader.
 
+Such a finding also rejects when it *lacks a part* (`verify.md` §4 step 3,
+WP-617): its cause is `unsupported ...`, which says that the digest has no form
+for a part of the unit. The name that changed can be in that part, and no other
+unit says so. The row names it `part_not_written`, and its cause names the form.
+The condition is the cause, never a list of node kinds: when the digest gets the
+form, the cause is gone and with it the refusal. Only a reader whose files the
+edit changed is concerned: with the same bytes in both images nothing can have
+changed. A skipped-group cause is an annotation of a unit that is written whole,
+so with one the digests of the two images are compared instead
+(`recorded_part_differs`).
+
+Ownership entries about a place in a file (`carried_pending`,
+`ownership_pending`) are not concerned. They are no finding and no cause of a
+unit: they say that Slip does not know who owns something at that place, not
+that a digest lacks something.
+
 Any other `indeterminate` or `derived_indeterminate` finding, and residue, say
 only that something was not recorded. They are report evidence and do not
 reject: the image is published, and the reader is *published, not verified*.
 So a reader whose findings are all indeterminate, and that verify does not accept
-by outcome, is published only when no unit that is indeterminate in both images
-has a recorded part that differs: in a unit indeterminate in both images, a part
-that is not recorded does not hide the rest
+by outcome, is published only when none of them lacks a part and no unit that is
+indeterminate in both images has a recorded part that differs: there a part that
+is not recorded does not hide the rest
 (`wp609_gate::a_part_that_is_not_recorded_hides_no_change_beside_it`).
 **Limit: what the recorded parts cannot show.** The image is published although
-the program means something else in three cases, each pinned in `wp609_gate` as
-known wrong:
+the program means something else in two cases:
 
-- a unit is indeterminate in one image only. The other image has no recorded
-  part to compare with, so the whole unit can have changed;
-- the changed name is inside the part that is not recorded, as the element type
-  of an array of variable length;
-- a reflection (`^^e`) is used only as a template argument. It is recorded
-  neither by entity nor by name, and the program can depend on which
-  specialisation it makes (its static, its address, its type).
+- a unit is indeterminate in one image only, by a cause that is neither
+  `unsupported ...` nor an annotation. The other image has no recorded part to
+  compare with, so the whole unit can have changed (pinned in `wp609_gate` as
+  known wrong);
+- the changed name is inside a part that is not recorded for such a cause, as a
+  declaration that has no record.
+
+**What it costs.** A reader that has a part without a form anywhere is refused
+as soon as the edit changes a file it reads, also when the move is right and
+when the unit with the part stays. In the ordinary mode nothing of its main
+file then moves. `docs/wp/WP-617.md` lists the causes and their programs. How
+often the judged engine meets such a reader is not measured.
 
 The summary never leaves such a reader out. `publication.unverified` counts them,
 also in a round whose image is not published. In the last round

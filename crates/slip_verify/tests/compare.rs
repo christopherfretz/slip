@@ -139,11 +139,46 @@ fn none() -> Comparison {
         unproven: Vec::new(),
         indeterminate_attempts: Vec::new(),
         recorded_part_differs: 0,
+        one_indeterminate: vec![],
     }
 }
 
 fn only(findings: Vec<Finding>) -> Comparison {
     Comparison { findings, ..none() }
+}
+
+/// `found` with a key that one image alone has indeterminate, and its two
+/// digests.
+fn with_one((k, [pre, post]): (u8, [u8; 2]), found: Comparison) -> Comparison {
+    Comparison { one_indeterminate: vec![(key(k), [dg(pre), dg(post)])], ..found }
+}
+
+/// WP-617: the pair of digests of a key that one image alone has
+/// indeterminate is the pair of the units that are left when each unit of
+/// both images is taken away once. A unit in a group that does not differ
+/// does not hide it, and nothing is paired where more than one is left.
+#[test]
+fn wp617_the_units_that_differ_are_paired() {
+    let pair = |pre: &[Unit], post: &[Unit]| {
+        let of = |units: &[Unit]| [decl("/a.h", units), decl("/z.h", &[u(1, 9)])];
+        let (pre, post) = (of(pre), of(post));
+        let all = plain(&pre, &post);
+        // The same through the group that differs alone (§4.1).
+        assert_eq!(plain(&pre[..1], &post[..1]), all);
+        all.one_indeterminate
+    };
+    let both = |pre, post| vec![(key(1), [dg(pre), dg(post)])];
+    assert_eq!(pair(&[u(1, 1)], &[ui(1, 2)]), both(1, 2));
+    assert_eq!(pair(&[ui(1, 1)], &[u(1, 2)]), both(1, 2));
+    assert_eq!(pair(&[u(1, 1)], &[ui(1, 1)]), both(1, 1));
+    // The other group's unit is one of two equal ones in the pre-image.
+    assert_eq!(pair(&[u(1, 9)], &[ui(1, 2)]), both(9, 2));
+    // A third unit, indeterminate and the same in both.
+    assert_eq!(pair(&[u(1, 1), ui(1, 5)], &[ui(1, 2), ui(1, 5)]), both(1, 2));
+    assert_eq!(pair(&[ui(1, 1)], &[ui(1, 2)]), vec![]);
+    assert_eq!(pair(&[u(1, 1), u(1, 3)], &[ui(1, 2), u(1, 4)]), vec![]);
+    assert_eq!(pair(&[], &[ui(1, 2)]), vec![]);
+    assert_eq!(pair(&[u(1, 1)], &[u(1, 2)]), vec![]);
 }
 
 fn used(keys: &[u8]) -> Comparison {
@@ -344,6 +379,9 @@ fn s4_1_indeterminate_on_either_side_is_never_exempt() {
         let post = [decl("/q.h", &q), decl("/x.h", &[u(7, 7)])];
         let mut found = only(vec![f(Indeterminate, 1, file, dp, dq)]);
         found.recorded_part_differs = u64::from(n == 3);
+        if n < 2 {
+            found.one_indeterminate = vec![(key(1), [dg(1), dg(1)])];
+        }
         assert_eq!(plain(&pre, &post), found, "case {n}");
         assert_eq!(run(&pre, &post, &all), found, "case {n} with every exemption");
     }
@@ -621,6 +659,7 @@ fn s4_3_derived_indeterminate_on_one_side_only_is_a_finding_not_counted() {
             unproven: Vec::new(),
             indeterminate_attempts: Vec::new(),
             recorded_part_differs: 0,
+            one_indeterminate: vec![],
         }
     );
     // No exemption prevents it.
@@ -658,6 +697,7 @@ fn s4_3_emitted_one_sided_key_is_a_finding() {
             unproven: Vec::new(),
             indeterminate_attempts: Vec::new(),
             recorded_part_differs: 0,
+            one_indeterminate: vec![],
         }
     );
     // Once per key, whatever its multiplicity; `pre` absent with two.
@@ -890,6 +930,7 @@ fn counts(findings: Vec<Finding>, only_pre: u64, only_post: u64, used: &[u8]) ->
         unproven: Vec::new(),
         indeterminate_attempts: Vec::new(),
         recorded_part_differs: 0,
+        one_indeterminate: vec![],
     }
 }
 
@@ -1194,13 +1235,14 @@ fn s6_file_with_a_moved_unit_beside_a_real_difference() {
     // reported for key 1 although key 1's copy there did not change.
     let pre2 = [decl("/a.h", &[u(1, 1), u(2, 2)]), decl("/b.h", &[u(1, 1)])];
     let post2 = [decl("/a.h", &[u(1, 1), ui(2, 2)]), decl("/b.h", &[u(1, 3)])];
-    assert_eq!(
-        plain(&pre2, &post2),
+    let found = with_one(
+        (2, [2, 2]),
         only(vec![
             f(Changed, 1, "/a.h", Some(1), Some(3)),
             f(Indeterminate, 2, "/a.h", None, Some(2)),
-        ])
+        ]),
     );
+    assert_eq!(plain(&pre2, &post2), found);
     // Without the move, /a.h does not differ and /b.h is reported.
     let post = [decl("/a.h", &[u(1, 1)]), decl("/b.h", &[u(1, 2), u(2, 2)]), pre[2].clone()];
     assert_eq!(plain(&pre, &post), only(vec![f(Changed, 1, "/b.h", Some(1), Some(2))]));

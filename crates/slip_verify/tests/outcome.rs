@@ -593,6 +593,82 @@ fn wp279_a_finding_cause_is_the_post_walks_first_cause_else_the_pres() {
     assert_eq!(finding_cause(&d(1), &c.pre, &post), None);
 }
 
+/// WP-617: a cause that says that a part has no form in the digest is the
+/// finding's cause, in whichever image and place it stands; an annotation
+/// comes after such a cause and before every other one.
+#[test]
+fn wp617_the_cause_that_rejects_is_the_findings_cause() {
+    use slip_model::ownership::SKIPPED_GROUP_CAUSES;
+    const NOT_WRITTEN: &str = "unsupported TypeView/VariableArray";
+    let annotation = format!("unsupported {}", SKIPPED_GROUP_CAUSES[0]);
+    let cause = |pre: &[&str], post: &[&str]| {
+        let (pre, post) = (vec![facts(1, pre, "")], vec![facts(1, post, "")]);
+        finding_cause(&d(1), &pre, &post).unwrap().to_owned()
+    };
+    assert_eq!(cause(&[UNACC], &[UNACC, NOT_WRITTEN]), NOT_WRITTEN);
+    assert_eq!(cause(&[NOT_WRITTEN], &[UNACC]), NOT_WRITTEN);
+    assert_eq!(cause(&[UNACC], &[UNACC, &annotation, NOT_WRITTEN]), NOT_WRITTEN);
+    assert_eq!(cause(&[UNACC], &[UNACC, &annotation]), annotation);
+    assert_eq!(cause(&[DIVERGED], &[UNACC, DIVERGED]), UNACC);
+}
+
+/// WP-617: `settle_annotated` on one unit, indeterminate in the post-image
+/// only: whether it gives the finding both digests, how many it says
+/// differ, and whether the finding still lacks a part.
+fn settled(causes: &[&str], pre: u8, post: u8) -> (bool, u64, bool) {
+    let mut findings = vec![Finding { pre: None, ..finding(FindingKind::Indeterminate, 1) }];
+    findings[0].post = Some(d(post));
+    let facts = if causes.is_empty() { vec![] } else { vec![facts(1, causes, "")] };
+    let differ =
+        outcome::settle_annotated(&mut findings, &[(d(1), [d(pre), d(post)])], &[], &facts);
+    let lacks = finding_cause(&d(1), &[], &facts)
+        .is_some_and(|cause| outcome::lacks_a_part(&findings[0], cause));
+    (findings[0].pre == Some(d(pre)), differ, lacks)
+}
+
+/// WP-617, `spec/verify.md` §4 step 3: a unit that is indeterminate by
+/// annotations only is whole, so its digest is compared with the other
+/// image's. With any other cause beside them nothing is settled, however
+/// equal the digests are.
+#[test]
+fn wp617_only_annotations_let_the_digests_speak() {
+    use slip_model::ownership::SKIPPED_GROUP_CAUSES;
+    let annotations = SKIPPED_GROUP_CAUSES.map(|c| format!("unsupported {c}"));
+    for a in &annotations {
+        assert_eq!(settled(&[a], 7, 7), (true, 0, false), "{a}");
+        assert_eq!(settled(&[a], 7, 8), (true, 1, false), "{a}");
+        for other in [
+            "unaccounted owned/unmatched-skipped-inclusion",
+            "unaccounted digest/instantiation-unheld",
+            "unsupported Ast/dependent_libraries",
+        ] {
+            for causes in [[a.as_str(), other], [other, a.as_str()]] {
+                assert_eq!(settled(&causes, 7, 7), (false, 0, true), "{causes:?}");
+            }
+        }
+    }
+    let all: Vec<&str> = annotations.iter().map(String::as_str).collect();
+    assert_eq!(settled(&all, 7, 7), (true, 0, false));
+    // Another cause alone, and a finding no walk accounts for.
+    assert_eq!(settled(&["unaccounted owned/no-inclusions"], 7, 7), (false, 0, false));
+    assert_eq!(settled(&[], 7, 7), (false, 0, false));
+}
+
+/// WP-617: a shard from before the comparison has the finding without the
+/// pre-image's digest. It is not settled: the finding still lacks a part.
+#[test]
+fn wp617_an_annotated_finding_without_both_digests_lacks_a_part() {
+    let annotation = format!("unsupported {}", slip_model::ownership::GROUP_READS_OWNED_MACRO);
+    let whole = finding(FindingKind::Indeterminate, 1);
+    let (no_pre, no_post) =
+        (Finding { pre: None, ..whole.clone() }, Finding { post: None, ..whole.clone() });
+    assert!(!outcome::lacks_a_part(&whole, &annotation));
+    assert!(outcome::lacks_a_part(&no_pre, &annotation));
+    assert!(outcome::lacks_a_part(&no_post, &annotation));
+    assert!(outcome::lacks_a_part(&whole, "unsupported TypeView/VariableArray"));
+    assert!(!outcome::lacks_a_part(&no_pre, UNACC));
+}
+
 /// WP-279: the census is empty exactly when the tier waives the findings,
 /// and names the rule the tier refuses by in every refusal case.
 #[test]
