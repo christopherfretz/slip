@@ -1,0 +1,57 @@
+program                    rejected candidate    clang 20  clang 23  gcc 20  gcc 23  verify main  with row change  marks
+-------------------------  --------------------  --------  --------  ------  ------  -----------  ---------------  ---------------------------------
+template_adl_inj_req       template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_own_inj_req       template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_adl_inj_bcp       template              7->50     7->50     7->7    7->7    refused      refused          builtin_constant_p
+template_own_inj_bcp       template              7->50     7->50     7->7    7->7    refused      refused          builtin_constant_p
+template_adl_inj_bcp_t     template              7->50     7->50     7->50   7->50   refused      refused          both-compilers builtin_constant_p
+template_own_inj_bcp_t     template              7->50     7->50     7->50   7->50   refused      refused          both-compilers builtin_constant_p
+template_adl_inj_over      template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_own_inj_over      template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_adl_complete      template              50->7     50->7     50->7   50->7   refused      refused          both-compilers
+template_own_complete      template              50->7     50->7     50->7   50->7   refused      refused          both-compilers
+template_adl_complete_req  template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_own_complete_req  template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_adl_poi_adl       template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_own_poi_adl       template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_adl_reg_direct    template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_own_reg_direct    template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_adl_reg_fn        template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_own_reg_fn        template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_adl_reg_fn_int    template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_own_reg_fn_int    template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_adl_reg_auto      template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_own_reg_auto      template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_adl_reg_auto_int  template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_own_reg_auto_int  template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_adl_reg_inline    template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_own_reg_inline    template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_adl_reg_var       template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_own_reg_var       template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_adl_reg_noexc     template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_own_reg_noexc     template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_adl_reg_if        template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_own_reg_if        template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_adl_order         template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+template_own_order         template              7->50     7->50     7->50   7->50   refused      refused          both-compilers
+plain_adl_conv_bcp         non-template          7->50     7->50     7->7    7->7    refused      accepted         builtin_constant_p
+plain_own_conv_bcp         non-template          7->50     7->50     7->7    7->7    refused      accepted         builtin_constant_p
+plain_adl_conv_bcp_t       non-template          7->50     7->50     7->50   7->50   refused      accepted         both-compilers builtin_constant_p
+plain_own_conv_bcp_t       non-template          7->50     7->50     7->50   7->50   refused      accepted         both-compilers builtin_constant_p
+plain_adl_conv_bcp_two     non-template          7->50     7->50     7->7    7->7    refused      accepted         builtin_constant_p
+plain_own_conv_bcp_two     non-template          7->50     7->50     7->7    7->7    refused      accepted         builtin_constant_p
+plain_adl_conv_init        non-template          7->50     7->50     7->50   7->50   refused      accepted         both-compilers
+plain_own_conv_init        non-template          7->50     7->50     7->50   7->50   refused      accepted         both-compilers
+plain_adl_conv_ref         non-template          7->50     7->50     7->7    7->7    refused      accepted         builtin_constant_p
+plain_own_conv_ref         non-template          7->50     7->50     7->7    7->7    refused      accepted         builtin_constant_p
+plain_adl_conv_base        non-template          7->50     7->50     7->7    7->7    refused      accepted         builtin_constant_p
+plain_own_conv_base        non-template          7->50     7->50     7->7    7->7    refused      accepted         builtin_constant_p
+plain_adl_conv_op          non-template          7->50     7->50     7->7    7->7    refused      accepted         builtin_constant_p
+plain_own_conv_op          non-template          7->50     7->50     7->7    7->7    refused      accepted         builtin_constant_p
+plain_adl_plus_bcp         non-template          7->50     7->50     7->7    7->7    refused      accepted         builtin_constant_p main-publishes
+plain_adl_range_bcp        non-template          7->50     7->50     7->7    7->7    refused      accepted         builtin_constant_p main-publishes
+call_plain_bcp             no unsatisfied check  7->50     7->50     7->7    7->7    accepted     accepted         builtin_constant_p main-publishes
+sat_bcp                    no unsatisfied check  7->50     7->50     7->7    7->7    accepted     accepted         builtin_constant_p main-publishes
+call_init                  no unsatisfied check  7->50     7->50     7->50   7->50   accepted     accepted         both-compilers main-publishes
+sat_init                   no unsatisfied check  7->50     7->50     7->50   7->50   accepted     accepted         both-compilers main-publishes
+ctor_init                  no unsatisfied check  7->50     7->50     7->50   7->50   accepted     accepted         both-compilers main-publishes
