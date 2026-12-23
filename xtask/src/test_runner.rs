@@ -260,7 +260,7 @@ pub struct OptLevelException {
     pub krate: &'static str,
     /// The one level that passes.
     pub opt_level: &'static str,
-    /// What the crate costs at opt-level 0.
+    /// Why the crate is optimised; the measured cost is in `spec/harness.md`.
     pub reason: &'static str,
 }
 
@@ -270,7 +270,7 @@ pub struct OptLevelException {
 pub const OPT_LEVEL_EXCEPTIONS: &[OptLevelException] = &[OptLevelException {
     krate: "slip_model",
     opt_level: "3",
-    reason: "every run hashes its own executable with it",
+    reason: "every `slip migrate run` hashes its own executable with it",
 }];
 
 impl ParsedBuild {
@@ -287,6 +287,9 @@ impl ParsedBuild {
             let mut required: Vec<String> =
                 artifact.missing_checks.iter().map(|&check| check.to_owned()).collect();
             let mut why = String::new();
+            let mut remedy =
+                "Remove the Cargo profile override or unset the profile environment variable"
+                    .to_owned();
             if workspace.is_some()
                 && !artifact.host
                 && artifact.opt_level.as_deref() != Some(opt_level)
@@ -294,6 +297,10 @@ impl ParsedBuild {
                 required.push(format!("opt_level={opt_level}"));
                 if let Some(row) = exception {
                     why = format!(" ({})", row.reason);
+                    remedy = format!(
+                        "Set exactly this level in `[profile.dev.package.{}]` of Cargo.toml and remove any other override",
+                        row.krate
+                    );
                 }
             }
             if required.is_empty() {
@@ -305,7 +312,7 @@ impl ParsedBuild {
                 |package| format!("workspace crate `{}`", package.name),
             );
             return Err(format!(
-                "{package} artifact `{}` has an unpinned build profile. Required: {}{why}. Remove the Cargo profile override or unset the profile environment variable",
+                "{package} artifact `{}` has an unpinned build profile. Required: {}{why}. {remedy}",
                 artifact.target_name,
                 required.join(", "),
             ));

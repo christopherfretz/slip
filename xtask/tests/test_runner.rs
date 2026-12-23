@@ -108,10 +108,15 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
 
 /// Checks one library artifact of `krate`, a crate of the workspace.
 fn verify_wp653_profile(krate: &str, profile: &str) -> Result<(), String> {
+    verify_wp653_target(krate, krate, "lib", profile)
+}
+
+/// Checks the artifact of `krate`'s target `target`.
+fn verify_wp653_target(krate: &str, target: &str, kind: &str, profile: &str) -> Result<(), String> {
     let id = format!("path+file:///workspace/slip/crates/{krate}#0.0.0");
     let manifest_path = format!("/workspace/slip/crates/{krate}/Cargo.toml");
     let stream = format!(
-        r#"{{"reason":"compiler-artifact","package_id":"{id}","manifest_path":"{manifest_path}","target":{{"kind":["lib"],"name":"{krate}"}},"profile":{{"test":false,{profile}}},"executable":null}}"#
+        r#"{{"reason":"compiler-artifact","package_id":"{id}","manifest_path":"{manifest_path}","target":{{"kind":["{kind}"],"name":"{target}"}},"profile":{{"test":false,{profile}}},"executable":null}}"#
     );
     let mut meta = WorkspaceMeta::default();
     meta.packages.insert(
@@ -131,6 +136,8 @@ fn wp653_only_slip_model_is_optimised_and_keeps_its_checks() {
         ("slip_model", format!(r#""opt_level":"0",{ON}"#), Some("opt_level=3 (")),
         ("slip_model", format!(r#""opt_level":"2",{ON}"#), Some("opt_level=3 (")),
         ("slip_model", format!(r#""opt_level":"s",{ON}"#), Some("opt_level=3 (")),
+        // Cargo reports the level as text; a number is not that report.
+        ("slip_model", format!(r#""opt_level":3,{ON}"#), Some("opt_level=3 (")),
         ("slip_model", ON.to_owned(), Some("opt_level=3 (")),
         (
             "slip_model",
@@ -156,9 +163,32 @@ fn wp653_only_slip_model_is_optimised_and_keeps_its_checks() {
                         && error.contains(&format!("Required: {need}")),
                     "{krate} {profile}: {error}"
                 );
+                // A level that is not the row's is set, not removed.
+                let set = "Set exactly this level in `[profile.dev.package.slip_model]`";
+                assert_eq!(error.contains(set), need.starts_with("opt_level=3"), "{error}");
+                assert_eq!(
+                    error.contains("Remove the Cargo profile override"),
+                    !error.contains(set)
+                );
             }
         }
     }
+}
+
+/// A new row fails here, so it cannot arrive with only its profile line.
+#[test]
+fn wp653_the_opt_level_table_has_one_row() {
+    let rows: Vec<_> = OPT_LEVEL_EXCEPTIONS.iter().map(|r| (r.krate, r.opt_level)).collect();
+    assert_eq!(rows, [("slip_model", "3")], "spec/harness.md §2 names every row and its cost");
+}
+
+/// The row is of the package, not of a target's name.
+#[test]
+fn wp653_an_opt_level_exception_matches_the_package_only() {
+    const AT_3: &str = r#""opt_level":"3","debug_assertions":true,"overflow_checks":true"#;
+    assert_eq!(verify_wp653_target("slip_model", "landings", "test", AT_3), Ok(()));
+    let error = verify_wp653_target("slip_diff", "slip_model", "test", AT_3).unwrap_err();
+    assert!(error.contains("Required: opt_level=0."), "{error}");
 }
 
 /// The names in `rows` that are no crate of the workspace.
@@ -167,8 +197,8 @@ fn stale_opt_level_rows(rows: &[OptLevelException], meta: &WorkspaceMeta) -> Vec
     rows.iter().filter(|row| !named(row)).map(|row| row.krate).collect()
 }
 
-/// Read from this repository, not by the gate for each workspace: the gate's
-/// fixture workspaces have no `slip_model`.
+/// Read from this repository, not by the gate for each workspace: most of the
+/// gate's fixture workspaces have no `slip_model`.
 #[test]
 fn wp653_every_opt_level_exception_names_a_workspace_crate() {
     let out = Command::new(xtask::ci::cargo())

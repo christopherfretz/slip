@@ -109,7 +109,8 @@ debug-assertions = false
 overflow-checks = false
 
 # WP-206: optimise dependencies (Kiln, hashbrown) in tests while workspace crates
-# stay at opt-level = 0 so debug_assert!, overflow checks and debugging are unchanged.
+# stay at opt-level = 0, but for the exception below, so debug_assert!, overflow
+# checks and debugging are unchanged.
 [profile.dev.package."*"]
 opt-level = 1
 

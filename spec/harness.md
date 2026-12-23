@@ -616,8 +616,9 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   dev build includes that crate in the same invocation, for example through
   `preflight`, `clippy` or the Kiln toolchain probe. Artifact refusals tell the caller
   to remove the Cargo profile override or unset the profile environment
-  variable. An initiating-executable refusal also suggests building
-  `xtask` with the dev profile.
+  variable; for a crate with an opt-level row whose level differs, they say
+  to set that level in its profile stanza instead. An initiating-executable
+  refusal also suggests building `xtask` with the dev profile.
   **Workspace build-dependency limit.** The gate requires opt-level zero
   for a workspace library used solely as a build dependency, even when
   Cargo's build override optimizes it. The artifact identifies it as a
