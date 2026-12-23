@@ -183,8 +183,8 @@ constexpr int value = legacy::D().f(1);\n"
         (
             "enumeration",
             "enum class N { a = 7 };\nnamespace acme { enum class N { a = 9 }; }\n",
-            "namespace legacy { using enum N; }
-constexpr int value = int(legacy::a);\n"
+            "namespace legacy { using enum N; constexpr int e() { return int(a); } }
+constexpr int value = legacy::e();\n"
                 .to_owned(),
         ),
     ];
