@@ -43,8 +43,10 @@ fn split((dep, own): (&str, &str), namespace: &str) -> String {
 fn returned(dir: &Path, standard: &str, text: &str) -> Option<i32> {
     let (source, exe) = (dir.join("m.cpp"), dir.join("program"));
     std::fs::write(&source, text).unwrap();
-    let built = oracle::oracle().link().args([standard]).arg(&source).arg("-o").arg(&exe).output();
-    let built = built.unwrap();
+    // GCC gets neither `-O0` nor `-fPIC`.
+    let mut link = oracle::oracle().link();
+    link.args([standard, "-O0", "-fPIC"]).arg(&source).arg("-o").arg(&exe);
+    let built = link.output().unwrap();
     built.status.success().then(|| proc::built(&exe).status().unwrap().code().unwrap())
 }
 
@@ -133,7 +135,8 @@ fn objects_and_overlays_reach_every_compiler() {
     assert_eq!(proc::built(&path("linked")).status().unwrap().code(), Some(4), "the overlay");
 }
 
-/// Where the gate runs the tests, a host without the required GCC fails.
+/// Where the gate runs the tests, a host without the required GCC fails. The
+/// other GCC may be absent there too.
 #[test]
 fn a_missing_gcc_fails_where_nothing_may_be_skipped() {
     const CHILD: &str = "SLIP_WP648_NO_GCC";
@@ -141,25 +144,30 @@ fn a_missing_gcc_fails_where_nothing_may_be_skipped() {
         assert_eq!(returned(Path::new(&dir), "-std=c++23", "int main() { }\n"), Some(0));
         return;
     }
-    let dir = scratch("wp648-missing");
-    let bin = dir.join("bin");
-    std::fs::create_dir(&bin).unwrap();
-    std::os::unix::fs::symlink(oracle::oracle().as_command_word(), bin.join("clang++-19")).unwrap();
-    for required in [false, true] {
+    let (dir, path) = (scratch("wp648-missing"), std::env::var_os("PATH").unwrap());
+    for (gate, tools, ok, line) in [
+        (false, &[][..], true, "skipped: g++-14: not on PATH"),
+        (true, &[], false, "no g++-14 on PATH (SLIP_REQUIRE_ALL=1)"),
+        // GCC looks for the assembler and the linker on PATH.
+        (true, &["g++-14", "as", "ld"], true, "skipped: g++-13: not on PATH"),
+    ] {
+        let bin = dir.join(format!("bin-{gate}-{ok}"));
+        std::fs::create_dir(&bin).unwrap();
+        let link = |to: &Path, name: &str| std::os::unix::fs::symlink(to, bin.join(name)).unwrap();
+        link(Path::new(oracle::oracle().as_command_word()), "clang++-19");
+        for tool in tools {
+            let mut on_path = std::env::split_paths(&path).map(|dir| dir.join(tool));
+            link(&on_path.find(|file| file.is_file()).expect(tool), tool);
+        }
         let mut child: Command = proc::program(std::env::current_exe().unwrap());
         child.args(["--exact", "a_missing_gcc_fails_where_nothing_may_be_skipped", "--nocapture"]);
         child.env("PATH", &bin).env(CHILD, dir.path()).env_remove("SLIP_REQUIRE_ALL");
-        if required {
+        if gate {
             child.env("SLIP_REQUIRE_ALL", "1");
         }
         let out = child.output().unwrap();
         let said = [out.stdout, out.stderr].map(|s| String::from_utf8(s).unwrap()).concat();
-        assert_eq!(out.status.success(), !required, "{said}");
-        let line = if required {
-            "no g++-14 on PATH (SLIP_REQUIRE_ALL=1)"
-        } else {
-            "skipped: g++-14: not on PATH"
-        };
+        assert_eq!(out.status.success(), ok, "{said}");
         assert!(said.contains(line), "{said}");
     }
 }

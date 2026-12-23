@@ -1396,7 +1396,7 @@ fn wp240_preflight_and_host_line_variants() {
     let step_env6 = ci::StepEnv::isolated(Some(empty_bin.into_os_string()));
     let info6 = ci::probe_host_with_cargo(host6.f.root(), host6.fake_cargo.as_os_str(), &step_env6);
     let failures = ci::check_preflight(&info6, &step_env6);
-    assert_eq!(failures.len(), 11, "all 11 prerequisites missing: {failures:#?}");
+    assert_eq!(failures.len(), 12, "all 12 prerequisites missing: {failures:#?}");
     let line = ci::format_host_line(&info6);
     assert!(
         line.contains("rustc=missing")
