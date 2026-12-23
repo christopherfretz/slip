@@ -285,8 +285,6 @@ fn a_staying_call_that_finds_another_function_is_refused() {
     let all = |value: i32| -> Vec<String> {
         programs.iter().map(|(name, ..)| format!("{name} {value}")).collect()
     };
-    let mut names: Vec<_> = programs.iter().map(|(name, ..)| format!("{name}.cpp")).collect();
-    names.sort();
     for standard in ["c++20", "c++23"] {
         let root = test_root(&format!("lost-calls-{standard}"));
         let options = ["--site-ladders"];
@@ -305,5 +303,11 @@ fn a_staying_call_that_finds_another_function_is_refused() {
             });
             assert!(stopped, "{standard}, {name}: {rows:?}");
         }
+
+        // Without ladders the call moves with its template. Until WP-609 the
+        // programs with `DESTINATION` were published, and printed 50.
+        let root = test_root(&format!("lost-calls-ordinary-{standard}"));
+        let summary = run_with_standard(&root, "20", &main, &policy, &files, &[], standard);
+        assert_eq!(printed(&root, standard, "post", true), all(7), "{standard}: {summary:?}");
     }
 }

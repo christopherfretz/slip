@@ -430,6 +430,22 @@ fn a_candidate_met_in_one_image_only_rejects() {
     });
 }
 
+/// Verify does not accept a failed attempt whose holder has no unit of its
+/// own, a lambda or a member function of a local class. The `right_` programs
+/// are refused for it, a known defect; their `wrong_` twins must stay so.
+#[test]
+fn an_attempt_whose_holder_has_no_unit_rejects() {
+    check("holder", include_str!("derived_rows/holder_without_unit.txt"), |p| {
+        if p.name.starts_with("plain_") {
+            moved(p)
+        } else if p.name.starts_with("right_") {
+            lost(p)
+        } else {
+            kept(p)
+        }
+    });
+}
+
 /// Published wrong by the site ladders only, before WP-609.
 #[test]
 fn programs_of_the_standard_library_keep_their_meaning_and_move() {
