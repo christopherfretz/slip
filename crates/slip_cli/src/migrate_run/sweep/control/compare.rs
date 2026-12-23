@@ -17,6 +17,8 @@ pub(super) struct Measured {
     pub failures: BTreeSet<Site>,
     /// The moving units that a rejection names without a site, and why.
     pub units: BTreeMap<Digest, &'static str>,
+    /// Those around what a rejection names, and why.
+    pub around: BTreeMap<Digest, &'static str>,
     /// The rows of each rejected reader that name a site.
     pub requests: Requests,
     pub rows: Rows,
@@ -197,7 +199,8 @@ impl Engine<'_, '_> {
         let held_back_by = &judged.verdict.held_back_by;
         self.driver.record(overlay_id, judged.publishes(), held_back_by);
         let mut readers = self.answers(&compared, &judged, &mut requests, &mut rows);
-        self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
+        let near = &mut judged.blame.around;
+        self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows, near)?;
         #[cfg(test)]
         self.fault(only.is_some(), &mut readers);
         // The search drops a reader that it did not ask for. The gate folds
@@ -228,6 +231,7 @@ impl Engine<'_, '_> {
             frame: Frame::capture(self.p),
             failures: judged.blame.failures.into_keys().collect(),
             units: judged.blame.units,
+            around: judged.blame.around,
             requests,
             rows,
             refutations: judged.blame.refutations,
@@ -377,6 +381,7 @@ impl Engine<'_, '_> {
         verdict: &publication::Verdict,
         answers: &mut Answers,
         rows: &mut Rows,
+        around: &mut BTreeMap<Digest, &'static str>,
     ) -> Result<()> {
         let unaccepted = &verdict.unaccepted;
         for o in image.checked.observers.iter().filter(|o| unaccepted.contains(&o.observer)) {
@@ -385,6 +390,10 @@ impl Engine<'_, '_> {
             reader.accepted = false;
             let why = reasons(o);
             let found = self.basis.findings(image.round, id)?;
+            for f in &found {
+                let near = self.p.survey.finding_units(f, image.overlay, &self.movers);
+                around.extend(near.into_iter().map(|key| (key, "unverified")));
+            }
             let mut listed: Vec<_> = found
                 .iter()
                 .map(|f| (rows::finding(f, image.overlay), blame::finding_detail(f)))

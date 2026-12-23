@@ -23,11 +23,13 @@ impl Projection {
             && matches!(result.stop, protocol::Stop::Rejected | protocol::Stop::GateRejected);
         let control = result.control.as_ref().filter(|_| ended)?;
         let m = &control.judgment.evidence;
-        let units = m.units.iter().filter(|(key, _)| movers.contains(key));
-        let units: BTreeMap<_, _> = units.map(|(&key, &why)| (key, why)).collect();
-        if units.is_empty() {
-            return None;
-        }
+        // The units that are named come first, then those around the names.
+        let moving = |units: &BTreeMap<Digest, &'static str>| -> BTreeMap<_, _> {
+            let units = units.iter().filter(|(key, _)| movers.contains(key));
+            units.map(|(&key, &why)| (key, why)).collect()
+        };
+        let units =
+            [&m.units, &m.around].into_iter().map(moving).find(|units| !units.is_empty())?;
         m.frame.restore(self);
         let round = m.verdict.verify_round;
         let rows = units.iter().map(|(key, why)| {
