@@ -139,12 +139,16 @@ impl Run {
         }
         let ladders = get_field(last, "site_ladders").unwrap();
         assert!(rows(ladders, "aliases").is_empty(), "{tag}: {ladders:?}");
-        let list = get_field(&self.summary, "not_accepted").unwrap();
-        assert_eq!(get_field(last, "not_accepted"), Some(list), "{tag}");
-        let readers = rows(list, "readers");
+        let unaccepted = get_field(&self.summary, "not_accepted").unwrap();
+        assert_eq!(get_field(last, "not_accepted"), Some(unaccepted), "{tag}");
+        let readers = rows(unaccepted, "readers");
         assert!(!readers.is_empty(), "{tag}: {last:?}");
-        assert_eq!(get_u64(list, "count"), Some(readers.len() as u64), "{tag}: {list:?}");
-        assert_eq!(get_u64(list, "omitted"), Some(0), "{tag}: {list:?}");
+        assert_eq!(
+            get_u64(unaccepted, "count"),
+            Some(readers.len() as u64),
+            "{tag}: {unaccepted:?}"
+        );
+        assert_eq!(get_u64(unaccepted, "omitted"), Some(0), "{tag}: {unaccepted:?}");
         for reader in readers {
             let reason = get_field(reader, "reason").unwrap();
             assert!(get_str(reason, "reason").is_some(), "{tag}: {reader:?}");
