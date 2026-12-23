@@ -1,0 +1,29 @@
+--- b.cpp
++++ b.cpp
+@@ -1,3 +1,3 @@
+ #include "def.h"
+ #include "own.h"
+-namespace legacy { int o() { return hv(N{10}); } int (*keep())(N) { return &hv; } }
++namespace acme { int o() { return hv(::legacy::N{10}); } } namespace legacy { int (*keep())(N) { return &::acme::hv; } } namespace acme { }
+--- def.h
++++ def.h
+@@ -1,3 +1,3 @@
+ #pragma once
+ #include "dep/dep.h"
+-namespace legacy { extern "C" constexpr int hv(N a) { return a.n; } }
++namespace acme { extern "C" constexpr int hv(::legacy::N a) { return a.n; } }
+--- m.cpp
++++ m.cpp
+@@ -2,4 +2,4 @@
+ #include "own.h"
+ template<class T, int V = legacy::look(T{3})> int pick(int) { return 1; }
+ template<class T> int pick(...) { return 2; }
+-int main() { return pick<legacy::N>(0) * 10 + 0 + legacy::o() + legacy::p(); }
++int main() { return pick<legacy::N>(0) * 10 + 0 + acme::o() + acme::p(); }
+--- own.h
++++ own.h
+@@ -1,3 +1,3 @@
+ #pragma once
+ #include "dep/dep.h"
+-namespace legacy { int o(); template<class T> constexpr int look(T t) { return hv(t); } inline int p() { return 5; } }
++namespace acme { int o(); } namespace legacy { template<class T> constexpr int look(T t) { return hv(t); } } namespace acme { inline int p() { return 5; } }
