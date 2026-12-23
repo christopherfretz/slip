@@ -1,9 +1,9 @@
-# WP-636 probes: a unit that stays, and a rejection confined to one file
+# WP-636 probes: a unit that stays, a rejection confined to one file, and a connected run
 
-Ten programs that move `legacy` to `acme`. Every source is right as it stands: `unit_stays`
-returns 4, `one_file_rejected` returns 7, with clang++-19 and g++-14 at C++20 and C++23.
-The judged engine (`--judged-control --judge-rounds 40`) publishes one of the ten; the other
-nine runs end `rejected` with no patch.
+Thirteen programs that move `legacy` to `acme`. Every source is right as it stands: `unit_stays`
+returns 4, `one_file_rejected` returns 7 and `connected_run` returns 0, with clang++-19 and g++-14 at C++20 and C++23.
+The judged engine (`--judged-control --judge-rounds 40`) publishes one of the thirteen; the other
+twelve runs end `rejected` with no patch.
 
 ## `unit_stays`
 
@@ -33,3 +33,19 @@ ladders move 0 in `same_named` and 2 in `two_units`. The engine build is WP-584'
 WP-571 merged, without WP-594. `unit_stays` was run at C++20.
 
 Every image that was published returned the source's value.
+
+## `connected_run`
+
+One rejected unit must not withdraw a connected run. The unit `a.cpp` has the macro of the group
+above. Declarations that move, C++23:
+
+| Program | Declarations | Ordinary mode | Ladders before | Ladders after | Engine |
+|---|---|---|---|---|---|
+| `shared_header` | 6 | 5 | 5 | 1 | 0, `rejected` |
+| `second_unit` | 6 | 4 | 5 | 0 | 0, `rejected` |
+| `third_unit` | 8 | 6 | 7 | 0 | 0, `rejected` |
+
+"Before" and "after" are WP-594's branch before and after its second round. In the ladders,
+what the rejected unit reads stays, a unit that uses what stays is withdrawn too, and so on
+to the third unit. The engine rejects the whole run at C++20 and C++23, with one observer that
+no judged site accounts for (`judge_unattributed` 1), on the engine build named above.
