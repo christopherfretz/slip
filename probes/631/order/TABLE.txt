@@ -1,9 +1,9 @@
-program    clang     gcc       verify main  migrate run main
----------  --------  --------  -----------  ----------------
-cross_dep  45->45    30->45    accepted     -
-cross      45->45    30->45    accepted     -
-swap       18->33    18->33    accepted     publishes
-swap_dep   18->33    18->33    accepted     publishes
-sa_cross   193->193  115->130  accepted     -
-grain      193->193  115->193  accepted     -
-ctl        45->45    30->30    accepted     -
+program    clang     gcc       verify main  migrate run        wrong
+---------  --------  --------  -----------  -----------------  -----
+cross_dep  45->45    30->45    accepted     publishes, 9 of 9  g++
+cross      45->45    30->45    accepted     publishes, 9 of 9  g++
+swap       18->33    18->33    accepted     publishes, 9 of 9  both
+swap_dep   18->33    18->33    accepted     publishes, 9 of 9  both
+sa_cross   193->193  115->130  accepted     publishes, 9 of 9  g++
+grain      193->193  115->193  accepted     publishes, 9 of 9  g++
+ctl        45->45    30->30    accepted     publishes, 9 of 9  none

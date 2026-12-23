@@ -14,6 +14,7 @@ the program changes, so nothing else can refuse these.
 - `ctl`: the candidate reads no variable. Nothing changes.
 
 `TABLE.txt`: the exit before and after with clang++-19 and g++-14 (no `-O` flag), the same at
-C++17, C++20 and C++23. `verify main` is `slip verify` at e05a4ed578 at the three standards;
-`migrate run main` is an ordinary and a `--site-ladders` run there at C++20 and C++23, judged
-with clang++-19, so a program that changes with g++ alone shows `-`.
+C++17, C++20 and C++23. `verify main` is `slip verify` at e05a4ed578 at the three standards.
+`migrate run` is an ordinary run, a `--site-ladders` run and a run of the engine
+(`--judged-control`), each at the three standards: all nine publish the move, and the published
+files were built and run with both compilers. `wrong` names the compilers whose exit changed.
