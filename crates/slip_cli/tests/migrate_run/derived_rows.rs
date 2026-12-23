@@ -353,6 +353,19 @@ fn a_defaulted_comparison_in_a_lambda_in_a_type_rejects() {
     check("defaulted", fixture, |p| if p.name.contains("_same_") { moved(p) } else { kept(p) });
 }
 
+/// The constructor call that Kiln adds to an instantiated variable: the class
+/// says what it does, and the call makes no unit incomplete.
+#[test]
+fn an_initialiser_added_on_use_is_compared_in_its_class() {
+    let fixture = include_str!("derived_rows/added_initialisers.txt");
+    let same = |p: &Program<'_>| p.name.contains("_same_");
+    check("added", fixture, |p| if same(p) { moved(p) } else { kept(p) });
+    let root = test_root("wp609-added-causes");
+    for p in programs(fixture).iter().filter(|p| same(p)) {
+        assert_eq!(causes(&root, p), Vec::<String>::new(), "{}", p.name);
+    }
+}
+
 /// Published wrong by the site ladders only, before WP-609.
 #[test]
 fn programs_of_the_standard_library_keep_their_meaning_and_move() {

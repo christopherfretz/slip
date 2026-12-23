@@ -493,6 +493,80 @@ fn moved(standard: &str, tag: &str, uses: &str, function: &str, values: (i32, i3
     judge_at(standard, &tag, MOVED_RULE, (&pre, values.0), (&post, values.1))
 }
 
+/// What a variable without an initialiser is constructed by, where its type
+/// depends on a template's parameter: the front end adds the call when it
+/// instantiates the definition, and `spec/digest-kinds.md` §11.9 does not
+/// write it. The class decides it, and the class has the row: of the
+/// constructors' deduction, of a default argument, of a default member
+/// initialiser.
+const ADDED: [(&str, &str, &str); 3] = [
+    (
+        "constructor",
+        "template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};",
+        "bindings in deduction of template <class, typename on<sizeof (f(U{}, 0)) == 1>::type> \
+         M<target::E>::M()<target::E>",
+    ),
+    (
+        "argument",
+        "template<class T> struct M { int v; M(int k = sizeof(f(T{}, 0)) == 1 ? 7 : 50) : v(k) { } };",
+        "M<target::E>::M(int)::<default_argument 0>",
+    ),
+    (
+        "member",
+        "template<class T> struct M { int v = sizeof(f(T{}, 0)) == 1 ? 7 : 50; };",
+        "M<target::E>::v::<default_argument 0>",
+    ),
+];
+
+/// The variables, and an expression for the value of each.
+const VARIABLES: [(&str, &str); 6] = [
+    ("template<class T> M<T> plain;", "plain<target::E>.v"),
+    (
+        "template<class T> struct S { static M<T> out; }; template<class T> M<T> S<T>::out;",
+        "S<target::E>::out.v",
+    ),
+    ("template<class T> struct I { static inline M<T> in; };", "I<target::E>::in.v"),
+    ("template<class T> M<T> array[2];", "array<target::E>[1].v"),
+    ("template<class T> thread_local M<T> each;", "each<target::E>.v"),
+    ("template<template<class> class C, class T> C<T> named;", "named<M, target::E>.v"),
+];
+
+#[test]
+fn wp611_an_initialiser_added_on_use() {
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (what, class, row) in ADDED {
+            // Every variable in one program: nothing stands against the twin.
+            let mut all = format!("{class}\n");
+            for (variable, _) in VARIABLES {
+                all.push_str(variable);
+                all.push('\n');
+            }
+            let values = VARIABLES.map(|(_, value)| value).join(" == 7 && ");
+            all.push_str(&format!("int g() {{ return {values} == 7 ? 7 : 50; }}"));
+            accepted(what, &moved(standard, what, &all, "k", (7, 7)));
+            for (i, (variable, value)) in VARIABLES.into_iter().enumerate() {
+                // One variable is enough for the other two classes.
+                if i > 0 && what != "constructor" {
+                    break;
+                }
+                let uses = format!("{class}\n{variable}\nint g() {{ return {value}; }}");
+                let r = moved(standard, &format!("{what}-{i}"), &uses, "f", (7, 50));
+                assert_eq!(
+                    (r.verdict.as_str(), r.tier.0),
+                    ("not_verified", 0),
+                    "{what} {i}: {r:?}"
+                );
+                changed(&r, row);
+            }
+        }
+    }
+}
+
 /// The other places a lambda can stand in, with its value used: the user's
 /// own stream has the lambda, or the value the front end kept of it, and the
 /// user has a row of its own.

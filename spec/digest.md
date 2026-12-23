@@ -144,9 +144,7 @@ and **derived** otherwise. Derived units are:
 
 - an implicitly declared special member function, an implicitly declared
   comparison operator or an implicitly generated deduction guide, **if it is
-  referenced or defined** in the translation unit. An implicitly generated
-  deduction guide with a default argument is a unit in every case, for no
-  other stream holds the argument ("Every body is in one unit" below);
+  referenced or defined** in the translation unit;
 - a member of a local class defaulted on its first declaration, whether it
   is used or not (§4.3), except in a pattern;
 - an implicit instantiation: a class, function or variable template
@@ -352,11 +350,19 @@ it; `digest.bodies.unnumbered` counts it. There are two kinds of place:
   units. The unit that has the array is **not** indeterminate, and an image is
   accepted without this body compared.
 
-An implicit deduction guide's default argument is a placeholder without a
-source expression: overload resolution reads that it is there and never its
-value, and a call evaluates the constructor's own default argument, which has
-its own `default_argument` unit. So it cannot make a program differ; it has a
-unit for the rule's sake.
+Two things the front end keeps where a body stands are not written:
+
+- An implicit deduction guide's default argument is a placeholder without a
+  source expression: overload resolution reads that it is there and never its
+  value, and a call evaluates the constructor's own default argument, which has
+  its own `default_argument` unit. It is no body and is not counted.
+- The constructor call Kiln adds to an instantiated variable whose pattern has no
+  initialiser (`template<class T> A<T> v;`, a static data member of a class
+  template) is decided by the variable's type and the units of its class, and
+  `definition` does not write it (`digest-kinds.md` §11.9). That unit is its
+  holder all the same. A change of the constructor it selects is a row on the
+  class: on the deduction of the constructors, on a constructor's constraint, on
+  a default argument or on a default member initialiser.
 
 An implicit member that Kiln has declared but nothing references is not a
 unit: whether Kiln declared it depends on which lookups happened. What such

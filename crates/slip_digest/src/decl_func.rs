@@ -650,25 +650,29 @@ pub(crate) fn var_definition(w: &mut Walk<'_>, s: &mut Stream, e: DeclId, def: D
         s.uv(0).indeterminate(NO_PAYLOAD);
         return;
     };
-    let (init, style) = match init_holder(w, e) {
-        Ok(Some(holder)) => ast
-            .decls
-            .var(holder)
-            .map_or((var.init, var.spec.init_style()), |h| (h.init, h.spec.init_style())),
-        Ok(None) => (var.init, var.spec.init_style()),
+    let holder = match init_holder(w, e) {
+        Ok(holder) => holder.unwrap_or(def),
         Err(()) => {
             s.indeterminate(TWO_INITS);
-            (var.init, var.spec.init_style())
+            def
         }
     };
+    let (init, style) = ast
+        .decls
+        .var(holder)
+        .map_or((var.init, var.spec.init_style()), |h| (h.init, h.spec.init_style()));
     // Without an initialiser in the pattern, what Kiln adds on use is
     // default-initialisation (`kiln_sema/src/templ/var.rs:212-221`): not
-    // written (§11.9).
-    let (init, style) =
-        if crate::demand::pattern_has_init(w, e) { (init, style) } else { (None, InitStyle::C) };
-    if let Some(x) = init {
+    // written (§11.9), and held here, for the variable's type and the units
+    // of its class decide it. An initialiser in source that no pattern has is
+    // not written either, and nothing else has it: the count must see it.
+    let written = crate::demand::pattern_has_init(w, e);
+    if let Some(x) = init
+        && (written || crate::templ::made_by_instantiation(w, holder))
+    {
         w.hold_expr(x);
     }
+    let (init, style) = if written { (init, style) } else { (None, InitStyle::C) };
     crate::expr::child_opt(w, s, init);
     s.tag(init_style::row(&style));
     let mut specs: Vec<VarSpec> =

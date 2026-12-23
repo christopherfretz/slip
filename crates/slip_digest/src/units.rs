@@ -777,9 +777,6 @@ fn class_of(w: &Walk<'_>, e: DeclId) -> Option<UnitClass> {
         || kind == DeclKind::ConstructorUsingShadow
         || kind == DeclKind::IndirectField;
     if !written_by_another && all_implicit(w, e) {
-        if guide_with_default(ast, e) {
-            return Some(UnitClass::Derived);
-        }
         if info(kind).function || kind == DeclKind::CXXDeductionGuide {
             let has_body = ast
                 .definition(e)
@@ -1123,20 +1120,6 @@ pub(crate) fn pattern_friend(w: &Walk<'_>, d: DeclId) -> bool {
         ctx = ast.decls.lexical_ctx(x);
     }
     false
-}
-
-/// `e` is an implicit deduction guide, or the template of one, with a
-/// parameter that has a default argument: a unit whether overload
-/// resolution chose it or not, since no other stream holds the argument
-/// (`spec/digest.md` §2.2 "Every body is in one unit").
-fn guide_with_default(ast: &Ast, e: DeclId) -> bool {
-    let f = ast.template_info(e).and_then(|i| i.pattern).unwrap_or(e);
-    ast.decls.get(f).kind() == DeclKind::CXXDeductionGuide
-        && ast.decls.function(f).is_some_and(|x| {
-            ast.lists
-                .iter::<DeclId>(x.params)
-                .any(|p| ast.decls.param(p).is_some_and(|p| p.default_arg.is_some()))
-        })
 }
 
 /// Every declaration of the entity is implicit.

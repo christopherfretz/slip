@@ -7840,7 +7840,8 @@ holds the definition at the end of the translation unit.
   constructor default-initialisation calls is a function of the
   variable's type, which the own unit holds, and of the units of that
   type's class; two programs whose default-initialisations differ
-  differ in one of those units.
+  differ in one of those units. `definition` is its holder in the count of
+  bodies (`digest.md` §2.2).
 - A class or an enumeration: `Ast::definition`, recorded when the
   definition begins (`begin_record_definition`,
   `begin_enum_definition`, `kiln_ast/src/builder.rs:585`, `:665`).

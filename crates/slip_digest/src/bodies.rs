@@ -7,6 +7,7 @@
 //! The right side is what the kept streams wrote (`Walk::hold_body`,
 //! `Walk::hold_expr`).
 
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
 use slip_kiln::kiln::ast::{Ast, DeclId, ExprId};
 
 use crate::walk::{FastMap, Hold, Walk};
@@ -96,7 +97,10 @@ fn in_unnumbered(w: &Walk<'_>, d: DeclId) -> bool {
 const CONTEXTS: usize = 4096;
 
 /// Every body the front end holds: its declaration, which body, and what
-/// a stream that writes it holds ([`Hold`]).
+/// a stream that writes it holds ([`Hold`]). A guide made from a constructor
+/// has none: where the constructor has a default argument Kiln gives it an
+/// expression without source, which nothing evaluates
+/// (`kiln_sema/src/templ/ctad.rs`, `guide_default_placeholder`).
 fn each(ast: &Ast, mut f: impl FnMut(Body, Hold)) {
     for d in ast.decls.ids() {
         let mut expr = |part, x: ExprId| f(Body { decl: d, part }, Hold::Expr(x));
@@ -108,7 +112,9 @@ fn each(ast: &Ast, mut f: impl FnMut(Body, Hold)) {
                 f(Body { decl: d, part: Part::Body }, Hold::Body(b));
             }
         } else if let Some(x) = ast.decls.param(d).and_then(|p| p.default_arg) {
-            expr(Part::DefaultArgument, x);
+            if !ast.decls.get(d).ctx().is_some_and(|f| implicit_guide(ast, f)) {
+                expr(Part::DefaultArgument, x);
+            }
         } else if let Some(x) = ast.decls.field(d).and_then(|p| p.init) {
             expr(Part::MemberInit, x);
         } else if let Some(x) = ast.decls.var(d).and_then(|p| p.init) {
@@ -123,6 +129,12 @@ fn each(ast: &Ast, mut f: impl FnMut(Body, Hold)) {
             }
         }
     }
+}
+
+/// `f` is a deduction guide the front end made from a constructor.
+fn implicit_guide(ast: &Ast, f: DeclId) -> bool {
+    let n = ast.decls.get(f);
+    n.kind() == DeclKind::CXXDeductionGuide && n.has(DeclFlags::IMPLICIT)
 }
 
 #[cfg(test)]
@@ -287,10 +299,48 @@ mod tests {
                 "Body defaulted local member",
                 "Body instantiated defaulted local member",
                 "Body defaulted member",
-                "DefaultArgument pattern implicit guide local",
             ],
         );
         assert_eq!(held(&out), Held { unheld: 0, unnumbered: 2, twice: 0 });
+    }
+
+    // A variable of a dependent class type without an initialiser: Kiln adds
+    // a constructor call when it instantiates the definition, which the type
+    // and its class decide, so the variable's unit holds it unwritten.
+    #[test]
+    fn an_initialiser_added_on_use_is_held() {
+        const HEAD: &str = "template<class T> struct M { T v; M(T k = 7) : v(k) { } };\n";
+        for std in ["c++17", "c++20", "c++23"] {
+            for src in [
+                "template<class T> M<T> v;\nint g() { return v<int>.v; }",
+                "template<class T> struct S { static M<T> v; };\n\
+                 template<class T> M<T> S<T>::v;\nint g() { return S<int>::v.v; }",
+                "template<class T> struct S { static inline M<T> v; };\n\
+                 int g() { return S<int>::v.v; }",
+                "template<class T> M<T> v[2];\nint g() { return v<int>[1].v; }",
+                "template<class T> thread_local M<T> v;\nint g() { return v<int>.v; }",
+                "template<template<class> class C> inline C v;\n\
+                 template<class T = int> struct D : M<T> { };\nint g() { return v<D>.v; }",
+            ] {
+                let ((), out) = read(&format!("{HEAD}{src}"), std, |_| ());
+                assert_eq!(held(&out), Held::default(), "{std}: {src}");
+            }
+        }
+    }
+
+    // The guide of a class template in a template: Kiln instantiates it with
+    // its placeholder, which is no body.
+    #[test]
+    fn a_guides_default_argument_is_no_body() {
+        for std in ["c++17", "c++20", "c++23"] {
+            let src = "template<class T> struct O {\n\
+                         template<class U> struct Q { int v; Q(U, int k = T::k) : v(k) { } };\n\
+                       };\n\
+                       struct V { static constexpr int k = 7; };\n\
+                       int g() { O<V>::Q q(1); return q.v; }";
+            let ((), out) = read(src, std, |_| ());
+            assert_eq!(held(&out), Held::default(), "{std}");
+        }
     }
 
     // A lambda in a constant array bound: Kiln holds its body and the array

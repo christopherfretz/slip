@@ -1,0 +1,499 @@
+A variable whose type depends on a template's parameter, without an
+initialiser: the front end adds a constructor call when it instantiates the
+definition (`spec/digest-kinds.md` §11.9). What the call does differs where the
+class does, and the class has the row: `constructor_`, another constructor is
+selected; `argument_`, a default argument of it; `member_`, a default member
+initialiser. The moved function joins the overload set. In the `_same_` twin it
+has another name, and the program moves and is verified.
+//== constructor_variable_17 c++17 7 -
+namespace llvm::msys { namespace constructor_variable_17 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_variable_17 { inline int f(const msys::constructor_variable_17::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_variable_17::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== constructor_variable_same_17 c++17 7 7
+namespace llvm::msys { namespace constructor_variable_same_17 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_variable_same_17 { inline int k(const msys::constructor_variable_same_17::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_variable_same_17::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== constructor_variable_20 c++20 7 -
+namespace llvm::msys { namespace constructor_variable_20 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_variable_20 { inline int f(const msys::constructor_variable_20::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_variable_20::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== constructor_variable_same_20 c++20 7 7
+namespace llvm::msys { namespace constructor_variable_same_20 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_variable_same_20 { inline int k(const msys::constructor_variable_same_20::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_variable_same_20::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== constructor_variable_23 c++23 7 -
+namespace llvm::msys { namespace constructor_variable_23 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_variable_23 { inline int f(const msys::constructor_variable_23::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_variable_23::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== constructor_variable_same_23 c++23 7 7
+namespace llvm::msys { namespace constructor_variable_same_23 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_variable_same_23 { inline int k(const msys::constructor_variable_same_23::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_variable_same_23::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== constructor_static_17 c++17 7 -
+namespace llvm::msys { namespace constructor_static_17 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_static_17 { inline int f(const msys::constructor_static_17::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_static_17::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> struct S { static M<T> v; };
+template<class T> M<T> S<T>::v;
+int g() { return S<E>::v.v; }
+int main() { return g(); }
+//== constructor_static_same_17 c++17 7 7
+namespace llvm::msys { namespace constructor_static_same_17 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_static_same_17 { inline int k(const msys::constructor_static_same_17::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_static_same_17::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> struct S { static M<T> v; };
+template<class T> M<T> S<T>::v;
+int g() { return S<E>::v.v; }
+int main() { return g(); }
+//== constructor_static_20 c++20 7 -
+namespace llvm::msys { namespace constructor_static_20 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_static_20 { inline int f(const msys::constructor_static_20::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_static_20::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> struct S { static M<T> v; };
+template<class T> M<T> S<T>::v;
+int g() { return S<E>::v.v; }
+int main() { return g(); }
+//== constructor_static_same_20 c++20 7 7
+namespace llvm::msys { namespace constructor_static_same_20 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_static_same_20 { inline int k(const msys::constructor_static_same_20::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_static_same_20::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> struct S { static M<T> v; };
+template<class T> M<T> S<T>::v;
+int g() { return S<E>::v.v; }
+int main() { return g(); }
+//== constructor_static_23 c++23 7 -
+namespace llvm::msys { namespace constructor_static_23 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_static_23 { inline int f(const msys::constructor_static_23::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_static_23::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> struct S { static M<T> v; };
+template<class T> M<T> S<T>::v;
+int g() { return S<E>::v.v; }
+int main() { return g(); }
+//== constructor_static_same_23 c++23 7 7
+namespace llvm::msys { namespace constructor_static_same_23 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_static_same_23 { inline int k(const msys::constructor_static_same_23::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_static_same_23::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> struct S { static M<T> v; };
+template<class T> M<T> S<T>::v;
+int g() { return S<E>::v.v; }
+int main() { return g(); }
+//== constructor_inline_17 c++17 7 -
+namespace llvm::msys { namespace constructor_inline_17 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_inline_17 { inline int f(const msys::constructor_inline_17::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_inline_17::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> struct S { static inline M<T> v; };
+int g() { return S<E>::v.v; }
+int main() { return g(); }
+//== constructor_inline_same_17 c++17 7 7
+namespace llvm::msys { namespace constructor_inline_same_17 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_inline_same_17 { inline int k(const msys::constructor_inline_same_17::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_inline_same_17::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> struct S { static inline M<T> v; };
+int g() { return S<E>::v.v; }
+int main() { return g(); }
+//== constructor_inline_20 c++20 7 -
+namespace llvm::msys { namespace constructor_inline_20 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_inline_20 { inline int f(const msys::constructor_inline_20::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_inline_20::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> struct S { static inline M<T> v; };
+int g() { return S<E>::v.v; }
+int main() { return g(); }
+//== constructor_inline_same_20 c++20 7 7
+namespace llvm::msys { namespace constructor_inline_same_20 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_inline_same_20 { inline int k(const msys::constructor_inline_same_20::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_inline_same_20::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> struct S { static inline M<T> v; };
+int g() { return S<E>::v.v; }
+int main() { return g(); }
+//== constructor_inline_23 c++23 7 -
+namespace llvm::msys { namespace constructor_inline_23 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_inline_23 { inline int f(const msys::constructor_inline_23::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_inline_23::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> struct S { static inline M<T> v; };
+int g() { return S<E>::v.v; }
+int main() { return g(); }
+//== constructor_inline_same_23 c++23 7 7
+namespace llvm::msys { namespace constructor_inline_same_23 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_inline_same_23 { inline int k(const msys::constructor_inline_same_23::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_inline_same_23::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> struct S { static inline M<T> v; };
+int g() { return S<E>::v.v; }
+int main() { return g(); }
+//== constructor_array_17 c++17 7 -
+namespace llvm::msys { namespace constructor_array_17 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_array_17 { inline int f(const msys::constructor_array_17::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_array_17::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> M<T> v[2];
+int g() { return v<E>[1].v; }
+int main() { return g(); }
+//== constructor_array_same_17 c++17 7 7
+namespace llvm::msys { namespace constructor_array_same_17 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_array_same_17 { inline int k(const msys::constructor_array_same_17::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_array_same_17::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> M<T> v[2];
+int g() { return v<E>[1].v; }
+int main() { return g(); }
+//== constructor_array_20 c++20 7 -
+namespace llvm::msys { namespace constructor_array_20 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_array_20 { inline int f(const msys::constructor_array_20::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_array_20::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> M<T> v[2];
+int g() { return v<E>[1].v; }
+int main() { return g(); }
+//== constructor_array_same_20 c++20 7 7
+namespace llvm::msys { namespace constructor_array_same_20 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_array_same_20 { inline int k(const msys::constructor_array_same_20::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_array_same_20::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> M<T> v[2];
+int g() { return v<E>[1].v; }
+int main() { return g(); }
+//== constructor_array_23 c++23 7 -
+namespace llvm::msys { namespace constructor_array_23 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_array_23 { inline int f(const msys::constructor_array_23::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_array_23::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> M<T> v[2];
+int g() { return v<E>[1].v; }
+int main() { return g(); }
+//== constructor_array_same_23 c++23 7 7
+namespace llvm::msys { namespace constructor_array_same_23 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_array_same_23 { inline int k(const msys::constructor_array_same_23::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_array_same_23::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> M<T> v[2];
+int g() { return v<E>[1].v; }
+int main() { return g(); }
+//== constructor_thread_local_17 c++17 7 -
+namespace llvm::msys { namespace constructor_thread_local_17 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_thread_local_17 { inline int f(const msys::constructor_thread_local_17::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_thread_local_17::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> thread_local M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== constructor_thread_local_same_17 c++17 7 7
+namespace llvm::msys { namespace constructor_thread_local_same_17 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_thread_local_same_17 { inline int k(const msys::constructor_thread_local_same_17::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_thread_local_same_17::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> thread_local M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== constructor_thread_local_20 c++20 7 -
+namespace llvm::msys { namespace constructor_thread_local_20 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_thread_local_20 { inline int f(const msys::constructor_thread_local_20::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_thread_local_20::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> thread_local M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== constructor_thread_local_same_20 c++20 7 7
+namespace llvm::msys { namespace constructor_thread_local_same_20 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_thread_local_same_20 { inline int k(const msys::constructor_thread_local_same_20::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_thread_local_same_20::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> thread_local M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== constructor_thread_local_23 c++23 7 -
+namespace llvm::msys { namespace constructor_thread_local_23 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_thread_local_23 { inline int f(const msys::constructor_thread_local_23::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_thread_local_23::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> thread_local M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== constructor_thread_local_same_23 c++23 7 7
+namespace llvm::msys { namespace constructor_thread_local_same_23 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace constructor_thread_local_same_23 { inline int k(const msys::constructor_thread_local_same_23::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::constructor_thread_local_same_23::E;
+template<bool> struct on { }; template<> struct on<true> { using type = int; };
+template<class T> struct M {
+    int v;
+    template<class U = T, typename on<sizeof(f(U{}, 0)) == 1>::type = 0> M() : v(7) { }
+    template<class U = T, typename on<sizeof(f(U{}, 0)) != 1>::type = 0> M() : v(50) { }
+};
+template<class T> thread_local M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== argument_variable_17 c++17 7 -
+namespace llvm::msys { namespace argument_variable_17 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace argument_variable_17 { inline int f(const msys::argument_variable_17::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::argument_variable_17::E;
+template<class T> struct M { int v; M(int k = sizeof(f(T{}, 0)) == 1 ? 7 : 50) : v(k) { } };
+template<class T> M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== argument_variable_same_17 c++17 7 7
+namespace llvm::msys { namespace argument_variable_same_17 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace argument_variable_same_17 { inline int k(const msys::argument_variable_same_17::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::argument_variable_same_17::E;
+template<class T> struct M { int v; M(int k = sizeof(f(T{}, 0)) == 1 ? 7 : 50) : v(k) { } };
+template<class T> M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== argument_variable_20 c++20 7 -
+namespace llvm::msys { namespace argument_variable_20 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace argument_variable_20 { inline int f(const msys::argument_variable_20::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::argument_variable_20::E;
+template<class T> struct M { int v; M(int k = sizeof(f(T{}, 0)) == 1 ? 7 : 50) : v(k) { } };
+template<class T> M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== argument_variable_same_20 c++20 7 7
+namespace llvm::msys { namespace argument_variable_same_20 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace argument_variable_same_20 { inline int k(const msys::argument_variable_same_20::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::argument_variable_same_20::E;
+template<class T> struct M { int v; M(int k = sizeof(f(T{}, 0)) == 1 ? 7 : 50) : v(k) { } };
+template<class T> M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== argument_variable_23 c++23 7 -
+namespace llvm::msys { namespace argument_variable_23 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace argument_variable_23 { inline int f(const msys::argument_variable_23::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::argument_variable_23::E;
+template<class T> struct M { int v; M(int k = sizeof(f(T{}, 0)) == 1 ? 7 : 50) : v(k) { } };
+template<class T> M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== argument_variable_same_23 c++23 7 7
+namespace llvm::msys { namespace argument_variable_same_23 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace argument_variable_same_23 { inline int k(const msys::argument_variable_same_23::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::argument_variable_same_23::E;
+template<class T> struct M { int v; M(int k = sizeof(f(T{}, 0)) == 1 ? 7 : 50) : v(k) { } };
+template<class T> M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== member_variable_17 c++17 7 -
+namespace llvm::msys { namespace member_variable_17 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace member_variable_17 { inline int f(const msys::member_variable_17::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::member_variable_17::E;
+template<class T> struct M { int v = sizeof(f(T{}, 0)) == 1 ? 7 : 50; };
+template<class T> M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== member_variable_same_17 c++17 7 7
+namespace llvm::msys { namespace member_variable_same_17 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace member_variable_same_17 { inline int k(const msys::member_variable_same_17::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::member_variable_same_17::E;
+template<class T> struct M { int v = sizeof(f(T{}, 0)) == 1 ? 7 : 50; };
+template<class T> M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== member_variable_20 c++20 7 -
+namespace llvm::msys { namespace member_variable_20 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace member_variable_20 { inline int f(const msys::member_variable_20::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::member_variable_20::E;
+template<class T> struct M { int v = sizeof(f(T{}, 0)) == 1 ? 7 : 50; };
+template<class T> M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== member_variable_same_20 c++20 7 7
+namespace llvm::msys { namespace member_variable_same_20 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace member_variable_same_20 { inline int k(const msys::member_variable_same_20::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::member_variable_same_20::E;
+template<class T> struct M { int v = sizeof(f(T{}, 0)) == 1 ? 7 : 50; };
+template<class T> M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== member_variable_23 c++23 7 -
+namespace llvm::msys { namespace member_variable_23 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace member_variable_23 { inline int f(const msys::member_variable_23::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::member_variable_23::E;
+template<class T> struct M { int v = sizeof(f(T{}, 0)) == 1 ? 7 : 50; };
+template<class T> M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
+//== member_variable_same_23 c++23 7 7
+namespace llvm::msys { namespace member_variable_same_23 { struct E { }; template<class T> char f(const T&, ...) { return 0; } } }
+namespace llvm::sys { namespace member_variable_same_23 { inline int k(const msys::member_variable_same_23::E&, int) { return 0; } inline int other() { return 1; } } }
+using E = llvm::msys::member_variable_same_23::E;
+template<class T> struct M { int v = sizeof(f(T{}, 0)) == 1 ? 7 : 50; };
+template<class T> M<T> v;
+int g() { return v<E>.v; }
+int main() { return g(); }
