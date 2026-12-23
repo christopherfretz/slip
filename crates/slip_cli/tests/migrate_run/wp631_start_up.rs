@@ -213,7 +213,7 @@ const ORDER: &[&str] = &["m.cpp: order_sensitive"];
 
 /// `X<int>::s` reads `t`, which is not instantiated. g++ fills `t` at run time,
 /// before `X<int>::s` or after it. Kiln and clang call `t` constant. The
-/// value overflows to infinity on the way.
+/// first asks the library for a length; the others overflow to infinity.
 macro_rules! reads {
     ($what:literal, $t:literal, $read:literal) => {
         Program {
@@ -242,6 +242,17 @@ namespace legacy{ struct E:B{}; } using H=decltype(hit(legacy::E{},0));
 }
 const ONLY_GCC: &[(&str, Program)] = &[
     (
+        "length",
+        reads!(
+            "#include <string>
+struct Ref{ const char* p; unsigned long n;
+  constexpr Ref(const char* s):p(s),n(s?std::char_traits<char>::length(s):0){} };
+",
+            "extern const Ref t[2]; const Ref t[2]={\"a\",\"abc\"};",
+            "int(t[1].n)"
+        ),
+    ),
+    (
         "overflow",
         reads!(
             "constexpr int big(double d){ return d*1e308*10>1?3:4; }\n",
@@ -266,6 +277,43 @@ fn an_ordinary_variable_that_only_gcc_starts_is_missed() {
     for standard in STANDARDS {
         for (tag, program) in ONLY_GCC {
             Ran::new(tag, *program, standard, &[]).assert_published("none");
+        }
+    }
+}
+
+/// KNOWN WRONG: published although g++ 13.3 and 14.2 change 3 -> 33, at C++17,
+/// C++20 and C++23, at -O0 and -O2 (clang 19.1 33 -> 33). An initializer in
+/// the class has to be a constant expression, but g++ takes one that it cannot
+/// evaluate, and gives `X<int>::m` its value at run time. The standard
+/// library has such members in nearly every header. WP-668 is to tell them
+/// apart. This test then fails, and the program is to be refused.
+#[test]
+fn an_in_class_constant_that_gcc_evaluates_at_run_time_is_missed() {
+    const IN_CLASS: Program = Program {
+        header: "constexpr int big(double d){ return d*1e308*10>1?3:4; }
+template<class T> struct X{ static const int m=big(sizeof(T)); };
+template<class T> const int X<T>::m;
+template<class T> auto af(){ return &X<T>::m; }
+template<class T> struct C{ decltype(af<T>()) k; };
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }
+",
+        units: &[(
+            "m.cpp",
+            r#"#include "dep/d.h"
+namespace legacy{ struct E:B{}; } using H=decltype(hit(legacy::E{},0));
+int rd(); int a=rd();
+int z=sizeof(C<int>);
+int rd(){ return *&X<int>::m; }
+int main(){ return a*10+X<int>::m; }
+"#,
+        )],
+    };
+    for standard in STANDARDS {
+        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+            let ran = Ran::new(&format!("in-class{mode}"), IN_CLASS, standard, options);
+            ran.assert_published("none");
+            assert_eq!(ran.findings(), [""; 0]);
         }
     }
 }
@@ -331,6 +379,7 @@ fn the_finding_names_the_variables_and_the_option_that_accepts_it() {
     assert_eq!(strs(row, "variables"), ["X<int>::m", "X<long>::m"]);
     assert_eq!(get_u64(row, "ordinary"), Some(3), "x, a and q");
     assert_eq!(get_field(row, "accepted_by"), Some(&Value::Null));
+    assert_eq!(get_field(row, "only_undeclared"), Some(&Value::Bool(false)));
     let main = ran.root.join("src/m.cpp");
     let line = format!("--allow-startup-order {}\n", main.display());
     assert!(ran.stderr.contains(&line), "{}", ran.stderr);
@@ -706,7 +755,10 @@ fn a_member_that_is_constant_only_by_its_place_is_not_published() {
         units: late_unit!("constexpr int f(int){ return 5; }\n"),
     };
     for standard in STANDARDS {
-        Ran::new("by-place", late, standard, &[]).assert_refused(ORDER);
+        let ran = Ran::new("by-place", late, standard, &[]);
+        ran.assert_refused(ORDER);
+        assert_eq!(get_field(ran.row(0), "only_undeclared"), Some(&Value::Bool(true)));
+        assert!(ran.stderr.contains("where none is declared `constexpr`"), "{}", ran.stderr);
     }
 }
 

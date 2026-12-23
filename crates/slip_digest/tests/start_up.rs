@@ -6,7 +6,7 @@
 mod case_scratch;
 
 use slip_digest::map::with_input;
-use slip_digest::start_up::{StartUp, Why, start_up, why};
+use slip_digest::start_up::{By, StartUp, Why, decides, start_up, why};
 use slip_kiln::{ParseOptions, parse_observer_with};
 use slip_model::keys::RuleTable;
 use slip_model::migrate::MigrateRule;
@@ -176,6 +176,12 @@ fn an_instantiated_start_in_one_image_is_a_finding() {
     let post = format!("{X}f(); namespace acme{{ struct E; }} int u(){{ return X<int>::m; }}");
     compare(&pre, Some(&post), Some(&Why::OneImageOnly));
     compare(&post, Some(&pre), Some(&Why::OneImageOnly));
+    // An undeclared constant is no answer to one that runs something.
+    let constant = "template<class T> int v=3; ";
+    let pre = format!("{constant}{pre} int u(){{ return v<int>; }}");
+    let post = format!("{constant}{post}");
+    compare(&pre, Some(&post), Some(&Why::OneImageOnly));
+    compare(&post, Some(&pre), Some(&Why::OneImageOnly));
     let sensitive = format!("{post} int a=f();");
     compare(&pre, Some(&sensitive), Some(&Why::OrderSensitive));
     compare(&sensitive, Some(&pre), Some(&Why::OrderSensitive));
@@ -279,6 +285,32 @@ fn a_registered_destructor_does_not_hide_that_a_value_is_no_longer_constant() {
     };
     compare(&x(0), Some(&x(1)), Some(&changed(&["a"])));
     compare(&x(0), None, None);
+}
+
+/// A variable that ran nothing, whatever it is declared, and gets a
+/// destructor that runs.
+#[test]
+fn a_constant_that_gets_a_destructor_is_no_longer_one() {
+    const R: &str = "struct R{ constexpr R(int){} ~R(); }; struct P{ constexpr P(int){} }; ";
+    for declared in ["", "const "] {
+        let a = |ty: &str| format!("{R}{declared}{ty} a(1);");
+        compare(&a("P"), Some(&a("R")), Some(&changed(&["a"])));
+        compare(&a("R"), Some(&a("P")), None);
+        compare(&a("P"), None, None);
+    }
+}
+
+/// Whether the finding is there only for a constant that is not declared one.
+#[test]
+fn a_finding_says_whether_an_undeclared_constant_decides() {
+    let read = |text: &str| read_with(text, "c++20", true).unwrap();
+    let decided = |text: &str| decides(&read(text), &read(text), By::Undeclared);
+    let u = "int u(){ return X<int>::m+X<long>::m; }";
+    assert!(decided(&format!("{X}3; {u}")));
+    assert!(decided(&format!("{X}3; int a=f(); int u(){{ return X<int>::m; }}")));
+    assert!(!decided(&format!("{X}f(); {u}")));
+    assert!(!decided(&format!("{X}f(); int a=f(); int u(){{ return X<int>::m; }}")));
+    assert!(!decided(&format!("{X}3; int u(){{ return X<int>::m; }}")), "no finding");
 }
 
 /// A name of the moved namespace is the same variable, also as a template
@@ -389,6 +421,46 @@ fn an_instantiated_constant_starts_unless_it_is_declared_one() {
     );
     // An explicit specialization is ordinary.
     starts(&format!("{X}3; template<> int X<int>::m=3; {use_m}"), &[], 0);
+}
+
+/// A `const` member of integral or enumeration type that is initialized in the
+/// class has to be a constant, unless it is inline. The standard library is
+/// full of them.
+#[test]
+fn an_instantiated_constant_of_the_class_does_not_start() {
+    let member = |types: &str, ty: &str, init: &str| {
+        format!(
+            "{types} template<class T> struct X{{ static {ty} m={init}; }}; \
+             template<class T> {ty} X<T>::m; const void* u(){{ return &X<int>::m; }}"
+        )
+    };
+    for (types, ty) in [
+        ("", "const int"),
+        ("", "const bool"),
+        ("using I=const unsigned long;", "I"),
+        ("enum E{ a };", "const E"),
+        ("enum class E{ a };", "const E"),
+    ] {
+        let init = if types.contains('E') { "E::a" } else { "sizeof(T)" };
+        starts(&member(types, ty, init), &[], 0);
+    }
+    // Inline, so it may be dynamic. The definition outside has no initializer.
+    for init in ["3", "sizeof(T)"] {
+        starts(
+            &format!(
+                "template<class T> struct X{{ static inline const int m={init}; }}; \
+                 const int* u(){{ return &X<int>::m; }}"
+            ),
+            &["X<int>::m"],
+            0,
+        );
+    }
+    starts(
+        "int f(); template<class T> struct X{ static inline const int m=f(); }; \
+         const int* u(){ return &X<int>::m; }",
+        &["X<int>::m"],
+        0,
+    );
 }
 
 /// As [`starts`], for programs that need C++20.
