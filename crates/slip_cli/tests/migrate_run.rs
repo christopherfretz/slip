@@ -3411,6 +3411,8 @@ mod wp474_gate;
 
 #[path = "migrate_run/wp553_changed.rs"]
 mod wp553_changed;
+#[path = "migrate_run/wp631_friend.rs"]
+mod wp631_friend;
 
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
@@ -3626,3 +3628,5 @@ fn wp496_patch_failure_preserves_the_last_round() {
 
 #[path = "migrate_run/wp526.rs"]
 mod wp526;
+#[path = "migrate_run/wp526_engine.rs"]
+mod wp526_engine;

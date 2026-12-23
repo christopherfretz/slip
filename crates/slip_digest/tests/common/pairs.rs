@@ -232,7 +232,9 @@ pub fn judge_differ(
 /// sides declare is in the declared group of one file on both, and a
 /// declared group that holds no key of one side only has the same sum on
 /// both (§11). Every `derived-added` line holds, and with `exact derived`
-/// the derived differences are exactly those lines.
+/// the derived differences are exactly those lines. An `indeterminate-b`
+/// line names a unit that the use makes indeterminate on side B
+/// ([`held_indeterminate`]); any other flagged unit fails the test.
 pub fn demand(dir: &Path) -> Result<(), String> {
     let expect = expect(dir)?;
     let exact = exact_derived(dir)?;
@@ -248,7 +250,7 @@ pub fn judge_demand(
     a: &Digested,
     b: &Digested,
 ) -> Result<(), String> {
-    let mut problems = hard(a, b);
+    let (mut problems, _) = held_indeterminate(expect, a, b);
     for (k, ua) in &a.units {
         if let Some(ub) = b.units.get(k)
             && ua != ub
@@ -256,9 +258,9 @@ pub fn judge_demand(
             problems.push(format!("differs: {}", a.name(k)));
         }
     }
-    if let Some(e) =
-        expect.iter().find(|e| !matches!(e, Expect::Added(_) | Expect::DerivedAdded(_)))
-    {
+    if let Some(e) = expect.iter().find(|e| {
+        !matches!(e, Expect::Added(_) | Expect::DerivedAdded(_) | Expect::IndeterminateB(_))
+    }) {
         return Err(format!("{e:?}: a demand test has `added` and `derived-added` lines only"));
     }
     let added: BTreeSet<Expect> =
@@ -356,7 +358,8 @@ pub fn lines_read(
 /// A must-equal test (`tests/equal.rs`, `spec/digest.md` §14): the two
 /// sides' `Digests` are equal with `Detail::All`. A unit, declared or
 /// derived, that only one side has makes them differ. `expect.txt` has
-/// no line (comments and `# pending` only).
+/// `names-changed` lines, and `indeterminate` lines for the units flagged
+/// on both sides ([`held_indeterminate`]), which are equal too.
 pub fn equal(dir: &Path) -> Result<(), String> {
     equal_counted(dir).map(|_| ())
 }
@@ -365,10 +368,13 @@ pub fn equal(dir: &Path) -> Result<(), String> {
 pub fn equal_counted(
     dir: &Path,
 ) -> Result<(slip_digest::DigestWork, slip_digest::DigestWork), String> {
-    let lines = lines_read(dir, "an equal test", Expect::is_names)?;
+    let lines = lines_read(dir, "an equal test", |e| {
+        e.is_names() || matches!(e, Expect::Indeterminate(_))
+    })?;
     let a = digest_side(dir, Side::A)?;
     let b = digest_side(dir, Side::B)?;
-    let mut problems: Vec<String> = judge_equal(&a, &b).err().into_iter().collect();
+    let (mut problems, _) = held_indeterminate(&lines, &a, &b);
+    problems.extend(unequal(&a, &b));
     problems.extend(judge_names(&lines, &a, &b, true));
     if problems.is_empty() { Ok((a.work, b.work)) } else { Err(problems.join("\n")) }
 }
@@ -515,9 +521,16 @@ pub fn report_summary(outcome: &Outcome) -> String {
     text
 }
 
-/// [`equal`] over two digested sides.
+/// [`equal`] over two digested sides, without a line.
 pub fn judge_equal(a: &Digested, b: &Digested) -> Result<(), String> {
     let mut problems = hard(a, b);
+    problems.extend(unequal(a, b));
+    if problems.is_empty() { Ok(()) } else { Err(problems.join("\n")) }
+}
+
+/// How the sides' digests differ; empty if they are equal.
+fn unequal(a: &Digested, b: &Digested) -> Vec<String> {
+    let mut problems = Vec::new();
     if a.output.digests != b.output.digests {
         for (k, ua) in &a.units {
             match b.units.get(k) {
@@ -535,7 +548,7 @@ pub fn judge_equal(a: &Digested, b: &Digested) -> Result<(), String> {
             problems.push("the digests differ (groups or files)".into());
         }
     }
-    if problems.is_empty() { Ok(()) } else { Err(problems.join("\n")) }
+    problems
 }
 
 /// The suffix of an operand unit's name (`names.rs`, WP-156).
