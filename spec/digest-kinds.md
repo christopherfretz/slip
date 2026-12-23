@@ -8107,7 +8107,8 @@ its unit, or only in that of the operand unit. There the declaration has a
 - each such declaration it holds, if it is indeterminate;
 - each such declaration its stream did not meet, if it is determinate.
 
-A declaration that an instantiation made has none unless the stream of its
+A member using-declaration of a local class that writes nothing (§2.4) has
+none. A declaration that an instantiation made has none unless the stream of its
 unit met it: the unit of the pattern holds its text. A declaration in a
 `static_assert` at namespace scope has none from the namespace's unit: the
 assertion's unit holds it.

@@ -1032,6 +1032,15 @@ fn direct_param(w: &Walk<'_>, o: DeclId, d: DeclId) -> Option<u64> {
     Some(u64::from(p.index))
 }
 
+/// `d` is a using-declaration of a local class that is not dependent. Its
+/// shadows are units and hold what it brings in, so it writes nothing.
+pub(crate) fn has_shadow_units(w: &Walk<'_>, d: DeclId) -> bool {
+    let decls = &w.ast.decls;
+    let node = decls.get(d);
+    node.kind() == DeclKind::Using
+        && node.ctx().is_some_and(|c| decls.get(c).kind() == DeclKind::CXXRecord)
+}
+
 /// Declaration `d` that only makes names visible (§2.4): its kind, then
 /// what it names. A using-directive, a namespace alias and a `using enum`
 /// name the namespace or enumeration, through any alias; a using-declaration
@@ -1039,12 +1048,8 @@ fn direct_param(w: &Walk<'_>, o: DeclId, d: DeclId) -> Option<u64> {
 /// and the name.
 pub(crate) fn write_nominee(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let ast = w.ast;
-    let node = ast.decls.get(d);
-    let kind = node.kind();
-    if kind == DeclKind::Using
-        && node.ctx().is_some_and(|c| ast.decls.get(c).kind() == DeclKind::CXXRecord)
-    {
-        // In a local class it has shadow units, which hold what it brings in.
+    let kind = ast.decls.get(d).kind();
+    if has_shadow_units(w, d) {
         return;
     }
     crate::nominee::note(w, d);

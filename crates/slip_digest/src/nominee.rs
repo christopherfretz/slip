@@ -47,6 +47,7 @@ fn named(w: &mut Walk<'_>) -> Arc<Named> {
                 | DeclKind::UsingDirective
                 | DeclKind::UsingEnum
         ) || !w.is_local(d)
+            || crate::local::has_shadow_units(w, d)
             || crate::templ::made_by_instantiation(w, d)
         {
             continue;
