@@ -726,7 +726,9 @@ int g() { return b::c(); }";
 /// none, so no image is accepted, a right one neither, for
 /// `unaccounted digest/body-unheld`. The wrong image has its row besides, and has
 /// to stay refused when WP-681 gives the right one back. In `sizeof`, and without a declaration, the program is
-/// accepted. g++ 14 does not build the one with a type.
+/// accepted. g++ 13 and g++ 14 do not build the one with a type. Whole
+/// migrations of such programs, with the causes: `migrate_run`,
+/// `derived_rows/statement_expressions.txt`.
 #[test]
 fn wp611_known_loss_a_statement_expression_in_a_type() {
     let asks = "sizeof(f(target::E{}, 0)) == 1 ? 7 : 50";

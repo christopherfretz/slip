@@ -203,13 +203,13 @@ struct K : K0 { virtual int key(); };
 int K0::key() { return 1; }
 int K::key() { return count; }
 int main() { h(E{}); K s; return s.key(); }
-//== lambda_never_run_20 c++20 7 -
+//== lambda_never_run_20 c++20 7 - derived_changed g()::local(0)
 namespace llvm::msys { namespace lambda_never_run_20 { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace lambda_never_run_20 { int f(const msys::lambda_never_run_20::E&, int); inline int other() { return 1; } } }
 using E = llvm::msys::lambda_never_run_20::E;
 int g() { decltype([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }(0)) x = 7; return x; }
 int main() { return g(); }
-//== lambda_never_run_23 c++23 7 -
+//== lambda_never_run_23 c++23 7 - derived_changed g()::local(0)
 namespace llvm::msys { namespace lambda_never_run_23 { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace lambda_never_run_23 { int f(const msys::lambda_never_run_23::E&, int); inline int other() { return 1; } } }
 using E = llvm::msys::lambda_never_run_23::E;

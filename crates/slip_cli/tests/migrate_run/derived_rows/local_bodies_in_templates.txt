@@ -3,7 +3,7 @@ the function a template. `_dependent_`: the local class has a member `T t` as
 well. Without the unit of the member's body the two units that are incomplete
 say `digest/instantiation-unheld` and `substitution/diverged`, and those causes
 do not stop a migration. Each `_same_` twin moves.
-//== pure_expl_local_plain_other_17 c++17 7 -
+//== pure_expl_local_plain_other_17 c++17 7 - derived_changed u1<int>()::local(0)::L()::<definition>
 namespace llvm::msys { namespace pure_expl_local_plain_other_17 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
 struct M { int v; template<class U = llvm::msys::pure_expl_local_plain_other_17::E, class V = decltype(f(U{}, 0))> M() : v(7) { } template<class... A> M(A...) : v(50) { } M(const M&) = default; };
 inline int u0() { M m; return m.v; }
@@ -13,7 +13,7 @@ namespace llvm::sys { namespace pure_expl_local_plain_other_17 { char f(msys::pu
 template<class T> int u1() { struct L { M m; L() = default; }; L l; return l.m.v; }
 int g() { return u1<int>(); }
 int main() { return g(); }
-//== pure_expl_local_plain_other_20 c++20 7 -
+//== pure_expl_local_plain_other_20 c++20 7 - derived_changed u1<int>()::local(0)::L()::<definition>
 namespace llvm::msys { namespace pure_expl_local_plain_other_20 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
 struct M { int v; template<class U = llvm::msys::pure_expl_local_plain_other_20::E, class V = decltype(f(U{}, 0))> M() : v(7) { } template<class... A> M(A...) : v(50) { } M(const M&) = default; };
 inline int u0() { M m; return m.v; }
@@ -23,7 +23,7 @@ namespace llvm::sys { namespace pure_expl_local_plain_other_20 { char f(msys::pu
 template<class T> int u1() { struct L { M m; L() = default; }; L l; return l.m.v; }
 int g() { return u1<int>(); }
 int main() { return g(); }
-//== pure_expl_local_plain_other_23 c++23 7 -
+//== pure_expl_local_plain_other_23 c++23 7 - derived_changed u1<int>()::local(0)::L()::<definition>
 namespace llvm::msys { namespace pure_expl_local_plain_other_23 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
 struct M { int v; template<class U = llvm::msys::pure_expl_local_plain_other_23::E, class V = decltype(f(U{}, 0))> M() : v(7) { } template<class... A> M(A...) : v(50) { } M(const M&) = default; };
 inline int u0() { M m; return m.v; }
@@ -63,7 +63,7 @@ namespace llvm::sys { namespace pure_expl_local_plain_same_23 { char f2(msys::pu
 template<class T> int u1() { struct L { M m; L() = default; }; L l; return l.m.v; }
 int g() { return u1<int>(); }
 int main() { return g(); }
-//== pure_expl_local_dependent_other_17 c++17 7 -
+//== pure_expl_local_dependent_other_17 c++17 7 - derived_changed u1<int>()::local(0)::L()::<definition>
 namespace llvm::msys { namespace pure_expl_local_dependent_other_17 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
 struct M { int v; template<class U = llvm::msys::pure_expl_local_dependent_other_17::E, class V = decltype(f(U{}, 0))> M() : v(7) { } template<class... A> M(A...) : v(50) { } M(const M&) = default; };
 inline int u0() { M m; return m.v; }
@@ -73,7 +73,7 @@ namespace llvm::sys { namespace pure_expl_local_dependent_other_17 { char f(msys
 template<class T> int u1() { struct L { M m; T t; L() = default; }; L l; return l.m.v; }
 int g() { return u1<int>(); }
 int main() { return g(); }
-//== pure_expl_local_dependent_other_20 c++20 7 -
+//== pure_expl_local_dependent_other_20 c++20 7 - derived_changed u1<int>()::local(0)::L()::<definition>
 namespace llvm::msys { namespace pure_expl_local_dependent_other_20 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
 struct M { int v; template<class U = llvm::msys::pure_expl_local_dependent_other_20::E, class V = decltype(f(U{}, 0))> M() : v(7) { } template<class... A> M(A...) : v(50) { } M(const M&) = default; };
 inline int u0() { M m; return m.v; }
@@ -83,7 +83,7 @@ namespace llvm::sys { namespace pure_expl_local_dependent_other_20 { char f(msys
 template<class T> int u1() { struct L { M m; T t; L() = default; }; L l; return l.m.v; }
 int g() { return u1<int>(); }
 int main() { return g(); }
-//== pure_expl_local_dependent_other_23 c++23 7 -
+//== pure_expl_local_dependent_other_23 c++23 7 - derived_changed u1<int>()::local(0)::L()::<definition>
 namespace llvm::msys { namespace pure_expl_local_dependent_other_23 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
 struct M { int v; template<class U = llvm::msys::pure_expl_local_dependent_other_23::E, class V = decltype(f(U{}, 0))> M() : v(7) { } template<class... A> M(A...) : v(50) { } M(const M&) = default; };
 inline int u0() { M m; return m.v; }
@@ -123,7 +123,7 @@ namespace llvm::sys { namespace pure_expl_local_dependent_same_23 { char f2(msys
 template<class T> int u1() { struct L { M m; T t; L() = default; }; L l; return l.m.v; }
 int g() { return u1<int>(); }
 int main() { return g(); }
-//== pure_expl_lambda_plain_other_17 c++17 7 -
+//== pure_expl_lambda_plain_other_17 c++17 7 - derived_changed u1<int>()::local(0)::operator()() const::local(0)::L()::<definition>
 namespace llvm::msys { namespace pure_expl_lambda_plain_other_17 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
 struct M { int v; template<class U = llvm::msys::pure_expl_lambda_plain_other_17::E, class V = decltype(f(U{}, 0))> M() : v(7) { } template<class... A> M(A...) : v(50) { } M(const M&) = default; };
 inline int u0() { M m; return m.v; }
@@ -133,7 +133,7 @@ namespace llvm::sys { namespace pure_expl_lambda_plain_other_17 { char f(msys::p
 template<class T> int u1() { return [] { struct L { M m; L() = default; }; L l; return l.m.v; }(); }
 int g() { return u1<int>(); }
 int main() { return g(); }
-//== pure_expl_lambda_plain_other_20 c++20 7 -
+//== pure_expl_lambda_plain_other_20 c++20 7 - derived_changed u1<int>()::local(0)::operator()() const::local(0)::L()::<definition>
 namespace llvm::msys { namespace pure_expl_lambda_plain_other_20 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
 struct M { int v; template<class U = llvm::msys::pure_expl_lambda_plain_other_20::E, class V = decltype(f(U{}, 0))> M() : v(7) { } template<class... A> M(A...) : v(50) { } M(const M&) = default; };
 inline int u0() { M m; return m.v; }
@@ -143,7 +143,7 @@ namespace llvm::sys { namespace pure_expl_lambda_plain_other_20 { char f(msys::p
 template<class T> int u1() { return [] { struct L { M m; L() = default; }; L l; return l.m.v; }(); }
 int g() { return u1<int>(); }
 int main() { return g(); }
-//== pure_expl_lambda_plain_other_23 c++23 7 -
+//== pure_expl_lambda_plain_other_23 c++23 7 - derived_changed u1<int>()::local(0)::operator()() const::local(0)::L()::<definition>
 namespace llvm::msys { namespace pure_expl_lambda_plain_other_23 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
 struct M { int v; template<class U = llvm::msys::pure_expl_lambda_plain_other_23::E, class V = decltype(f(U{}, 0))> M() : v(7) { } template<class... A> M(A...) : v(50) { } M(const M&) = default; };
 inline int u0() { M m; return m.v; }
@@ -183,7 +183,7 @@ namespace llvm::sys { namespace pure_expl_lambda_plain_same_23 { char f2(msys::p
 template<class T> int u1() { return [] { struct L { M m; L() = default; }; L l; return l.m.v; }(); }
 int g() { return u1<int>(); }
 int main() { return g(); }
-//== pure_expl_lambda_dependent_other_17 c++17 7 -
+//== pure_expl_lambda_dependent_other_17 c++17 7 - derived_changed u1<int>()::local(0)::operator()() const::local(0)::L()::<definition>
 namespace llvm::msys { namespace pure_expl_lambda_dependent_other_17 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
 struct M { int v; template<class U = llvm::msys::pure_expl_lambda_dependent_other_17::E, class V = decltype(f(U{}, 0))> M() : v(7) { } template<class... A> M(A...) : v(50) { } M(const M&) = default; };
 inline int u0() { M m; return m.v; }
@@ -193,7 +193,7 @@ namespace llvm::sys { namespace pure_expl_lambda_dependent_other_17 { char f(msy
 template<class T> int u1() { return [] { struct L { M m; T t; L() = default; }; L l; return l.m.v; }(); }
 int g() { return u1<int>(); }
 int main() { return g(); }
-//== pure_expl_lambda_dependent_other_20 c++20 7 -
+//== pure_expl_lambda_dependent_other_20 c++20 7 - derived_changed u1<int>()::local(0)::operator()() const::local(0)::L()::<definition>
 namespace llvm::msys { namespace pure_expl_lambda_dependent_other_20 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
 struct M { int v; template<class U = llvm::msys::pure_expl_lambda_dependent_other_20::E, class V = decltype(f(U{}, 0))> M() : v(7) { } template<class... A> M(A...) : v(50) { } M(const M&) = default; };
 inline int u0() { M m; return m.v; }
@@ -203,7 +203,7 @@ namespace llvm::sys { namespace pure_expl_lambda_dependent_other_20 { char f(msy
 template<class T> int u1() { return [] { struct L { M m; T t; L() = default; }; L l; return l.m.v; }(); }
 int g() { return u1<int>(); }
 int main() { return g(); }
-//== pure_expl_lambda_dependent_other_23 c++23 7 -
+//== pure_expl_lambda_dependent_other_23 c++23 7 - derived_changed u1<int>()::local(0)::operator()() const::local(0)::L()::<definition>
 namespace llvm::msys { namespace pure_expl_lambda_dependent_other_23 { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
 struct M { int v; template<class U = llvm::msys::pure_expl_lambda_dependent_other_23::E, class V = decltype(f(U{}, 0))> M() : v(7) { } template<class... A> M(A...) : v(50) { } M(const M&) = default; };
 inline int u0() { M m; return m.v; }
@@ -243,11 +243,11 @@ namespace llvm::sys { namespace pure_expl_lambda_dependent_same_23 { char f2(msy
 template<class T> int u1() { return [] { struct L { M m; T t; L() = default; }; L l; return l.m.v; }(); }
 int g() { return u1<int>(); }
 int main() { return g(); }
-//== gain_adl_local_plain_other_20 c++20 7 -
+//== gain_adl_local_plain_other_20 c++20 7 - derived_changed g<int>()::local(0)::operator==(const L &) const::<definition>
 namespace llvm { namespace msys { namespace gain_adl_local_plain_other_20 { struct E { int v; }; template<class T> inline bool operator==(const T&, const T&) { return true; } } } namespace sys { namespace gain_adl_local_plain_other_20 { inline bool operator==(const msys::gain_adl_local_plain_other_20::E&, const msys::gain_adl_local_plain_other_20::E&) { return false; } } } }
 template<class T> int g() { struct L { llvm::msys::gain_adl_local_plain_other_20::E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }
 int main() { return g<int>(); }
-//== gain_adl_local_plain_other_23 c++23 7 -
+//== gain_adl_local_plain_other_23 c++23 7 - derived_changed g<int>()::local(0)::operator==(const L &) const::<definition>
 namespace llvm { namespace msys { namespace gain_adl_local_plain_other_23 { struct E { int v; }; template<class T> inline bool operator==(const T&, const T&) { return true; } } } namespace sys { namespace gain_adl_local_plain_other_23 { inline bool operator==(const msys::gain_adl_local_plain_other_23::E&, const msys::gain_adl_local_plain_other_23::E&) { return false; } } } }
 template<class T> int g() { struct L { llvm::msys::gain_adl_local_plain_other_23::E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }
 int main() { return g<int>(); }
@@ -259,11 +259,11 @@ int main() { return g<int>(); }
 namespace llvm { namespace msys { namespace gain_adl_local_plain_same_23 { struct E { int v; }; template<class T> inline bool operator==(const T&, const T&) { return true; } } } namespace sys { namespace gain_adl_local_plain_same_23 { inline bool eq(const msys::gain_adl_local_plain_same_23::E&, const msys::gain_adl_local_plain_same_23::E&) { return false; } } } }
 template<class T> int g() { struct L { llvm::msys::gain_adl_local_plain_same_23::E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }
 int main() { return g<int>(); }
-//== gain_adl_local_dependent_other_20 c++20 7 -
+//== gain_adl_local_dependent_other_20 c++20 7 - derived_changed g<int>()::local(0)::operator==(const L &) const::<definition>
 namespace llvm { namespace msys { namespace gain_adl_local_dependent_other_20 { struct E { int v; }; template<class T> inline bool operator==(const T&, const T&) { return true; } } } namespace sys { namespace gain_adl_local_dependent_other_20 { inline bool operator==(const msys::gain_adl_local_dependent_other_20::E&, const msys::gain_adl_local_dependent_other_20::E&) { return false; } } } }
 template<class T> int g() { struct L { llvm::msys::gain_adl_local_dependent_other_20::E e; T t{}; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }
 int main() { return g<int>(); }
-//== gain_adl_local_dependent_other_23 c++23 7 -
+//== gain_adl_local_dependent_other_23 c++23 7 - derived_changed g<int>()::local(0)::operator==(const L &) const::<definition>
 namespace llvm { namespace msys { namespace gain_adl_local_dependent_other_23 { struct E { int v; }; template<class T> inline bool operator==(const T&, const T&) { return true; } } } namespace sys { namespace gain_adl_local_dependent_other_23 { inline bool operator==(const msys::gain_adl_local_dependent_other_23::E&, const msys::gain_adl_local_dependent_other_23::E&) { return false; } } } }
 template<class T> int g() { struct L { llvm::msys::gain_adl_local_dependent_other_23::E e; T t{}; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }
 int main() { return g<int>(); }

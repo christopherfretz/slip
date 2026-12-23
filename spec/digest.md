@@ -371,9 +371,18 @@ In no unit, and counted in `unheld`:
 - What stands past the walk's depth limit (§12.1). The unit around it is
   indeterminate too, for `walk/depth`.
 - Three variables of an expansion statement that no statement declares, a range that a
-  `std::meta` function iterates, the default argument of a function with C linkage
-  that two namespaces declare with different ones, and what a statement expression in
-  a type declares.
+  `std::meta` function iterates, and the default argument of a function with C linkage
+  that two namespaces declare with different ones.
+- What a statement expression declares in the operand of a `decltype` or `typeof`, or
+  in an array bound: an initialised variable, or a class with a body in it. A macro
+  such as `MAX` with `__typeof__(a) _a = (a);` puts one there when it is used in its own
+  argument, `MAX(MAX(a, b), c)`, and so do `decltype(MAX(a, b))` and
+  `static_cast<decltype(MAX(a, b))>(c)`. Such an initialiser is never evaluated, and only
+  the operand's type is used, but Kiln records that for a name's use
+  (`NonOdrUse::Unevaluated`) and not for a variable. Slip does not conclude it from the
+  shape of the tree, so the reader is not verified, right or wrong. With a record that
+  says it of the variable, its initialiser could be counted apart, as the bodies of
+  the next paragraph are.
 
 One class of bodies has no unit and is counted apart: what is inside a local type without a number
 (§4.3, "Numbering an owner"). It is not in `unheld`, whose 0 says nothing about

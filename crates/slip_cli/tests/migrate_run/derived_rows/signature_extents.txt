@@ -5,7 +5,7 @@ ladders hold those that verify does not accept, for a lambda without a number. A
 `_other_` program would do something else after the move, but for `new_alias_`:
 the type of a new-expression does not depend on its initialiser, and the change
 in it is refused all the same.
-//== new_attempt_name_other_20 c++20 7 -
+//== new_attempt_name_other_20 c++20 7 - changed g()
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace new_attempt_name_other_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
@@ -16,7 +16,7 @@ template<class T> auto f(T) -> decltype(new T(hit(E{}, 0)), 0) { return 7; }
 int f(...) { return 50; }
 int g() { return f(A(0)); }
 int main() { return g(); }
-//== new_attempt_name_other_23 c++23 7 -
+//== new_attempt_name_other_23 c++23 7 - changed g()
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace new_attempt_name_other_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
@@ -49,7 +49,7 @@ template<class T> auto f(T) -> decltype(new T(hit(E{}, 0)), 0) { return 7; }
 int f(...) { return 50; }
 int g() { return f(A(0)); }
 int main() { return g(); }
-//== new_alias_name_other_20 c++20 7 -
+//== new_alias_name_other_20 c++20 7 - changed N
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace new_alias_name_other_20 { struct E { }; template<class T> Small hit(const T&, ...); } }
@@ -60,7 +60,7 @@ template<class T> using N = decltype(new T(hit(E{}, 0)));
 N<An> p;
 int g() { return sizeof(*p); }
 int main() { return g(); }
-//== new_alias_name_other_23 c++23 7 -
+//== new_alias_name_other_23 c++23 7 - changed N
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace new_alias_name_other_23 { struct E { }; template<class T> Small hit(const T&, ...); } }
@@ -93,7 +93,7 @@ template<class T> using N = decltype(new T(hit(E{}, 0)));
 N<An> p;
 int g() { return sizeof(*p); }
 int main() { return g(); }
-//== arrow_alias_name_other_20 c++20 7 -
+//== arrow_alias_name_other_20 c++20 7 - changed N
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace arrow_alias_name_other_20 { struct E { }; template<class T> Small hit(const T&, ...); } }
@@ -105,7 +105,7 @@ template<class T> using N = decltype(T(hit(E{}, 0))->size);
 template<class U> struct Q { using P = N<Pt<decltype(hit(E{}, 0))>>; };
 int g() { return sizeof(Q<int>::P); }
 int main() { return g(); }
-//== arrow_alias_name_other_23 c++23 7 -
+//== arrow_alias_name_other_23 c++23 7 - changed N
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace arrow_alias_name_other_23 { struct E { }; template<class T> Small hit(const T&, ...); } }
@@ -141,7 +141,7 @@ template<class T> using N = decltype(T(hit(E{}, 0))->size);
 template<class U> struct Q { using P = N<Pt<decltype(hit(E{}, 0))>>; };
 int g() { return sizeof(Q<int>::P); }
 int main() { return g(); }
-//== arrow_function_name_other_20 c++20 7 -
+//== arrow_function_name_other_20 c++20 7 - changed g()
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace arrow_function_name_other_20 { struct E { }; template<class T> Small hit(const T&, ...); } }
@@ -152,7 +152,7 @@ template<class U> struct Pt { Pt(U); struct R { U size; }; R* operator->(); };
 template<class T> auto f(T, int) -> decltype(Pt((hit(E{}, 0), T{}, hit(E{}, 0)))->size);
 int g() { return sizeof(f(0, 0)); }
 int main() { return g(); }
-//== arrow_function_name_other_23 c++23 7 -
+//== arrow_function_name_other_23 c++23 7 - changed g()
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace arrow_function_name_other_23 { struct E { }; template<class T> Small hit(const T&, ...); } }
@@ -185,7 +185,7 @@ template<class U> struct Pt { Pt(U); struct R { U size; }; R* operator->(); };
 template<class T> auto f(T, int) -> decltype(Pt((hit(E{}, 0), T{}, hit(E{}, 0)))->size);
 int g() { return sizeof(f(0, 0)); }
 int main() { return g(); }
-//== arrow_attempt_name_other_20 c++20 7 -
+//== arrow_attempt_name_other_20 c++20 7 - changed g()
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace arrow_attempt_name_other_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
@@ -197,7 +197,7 @@ template<class T> auto f(T) -> decltype((T(0), Aw<T>(hit(E{}, 0))->size), 0) { r
 int f(...) { return 50; }
 int g() { return f(A(0)); }
 int main() { return g(); }
-//== arrow_attempt_name_other_23 c++23 7 -
+//== arrow_attempt_name_other_23 c++23 7 - changed g()
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace arrow_attempt_name_other_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
@@ -233,7 +233,7 @@ template<class T> auto f(T) -> decltype((T(0), Aw<T>(hit(E{}, 0))->size), 0) { r
 int f(...) { return 50; }
 int g() { return f(A(0)); }
 int main() { return g(); }
-//== template_g_alias_name_other_20 c++20 7 -
+//== template_g_alias_name_other_20 c++20 7 - changed N
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace template_g_alias_name_other_20 { struct E { }; template<class T> Small hit(const T&, ...); } }
@@ -243,7 +243,7 @@ struct Gx { template<int N> struct Z { char c[N]; }; template<int N> Z<N> g(); }
 template<class T> using N = decltype(((T*)0)->template g<sizeof(hit(E{}, 0))>());
 int g() { return sizeof(N<Gx>); }
 int main() { return g(); }
-//== template_g_alias_name_other_23 c++23 7 -
+//== template_g_alias_name_other_23 c++23 7 - changed N
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace template_g_alias_name_other_23 { struct E { }; template<class T> Small hit(const T&, ...); } }
@@ -273,7 +273,7 @@ struct Gx { template<int N> struct Z { char c[N]; }; template<int N> Z<N> g(); }
 template<class T> using N = decltype(((T*)0)->template g<sizeof(hit(E{}, 0))>());
 int g() { return sizeof(N<Gx>); }
 int main() { return g(); }
-//== template_g_function_name_other_20 c++20 7 -
+//== template_g_function_name_other_20 c++20 7 - changed g()
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace template_g_function_name_other_20 { struct E { }; template<class T> Small hit(const T&, ...); } }
@@ -283,7 +283,7 @@ struct Gx { template<int N> struct Z { char c[N]; }; template<int N> Z<N> g(); }
 template<class T> auto f(T* x) -> decltype(x->template g<sizeof(hit(E{}, 0))>());
 int g() { return sizeof(f((Gx*)0)); }
 int main() { return g(); }
-//== template_g_function_name_other_23 c++23 7 -
+//== template_g_function_name_other_23 c++23 7 - changed g()
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace template_g_function_name_other_23 { struct E { }; template<class T> Small hit(const T&, ...); } }
@@ -313,7 +313,7 @@ struct Gx { template<int N> struct Z { char c[N]; }; template<int N> Z<N> g(); }
 template<class T> auto f(T* x) -> decltype(x->template g<sizeof(hit(E{}, 0))>());
 int g() { return sizeof(f((Gx*)0)); }
 int main() { return g(); }
-//== new_attempt_lambda_other_20 c++20 7 -
+//== new_attempt_lambda_other_20 c++20 7 - recorded_part_differs <order>
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace new_attempt_lambda_other_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
@@ -324,7 +324,7 @@ template<class T> auto f(T) -> decltype(new T(([] { return hit(E{}, 0); }())), 0
 int f(...) { return 50; }
 int g() { return f(A(0)); }
 int main() { return g(); }
-//== new_attempt_lambda_other_23 c++23 7 -
+//== new_attempt_lambda_other_23 c++23 7 - recorded_part_differs <order>
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace new_attempt_lambda_other_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
@@ -357,7 +357,7 @@ template<class T> auto f(T) -> decltype(new T(([] { return hit(E{}, 0); }())), 0
 int f(...) { return 50; }
 int g() { return f(A(0)); }
 int main() { return g(); }
-//== new_alias_lambda_other_20 c++20 7 -
+//== new_alias_lambda_other_20 c++20 7 - recorded_part_differs N
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace new_alias_lambda_other_20 { struct E { }; template<class T> Small hit(const T&, ...); } }
@@ -368,7 +368,7 @@ template<class T> using N = decltype(new T(([] { return hit(E{}, 0); }())));
 N<An> p;
 int g() { return sizeof(*p); }
 int main() { return g(); }
-//== new_alias_lambda_other_23 c++23 7 -
+//== new_alias_lambda_other_23 c++23 7 - recorded_part_differs N
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace new_alias_lambda_other_23 { struct E { }; template<class T> Small hit(const T&, ...); } }
@@ -401,7 +401,7 @@ template<class T> using N = decltype(new T(([] { return hit(E{}, 0); }())));
 N<An> p;
 int g() { return sizeof(*p); }
 int main() { return g(); }
-//== arrow_alias_lambda_other_20 c++20 7 -
+//== arrow_alias_lambda_other_20 c++20 7 - changed Q::P
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace arrow_alias_lambda_other_20 { struct E { }; template<class T> Small hit(const T&, ...); } }
@@ -413,7 +413,7 @@ template<class T> using N = decltype(T(([] { return hit(E{}, 0); }()))->size);
 template<class U> struct Q { using P = N<Pt<decltype(hit(E{}, 0))>>; };
 int g() { return sizeof(Q<int>::P); }
 int main() { return g(); }
-//== arrow_alias_lambda_other_23 c++23 7 -
+//== arrow_alias_lambda_other_23 c++23 7 - changed Q::P
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace arrow_alias_lambda_other_23 { struct E { }; template<class T> Small hit(const T&, ...); } }
@@ -449,7 +449,7 @@ template<class T> using N = decltype(T(([] { return hit(E{}, 0); }()))->size);
 template<class U> struct Q { using P = N<Pt<decltype(hit(E{}, 0))>>; };
 int g() { return sizeof(Q<int>::P); }
 int main() { return g(); }
-//== arrow_function_lambda_other_20 c++20 7 -
+//== arrow_function_lambda_other_20 c++20 7 - recorded_part_differs g()
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace arrow_function_lambda_other_20 { struct E { }; template<class T> Small hit(const T&, ...); } }
@@ -460,7 +460,7 @@ template<class U> struct Pt { Pt(U); struct R { U size; }; R* operator->(); };
 template<class T> auto f(T, int) -> decltype(Pt((([] { return hit(E{}, 0); }()), T{}, ([] { return hit(E{}, 0); }())))->size);
 int g() { return sizeof(f(0, 0)); }
 int main() { return g(); }
-//== arrow_function_lambda_other_23 c++23 7 -
+//== arrow_function_lambda_other_23 c++23 7 - recorded_part_differs g()
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace arrow_function_lambda_other_23 { struct E { }; template<class T> Small hit(const T&, ...); } }
@@ -493,7 +493,7 @@ template<class U> struct Pt { Pt(U); struct R { U size; }; R* operator->(); };
 template<class T> auto f(T, int) -> decltype(Pt((([] { return hit(E{}, 0); }()), T{}, ([] { return hit(E{}, 0); }())))->size);
 int g() { return sizeof(f(0, 0)); }
 int main() { return g(); }
-//== arrow_attempt_lambda_other_20 c++20 7 -
+//== arrow_attempt_lambda_other_20 c++20 7 - recorded_part_differs <order>
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace arrow_attempt_lambda_other_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
@@ -505,7 +505,7 @@ template<class T> auto f(T) -> decltype((T(0), Aw<T>(([] { return hit(E{}, 0); }
 int f(...) { return 50; }
 int g() { return f(A(0)); }
 int main() { return g(); }
-//== arrow_attempt_lambda_other_23 c++23 7 -
+//== arrow_attempt_lambda_other_23 c++23 7 - recorded_part_differs <order>
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace arrow_attempt_lambda_other_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
@@ -541,7 +541,7 @@ template<class T> auto f(T) -> decltype((T(0), Aw<T>(([] { return hit(E{}, 0); }
 int f(...) { return 50; }
 int g() { return f(A(0)); }
 int main() { return g(); }
-//== template_g_alias_lambda_other_20 c++20 7 -
+//== template_g_alias_lambda_other_20 c++20 7 - changed g()
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace template_g_alias_lambda_other_20 { struct E { }; template<class T> Small hit(const T&, ...); } }
@@ -551,7 +551,7 @@ struct Gx { template<int N> struct Z { char c[N]; }; template<int N> Z<N> g(); }
 template<class T> using N = decltype(((T*)0)->template g<sizeof(([] { return hit(E{}, 0); }()))>());
 int g() { return sizeof(N<Gx>); }
 int main() { return g(); }
-//== template_g_alias_lambda_other_23 c++23 7 -
+//== template_g_alias_lambda_other_23 c++23 7 - changed g()
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace template_g_alias_lambda_other_23 { struct E { }; template<class T> Small hit(const T&, ...); } }
@@ -581,7 +581,7 @@ struct Gx { template<int N> struct Z { char c[N]; }; template<int N> Z<N> g(); }
 template<class T> using N = decltype(((T*)0)->template g<sizeof(([] { return hit(E{}, 0); }()))>());
 int g() { return sizeof(N<Gx>); }
 int main() { return g(); }
-//== template_g_function_lambda_other_20 c++20 7 -
+//== template_g_function_lambda_other_20 c++20 7 - recorded_part_differs g()
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace template_g_function_lambda_other_20 { struct E { }; template<class T> Small hit(const T&, ...); } }
@@ -591,7 +591,7 @@ struct Gx { template<int N> struct Z { char c[N]; }; template<int N> Z<N> g(); }
 template<class T> auto f(T* x) -> decltype(x->template g<sizeof(([] { return hit(E{}, 0); }()))>());
 int g() { return sizeof(f((Gx*)0)); }
 int main() { return g(); }
-//== template_g_function_lambda_other_23 c++23 7 -
+//== template_g_function_lambda_other_23 c++23 7 - recorded_part_differs g()
 struct Ok { }; struct No { }; struct A { A(Ok) { } A(int) { } int v; };
 struct Big { char c[50]; }; struct Small { char c[7]; };
 namespace llvm::msys { namespace template_g_function_lambda_other_23 { struct E { }; template<class T> Small hit(const T&, ...); } }

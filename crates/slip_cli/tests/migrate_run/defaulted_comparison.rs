@@ -4,7 +4,8 @@
 //! template of `fb` is left. What moves or stays decides which one it finds, and nothing but
 //! the body of the defaulted member says so. Without a unit for that body
 //! each `wrong` run below publishes 50, in the mode it names, and verify
-//! accepts it with no row. C++20 and C++23, with and without site ladders.
+//! accepts it with no row. C++20 and C++23, with the judged engine, with site
+//! ladders and without. The engine publishes what the site ladders publish.
 //! The exit values were the same with g++-14 and with clang++-19. The other
 //! forms of `<=>` are in `verify_wrong_images/wp611.rs`.
 
@@ -29,6 +30,8 @@ const MOVED: End = (Some(7), "refusal_free");
 const NOTHING: End = (None, "refusal_free");
 /// The gate rejects the reader. Published as 50 before WP-611.
 const WRONG: End = (None, "base_verified");
+/// The same, by the engine.
+const REJECTED: End = (None, "rejected");
 
 /// `text` with the defaulted `==` made a defaulted `<=>`, whose answers are
 /// `equal` for true and `less` for false.
@@ -162,9 +165,11 @@ fn a_defaulted_comparison_that_would_select_another_function_is_never_published(
     let mut wrong = Vec::new();
     for case in &cases() {
         for standard in ["c++20", "c++23"] {
+            let engine = if case.ladders == MOVED { MOVED } else { REJECTED };
             for (mode, options, expected) in [
-                ("ordinary", &[][..], case.ordinary),
-                ("ladders", &["--site-ladders", "--judge-rounds", "20"][..], case.ladders),
+                ("engine", &["--judged-control"][..], engine),
+                ("ladders", &["--site-ladders", "--judge-rounds", "20"], case.ladders),
+                ("ordinary", &[], case.ordinary),
             ] {
                 let (after, stop) = run(case, standard, mode, options);
                 if (after, stop.as_str()) != expected {
