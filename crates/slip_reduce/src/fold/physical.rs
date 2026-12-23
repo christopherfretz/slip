@@ -193,12 +193,14 @@ impl Physical {
                         inner.members.iter().any(|m| open < m.lo && m.lo < b.body_hi)
                     });
                 if !can_cut
-                    && !self.bodies.writes(file, open)
                     && (macros.contains(&open)
                         || (root && (open == b.body_lo || b.body_hi == b.close_offset)))
                 {
                     for (_, inner) in openings.range(open..b.close_offset) {
                         for m in &inner.members {
+                            if self.bodies.writes_member(file, open, &m.key) {
+                                continue;
+                            }
                             unwritable.entry(m.key).or_insert_with(|| (file.clone(), open));
                         }
                     }

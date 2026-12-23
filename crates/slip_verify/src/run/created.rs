@@ -86,6 +86,9 @@ impl Report {
                         .position(|n| n.how == How::Direct && n.keyed && n.key == key)
                     {
                         pair.entities.remove(i);
+                    } else if key == row.shadow {
+                        // A shadow has no ownership row.
+                        pair.rowless_more = pair.rowless_more.saturating_sub(1);
                     }
                 }
                 pair.entities_more =

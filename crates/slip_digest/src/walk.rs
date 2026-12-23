@@ -2175,7 +2175,10 @@ fn run_decided<R>(
     let existing_use = existing_use(&w, options);
     let token_homes = w.token_homes(&written);
     let imports = crate::rule_use::imports(counting.as_ref(), &w, pp);
-    let finished = crate::rule_use::finish(counting, &|e| crate::names::display_name(w.ast, e));
+    let finished =
+        crate::rule_use::finish(counting, &|e| crate::names::display_name(w.ast, e), &|e| {
+            crate::query::no_ownership_row(w.ast.decls.get(e).kind())
+        });
     // The decision: no route below maps a key (`Walk::note_match` asserts it).
     w.rule_decided.set(true);
     if w.rule_matched.get() && !w.owned_state.pending_applied && !w.owned_state.pending.is_empty() {
@@ -2185,7 +2188,9 @@ fn run_decided<R>(
         drop(w);
         return run_decided(input, options, kept, relax, pp, record_reach, true, keep_ledger, f);
     }
-    let crate::rule_use::Finished { uses: rule_use, kept, named, named_more } = finished;
+    let crate::rule_use::Finished { uses: rule_use, kept, named, named_more, rowless } = finished;
+    counters.extend(rowless);
+    counters.sort_by(|a, b| a.name.cmp(&b.name));
     // There is one decision for the whole walk, including a forced
     // rerun after a late match. Only a dropped cause yields section 44.
     let evidence = w.pending_evidence();
