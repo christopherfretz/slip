@@ -255,6 +255,117 @@ fn wp611_defaulted_comparisons() {
     check("equal-lambda", COMPARED, &uses, name);
 }
 
+/// `<=>` and `==` select the templates until better functions join them. `P`
+/// has no `<=>`: a defaulted one asks for its `==`.
+const THREE_WAY: &str = "\
+#include <compare>
+using Order = std::strong_ordering;
+template<class T> struct A { int v; };
+struct E : A<int> { }; struct F : A<int> { }; struct P { int v; };
+namespace target {
+template<class T> inline Order operator<=>(const A<T>&, const A<T>&) { return Order::equal; }
+template<class T> inline bool operator==(const T&, const T&) { return true; }
+template<class T> inline bool operator<(const T&, const T&) { return false; }
+}
+";
+
+/// What stands after `struct L` (`@` is a defaulted `auto operator<=>`), what
+/// is asked of it, and the member whose body makes the selection.
+const THREE_WAY_USES: [(&str, &str, &str); 18] = [
+    ("{ E e; Order operator<=>(const L&) const = default; }", "(L{} <=> L{}) == 0", "<=>"),
+    ("{ E e; @ }", "(L{} <=> L{}) == 0", "<=>"),
+    ("{ E e; std::weak_ordering operator<=>(const L&) const = default; }", "L{} >= L{}", "<=>"),
+    ("{ E e; std::partial_ordering operator<=>(const L&) const = default; }", "L{} >= L{}", "<=>"),
+    ("{ E e; @ }", "!(L{} < L{})", "<=>"),
+    ("{ E e; @ }", "L{} >= L{}", "<=>"),
+    ("{ P e; Order operator<=>(const L&) const = default; }", "(L{} <=> L{}) == 0", "<=>"),
+    ("{ E e[2]; @ }", "(L{} <=> L{}) == 0", "<=>"),
+    ("{ E e[2][2]; @ }", "(L{} <=> L{}) == 0", "<=>"),
+    (": E { @ }", "(L{} <=> L{}) == 0", "<=>"),
+    ("{ E e; @ bool operator<(const L&) const = default; }", "!(L{} < L{})", "<=>"),
+    ("{ E e; @ bool operator>=(const L&) const = default; }", "L{} >= L{}", "<=>"),
+    // The `==` that a defaulted `<=>` declares, and a defaulted `!=`.
+    ("{ E e; @ }", "L{} == L{}", "=="),
+    ("{ E e; @ }", "!(L{} != L{})", "=="),
+    ("{ E e[2]; @ }", "L{} == L{}", "=="),
+    (": E { @ }", "L{} == L{}", "=="),
+    (
+        "{ E e; bool operator==(const L&) const = default; bool operator!=(const L&) const = default; }",
+        "!(L{} != L{})",
+        "==",
+    ),
+    ("{ E e; @ bool operator!=(const L&) const = default; }", "!(L{} != L{})", "=="),
+];
+
+/// Where the class is local: the text around it (`$` is the number of the
+/// program, `@` the class and the question), the unit that holds the class,
+/// and how a parameter of the member's names it.
+const THREE_WAY_PLACES: [(&str, &str, &str); 3] = [
+    ("bool g$() { @ }", "g$()", "L"),
+    (
+        "bool g$() { return [] { @ }(); }",
+        "g$()::local(0)::operator()() const",
+        "g$()::local(0)::operator()::L",
+    ),
+    ("struct S$ { bool m() { @ } }; bool g$() { return S${}.m(); }", "S$::m()", "L"),
+];
+
+/// A defaulted `<=>`, the `==` that comes with it, and the operators
+/// rewritten from the two, as [`wp611_defaulted_comparisons`]: every
+/// program is in one image pair, which returns 7 if all the answers are
+/// true and 50 if none is, and each has the row of its own class's member.
+#[test]
+fn wp611_defaulted_three_way_comparisons() {
+    let (mut uses, mut members) = (String::new(), Vec::new());
+    for (place, holder, class) in THREE_WAY_PLACES {
+        for (body, question, operator) in THREE_WAY_USES {
+            let n = members.len().to_string();
+            let body = body.replace('@', "auto operator<=>(const L&) const = default;");
+            let local = format!("struct L {body}; return {question};");
+            uses.push_str(&place.replace('$', &n).replace('@', &local));
+            uses.push('\n');
+            let name = format!("{holder}::local(0)::operator{operator}(const {class} &) const");
+            members.push(name.replace('$', &n) + "::<definition>");
+        }
+    }
+    let calls: Vec<_> = (0..members.len()).map(|n| format!("g{n}()")).collect();
+    uses.extend([format!(
+        "int g() {{ int yes = 0; bool all[] = {{{}}}; for (bool one : all) yes += one; \
+         return yes == {} ? 7 : yes == 0 ? 50 : 1; }}",
+        calls.join(", "),
+        calls.len()
+    )]);
+    let rule = "\
+existing template <class> std::strong_ordering target::operator<=>(const A<type-parameter-0-0> &, const A<type-parameter-0-0> &)
+existing template <class> bool target::operator==(const type-parameter-0-0 &, const type-parameter-0-0 &)
+existing template <class> bool target::operator<(const type-parameter-0-0 &, const type-parameter-0-0 &)
+relocate old => :: target
+";
+    for standard in ["c++20", "c++23"] {
+        let pair = |right: bool| {
+            let (e, p) = if right { ("F", "F") } else { ("E", "P") };
+            let same =
+                |t| format!("inline bool operator==(const {t}&, const {t}&) {{ return false; }}");
+            let equal = if right { same(e) } else { same(e) + "\n" + &same(p) };
+            let [pre, post] = ["old", "target"].map(|name| {
+                format!(
+                    "{THREE_WAY}namespace {name} {{\n\
+                     inline Order operator<=>(const {e}&, const {e}&) {{ return Order::less; }}\n\
+                     {equal}\n}}\nusing namespace target;\n{uses}\nint main() {{ return g(); }}\n"
+                )
+            });
+            let tag = if right { "three-way-right" } else { "three-way" };
+            judge_at(standard, tag, rule, (&pre, 7), (&post, if right { 7 } else { 50 }))
+        };
+        let wrong = pair(false);
+        assert_eq!((wrong.verdict.as_str(), wrong.tier.0), ("not_verified", 0), "{wrong:?}");
+        for member in &members {
+            changed(&wrong, member);
+        }
+        accepted("three-way", &pair(true));
+    }
+}
+
 /// The default arguments a block-scope function declaration and a
 /// constructor deduced through a guide have: the declaring function and the
 /// constructor hold them. The twin in a template was refused for a body

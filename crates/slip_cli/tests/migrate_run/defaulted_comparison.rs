@@ -1,11 +1,12 @@
-//! A defaulted `operator==` of a local class, at the publication gate
-//! (WP-611, `spec/digest.md` §2.2). `g()` returns 7 while the comparison
-//! finds the exact `operator==(E, E)`, and 50 when only the template of `fb`
-//! is left. What moves or stays decides which one it finds, and nothing but
+//! A defaulted `operator==` or `operator<=>` of a local class, at the
+//! publication gate (WP-611, `spec/digest.md` §2.2). `g()` returns 7 while the
+//! comparison finds the exact operator for two `E`, and 50 when only the
+//! template of `fb` is left. What moves or stays decides which one it finds, and nothing but
 //! the body of the defaulted member says so. Without a unit for that body
 //! each `wrong` run below publishes 50, in the mode it names, and verify
 //! accepts it with no row. C++20 and C++23, with and without site ladders.
-//! The exit values were the same with g++-14 and with clang++-19.
+//! The exit values were the same with g++-14 and with clang++-19. The other
+//! forms of `<=>` are in `verify_wrong_images/wp611.rs`.
 
 use super::*;
 
@@ -29,8 +30,20 @@ const NOTHING: End = (None, "refusal_free");
 /// The gate rejects the reader. Published as 50 before WP-611.
 const WRONG: End = (None, "base_verified");
 
+/// `text` with the defaulted `==` made a defaulted `<=>`, whose answers are
+/// `equal` for true and `less` for false.
+fn three_way(text: &str) -> String {
+    let order = "std::strong_ordering";
+    text.replace("operator==", "operator<=>")
+        .replace("bool operator", &format!("{order} operator"))
+        .replace("return true", &format!("return {order}::equal"))
+        .replace("return false", &format!("return {order}::less"))
+        .replace("L{} == L{}", "(L{} <=> L{}) == 0")
+        .replace(E, &format!("#include <compare>\n{E}"))
+}
+
 struct Case {
-    name: &'static str,
+    name: String,
     /// `dep/d.h`, which the migration may not edit, and the owned `m.cpp`.
     dep: String,
     main: String,
@@ -40,8 +53,8 @@ struct Case {
 }
 
 fn cases() -> Vec<Case> {
-    let case = |name, dep: &[&str], main: &[&str], policy, ordinary, ladders| Case {
-        name,
+    let case = |name: &str, dep: &[&str], main: &[&str], policy, ordinary, ladders| Case {
+        name: name.to_owned(),
         dep: dep.concat(),
         main: format!("#include \"dep/d.h\"\n{}{COMPARES}", main.concat()),
         policy,
@@ -51,7 +64,7 @@ fn cases() -> Vec<Case> {
     let directive = "namespace legacy { using namespace third; }\n";
     let using = "namespace legacy { using third::operator==; }\n";
     let kept = "namespace legacy { int stays(); }\n";
-    vec![
+    let mut cases = vec![
         // What leads to the function stays in the old namespace, and the
         // directive in `g()` follows what moves.
         case("directive", &[], &[E, THIRD, FB, MOVES, directive], "", WRONG, WRONG),
@@ -81,7 +94,21 @@ fn cases() -> Vec<Case> {
             MOVED,
             MOVED,
         ),
-    ]
+    ];
+    // Three of them with `<=>`; the run of `using` with site ladders is right.
+    for name in ["directive", "using", "stayer"] {
+        let Some(case) = cases.iter().find(|case| case.name == name) else { panic!("{name}") };
+        let Case { name, dep, main, policy, ordinary, ladders } = case;
+        cases.push(Case {
+            name: format!("three-way-{name}"),
+            dep: three_way(dep),
+            main: three_way(main),
+            policy,
+            ordinary: *ordinary,
+            ladders: *ladders,
+        });
+    }
+    cases
 }
 
 fn exit(root: &Path, standard: &str, image: Option<&Path>) -> i32 {
@@ -141,7 +168,7 @@ fn a_defaulted_comparison_that_would_select_another_function_is_never_published(
             ] {
                 let (after, stop) = run(case, standard, mode, options);
                 if (after, stop.as_str()) != expected {
-                    let name = case.name;
+                    let name = &case.name;
                     wrong.push(format!(
                         "{name} {standard} {mode}: {after:?} {stop}, not {expected:?}"
                     ));

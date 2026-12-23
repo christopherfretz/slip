@@ -534,6 +534,14 @@ fn known_front_end_error_of_a_three_way_comparison_in_a_template() {
     front_end_error("gain3_local", "invalid operands to binary expression");
 }
 
+#[test]
+fn known_front_end_error_of_a_defaulted_unequal() {
+    front_end_error(
+        "unequal_of_a_base",
+        "cannot be compared because its 'operator!=' is implicitly deleted",
+    );
+}
+
 /// The same unit when the lambda finds the destination by a directive or a
 /// using-declaration.
 #[test]
