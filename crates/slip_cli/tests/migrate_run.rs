@@ -3343,6 +3343,9 @@ mod wp569_held_in_a_lambda;
 #[path = "migrate_run/wp569_limits.rs"]
 mod wp569_limits;
 
+#[path = "migrate_run/zz_wp569_positions.rs"]
+mod zz_wp569_positions;
+
 #[path = "migrate_run/wp532.rs"]
 mod wp532;
 
