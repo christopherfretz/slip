@@ -401,17 +401,23 @@ pub(super) fn using_directive_of(ast: &Ast, id: WrittenRefId) -> Option<DeclId> 
     using_directive_in(ast, &ast.written_refs, id)
 }
 
-/// The `Using` declaration owning a `RefRole::UsingDecl` row.
+/// The `Using` or `UsingEnum` declaration owning a `RefRole::UsingDecl` row
+/// ([`using_decl_of_row`]).
 pub(super) fn using_decl_of(ast: &Ast, id: WrittenRefId) -> Option<DeclId> {
     using_decl_of_row(ast, ast.written_refs.get(id))
 }
 
-/// The `Using` declaration owning `row` when `row.role == RefRole::UsingDecl`.
+/// The declaration owning `row` when `row.role == RefRole::UsingDecl`: the
+/// `Using` of a using-declarator or the `UsingEnum` of `using enum E;`, the one
+/// Kiln's `Ast::shadow_using` gives for each shadow it introduced (WP-580). The
+/// row names what the declaration names: a using-declarator's target set, or the
+/// enumeration, never its enumerators.
 pub(super) fn using_decl_of_row(ast: &Ast, row: &WrittenRef) -> Option<DeclId> {
     if row.role != RefRole::UsingDecl {
         return None;
     }
-    row.enclosing.filter(|&d| ast.decls.get(d).kind() == DeclKind::Using)
+    row.enclosing
+        .filter(|&d| matches!(ast.decls.get(d).kind(), DeclKind::Using | DeclKind::UsingEnum))
 }
 
 /// The `NamespaceAlias` declaration owning a `RefRole::NamespaceAlias` row.

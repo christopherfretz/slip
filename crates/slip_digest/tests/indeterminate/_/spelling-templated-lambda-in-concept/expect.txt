@@ -1,1 +1,2 @@
 indeterminate C
+indeterminate C::<operands>
