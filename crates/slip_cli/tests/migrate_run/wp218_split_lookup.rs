@@ -749,3 +749,6 @@ fn wp218_spent_budget_pins_the_remaining_argument_on_the_next_fold() {
         assert!(!mine.iter().any(|r| r[3] == "source=none"), "{rows:?}");
     }
 }
+
+#[path = "zz_wp585_near_forms.rs"]
+mod zz_wp585_near_forms;
