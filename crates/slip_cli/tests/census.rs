@@ -189,7 +189,7 @@ fn it_counts_the_units_that_the_rule_would_refuse() {
             "floating arithmetic whose result is not finite, as `1.0 / 0.0`",
             "NOT shown to be harmless",
             "depends on a constant that the file defines only later",
-            "With GCC the count is known to be too low for two kinds of code",
+            "With GCC the count is known to be too low for three kinds of code",
             "as `struct S { F f = 1; };`",
             "`template struct X<int>;` before the definition of a member of `X`",
             "a `const` integral member with its value in the class of a template",
@@ -272,7 +272,7 @@ fn a_function_that_runs_by_itself_and_an_undeclared_constant_count() {
             let refused = by[0] + by[1];
             assert_eq!(numbers(&summary), [1, refused, 1 - refused, 0], "{text}\n{summary}");
             assert_eq!(refused_by(&summary), by, "{text}\n{summary}");
-            let ordinary = u64::from(std::ptr::eq(text, &table));
+            let ordinary = u64::from(text == &table);
             assert_eq!(by_ordinary(&summary), ordinary, "{text}\n{summary}");
         }
     }
