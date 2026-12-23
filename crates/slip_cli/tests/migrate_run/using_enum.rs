@@ -82,18 +82,43 @@ fn publishes(tag: &str, stays: &str, user: &str, dependency: bool, standard: &st
     !patch.trim().is_empty()
 }
 
-#[test]
-fn a_using_enum_that_finds_the_destinations_enumeration_is_not_published() {
-    for (tag, stays, user, operand) in programs() {
-        for dependency in [false, true] {
-            for standard in ["c++20", "c++23"] {
-                assert!(!publishes(tag, &stays, &user, dependency, standard), "{tag} {standard}");
-                // The rooted operand names one enumeration on both sides.
-                let rooted = user
-                    .replace(&format!("using enum {operand}"), &format!("using enum ::{operand}"));
-                let tag = format!("{tag}-rooted");
-                assert!(publishes(&tag, &stays, &rooted, dependency, standard), "{tag} {standard}");
-            }
+/// Program `tag`, the destination opened by the file and by a read-only
+/// dependency, at both standards: nothing is published, and the twin moves.
+fn check(tag: &str) {
+    let all = programs();
+    let (_, stays, user, operand) = all.iter().find(|p| p.0 == tag).unwrap();
+    // The rooted operand names one enumeration on both sides.
+    let rooted = user.replace(&format!("using enum {operand}"), &format!("using enum ::{operand}"));
+    let twin = format!("{tag}-rooted");
+    for dependency in [false, true] {
+        for standard in ["c++20", "c++23"] {
+            assert!(!publishes(tag, stays, user, dependency, standard), "{tag} {standard}");
+            assert!(publishes(&twin, stays, &rooted, dependency, standard), "{twin} {standard}");
         }
     }
+}
+
+#[test]
+fn a_using_enum_that_finds_the_destinations_enumeration_is_not_published() {
+    check("enumeration");
+}
+
+#[test]
+fn a_using_enum_through_the_destinations_alias_is_not_published() {
+    check("alias");
+}
+
+#[test]
+fn a_using_enum_that_no_longer_hides_a_name_is_not_published() {
+    check("hidden");
+}
+
+#[test]
+fn a_using_enum_that_no_longer_suppresses_argument_lookup_is_not_published() {
+    check("argument-dependent");
+}
+
+#[test]
+fn a_using_enum_through_the_destinations_class_is_not_published() {
+    check("class");
 }
