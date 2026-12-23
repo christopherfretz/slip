@@ -1,10 +1,16 @@
 //! WP-584. STATED LIMITS, not wanted behaviour: where two compilers give
 //! one program two meanings, Slip judges by the front end's reading.
 //!
-//! In the first two tests a braced list meets two overloads, and the parameter class of one has only
-//! an explicit constructor for it. By [over.match.list]/1 and CWG 2856 both
-//! count, so the call is ambiguous. GCC 14 does that. Clang 19, and with it
-//! the front end, drops the explicit one and selects the other.
+//! In the first two tests a braced list meets two overloads, and the
+//! parameter class of one has only an explicit constructor for it. By
+//! [over.match.list]/1 and CWG 2856 both count, so the call is ambiguous. GCC 14
+//! does that. Clang 19, and with it the front end, drops the explicit one and
+//! selects the other.
+//!
+//! No mode publishes the first two now, and not because of the overload: the
+//! block's directive is redirected to a namespace that a dependency opens too,
+//! and verify rejects that (WP-602, `spec/verify.md` §8). So the twins on which
+//! the compilers agree are lost with them. WP-613 is to bring them back.
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::*;
@@ -92,7 +98,7 @@ pub(super) fn code_at(
 }
 
 /// The read-only `acme` has a function that is named `k` or not. With `k`
-/// the two compilers disagree on the image, else they agree.
+/// the two compilers disagree on the moved program, else they agree.
 fn limit(tag: &str, main: &str) {
     let gcc = gcc();
     for (i, (x, y, list)) in LISTS.iter().enumerate() {
@@ -124,35 +130,33 @@ fn disagree(tag: &str, main: &str, dep: &str, gcc: Option<&oracle::Subject>, by_
         let extra = [("dep/dep.h", dep)];
         let summary = run_with_standard(&root, "40", main, "", &extra, mode, STANDARD);
         let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-        let source = root.join("src/m.cpp");
-        let clang = || oracle::oracle().link();
-        assert_eq!(code(&root, clang(), &source), Some(7), "{at}");
-        if let Some(gcc) = gcc {
-            assert_eq!(code(&root, with_linker(gcc), &source), Some(7), "{at}");
+        assert!(patch.is_empty(), "{at}: {patch}");
+        let stop = get_str(&summary, "stop_reason").unwrap();
+        if mode == ["--judged-control"] {
+            assert_eq!(stop, "rejected", "{at}");
+            let control = report(&summary).get("judged_control").unwrap();
+            let readers = rows(control.get("unpublished").unwrap(), "readers");
+            let rows: Vec<_> = readers.iter().flat_map(|r| rows(r, "rows")).collect();
+            let kind = |r| get_str(get_field(r, "evidence").unwrap(), "kind");
+            assert!(!rows.is_empty(), "{at}");
+            assert!(rows.iter().all(|r| kind(r) == Some("Changed")), "{at}: {rows:?}");
+        } else {
+            let ladders = !mode.is_empty();
+            assert_eq!(stop, if ladders { "base_verified" } else { "verify_rejected" }, "{at}");
+            let [frozen] = rows(&summary, "frozen_observers") else { panic!("{at}: {summary:?}") };
+            assert_eq!(get_str(frozen, "cause"), Some("verify_rejected"), "{at}");
         }
         if !mode.is_empty() {
-            // Not a detection: verify has no answer for the reader, and none
-            // for the program on which both compilers agree.
-            assert!(patch.is_empty(), "{at}: {patch}");
-            let engine = mode == ["--judged-control"];
-            let stop = if engine { "rejected" } else { "reader_not_accepted" };
-            assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{at}");
-            if engine {
-                let control = report(&summary).get("judged_control").unwrap();
-                let readers = rows(control.get("unpublished").unwrap(), "readers");
-                let rows: Vec<_> = readers.iter().flat_map(|r| rows(r, "rows")).collect();
-                let kind = |r| get_str(get_field(r, "evidence").unwrap(), "kind");
-                assert!(!rows.is_empty(), "{at}");
-                assert!(rows.iter().all(|r| kind(r) == Some("DerivedIndeterminate")), "{rows:?}");
-            }
             continue;
         }
-        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}");
-        let image = published(&root);
-        assert!(fs::read_to_string(&image).unwrap().contains("using namespace acme"), "{at}");
-        assert_eq!(code(&root, clang(), &image), Some(7), "{at}");
-        if let Some(gcc) = gcc {
-            assert_eq!(code(&root, with_linker(gcc), &image), Some(by_gcc), "{at}");
+        // The program, and the image that the ordinary run published before WP-602.
+        let moved = root.join("moved.cpp");
+        fs::write(&moved, main.replace("legacy", "acme")).unwrap();
+        for (text, by_gcc) in [(root.join("src/m.cpp"), 7), (moved, by_gcc)] {
+            assert_eq!(code(&root, oracle::oracle().link(), &text), Some(7), "{at}");
+            if let Some(gcc) = gcc {
+                assert_eq!(code(&root, with_linker(gcc), &text), Some(by_gcc), "{at}");
+            }
         }
     }
 }

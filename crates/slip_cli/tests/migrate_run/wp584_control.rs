@@ -320,15 +320,18 @@ fn undecided(run: &Run, name: &str) {
     assert!(kinds.contains(&Some("Indeterminate")), "{name}: {kinds:?}");
 }
 
-/// Why an undecided reader is rejected. The directive's new spelling finds
-/// `w::msys`, so the operator is lost: 7 before the move and 50 after it.
+/// The directive's new spelling finds `w::msys`, so the operator is lost: 7
+/// before the move and 50 after it. Verify cannot decide `g`, but what the
+/// directive names has a finding of its own (WP-602).
 #[test]
 fn wp584_a_changed_answer_that_verify_cannot_decide_is_not_published() {
-    undecided(&bound("wrong", "namespace msys { }", JUDGED[0]), "wrong");
+    let run = bound("wrong", "namespace msys { }", JUDGED[0]);
+    assert_eq!(unpublished(&run.summary, &run.patch, "/m.cpp"), [("finding", false)]);
 }
 
-/// A STATED LIMIT, not wanted behaviour, and the price of the rule above.
-/// Without `w::msys` the image is right, and the reader is undecided too.
+/// A STATED LIMIT, not wanted behaviour. Without `w::msys` the image is right,
+/// but verify cannot decide `g`, and a wrong image can look the same
+/// (`an_operator_rebound_beside_an_array_of_variable_bound_is_indeterminate_only`).
 /// The ladder loop has the same gate, and finds nothing else to repair.
 #[test]
 fn wp584_limit_a_right_image_that_verify_cannot_decide_is_not_published() {
