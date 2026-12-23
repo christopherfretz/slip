@@ -112,3 +112,9 @@ overflow-checks = false
 # stay at opt-level = 0 so debug_assert!, overflow checks and debugging are unchanged.
 [profile.dev.package."*"]
 opt-level = 1
+
+# WP-653: every `slip migrate run` hashes its own executable with this crate's
+# BLAKE3. At opt-level 0 that is nearly all the CPU time of a small run, and the
+# tests start `slip` many times. The debug assertions and overflow checks stay on.
+[profile.dev.package.slip_model]
+opt-level = 3
