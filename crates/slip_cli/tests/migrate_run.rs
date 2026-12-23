@@ -2609,6 +2609,8 @@ mod wp584_operators;
 mod wp584_programs;
 #[path = "migrate_run/wp584_readers.rs"]
 mod wp584_readers;
+#[path = "migrate_run/wp603_proposals.rs"]
+mod wp603_proposals;
 
 #[path = "migrate_run/skipped_includes.rs"]
 mod skipped_includes;
@@ -2643,9 +2645,7 @@ fn wp343_publish_overlay(migrate_store: &Path, verify_store: &Path, ov_id: &Dige
     let ov = Overlay::from_bytes(&ov_bytes).unwrap();
     let vstore = Store::open(verify_store, Access::Exclusive).unwrap();
     for f in &ov.files {
-        if f.post.content != f.pre.content {
-            vstore.publish_blob(&mstore.read_blob(&f.post.content).unwrap().unwrap()).unwrap();
-        }
+        vstore.publish_blob(&mstore.read_blob(&f.post.content).unwrap().unwrap()).unwrap();
     }
     vstore.publish_object(Object::Overlay, &ov_bytes).unwrap();
 }
@@ -3625,3 +3625,8 @@ fn wp496_patch_failure_preserves_the_last_round() {
     assert_eq!(get_str(&last, "stop_reason"), Some("refusal_free"));
     assert_eq!(get_u64(&last, "movers"), Some(1));
 }
+
+#[path = "migrate_run/wp526.rs"]
+mod wp526;
+#[path = "migrate_run/wp526_engine.rs"]
+mod wp526_engine;
