@@ -94,6 +94,11 @@ pub fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         survey_key::record_image_hash_count("worker");
         return code;
     }
+    // `spec/exec.md` §3 "Strict", before any work.
+    if let Err(e) = jobserver::check_strict() {
+        let _ = writeln!(err, "slip: {e}");
+        return ExitCode::from(status::INPUT);
+    }
     install_panic_hook();
     match panic::catch_unwind(AssertUnwindSafe(|| commands::dispatch(invocation, out, err))) {
         Ok(code) => {
