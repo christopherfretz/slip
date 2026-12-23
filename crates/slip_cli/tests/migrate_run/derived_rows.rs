@@ -268,12 +268,12 @@ impl Run {
         for reader in frozen.iter().filter(|reader| p.has(reader, "main_path")) {
             let cause = get_str(reader, "cause").unwrap();
             let observer = Digest::from_hex(get_str(reader, "observer").unwrap()).unwrap();
-            let shards = (0..100u64).filter_map(|n| {
+            let mut shards = (0..100u64).filter_map(|n| {
                 let bytes = store.read_shard(&plan, Phase::Verify, (1 << 63) + n, &observer);
                 Some(Shard::from_bytes(&bytes.unwrap()?).unwrap())
             });
             let row = match cause {
-                "verify_rejected" => shards.filter_map(|shard| rejecting(&shard)).next(),
+                "verify_rejected" => shards.find_map(|shard| rejecting(&shard)),
                 _ => None,
             };
             let row = row.unwrap_or_else(|| format!("({cause})"));
