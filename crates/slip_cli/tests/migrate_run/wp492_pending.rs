@@ -61,9 +61,15 @@ pub(super) fn judged_image(root: &Path, summary: &Value) {
         static int seen = instantiate() == 42 ? 0 : (std::_Exit(9), 1);\n",
     )
     .unwrap();
-    let gcc = oracle::find_subject(&["g++-14"]).expect("g++-14");
+    // A subject has no PATH, so g++ is told where its linker is.
+    let subject = oracle::find_subject(&["g++-14"]).expect("g++-14");
+    let gcc = || {
+        let mut gcc = subject.command();
+        gcc.arg(format!("-B{}/", subject.path().parent().unwrap().display()));
+        gcc
+    };
     for image in [root.join("src"), post] {
-        for (name, mut compiler) in [("clang", oracle::oracle().link()), ("gcc", gcc.command())] {
+        for (name, mut compiler) in [("clang", oracle::oracle().link()), ("gcc", gcc())] {
             let executable = root.join(format!("run-{name}"));
             let output = compiler
                 .args(["-std=c++20", "-w"])
@@ -79,7 +85,37 @@ pub(super) fn judged_image(root: &Path, summary: &Value) {
     }
 }
 
-fn unchanged_group(root: &Path, summary: &Value, cause: &str) {
+/// The same with a writer that q.cpp shares. The gate that sees a.cpp again
+/// rejects it once more and pins the writer. Before, the gate held a.cpp and
+/// the retry after it gave the same pin, `shared_with_held_reader`.
+pub(super) fn rejected_twice(summary: &Value) {
+    let rounds = rounds_of(summary);
+    let gates: Vec<_> = rounds.iter().filter_map(|r| r.get("publication")).collect();
+    assert_eq!((rounds.len(), gates.len()), (6, 3));
+    for (gate, [frozen, pins]) in gates.iter().zip([[1, 0], [0, 1], [0, 0]]) {
+        assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+        assert_eq!(get_u64(gate, "nomination_only"), Some(0));
+        assert_eq!(get_u64(gate, "unverified"), Some(0));
+        assert_eq!(get_u64(gate, "frozen_added"), Some(frozen));
+        assert_eq!(get_u64(gate, "pins_added"), Some(pins));
+        let rejected = gate.get("rejected").unwrap().as_array().unwrap();
+        assert_eq!(rejected.len() as u64, frozen + pins);
+        for row in rejected {
+            assert_eq!(row.get("observer"), unit(summary, "/a.cpp").get("observer"));
+        }
+    }
+    let frozen = summary.get("frozen_observers").unwrap().as_array().unwrap();
+    for (file, cause, round) in [("/q.cpp", "inline_view", 3), ("/a.cpp", "verify_rejected", 4)] {
+        let reader =
+            frozen.iter().find(|r| get_str(r, "main_path").unwrap().ends_with(file)).unwrap();
+        assert_eq!(get_str(reader, "cause"), Some(cause));
+        assert_eq!(get_u64(reader, "first_failed_round"), Some(round));
+    }
+    let pins = summary.get("stayer_census").unwrap().get("pinned_by_class").unwrap();
+    assert_eq!(get_u64(pins, "verify_rejected"), Some(1));
+}
+
+fn unchanged_group(root: &Path, summary: &Value) {
     let checked = rounds_of(summary).last().unwrap().get("publication").unwrap();
     assert_eq!(checked.get("checked"), Some(&Value::Bool(true)));
     assert_eq!(get_u64(checked, "nomination_only"), Some(0));
@@ -88,7 +124,7 @@ fn unchanged_group(root: &Path, summary: &Value, cause: &str) {
     wp553_pending::listed(summary, &["/a.cpp"]);
     let frozen = summary.get("frozen_observers").unwrap().as_array().unwrap();
     let a = frozen.iter().find(|r| get_str(r, "main_path").unwrap().ends_with("/a.cpp")).unwrap();
-    assert_eq!(get_str(a, "cause"), Some(cause));
+    assert_eq!(get_str(a, "cause"), Some("verify_rejected"));
     assert_eq!(a.get("observer"), unit(summary, "/a.cpp").get("observer"));
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"));
     assert_eq!(get_str(summary, "plan_state"), Some("partial"));
@@ -112,7 +148,7 @@ fn wp492_withdrawn_reader_carries_the_unchanged_group() {
             &["--max-rounds", "20"],
         );
         rejected_once(&summary);
-        unchanged_group(&root, &summary, "verify_rejected");
+        unchanged_group(&root, &summary);
         if judge != "0" {
             judged_image(&root, &summary);
         }
@@ -131,7 +167,7 @@ fn wp492_shared_writer_retry_carries_the_unchanged_group() {
         &format!("{Q}#define OMIT\n#include \"uses.h\"\n"),
         &["--max-rounds", "4", "--max-pins", "2"],
     );
-    check_shared_retry(&summary);
+    rejected_twice(&summary);
     check_shared_pin(&summary);
 
     // WP-496 counts only published pins. The fifth round adopted the
@@ -141,15 +177,13 @@ fn wp492_shared_writer_retry_carries_the_unchanged_group() {
     let fields = line.split('\t').collect::<Vec<_>>();
     assert_eq!(fields[0], "adopted");
     let key = fields[1];
-    assert_eq!(&fields[2..4], &["shared_with_held_reader", "source=rollback"]);
+    assert_eq!(&fields[2..4], &["verify_rejected", "source=verify_gate"]);
     assert_eq!(fields[4], format!("subject={key}"));
     let stay = fs::read_to_string(root.join("store/stay-explain.6")).unwrap();
     let writer = format!("S6\tpin\tlegacy::shared()\t{key}\t");
     assert!(stay.lines().any(|line| line.starts_with(&writer)), "{stay}");
 
-    let pins = summary.get("stayer_census").unwrap().get("pinned_by_class").unwrap();
-    assert_eq!(get_u64(pins, "shared_with_held_reader"), Some(1));
-    unchanged_group(&root, &summary, "nomination_only");
+    unchanged_group(&root, &summary);
 }
 
 #[test]

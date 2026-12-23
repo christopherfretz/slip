@@ -83,32 +83,20 @@ fn strict(tag: &str, judge: &str, shared: bool, openers: usize) {
     );
     let rounds = rounds_of(&summary);
     let gates: Vec<_> = rounds.iter().filter_map(|r| r.get("publication")).collect();
-    if !shared {
+    if shared {
+        wp492_pending::rejected_twice(&summary);
+        assert_eq!(get_u64(&rounds[4], "pins_added"), Some(1));
+    } else {
         wp492_pending::rejected_once(&summary);
         if judge != "0" {
             wp492_pending::judged_image(&root, &summary);
         }
-    } else {
-        assert_eq!(gates.len(), 3);
-        for (index, gate) in gates[..2].iter().enumerate() {
-            assert_eq!(get_u64(gate, "unverified"), Some(1));
-            assert_eq!(get_u64(gate, "nomination_only"), Some(1));
-            assert_eq!(get_u64(gate, "frozen_added"), Some(u64::from(index == 0)));
-        }
-        assert_eq!(get_u64(&rounds[4], "pins_added"), Some(1));
-        let pins = summary.get("stayer_census").unwrap().get("pinned_by_class").unwrap();
-        assert_eq!(get_u64(pins, "shared_with_held_reader"), Some(1));
     }
     let frozen = rows(&summary, "frozen_observers");
     assert_eq!(frozen.len(), 2);
     let reader = unit(&summary, "/a.cpp");
-    let cause = if shared { "nomination_only" } else { "verify_rejected" };
-    assert!(
-        frozen
-            .iter()
-            .any(|r| r.get("observer") == reader.get("observer")
-                && get_str(r, "cause") == Some(cause))
-    );
+    assert!(frozen.iter().any(|r| r.get("observer") == reader.get("observer")
+        && get_str(r, "cause") == Some("verify_rejected")));
     let last = *gates.last().unwrap();
     assert!(get_u64(last, "verify_round") > get_u64(gates[0], "verify_round"));
     assert_eq!(last.get("checked"), Some(&Value::Bool(true)));
