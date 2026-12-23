@@ -1,3 +1,5 @@
 # B1 (O1): a using-directive and an alias at block scope, redirected.
 # Pinned as it is before WP-141's build.
+alternate u()::<using_directive 0> => u()::<using_directive 0>
+alternate u()::<namespace_alias 1> => u()::<namespace_alias 1>
 use 1 via 1 direct 0
