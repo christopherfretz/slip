@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use slip_exec::admission::{Config, GIB};
-use slip_exec::jobserver::{self, Pool};
+use slip_exec::jobserver::{self, Kind, Pool};
 use slip_exec::pool::{self, JobExtra, Options, PoolError, Summary, WorkerCommand};
 use slip_exec::process::{Sample, Sampler};
 use slip_exec::signals;
@@ -437,6 +437,27 @@ fn fifo(dir: &Path, tokens: usize) -> (PathBuf, fs::File) {
     let mut holder = fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
     holder.write_all(&vec![b'+'; tokens]).unwrap();
     (path, holder)
+}
+
+/// The idle tokens of `fifo`, counted once, after a run that used `pool`.
+///
+/// The pool's helper can still be in the read of a request that another
+/// token has served. It takes the byte the last job gave back, finds nobody
+/// waiting and writes it back again; a count in between misses it. So hold
+/// the implicit token and ask for a byte: once the helper has delivered it,
+/// it is out of its read, and nothing asks for another. The pool must have
+/// at least one byte.
+fn idle_after_run(pool: &Pool, fifo: &Path) -> usize {
+    let implicit = pool.try_acquire().expect("the run gave the implicit token back");
+    assert_eq!(implicit.kind(), Kind::Implicit);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let request = pool.request(move |token| {
+        let _ = tx.send(token);
+    });
+    let byte = rx.recv_timeout(DEADLINE).expect("the run gave no byte back to the fifo");
+    assert_eq!(byte.kind(), Kind::Pool(b'+'));
+    drop((request, byte, implicit));
+    jobserver::status(fifo).unwrap()
 }
 
 fn open(dir: &Path) -> Store {
@@ -926,7 +947,13 @@ fn s5_3_jobs_bound_implicit_token_and_tokens_returned() {
         check_run(&s, &r.store, &obs, jobs);
         assert_eq!(s.run.run.workers_max, most as u64, "{tokens} tokens, -j {jobs}");
         assert_eq!(s.statuses[Status::Ok as usize], 5);
-        assert_eq!(jobserver::status(&path).unwrap(), tokens, "every token is back");
+        // Without a byte in the pool the helper has none to hold.
+        let idle = if tokens == 0 {
+            jobserver::status(&path).unwrap()
+        } else {
+            idle_after_run(&pool, &path)
+        };
+        assert_eq!(idle, tokens, "every token is back");
         drop(holder);
     }
 }
@@ -946,7 +973,7 @@ fn s5_3_tokens_returned_after_failures() {
     let s = r.result.unwrap();
     check_run(&s, &r.store, &obs, 3);
     assert_eq!(s.statuses, [1, 0, 0, 5]);
-    assert_eq!(jobserver::status(&path).unwrap(), 2);
+    assert_eq!(idle_after_run(&pool, &path), 2);
     drop(holder);
 }
 
@@ -1688,8 +1715,9 @@ fn s7_sigterm_while_the_pool_runs() {
 /// WP-524: a worker killed directly with `SIGKILL` mid-job cannot return a
 /// jobserver token itself; because the coordinator holds the token for each
 /// worker and releases it on reap/finish, the private FIFO is whole again
-/// when the coordinator exits. Synchronises on a ready file + FIFO token
-/// drop (no sleeps for ordering).
+/// when the coordinator exits. The tokens in use are read once, with all
+/// three workers in their gated jobs: nothing is asking for a token then,
+/// and [`jobserver::status`] takes the idle ones out to count them.
 #[test]
 fn wp524_worker_sigkill_mid_job_returns_jobserver_tokens() {
     let dir = scratch("wp524-worker-sigkill");
@@ -1710,7 +1738,7 @@ fn wp524_worker_sigkill_mid_job_returns_jobserver_tokens() {
         let start = Instant::now();
         // Wait deterministically for this test's own workers (identified by
         // `<pid>.d` inside this test's private `<store>/tmp`, avoiding any
-        // parallel test's workers) and at least 1 checked-out FIFO token.
+        // parallel test's workers), which each hold a token before they start.
         let victim = loop {
             let pids: Vec<u32> = fs::read_dir(&tmp_dir)
                 .into_iter()
@@ -1723,16 +1751,17 @@ fn wp524_worker_sigkill_mid_job_returns_jobserver_tokens() {
                     worker_alive(pid).then_some(pid)
                 })
                 .collect();
-            let idle = jobserver::status(&fifo_for_killer).unwrap();
-            if pids.len() >= 2 && idle < POOL_TOKENS {
+            if pids.len() == 3 {
                 break pids[0];
             }
-            assert!(
-                start.elapsed() < DEADLINE,
-                "timed out waiting for workers ({pids:?}) and checked-out tokens (idle={idle})"
-            );
+            assert!(start.elapsed() < DEADLINE, "timed out waiting for three workers ({pids:?})");
             std::thread::sleep(Duration::from_millis(10));
         };
+        assert_eq!(
+            jobserver::status(&fifo_for_killer).unwrap(),
+            POOL_TOKENS - 2,
+            "three workers hold the implicit token and 2 of the pool"
+        );
         let status = proc::program("kill")
             .args(["-KILL", &victim.to_string()])
             .status()
@@ -1759,7 +1788,7 @@ fn wp524_worker_sigkill_mid_job_returns_jobserver_tokens() {
         s.ends
     );
     assert_eq!(
-        jobserver::status(&fifo_path).unwrap(),
+        idle_after_run(&pool, &fifo_path),
         POOL_TOKENS,
         "every jobserver token must be back in the FIFO after worker SIGKILL"
     );
