@@ -288,7 +288,7 @@ fn a_file_beside_the_mover(name: &str, other: &str, standards: &[(&str, bool)]) 
 
 /// What a run does today, not what it should do. Verify has no account of
 /// a `using enum` in a function template, and `<compare>` has one. WP-620
-/// changes this test: then the image is published with ladders too.
+/// changes this test: with it the image is published with ladders too.
 #[test]
 fn wp571_a_using_enum_in_a_template_holds_back_the_image() {
     let other = "enum class E { a, b };\n\
@@ -297,7 +297,9 @@ fn wp571_a_using_enum_in_a_template_holds_back_the_image() {
 }
 
 /// What a run does today, not what it should do: from C++20 on a file that
-/// includes `<vector>` holds back every image.
+/// includes `<vector>` holds back every image. WP-620 does not change this
+/// test. Substitution records are left that verify cannot resolve, and
+/// WP-619, after WP-631, is to treat them.
 #[test]
 fn wp571_a_standard_header_holds_back_the_image() {
     let other = "#include <vector>\nint other() { return 1; }\n";
