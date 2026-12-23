@@ -3,6 +3,7 @@
 use super::wp584_compilers::{code_at, gcc, with_linker};
 use super::wp630_kiln_pin::{ENGINE, LADDERS, refused, run};
 use super::*;
+use std::io::Write as _;
 
 /// The judged engine moves a name `legacy::In::Base` after `.` or `->` when the class
 /// is a known base of the object, although the object's type is dependent. `this` in a
@@ -419,7 +420,13 @@ fn wp630_a_template_with_a_qualified_argument_after_a_member_access_moves() {
 fn wp630_known_wrong_a_dependent_base_hides_an_alias_before_a_member() {
     let dependency = "namespace legacy {\nstruct B { int m() { return 4; } };\n\
                       struct OB { int m() { return 50; } };\ntypedef B AL;\n}\n";
-    let gcc: Vec<_> = oracle::find_subject(&["g++-13"]).into_iter().chain(gcc()).collect();
+    let gcc13 = oracle::find_subject(&["g++-13"]);
+    if gcc13.is_none() {
+        // The test harness does not capture a direct write.
+        let said = "\nskipped: g++-13: not on PATH\n";
+        std::io::stderr().write_all(said.as_bytes()).unwrap();
+    }
+    let gcc: Vec<_> = gcc13.into_iter().chain(gcc()).collect();
     let local = "template <class T> int f(T) {\nstruct L : T, legacy::B {} l;\n\
                  return l.AL::m();\n}\n}\nint main() { return legacy::f(legacy::H{}); }\n";
     let member = "template <class T> struct O {\nstruct L : T, legacy::B {};\n\
