@@ -12,6 +12,8 @@ use app::{
     verify_diagnostics, verify_job, verify_sites, version_line, worker,
 };
 
+#[path = "../../../tests/common/built.rs"]
+mod built;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
@@ -366,7 +368,9 @@ fn check(mode: &str) {
         assert!(cause.contains("no unit of the pre-images has a unit id"), "{cause}");
         assert!(rows(&summary, "created_units").iter().any(|r| cause.contains(field(r, "unit"))));
     } else {
-        let (two, next) = bank(second, "stepped_back");
+        // Before WP-610 the last gate refused the second image of `rebuild`.
+        let state = if mode == "drop" { "stepped_back" } else { "banked" };
+        let (two, next) = bank(second, state);
         assert_eq!(two.base, Some(id(first, "image")));
         assert_eq!(next.created(), initial.created());
     }
@@ -395,5 +399,10 @@ fn check(mode: &str) {
             .collect();
         reported.sort_unstable();
         assert_eq!(reported, initial.created());
+    }
+    if mode == "rebuild" {
+        assert!(rows(&summary, "replays").is_empty());
+        verify(&root, &summary);
+        built::same_value(&root, field(&summary, "overlay"), &["m.cpp", "b.cpp"], "sum()", 3);
     }
 }

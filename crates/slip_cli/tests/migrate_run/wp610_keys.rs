@@ -5,6 +5,40 @@ use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::rows;
 use super::*;
 
+/// The second pass moves `f` and leaves a forwarder, for `foo` finds `f` by
+/// the argument that stays. `Key` moved in the first pass and is in the key
+/// of `f`. The declaration then lists the forwarder with a key of the first
+/// image, a stated limit, so the last gate refuses the image and the run
+/// replays the first pass.
+pub(super) const KEYED: (&str, [(&str, &str); 3]) = (
+    "#include \"defs.h\"
+namespace legacy { inline int* h(){return nullptr;} }
+namespace sub { namespace acme {}
+#include \"shared.h\"
+}
+namespace legacy { struct Arg {}; }
+int foo() { legacy::Arg a; return f(&a); }
+int main() { return 0; }
+",
+    [
+        (
+            "b.cpp",
+            "#include \"defs.h\"
+namespace legacy { inline int* h(){return nullptr;} }
+namespace sub { namespace acme { int h(); }
+#include \"shared.h\"
+}
+",
+        ),
+        (
+            "defs.h",
+            "namespace legacy { struct Key { int v; }; \
+             template<class T> int f(T*, Key* k = nullptr){return k ? k->v : 2;} }\n",
+        ),
+        ("shared.h", "#define FUN ::legacy::f\nstatic int use(){return FUN(legacy::h());}\n"),
+    ],
+);
+
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
 /// `h` finds `sub::acme::h` in the second unit only. This pins the macros

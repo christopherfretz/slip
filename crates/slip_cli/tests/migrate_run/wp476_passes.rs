@@ -1,6 +1,8 @@
 //! Bank, retry, and the T(0) gate on real Kiln workers.
+use super::built::same_value;
 use super::wp438_judge::run_with_options;
 use super::wp463_ladders::rows;
+use super::wp610_keys::KEYED;
 use super::*;
 
 const SIMPLE: &str = "namespace legacy { int f() {return 42;} } int main() {return legacy::f();}\n";
@@ -148,22 +150,49 @@ fn wp476_only_the_winning_survey_reaches_the_next_pass() {
     check_bound(&result);
 }
 
+/// The first pass moves `other`, and the second names it. The second pass
+/// was stepped back before WP-610: it asked for `acme::other` by its own key.
 #[test]
-fn wp476_final_gate_replays_the_origin_and_drops_the_suffix() {
+fn wp476_a_second_pass_names_what_the_first_moved() {
     let root = test_root("wp476-replay");
     let src = "namespace acme { using S=int; }\nnamespace legacy { struct S; int other(){return 0;} }\nint main(){return legacy::other();}\n";
     let result = run(&root, src, TWO);
+    banked_twice(&result);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("acme::other()"), "{patch}");
+    same_value(&root, get_str(&result, "overlay").unwrap(), &["m.cpp"], "program()", 0);
+    check_bound(&result);
+}
+
+fn banked_twice(result: &Value) {
+    let [first, second] = rows(result, "passes") else { panic!("{result:?}") };
+    assert_ne!(first.get("image"), second.get("image"));
+    assert_eq!([first, second].map(|p| get_str(p, "state")), [Some("banked"); 2]);
+    assert!(rows(result, "replays").is_empty());
+    let gate = rounds_of(result).last().unwrap().get("publication").unwrap();
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+    assert!(rows(gate, "rejected").is_empty());
+    assert!(get_u64(gate, "verify_round") > get_u64(second, "judge_round"));
+}
+
+#[test]
+fn wp476_final_gate_replays_the_origin_and_drops_the_suffix() {
+    let root = test_root("wp476-origin");
+    let (main, files) = KEYED;
+    let options = [TWO, &["--no-old-spelling-aliases"]].concat();
+    let result = run_with_options(&root, "5", main, "stay legacy::Arg\n", &files, &options);
     let [first, second] = rows(&result, "passes") else { panic!("{result:?}") };
     assert_ne!(first.get("image"), second.get("image"));
-    let replay = &rows(&result, "replays")[0];
+    assert_eq!(
+        [first, second].map(|p| get_str(p, "state")),
+        [Some("banked"), Some("stepped_back")]
+    );
+    let [replay] = rows(&result, "replays") else { panic!("{result:?}") };
     assert_eq!(get_str(replay, "action"), Some("step_back"));
     let hit = &rows(replay, "refuted")[0];
     assert_eq!(get_u64(hit, "pass"), Some(1));
     assert_eq!(get_u64(hit, "rung"), Some(1));
-    assert_eq!(
-        get_u64(hit.get("site").unwrap(), "lo"),
-        Some(src.find("legacy::other").unwrap() as u64)
-    );
+    assert!(get_str(hit.get("site").unwrap(), "path").unwrap().ends_with("/defs.h"));
     assert!(!rows(replay, "dropped").is_empty());
     assert!(rows(replay, "dropped").iter().all(|v| get_u64(v, "pass") == Some(2)));
     let last = rows(&result, "rounds").last().unwrap();
@@ -171,14 +200,9 @@ fn wp476_final_gate_replays_the_origin_and_drops_the_suffix() {
     assert!(rows(gate, "rejected").is_empty());
     assert!(get_u64(gate, "verify_round") > get_u64(second, "judge_round"));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(patch.contains("acme::other()"), "{patch}");
-    wp343_compile_image(
-        "wp476-replay",
-        &root.join("src"),
-        &root.join("vfs.json"),
-        &["m.cpp"],
-        &patch,
-    );
+    assert!(patch.contains("+namespace acme { struct Key"), "{patch}");
+    assert!(!patch.contains("using ::acme::f"), "{patch}");
+    same_value(&root, get_str(&result, "overlay").unwrap(), &["m.cpp", "b.cpp"], "foo()", 2);
     check_bound(&result);
 }
 
@@ -455,58 +479,47 @@ int main(){return bad()-legacy::unrelated();}
     assert_eq!(published(one), published(result));
 }
 
-#[test]
-fn wp476_final_gate_replays_after_withdrawal_rechecks() {
-    let root = test_root("wp476-late-replay");
-    // S cannot move beside the alias. Both passes retry the bad
-    // forwarder in common.h and recheck twice after the last choice.
-    let good = r#"#include "common.h"
+const LATE: &str = r#"#include "common.h"
 namespace acme { using S=int; }
 namespace legacy { struct S; int other(){return 0;} }
 int main(){return legacy::other();}
 "#;
-    let result = withdraw_then_try(&root, good, TWO);
-    let passes = rows(&result, "passes");
+
+/// The passes and the rechecks of the two tests below.
+fn rechecked(result: &Value, states: [&str; 2], sweeps: u64) {
+    let passes = rows(result, "passes");
     assert_eq!(passes.len(), 2);
-    // The replay discards the second bank (WP-511).
-    for (pass, state) in passes.iter().zip(["banked", "stepped_back"]) {
+    for (pass, state) in passes.iter().zip(states) {
         assert_eq!(get_str(pass, "state"), Some(state));
-        assert_eq!(get_u64(pass, "sweeps"), Some(5));
+        assert_eq!(get_u64(pass, "sweeps"), Some(sweeps));
     }
-    let rounds = rows(&result, "rounds");
-    for round in rounds {
+    for round in rows(result, "rounds") {
         let ladder = round.get("site_ladders").unwrap();
-        assert_eq!(get_u64(ladder, "judge_rounds"), Some(1));
         assert_eq!(rows(ladder.get("withdrawal").unwrap(), "recheck_rounds").len(), 2);
     }
-    // Ten pass sweeps already exceed N * (1 + J) + R = 6. The final
-    // gate still has to repair the earlier reference and drop pass 2.
-    let [replay] = rows(&result, "replays") else { panic!("expected one replay") };
-    assert_eq!(get_str(replay, "action"), Some("step_back"));
-    let [hit] = rows(replay, "refuted") else { panic!("{replay:?}") };
-    assert_eq!(get_u64(hit, "pass"), Some(1));
-    let site = hit.get("site").unwrap();
-    assert!(get_str(site, "path").unwrap().ends_with("/good.cpp"));
-    assert_eq!(get_u64(site, "lo"), Some(good.find("legacy::other").unwrap() as u64));
-    assert_eq!(rows(replay, "dropped").len(), 3);
-    assert!(rows(replay, "dropped").iter().all(|v| get_u64(v, "pass") == Some(2)));
-    assert_eq!(get_u64(&result, "sweeps"), Some(13));
-    check_bound(&result);
-    let gate = rounds[1].get("publication").unwrap();
+    let gate = rows(result, "rounds")[1].get("publication").unwrap();
     assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
     assert!(rows(gate, "rejected").is_empty());
     assert!(get_u64(gate, "verify_round") > get_u64(&passes[1], "judge_round"));
-    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"));
-    assert!(get_str(&result, "overlay").is_some());
+    assert_eq!(get_str(result, "stop_reason"), Some("refusal_free"));
+    assert!(get_str(result, "overlay").is_some());
+    check_bound(result);
+}
+
+/// S cannot move beside the alias. Both passes retry the bad forwarder in
+/// common.h and recheck twice after the last choice. The second pass was
+/// stepped back before WP-610.
+#[test]
+fn wp476_two_banks_after_withdrawal_rechecks() {
+    let root = test_root("wp476-late-replay");
+    let result = withdraw_then_try(&root, LATE, TWO);
+    rechecked(&result, ["banked", "banked"], 5);
+    banked_twice(&result);
+    // The passes alone take ten sweeps, over N * (1 + J) + R = 6.
+    assert_eq!(get_u64(&result, "sweeps"), Some(12));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+int main(){return acme::other();}"), "{patch}");
-    wp343_compile_image(
-        "wp476-late-replay",
-        &root.join("src"),
-        &root.join("vfs.json"),
-        &["m.cpp", "good.cpp"],
-        &patch,
-    );
+    same_value(&root, get_str(&result, "overlay").unwrap(), &["m.cpp", "good.cpp"], "bad()", 3);
 }
 
 #[test]

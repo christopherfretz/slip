@@ -5,10 +5,10 @@
 //! an explicit constructor for it. By [over.match.list]/1 and CWG 2856 both
 //! count, so the call is ambiguous. GCC 14 does that. Clang 19, and with it
 //! the front end, drops the explicit one and selects the other.
+use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::*;
-use std::io::Write as _;
 use std::process::Command;
 
 /// The members of `X`, the members of `Y`, and the list that is passed.
@@ -47,30 +47,6 @@ int g() {
 int main() { return g() + legacy::f(); }
 ";
 
-/// GCC 14, or `None` with a message that the test harness does not capture.
-/// The gate has the compiler (`SLIP_REQUIRE_ALL=1`), so it fails there.
-fn gcc() -> Option<oracle::Subject> {
-    let found = oracle::find_subject(&["g++-14", "g++"]).filter(|gcc| {
-        let out = gcc.command().arg("-dumpversion").output().unwrap();
-        String::from_utf8_lossy(&out.stdout).trim().split('.').next() == Some("14")
-    });
-    if found.is_none() {
-        let gate = std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1");
-        assert!(!gate, "no g++ 14 on PATH (SLIP_REQUIRE_ALL=1)");
-        let said =
-            "\n*** SKIPPED: wp584 two-compiler limit, the GCC half. No g++ 14 on PATH. ***\n";
-        std::io::stderr().write_all(said.as_bytes()).unwrap();
-    }
-    found
-}
-
-/// GCC looks for the linker on `PATH`.
-fn with_linker(gcc: &oracle::Subject) -> Command {
-    let mut command = gcc.command();
-    command.env("PATH", std::env::var_os("PATH").unwrap());
-    command
-}
-
 /// Builds `main` with one compiler and gives the exit code of the program.
 fn code(root: &Path, mut compiler: Command, standard: &str, main: &Path) -> Option<i32> {
     compiler.arg(format!("-std={standard}")).arg("-w").arg("-I").arg(root.join("src"));
@@ -82,7 +58,7 @@ fn code(root: &Path, mut compiler: Command, standard: &str, main: &Path) -> Opti
 /// The read-only `acme` has a function that is named `k` or not. With `k`
 /// the two compilers disagree on the image, else they agree.
 fn limit(tag: &str, standard: &str, main: &str) {
-    let gcc = gcc();
+    let gcc = gcc("the two-compiler limit");
     for (i, (x, y, list)) in LISTS.iter().enumerate() {
         let main = &main.replace("LIST", list);
         let dep = |name: &str| {

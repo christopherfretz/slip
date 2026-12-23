@@ -16,6 +16,8 @@
 //!   `verified`, `unchanged`, `refused`, `clang_rejected`, and `verify_rejected`.
 //! - `--max-rounds 1` stops after round 1 with `stop_reason == "max_rounds"`.
 
+#[path = "../../../tests/common/built.rs"]
+mod built;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
