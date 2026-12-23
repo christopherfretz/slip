@@ -13,6 +13,8 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use slip_model::json::{self, Value};
+
 const HEADER: &str = "int f(); template<class T> struct X{ static int m; };
 template<class T> int X<T>::m=f();
 ";
@@ -208,6 +210,64 @@ fn a_second_run_reads_only_what_is_not_counted() {
     let last = tree.count(&[]);
     assert_eq!(numbers(&last), [4, 1, 2, 1], "{last}");
     assert!(last.contains("This run read 2 unit(s)"), "{last}");
+}
+
+/// A read-only header. After a move of `E`, the call in [`BEGINS`] considers
+/// `acme::hit`, which asks for `X<int>::m`.
+const HIT: &str = "inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; } template<class T> struct C{ decltype(af<T>()) k; };
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }
+";
+/// Gated, and no move of `legacy` reaches it.
+const UNREACHED: &str =
+    "#include \"d.h\"\nint a=next(); inline int y(){ return X<int>::m; } int main(){ return a; }\n";
+/// `x` starts alone. After the move `X<int>::m` starts too.
+const BEGINS: &str =
+    "#include \"d.h\"\nnamespace legacy{ struct E:B{}; } int x=hit(legacy::E{},0);\n";
+const PLAIN: &str = "#include \"d.h\"\nnamespace legacy{ struct E:B{}; } legacy::E e;\n";
+
+/// The count is no bound for one given move (`spec/landed/exec/WP-651.md` §2):
+/// the gate refuses a unit that is not gated, and it does not ask a gated one.
+#[test]
+fn a_gated_unit_and_a_refused_one_can_differ_for_one_move() {
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (name, moving, refused) in [("begins", BEGINS, true), ("plain", PLAIN, false)] {
+            let of = |text| ("g++", standard, text);
+            let tree = Tree::new(&format!("move-{name}"), &[of(UNREACHED), of(moving)]);
+            fs::write(tree.root.join("src/d.h"), HIT).unwrap();
+            assert_eq!(numbers(&tree.count(&[])), [2, 1, 1, 0]);
+            let gated = tree.rows("units.jsonl");
+            assert!(gated[0].contains("u0.cpp"), "{gated:?}");
+
+            let mut cmd = proc::program(PathBuf::from(env!("CARGO_BIN_EXE_slip")));
+            cmd.env("SLIP_HARNESS", "1");
+            cmd.args(["migrate", "run", "-j", "1", "--from", "legacy", "--to", "acme"]);
+            for (flag, path) in [
+                ("--db", "db.json"),
+                ("--owned", "src"),
+                ("--readonly", "src/d.h"),
+                ("--store", "store"),
+                ("--summary", "summary.json"),
+                ("--patch", "final.patch"),
+            ] {
+                cmd.arg(flag).arg(tree.root.join(path));
+            }
+            let out = cmd.output().unwrap();
+            let text = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{text}");
+            let read = fs::read(tree.root.join("summary.json")).unwrap();
+            let Value::Object(summary) = json::parse(&read).unwrap() else { panic!() };
+            let gate = summary.iter().find(|(k, _)| k == "startup_order").unwrap();
+            let gate = json::write_compact(&gate.1).unwrap();
+            assert!(!gate.contains("u0.cpp"), "the gated unit is not asked: {gate}");
+            assert_eq!(gate.contains("u1.cpp"), refused, "{standard} {gate}");
+            assert_eq!(gate.contains("order_sensitive"), refused, "{standard} {gate}");
+            let patch = fs::read_to_string(tree.root.join("final.patch")).unwrap();
+            assert_eq!(patch.is_empty(), refused, "{standard} {patch}");
+        }
+    }
 }
 
 #[test]
