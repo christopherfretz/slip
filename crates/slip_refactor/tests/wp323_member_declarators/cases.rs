@@ -1,6 +1,7 @@
 use super::{
-    BlockDisposition, Done, case_exits, clang_image_exit, converge, engine, engine_text,
-    link_pair_dirs, link_pair_policy, one, pair_verify, test_root, verify_cli, verify_target,
+    BlockDisposition, Done, GCCS, case_exits, clang_image_exit, converge, differs, engine,
+    engine_text, link_pair_dirs, link_pair_policy, one, pair_verify, test_root, verify_cli,
+    verify_target,
 };
 
 const HEADER: &str = "using StringRef = int;
@@ -705,6 +706,7 @@ int main() { return detail::v - 7 + stays(); }
 
 #[test]
 fn wp323_named_type_specifiers_use_split_declarator_certification() {
+    let _source = differs(&GCCS, "::detail::v<int>'");
     for (tag, body, expected) in [
         (
             "wp323_qualified_result_type",

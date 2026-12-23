@@ -1,6 +1,7 @@
 //! A global rename leaves the written default and definition-context lookup
 //! unchanged. At instantiation ADL finds the new overload through global A.
 use super::default_arguments::{rename, waived};
+use super::oracle::image::clang_only;
 use super::{FindingKind, Status, VerdictKind, kind};
 
 // M::fresh hides ::fresh at definition. At instantiation ::fresh(int) wins
@@ -117,6 +118,7 @@ fn wp486_noexcept_between_redeclarations_with_adl_change() {
 
 #[test]
 fn wp508_clang_selects_the_template_with_the_materialised_default() {
+    let _attribute = clang_only("`enable_if`");
     let source = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/common/wp508_enable_if.cpp");
     let result = super::oracle::oracle()
         .build()

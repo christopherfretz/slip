@@ -16,6 +16,7 @@
 
 pub(crate) mod common;
 
+use common::oracle::image::{GCCS, differs};
 use common::{oracle, proc, verify_cli};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -5469,6 +5470,7 @@ fn mfh1_variant(
 /// (`unit_unknown: owned moving unit legacy::au`).
 #[test]
 fn render_sfh1_anonymous_union_members() {
+    let _source = differs(&GCCS, "anonymous struct not inside named type");
     let pre = "int gint = 0;\nnamespace other { int oo = 1; }\n";
     for (n, decl, member, uses) in [
         ("union", "static union { int au; };\n", "legacy::au", ""),
@@ -5826,6 +5828,7 @@ fn render_mfi1_variants() {
 /// extract fails closed naming the tie it cannot record (N-I2).
 #[test]
 fn render_mfi1_alias_and_requires() {
+    let _source = differs(&GCCS, "undefined symbol: h()");
     let obs: [(&str, &[&str]); 2] = [("d.cpp", &[]), ("m.cpp", &[])];
     for (dn, pre) in [("nsdecl", "int h();\n"), ("blockonly", "")] {
         let x = format!(
@@ -5953,6 +5956,7 @@ fn key_at(r: &Done, name: &str, ns: &[&str]) -> Digest {
 /// (`unit_unknown: owned stay-set unit legacy::au`).
 #[test]
 fn render_sfi2_policy_names_a_member() {
+    let _source = differs(&GCCS, "anonymous struct not inside named type");
     let bcpp = (
         "b.cpp",
         "#include \"x.h\"\nnamespace legacy {\nint s = 1;\n}\nint b() { return $(legacy::Z){}.v + $(legacy::s); }\n",
@@ -6865,6 +6869,7 @@ const P_K: (&str, &str) = ("stay_k", "stay legacy::K\n");
 /// and the specialisation stayed: the post image did not compile.
 #[test]
 fn render_fr11_keyless_specialisations() {
+    let _source = differs(&GCCS, "should have been declared inside 'legacy'");
     let p3 = |n: &'static str, p: &'static str| [("none", ""), P_K, (n, p)];
     // class partial specialisation in another header
     let xp = "namespace legacy {\ntemplate <class T> struct C2 { int m() { return 1; } };\nstruct K { int v; };\n}\n";
@@ -7833,6 +7838,7 @@ fn render_fr12_keyless_holder_rows() {
 /// step later than before, never wrong.
 #[test]
 fn render_fr12_keyless_directive_closure_holds_the_bringer() {
+    let _source = differs(&GCCS, "definition provided for explicit instantiation");
     let x = "#pragma once\nnamespace legacy {\nstruct K { int v; };\ntemplate <class T> int sp(T t) { return rf(t); }\n}\n";
     let r = format!("#pragma once\n#include \"x.h\"\nnamespace legacy {{\n{RF}}}\n");
     let y = "#include \"r.h\"\nnamespace legacy {\ntemplate int sp(decltype([] { return 0; }));\nstruct Q { int v = 2; };\n}\n\
@@ -10759,6 +10765,7 @@ fn render_wp232_variant_nested_blocks() {
 /// (class with default member initializers & method in a staying `AllStayers` block).
 #[test]
 fn render_wp232_variant_anon_union_class_members() {
+    let _source = differs(&GCCS, "namespace-scope anonymous aggregates must be static");
     // 3a. `Mixed` block: `static union { S s = S(3); int k; };` stays while `moved_fn` moves.
     let x_a = "#pragma once\n\
                namespace legacy {\n\
@@ -12689,6 +12696,7 @@ fn render_wp232r_tu_local_include_in_unnamed_fails_closed() {
 /// gcc declares a new `legacy::Y` here; clang 19 and Kiln agree.
 #[test]
 fn render_wp232r_wp4009_friend_class_through_directive_verifies() {
+    let _source = differs(&GCCS, "exit status: 1, \"\"; Clang's: exit status: 0,");
     let x = "#pragma once\n\
              namespace legacy {\n\
              namespace impl { struct Y { static constexpr int peek(auto t) { return requires { t.p; } ? 1 : 3; } }; }\n\
@@ -14600,6 +14608,9 @@ fn rq_link_oracle_mapped_name_changes_object() {
 ///   mapping, so the oracle rejects it (fails closed) until WP-4464 lets it map.
 #[test]
 fn rq_link_oracle_wp4464_first_spelling_fails_closed() {
+    // Only the image this test writes: Clang puts the first spelling of the
+    // operand in the symbol, and GCC gives both spellings one symbol.
+    let _image = differs(&GCCS, "undefined symbol: int legacy::sig2<int>");
     let root = test_root("rq_link_oracle_wp4464");
     let y = "#pragma once\nnamespace legacy { namespace Y { constexpr bool g(int) { return true; } constexpr bool g(long) { return true; } } }\n";
     let h = "#pragma once\n#include \"y.h\"\nnamespace legacy { template <class T> int sig2(decltype(Y::g(T{}))) { return 0; } }\n";
@@ -15316,6 +15327,8 @@ fn rq_variants() {
 fn wp291_render_inline_sibling_template_qualifiers() {
     const PRE: &str =
         include_str!("../../slip_cli/tests/verify_wrong_images/wp291_inline_sibling.cpp");
+    // The source has the same undefined reference, to `N::I::vt<int>`.
+    let _source = differs(&GCCS, "undefined reference to `N::J::vt<int>'");
     let expected =
         PRE.replace("inline namespace I {", "inline namespace J {").replace("I::", "J::");
     let tag = "wp291-render-inline-sibling";

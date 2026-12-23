@@ -94,10 +94,11 @@ fn objects_and_overlays_reach_every_compiler() {
     let dir = scratch("wp648-forms");
     let path = |name: &str| -> PathBuf { dir.join(name) };
     std::fs::create_dir(path("inc")).unwrap();
+    std::fs::create_dir(path("src")).unwrap();
     for (name, text) in [
         ("inc/v.h", "inline int v() { return 1; }\n"),
-        ("m.cpp", "#include \"inc/v.h\"\n#include <v.h>\nint main() { return v(); }\n"),
-        ("twice.cpp", "int main() { return 5; }\n"),
+        ("src/m.cpp", "#include \"../inc/v.h\"\n#include <v.h>\nint main() { return v(); }\n"),
+        ("src/twice.cpp", "int main() { return 5; }\n"),
         ("moved v.h", "#pragma once\ninline int v() { return 4; }\n"),
     ] {
         std::fs::write(path(name), text).unwrap();
@@ -113,7 +114,9 @@ fn objects_and_overlays_reach_every_compiler() {
     let object = |unit: &str| {
         let mut build = oracle::oracle().build();
         build.args(["-std=c++20", "-c", "-fPIC", "-ivfsoverlay"]).arg(&vfs);
-        build.arg(format!("-I{}", path("inc").display())).arg(path(&format!("{unit}.cpp")));
+        // Both forms of the option, and a path out of the unit's directory.
+        build.arg(format!("-I{}", path("inc").display())).arg("-I").arg(path("src"));
+        build.arg(path(&format!("src/{unit}.cpp")));
         let out = build.arg("-o").arg(path(&format!("{unit}.o"))).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         path(&format!("{unit}.o"))

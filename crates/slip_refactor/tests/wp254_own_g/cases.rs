@@ -557,6 +557,7 @@ fn kept_case(tag: &str, k_h: &str) -> Done {
 /// an unnamed namespace, both in `local_kept`.
 #[test]
 fn own_g_rebuilt_root_anonymous_union_verify() {
+    let _source = differs(&GCCS, "namespace-scope anonymous aggregates must be static");
     let r = kept_case(
         "own_g_anon_union",
         "#pragma once\nnamespace legacy { static union { int kau; }; }\n",
@@ -804,6 +805,7 @@ fn names(v: &[&str]) -> BTreeSet<String> {
 /// The rebuilt image verifies.
 #[test]
 fn own_g_rebuilt_root_kept_equals_owned_all_stayers_kept() {
+    let _source = differs(&GCCS, "namespace-scope anonymous aggregates must be static");
     let a = |hdr: &str| {
         format!(
             "#include \"{hdr}\"\nnamespace legacy {{ int mv() {{ return $(kau|legacy::kau) + (int)$(KE|legacy::KE)::ka; }} }}\n\
@@ -861,6 +863,7 @@ fn own_g_rebuilt_root_kept_equals_owned_all_stayers_kept() {
 /// differential, in each placement.
 #[test]
 fn own_g_rebuilt_root_kept_differential_variants() {
+    let _source = differs(&GCCS, "namespace-scope anonymous aggregates must be static");
     let nested = |hdr: &str| {
         format!(
             "#include \"{hdr}\"\nnamespace legacy {{ namespace inner {{ int mv() {{ return $(kau|legacy::inner::kau) + (int)$(KE|legacy::inner::KE)::ka; }} }} }}\n\
@@ -1966,6 +1969,7 @@ fn unit_sets(
 /// using-shadows: 10 of 18. H-M now iterates the enumerator.)
 #[test]
 fn own_g_h_check_units_equal_rebuilt_root_units() {
+    let _source = differs(&GCCS, "namespace-scope anonymous aggregates must be static");
     let k = c12_text("namespace legacy {", "}");
     let a = "#include \"gen/k.h\"\nnamespace legacy { int mv() { return $(kau|legacy::kau) + (int)$(KE|legacy::KE)::ka; } }\n\
              int main() { return $(legacy::mv|legacy::mv)(); }\n";

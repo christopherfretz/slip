@@ -1,6 +1,7 @@
 //! WP-571. Which images a run with site ladders publishes, and which stale
 //! rows can stop one (`spec/landed/migrate/WP-477.md`). A program is C++20
 //! where its test names no other standard.
+use super::oracle::image::clang_only;
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::rows;
 use super::wp571_split::{LADDERS, OPEN, USER, WRAP, migrate, migrate_at, migrate_flags};
@@ -327,6 +328,7 @@ fn wp571_a_standard_header_holds_back_the_image() {
 /// with libstdc++ (WP-619).
 #[test]
 fn wp571_a_libcxx_header_holds_back_the_image_at_cxx17() {
+    let _library = clang_only("libc++");
     if !Path::new("/usr/include/c++/v1/vector").exists() {
         let required = std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1");
         assert!(!required, "no libc++ headers in /usr/include/c++/v1 (SLIP_REQUIRE_ALL=1)");

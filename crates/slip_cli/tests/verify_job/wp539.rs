@@ -6,6 +6,7 @@ use super::{
     Declared, FindingKind, Status, Tree, VerdictKind, declared_of, kind, rename_ns, write,
 };
 
+use super::oracle::image::{GCCS, differs};
 use super::{oracle, proc};
 
 const PROBE_BEFORE_T_H: &str = "\
@@ -139,6 +140,9 @@ template<class T> void old::h(T) {}
 
 #[test]
 fn wp539_judge_rejects_explicit_specialization_through_using_decl() {
+    // Only the image this test writes: a qualified declarator does not name a
+    // template through a using-declaration, and GCC lets it.
+    let _image = differs(&GCCS, "no function template matches function template specialization");
     let pre = "\
 namespace old { template<class T> void h(T) {} }
 template<> void old::h<int>(int) {}
@@ -158,6 +162,10 @@ template<> void old::h<int>(int) {}
 
 #[test]
 fn wp539_judge_rejects_explicit_instantiation_through_using_decl() {
+    // Only the image this test writes: a qualified declarator does not name a
+    // template through a using-declaration, and GCC lets it.
+    let _image =
+        differs(&GCCS, "explicit instantiation of 'h' does not refer to a function template");
     let pre = "\
 namespace old { template<class T> void h(T) {} }
 template void old::h<int>(int);

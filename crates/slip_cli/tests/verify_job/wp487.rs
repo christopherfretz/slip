@@ -9,6 +9,7 @@ use super::{
 mod inputs;
 use inputs::Case;
 
+use super::oracle::image::clang_only;
 use super::{oracle, proc};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -79,11 +80,13 @@ fn check(name: &str, case: Case, expected: Expected) {
 
 #[test]
 fn wp487_enable_if_read_default_changes_selection() {
+    let _attribute = clang_only("`enable_if`");
     check("read", Case::Read, Expected::SelectionChanges);
 }
 
 #[test]
 fn wp487_enable_if_read_default_without_dependent_return() {
+    let _attribute = clang_only("`enable_if`");
     check("plain", Case::Plain, Expected::SelectionChanges);
 }
 

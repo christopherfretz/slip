@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use super::oracle::image::Build;
+use super::oracle::image::{Build, GCCS, differs};
 use super::{
     Out, Run, case_scratch::Scratch, common, fixtures, json_string, oracle, path_str, proc, run,
     slip,
@@ -37,6 +37,7 @@ fn assert_report(run: &Run, code: i32, verdict: &str, state: &str, findings: &[(
 /// declared variable template. Both compilers diagnose the collision.
 #[test]
 fn wp291_wp4543_variable_template_inline_parent_is_not_parsed() {
+    let _source = differs(&GCCS, "undefined reference to `N::I::vt<int>'");
     let work = Scratch::from_root(common::work_root, "wp291-wp4543-variable-parent").unwrap();
     let fixture = fixtures().join(VARIABLE);
     let clang = oracle::oracle();

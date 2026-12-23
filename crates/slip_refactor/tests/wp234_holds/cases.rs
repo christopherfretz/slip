@@ -244,6 +244,7 @@ fn adl_hold_r1_defaulted_eq() {
 /// the pin lists them, and the rejection stays indeterminate-only.
 #[test]
 fn adl_hold_r2_co_await() {
+    let _source = differs(&GCCS, "awaitable type 'legacy::F' is not a structure");
     let x = format!(
         "#include <coroutine>\n\
          template <int N> struct Aw {{ bool await_ready() noexcept {{ return true; }} void await_suspend(std::coroutine_handle<>) noexcept {{}} int await_resume() noexcept {{ return N; }} }};\n\
@@ -356,6 +357,7 @@ fn adl_hold_r4_r5_generic_lambda_and_member_template() {
 /// `using enum` bodies of `<compare>` by WP-620: verify accepts both images.
 #[test]
 fn adl_hold_r6_r7_rewritten_ops() {
+    let _source = differs(&GCCS, "exit status: 1, \"\"; Clang's: exit status: 0,");
     let x6 = format!(
         "{X_EXT}namespace ext {{\nconstexpr bool operator==($(legacy::F), $(legacy::F)) {{ return true; }}\n}}\n\
          namespace legacy {{\nusing ::ext::operator==;\n}}\n"

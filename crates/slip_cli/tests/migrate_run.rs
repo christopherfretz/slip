@@ -295,6 +295,7 @@ fn wp322_declared_cover(
 
 #[test]
 fn wp322_covers_specializations_and_hidden_friends_under_their_owners() {
+    let _source = oracle::image::differs(&["g++-13"], "template-id not allowed for destructor");
     wp322_declared_cover(
         "cover-owners",
         "#pragma once

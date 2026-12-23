@@ -151,8 +151,8 @@ nothing runs.
 - `preflight` checks every gate prerequisite before `lint` on full runs.
   Every `PATH` entry must be an absolute path (any relative or empty
   `PATH` entry fails closed so Kiln's toolchain selection cannot depend
-  on working directory), and `clang++-19`, `clang-19`, `patch`, `df`,
-  `git`, `python3`, `cmake`, and `make` must be on `PATH`. The manifest
+  on working directory), and `clang++-19`, `clang-19`, `g++-14`, `patch`,
+  `df`, `git`, `python3`, `cmake`, and `make` must be on `PATH`. The manifest
   lint requires Python 3.11 or later with its standard-library `tomllib`.
   Kiln's own
   host toolchain is queried by building `slip` with
@@ -189,8 +189,8 @@ nothing runs.
   failures are reported together (the identity check does not
   short-circuit), each naming both selections or the apt package(s) to
   install (`llvm-19`, `clang-19`, `libc++-19-dev`, `libc++abi-19-dev`,
-  `lld-19`, `build-essential`, `patch`, `coreutils`, `git`, `python3`,
-  `cmake`, `make`, `scripts/provision.sh --full`).
+  `lld-19`, `build-essential`, `g++-14`, `patch`, `coreutils`, `git`,
+  `python3`, `cmake`, `make`, `scripts/provision.sh --full`).
 - `lint` runs in-process over the repository root and prints its
   violations (§3), or `lint: <error>` when the files cannot be listed.
 - `fmt`, `clippy` and `test` run the commands of the table without `-p`,
@@ -1571,9 +1571,10 @@ In the test crates the oracle is a value, `oracle::oracle()`: the first
 executable `clang++-19` on `PATH` (the one the gate's `test` and `kiln`
 steps identify, §2) and the directory of its real path. It has no public
 path but `as_command_word`, the driver's path as a word of a compile command
-a test writes. It makes four processes and no other: `compile` (absolute
+a test writes. It makes five processes and no other: `compile` (absolute
 program, an environment holding `TMPDIR` only, `--no-default-config` first,
-then `-fno-crash-diagnostics`), `link` (`compile` and `-fuse-ld=lld`: the
+then `-fno-crash-diagnostics`), `build` (`compile` for an image, below),
+`link` (`compile` and `-fuse-ld=lld`: the
 linker is the installation's `ld.lld`, since there is no `PATH` to find
 another), `tool` (an installation tool of the closed list `LlvmTool`, today
 `llvm-nm`; `TMPDIR` only) and `user_config_premise` (`compile` without
@@ -1585,6 +1586,10 @@ installation directory), `built` (a program the oracle linked: absolute
 path, `TMPDIR` only), and `oracle::Subject` (another compiler a test
 examines, found by name, never the oracle: `TMPDIR` only, not identified).
 No script is run with the oracle (§3.2).
+
+`build`, `link` and `built` are Clang's half of a comparison: each image a
+test builds or runs is also built and run by the GCCs of the host
+(`spec/landed/harness/WP-648.md`).
 
 When a compiler is selected, `xtask transform` (normal runs and
 `--clang-lint`) prints

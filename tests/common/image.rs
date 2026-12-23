@@ -17,7 +17,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io::{Result, Write as _};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
@@ -290,7 +290,9 @@ impl Request {
                 continue;
             }
             match word.to_str().unwrap_or_default() {
-                "--no-default-config" | "-fno-crash-diagnostics" | "-fuse-ld=lld" | "-fPIC" => {}
+                "--no-default-config" | "-fno-crash-diagnostics" | "-fuse-ld=lld" | "-fPIC"
+                // GCC has no such warning.
+                | "-Werror=inline-namespace-reopened-noninline" => {}
                 "-Wno-everything" => {
                     command.arg("-w");
                 }
@@ -317,8 +319,9 @@ impl Request {
     }
 }
 
-/// An overlay as a real tree, because GCC reads none: the directories the
-/// command names, with links to their files, and the overlay's files.
+/// An overlay as a real tree, because GCC reads none: the overlay's own
+/// directory and those the command names, with links to their files, and the
+/// overlay's files.
 struct Tree {
     /// The directories, each at its own path below `root`.
     dirs: Vec<PathBuf>,
@@ -333,8 +336,9 @@ impl Tree {
         let files = overlay_files(&std::fs::read_to_string(overlay).unwrap());
         let mut dirs: Vec<_> =
             files.iter().map(|(at, _)| at.parent().unwrap().to_owned()).collect();
-        for word in &request.words {
-            let path = request.dir.join(OsStr::from_bytes(include_dir(word).1));
+        dirs.push(overlay.parent().unwrap().to_owned());
+        for path in request.words.iter().filter_map(|word| named(word)).map(|(_, path)| path) {
+            let path = request.dir.join(path);
             if path.is_dir() && !path.starts_with("/usr") {
                 dirs.push(path);
             } else if path.is_file() {
@@ -366,22 +370,24 @@ impl Tree {
 
     /// `word` with the path it names, or its include directory, in this tree.
     fn moved(&self, word: &OsStr) -> OsString {
-        let (option, path) = include_dir(word);
-        let path = self.cwd.join(OsStr::from_bytes(path));
-        // An option without a path names no file.
+        let Some((option, path)) = named(word) else { return word.to_owned() };
+        let path = self.cwd.join(path);
+        // Any other word: an option, say.
         if !path.exists() || !self.dirs.iter().any(|dir| path.starts_with(dir)) {
             return word.to_owned();
         }
-        let mut moved = option.to_vec();
-        moved.extend(self.at(&path).into_os_string().into_vec());
-        OsString::from_vec(moved)
+        let mut moved = OsString::from(option);
+        moved.push(self.at(&path));
+        moved
     }
 }
 
-/// The option and the directory of `-I<dir>`; any other word is a path.
-fn include_dir(word: &OsStr) -> (&[u8], &[u8]) {
-    let word = word.as_bytes();
-    word.split_at(if word.starts_with(b"-I") { 2 } else { 0 })
+/// The option and the directory of `-I<dir>`; any other word may be a path.
+/// `None` for `-I` alone: its directory is the next word.
+fn named(word: &OsStr) -> Option<(&'static str, &Path)> {
+    let (option, path) =
+        word.as_bytes().strip_prefix(b"-I").map_or(("", word.as_bytes()), |dir| ("-I", dir));
+    (!path.is_empty()).then(|| (option, Path::new(OsStr::from_bytes(path))))
 }
 
 fn link_files(from: &Path, to: &Path) {

@@ -1,6 +1,7 @@
 //! WP-620: a moved template whose `using enum` finds another enumeration in
 //! the destination. Ordinary mode published each of these images with a
 //! wrong value, since the reader's row was only indeterminate.
+use super::oracle::image::differs;
 use super::wp438_judge::run_with_standard;
 use super::*;
 
@@ -258,6 +259,8 @@ fn a_user_whose_call_takes_an_enumerator_stays_with_the_function() {
 /// published. The owner is WP-611.
 #[test]
 fn known_wrong_a_using_enum_in_a_lambda_of_an_alias_template_is_published() {
+    // Its program crashes, before the move too.
+    let _source = differs(&["g++-13"], "signal: 11");
     let dep = "namespace acme { enum class E { a = 50 }; }\n";
     for (tag, body) in [("using", "using enum E; return int(a);"), ("named", "return int(E::a);")] {
         let source = format!(
