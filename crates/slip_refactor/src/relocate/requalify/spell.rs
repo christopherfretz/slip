@@ -353,7 +353,8 @@ impl<'a> Ask<'a> {
 /// allow-list, row 112, or the path derivation, row 111),
 /// [`Reason::CommentInName`] (row 110), [`Reason::UnnamedView`] or
 /// [`Reason::InlineView`] (R4). `spell_rejected` too when the
-/// written pieces would not lex as written where they stand ([`spliced`]).
+/// written pieces would not lex as written where they stand ([`spliced`]), or
+/// when Kiln refuses any respelling of the name ([`respellable`]).
 pub(super) fn spell(
     ask: &Ask<'_>,
     keys: &mut Keys<'_>,
@@ -623,10 +624,11 @@ pub(super) fn judge_unnamed_reroot(
     } else {
         let (lead, full) = reroot(ask, true).ok()?;
         let replacement = spelled(lead, full, anchor.clone(), 3);
-        spliced(ask, &replacement).then_some(replacement)
+        writable(ask, &replacement).ok().map(|()| replacement)
     };
     let replacement = spelled(lead, path, anchor, 1);
-    spliced(ask, &replacement).then_some((expected, replacement, rooted))
+    writable(ask, &replacement).ok()?;
+    Some((expected, replacement, rooted))
 }
 
 pub(super) fn namespace_paths(rule: &MigrateRule) -> Option<(Vec<&str>, Vec<&str>)> {
@@ -655,12 +657,104 @@ fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
 }
 
 fn checked(ask: &Ask<'_>, candidate: JudgeSpelling) -> Result<JudgeSpelling, Why> {
-    if let Spelled::Replace(r) = &candidate.spelling
-        && !spliced(ask, r)
-    {
-        return Err(R::SpliceJoinsTokens.into());
+    if let Spelled::Replace(r) = &candidate.spelling {
+        writable(ask, r)?;
     }
     Ok(candidate)
+}
+
+/// Whether `pieces` may be written over the claim site: the one check every
+/// replacement passes, whichever rung or session built it. Its pieces must lex
+/// as written where they stand ([`spliced`]), and Kiln must admit a respelling
+/// of the name at all ([`respellable`]).
+fn writable(ask: &Ask<'_>, pieces: &Replacement) -> Result<(), Why> {
+    if !spliced(ask, pieces) {
+        return Err(R::SpliceJoinsTokens.into());
+    }
+    respellable(ask)
+}
+
+/// Kiln's requalification answer for the written name, asked before any
+/// respelling of it. An image path shows that the new spelling names the view
+/// from the translation unit; it does not show that the written name was looked
+/// up there. After `.` or `->` on a type-dependent object the qualifier is
+/// looked up in the object's class at instantiation
+/// ([basic.lookup.qual.general]/2, /4), and Kiln refuses every respelling
+/// ([`RequalReason::DependentMemberQualifier`]).
+///
+/// A refusal is no licence to write: each holds the name with its own reason
+/// ([`requal_refusal`]), but for one, [`RequalReason::QualifierUnstable`].
+fn respellable(ask: &Ask<'_>) -> Result<(), Why> {
+    let session =
+        ask.requal.or_else(|| ask.retained.and_then(Result::ok)).ok_or(R::RequalNoSession)?;
+    match session.projected_ref_owner(ask.anchor) {
+        Ok(_) => Ok(()),
+        Err(reason) => requal_refusal(reason).map_or(Ok(()), |held| Err(held.into())),
+    }
+}
+
+/// The code a name is held with when Kiln answers `reason` for its owner;
+/// `None` when it may still be written.
+///
+/// `QualifierUnstable` alone may: the declarations the name finds, or the
+/// redeclarations of the one it names, belong to more than one namespace (an
+/// overload set widened by a using-declaration, a C-linkage function declared
+/// in two namespaces). The name has no one owner. Holding it would lose the
+/// many such names whose new spelling is right, so it is written.
+///
+/// That is a proposal, not a proof: nothing here shows that the new spelling
+/// finds what the written name found. P0 refuses a name whose found
+/// declarations are on two sides ([`super::rows::Proposal::Split`],
+/// `found_split`), but where Kiln records the one function chosen (an address,
+/// an argument) only its side counts, though the rest of the set can matter
+/// too. And the target namespace can redeclare a C-linkage function with other
+/// default arguments. Only verify decides, and the run can publish such an
+/// image as unverified. Both known wrong spellings are tests:
+/// `wp567_known_limit_*` in `migrate_run`.
+///
+/// Every reason is listed, so a new one in Kiln does not compile until it is
+/// decided here.
+const fn requal_refusal(reason: RequalReason) -> Option<R> {
+    use RequalReason as Q;
+    match reason {
+        Q::QualifierUnstable => None,
+        Q::DependentMemberQualifier => Some(R::DependentMemberQualifier),
+        Q::DependentName => Some(R::RequalDependentName),
+        Q::InjectedClassName => Some(R::RequalInjectedClassName),
+        Q::NoEvidence => Some(R::RequalNoEvidence),
+        Q::NotNamespaceMember => Some(R::RequalNotNamespaceMember),
+        Q::FriendDeclares => Some(R::RequalFriendDeclares),
+        Q::DeclaratorId => Some(R::RequalDeclaratorId),
+        // Returned before the name is read, or only of a session with edits.
+        Q::LayoutNotRecorded
+        | Q::NoNameToken
+        | Q::Forwarder
+        | Q::DirectiveNomination
+        | Q::DirectivePairs(_)
+        | Q::DirectiveRespelling(_)
+        // Answers to other queries: the owner query returns none of them.
+        | Q::NotLeader
+        | Q::InsideMacroInvocation
+        | Q::Landing(_)
+        | Q::HiddenEntity
+        | Q::DeclaresTag
+        | Q::FindsMovedTag
+        | Q::FriendMemberDeclarator
+        | Q::KeptClassRedeclaration
+        | Q::MemberSpecialization
+        | Q::ConversionTypeLookup
+        | Q::DeclarativeRow
+        | Q::SignatureUnstable
+        | Q::GccPortability
+        | Q::QualifierGlues
+        | Q::QualifierIsMacro(_)
+        | Q::TriviaInExtent
+        | Q::UnsupportedForm
+        | Q::TrailingReturnForm
+        | Q::TrailingReturnLookup
+        | Q::DirectiveSite
+        | Q::Unchanged(_) => Some(R::RequalUnanswered),
+    }
 }
 
 /// Whether `pieces`, written over the claim site, leave every token where
@@ -2028,13 +2122,19 @@ mod judge_tests {
                 let builder = MigrateClaimBuilder::new();
                 let world = World::build(unit, &rule, &own, &builder).unwrap();
                 let sites = Sites::new(unit, &own);
+                let session = RequalSession::new(
+                    ast,
+                    unit.sm(),
+                    unit.pp_record().unwrap(),
+                    &NsCounterfactual::NONE,
+                );
                 let mut ask = Ask {
                     unit,
                     rule: &rule,
                     sites: &sites,
                     world: &world,
                     partial_move: None,
-                    requal: None,
+                    requal: Some(&session),
                     retained: None,
                     keep_verdict: None,
                     split_reference: false,
@@ -2334,6 +2434,101 @@ namespace use_site { ENABLE() }
         );
     }
 
+    /// WP-567: a replacement is written only after Kiln admits a respelling of
+    /// the name, so without a session to ask there is none, in a plan or as a
+    /// judge's candidate.
+    #[test]
+    fn wp567_no_replacement_without_the_requalification_answer() {
+        let source = "namespace n { int v(); } int f() { return n::v(); }";
+        with_name(source, "n::v", "n", "acme", |ask, keys, view| {
+            assert!(matches!(spell(ask, keys, Rung::Full, Side::M, view), Ok(Spelled::Replace(_))));
+            ask.requal = None;
+            assert!(matches!(
+                spell(ask, keys, Rung::Full, Side::M, view),
+                Err(Why::Spell(R::RequalNoSession))
+            ));
+            let rungs = judge_spellings(ask, keys, Rung::Written, Some((Side::M, view)));
+            assert!(!rungs.is_empty() && rungs.iter().all(|(_, c)| c.is_err()));
+        });
+    }
+
+    /// WP-567: the names Kiln gives no one owner because what they find belongs
+    /// to two namespaces. They are written, which the answer alone does not
+    /// justify: the `migrate_run` twins check these images, and
+    /// `wp567_known_limit_*` there record two names for which it is wrong.
+    #[test]
+    fn wp567_a_set_of_two_namespaces_is_unstable_and_respellable() {
+        let set = "namespace other { inline int h(double) { return 2; } }
+namespace legacy { inline int h(int) { return 1; } using other::h; }
+";
+        for tail in [
+            "int main() { int (*p)(int) = &legacy::h; return p(1); }",
+            "namespace app { template <class T> int f(T t) { return legacy::h(t); } }",
+            "namespace app { using legacy::h; }",
+            "int call(int (*p)(int)) { return p(1); } int main() { return call(legacy::h); }",
+        ] {
+            with_name(&format!("{set}{tail}"), "legacy::h", "legacy", "acme", |ask, _, _| {
+                let answer = ask.requal.unwrap().projected_ref_owner(ask.anchor);
+                assert_eq!(answer, Err(RequalReason::QualifierUnstable), "{tail}");
+                assert_eq!(respellable(ask), Ok(()), "{tail}");
+            });
+        }
+    }
+
+    /// WP-567: the other answers Kiln gives for a name of these programs hold it.
+    #[test]
+    fn wp567_a_name_kiln_refuses_is_held_with_its_reason() {
+        let source = "namespace legacy { template <class T> int f(T x) { return x; }
+template <class T> int call(T x) { return (f)(x); }
+struct B { B *next; }; }
+int v = sizeof(legacy::B);
+";
+        with_name(source, "legacy::B", "legacy", "acme", |ask, _, _| {
+            assert_eq!(respellable(ask), Ok(()));
+            let refs = &ask.unit.ast().written_refs;
+            let row = |text: &str, skip: usize| {
+                let at = ask.unit.main_file().unwrap();
+                let lo = u32::try_from(source.find(text).unwrap() + skip).unwrap();
+                refs.iter()
+                    .find(|(_, r)| ask.unit.sm().offset_of(r.range.lo) == Some((at, lo)))
+                    .unwrap()
+                    .0
+            };
+            let (dependent, injected) = (row("(f)(x)", 1), row("B *next", 0));
+            for (anchor, answer, held) in [
+                (dependent, RequalReason::DependentName, R::RequalDependentName),
+                (injected, RequalReason::InjectedClassName, R::RequalInjectedClassName),
+            ] {
+                ask.anchor = anchor;
+                assert_eq!(ask.requal.unwrap().projected_ref_owner(anchor), Err(answer));
+                assert_eq!(respellable(ask), Err(held.into()));
+            }
+        });
+    }
+
+    /// WP-567: what each refusal of the owner query does to the name. The last
+    /// ones cannot be returned for a row of a session without edits.
+    #[test]
+    fn wp567_every_other_refusal_holds() {
+        use RequalReason as Q;
+        for (reason, held) in [
+            (Q::QualifierUnstable, None),
+            (Q::DependentMemberQualifier, Some(R::DependentMemberQualifier)),
+            (Q::DependentName, Some(R::RequalDependentName)),
+            (Q::InjectedClassName, Some(R::RequalInjectedClassName)),
+            (Q::NoEvidence, Some(R::RequalNoEvidence)),
+            (Q::NotNamespaceMember, Some(R::RequalNotNamespaceMember)),
+            (Q::FriendDeclares, Some(R::RequalFriendDeclares)),
+            (Q::DeclaratorId, Some(R::RequalDeclaratorId)),
+            (Q::LayoutNotRecorded, Some(R::RequalUnanswered)),
+            (Q::NoNameToken, Some(R::RequalUnanswered)),
+            (Q::Forwarder, Some(R::RequalUnanswered)),
+            (Q::DirectiveNomination, Some(R::RequalUnanswered)),
+        ] {
+            assert_eq!(requal_refusal(reason), held, "{reason:?}");
+        }
+    }
+
     /// The declarator of the WP-252 cases: a return type that ends in a
     /// template argument list, so a new leading `::` before the declarator-id
     /// would continue its nested-name (`legacy::E<int> ::legacy::f()`).
@@ -2349,7 +2544,8 @@ legacy::E<int> legacy::f() { return {1}; }
     #[test]
     fn wp252_retained_rooted_declarator_needs_kiln_proof() {
         with_name(GLUED, "legacy::f", "legacy", "acme", |ask, keys, view| {
-            assert!(ask.retained.is_none() && ask.requal.is_none());
+            ask.requal = None;
+            assert!(ask.retained.is_none());
             let full = spell(ask, keys, Rung::Full, Side::S, view);
             assert!(
                 matches!(full, Err(Why::Other(Reason::DeclaratorPlacementUnknown))),

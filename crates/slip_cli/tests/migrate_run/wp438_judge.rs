@@ -87,7 +87,10 @@ fn run_fixture(
     }
     let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &units, standard);
     configure(&cdb);
-    let mut args = os(&["migrate", "run", "-j", "1"]);
+    let mut args = os(&["migrate", "run"]);
+    if !options.contains(&"-j") {
+        args.extend(os(&["-j", "1"]));
+    }
     if !options.contains(&"--from") {
         args.extend(os(&["--from", "legacy", "--to", "acme"]));
     }

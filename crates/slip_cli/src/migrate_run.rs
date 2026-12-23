@@ -596,7 +596,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut sweep_created = BTreeSet::new();
     let mut aliases = BTreeSet::new();
     let mut sweep_trace = sweep::Trace::default();
-    let mut judge_driver = judge::Driver::default();
+    let mut judge_driver = judge::Driver::new(a.site_ladders);
 
     let blob_store = StoreFactBlobs(&store);
     let mut bank: Option<passes::Bank> = None;
@@ -2075,8 +2075,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     }
     let judged = final_judged.as_ref().map(|(id, ..)| *id);
     if final_edit_set.as_ref().is_some_and(|(_, set)| judge_driver.withholds(set.state, judged)) {
-        (final_edit_set, final_judged) = (None, None);
-        "split_unverified".clone_into(&mut final_stop_reason);
+        final_edit_set = None;
+        "reader_not_accepted".clone_into(&mut final_stop_reason);
         for track in &mut tracks {
             track.mark_withheld_edits(publication::FROZEN_CAUSE);
         }
@@ -2101,7 +2101,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     last.round,
                 );
             }
-            write_round_record(a.rounds_dir.as_deref(), last)?;
         }
     }
     let plan_metrics = PhaseMetrics { wall_ns: elapsed_ns(plan_start), peaks: plan_peaks };

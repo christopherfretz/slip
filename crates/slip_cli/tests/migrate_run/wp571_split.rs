@@ -19,13 +19,28 @@ pub(super) struct Run {
     pub(super) root: case_scratch::Scratch,
     pub(super) summary: Value,
     pub(super) patch: String,
+    /// What both programs return.
+    pub(super) code: i32,
     /// Not written by an ordinary run which publishes nothing.
     pub(super) declared: Option<Declared>,
 }
 
+/// [`migrate_at`] C++20.
+pub(super) fn migrate(
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    options: &[&str],
+    define: Option<&str>,
+) -> Run {
+    migrate_at("c++20", tag, main, extra, policy, options, define)
+}
+
 /// Migrate `main` and `extra` (`define` is `-D` for every unit), then
 /// build a program from the sources and one from the published image.
-pub(super) fn migrate(
+pub(super) fn migrate_at(
+    standard: &str,
     tag: &str,
     main: &str,
     extra: &[(&str, &str)],
@@ -38,18 +53,17 @@ pub(super) fn migrate(
     let options: Vec<_> =
         options.iter().copied().chain(["--declared", declared.to_str().unwrap()]).collect();
     let summary = run_configured(&root, "5", main, policy, extra, &options, |db| {
-        if let Some(text) = define {
-            let raw = fs::read_to_string(db).unwrap();
-            let with = format!("\"-std=c++20\", \"-D{text}\"");
-            fs::write(db, raw.replace("\"-std=c++20\"", &with)).unwrap();
-        }
+        let raw = fs::read_to_string(db).unwrap();
+        let flag = define.map(|text| format!(", \"-D{text}\"")).unwrap_or_default();
+        let with = format!("\"-std={standard}\"{flag}");
+        fs::write(db, raw.replace("\"-std=c++20\"", &with)).unwrap();
     });
     let src = root.join("src");
     let units = extra.iter().map(|(path, _)| *path).chain(["m.cpp"]);
     let units: Vec<_> = units.filter(|p| Path::new(p).extension().unwrap() == "cpp").collect();
     let build = |vfs: Option<PathBuf>| {
         let mut clang = oracle::oracle().link();
-        clang.arg("-std=c++20").arg(format!("-I{}", src.display()));
+        clang.arg(format!("-std={standard}")).arg(format!("-I{}", src.display()));
         clang.args(define.map(|text| format!("-D{text}")));
         if let Some(vfs) = vfs {
             clang.arg("-ivfsoverlay").arg(vfs);
@@ -68,7 +82,7 @@ pub(super) fn migrate(
     });
     assert_eq!(codes[0], codes[1], "{tag}: {patch}");
     let declared = fs::read(declared).ok().map(|raw| Declared::from_bytes(&raw).unwrap());
-    Run { root, summary, patch, declared }
+    Run { root, summary, patch, code: codes[0], declared }
 }
 
 impl Run {
@@ -97,6 +111,33 @@ impl Run {
         let kept: BTreeSet<_> = declared.kept().iter().copied().collect();
         assert_eq!(kept, self.side("stayers"), "{:?}", self.summary);
         assert!(kept.is_disjoint(&movers));
+    }
+
+    /// Verify does not accept a reader of the last image, so nothing is
+    /// published, and the last round says so as the summary does.
+    pub(super) fn withheld(&self, tag: &str) {
+        assert_eq!(self.stop(), "reader_not_accepted", "{tag}: {:?}", self.summary);
+        assert!(self.patch.is_empty(), "{tag}: {}", self.patch);
+        assert!(self.declared.is_none(), "{tag}");
+        assert!(self.side("movers").is_empty(), "{tag}: {:?}", self.summary);
+        let stayers = self.side("stayers").len() as u64;
+        let last = rows(&self.summary, "rounds").last().unwrap();
+        assert_eq!(get_str(last, "stop_reason"), Some("reader_not_accepted"), "{tag}: {last:?}");
+        for field in ["edit_set_id", "edit_set_state"] {
+            assert_eq!(get_field(last, field), Some(&Value::Null), "{tag}: {last:?}");
+        }
+        for (field, count) in [("edits", 0), ("movers", 0), ("stayers", stayers)] {
+            assert_eq!(get_u64(last, field), Some(count), "{tag} {field}: {last:?}");
+        }
+        let ladders = get_field(last, "site_ladders").unwrap();
+        assert!(rows(ladders, "aliases").is_empty(), "{tag}: {ladders:?}");
+        let refused = Value::Str("edit_set_refused:verify_rejected".into());
+        let units = rows(&self.summary, "units");
+        // A unit refused for a reason of its own keeps that reason only.
+        let reasons = |u: &Value| rows(u, "final_refusal_reasons").to_vec();
+        let told = units.iter().any(|u| reasons(u).contains(&refused))
+            || units.iter().all(|u| !reasons(u).is_empty());
+        assert!(told, "{tag}: {units:?}");
     }
 
     /// The gate named `entity`, and with its pin nothing is left to write.
