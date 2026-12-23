@@ -148,7 +148,7 @@ fn wp389_judge(tag: &str, root: &Path) -> String {
 
 /// The `pin none` cause counters of round `n` (1-based): `no_unit_holder` and
 /// `units_stay`, absent as `None`.
-fn wp378_none_causes(summary: &Value, n: usize) -> (Option<u64>, Option<u64>) {
+pub(super) fn wp378_none_causes(summary: &Value, n: usize) -> (Option<u64>, Option<u64>) {
     let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { panic!("{summary:?}") };
     let rq = get_field(&rounds[n - 1], "requalify_refusals").unwrap();
     (get_u64(rq, "m4.rq.pin_none.no_unit_holder"), get_u64(rq, "m4.rq.pin_none.units_stay"))

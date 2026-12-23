@@ -9,9 +9,9 @@ use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
     BASIS_FILE_EXT_ROOT_MOVERS, BarrierKind, BlockDisposition, BlockRefusalKind, FACT_KIND_MEMBERS,
-    FACT_KIND_READING, FactBlob, FactRow, Facts, MemberBarrier, MemberUnit, MembersFact,
-    MigrateRule, NamespaceOpening, OpeningRole, OwnershipEntry, OwnershipFact, ReadInstance,
-    ReadingFact, RootMovers, StayReason, StayerRun,
+    FACT_KIND_READING, FactBlob, FactRow, Facts, LocalResident, MemberBarrier, MemberUnit,
+    MembersFact, MigrateRule, NamespaceOpening, OpeningRole, OwnershipEntry, OwnershipFact,
+    ReadInstance, ReadingFact, RootMovers, StayReason, StayerRun, UnnamedUnit, local_unit_key,
 };
 use slip_model::{Digest, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
@@ -695,4 +695,57 @@ fn unwired_writes_no_runs_and_no_kind41() {
         vec![(0, 100, BlockRefusalKind::StayNotHonoured, vec![d(M1)])]
     );
     assert!(kind41(&out).is_none());
+}
+
+/// WP-625 (`spec/landed/migrate/WP-625.md`, "A refused name in a `using enum` or a
+/// `static_assert`"): a pinned declaration with no name stays in a run of its own, and is
+/// kept by its key, or by its key and file when it is local to the translation unit.
+/// Text that a macro writes is in no run, so its root refuses.
+#[test]
+fn wp625_a_pinned_declaration_with_no_name_is_kept() {
+    let raw = d(20);
+    let folded = |flags: u8, kind: BarrierKind| {
+        let unit = UnnamedUnit { lo: 35, hi: 40, key: raw, flags };
+        let mut root = opening(
+            &["legacy"],
+            0,
+            100,
+            vec![mem(20, 30, d(M1)), mem(45, 55, d(M2))],
+            vec![bar(35, 40, kind)],
+        );
+        let pin = unit.unit_id(FILE);
+        root.unnamed = vec![unit];
+        let mut store = BTreeMap::new();
+        let ents = vec![ent(d(M1), false, "M1"), ent(d(M2), false, "M2")];
+        let b = put(&mut store, ents, vec![root]);
+        let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), vec![b])))] };
+        let mut opts = opts();
+        opts.pins = vec![pin];
+        fold(&shards, &store, &NoFiles, &mut opts).unwrap()
+    };
+    let local = local_unit_key(&raw, FILE);
+    for (flags, id) in [
+        (0, raw),
+        (UnnamedUnit::USING_ENUM, raw),
+        (UnnamedUnit::TU_LOCAL, local),
+        (UnnamedUnit::USING_ENUM | UnnamedUnit::TU_LOCAL, local),
+    ] {
+        let out = folded(flags, BarrierKind::Unrecognised);
+        assert!(refusals_at(&out, 0).is_empty(), "{flags}: {:?}", refusals_at(&out, 0));
+        assert_eq!(runs_at(&out, 0), [run(35, 40, &[id])], "{flags}");
+        let (kept, local_kept) = if id == raw {
+            (vec![raw], Vec::new())
+        } else {
+            (Vec::new(), vec![LocalResident { key: raw, file: FILE.to_vec() }])
+        };
+        assert_eq!(out.stay_set.kept, kept, "{flags}");
+        assert_eq!(out.stay_set.local_kept, local_kept, "{flags}");
+
+        let out = folded(flags, BarrierKind::MacroExpansion);
+        assert_eq!(
+            refusals_at(&out, 0),
+            [(0, 100, BlockRefusalKind::StayNotHonoured, vec![d(M1), d(M2)])],
+            "{flags}"
+        );
+    }
 }

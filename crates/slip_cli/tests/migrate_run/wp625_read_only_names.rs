@@ -148,7 +148,9 @@ fn wp625_an_owned_declaration_of_the_unit_is_still_a_pin() {
     let third = |text: &str| format!("{THIRD}{text}");
     let f = "inline int f(int) { return 2; }";
     let e = "enum class E : int { a = 7 };";
-    let forms: [OwnedForm<'_>; 9] = [
+    let after =
+        format!("{MAIN}\nnamespace legacy {{ using other::f; int z() {{ return f(1); }} }}");
+    let forms: [OwnedForm<'_>; 11] = [
         // Declared in both kinds of file.
         (
             "function",
@@ -174,6 +176,39 @@ fn wp625_an_owned_declaration_of_the_unit_is_still_a_pin() {
             a_main,
             12,
             vec![a_moved.into(), kept("using third::E::a;")],
+        ),
+        // The owned declaration comes after the use, in the same file or another.
+        (
+            "after-the-use",
+            USING.into(),
+            own(f),
+            &after,
+            7,
+            vec![
+                MAIN_MOVED.into(),
+                "namespace acme { } namespace legacy { using other::f; } \
+                 namespace acme { int z() { return ::legacy::f(1); } }"
+                    .into(),
+                kept(f),
+            ],
+        ),
+        (
+            "after-the-use-in-its-file",
+            USING.into(),
+            format!(
+                "#define F() legacy::f\n\
+                 namespace legacy {{ {f} inline int g() {{ return F()(1); }} using other::f; }}"
+            ),
+            "int main() { return legacy::g(); }",
+            2,
+            vec![
+                "int main() { return acme::g(); }".into(),
+                format!(
+                    "namespace acme {{ }} namespace legacy {{ {f} }} \
+                     namespace acme {{ inline int g() {{ return F()(1); }} }} \
+                     namespace legacy {{ using other::f; }} namespace acme {{ }}"
+                ),
+            ],
         ),
         // A macro of one file, invoked in the other: the invocation decides.
         (
@@ -420,9 +455,46 @@ fn wp625_the_wrong_side_in_a_program_that_publishes_now_is_refused() {
     assert_eq!(found, expected);
 }
 
+/// A refused name with no pin but a read-only using-declaration or alias has none, and the
+/// round says that what it names stays. A run ended with `unit_unknown` before: it now ends
+/// with a verdict, and publishes nothing, as if the header defined the class itself.
+#[test]
+fn wp625_a_read_only_name_as_the_only_pin_leaves_none() {
+    let class = "struct B { static constexpr int k() { return 4; } };";
+    let own = "#include \"dep/dep.h\"\n\
+         namespace legacy { static_assert([] { return DEPK(); }() == 4); }\n\
+         namespace legacy { int one() { return 1; } int two() { return 3; } }\n\
+         int main() { return legacy::one() + legacy::two(); }";
+    for (form, declared, name) in [
+        ("class", format!("namespace legacy {{ {class} }}"), "B"),
+        (
+            "using",
+            format!("namespace third {{ {class} }}\nnamespace legacy {{ using third::B; }}"),
+            "B",
+        ),
+        (
+            "alias",
+            format!("namespace third {{ {class} }}\nnamespace legacy {{ namespace al = third; }}"),
+            "al::B",
+        ),
+    ] {
+        let dep = format!("{declared}\n#define DEPK() {name}::k()");
+        for standard in ["c++20", "c++23"] {
+            let tag = format!("names-only-pin-{form}-{standard}");
+            let files = [("dep/dep.h", dep.as_str()), ("a.cpp", own), ("b.cpp", OTHER)];
+            let ran = files_run(&tag, (ORDINARY, standard), &files, 4);
+            assert_eq!(get_str(&ran.summary, "stop_reason"), Some("verify_rejected"), "{tag}");
+            assert!(ran.added().is_empty(), "{tag}");
+            let causes = wp378_namespace_pin::wp378_none_causes(&ran.summary, 1);
+            assert_eq!(causes, (None, Some(1)), "{tag}: {:?}", ran.summary);
+        }
+    }
+}
+
 /// A global alias of a read-only alias for the root, or for a namespace in it, is an edit
-/// the requalifier cannot make. The pin was the read-only alias, and the ordinary run ended
-/// with `unit_unknown`. Its file stays now, with the overload it calls, and the rest moves.
+/// the requalifier cannot make, so its file stays with the overload it calls. The file
+/// asked for the read-only alias too, which nothing can keep, and the ordinary run ended
+/// with `unit_unknown`. The rest moves now.
 /// Where the overload moves all the same, the call finds the read-only one.
 #[test]
 fn wp625_an_alias_of_a_read_only_alias_does_not_stop_the_run() {

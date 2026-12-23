@@ -882,8 +882,7 @@ impl ContentKeyCollision {
 /// block that has a copy (WP-625). Its reason is a pin's (S6) or a frozen reader's (S8).
 /// A name that a `using enum` introduces is never one: in the stay set, its key is that
 /// of a `using E::a;`, and the `using enum` beside it is free. The barrier at its span
-/// said only that no unit has the text; it stays for text that a macro writes and for a
-/// unit with no key at the same span.
+/// said only that no unit has the text; it stays for text that a macro writes.
 fn pin_unnamed_units(
     blocks_by_file: &mut BTreeMap<Vec<u8>, BTreeMap<u64, BlockAcc>>,
     stays: &dyn Fn(&Digest) -> bool,
@@ -900,9 +899,7 @@ fn pin_unnamed_units(
                 }
                 acc.members.insert(MemberUnit { lo: u.lo, hi: u.hi, key });
                 let barrier = |kind| MemberBarrier { lo: u.lo, hi: u.hi, kind };
-                let own_text = !acc.barriers.contains(&barrier(BarrierKind::MacroExpansion))
-                    && !acc.unkeyed.iter().any(|other| (other.lo, other.hi) == (u.lo, u.hi));
-                if own_text {
+                if !acc.barriers.contains(&barrier(BarrierKind::MacroExpansion)) {
                     acc.barriers.remove(&barrier(BarrierKind::Unrecognised));
                 }
                 pinned.push(key);
@@ -4979,8 +4976,7 @@ fn compute_stayer_runs(
     for &(nlo, nhi) in nested_spans {
         obstacle(nlo, nhi);
     }
-    // WP-625: a `using enum` between two stayers is text of their run, as before.
-    for u in acc.unnamed.iter().filter(|u| !u.of_using_enum()) {
+    for u in &acc.unnamed {
         obstacle(u.lo, u.hi);
     }
     for u in &acc.unkeyed {

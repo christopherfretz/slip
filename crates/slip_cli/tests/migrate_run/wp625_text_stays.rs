@@ -10,6 +10,8 @@ use super::*;
 const Q: &str = "namespace legacy { template <int N> struct Q { enum class E { ea = N }; }; }";
 const Q_MOVED: &str = "namespace acme { template <int N> struct Q { enum class E { ea = N }; }; }";
 const OUT_Q: &str = "namespace q { template <int N> struct Q { enum class E { ea = N }; }; }";
+const USE: &str = "namespace q { template <int N> struct Q { enum class E { ea = N }; }; }\n\
+                   #define USE using enum q::Q<DEPK()>::E;";
 const ALL: &str = "#define ALL static_assert(DEPK() == 4);";
 const ONE_TWO: &str = "legacy::one() + legacy::two()";
 
@@ -38,7 +40,7 @@ fn text_run(
 /// The form, `setup`, the block, the value of `main`, and the lines the edit writes of
 /// the three.
 type Form = (&'static str, &'static str, &'static str, &'static str, [&'static str; 3]);
-const FORMS: [Form; 11] = [
+const FORMS: [Form; 12] = [
     ("assert", "", "namespace legacy { static_assert(DEPK() == 4); }", "4", ["", "", ""]),
     (
         "assert-between",
@@ -138,6 +140,15 @@ const FORMS: [Form; 11] = [
         OUT_Q,
         "namespace legacy { namespace { using enum q::Q<DEPK()>::E; static_assert(DEPK() == 4); } }",
         "static_cast<int>(legacy::ea)",
+        ["", "", ""],
+    ),
+    // A macro writes the `using enum` in a conditional group, where a cut before and after
+    // it would do too.
+    (
+        "enum-macro-in-a-group",
+        USE,
+        "namespace legacy { int one() { return 1; }\n#if 1\nUSE\n#endif\nint two() { return 3; } }",
+        ONE_TWO,
         ["", "", ""],
     ),
 ];
@@ -342,27 +353,30 @@ fn wp625_limit_the_text_of_an_included_file_in_an_unnamed_namespace_is_no_unit()
     }
 }
 
-/// Limit: of two `using enum` of one enumeration, one stays (its text has the refused
-/// name) and one moves. The declarations differ, the introduced name is the same unit,
-/// and a unit has one side in the declared rule. The image is right and `not_verified`.
-/// It was not published before WP-625.
+/// Limit: a `using enum` stays (its text has the refused name), and another one of the
+/// enumeration, or a `using` of its enumerator, moves. The declarations differ, the
+/// introduced name is the same unit, and a unit has one side in the declared rule. The
+/// image is right and `not_verified`. It was not published before WP-625.
 #[test]
 fn wp625_limit_a_name_introduced_on_both_sides_is_reported() {
-    let setup = format!("{Q}\n{APART}namespace legacy {{ using enum Q<4>::E; }}");
     let block = "namespace legacy { using enum Q<DEPK()>::E; }";
-    for standard in ["c++20", "c++23"] {
-        let tag = format!("text-both-sides-{standard}");
-        let ran = text_run(&tag, (ORDINARY, standard), HELD, (&setup, block, "4"));
-        let lines = [
-            Q_MOVED,
-            "namespace acme { using enum Q<4>::E; }",
-            "namespace legacy { using enum ::acme::Q<DEPK()>::E; }",
-            UNRELATED_MOVED,
-            OTHER_MOVED,
-        ];
-        assert_eq!(ran.added(), lines, "{tag}");
-        assert_eq!(get_str(&ran.report, "verdict"), Some("not_verified"), "{tag}");
-        assert_eq!(stale(&ran.report), ["legacy::ea"], "{tag}");
+    for (form, moves) in [("enum", "using enum Q<4>::E;"), ("name", "using Q<4>::E::ea;")] {
+        let setup = format!("{Q}\n{APART}namespace legacy {{ {moves} }}");
+        let moved = format!("namespace acme {{ {moves} }}");
+        for standard in ["c++20", "c++23"] {
+            let tag = format!("text-both-sides-{form}-{standard}");
+            let ran = text_run(&tag, (ORDINARY, standard), HELD, (&setup, block, "4"));
+            let lines = [
+                Q_MOVED,
+                &moved,
+                "namespace legacy { using enum ::acme::Q<DEPK()>::E; }",
+                UNRELATED_MOVED,
+                OTHER_MOVED,
+            ];
+            assert_eq!(ran.added(), lines, "{tag}");
+            assert_eq!(get_str(&ran.report, "verdict"), Some("not_verified"), "{tag}");
+            assert_eq!(stale(&ran.report), ["legacy::ea"], "{tag}");
+        }
     }
 }
 
