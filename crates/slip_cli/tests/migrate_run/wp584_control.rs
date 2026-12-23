@@ -123,8 +123,8 @@ int main(){return FUN(0);}
 namespace legacy { struct S {}; int other(S) { return 1; } }
 ";
     let (summary, patch) = run("wp584-conversion", source, &[("c.cpp", USE)]);
-    assert_eq!(unpublished(&summary, &patch, "/m.cpp"), [("finding", false)]);
-    assert_eq!(steps(control(&summary)), ["accepted"]);
+    assert_eq!(unpublished(&summary, &patch, "/m.cpp"), [("finding", true)]);
+    assert_eq!(steps(control(&summary)), ["accepted", "withdrawn"]);
 }
 
 /// The only candidate is the original spelling, and the reader rejects it.
