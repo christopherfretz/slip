@@ -54,6 +54,15 @@ fn wp584_every_slot_and_every_reader_must_have_an_answer() {
     assert!(publishable(&none, &verdict, 0, 0));
 }
 
+/// The blame counts a refuted slot too. This rule does not lean on it.
+#[test]
+fn wp584_a_slot_without_a_confirmed_answer_is_not_published() {
+    for answer in [SiteAnswer::Refuted, SiteAnswer::Unobserved, SiteAnswer::Blinded] {
+        let result = MigrationReport { sites: vec![answer], ..checked() };
+        assert!(!allowed(&result), "{answer:?}");
+    }
+}
+
 #[test]
 fn wp463_kept_spelling_vetoes_confirmed_slots_and_names_the_cause() {
     let mut result = checked();
