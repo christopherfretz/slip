@@ -16,6 +16,7 @@
 //! in an `unverifiable` verdict, a shard without a verdict (the
 //! post-image does not parse), or the job's `Err`.
 
+mod expansions;
 mod pre_cache;
 
 use std::collections::{BTreeMap, HashSet};
@@ -112,6 +113,7 @@ type Compared = (Result<Comparison, CompareError>, Option<locate::Side>, PreImag
 /// 4's walk of the pre-image: its digests, with the unit lists of `G`, and
 /// what it says of each indeterminate key.
 struct PreImage {
+    body_answers: expansions::Answers,
     directives: Directives,
     digests: Digests,
     keys: Vec<outcome::KeyFacts>,
@@ -375,7 +377,21 @@ fn compare_live(
     // Step 3: the sums.
     let g = match at_sums(pre_digests, &post.digests) {
         AtSums::Equal if unmappable => return unverifiable_now(post, "unmappable_place"),
-        AtSums::Equal => return Ok((post, verified(pre.id, rules_id))),
+        AtSums::Equal => {
+            if let Some(t) = through.as_mut().filter(|t| t.body.needs_pre()) {
+                post.reparsed += 1;
+                let Some(answers) =
+                    t.body.equal_sums(observer, params, &pre, t.loaded.overlay())?
+                else {
+                    return unverifiable_now(
+                        post,
+                        "pre-image: macro expansion inputs no longer match the map",
+                    );
+                };
+                t.body.apply(answers, t.loaded.overlay(), &mut post.spellings)?;
+            }
+            return Ok((post, verified(pre.id, rules_id)));
+        }
         AtSums::Differing(g) => g,
     };
     if g.is_empty() {
@@ -422,14 +438,22 @@ fn compare_live(
         ns_used,
         &edits,
         &post_held,
+        through.as_ref().map(|t| (&t.body, t.loaded.overlay())),
         declared_sites,
         walk.ladders,
     )?;
     post.reparsed += 1;
-    let (comparison, pre_side, pre_image) = match parsed {
+    let (comparison, pre_side, mut pre_image) = match parsed {
         Ok(parsed) => parsed,
         Err(reason) => return unverifiable_now(post, &reason),
     };
+    if let Some(t) = &mut through {
+        t.body.apply(
+            std::mem::take(&mut pre_image.body_answers),
+            t.loaded.overlay(),
+            &mut post.spellings,
+        )?;
+    }
 
     // Step 5: the verdict from the comparison.
     let mut comparison = compared(comparison, observer)?;
@@ -974,6 +998,7 @@ fn step_1(
 /// What step 1's parse of an overlay image gives beside M1's: the blobs
 /// given, how the unit read each input (for guard O1) and section 26.
 struct Through<'o> {
+    body: expansions::BodyChecks,
     round: u64,
     loaded: &'o Loaded<'o>,
     read: Vec<Read>,
@@ -1111,7 +1136,12 @@ fn overlay_walk(
                             relax,
                             unit.pp_record(),
                             &mut rows.sides,
-                            (params.declared.created(), &mut rows.created),
+                            (
+                                params.declared.created(),
+                                &mut rows.created,
+                                // Only a later pass needs these.
+                                observation.is_some().then_some(&mut rows.renamed),
+                            ),
                         ),
                         None => digest_post(input, &options, kept, relax, unit.pp_record()),
                     };
@@ -1137,23 +1167,34 @@ fn overlay_walk(
                         );
                         // The members after the spellings, head by head:
                         // the numbering of `Overlay::obligation`.
+                        let body = if has_namespace_rule(&params.declared) {
+                            expansions::BodyChecks::capture(
+                                unit,
+                                input,
+                                &walk_inputs,
+                                &edits,
+                                &indices,
+                                &requirements,
+                            )
+                        } else {
+                            expansions::BodyChecks::default()
+                        };
                         res.extend(by_head.into_iter().flatten());
                         indices.extend(head_indices);
-                        Ok::<_, String>((res, indices))
+                        Ok::<_, String>((res, indices, body))
                     });
                     let exact = (!has_namespace_rule(&params.declared) && !edits.is_empty())
                         .then(|| exact_name_claims(unit, input, &edits, RelaxSide::Post));
-                    let spellings = checked
-                        .map(|c| {
-                            let (results, indices) = c?;
-                            spellings_section(
-                                &results,
-                                &indices,
-                                l.overlay().spellings.len() as u64,
-                            )
-                        })
-                        .transpose()?;
-                    let through = Through { round, loaded: l, read, spellings, exact };
+                    let (spellings, body) = match checked.transpose()? {
+                        Some((results, indices, mut body)) => {
+                            let slots = l.overlay().spellings.len() as u64;
+                            let section = spellings_section(&results, &indices, slots)?;
+                            body.remember(results, indices);
+                            (Some(section), body)
+                        }
+                        None => (None, expansions::BodyChecks::default()),
+                    };
+                    let through = Through { round, loaded: l, read, spellings, exact, body };
                     walk.judge(unit, input, output, Some(through))
                 });
                 (missing, Some(walked.flatten()))
@@ -1442,6 +1483,7 @@ fn pre_image(
     namespace_rule_used: bool,
     edits: &[MarkableEdit],
     post_held: &HashSet<u64>,
+    body: Option<(&expansions::BodyChecks, &Overlay)>,
     declared_sites: &crate::verify_sites::Sites,
     ladder: bool,
 ) -> Result<Result<Compared, String>, String> {
@@ -1475,6 +1517,9 @@ fn pre_image(
     let mut parse_opts = pre_image_parse_options(&params.declared, edits);
     parse_opts.overlay = &entries;
     parse_opts.decl_extents_only |= !declared_sites.pre.is_empty();
+    // Macro bodies are compared by `written::recorded` rows, which need both
+    // records of the original too (WP-549).
+    parse_opts.decl_extents_only |= body.is_some_and(|(checks, _)| checks.any());
     directive_recording(&mut parse_opts, ladder, Side::Pre)?;
     let parsed = pre_cache::run(
         store,
@@ -1549,7 +1594,11 @@ fn pre_image(
                     } else {
                         (HashSet::new(), 0)
                     };
-                    let claim_holds = |id: u64| post_held.contains(&id) && pre_held.contains(&id);
+                    let body_answers = body
+                        .map(|(claims, overlay)| claims.compare(unit, input, overlay))
+                        .unwrap_or_default();
+                    let claim_holds =
+                        |id: u64| expansions::holds(&body_answers, &pre_held, post_held, id);
                     let pre_alts =
                         out.digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
                     let rcx = RelaxedContext {
@@ -1601,6 +1650,7 @@ fn pre_image(
                         Err(_) => crate::verify_sites::PreSites::default(),
                     };
                     let image = PreImage {
+                        body_answers,
                         keys: key_facts(&out),
                         digests: out.digests,
                         nominations: out.nomination_keys,

@@ -1,0 +1,409 @@
+//! WP-610. More programs with one macro text for several readers. Each of
+//! them runs at C++17, C++20 and C++23, and returns the same value before and
+//! after ([`migrate_at`]).
+use super::wp463_ladders::{report, rows};
+use super::wp571_split::{Run, migrate_at, steps_change_files};
+use super::*;
+
+const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
+/// `EXPECT` also makes a string of its argument.
+const STR: &str = "#pragma once
+int check(const char *text, int value);
+#define EXPECT(V) check(#V, V)
+";
+const LIB: &str = "#include \"t.h\"
+int check(const char *text, int value) { return text[0] ? value : -1; }
+";
+const TWO: &str = "namespace legacy { namespace detail {
+inline int Take(int) { return 3; }
+inline int Take(long) { return 4; }
+} }
+#define EXPECT_TAKE(E) EXPECT(legacy::detail::Take(E))
+";
+/// An overload that is a better match for `short`, at the destination.
+const SHORT: &str =
+    "namespace acme { namespace detail { inline int Take(short) { return 9; } } }\n";
+/// The first reader of most programs. It takes `Take(int)`.
+const MAIN: &str = "int b(); int c(); int main() { return EXPECT_TAKE(1) * 10 + b() + c(); }\n";
+
+struct Program<'a> {
+    name: &'a str,
+    header: &'a str,
+    units: [&'a str; 3],
+    /// The macros that the published image has the new name in, in both
+    /// ladder modes. Without one, no mode publishes anything.
+    macros: &'a [&'a str],
+}
+
+const STAYS: &[&str] = &[];
+const MOVES: &[&str] = &["EXPECT_TAKE"];
+
+/// The macros that the patch writes again.
+fn macros(run: &Run) -> Vec<&str> {
+    let added = run.patch.lines().filter_map(|l| l.strip_prefix("+#define "));
+    added.map(|l| l.split('(').next().unwrap()).collect()
+}
+
+impl Program<'_> {
+    fn check(&self) {
+        let units = self.units.map(|u| format!("#include \"t.h\"\n{u}"));
+        let extra =
+            [("t.h", self.header), ("lib.cpp", LIB), ("b.cpp", &units[1]), ("c.cpp", &units[2])];
+        for standard in STANDARDS {
+            for (mode, stop) in
+                [("--judged-control", "rejected"), ("--site-ladders", "base_verified")]
+            {
+                let stop = if self.macros.is_empty() { stop } else { "refusal_free" };
+                let tag = format!("wp610-{}-{standard}{mode}", self.name);
+                let run = migrate_at(standard, &tag, &units[0], &extra, "", &[mode], None);
+                assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
+                assert_eq!(macros(&run), self.macros, "{tag}: {}", run.patch);
+                assert_eq!(run.patch.is_empty(), self.macros.is_empty(), "{tag}: {}", run.patch);
+            }
+        }
+    }
+}
+
+/// In one reader the same call selects `Take(int)` first and, after the
+/// declaration at the destination, another one.
+#[test]
+fn wp610_one_of_two_equal_calls_in_a_reader_gets_a_better_match() {
+    let b = format!(
+        "int first() {{ return EXPECT_TAKE(short(1)); }}\n{SHORT}\
+         int b() {{ return first() + EXPECT_TAKE(short(1)); }}\n"
+    );
+    Program {
+        name: "one-of-two",
+        header: &format!("{STR}{TWO}"),
+        units: [MAIN, &b, "int c() { return EXPECT_TAKE(1L); }\n"],
+        macros: STAYS,
+    }
+    .check();
+}
+
+/// The better match is in an operand that is not evaluated.
+#[test]
+fn wp610_a_better_match_in_an_operand_of_sizeof_counts() {
+    let b = format!(
+        "{SHORT}int b() {{ return sizeof(EXPECT_TAKE(short(1))) + \
+         sizeof(legacy::detail::Take(short(1))); }}\n"
+    );
+    let c = "template <class T> int d() {
+  if constexpr (sizeof(T) == 1) { return EXPECT_TAKE(1L); }
+  return 1;
+}
+int c() { return EXPECT_TAKE(1L) + d<char>() + d<int>(); }\n";
+    Program { name: "sizeof", header: &format!("{STR}{TWO}"), units: [MAIN, &b, c], macros: STAYS }
+        .check();
+}
+
+const TEMPLATES: &str = "namespace legacy { namespace detail {
+template <class T> inline int Take(T) { return 3; }
+template <class T> inline int Take(T *) { return 4; }
+} }
+#define EXPECT_TAKE(E) EXPECT(legacy::detail::Take(E))
+";
+
+/// One reader selects an explicit specialization, one the other template.
+#[test]
+fn wp610_a_reader_with_an_explicit_specialization() {
+    let c = "namespace legacy { namespace detail {
+template <> inline int Take<char>(char) { return 7; }
+} }
+int c() { return EXPECT_TAKE('a'); }\n";
+    let better = "namespace acme { namespace detail {
+template <class T> inline int Take(const T *) { return 9; }
+} }\n";
+    let b = "int b() { const int v = 1; return EXPECT_TAKE(&v); }\n";
+    for (name, b, macros) in
+        [("specialization", b, MOVES), ("better-template", &format!("{better}{b}"), STAYS)]
+    {
+        Program { name, header: &format!("{STR}{TEMPLATES}"), units: [MAIN, b, c], macros }.check();
+    }
+}
+
+const INNER: &str = "#define INNER(E) legacy::detail::Take(E)
+int b() { return OUTER(INNER(1)); }\n";
+const WRAPPERS: &str = "#define OUTER(E) EXPECT(E + 1)
+#define PLAIN(E) (E + 1)
+#define SECOND(E) EXPECT_TAKE(E)
+";
+
+/// An expansion through a second macro, or in the argument of one that
+/// makes no string.
+#[test]
+fn wp610_an_expansion_through_another_macro() {
+    for (name, b) in [
+        ("second", "int b() { return SECOND(1L) + SECOND(1); }\n"),
+        ("plain", "int b() { return PLAIN(EXPECT_TAKE(1L)) + PLAIN(SECOND(1)); }\n"),
+    ] {
+        Program {
+            name,
+            header: &format!("{STR}{TWO}{WRAPPERS}"),
+            units: [MAIN, b, "int c() { return EXPECT_TAKE(1L); }\n"],
+            macros: MOVES,
+        }
+        .check();
+    }
+}
+
+/// A KNOWN LIMIT, not wanted behaviour. `OUTER(EXPECT_TAKE(1))` makes a string
+/// of an argument that has a string of the moved name in it. Verify follows a
+/// name in a string to the place where it is written, but not through a second
+/// string, so the text of the outer one counts as changed. It is so with one
+/// function too. In `one-inner` the inner macro makes no string, and the
+/// names move.
+#[test]
+fn wp610_limit_an_expansion_in_a_stringised_argument_stays() {
+    let one = "namespace legacy { namespace detail { inline int Take(int) { return 3; } } }
+#define EXPECT_TAKE(E) EXPECT(legacy::detail::Take(E))\n";
+    let int = "int c() { return EXPECT_TAKE(2); }\n";
+    let deep = "int b(); int c();
+int main() { return EXPECT_TAKE(EXPECT_TAKE(1L)) * 10 + b() + c(); }\n";
+    for (name, declared, units, macros) in [
+        ("one-outer", one, [MAIN, "int b() { return OUTER(EXPECT_TAKE(1)); }\n", int], STAYS),
+        ("one-inner", one, [MAIN, INNER, int], &["INNER", "EXPECT_TAKE"][..]),
+        ("one-self", one, [MAIN, "int b() { return EXPECT_TAKE(EXPECT_TAKE(1)); }\n", int], STAYS),
+        (
+            "deep",
+            TWO,
+            [
+                deep,
+                "int b() { return OUTER(EXPECT_TAKE(1L)) + OUTER(SECOND(1)); }\n",
+                "int c() { return SECOND(OUTER(SECOND(1L))); }\n",
+            ],
+            STAYS,
+        ),
+    ] {
+        Program { name, header: &format!("{STR}{declared}{WRAPPERS}"), units, macros }.check();
+    }
+}
+
+/// The same with a better match for the inner call of one reader.
+#[test]
+fn wp610_a_nested_call_with_a_better_match() {
+    let b = format!("{SHORT}int b() {{ return OUTER(SECOND(1)) + OUTER(SECOND(short(1))); }}\n");
+    Program {
+        name: "nested-better",
+        header: &format!("{STR}{TWO}{WRAPPERS}"),
+        units: [MAIN, &b, "int c() { return SECOND(1L); }\n"],
+        macros: STAYS,
+    }
+    .check();
+}
+
+/// Around the expansions of two readers, namespaces called `acme` have other
+/// functions. The new text has to start at the global namespace.
+#[test]
+fn wp610_a_nested_namespace_with_the_name_of_the_destination() {
+    let shadow = |ty: &str| {
+        format!(
+            "namespace q {{ namespace acme {{ namespace detail {{
+inline int Take({ty}) {{ return 9; }}
+}} }}"
+        )
+    };
+    let b = format!(
+        "{}\nint in() {{ return EXPECT_TAKE(1); }} }}\nint b() {{ return q::in(); }}\n",
+        shadow("int")
+    );
+    let c = format!(
+        "namespace legacy {{ {}\nint in() {{ return EXPECT_TAKE(1L); }} }} }}
+int c() {{ return legacy::q::in(); }}\n",
+        shadow("long")
+    );
+    Program {
+        name: "shadow",
+        header: &format!("{STR}{TWO}"),
+        units: [MAIN, &b, &c],
+        macros: MOVES,
+    }
+    .check();
+}
+
+/// `SHOW` puts the text in a string and calls nothing.
+#[test]
+fn wp610_a_string_of_another_macro_without_the_call() {
+    let show = "#define TEXT(E) check(#E, 2)\n#define SHOW(E) TEXT(legacy::detail::Take(E))\n";
+    Program {
+        name: "show",
+        header: &format!("{STR}{TWO}{show}"),
+        units: [
+            MAIN,
+            "int b() { return SHOW(1L) + EXPECT_TAKE(1L); }\n",
+            "int c() { return EXPECT_TAKE(1L); }\n",
+        ],
+        macros: MOVES,
+    }
+    .check();
+}
+
+/// The call is in a template and its overload is known at the instantiation,
+/// where one reader has a better match.
+#[test]
+fn wp610_a_dependent_call_with_a_better_match() {
+    let template = "template <class T> int d(T v) { return EXPECT_TAKE(v); }\n";
+    let main =
+        format!("int b(); int c();\n{template}int main() {{ return d(1) * 10 + b() + c(); }}\n");
+    let b = format!("{SHORT}{template}int b() {{ return d(short(1)) + d(1L); }}\n");
+    let c = format!("{template}int c() {{ return d(1L); }}\n");
+    for (name, units) in [
+        ("dependent", [MAIN, &*b, "int c() { return EXPECT_TAKE(1L); }\n"]),
+        ("only-dependent", [&main, &b, &c]),
+    ] {
+        Program { name, header: &format!("{STR}{TWO}"), units, macros: STAYS }.check();
+    }
+}
+
+/// Each of two names in one text has overloads.
+#[test]
+fn wp610_two_names_in_one_text() {
+    let both = "#define BOTH(A, B) EXPECT(legacy::detail::Take(A) - legacy::detail::Take(B))\n";
+    let main = "int b(); int c(); int main() { return BOTH(1L, 1) * 10 + b() + c(); }\n";
+    let c = "int c() { return BOTH(1, 1) + BOTH(1L, 1L) + EXPECT_TAKE(1L); }\n";
+    let better = format!("{SHORT}int b() {{ return BOTH(1, short(1)) + 7; }}\n");
+    for (name, b, macros) in [
+        ("two-names", "int b() { return BOTH(1, 1L) + 5; }\n", &["EXPECT_TAKE", "BOTH"][..]),
+        ("two-names-better", &better, STAYS),
+    ] {
+        Program { name, header: &format!("{STR}{TWO}{both}"), units: [main, b, c], macros }.check();
+    }
+}
+
+/// The macro names the function without a qualifier, for callers in its
+/// namespace. They stay, so the name needs one: text is added, and it is the
+/// same for readers that select different overloads.
+#[test]
+fn wp610_a_qualifier_is_added_for_readers_of_different_overloads() {
+    let overloads = "namespace legacy {
+inline int Take(int) { return 3; }
+inline int Take(long) { return 4; }
+}
+#define EXPECT_TAKE(E) EXPECT(Take(E))
+";
+    let main = "#include \"t.h\"
+int b();
+namespace legacy { static int first() { return EXPECT_TAKE(1); } }
+int main() { return legacy::first() * 10 + b(); }\n";
+    let b = "#include \"t.h\"
+namespace legacy { static int second() { return EXPECT_TAKE(1L); } }
+int b() { return legacy::second(); }\n";
+    let header = format!("{STR}{overloads}");
+    let extra = [("t.h", &*header), ("lib.cpp", LIB), ("b.cpp", b)];
+    let stay = "stay legacy::first\nstay legacy::second\n";
+    for standard in STANDARDS {
+        for mode in ["--judged-control", "--site-ladders"] {
+            let tag = format!("wp610-qualifier-{standard}{mode}");
+            let run = migrate_at(standard, &tag, main, &extra, stay, &[mode], None);
+            assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+            let text = "\n+#define EXPECT_TAKE(E) EXPECT(::acme::Take(E))\n";
+            assert!(run.patch.contains(text), "{tag}: {}", run.patch);
+            assert_eq!(rows(report(&run.summary), "blame").len(), 1, "{tag}: one judgment");
+        }
+    }
+}
+
+/// No edit may touch the macro.
+#[test]
+fn wp610_a_macro_in_a_read_only_header_stays() {
+    let (overloads, own) = TWO.split_at(TWO.find("#define").unwrap());
+    let header = format!("{STR}{overloads}");
+    let unit = |rest: &str| format!("#include \"t.h\"\n#include \"dep/m.h\"\n{rest}");
+    let main = unit("int b(); int main() { return EXPECT_TAKE(1) * 10 + b(); }\n");
+    let b = unit("int b() { return EXPECT_TAKE(1L); }\n");
+    let extra = [("t.h", &*header), ("lib.cpp", LIB), ("b.cpp", &b), ("dep/m.h", own)];
+    for standard in STANDARDS {
+        for (mode, stop) in [("--judged-control", "rejected"), ("--site-ladders", "base_verified")]
+        {
+            let tag = format!("wp610-read-only-{standard}{mode}");
+            let run = migrate_at(standard, &tag, &main, &extra, "", &[mode], None);
+            assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
+            assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
+        }
+    }
+}
+
+/// A KNOWN LIMIT, not wanted behaviour (WP-701 is to lift it). Each reader
+/// has a header of its own with the one overload it calls. The new text is
+/// right for both, but the edit has the key of one of the two functions and
+/// the other reader does not declare that one. It is enough if both units
+/// include both headers.
+#[test]
+fn wp610_limit_each_reader_declares_its_own_overload() {
+    let header = format!("{STR}#define EXPECT_TAKE(E) EXPECT(legacy::detail::Take(E))\n");
+    let take = |ty, value| {
+        format!(
+            "#pragma once
+namespace legacy {{ namespace detail {{ inline int Take({ty}) {{ return {value}; }} }} }}\n"
+        )
+    };
+    let (a, b) = (take("int", 3), take("long", 4));
+    for (name, own, other) in
+        [("own", ["a.h", "a.h"], ["b.h", "b.h"]), ("own-both", ["a.h", "b.h"], ["a.h", "b.h"])]
+    {
+        let unit = |of: [&str; 2], rest: &str| {
+            let of = of.map(|h| format!("#include \"{h}\"\n")).concat();
+            format!("#include \"t.h\"\n{of}{rest}")
+        };
+        let main = unit(own, "int b(); int main() { return EXPECT_TAKE(1) * 10 + b(); }\n");
+        let second = unit(other, "int b() { return EXPECT_TAKE(1L); }\n");
+        let extra =
+            [("t.h", &*header), ("a.h", &a), ("b.h", &b), ("lib.cpp", LIB), ("b.cpp", &second)];
+        for standard in STANDARDS {
+            for (mode, stop) in
+                [("--judged-control", "rejected"), ("--site-ladders", "base_verified")]
+            {
+                let tag = format!("wp610-{name}-{standard}{mode}");
+                let run = migrate_at(standard, &tag, &main, &extra, "", &[mode], None);
+                if name == "own-both" {
+                    assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+                    assert_eq!(macros(&run), MOVES, "{tag}: {}", run.patch);
+                    continue;
+                }
+                assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
+                assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
+                if mode == "--judged-control" {
+                    let control = report(&run.summary).get("judged_control").unwrap();
+                    let [issue] = rows(control.get("unpublished").unwrap(), "issues") else {
+                        panic!("{tag}: {control:?}");
+                    };
+                    let what = ["cause", "why"].map(|key| get_str(issue, key).unwrap());
+                    assert_eq!(what, ["spelling", "denotes_other"], "{tag}: {issue:?}");
+                    assert!(get_str(issue, "file").unwrap().ends_with("/t.h"), "{tag}: {issue:?}");
+                }
+            }
+        }
+    }
+}
+
+/// An `#if` declares another function for each reader of one header function.
+/// No string has the text, and the name moves. With a string it stays:
+/// `wp610_limit_readers_of_one_text_with_other_kinds_of_entities_stay`.
+#[test]
+fn wp610_a_header_function_that_calls_another_overload_in_each_reader() {
+    let header = format!(
+        "{STR}namespace legacy {{ namespace detail {{
+#ifdef ALT
+inline int Take(long) {{ return 4; }}
+#else
+inline int Take(int) {{ return 3; }}
+#endif
+}} }}
+static int shared() {{ return legacy::detail::Take(1); }}\n"
+    );
+    let main = "#include \"t.h\"\nint b(); int main() { return shared() * 10 + b(); }\n";
+    let b = "#define ALT\n#include \"t.h\"\nint b() { return shared(); }\n";
+    let extra = [("t.h", &*header), ("lib.cpp", LIB), ("b.cpp", b)];
+    for standard in STANDARDS {
+        for mode in ["--judged-control", "--site-ladders"] {
+            let tag = format!("wp610-header-{standard}{mode}");
+            let run = migrate_at(standard, &tag, main, &extra, "", &[mode], None);
+            assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+            assert!(run.patch.contains("return ::acme::detail::Take(1);"), "{tag}: {}", run.patch);
+            // The first text is refuted for one reader, and the next step
+            // writes another one.
+            let steps = steps_change_files(&tag, &run.root, &run.summary);
+            assert_eq!(steps, usize::from(mode == "--judged-control"), "{tag}");
+        }
+    }
+}

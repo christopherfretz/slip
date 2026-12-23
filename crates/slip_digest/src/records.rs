@@ -120,6 +120,8 @@ fn record_options<'a>(
     }
 }
 
+type KeyPairs = BTreeSet<(Digest, Digest)>;
+
 /// Run the ordinary post-image digest. In a ladder judge only, retain the
 /// namespace of each declaration under the migration rule, using the same
 /// key, file scoping and namespace identities as the judge. A key seen on
@@ -132,13 +134,23 @@ pub fn digest_with_placement(
     relax: Option<crate::Relax<'_>>,
     placement: &mut std::collections::BTreeMap<Digest, bool>,
 ) -> Output {
-    digest_with_creations(input, options, kept, relax, None, placement, (&[], &mut BTreeSet::new()))
+    digest_with_creations(
+        input,
+        options,
+        kept,
+        relax,
+        None,
+        placement,
+        (&[], &mut BTreeSet::new(), None),
+    )
 }
 
 /// Join the declaration keys of this judgment to the unruled units of
 /// the next survey, through the very same post-image entities. A key
-/// without an entity cannot establish an identity across passes. `pp` is
-/// the unit's preprocessing record, as for [`crate::digest_post`].
+/// without an entity cannot establish an identity across passes. `renamed`
+/// takes the pair of unruled and ruled key of every unit whose two keys
+/// differ, and of every unit that has the key a moving one could get. `pp`
+/// is the unit's preprocessing record, as for [`crate::digest_post`].
 pub fn digest_with_creations(
     input: &Input<'_>,
     options: &Options<'_>,
@@ -146,19 +158,36 @@ pub fn digest_with_creations(
     relax: Option<crate::Relax<'_>>,
     pp: Option<&PpRecord>,
     placement: &mut std::collections::BTreeMap<Digest, bool>,
-    (created, links): (&[Digest], &mut BTreeSet<(Digest, Digest)>),
+    (created, links, mut renamed): (&[Digest], &mut KeyPairs, Option<&mut KeyPairs>),
 ) -> Output {
     walk::run_relaxed(input, options, kept, relax, pp, |w, written, output| {
         links.clear();
-        if !created.is_empty() {
+        if let Some(renamed) = &mut renamed {
+            renamed.clear();
+        }
+        if !created.is_empty() || renamed.is_some() {
             let mut raw = crate::query::Keys::new(input);
+            // The rules without their exceptions: they rename every unit at
+            // a key where a mover can arrive.
+            let every = crate::ReadOnly::NO_FILE;
+            let mut bare =
+                crate::query::Keys::with_rules(input, options.rules, every, &[], &[], &[]);
             for u in written {
+                let Some(entity) = u.entity.filter(|_| !is_part(u)) else { continue };
                 if created.binary_search(&u.key).is_ok()
-                    && !is_part(u)
-                    && let Some(entity) = u.entity
                     && let Ok(unit) = raw.unit_id(entity)
                 {
                     links.insert((u.key, unit));
+                }
+                if let Some(renamed) = &mut renamed
+                    && let Ok(key) = raw.key_id(entity)
+                    && (key != u.key || bare.key_id(entity) != Ok(key))
+                {
+                    renamed.insert((key, u.key));
+                    // A TU-local entity has a second key, by its file.
+                    if let (Some(before), Some(file)) = record_unit_id(w, u, false) {
+                        renamed.insert((slip_model::migrate::local_unit_key(&key, &file), before));
+                    }
                 }
             }
         }
@@ -1136,11 +1165,72 @@ mod tests {
                 None,
                 None,
                 &mut std::collections::BTreeMap::new(),
-                (&created, &mut links),
+                (&created, &mut links, None),
             );
             assert_eq!(links, [(owner, owner)].into());
         })
         .unwrap();
+    }
+
+    /// `Z` was in `acme` before `Arg` came there from `legacy`. Its key does
+    /// not change, and it is written because a unit of `legacy` could get it.
+    /// `other` has a key that no rule gives. `local` has two keys, and a pair
+    /// for each.
+    #[test]
+    fn wp610_a_unit_at_a_key_of_the_destination_is_written_with_the_renamed_ones() {
+        let files = [(
+            "main.cpp",
+            "namespace acme { struct Z {}; struct Arg {}; static void local(Arg) {} } \
+             struct other {};",
+        )];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++17",
+        };
+        slip_kiln::snippet::parse(&snippet, |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let path =
+                |f| p.path(f).map(|s: &str| format!("/{s}").into_bytes()).unwrap_or_default();
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
+            let named = |kind, parent, name: &str| Key {
+                kind,
+                parent,
+                name: Name::Identifier(name.as_bytes().to_vec()),
+                disc: None,
+            };
+            let space = |name| named(KeyKind::Namespace, Parent::Root, name).id();
+            let class = |parent, name| named(KeyKind::Class, parent, name).id();
+            let rules = RuleTable::new(vec![ns_rule("legacy", "acme")]).unwrap();
+            let [acme, legacy] = ["acme", "legacy"].map(|name| Parent::Unit(space(name)));
+            let existing = [class(acme, "Z")];
+            let opts = super::record_options(&rules, crate::ReadOnly::NO_FILE, &existing, &[], &[]);
+            let mut renamed = std::collections::BTreeSet::new();
+            super::digest_with_creations(
+                &input,
+                &opts,
+                &[],
+                None,
+                None,
+                &mut std::collections::BTreeMap::new(),
+                (&[], &mut std::collections::BTreeSet::new(), Some(&mut renamed)),
+            );
+            let pair = |post, pre, name| (class(post, name), class(pre, name));
+            assert!(renamed.contains(&pair(acme, acme, "Z")), "{renamed:?}");
+            assert!(renamed.contains(&pair(acme, legacy, "Arg")), "{renamed:?}");
+            let local = |key| slip_model::migrate::local_unit_key(key, b"/main.cpp");
+            let pairs = renamed.iter().filter(|(k, pre)| renamed.contains(&(local(k), local(pre))));
+            assert_eq!(pairs.count(), 1, "{renamed:?}");
+            let other = class(Parent::Root, "other");
+            assert!(renamed.iter().all(|&(post, pre)| post != other && pre != other));
+        })
+        .expect("the snippet parses");
     }
 
     // WP-144: the independent counterfactual oracle in `key_agreement`

@@ -4,6 +4,8 @@
 //! with no race against the coordinator and no switch in the shipped CLI.
 #![forbid(unsafe_code)]
 
+#[path = "../../../tests/common/built.rs"]
+mod built;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
@@ -147,10 +149,10 @@ impl Task for Probe {
     }
 }
 
-// WP-501. Two real banked passes and the final replay of the first
-// image. Only b.cpp's last placement observation varies. m.cpp's vote
+// WP-501. Two real banked passes and the last gate of the second image,
+// which the gate refused before WP-610. Only b.cpp's last placement observation varies. m.cpp's vote
 // for other() is untouched even when b.cpp loses its table entirely.
-const FINAL: u64 = START + 5;
+const FINAL: u64 = START + 4;
 
 impl Probe {
     fn final_placement(&self, job: &Job, shard: &Shard) {
@@ -255,7 +257,7 @@ fn check(mode: &str) {
     .unwrap();
     let gate = mode.starts_with("gate_");
     if gate {
-        fs::write(src.join("m.cpp"), "namespace acme { using S=int; }\nnamespace legacy { struct S; int other(){return 0;} }\nint main(){return legacy::other();}\n").unwrap();
+        fs::write(src.join("m.cpp"), "namespace acme { using S=int; }\nnamespace legacy { struct S; int other(){return 4;} }\nint main(){return legacy::other();}\n").unwrap();
         fs::write(src.join("b.cpp"), "namespace legacy { int spare; }\n").unwrap();
     }
     let units = ["m.cpp", "b.cpp"];
@@ -294,6 +296,8 @@ fn check(mode: &str) {
     let patch = fs::read_to_string(root.join("patch")).unwrap();
     if gate {
         assert_gate(mode, &result, &patch);
+        let image = result.get("overlay").unwrap().as_str().unwrap();
+        built::same_value(&root, image, &units, "program()", 44);
     } else {
         assert_outcome(mode, definition, &result, &patch);
     }
@@ -302,10 +306,8 @@ fn check(mode: &str) {
 fn assert_gate(mode: &str, result: &Value, patch: &str) {
     let [a, b] = rows(result, "passes") else { panic!("{result:?}") };
     assert_eq!(a.get("movers_gained").unwrap().as_u64(), Some(2));
-    // The replay below discards the second bank (WP-511).
-    assert_eq!(b.get("state").unwrap().as_str(), Some("stepped_back"));
-    let [replay] = rows(result, "replays") else { panic!("{result:?}") };
-    assert_eq!(replay.get("action").unwrap().as_str(), Some("step_back"));
+    assert_eq!([a, b].map(|p| p.get("state").unwrap().as_str()), [Some("banked"); 2]);
+    assert!(rows(result, "replays").is_empty());
     assert!(
         patch.contains("+namespace acme { int spare; }") && patch.contains("acme::other()"),
         "{patch}"
