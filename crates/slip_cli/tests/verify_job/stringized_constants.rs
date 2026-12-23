@@ -202,3 +202,6 @@ fn stringized_literal_declarations_and_dependent_operands() {
         }
     }
 }
+
+#[path = "zz_constant_clauses.rs"]
+mod zz_constant_clauses;
