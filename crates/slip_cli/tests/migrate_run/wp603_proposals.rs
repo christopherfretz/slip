@@ -291,6 +291,32 @@ int k() { return V.sum() * 2; }
         judged: 1,
         end: Published(&["::mason::cl::OptionEnumValue { #ENUMVAL, int(ENUMVAL), DESC }", "::mason::cl::OptionEnumValue { FLAGNAME, int(ENUMVAL), DESC }", "using namespace mason;", "using namespace mason;"]),
     },
+    Case {
+        name: "qualifier-only",
+        main: r#"#include "h.h"
+namespace llvm { int spare; }
+int f(int x) { switch (x) { CASE(first) return 1; } return 0; }
+int g(int);
+int main() { return f(0) + 2 * g(1); }
+"#,
+        extra: &[("dep/a.h", "#pragma once
+namespace llvm { namespace Intrinsic { enum Keeper { keep = 42 }; } }
+"), ("h.h", r#"#pragma once
+#include "dep/a.h"
+namespace llvm { namespace Intrinsic {
+#if 1
+enum ID { first, second };
+#endif
+} }
+using namespace llvm;
+#define CASE(x) case Intrinsic::x:
+"#), ("k.cpp", r#"#include "h.h"
+int g(int x) { switch (x) { CASE(second) return 1; } return 0; }
+"#)],
+        policy: "",
+        judged: 1,
+        end: Published(&["using namespace llvm; namespace mason { } using namespace ::mason;", "#define CASE(x) case ::mason::Intrinsic::x:"]),
+    },
 ];
 
 /// Another declaration takes the rooted name of a body.
@@ -1932,6 +1958,137 @@ int other() { return llvm::free_one(2); }
         judged: 2,
         end: Rejected(&["finding"]),
     },
+    Case {
+        name: "stringized-argument",
+        main: "#include <cstdio>
+namespace llvm { template <class T> int pick(T x) { return x; } }
+namespace other { template <class T> int pick(T x) { return 77; } }
+#define SHOW(c) (puts(#c), (c))
+namespace w { namespace mason = other; template <class T> int call(T x) { return SHOW(llvm::pick(x)); } }
+int main() { return w::call(1); }
+",
+        extra: &[],
+        policy: "",
+        judged: 1,
+        end: Rejected(&["diagnostic"]),
+    },
+    Case {
+        name: "body-writes-a-using-declaration",
+        main: r#"#include "h.h"
+using namespace llvm;
+UD;
+int main() { return S().f(); }
+"#,
+        extra: &[("h.h", "#pragma once
+namespace llvm { namespace detail {
+#if 1
+struct Q;
+#endif
+} }
+namespace llvm { namespace detail { struct S { int f() { return 3; } }; } }
+#define UD using llvm::detail::S
+")],
+        policy: "",
+        judged: 2,
+        end: Rejected(&["diagnostic"]),
+    },
+    Case {
+        name: "body-writes-an-operator-name",
+        main: r#"#include "h.h"
+using namespace llvm;
+int main() { return (llvm::detail::O{3}.*OPM(-))().n; }
+"#,
+        extra: &[("h.h", "#pragma once
+namespace llvm { namespace detail {
+#if 1
+struct Q;
+#endif
+} }
+namespace llvm { namespace detail { struct O { int n; O operator-() const { return O{n + 7}; } }; } }
+#define OPM(o) (&llvm::detail::O::operator o)
+")],
+        policy: "",
+        judged: 2,
+        end: Rejected(&["diagnostic"]),
+    },
+    Case {
+        name: "body-writes-the-qualifier-of-a-dependent-name",
+        main: r#"#include "h.h"
+template <class T> int f(T t) { return REF(Tr)<T>::v(); }
+int main() { return f(1); }
+"#,
+        extra: &[("dep/a.h", "#pragma once
+namespace llvm { namespace detail { enum Keeper { keep = 42 }; } }
+"), ("h.h", r#"#pragma once
+#include "dep/a.h"
+namespace llvm { namespace detail {
+#if 1
+struct Q;
+#endif
+} }
+namespace llvm { namespace detail { template <class T> struct Tr { static int v() { return 4; } }; } }
+using namespace llvm;
+#define REF(X) detail::X
+"#)],
+        policy: "",
+        judged: 1,
+        end: Rejected(&["diagnostic"]),
+    },
+    Case {
+        name: "macro-names-the-inner-namespace",
+        main: r#"#include "h.h"
+using namespace llvm;
+int main() { return TAKE(3); }
+"#,
+        extra: &[("h.h", "#pragma once
+#define DET detail
+namespace llvm { namespace DET { inline int Take(long e) { return int(e); } } }
+#define TAKE(E) llvm::detail::Take(E)
+")],
+        policy: "",
+        judged: 2,
+        end: Rejected(&["diagnostic"]),
+    },
+    Case {
+        name: "macro-opens-the-inner-namespace",
+        main: r#"#include "h.h"
+int main() { return REF(Take)(3); }
+"#,
+        extra: &[("dep/a.h", "#pragma once
+namespace llvm { namespace detail { enum Keeper { keep = 42 }; } }
+"), ("h.h", r#"#pragma once
+#include "dep/a.h"
+#define BEGIN namespace detail {
+#define END }
+namespace llvm { BEGIN
+inline int Take(long e) { return int(e); }
+END }
+using namespace llvm;
+#define REF(X) detail::X
+"#)],
+        policy: "",
+        judged: 1,
+        end: Rejected(&["diagnostic"]),
+    },
+    Case {
+        name: "body-leaves-out-an-inline-namespace",
+        main: r#"#include "h.h"
+using namespace llvm;
+int main() { return TAKE(3); }
+"#,
+        extra: &[("h.h", "#pragma once
+namespace llvm { inline namespace detail {
+#if 1
+struct Q;
+#endif
+inline int Take(long e) { return int(e); }
+} }
+#define TAKE(E) llvm::Take(E)
+")],
+        policy: "",
+        judged: 2,
+        end: Rejected(&["diagnostic"]),
+    },
 ];
 
 #[test]
@@ -1987,6 +2144,40 @@ fn wp603_tries_a_directives_original_text_last() {
 #[test]
 fn wp603_rejects_a_directive_whose_original_text_finds_another_namespace() {
     check("directive-taken", DIRECTIVE_TAKEN);
+}
+
+/// The site of `name` in `file`: its spelling is refused, and it has this
+/// many candidates.
+fn refused_site(run: &Run, (file, text): (&str, &str), name: &str, candidates: u64) {
+    let at = text.rfind(name).unwrap() as u64;
+    let sites = rows(report(&run.summary), "sites");
+    let site = sites
+        .iter()
+        .find(|s| get_str(s, "path").unwrap().ends_with(file) && get_u64(s, "lo") == Some(at))
+        .unwrap();
+    assert_eq!(rows(site, "classes"), [Value::Str("spell_rejected".into())]);
+    assert_eq!(get_u64(site, "candidates"), Some(candidates));
+}
+
+/// The new name would join the colon before it to `:::`.
+#[test]
+fn wp603_a_body_name_that_would_join_a_colon_is_not_tried() {
+    let Case { name, main, extra, policy, .. } =
+        case(WRITES_IMPORT, "body-token-would-join-a-colon");
+    let run = migrate(&format!("wp603-no-candidate-{name}"), main, extra, policy, JUDGED, None);
+    refused_site(&run, extra[0], "llvm::detail::Take", 0);
+}
+
+/// A dependent name outside a macro has the two candidates it had before.
+#[test]
+fn wp603_a_dependent_name_outside_a_macro_gets_no_new_candidate() {
+    let main = "namespace llvm { template <class T> int pick(T x) { return x; } }
+template <class T> int call(T x) { return llvm::pick(x); }
+int main() { return call(3); }
+";
+    let run = migrate("wp603-dependent-in-the-file", main, &[], "", JUDGED, None);
+    assert_eq!(run.stop(), "refusal_free");
+    refused_site(&run, ("m.cpp", main), "llvm::pick", 2);
 }
 
 #[test]
