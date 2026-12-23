@@ -5352,17 +5352,23 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   local class, has no nominee unit when its unit's stream does not meet it
   (`digest-kinds.md` §11.12). Verify answers `not_verified` for the right image
   and for one whose directive names another namespace, and no finding is on the
-  directive. The publication gate rejects neither `indeterminate` rows nor
-  `derived_changed`, so site ladders publish the wrong image. When the closure
-  is called through the type, the program can return another value.
-  (`known_wrong_a_directive_in_some_closures_is_not_told_from_the_right_one`,
-  `known_wrong_a_directive_in_a_closure_of_a_type_is_published`,
-  `known_wrong_a_directive_in_a_closure_measured_by_a_type_is_published`.)
+  directive. When the closure is called through the type, the wrong image can
+  return another value. The gate on findings rejects neither `indeterminate`
+  rows nor `derived_changed`.
 
   Two assertions of one namespace that differ at most inside their lambdas have
-  one key for both. Their nominee units collide and are `indeterminate`, and
-  site ladders publish the wrong image in the same way.
-  (`known_wrong_a_directive_in_a_repeated_assertion_is_published`.)
+  one key for both. Their nominee units collide and are `indeterminate`, in the
+  right image as in the wrong one.
+  (`known_wrong_a_directive_in_some_closures_is_not_told_from_the_right_one`, for
+  both.)
+
+  Site ladders publish none of these images, because a ladder run publishes
+  nothing when verify does not accept a reader (WP-571). That is not a finding:
+  the right images are withheld for the same reason, a known loss, and nothing
+  names the directive.
+  (`a_directive_in_a_closure_of_a_type_is_withheld_right_or_wrong`,
+  `a_directive_in_a_closure_measured_by_a_type_is_withheld_right_or_wrong`,
+  `a_directive_in_a_repeated_assertion_is_withheld_right_or_wrong`.)
 
   A member using-declaration of a local class is compared by its shadow units.
   In a lambda the shadows are no units, and nothing else holds what the
@@ -5376,8 +5382,11 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   of its local types does not find the closure in it (`undeclared_local`,
   `digest.md` §4.3). So the function and its nominee unit are `indeterminate`,
   and the right image is `not_verified`. Before WP-602 nothing was written and
-  the right image was `verified`, as was the wrong one.
-  (`a_lambda_in_a_dependent_qualifier_leaves_the_function_indeterminate`.)
+  the right image was `verified`, as was the wrong one. The ordinary mode still
+  publishes the right image; site ladders withhold it, because verify does not
+  accept the reader (WP-571).
+  (`a_lambda_in_a_dependent_qualifier_leaves_the_function_indeterminate`,
+  `lost_move_a_lambda_in_a_dependent_qualifier_is_published_by_the_ordinary_mode_alone`.)
 
 - **Which namespaces declare an entity with C language linkage** (WP-220
   fix round 4, design 220r2 §1). A C-linkage entity is a member of every

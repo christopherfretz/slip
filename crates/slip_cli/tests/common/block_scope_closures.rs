@@ -4,6 +4,8 @@
 //! `llvm::w` holds another `msys`. The migration tests and the tests of hand
 //! images share them.
 
+#![allow(dead_code, reason = "each test file uses a part")]
+
 pub struct Program {
     pub tag: String,
     pub text: String,

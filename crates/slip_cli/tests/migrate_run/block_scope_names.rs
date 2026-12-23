@@ -143,11 +143,6 @@ impl Ran {
 
     /// The exit code of a separate verify of the run's image.
     fn verified(&self) -> i32 {
-        self.verify().0
-    }
-
-    /// A separate verify of the run's image: its exit code and its report.
-    fn verify(&self) -> (i32, Value) {
         let mut args = os(&["parse", "-j", "1"]);
         for (flag, path) in
             [("--db", "src/compile_commands.json"), ("--owned", "src"), ("--store", "verify-store")]
@@ -167,27 +162,11 @@ impl Ran {
             }
             assert_eq!(to.publish_object(Object::Overlay, &bytes).unwrap(), id);
         }
-        verify(&self.root, plan, id)
+        verify(&self.root, plan, id).0
     }
 
-    /// Asserts that the run published `m.cpp` with `using namespace msys;`,
-    /// which is `llvm::w::msys`, and that verify does not accept the image. The
-    /// findings that are not indeterminate are exactly `rows`.
-    fn assert_wrong_directive(&self, tag: &str, rows: &[(&str, &str)]) {
-        assert!(self.published(), "{tag}");
-        let image = self.image("m.cpp");
-        assert!(image.contains("using namespace msys;"), "{tag}: {image}");
-        let (code, report) = self.verify();
-        assert_eq!(code, 1, "{tag}");
-        let groups = report.get("findings").unwrap().get("groups").unwrap().as_array().unwrap();
-        let all: Vec<_> = groups
-            .iter()
-            .map(|g| (get_str(g, "kind").unwrap(), get_str(g, "name").unwrap()))
-            .collect();
-        assert!(!all.is_empty(), "{tag}");
-        let open = |kind: &str| matches!(kind, "indeterminate" | "derived_indeterminate");
-        let seen: Vec<_> = all.iter().copied().filter(|(kind, _)| !open(kind)).collect();
-        assert_eq!(seen, rows, "{tag}: {all:?}");
+    fn stop(&self) -> &str {
+        get_str(&self.summary, "stop_reason").unwrap()
     }
 
     /// Nothing moved: there is no image, or it is the program as it was.
@@ -501,65 +480,105 @@ fn known_wrong_a_directive_left_at_the_old_namespace_rebinds_a_defaulted_compari
     }
 }
 
-/// KNOWN WRONG RESULTS of site ladders, not wanted behaviour
-/// (`spec/verify.md` §8, WP-602). The directive stands in a closure that only
-/// a type at namespace scope holds, or the base or a member of a local class.
-/// No stream that decides meets it, and it has no nominee unit. The closure is
-/// called through the type, so the image returns 50. Verify does not accept
-/// it, and the publication gate rejects neither the `indeterminate` rows nor,
-/// where there is one, `derived_changed` of the namespace's operand unit. Site
-/// ladders published all eight before WP-602 too, and the ordinary mode none.
+/// A directive in a closure that only a type at namespace scope holds, or the
+/// base or a member of a local class. Verify does not tell the wrong image from
+/// the right one, which is a known wrong result
+/// (`known_wrong_a_directive_in_some_closures_is_not_told_from_the_right_one` in
+/// `verify_wrong_images`). Nothing says that the directive names another
+/// namespace: site ladders withhold both images because verify accepts neither
+/// reader (WP-571). They published all eight wrong images, which return 50,
+/// before that. The ordinary mode publishes none of them.
 #[test]
-fn known_wrong_a_directive_in_a_closure_of_a_type_is_published() {
+fn a_directive_in_a_closure_of_a_type_is_withheld_right_or_wrong() {
     let programs = closures::of_a_type();
     assert_eq!(programs.len(), 8);
-    programs.iter().for_each(published_wrong);
+    programs.iter().for_each(withheld);
 }
 
-/// KNOWN WRONG RESULTS of site ladders, as in the test above. No value
-/// depends on the directive here; it still names another namespace.
+/// As in the test above. No value depends on the directive here.
 #[test]
-fn known_wrong_a_directive_in_a_closure_measured_by_a_type_is_published() {
+fn a_directive_in_a_closure_measured_by_a_type_is_withheld_right_or_wrong() {
     let programs = closures::measured();
     assert_eq!(programs.len(), 7);
-    programs.iter().for_each(published_wrong);
+    programs.iter().for_each(withheld);
 }
 
-/// KNOWN WRONG RESULTS of site ladders (`spec/verify.md` §8, WP-602). Two
-/// assertions of one namespace that differ at most inside their lambdas have
-/// one key for both. Their nominee units have one key too and count as a
-/// collision, so the finding of the directive is `indeterminate`. An assertion
-/// whose text differs outside the lambda has a key of its own, and the wrong
-/// image is not published.
+/// As in the test above, for two assertions of one namespace that have one key
+/// for both. An assertion whose text differs outside the lambda has a key of
+/// its own: the wrong image has a finding, and the ladders withdraw the edit.
 #[test]
-fn known_wrong_a_directive_in_a_repeated_assertion_is_published() {
+fn a_directive_in_a_repeated_assertion_is_withheld_right_or_wrong() {
     let [equal, other_lambda, other_text] = closures::assertions();
-    published_wrong(&equal);
-    published_wrong(&other_lambda);
+    withheld(&equal);
+    withheld(&other_lambda);
     let files = [("m.cpp", other_text.text.as_str())];
     for standard in other_text.standards {
         for ladders in MODES {
-            run_in(standard, 7, &other_text.tag, LL, &files, None, ladders)
-                .assert_unmoved(&files, &other_text.tag);
+            let ran = run_in(standard, 7, &other_text.tag, LL, &files, None, ladders);
+            ran.assert_unmoved(&files, &other_text.tag);
+            assert_ne!(ran.stop(), "reader_not_accepted");
         }
     }
 }
 
-/// Site ladders publish `program` with a directive that names
-/// `llvm::w::msys`; the ordinary mode publishes nothing. Where the source
-/// writes `using namespace llvm::sys;`, site ladders publish the right image.
-fn published_wrong(program: &closures::Program) {
-    let (tag, files) = (&program.tag, [("m.cpp", program.text.as_str())]);
-    let rows: &[_] =
-        if program.operands { &[("derived_changed", "llvm::w::<operands>")] } else { &[] };
+/// Site ladders publish nothing for `program`, where the edit would leave the
+/// directive naming `llvm::w::msys`, and nothing for the same program with
+/// `using namespace llvm::sys;`, whose image would be right. The second is a
+/// known loss.
+fn withheld(program: &closures::Program) {
+    let rooted = program.directive("llvm::sys");
+    for (tag, text) in
+        [(program.tag.clone(), &program.text), (format!("{}-rooted", program.tag), &rooted)]
+    {
+        let files = [("m.cpp", text.as_str())];
+        for standard in program.standards {
+            let ran = run_in(standard, 7, &tag, LL, &files, None, true);
+            assert!(!ran.published(), "{tag} {standard}");
+            assert_eq!(ran.stop(), "reader_not_accepted", "{tag} {standard}");
+        }
+    }
+    let files = [("m.cpp", program.text.as_str())];
     for standard in program.standards {
-        run_in(standard, 7, tag, LL, &files, None, false).assert_unmoved(&files, tag);
-        let ran = run_in(standard, program.wrong, tag, LL, &files, None, true);
-        ran.assert_wrong_directive(tag, rows);
-        let (tag, rooted) = (format!("{tag}-rooted"), program.directive("llvm::sys"));
-        let ran = run_in(standard, 7, &tag, LL, &[("m.cpp", &rooted)], None, true);
-        assert!(ran.image("m.cpp").contains("using namespace llvm::msys;"), "{tag}");
-        assert_eq!(ran.verified(), 1, "{tag}");
+        run_in(standard, 7, &program.tag, LL, &files, None, false)
+            .assert_unmoved(&files, &program.tag);
+    }
+}
+
+/// A loss against the runs before WP-602 (`spec/verify.md` §8): the function
+/// is indeterminate because its numbering does not find a closure in a
+/// dependent qualifier. The right image is not verified, and site ladders
+/// withhold it. The ordinary mode still publishes it.
+#[test]
+fn lost_move_a_lambda_in_a_dependent_qualifier_is_published_by_the_ordinary_mode_alone() {
+    let program = |argument: &str| {
+        format!(
+            "namespace llvm {{\nnamespace sys {{ template<class T, int> struct V \
+             {{ static constexpr int m = 1; }}; int f(); }}\nnamespace w {{\n\
+             template<class T> int g() {{ using sys::V<T, {argument}>::m; return 7; }}\n}}\n}}\n\
+             int main() {{ return 7; }}\n"
+        )
+    };
+    for (tag, argument, verified) in [("lambda", "[] { return 1; }()", 1), ("plain", "1", 0)] {
+        let source = program(argument);
+        let files = [("m.cpp", source.as_str())];
+        let tag = format!("dependent-qualifier-{tag}");
+        // A lambda in a template argument is C++20's.
+        for standard in ["c++20", "c++23"] {
+            for ladders in MODES {
+                let ran = run_in(standard, 7, &tag, LL, &files, None, ladders);
+                if ladders && verified != 0 {
+                    assert!(!ran.published(), "{tag}");
+                    assert_eq!(ran.stop(), "reader_not_accepted", "{tag}");
+                } else {
+                    let image = ran.image("m.cpp");
+                    assert!(
+                        image.contains(&format!("using msys::V<T, {argument}>::m;")),
+                        "{image}"
+                    );
+                    assert_eq!(ran.verified(), verified, "{tag}");
+                }
+            }
+        }
     }
 }
 
