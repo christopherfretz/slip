@@ -17,8 +17,19 @@ struct Judged {
 /// Runs the judged control. Sources and published image are built with
 /// Clang, and both programs have to return 7.
 fn judge(tag: &str, standard: &str, main: &str, extra: &[(&str, &str)]) -> Judged {
+    judge_with_policy(tag, standard, main, extra, "")
+}
+
+fn judge_with_policy(
+    tag: &str,
+    standard: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+) -> Judged {
     let root = test_root(&format!("wp584-{tag}-{standard}"));
-    let summary = run_with_standard(&root, "40", main, "", extra, &["--judged-control"], standard);
+    let options = &["--judged-control"];
+    let summary = run_with_standard(&root, "40", main, policy, extra, options, standard);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     let units = extra
         .iter()
@@ -197,6 +208,46 @@ fn wp584_limit_an_alias_of_the_moving_namespace_rejects_the_run() {
             let row = ("diagnostic", "expected namespace name");
             assert_eq!(run.rejected(), BTreeMap::from([("m.cpp", vec![row])]), "{name} {standard}");
             assert_eq!(get_u64(run.control(), "judgments"), Some(1));
+        }
+    }
+}
+
+/// `h(A)` stays, by the policy or because the second half of its macro is
+/// also made a string. `A` and the generic `h` move, so the call no longer
+/// finds `h(A)`. The image builds and returns 50, and nothing is published.
+#[test]
+fn wp584_a_moved_type_that_loses_its_kept_overload_is_not_published() {
+    let start = "#define WRAP(...) __VA_ARGS__ extern const char *const s = #__VA_ARGS__;
+namespace legacy { struct A { int x; }; }
+namespace legacy { template <class T> int h(T) { return 50; } }
+";
+    let end = "template <class T> int c(T a) { return h(a); }
+int main() { return c(legacy::A{1}); }
+";
+    let plain = "namespace legacy { int h(A) { return 7; } }\n";
+    let string = "#define BOTH namespace legacy { int h(A); } \
+                  WRAP(namespace legacy { int h(A) { return 7; } })\nBOTH\n";
+    for standard in STANDARDS {
+        for (name, overload, policy) in [
+            ("overload-policy", plain, "stay legacy::h(legacy::A)\n"),
+            ("overload-string", string, ""),
+            ("overload-moves", plain, ""),
+        ] {
+            let main = format!("{start}{overload}{end}");
+            let run = judge_with_policy(name, standard, &main, &[], policy);
+            if name == "overload-moves" {
+                run.published();
+                continue;
+            }
+            let row = ("unverified", "DerivedChanged");
+            assert_eq!(run.rejected(), BTreeMap::from([("m.cpp", vec![row])]), "{name} {standard}");
+            let image = judged_image(&run.root, &run.summary);
+            let mut clang = oracle::oracle().link();
+            clang.arg(format!("-std={standard}")).arg("-w").arg(image.join("m.cpp"));
+            let out = clang.arg("-o").arg(run.root.join("prog")).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            let code = proc::program(run.root.join("prog")).status().unwrap().code();
+            assert_eq!(code, Some(50), "{name} {standard}");
         }
     }
 }
