@@ -660,18 +660,27 @@ fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
 /// (WP-579). Kiln's verdict can still keep it as written.
 fn checked(ask: &Ask<'_>, candidate: JudgeSpelling) -> Result<JudgeSpelling, Why> {
     let Spelled::Replace(r) = &candidate.spelling else { return Ok(candidate) };
-    let ast = ask.unit.ast();
-    if declares_unqualified(ast, ask.terminal) {
-        return Err(if function_or_variable_declarator(ast, ask.terminal) {
-            Reason::DeclaratorPlacementUnknown.into()
-        } else {
-            Reason::TagDeclares.into()
-        });
+    if let Some(reason) = head_refusal(ask.unit.ast(), ask.terminal) {
+        return Err(reason.into());
     }
     if !spliced(ask, r) {
         return Err(R::SpliceJoinsTokens.into());
     }
     Ok(candidate)
+}
+
+/// Why a name that declares its entity unqualified has no replacement: the
+/// reason a declarator or a tag is refused with elsewhere. A friend function
+/// defined where it is declared has a tag's role in Kiln's rows, and a tag's
+/// reason. `None` for every other name.
+fn head_refusal(ast: &Ast, id: WrittenRefId) -> Option<Reason> {
+    declares_unqualified(ast, id).then(|| {
+        if function_or_variable_declarator(ast, id) {
+            Reason::DeclaratorPlacementUnknown
+        } else {
+            Reason::TagDeclares
+        }
+    })
 }
 
 /// Whether `pieces`, written over the claim site, leave every token where
@@ -3249,9 +3258,13 @@ mod declaring_tests {
     use super::*;
     use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 
+    const TAG: Option<Reason> = Some(Reason::TagDeclares);
+    const DECLARATOR: Option<Reason> = Some(Reason::DeclaratorPlacementUnknown);
+
     /// The role, whether the name is unqualified, whether a declaration is
-    /// written there, and the answer. `None` when the name has no row.
-    fn row(marked: &str) -> Option<(RefRole, bool, bool, bool)> {
+    /// written there, and the reason it takes no qualifier. `None` when the
+    /// name has no row.
+    fn row(marked: &str) -> Option<(RefRole, bool, bool, Option<Reason>)> {
         let at = marked.find('@').unwrap();
         let source = marked.replacen('@', "", 1);
         assert!(!source.contains('@'), "{marked}");
@@ -3271,7 +3284,7 @@ mod declaring_tests {
                     r.role,
                     r.qualifier.link() == QualLink::None,
                     refs.declared(id).is_some(),
-                    declares_unqualified(parsed.ast, id),
+                    head_refusal(parsed.ast, id),
                 )
             });
             assert!(found.next().is_none(), "{marked}");
@@ -3289,38 +3302,55 @@ mod declaring_tests {
             "namespace n { enum E : int; enum @E : int { a }; }",
             "namespace n { enum class E; enum class @E { a }; }",
             "namespace n { template<class T> struct V; template<class T> struct @V { }; }",
+            "#define HEAD(x) class x\nnamespace n { class S; HEAD(@S) { }; }",
+        ] {
+            assert_eq!(row(source), Some((RefRole::Redecl, true, true, TAG)), "{source}");
+        }
+        for source in [
             "namespace n { int f(); int @f() { return 1; } }",
             "namespace n { extern int x; int @x = 1; }",
             "namespace n { template<class T> int f(T); template<class T> int @f(T) { return 1; } }",
-            "#define HEAD(x) class x\nnamespace n { class S; HEAD(@S) { }; }",
         ] {
-            assert_eq!(row(source), Some((RefRole::Redecl, true, true, true)), "{source}");
+            assert_eq!(row(source), Some((RefRole::Redecl, true, true, DECLARATOR)), "{source}");
         }
         for source in [
             "namespace n { class S; class @S; }",
             "namespace n { enum E : int; enum @E : int; }",
             "namespace n { template<class T> struct V; template<class T> struct @V; }",
-            // A friend defined where it is declared.
+        ] {
+            assert_eq!(row(source), Some((RefRole::Elaborated, true, true, TAG)), "{source}");
+        }
+        // A friend defined where it is declared.
+        for source in [
             "namespace n { int f(); class K { friend int @f() { return 1; } }; }",
             "namespace n { class K; int f(K); class K { friend inline int @f(K) { return 1; } }; }",
             "namespace n { template<class T> int f(T); class K { template<class T> friend int @f(T) { return 1; } }; }",
         ] {
-            assert_eq!(row(source), Some((RefRole::Elaborated, true, true, true)), "{source}");
+            assert_eq!(row(source), Some((RefRole::Elaborated, true, true, TAG)), "{source}");
         }
         for source in [
             "namespace n { template<class T> struct V { }; template<> struct @V<int> { }; }",
             "namespace n { template<class T> struct V { }; template<class T> struct @V<T *> { }; }",
             "namespace n { template<class T> struct V { }; template struct @V<int>; }",
-            "namespace n { template<class T> int f(T) { return 1; } template<> int @f<int>(int) { return 2; } }",
         ] {
-            assert_eq!(row(source), Some((RefRole::SpecTarget, true, true, true)), "{source}");
+            assert_eq!(row(source), Some((RefRole::SpecTarget, true, true, TAG)), "{source}");
+        }
+        for source in [
+            "namespace n { template<class T> int f(T) { return 1; } template<> int @f<int>(int) { return 2; } }",
+            "namespace n { template<class T> int v = 0; template<> int @v<int> = 1; }",
+        ] {
+            assert_eq!(
+                row(source),
+                Some((RefRole::SpecTarget, true, true, DECLARATOR)),
+                "{source}"
+            );
         }
     }
 
     #[test]
     fn a_name_which_can_need_a_qualifier_is_not_a_declaring_head() {
         let no = |source, role, unqualified, declared| {
-            assert_eq!(row(source), Some((role, unqualified, declared, false)), "{source}");
+            assert_eq!(row(source), Some((role, unqualified, declared, None)), "{source}");
         };
         // Uses.
         no("namespace n { class S; class @S *p; }", RefRole::Type, true, false);
@@ -3382,7 +3412,7 @@ mod declaring_tests {
                 RefRole::SpecTarget,
             ),
         ] {
-            assert_eq!(row(source), Some((role, false, true, false)), "{source}");
+            assert_eq!(row(source), Some((role, false, true, None)), "{source}");
         }
     }
 
