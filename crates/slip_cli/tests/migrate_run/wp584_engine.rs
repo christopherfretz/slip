@@ -74,15 +74,20 @@ fn values(standard: &str, run: &Run, overlay: &str, sources: i32, image: i32) {
 
 /// `slip verify`, run by hand on the published image.
 fn verified(run: &Run) {
+    verified_at(&run.root, &run.summary);
+}
+
+/// The same for a run with `--declared <root>/declared.decl`.
+pub(super) fn verified_at(root: &Path, summary: &Value) {
     let path = |p: PathBuf| p.into_os_string().into_string().unwrap();
-    let src = run.root.join("src");
-    let (store, db) = (path(run.root.join("store")), path(src.join("compile_commands.json")));
+    let src = root.join("src");
+    let (store, db) = (path(root.join("store")), path(src.join("compile_commands.json")));
     let parse = ["parse", "-j", "1", "--db", &db, "--store", &store, "--owned", &path(src)];
     let (code, out, err) = run_slip_env(&os(&parse), None);
     assert_eq!(code, 0, "{out}\n{err}");
     let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap();
-    let overlay = get_str(&run.summary, "overlay").unwrap();
-    let declared = path(run.root.join("declared.decl"));
+    let overlay = get_str(summary, "overlay").unwrap();
+    let declared = path(root.join("declared.decl"));
     let mut verify = os(&["verify", "--round", "1", "-j", "1", "--plan", plan]);
     verify.extend(os(&["--overlay", overlay, "--store", &store, "--declared", &declared]));
     let (code, out, err) = run_slip_env(&verify, None);
