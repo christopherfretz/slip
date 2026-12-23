@@ -8,6 +8,9 @@
 
 use super::*;
 
+#[path = "wp631_constants.rs"]
+mod constants;
+
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const LADDERS: &[&str] = &["--site-ladders", "--judge-rounds", "10"];
 

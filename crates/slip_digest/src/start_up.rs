@@ -20,7 +20,7 @@
 //!   can do that ([basic.start.static]/3). Such a variable counts, so a unit
 //!   can have a finding although nothing runs.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use slip_kiln::kiln::ast::AttrId;
 use slip_kiln::kiln::ast::attr::AttrKind;
@@ -71,6 +71,20 @@ pub struct Variable {
     /// Its key as it is, and with the run's rule applied. A name in either
     /// namespace has the same second key. `None`: it has no key.
     keys: Option<[Digest; 2]>,
+    /// The template or the member of one that Kiln instantiated it from, by
+    /// its qualified name and its mapped key.
+    pattern: Option<(String, Option<Digest>)>,
+}
+
+impl Variable {
+    /// The entity that a person names it by: the pattern of an instantiated
+    /// one, else itself. The key is the same before and after the move.
+    pub fn entity(&self) -> (&str, Option<Digest>) {
+        match &self.pattern {
+            Some((name, key)) => (name, *key),
+            None => (&self.name, self.keys.map(|k| k[1])),
+        }
+    }
 }
 
 /// What one image of a unit starts.
@@ -130,6 +144,13 @@ impl StartUp {
                 for key in v.keys.iter().flatten() {
                     e.digest(key);
                 }
+                e.bool(v.pattern.is_some());
+                if let Some((name, key)) = &v.pattern {
+                    e.str(name).bool(key.is_some());
+                    if let Some(key) = key {
+                        e.digest(key);
+                    }
+                }
             }
         }
     }
@@ -169,6 +190,12 @@ impl StartUp {
                         }
                     },
                     keys: if d.bool()? { Some([d.digest()?, d.digest()?]) } else { None },
+                    pattern: if d.bool()? {
+                        let name = d.str()?.to_owned();
+                        Some((name, if d.bool()? { Some(d.digest()?) } else { None }))
+                    } else {
+                        None
+                    },
                 });
             }
             Ok(out)
@@ -197,6 +224,33 @@ pub fn decides(pre: &StartUp, post: &StartUp, by: By) -> bool {
         locals: s.locals.clone(),
     };
     why(pre, post).is_some() && why(&without(pre), &without(post)).is_none()
+}
+
+/// The entities that start in the images for [`By::Undeclared`] and for
+/// nothing else, in any instantiation, each with its name before the move.
+pub fn constants(pre: &StartUp, post: &StartUp) -> BTreeMap<Digest, String> {
+    let all = || pre.starts.iter().chain(&post.starts);
+    let runs: BTreeSet<Digest> =
+        all().filter(|v| v.by != By::Undeclared).filter_map(|v| v.entity().1).collect();
+    let mut out = BTreeMap::new();
+    for (name, key) in all().filter(|v| v.by == By::Undeclared).map(Variable::entity) {
+        if let Some(key) = key.filter(|k| !runs.contains(k)) {
+            out.entry(key).or_insert_with(|| name.to_owned());
+        }
+    }
+    out
+}
+
+/// `image` without what the entities `constants` start.
+#[must_use]
+pub fn without(image: &StartUp, constants: &BTreeSet<Digest>) -> StartUp {
+    let keep = |v: &&Variable| {
+        v.by != By::Undeclared || v.entity().1.is_none_or(|k| !constants.contains(&k))
+    };
+    StartUp {
+        starts: image.starts.iter().filter(keep).cloned().collect(),
+        locals: image.locals.clone(),
+    }
 }
 
 /// The variables of `post` that run more to get their value than in `pre`.
@@ -287,7 +341,8 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
             if !elsewhere && runs_by_itself(ast, d) && seen.insert(ast.first(d)) {
                 let keys = keys_of(&mut raw, &mut mapped, d);
                 let (name, init, by) = (display_name(ast, d), Init::Runs, By::Function);
-                out.starts.push(Variable { name, instantiated, init, by, keys });
+                let pattern = pattern_of(ast, &mut mapped, d, instantiated);
+                out.starts.push(Variable { name, instantiated, init, by, keys, pattern });
             }
             continue;
         }
@@ -314,7 +369,7 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
             let keys = key(&mut raw).and_then(|a| Some([a, key(&mut mapped)?]));
             let instantiated = origin(ast, d) != Origin::Ordinary;
             let by = By::Runs;
-            out.locals.push(Variable { name, instantiated, init, by, keys });
+            out.locals.push(Variable { name, instantiated, init, by, keys, pattern: None });
             continue;
         }
         let redecls = || ast.redecls_of(d).chain([d]);
@@ -342,7 +397,9 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
             continue;
         };
         let keys = keys_of(&mut raw, &mut mapped, d);
-        out.starts.push(Variable { name: display_name(ast, d), instantiated, init, by, keys });
+        let pattern = pattern_of(ast, &mut mapped, d, instantiated);
+        let name = display_name(ast, d);
+        out.starts.push(Variable { name, instantiated, init, by, keys, pattern });
     }
     out.starts.sort_by(|a, b| a.name.cmp(&b.name));
     out.locals.sort_by(|a, b| a.name.cmp(&b.name));
@@ -352,6 +409,20 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
 /// The key of `d` as it is, and with the rule applied.
 fn keys_of(raw: &mut Keys<'_>, mapped: &mut Keys<'_>, d: DeclId) -> Option<[Digest; 2]> {
     raw.key_id(d).and_then(|a| Ok([a, mapped.key_id(d)?])).ok()
+}
+
+/// What the instantiated `d` was made from in the end: a member of a nested
+/// class template has more than one step.
+fn pattern_of(
+    ast: &Ast,
+    mapped: &mut Keys<'_>,
+    d: DeclId,
+    instantiated: bool,
+) -> Option<(String, Option<Digest>)> {
+    let from = |&x: &DeclId| ast.instantiated_from(x);
+    let last = std::iter::successors(from(&d).filter(|_| instantiated), from).last()?;
+    let last = ast.first(last);
+    Some((display_name(ast, last), mapped.key_id(last).ok()))
 }
 
 /// Whether the unit defines the function `d` and marks it to run at start-up

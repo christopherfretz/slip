@@ -5,8 +5,10 @@
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
 
+use std::collections::BTreeSet;
+
 use slip_digest::map::with_input;
-use slip_digest::start_up::{By, StartUp, Why, decides, start_up, why};
+use slip_digest::start_up::{By, StartUp, Why, constants, decides, start_up, why, without};
 use slip_kiln::{ParseOptions, parse_observer_with};
 use slip_model::keys::RuleTable;
 use slip_model::migrate::MigrateRule;
@@ -528,6 +530,54 @@ fn a_function_that_runs_by_itself_makes_a_finding() {
     assert!(decided(&undeclared, By::Function) && decided(&undeclared, By::Undeclared));
     let without = format!("{X}f(); int a=f(); {c}int u(){{ c<int>(); return X<int>::m; }}");
     assert!(!decided(&without, By::Function));
+}
+
+/// A person names the template or its member, for all instantiations at once.
+/// One that starts for another reason, in either image, is no constant.
+#[test]
+fn a_constant_is_named_by_what_it_was_instantiated_from() {
+    let text = "int f(); namespace legacy{ struct E{};
+        template<class T> struct X{ static const int m; struct I{ static int i; };
+          template<class U> static int t; };
+        template<class T> const int X<T>::m=sizeof(T); template<class T> int X<T>::I::i=3;
+        template<class T> template<class U> int X<T>::t=3;
+        template<class T> struct X<T*>{ static int m; }; template<class T> int X<T*>::m=3;
+        template<class T> int v=3; template<class T> int w=sizeof(T)==1?3:f(); int o=f(); }
+        using namespace legacy;
+        int u(){ return X<E>::m+X<int>::m+X<E>::I::i+X<E>::t<int>+X<int*>::m+v<E>+w<E>+w<int>+o; }";
+    for standard in STANDARDS {
+        let pre = read_with(text, standard, true).unwrap();
+        let post = read_with(&text.replace("legacy", "acme"), standard, true).unwrap();
+        let found = constants(&pre, &post);
+        let named: BTreeSet<&str> = found.values().map(String::as_str).collect();
+        let expected = [
+            "legacy::X::I::i",
+            "legacy::X::m",
+            "legacy::X::t",
+            "legacy::X<type-parameter-0-0 *>::m",
+            "legacy::v",
+        ];
+        assert_eq!(named.iter().copied().collect::<Vec<_>>(), expected, "{standard}");
+        assert_eq!(found.len(), named.len(), "one key in both images");
+        let after: BTreeSet<String> = constants(&post, &post).into_values().collect();
+        assert_eq!(after, named.iter().map(|n| n.replace("legacy", "acme")).collect());
+
+        let m = found.iter().find(|(_, n)| *n == "legacy::X::m").map(|(k, _)| *k).unwrap();
+        let left = |s: &StartUp| without(s, &[m].into()).starts.len();
+        assert_eq!([left(&pre), left(&post)], [pre.starts.len() - 2, post.starts.len() - 2]);
+        let all = found.into_keys().collect();
+        let rest = without(&pre, &all);
+        assert_eq!(rest.starts.iter().filter(|v| v.by == By::Undeclared).count(), 1, "w<E>");
+        assert_eq!(rest.starts.len(), 3, "w<E>, w<int> and o");
+    }
+    // It runs after the move only.
+    let read = |init: &str| {
+        read_with(&format!("{X}{init}; int u(){{ return X<int>::m; }}"), "c++20", true).unwrap()
+    };
+    let (constant, runs) = (read("3"), read("f()"));
+    assert_eq!(constants(&constant, &constant).len(), 1);
+    assert_eq!(constants(&constant, &runs).len(), 0);
+    assert_eq!(constants(&runs, &constant).len(), 0);
 }
 
 /// A name of the moved namespace is the same variable, also as a template

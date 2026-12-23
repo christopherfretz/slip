@@ -11,6 +11,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 /// The usage text (§8), printed by `--help` and after a usage error. `__worker` and
@@ -515,6 +516,9 @@ pub struct MigrateRunArgs {
     /// `--allow-startup-order`: units published although the order of their
     /// start-up is not proven, by main file or by a directory above it.
     pub allow_startup_order: Vec<PathBuf>,
+    /// `--allow-startup-constant <path>=<variable>`: variables that the front
+    /// end finds constant and that do not count in the units of the path.
+    pub allow_startup_constant: Vec<(PathBuf, String)>,
     pub unlisted_readonly: bool,
     pub policy: Option<PathBuf>,
     pub max_rounds: u64,
@@ -1587,6 +1591,7 @@ const MIGRATE_RUN_OPTIONS: &[&str] = &[
     "--rebuilt",
     "--unobserved",
     "--allow-startup-order",
+    "--allow-startup-constant",
     "--unlisted-readonly",
     "--policy",
     "--max-rounds",
@@ -1604,6 +1609,22 @@ const MIGRATE_RUN_OPTIONS: &[&str] = &[
     "--relative-to",
 ];
 
+/// `<path>=<variable>`. A path can have a `=`, so the last one divides.
+fn startup_constant(given: &OsString) -> Result<(PathBuf, String), UsageError> {
+    let bytes = given.as_encoded_bytes();
+    let parts = bytes.iter().rposition(|&b| b == b'=').and_then(|at| {
+        let name = std::str::from_utf8(&bytes[at + 1..]).ok()?;
+        (at > 0 && !name.is_empty()).then(|| (&bytes[..at], name.to_owned()))
+    });
+    match parts {
+        Some((path, name)) => Ok((PathBuf::from(OsStr::from_bytes(path)), name)),
+        None => usage(format!(
+            "`--allow-startup-constant` needs `<path>=<variable>`, not `{}`",
+            given.display()
+        )),
+    }
+}
+
 fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let args = &with_pass_default(args);
     // Never accepts `--write` (`docs/wp/WP-272.md` Scope 1).
@@ -1618,6 +1639,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--rebuilt",
             "--unobserved",
             "--allow-startup-order",
+            "--allow-startup-constant",
         ],
     )?;
     let source = plan_or_db(&values, "migrate run")?;
@@ -1642,6 +1664,8 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let unobserved: Vec<PathBuf> = values.all("--unobserved").map(PathBuf::from).collect();
     let allow_startup_order: Vec<PathBuf> =
         values.all("--allow-startup-order").map(PathBuf::from).collect();
+    let allow_startup_constant =
+        values.all("--allow-startup-constant").map(startup_constant).collect::<Result<_, _>>()?;
     let unlisted_readonly = values.flag("--unlisted-readonly");
     let policy = values.one("--policy").map(PathBuf::from);
     let max_rounds = values.number("--max-rounds", 1)?.unwrap_or(DEFAULT_MIGRATE_MAX_ROUNDS);
@@ -1671,6 +1695,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         rebuilt,
         unobserved,
         allow_startup_order,
+        allow_startup_constant,
         unlisted_readonly,
         policy,
         max_rounds,

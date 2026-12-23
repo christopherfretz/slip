@@ -362,7 +362,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let ownership = commands::ownership(&a.owned, &a.readonly, &a.rebuilt)?
         .ok_or_else(|| Failure::Usage("`migrate run` needs `--owned`".to_owned()))?;
     let unobserved = real_paths(&a.unobserved)?;
-    let allowed = real_paths(&a.allow_startup_order)?;
+    let allowed = start_up::Allowed::new(&a.allow_startup_order, &a.allow_startup_constant)?;
 
     let store = commands::open_store(&a.run.store, Access::Exclusive)?;
     signals::install(Box::new(pool::cleanup_on_signal(&store)));
