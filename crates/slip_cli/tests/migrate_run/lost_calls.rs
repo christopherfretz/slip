@@ -13,8 +13,10 @@
 //! row. The owner is WP-609. When its gate counts the row, that expectation
 //! changes.
 
+use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp571_split::migrate_at;
+use super::wp584_compilers::{code_at, published};
 use super::*;
 
 /// `E` stays and `hit` moves: nothing finds `hit` then.
@@ -352,4 +354,62 @@ int g() { return legacy::add(legacy::T{0}); }
         let run = migrate_at(standard, &tag, main, &extra, "", &["--judged-control"], None);
         assert_eq!(run.code, 4, "{standard}: {}", run.patch);
     }
+}
+
+/// KNOWN WRONG, not a wanted result: the engine publishes an image whose
+/// program returns 50 instead of 7. The class moves, and the overload that its
+/// new namespace adds needs `K<long>`. That instantiates one of two variables
+/// earlier than before, so their initialisers, which both write `n`, run in
+/// the other order. No name in the sources selects anything else. A comparison
+/// of what runs at start-up (WP-631, Part B or its successor) turns the
+/// expectations round.
+fn start_up_order(tag: &str, variables: &str, [int, long]: [&str; 2]) {
+    let dep = format!(
+        "#pragma once
+inline int n = 7;
+{variables}int hit(...);
+namespace acme {{ inline constexpr int hit(const K<long> &) {{ return 1; }} }}
+"
+    );
+    let main = format!(
+        "#include \"dep/d.h\"
+namespace legacy {{ struct E {{ int v; }}; }}
+static_assert(requires(legacy::E e) {{ hit(e); }});
+int *first = &{int};
+int *second = &{long};
+int main() {{ return n; }}
+"
+    );
+    let gcc = gcc("the order of initialisers");
+    for standard in ["c++20", "c++23"] {
+        let root = test_root(&format!("start-up-{tag}-{standard}"));
+        let (extra, engine) = ([("dep/d.h", &*dep)], ["--judged-control"]);
+        let summary = run_with_standard(&root, "5", &main, "", &extra, &engine, standard);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{standard}");
+        for (file, value) in [(root.join("src/m.cpp"), 7), (published(&root), 50)] {
+            for compiler in
+                [oracle::oracle().link()].into_iter().chain(gcc.as_ref().map(with_linker))
+            {
+                assert_eq!(code_at(standard, &root, compiler, &file), Some(value), "{standard}");
+            }
+        }
+    }
+}
+
+#[test]
+fn known_wrong_a_static_member_that_is_instantiated_earlier_changes_the_value() {
+    let variables = "template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> struct K { static constexpr int *p = &St<T>::v; char c[p ? 1 : 2]; };
+";
+    start_up_order("member", variables, ["St<int>::v", "St<long>::v"]);
+}
+
+#[test]
+fn known_wrong_a_variable_template_that_is_instantiated_earlier_changes_the_value() {
+    let variables = "template <class T> int v = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> auto touch() { return &v<T>; }
+template <class T> struct K { char c[sizeof(touch<T>())]; };
+";
+    start_up_order("template", variables, ["v<int>", "v<long>"]);
 }
