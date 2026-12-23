@@ -8,6 +8,7 @@ impl Index<'_> {
         let moving = |key| self.survey.unit(key).filter(|u| self.movers.contains(u));
         match source {
             Source::Missing => Target::Unattributed,
+            Source::Unit(key) => Target::Unit(*key),
             Source::Made { file, key } => {
                 if self.content(file, true).is_none() {
                     return Target::Unattributed;
@@ -38,7 +39,7 @@ impl Round {
         for issue in issues {
             let target = index.issue(&issue.source);
             if target == Target::Unattributed {
-                self.unplaced.insert(if issue.ownership() { "ownership" } else { "spelling" });
+                self.unplaced.insert(issue.class());
             }
             let mut record = issue.clone();
             if let Value::Object(fields) = &mut record.evidence {
@@ -57,9 +58,6 @@ impl Round {
     }
 
     pub(in super::super) fn issue_stop(&self) -> Option<&'static str> {
-        crate::migrate_run::issues::unplaced(
-            self.unplaced.contains("ownership"),
-            self.unplaced.contains("spelling"),
-        )
+        crate::migrate_run::issues::unplaced(&self.unplaced)
     }
 }
