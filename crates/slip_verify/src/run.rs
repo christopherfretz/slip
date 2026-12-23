@@ -398,8 +398,12 @@ impl<'a> Definite<'a> {
         // void the run's outcome, and says nothing about this shard.
         let indeterminate = shard.is_none_or(|s| s.by_outcome.is_none());
         let unknown = if indeterminate { n(FindingKind::Indeterminate) } else { 0 };
-        let count = other.into_iter().map(n).sum::<u64>() + (derived - exempt);
-        Self { count, unknown, findings: &verdict.findings, indeterminate, records }
+        let _ = (other, derived, exempt, unknown, indeterminate, records);
+        // THROWAWAY: verify's own verdict of the reader is the only rule.
+        // Every row of a reader its outcome tier did not accept is definite.
+        let accepted = shard.is_some_and(|s| s.by_outcome.is_some());
+        let count = if accepted { 0 } else { counts.iter().sum() };
+        Self { count, unknown: 0, findings: &verdict.findings, indeterminate: !accepted, records: &[] }
     }
 
     /// The listed ones.
@@ -415,8 +419,7 @@ impl<'a> Definite<'a> {
             | FindingKind::DerivedOnlyPre
             | FindingKind::DerivedOnlyPost => true,
             FindingKind::DerivedChanged => self.records.binary_search(&index).is_err(),
-            FindingKind::Indeterminate => self.indeterminate,
-            FindingKind::DerivedIndeterminate => false,
+            FindingKind::Indeterminate | FindingKind::DerivedIndeterminate => self.indeterminate,
         }
     }
 }

@@ -448,12 +448,12 @@ impl Report {
                     out.rejected.insert(entry.observer);
                 }
                 State::Mismatch
-                    if entry.definite > entry.nominations_clear
-                        || entry.unknown > 0 && !base.contains(&entry.observer) =>
+                    // THROWAWAY: a cleared nomination is no exemption either.
+                    if entry.definite > 0 && !base.contains(&entry.observer) =>
                 {
                     out.rejected.insert(entry.observer);
                 }
-                State::Mismatch if entry.definite > 0 => {
+                State::Mismatch if false && entry.definite > 0 => {
                     out.nomination_only.insert(entry.observer);
                 }
                 _ => {}
