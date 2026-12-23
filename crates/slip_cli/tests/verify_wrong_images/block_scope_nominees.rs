@@ -31,47 +31,111 @@ const CXX17: &[Form] = &[
     ("generic_in_pattern", "template<class T> int $(T t) { return [](auto) !(t); }", "$(1)"),
     ("nested", "inline int $() { { if (true) ! } return 0; }", "$()"),
     ("discarded", "inline int $() { if constexpr (false) ! return V; }", "$()"),
-    ("dropped", "template<class T> int $(T) { if constexpr (sizeof(T) == 99) ! return V; }", "$(1)"),
+    (
+        "dropped",
+        "template<class T> int $(T) { if constexpr (sizeof(T) == 99) ! return V; }",
+        "$(1)",
+    ),
     ("local_class", "inline int $() { struct L { int m() ! }; return L{}.m(); }", "$()"),
-    ("local_class_in_pattern", "template<class T> int $(T) { struct L { int m() ! }; return L{}.m(); }", "$(1)"),
+    (
+        "local_class_in_pattern",
+        "template<class T> int $(T) { struct L { int m() ! }; return L{}.m(); }",
+        "$(1)",
+    ),
     ("member", "struct $ { int m() ! };", "$().m()"),
     ("member_out", "struct $ { int m(); }; inline int $::m() !", "$().m()"),
     ("member_of_template", "template<class T> struct $ { int m() ! };", "$<int>().m()"),
-    ("member_of_template_out", "template<class T> struct $ { int m(); }; template<class T> int $<T>::m() !", "$<int>().m()"),
-    ("member_template_out", "template<class T> struct $ { template<class U> int m(U); }; template<class T> template<class U> int $<T>::m(U) !", "$<int>().m(1)"),
+    (
+        "member_of_template_out",
+        "template<class T> struct $ { int m(); }; template<class T> int $<T>::m() !",
+        "$<int>().m()",
+    ),
+    (
+        "member_template_out",
+        "template<class T> struct $ { template<class U> int m(U); }; template<class T> template<class U> int $<T>::m(U) !",
+        "$<int>().m(1)",
+    ),
     ("friend", "struct $_c { friend int $($_c) ! };", "$($_c())"),
     ("friend_template", "struct $_c { template<class T> friend int $($_c, T) ! };", "$($_c(), 1)"),
-    ("friend_of_template", "template<class T> struct $_c { friend int $($_c) ! };", "$($_c<int>())"),
-    ("friend_template_of_template", "template<class T> struct $_c { template<class U> friend int $($_c, U) ! };", "$($_c<int>(), 1)"),
+    (
+        "friend_of_template",
+        "template<class T> struct $_c { friend int $($_c) ! };",
+        "$($_c<int>())",
+    ),
+    (
+        "friend_template_of_template",
+        "template<class T> struct $_c { template<class U> friend int $($_c, U) ! };",
+        "$($_c<int>(), 1)",
+    ),
     ("variable", "inline int $ = [] !();", "$"),
     ("variable_template", "template<class T> int $ = [] !();", "$<int>"),
     ("static_member", "struct $ { inline static int v = [] !(); };", "$::v"),
-    ("static_member_of_template", "template<class T> struct $ { static int v; }; template<class T> int $<T>::v = [] !();", "$<int>::v"),
+    (
+        "static_member_of_template",
+        "template<class T> struct $ { static int v; }; template<class T> int $<T>::v = [] !();",
+        "$<int>::v",
+    ),
     ("member_initialiser", "struct $ { int v = [] !(); };", "$().v"),
-    ("member_initialiser_of_template", "template<class T> struct $ { int v = [] !(); };", "$<int>().v"),
+    (
+        "member_initialiser_of_template",
+        "template<class T> struct $ { int v = [] !(); };",
+        "$<int>().v",
+    ),
     ("constructor", "struct $ { int v; $() : v([] !()) { } };", "$().v"),
     ("default_argument", "inline int $(int x = [] !()) { return x; }", "$()"),
-    ("default_argument_of_template", "template<class T> int $(T, int x = [] !()) { return x; }", "$(1)"),
+    (
+        "default_argument_of_template",
+        "template<class T> int $(T, int x = [] !()) { return x; }",
+        "$(1)",
+    ),
     ("generic_in_initialiser", "struct $ { int v = [](auto) !(1); };", "$().v"),
-    ("generic_in_initialiser_of_template", "template<class T> struct $ { int v = [](auto) !(1); };", "$<int>().v"),
+    (
+        "generic_in_initialiser_of_template",
+        "template<class T> struct $ { int v = [](auto) !(1); };",
+        "$<int>().v",
+    ),
     ("generic_in_default_argument", "inline int $(int x = [](auto) !(1)) { return x; }", "$()"),
-    ("generic_in_generic", "inline int $() { return [](auto x) { return [](auto) !(x); }(1); }", "$()"),
-    ("generic_in_local_class", "inline int $() { struct L { int m() { return [](auto) !(1); } }; return L{}.m(); }", "$()"),
+    (
+        "generic_in_generic",
+        "inline int $() { return [](auto x) { return [](auto) !(x); }(1); }",
+        "$()",
+    ),
+    (
+        "generic_in_local_class",
+        "inline int $() { struct L { int m() { return [](auto) !(1); } }; return L{}.m(); }",
+        "$()",
+    ),
 ];
 
 /// Forms of C++20.
 const CXX20: &[Form] = &[
     ("requirement", "inline int $() { return requires { [] !(); } ? V : 1; }", "$()"),
-    ("requirement_in_pattern", "template<class T> int $(T) { return requires { [] !(); } ? V : 1; }", "$(1)"),
+    (
+        "requirement_in_pattern",
+        "template<class T> int $(T) { return requires { [] !(); } ? V : 1; }",
+        "$(1)",
+    ),
     ("template_lambda", "inline int $() { return []<class T>(T) !(1); }", "$()"),
     ("default_template_argument", "template<auto L = [] !> int $() { return L(); }", "$()"),
-    ("concept", "template<class T> concept $_c = ([] !() == V); template<class T> int $(T) { return $_c<T> ? V : 1; }", "$(1)"),
+    (
+        "concept",
+        "template<class T> concept $_c = ([] !() == V); template<class T> int $(T) { return $_c<T> ? V : 1; }",
+        "$(1)",
+    ),
     ("generic_in_concept", "template<class T> concept $_c = ([](auto) !(1) == V);", "V"),
     ("constraint", "template<class T> requires ([] !() >= V) int $(T) { return V; }", "$(1)"),
     ("consteval_function", "consteval int $() !", "$()"),
     ("decltype_lambda", "using $_l = decltype([] !); inline int $() { return $_l{}(); }", "$()"),
-    ("generic_decltype", "using $_l = decltype([](auto) !); inline int $() { return $_l{}(1); }", "$()"),
-    ("coroutine", "inline Task $_t() { co_return [] !(); } inline int $() { return $_t().v; }", "$()"),
+    (
+        "generic_decltype",
+        "using $_l = decltype([](auto) !); inline int $() { return $_l{}(1); }",
+        "$()",
+    ),
+    (
+        "coroutine",
+        "inline Task $_t() { co_return [] !(); } inline int $() { return $_t().v; }",
+        "$()",
+    ),
     ("coroutine_body", "inline Task $_t() @ inline int $() { return $_t().v; }", "$()"),
 ];
 
@@ -207,7 +271,8 @@ fn a_block_scope_name_in_every_place_is_compared_beside_a_dependency() {
                 let names = ["g_", "u_"].map(|p| format!("{p}{name}"));
                 let is = |w: &str| {
                     names.iter().any(|n| {
-                        w.strip_prefix(n.as_str()).is_some_and(|r| ["", "_c", "_t", "_l"].contains(&r))
+                        w.strip_prefix(n.as_str())
+                            .is_some_and(|r| ["", "_c", "_t", "_l"].contains(&r))
                     })
                 };
                 let about = |f: &str| f.split(|c: char| c != '_' && !c.is_alphanumeric()).any(is);
@@ -219,7 +284,10 @@ fn a_block_scope_name_in_every_place_is_compared_beside_a_dependency() {
             assert!(direct(&r).next().is_none(), "{std} {kind}: {r:?}");
             for (name, ..) in &forms {
                 let found = of(&r, name);
-                assert!(found.is_empty() || LIMITS.contains(name), "{std} {kind} {name}: {found:?}");
+                assert!(
+                    found.is_empty() || LIMITS.contains(name),
+                    "{std} {kind} {name}: {found:?}"
+                );
             }
             if kind == "both" {
                 continue;
@@ -248,15 +316,36 @@ const REBOUND: &[(&str, &str)] = &[
     ("function", "int g() { using namespace @; return f('a'); }"),
     ("alias", "int g() { namespace A = @; return A::f('a'); }"),
     ("lambda", "int g() { return [] { using namespace @; return f('a'); }(); }"),
-    ("pattern", "template<class T> int t(T x) { using namespace @; return f(x); } int g() { return t('a'); }"),
-    ("pattern_fixed", "template<class T> int t(T) { using namespace @; return f('a'); } int g() { return t(1); }"),
+    (
+        "pattern",
+        "template<class T> int t(T x) { using namespace @; return f(x); } int g() { return t('a'); }",
+    ),
+    (
+        "pattern_fixed",
+        "template<class T> int t(T) { using namespace @; return f('a'); } int g() { return t(1); }",
+    ),
     ("generic", "int g() { return [](auto x) { using namespace @; return f(x); }('a'); }"),
-    ("local_class", "int g() { struct L { int m() { using namespace @; return f('a'); } }; return L{}.m(); }"),
+    (
+        "local_class",
+        "int g() { struct L { int m() { using namespace @; return f('a'); } }; return L{}.m(); }",
+    ),
     ("bound", "int g() { using namespace @; char a[f('a')]; return sizeof a; }"),
-    ("bound_of_lambda", "int g() { char a[([] { using namespace @; return f('a'); }())]; return sizeof a; }"),
-    ("default_argument", "int k(int x = [] { using namespace @; return f('a'); }()) { return x; } int g() { return k(); }"),
-    ("default_argument_of_template", "template<class T> int k(T, int x = [] { using namespace @; return f('a'); }()) { return x; } int g() { return k(1); }"),
-    ("evaluated", "constexpr int c() { using namespace @; return f('a'); } int g() { constexpr int v = c(); return v; }"),
+    (
+        "bound_of_lambda",
+        "int g() { char a[([] { using namespace @; return f('a'); }())]; return sizeof a; }",
+    ),
+    (
+        "default_argument",
+        "int k(int x = [] { using namespace @; return f('a'); }()) { return x; } int g() { return k(); }",
+    ),
+    (
+        "default_argument_of_template",
+        "template<class T> int k(T, int x = [] { using namespace @; return f('a'); }()) { return x; } int g() { return k(1); }",
+    ),
+    (
+        "evaluated",
+        "constexpr int c() { using namespace @; return f('a'); } int g() { constexpr int v = c(); return v; }",
+    ),
     ("argument_dependent", "int g() { using namespace @; return h(@::T{}); }"),
     ("using_beside", "int g() { using namespace @; using @::f; return f('a'); }"),
 ];
@@ -281,7 +370,11 @@ fn an_overload_of_the_dependency_that_wins_is_rejected() {
             // namespace.
             assert!(direct(&r).next().is_some(), "{tag} {std}: {r:?}");
             assert!(rows(&r).iter().all(|f| !f.contains("::<using_directive") && !f.contains("::<namespace_alias")), "{tag} {std}: {r:?}");
-            assert_eq!((r.verdict.as_str(), r.tier), ("not_verified", (0, 0)), "{tag} {std}: {r:?}");
+            assert_eq!(
+                (r.verdict.as_str(), r.tier),
+                ("not_verified", (0, 0)),
+                "{tag} {std}: {r:?}"
+            );
         }
     }
 }
@@ -293,23 +386,107 @@ type Edited = (&'static str, &'static str, &'static str, i32, &'static [&'static
 /// `other` are there in both images.
 const EDITED: &[Edited] = &[
     // Moved past the use, before it, into another block.
-    ("after_use", "using namespace llvm; return p(f(1));", "int r = p(f(1)); using namespace mason; return r;", 50, &["changed g()"]),
-    ("before_use", "int r = p(::f(1)); using namespace llvm; return r - 43;", "using namespace mason; int r = p(f(1)); return r - 43;", 220, &["changed g()"]),
-    ("to_a_block", "using namespace llvm; { } return p(f(1));", "{ using namespace mason; } return p(f(1));", 50, &["changed g()"]),
-    ("from_a_block", "{ using namespace llvm; } return p(::f(1)) - 43;", "using namespace mason; { } return p(f(1)) - 43;", 220, &["changed g()"]),
+    (
+        "after_use",
+        "using namespace llvm; return p(f(1));",
+        "int r = p(f(1)); using namespace mason; return r;",
+        50,
+        &["changed g()"],
+    ),
+    (
+        "before_use",
+        "int r = p(::f(1)); using namespace llvm; return r - 43;",
+        "using namespace mason; int r = p(f(1)); return r - 43;",
+        220,
+        &["changed g()"],
+    ),
+    (
+        "to_a_block",
+        "using namespace llvm; { } return p(f(1));",
+        "{ using namespace mason; } return p(f(1));",
+        50,
+        &["changed g()"],
+    ),
+    (
+        "from_a_block",
+        "{ using namespace llvm; } return p(::f(1)) - 43;",
+        "using namespace mason; { } return p(f(1)) - 43;",
+        220,
+        &["changed g()"],
+    ),
     // Nothing is found through it.
-    ("after_statement", "using namespace llvm; p(1); return 7;", "p(1); using namespace mason; return 7;", 7, &["changed g()"]),
-    ("alias_to_a_block", "namespace A = llvm; { } return 7;", "{ namespace A = mason; } return 7;", 7, &["changed g()"]),
+    (
+        "after_statement",
+        "using namespace llvm; p(1); return 7;",
+        "p(1); using namespace mason; return 7;",
+        7,
+        &["changed g()"],
+    ),
+    (
+        "alias_to_a_block",
+        "namespace A = llvm; { } return 7;",
+        "{ namespace A = mason; } return 7;",
+        7,
+        &["changed g()"],
+    ),
     // Two change places.
-    ("swapped", "using namespace llvm; using namespace other; return 7;", "using namespace other; using namespace mason; return 7;", 7, &["changed g()::<using_directive 0>", "changed g()::<using_directive 1>"]),
-    ("swapped_aliases", "namespace A = llvm; namespace B = other; return 7;", "namespace A = other; namespace B = mason; return 7;", 7, &["changed g()::<namespace_alias 0>", "changed g()::<namespace_alias 1>"]),
+    (
+        "swapped",
+        "using namespace llvm; using namespace other; return 7;",
+        "using namespace other; using namespace mason; return 7;",
+        7,
+        &["changed g()::<using_directive 0>", "changed g()::<using_directive 1>"],
+    ),
+    (
+        "swapped_aliases",
+        "namespace A = llvm; namespace B = other; return 7;",
+        "namespace A = other; namespace B = mason; return 7;",
+        7,
+        &["changed g()::<namespace_alias 0>", "changed g()::<namespace_alias 1>"],
+    ),
     // One more, one less, one of two.
-    ("added", "return 7;", "using namespace mason; return 7;", 7, &["changed g()", "added g()::<using_directive 0>"]),
-    ("removed", "using namespace llvm; return 7;", "return 7;", 7, &["changed g()", "removed g()::<using_directive 0>"]),
-    ("one_of_two_removed", "using namespace llvm; using namespace llvm; return 7;", "using namespace mason; return 7;", 7, &["changed g()", "removed g()::<using_directive 1>"]),
-    ("second_of_two", "using namespace llvm; using namespace llvm; return 7;", "using namespace mason; using namespace other; return 7;", 7, &["changed g()::<using_directive 1>"]),
-    ("second_block", "{ using namespace llvm; } { using namespace llvm; } return 7;", "{ using namespace mason; } { using namespace other; } return 7;", 7, &["changed g()::<using_directive 1>"]),
-    ("kind", "using namespace llvm; return 7;", "namespace A = mason; return 7;", 7, &["changed g()", "changed g()::<using_directive 0>"]),
+    (
+        "added",
+        "return 7;",
+        "using namespace mason; return 7;",
+        7,
+        &["changed g()", "added g()::<using_directive 0>"],
+    ),
+    (
+        "removed",
+        "using namespace llvm; return 7;",
+        "return 7;",
+        7,
+        &["changed g()", "removed g()::<using_directive 0>"],
+    ),
+    (
+        "one_of_two_removed",
+        "using namespace llvm; using namespace llvm; return 7;",
+        "using namespace mason; return 7;",
+        7,
+        &["changed g()", "removed g()::<using_directive 1>"],
+    ),
+    (
+        "second_of_two",
+        "using namespace llvm; using namespace llvm; return 7;",
+        "using namespace mason; using namespace other; return 7;",
+        7,
+        &["changed g()::<using_directive 1>"],
+    ),
+    (
+        "second_block",
+        "{ using namespace llvm; } { using namespace llvm; } return 7;",
+        "{ using namespace mason; } { using namespace other; } return 7;",
+        7,
+        &["changed g()::<using_directive 1>"],
+    ),
+    (
+        "kind",
+        "using namespace llvm; return 7;",
+        "namespace A = mason; return 7;",
+        7,
+        &["changed g()", "changed g()::<using_directive 0>"],
+    ),
     // The name of an alias means nothing where nothing uses it.
     ("alias_name", "namespace A = llvm; return 7;", "namespace B = mason; return 7;", 7, &[]),
 ];
@@ -328,7 +505,11 @@ fn an_edited_block_scope_name_is_rejected() {
             };
             let (pre, post) = (program("llvm", before), program("mason", after));
             let tag = format!("edited-{tag}");
-            assert_eq!([&pre, &post].map(|t| value(&tag, std, DEP, t)), [7, *result], "{tag} {std}");
+            assert_eq!(
+                [&pre, &post].map(|t| value(&tag, std, DEP, t)),
+                [7, *result],
+                "{tag} {std}"
+            );
             let r = judge(&tag, std, MOVES, DEP, &pre, &post);
             assert_eq!(rows(&r), *findings, "{tag} {std}: {r:?}");
             let verdict = if findings.is_empty() { "verified" } else { "not_verified" };
@@ -340,10 +521,34 @@ fn an_edited_block_scope_name_is_rejected() {
 /// Where only an inner or an inline namespace is opened by both: `(tag,
 /// rule, dependency, the namespace before, after)`.
 const NESTED: &[(&str, &str, &str, &str, &str)] = &[
-    ("inner", "relocate llvm::sys => llvm::msys\n", "namespace llvm { namespace msys { inline int z() { return 0; } } }", "llvm::sys", "llvm::msys"),
-    ("outer_and_inner", "relocate llvm => :: mason\n", "namespace mason { namespace sys { inline int z() { return 0; } } }", "llvm::sys", "mason::sys"),
-    ("only_outer", "relocate llvm => :: mason\n", "namespace mason { inline int z() { return 0; } }", "llvm::sys", "mason::sys"),
-    ("inline_child", "relocate llvm => :: mason\n", "namespace mason { inline namespace v1 { inline int z() { return 0; } } }", "llvm", "mason"),
+    (
+        "inner",
+        "relocate llvm::sys => llvm::msys\n",
+        "namespace llvm { namespace msys { inline int z() { return 0; } } }",
+        "llvm::sys",
+        "llvm::msys",
+    ),
+    (
+        "outer_and_inner",
+        "relocate llvm => :: mason\n",
+        "namespace mason { namespace sys { inline int z() { return 0; } } }",
+        "llvm::sys",
+        "mason::sys",
+    ),
+    (
+        "only_outer",
+        "relocate llvm => :: mason\n",
+        "namespace mason { inline int z() { return 0; } }",
+        "llvm::sys",
+        "mason::sys",
+    ),
+    (
+        "inline_child",
+        "relocate llvm => :: mason\n",
+        "namespace mason { inline namespace v1 { inline int z() { return 0; } } }",
+        "llvm",
+        "mason",
+    ),
 ];
 
 #[test]
@@ -400,16 +605,48 @@ fn an_unchanged_reader_of_the_destination_is_accepted() {
 /// (`spec/digest-kinds.md` §11.12). `@` is the namespace; `(tag, function,
 /// verdict of the right image)`.
 const BOUNDS: &[(&str, &str, &str)] = &[
-    ("unused", "int g() { char a[([] { using namespace @; return 7; }())]; return sizeof a; }", "verified"),
-    ("alias", "int g() { char a[([] { namespace A = @; return 7; }())]; return sizeof a; }", "verified"),
-    ("array", "char a[([] { using namespace @; return 7; }())]; int g() { return sizeof a; }", "verified"),
-    ("type", "int g() { char a[([] { using namespace @; return sizeof(T); }())]; return sizeof a; }", "verified"),
-    ("deduced", "int g() { char a[([] { using namespace @; return sizeof(T); }())] = {}; auto (&r)[7] = a; return n(r); }", "verified"),
-    ("loser", "int g() { char a[([] { using namespace @; return k(1); }())]; return sizeof a; }", "verified"),
+    (
+        "unused",
+        "int g() { char a[([] { using namespace @; return 7; }())]; return sizeof a; }",
+        "verified",
+    ),
+    (
+        "alias",
+        "int g() { char a[([] { namespace A = @; return 7; }())]; return sizeof a; }",
+        "verified",
+    ),
+    (
+        "array",
+        "char a[([] { using namespace @; return 7; }())]; int g() { return sizeof a; }",
+        "verified",
+    ),
+    (
+        "type",
+        "int g() { char a[([] { using namespace @; return sizeof(T); }())]; return sizeof a; }",
+        "verified",
+    ),
+    (
+        "deduced",
+        "int g() { char a[([] { using namespace @; return sizeof(T); }())] = {}; auto (&r)[7] = a; return n(r); }",
+        "verified",
+    ),
+    (
+        "loser",
+        "int g() { char a[([] { using namespace @; return k(1); }())]; return sizeof a; }",
+        "verified",
+    ),
     // What a name found through it picks is in the operands.
-    ("function", "int g() { char a[([] { using namespace @; return f(); }())]; return sizeof a; }", "verified"),
+    (
+        "function",
+        "int g() { char a[([] { using namespace @; return f(); }())]; return sizeof a; }",
+        "verified",
+    ),
     // The call operator has no number, so it is indeterminate.
-    ("generic", "int g() { char a[([](auto x) { using namespace @; return x; }(7))]; return sizeof a; }", "not_verified"),
+    (
+        "generic",
+        "int g() { char a[([](auto x) { using namespace @; return x; }(7))]; return sizeof a; }",
+        "not_verified",
+    ),
 ];
 
 #[test]
@@ -431,9 +668,15 @@ fn a_block_scope_name_in_a_constant_array_bound_is_compared() {
             let tag = format!("bound-{tag}");
             assert_eq!([&pre, &wrong].map(|t| value(&tag, std, DEP, t)), [7, 7], "{tag} {std}");
             let r = judge(&tag, std, MOVES, DEP, &pre, &wrong);
-            let named = |f: &str| f.ends_with("::<using_directive 0>") || f.ends_with("::<namespace_alias 0>");
+            let named = |f: &str| {
+                f.ends_with("::<using_directive 0>") || f.ends_with("::<namespace_alias 0>")
+            };
             assert!(direct(&r).any(named), "{tag} {std}: {r:?}");
-            assert_eq!((r.verdict.as_str(), r.tier), ("not_verified", (0, 0)), "{tag} {std}: {r:?}");
+            assert_eq!(
+                (r.verdict.as_str(), r.tier),
+                ("not_verified", (0, 0)),
+                "{tag} {std}: {r:?}"
+            );
             let right = program("mason", "mason");
             let r = judge(&format!("{tag}-right"), std, MOVES, DEP, &pre, &right);
             assert!(direct(&r).next().is_none(), "{tag} {std}: {r:?}");
