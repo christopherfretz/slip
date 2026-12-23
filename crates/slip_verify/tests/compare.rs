@@ -2361,7 +2361,9 @@ fn a_nominee_without_its_owner_is_found() {
     // Only in the other one.
     let c = plain(&[decl("/a.h", &[nominee(1, 0, 5)])], &[decl("/a.h", &[u(1, 1)])]);
     assert_eq!(c.findings.len(), 2);
-    assert!(c.findings.contains(&removed) && c.findings.contains(&f(Added, 1, "/a.h", None, Some(1))));
+    assert!(
+        c.findings.contains(&removed) && c.findings.contains(&f(Added, 1, "/a.h", None, Some(1)))
+    );
     // In neither.
     let c = plain(&[decl("/a.h", &[nominee(1, 0, 5)])], &[]);
     assert_eq!(c, only(vec![removed]));

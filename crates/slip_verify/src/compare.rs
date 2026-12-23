@@ -1883,9 +1883,8 @@ fn nominees_follow_owners(
         Site(Digest),
         OnlyIn(FindingKind),
     }
-    let has = |m: &Multisets<'_>, key: Digest| {
-        m.declared.binary_search_by(|o| o.key.cmp(&key)).is_ok()
-    };
+    let has =
+        |m: &Multisets<'_>, key: Digest| m.declared.binary_search_by(|o| o.key.cmp(&key)).is_ok();
     let mut of: HashMap<Digest, Owner> = HashMap::new();
     let mut follow = |owner: Digest, as_: Owner| {
         for k in 0.. {
@@ -1924,7 +1923,13 @@ fn nominees_follow_owners(
         match owner {
             Some(&Owner::Exempt(o)) => used.push(o),
             Some(&Owner::Site(key)) => {
-                site.push(Finding { kind: Changed, key: Some(key), pre: None, post: None, ..f.clone() });
+                site.push(Finding {
+                    kind: Changed,
+                    key: Some(key),
+                    pre: None,
+                    post: None,
+                    ..f.clone()
+                });
             }
             Some(&Owner::OnlyIn(side)) if side == f.kind => {}
             _ => return true,
