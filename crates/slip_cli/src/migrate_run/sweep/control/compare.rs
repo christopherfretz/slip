@@ -20,6 +20,9 @@ pub(super) struct Measured {
     pub units: BTreeMap<Digest, &'static str>,
     /// Those around what a rejection names, and why.
     pub around: BTreeMap<Digest, &'static str>,
+    /// Where each rejected reader has an error or a difference, in the
+    /// original files.
+    pub places: apart::Places,
     /// The readers that no edit can cure.
     pub unverifiable: BTreeMap<Digest, Unverifiable>,
     /// The rows of each rejected reader that name a site.
@@ -255,6 +258,7 @@ impl Engine<'_, '_> {
         }
         let found = (near, &mut past_cure);
         self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows, found)?;
+        let places = apart::places(&mut judged.blame.places, &mut evidence.differences, &readers);
         #[cfg(test)]
         self.fault(only.is_some(), &mut readers);
         // The search drops a reader that it did not ask for. The gate folds
@@ -286,13 +290,19 @@ impl Engine<'_, '_> {
             failures: judged.blame.failures.into_keys().collect(),
             units: judged.blame.units,
             around: judged.blame.around,
+            places,
             unverifiable: past_cure,
             requests,
             rows,
             refutations: judged.blame.refutations,
             verdict: judged.verdict,
             // The diagnostics are rows by now.
-            evidence: Evidence { diagnosed: BTreeMap::new(), inputs: None, ..evidence },
+            evidence: Evidence {
+                diagnosed: BTreeMap::new(),
+                inputs: None,
+                differences: BTreeMap::new(),
+                ..evidence
+            },
             publishes,
             unverified,
         };

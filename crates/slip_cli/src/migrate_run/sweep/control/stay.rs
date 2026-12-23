@@ -3,8 +3,8 @@
 //! then written for a unit that did not move. Its image is judged like any
 //! other, and nothing here says that it is right.
 use super::{
-    BTreeMap, BTreeSet, Digest, Measured, Physical, Prepared, Projection, Value, compare, json_obj,
-    json_u64, protocol,
+    BTreeMap, BTreeSet, Digest, Measured, Physical, Prepared, Projection, Value, apart, compare,
+    json_obj, json_u64, protocol,
 };
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
@@ -41,8 +41,21 @@ impl Projection {
             let units = units.iter().filter(|(key, _)| movers.contains(key));
             units.map(|(&key, &why)| (key, why)).collect()
         };
-        let named = [&m.units, &m.around].into_iter().map(moving).find(|units| !units.is_empty());
-        let (units, files) = match named {
+        // Before both comes less: the lookups that the plan itself breaks.
+        let mut apart = apart::broken(&m.places, &rejected, movers, table);
+        let refold = basis.refold?;
+        let pins = self.pins.clone();
+        let with =
+            |units: Vec<Digest>| -> BTreeSet<_> { pins.iter().copied().chain(units).collect() };
+        if !apart.is_empty() && refold(&with(apart.keys().copied().collect()), driver).is_err() {
+            apart.clear();
+        }
+        let less = || (!apart.is_empty()).then(|| apart.iter().map(|(&k, a)| (k, a.why)).collect());
+        let named = || {
+            let named = [&m.units, &m.around].into_iter().map(moving);
+            named.into_iter().find(|units| !units.is_empty())
+        };
+        let (units, files) = match less().or_else(named) {
             Some(units) => (units, Vec::new()),
             None => self.whole_files(m, &rejected, movers, basis.tracks),
         };
@@ -50,11 +63,13 @@ impl Projection {
             return None;
         }
         let rows = units.iter().map(|(key, why)| {
-            json_obj(vec![
+            let mut row = vec![
                 ("key", Value::Str(key.to_string())),
                 ("name", table.label(key).map_or(Value::Null, |name| Value::Str(name.into()))),
                 ("reason", Value::Str((*why).into())),
-            ])
+            ];
+            row.extend(apart.get(key).map(|a| ("lookups", a.report(basis.tracks))));
+            json_obj(row)
         });
         let rows = Value::Array(rows.collect());
         let files = files.into_iter().map(|file| {
@@ -67,8 +82,9 @@ impl Projection {
         });
         let files = Value::Array(files.collect());
         // The search is over, so its answer stands if there is no such plan.
-        let pins = self.pins.iter().chain(units.keys()).copied().collect();
-        if let Err(why) = basis.refold?(&pins, driver) {
+        if apart.is_empty()
+            && let Err(why) = refold(&with(units.keys().copied().collect()), driver)
+        {
             let why = Value::Str(why);
             let refused = json_obj(vec![("units", rows), ("files", files), ("why", why)]);
             self.trace.refused_stay = Some(refused);

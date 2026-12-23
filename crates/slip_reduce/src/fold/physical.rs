@@ -321,6 +321,24 @@ impl Physical {
             .filter(move |row| !row_is_alive(row, stays))
     }
 
+    /// Every recorded lookup that a plan breaks, with its file and position:
+    /// what it finds and what brings it there are on different sides.
+    pub fn apart<'a>(
+        &'a self,
+        stays: &'a dyn Fn(&Digest) -> bool,
+    ) -> impl Iterator<Item = (&'a [u8], u64, &'a HoldRow)> {
+        let rows = self.lookups.iter().flat_map(|(path, at)| {
+            at.iter().flat_map(move |(&site, rows)| rows.iter().map(move |r| (&**path, site, r)))
+        });
+        rows.filter(move |(_, _, row)| !row_is_alive(row, stays))
+    }
+
+    /// The units that have to stay for a broken lookup to hold again: the
+    /// function that it finds, or else what brings the function there.
+    pub fn rejoin(row: &HoldRow, stays: &dyn Fn(&Digest) -> bool) -> Vec<Digest> {
+        choose_row_repair(row, stays).unwrap_or_default()
+    }
+
     pub fn co_location(
         &self,
         path: &[u8],

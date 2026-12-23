@@ -498,6 +498,22 @@ impl<'a> Index<'a> {
         found.into_values().next().unwrap_or_default()
     }
 
+    /// Where the errors of a reader lie in the original files. A token of a
+    /// macro's text counts at its invocation too: the survey has it there.
+    fn places(&self, unit: &crate::verify_diagnostics::UnitEvidence) -> BTreeSet<(Vec<u8>, u64)> {
+        let kinds = [Kind::Subject, Kind::Caret, Kind::Expansion];
+        let sites = unit.diagnostics.iter().flat_map(|d| &d.sites);
+        let known = sites.filter(|s| {
+            let buffer = Content { size: s.file.size, content: s.file.content };
+            kinds.contains(&s.kind) && self.content(&s.file.path, true) == Some(buffer)
+        });
+        let place = |s: &crate::verify_diagnostics::Site| {
+            let path = &s.file.path;
+            (path.clone(), before(self.image, path, s.lo.into()))
+        };
+        known.map(place).collect()
+    }
+
     /// The sidecar's operands and invocation are post-image coordinates.
     /// A body delivery mapped to a call is not itself a write in the call.
     fn expansion(&self, d: &Diagnostic) -> Option<(&'static str, BTreeSet<Site>)> {
@@ -694,6 +710,8 @@ pub(super) struct Round {
     /// The moving declarations around what no row could attribute to a unit.
     /// Only the judged control reads them, and only if `units` names none.
     pub around: BTreeMap<Digest, &'static str>,
+    /// Where the errors of each rejected reader lie in the original files.
+    pub places: BTreeMap<Digest, BTreeSet<(Vec<u8>, u64)>>,
     pub tags: BTreeMap<(Digest, usize), BTreeSet<(Digest, Site)>>,
     unit_tags: BTreeMap<Digest, BTreeSet<Site>>,
     /// The sites of each reader's diagnostics and findings, by their
@@ -797,6 +815,8 @@ impl Round {
             }
             let near = evidence.get(&id).map(|unit| index.around(unit)).unwrap_or_default();
             self.around.extend(near.into_iter().map(|key| (key, "diagnostic")));
+            let places = evidence.get(&id).map(|unit| index.places(unit));
+            self.places.extend(places.map(|places| (id, places)));
             for f in findings {
                 let near = survey.finding_units(f, image, movers);
                 self.around.extend(near.into_iter().map(|key| (key, "finding")));

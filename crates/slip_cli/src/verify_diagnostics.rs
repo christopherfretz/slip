@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use slip_model::formats::content_id;
+use slip_model::verdict::{Finding, FindingKind};
 use slip_model::wire::{Decoder, Encoder};
 use slip_model::{DiagnosticPoint, Digest, MigrationDiagnostic, Shard, Status};
 
@@ -86,11 +87,41 @@ pub(crate) struct Evidence {
     /// The files each reader opened in the image, if the caller asks. A
     /// reader whose parse did not end has no entry.
     pub inputs: Option<std::collections::BTreeMap<Digest, std::collections::BTreeSet<Vec<u8>>>>,
+    /// Every difference of each reader, if the caller asks for `inputs`. The
+    /// report has only the differences that reject a reader by themselves.
+    pub differences: std::collections::BTreeMap<Digest, Vec<Difference>>,
+}
+
+/// Where a difference starts in the original files.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Difference {
+    pub file: Vec<u8>,
+    /// The start of the token or of the invocation that delivers it, and the
+    /// place where a macro has it written.
+    pub at: Vec<u64>,
+}
+
+impl Difference {
+    fn of(f: &Finding) -> Option<Self> {
+        if matches!(f.kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate) {
+            return None;
+        }
+        let mark = &f.location.as_ref()?.pre;
+        let at = mark.source.map(|p| [p.offset].into_iter().chain(p.spelled).collect());
+        Some(Self { file: mark.file.clone(), at: at.unwrap_or_default() })
+    }
 }
 
 impl Evidence {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn differences(&mut self, reader: Digest, findings: &[Finding]) {
+        let mut found: Vec<_> = findings.iter().filter_map(Difference::of).collect();
+        found.sort();
+        found.dedup();
+        self.differences.insert(reader, found);
     }
 
     pub fn observe(&mut self, rows: Option<Vec<(Digest, bool)>>) {
