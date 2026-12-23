@@ -52,6 +52,7 @@ pub fn dispatch(invocation: Invocation, out: &mut dyn Write, err: &mut dyn Write
         | Invocation::Map(_)
         | Invocation::Rename(_)
         | Invocation::Check(_)
+        | Invocation::Census(_)
         | Invocation::MigrateSurvey(_)
         | Invocation::MigrateRun(_) => true,
         Invocation::Version

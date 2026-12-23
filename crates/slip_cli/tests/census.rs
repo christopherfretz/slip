@@ -134,7 +134,19 @@ fn numbers(summary: &str) -> [u64; 4] {
     };
     let all = [one("units"), one("would be refused"), one("would not be refused"), one("FAILED")];
     assert_eq!(all[0], all[1] + all[2] + all[3], "{summary}");
+    let [always, constants] = refused_by(summary);
+    assert_eq!(all[1], always + constants, "{summary}");
     all
+}
+
+/// The units refused in any case, and those refused only because of undeclared
+/// constants.
+#[track_caller]
+fn refused_by(summary: &str) -> [u64; 2] {
+    let lines = lines(summary);
+    ["of these in any case", "of these only because of undeclared constants"].map(|start| {
+        *lines.iter().find(|(l, _)| l.starts_with(start)).unwrap_or_else(|| panic!("{summary}")).1
+    })
 }
 
 fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
@@ -177,7 +189,7 @@ fn it_counts_the_units_that_the_rule_would_refuse() {
         assert!(!others.contains("WARNING"), "{summary}");
         assert!(summary.contains("The database has 4 entries: 4 units, 0 more"), "{summary}");
         let row = format!(
-            "{{\"file\":\"{}\",\"variables\":[\"X<int>::m\"],\"ordinary\":1,\"clang_level\":22}}",
+            "{{\"file\":\"{}\",\"variables\":[\"X<int>::m\"],\"ordinary\":1,\"clang_level\":22,\"by_constants\":false}}",
             tree.root.join("src/u0.cpp").display()
         );
         assert_eq!(tree.rows("units.jsonl"), [row]);
@@ -204,6 +216,62 @@ fn a_function_that_runs_by_itself_and_an_undeclared_constant_count() {
             let summary = Tree::new("rule", &[("g++", standard, text)]).count(&[]);
             assert_eq!(numbers(&summary), [1, refused, 1 - refused, 0], "{text}\n{summary}");
         }
+    }
+}
+
+/// `spec/landed/exec/WP-651.md` §4: a refused unit is in one of two classes,
+/// by whether it is refused without its undeclared constants. The names of
+/// these constants come last, by the template, for the second class only.
+#[test]
+fn the_units_refused_only_because_of_undeclared_constants_are_apart() {
+    // Each definition is a member of its own, so that the table tells them apart.
+    let text = |ordinary: bool, starts: bool, constants: &[&str]| {
+        let mut t = "int f(); int g();\n".to_owned();
+        if ordinary {
+            t += "int a=f();\n";
+        }
+        if starts {
+            t += "template<class T> struct S{ static int m; }; template<class T> int S<T>::m=f();\n\
+                  int* s(){ return &S<int>::m; }\n";
+        }
+        for name in constants {
+            let _ = write!(
+                t,
+                "template<class T> struct {name}{{ static int m; }}; template<class T> int {name}<T>::m=3;\n\
+                 int* u(){{ return &{name}<int>::m; }} int* u(int){{ return &{name}<char>::m; }}\n"
+            );
+        }
+        t
+    };
+    // In any case: with no constant, and with one beside two other starts.
+    let (plain, both) = (text(true, true, &[]), text(true, true, &["InBoth"]));
+    // Only because of constants: beside an ordinary start, beside an
+    // instantiated one, and by themselves.
+    let beside = text(true, false, &["Beside"]);
+    let one_more = text(false, true, &["Beside"]);
+    let alone = text(false, false, &["Alone"]);
+    let nothing = text(true, false, &[]);
+    for standard in ["c++20", "c++23"] {
+        let of = |text| ("g++", standard, text);
+        let units = [&plain, &both, &beside, &one_more, &alone, &nothing];
+        let tree = Tree::new("classes", &units.map(|t| of(t.as_str())));
+        let summary = tree.count(&[]);
+        assert_eq!(numbers(&summary), [6, 5, 1, 0], "{summary}");
+        assert_eq!(refused_by(&summary), [2, 3], "{summary}");
+        assert!(summary.contains("of these in any case: 33.3 %"), "{summary}");
+        assert!(summary.contains("only because of undeclared constants: 50.0 %"), "{summary}");
+        let (before, names) = summary.split_once("FROM YOUR CODE FROM HERE ON").unwrap();
+        assert!(names.ends_with("units:\n        2  Beside::m\n        1  Alone::m\n"), "{names}");
+        for name in ["Beside", "Alone", "InBoth", "S::m"] {
+            assert!(!before.contains(name), "{summary}");
+        }
+        assert!(!names.contains("InBoth") && !names.contains("S::m"), "{summary}");
+        let rows = tree.rows("units.jsonl");
+        let by = [0, 1, 2, 3, 4].map(|i| {
+            let row = rows.iter().find(|r| r.contains(&format!("/u{i}.cpp\""))).unwrap();
+            row.ends_with("\"by_constants\":true}")
+        });
+        assert_eq!(by, [false, false, true, true, true]);
     }
 }
 

@@ -20,7 +20,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use slip_digest::map::with_input;
-use slip_digest::start_up::{StartUp, start_up, why};
+use slip_digest::start_up::{By, StartUp, decides, start_up, why};
 use slip_exec::pool::{self, PoolError};
 use slip_exec::process::ProcSampler;
 use slip_exec::signals;
@@ -37,6 +37,9 @@ use crate::args::{CensusArgs, Db};
 use crate::commands::{self, Failure, Result};
 use crate::migrate_run::placement::publish_file;
 use crate::status;
+
+/// The line of the summary after which names from the code that was read come.
+const NAMES: &str = "----- NAMES FROM YOUR CODE FROM HERE ON -----";
 
 /// Above this share of units that were not read, the count says little.
 const RELIABLE_PER_CENT: u64 = 3;
@@ -316,6 +319,11 @@ fn left_out(dbs: &[Db], plan: &Plan) -> LeftOut {
 #[derive(Default)]
 struct Count {
     refused: Vec<Value>,
+    /// How many of `refused` are so only because of undeclared constants.
+    by_constants: u64,
+    /// The undeclared constants of those units, by the name of the template or
+    /// of its member, with the number of units.
+    constants: BTreeMap<String, u64>,
     not_refused: u64,
     failed: Vec<Value>,
     /// How many failed for each kind of reason.
@@ -353,12 +361,21 @@ impl Count {
                 self.any += u64::from(!names.is_empty() || starts.ordinary() > 0);
                 // The rule for an image after the move that starts the same.
                 if why(&starts, &starts).is_some() {
+                    let by_constants = decides(&starts, &starts, By::Undeclared);
+                    if by_constants {
+                        self.by_constants += 1;
+                        let constants = starts.starts.iter().filter(|v| v.by == By::Undeclared);
+                        for name in constants.map(|v| v.entity().0).collect::<BTreeSet<_>>() {
+                            *self.constants.entry(name.to_owned()).or_default() += 1;
+                        }
+                    }
                     let names = names.iter().map(|n| Value::Str((*n).to_owned())).collect();
                     self.refused.push(object(vec![
                         file,
                         ("variables", Value::Array(names)),
                         ("ordinary", Value::Int(starts.ordinary().into())),
                         ("clang_level", level.map_or(Value::Null, |l| Value::Int(l.into()))),
+                        ("by_constants", Value::Bool(by_constants)),
                     ]));
                 } else {
                     self.not_refused += 1;
@@ -408,6 +425,16 @@ impl Count {
         self.numbers(&mut t, plan, lost);
         self.tables(&mut t, left_out);
         run_line(&mut t, run);
+        if !self.constants.is_empty() {
+            let _ = writeln!(
+                t,
+                "\n{NAMES}\n\
+                 The undeclared constants of the {} units that would be refused only because of\n\
+                 them, each with its number of these units:",
+                self.by_constants
+            );
+            table(&mut t, self.constants.iter().map(|(name, n)| (name.clone(), *n)));
+        }
         t
     }
 
@@ -491,6 +518,15 @@ impl Count {
             "",
             ""
         );
+        let _ = writeln!(
+            t,
+            "{:>9}  of these in any case: {}\n\
+             {:>9}  of these only because of undeclared constants: {}",
+            refused - self.by_constants,
+            share(refused - self.by_constants, parsed),
+            self.by_constants,
+            share(self.by_constants, parsed)
+        );
         let _ = writeln!(t, "{:>9}  would not be refused", self.not_refused);
         let _ = writeln!(t, "{failed:>9}  FAILED to parse: nothing is known of them");
         let _ = writeln!(t, "{lost:>9}  entries LEFT OUT of the units: nothing is known of them");
@@ -517,19 +553,7 @@ impl Count {
             self.any,
             share(self.any, parsed)
         );
-        let _ = writeln!(
-            t,
-            "\nWhat counts: the count follows the start-up rule that Slip is to have. A variable that\n\
-             is made from a template is taken as fixed only if it is just zeroed or the program\n\
-             demands it: `constexpr`, `constinit`, or a `const` integral or enumeration member with\n\
-             its value in the class.\n\
-             `int X<T>::m = 3;` outside the class counts as a start, although nothing may run for it.\n\
-             For other variables the front end's word is taken, and no compiler is asked. So a start\n\
-             that only one compiler has can be missing: g++ runs `double d = 1.0 / 0.0;` and a\n\
-             constexpr loop of more than 262144 turns, clang runs `double d = __builtin_sqrt(2.0);`.\n\
-             Functions with the attribute `constructor` or `destructor` count, except a member of a\n\
-             class template that has it only on its definition outside the class."
-        );
+        what_counts(t);
     }
 
     fn tables(&self, t: &mut String, left_out: &LeftOut) {
@@ -555,6 +579,27 @@ impl Count {
             table(t, left_out.iter().map(|((why, what), n)| (format!("{why}: {what}"), *n)));
         }
     }
+}
+
+/// What the numbers count, and what they do not see.
+fn what_counts(t: &mut String) {
+    let _ = writeln!(
+        t,
+        "\nWhat counts: the count follows the start-up rule that Slip is to have. A variable that\n\
+         is made from a template is taken as fixed only if it is just zeroed or the program\n\
+         demands it: `constexpr`, `constinit`, or a `const` integral or enumeration member with\n\
+         its value in the class.\n\n\
+         An undeclared constant is a constant that a template makes and that the program does not\n\
+         demand to be one, as `int X<T>::m = 3;` outside the class. It counts as a start. g++ and\n\
+         clang ran nothing at start-up for those that we checked in LLVM. That is not shown in\n\
+         general: g++ runs `double X<T>::m = 1.0 / 0.0;`. Slip is to get a more exact fact for\n\
+         them, and the number of units refused only because of them is expected to fall.\n\n\
+         For other variables the front end's word is taken, and no compiler is asked. So a start\n\
+         that only one compiler has can be missing: g++ runs `double d = 1.0 / 0.0;` and a\n\
+         constexpr loop of more than 262144 turns, clang runs `double d = __builtin_sqrt(2.0);`.\n\
+         Functions with the attribute `constructor` or `destructor` count, except a member of a\n\
+         class template that has it only on its definition outside the class."
+    );
 }
 
 /// What the run of this command did.
