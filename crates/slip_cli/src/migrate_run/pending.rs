@@ -24,7 +24,8 @@ struct Group {
     unknown: bool,
     causes: Vec<String>,
     definitions: Vec<Span>,
-    /// The skipped `#include` this row is, naming an owned file (WP-242).
+    /// The skipped `#include` this row is, of an owned file or of a macro
+    /// (WP-242).
     include: Option<SkippedInclude>,
 }
 
@@ -89,7 +90,6 @@ fn encode(groups: &[Group], skipped: &SkippedIncludes) -> Vec<u8> {
     for path in &skipped.unread {
         e.bytes(path);
     }
-    e.uv(skipped.computed);
     e.into_bytes()
 }
 
@@ -136,7 +136,6 @@ fn decode(bytes: &[u8]) -> std::result::Result<(Vec<Group>, SkippedIncludes), Er
     for _ in 0..d.count()? {
         skipped.unread.push(d.bytes()?.to_vec());
     }
-    skipped.computed = d.uv()?;
     d.finish()?;
     Ok((groups, skipped))
 }
@@ -180,7 +179,8 @@ fn projected(image: &Overlay, span: &Span) -> Option<Span> {
 
 impl Group {
     fn matches(&self, post: &Self, image: &Overlay) -> bool {
-        // An include of an owned file is a row in every mode, touched or not.
+        // An include that names or may name an owned file is a row in every
+        // mode, touched or not.
         self.include.is_none()
             && post.include.is_none()
             && self.line > 0
@@ -499,11 +499,7 @@ mod tests {
         };
         after.include = Some(include.clone());
         assert!(!before.matches(&after, &overlay) && !after.matches(&after, &overlay));
-        let said = SkippedIncludes {
-            named: vec![include],
-            unread: vec![b"/dep2.h".to_vec()],
-            computed: 3,
-        };
+        let said = SkippedIncludes { named: vec![include], unread: vec![b"/dep2.h".to_vec()] };
         let encoded = encode(&[before.clone(), after.clone()], &said);
         assert_eq!(decode(&encoded).unwrap(), (vec![before, after], said));
         for end in 0..encoded.len() {

@@ -129,21 +129,18 @@ pub struct CmdlineSkipped {
 /// skipped in read-only files (`spec/verify.md` §2.1 limit (iii), WP-242).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SkippedIncludes {
-    /// Those that name an owned or rebuilt file, and those with a macro
-    /// operand in a group that a command-line macro decided, ascending,
-    /// each once.
+    /// Those that name an owned or rebuilt file, and those whose operand is a
+    /// macro, ascending, each once.
     pub named: Vec<SkippedInclude>,
     /// The subject paths of the read-only files other skipped includes name
     /// and this observer did not read, strictly ascending. Not refused.
     pub unread: Vec<Vec<u8>>,
-    /// Skipped includes whose operand is a macro: no file is known.
-    pub computed: u64,
 }
 
 impl SkippedIncludes {
     /// Nothing to say.
     pub fn is_empty(&self) -> bool {
-        self.named.is_empty() && self.unread.is_empty() && self.computed == 0
+        self.named.is_empty() && self.unread.is_empty()
     }
 }
 

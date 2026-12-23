@@ -5605,17 +5605,17 @@ fn wp216_limit_iii_only_a_group_with_a_skipped_inclusion() {
     wp216_run_cases(cases);
 }
 
-/// WP-242: a macro operand names no file in Kiln's record. In a group that a
-/// command-line `-D` or `-U` decided, itself or as the `#else` of one, it
-/// makes `<order>` indeterminate with a cause of its own, however deep the
-/// groups within; in a group nothing on the command line decided it does not,
-/// nor does a malformed operand anywhere.
+/// WP-242: a macro operand names no file in Kiln's record. In any skipped
+/// group it makes `<order>` indeterminate with a cause of its own, whatever
+/// skipped the group and however deep the groups within; a malformed operand
+/// or an `#embed` does not.
 #[test]
-fn a_skipped_macro_operand_counts_where_the_command_line_decides() {
+fn a_skipped_macro_operand_counts_whatever_skipped_it() {
     let unknown = Some(Cause::Unsupported("ownership/skipped-include-of-macro"));
     let cases: &[Wp216Case] = &[
         ("macro-d", "#if CMD_M\n#include OWN_H\n#endif\n", &[b"-DCMD_M=0"], unknown, 1),
-        ("macro-call", "#if CMD_M\n#import OWN(h)\n#endif\n", &[b"-DCMD_M=0"], unknown, 1),
+        ("macro-unset", "#if CMD_M\n#include OWN_H\n#endif\n", &[], unknown, 0),
+        ("macro-call", "#if 0\n#import OWN(h)\n#endif\n", &[], unknown, 0),
         ("macro-next", "#if CMD_M\n#include_next OWN_H\n#endif\n", &[b"-DCMD_M=0"], unknown, 1),
         (
             "macro-nested",
@@ -5631,22 +5631,6 @@ fn a_skipped_macro_operand_counts_where_the_command_line_decides() {
             unknown,
             1,
         ),
-        (
-            "macro-undef",
-            "#ifdef CMD_M\n#include OWN_H\n#endif\n",
-            &[b"-DCMD_M", b"-UCMD_M"],
-            unknown,
-            1,
-        ),
-        // Another group is the command line's, not this one.
-        (
-            "macro-other",
-            "#if CMD_M\nint on();\n#endif\n#if OTHER\n#include OWN_H\n#endif\n",
-            &[b"-DCMD_M=0"],
-            None,
-            1,
-        ),
-        ("macro-unset", "#if CMD_M\n#include OWN_H\n#endif\n", &[], None, 0),
         ("macro-embed", "#if CMD_M\n#embed OWN_H\n#endif\n", &[b"-DCMD_M=0"], None, 1),
         ("malformed", "#if CMD_M\n#include\n#include <\n#endif\n", &[b"-DCMD_M=0"], None, 1),
     ];

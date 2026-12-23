@@ -67,8 +67,6 @@ impl Dir {
                             Some(path) => format!("found, not read: {}", short(&path.unwrap())),
                             None => format!("found: {}", short(unit.real_path(f).unwrap())),
                         },
-                        SkippedTarget::Missing => "Missing".to_owned(),
-                        SkippedTarget::Computed { group: Some(_) } => "Computed".to_owned(),
                         other => format!("{other:?}"),
                     };
                     (file, x.written.to_string(), target, inc.in_toolchain_file(x))
