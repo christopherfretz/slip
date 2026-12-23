@@ -474,7 +474,8 @@ impl Count {
         let _ = writeln!(
             t,
             "Census of the start-up rule, {}\n\
-             Program {}, built from a commit that it does not know\n",
+             The program has the BLAKE3 digest\n{}\n\
+             and does not know the commit that it was built from.\n",
             crate::version_line(),
             crate::survey_key::running_image()
                 .map_or_else(|| "(not readable)".to_owned(), |d| d.to_string())

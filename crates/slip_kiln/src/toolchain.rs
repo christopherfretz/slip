@@ -292,7 +292,7 @@ fn doubt(
 ) -> Option<CompilerDoubt> {
     let identity = args.compiler_identity(directory, None);
     let other = |other: bool| other.then_some(CompilerDoubt::OtherGcc);
-    let (family, real) = (identity.family.value(), identity.driver_real.value());
+    let (family, driver) = (identity.family.value(), identity.driver_real.value());
     if family == Some(&CompilerFamily::Clang) {
         // The front end follows these two options as clang does.
         let named = args.gcc_install_dir.is_some() || args.gcc_toolchain.is_some();
@@ -311,11 +311,11 @@ fn doubt(
     };
     let named =
         || args.gcc_install_dir.is_some() || (args.gcc_toolchain.is_some() && one_version());
-    match (real, family) {
+    match (driver, family) {
         (None, _) => (!named()).then_some(CompilerDoubt::NotFound),
         _ if default.is_some_and(|d| d.is_program(read, &args.argv0, &identity)) => None,
-        (Some(real), Some(CompilerFamily::Gcc)) => other(
-            real.parent().and_then(Path::parent)
+        (Some(driver), Some(CompilerFamily::Gcc)) => other(
+            driver.parent().and_then(Path::parent)
                 != prefix.as_deref().map(normalize_dir).as_deref().map(Path::new)
                 || match identity.major.value() {
                     Some(major) => {
@@ -335,8 +335,8 @@ fn doubt(
 fn clang_takes_another(args: &Args, identity: &CompilerIdentity, read: Option<&str>) -> bool {
     let mut tc = toolchain(args);
     let mut first = |search| tc.select_gcc(search).ok().and(tc.gcc.take()).map(|gcc| gcc.path);
-    let real = identity.driver_real.value().and_then(|real| real.parent());
-    let bin = identity.installed_dir.value().map(PathBuf::as_path).or(real);
+    let beside = identity.driver_real.value().and_then(|driver| driver.parent());
+    let bin = identity.installed_dir.value().map(PathBuf::as_path).or(beside);
     let own = bin.and_then(Path::parent).and_then(Path::to_str);
     let own = own.and_then(|prefix| first(GccSearch::Toolchain(prefix)));
     let usual = first(GccSearch::Default);

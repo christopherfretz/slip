@@ -413,7 +413,7 @@ fn merged_entries_and_a_selection_are_said() {
     // The program names itself, and no commit that it may not come from.
     let program = tree.rows("tool")[1].clone();
     assert_eq!(program.len(), 64, "{program}");
-    let line = format!("\nProgram {program}, built from a commit that it does not know\n");
+    let line = format!("BLAKE3 digest\n{program}\nand does not know the commit");
     assert!(all.contains(&line), "{all}");
 }
 
@@ -427,6 +427,12 @@ fn fake_gcc(prefix: &Path, version: &str) {
     let headers = prefix.join("include/c++").join(version);
     fs::create_dir_all(&headers).unwrap();
     fs::write(headers.join("starts"), "int f(); static int in_library=f();\n").unwrap();
+}
+
+/// A copy of the program `from`, and its name.
+fn copied(from: &Path, to: &Path) -> String {
+    fs::copy(from, to).unwrap();
+    to.display().to_string()
 }
 
 /// The headers are those of the GCC that the front end selects for a command.
@@ -455,22 +461,12 @@ fn the_headers_are_named_and_a_compiler_that_may_take_others_is_warned_about() {
             fake_gcc(&prefix, version);
         }
         fs::create_dir(prefix.join("bin")).unwrap();
-        let program = prefix.join("bin").join(name);
-        fs::copy(&gcc, &program).unwrap();
-        programs.push(program.display().to_string());
+        programs.push(copied(&gcc, &prefix.join("bin").join(name)));
     }
     // A compiler whose name has no version, and a clang of another prefix that
     // has a GCC.
-    let unversioned: Vec<String> = (0..2)
-        .map(|i| {
-            let program = root.join(i.to_string()).join("usr/bin/g++");
-            fs::copy(&gcc, &program).unwrap();
-            program.display().to_string()
-        })
-        .collect();
-    let clang = root.join("1/usr/bin/clang++-19");
-    fs::copy(oracle::oracle().as_command_word(), &clang).unwrap();
-    let clang = clang.display();
+    let unversioned = ["0", "1"].map(|i| copied(&gcc, &root.join(i).join("usr/bin/g++")));
+    let clang = copied(oracle::oracle().as_command_word(), &root.join("1/usr/bin/clang++-19"));
     let script = root.join("g++");
     fs::write(&script, "#!/bin/sh\nexec g++ \"$@\"\n").unwrap();
     let mode = fs::metadata(&gcc).unwrap().permissions();
@@ -529,7 +525,7 @@ fn the_headers_are_named_and_a_compiler_that_may_take_others_is_warned_about() {
     }
 
     // Clang looks below its own prefix first, and the front end does not.
-    let tree = Tree::new("clang-prefix", &[(&clang.to_string(), "c++23", REFUSED)]);
+    let tree = Tree::new("clang-prefix", &[(&clang, "c++23", REFUSED)]);
     let summary = tree.count(&[]);
     assert!(summary.contains("WARNING: the compiler of 1 units may"), "{summary}");
     assert!(summary.contains(&format!("1  {clang}: may take another GCC; read: /")), "{summary}");
