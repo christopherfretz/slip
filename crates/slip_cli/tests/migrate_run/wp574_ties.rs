@@ -1,5 +1,5 @@
 //! WP-574 (`spec/migrate.md` §2.2): ties that make ties, copies in a header that the
-//! staying and the moving file both include, and the known limit of `using enum`.
+//! staying and the moving file both include, and a `using enum` that stays.
 use super::*;
 
 const DETAIL: &str = "using namespace detail;";
@@ -121,28 +121,22 @@ fn wp574_a_directive_that_stays_in_a_shared_header_ties_its_includers() {
     });
 }
 
-/// Known limit of `using enum`, not a rule: a kept function finds an enumerator through
-/// it, so it stays, but no members fact records it as a unit, and the fold of an
-/// ordinary run stops. Nothing is published. The site ladders publish a right image.
-/// Whoever lifts the limit turns the first half into the second.
+/// A kept function finds an enumerator through a `using enum`, which stays with it. The
+/// enumeration moves, so the declaration names it in full. The `using enum` has one
+/// place, so nothing is tied, and its reader has no verdict. Until WP-580 the fold of an
+/// ordinary run stopped here with `unit_unknown`.
 #[test]
-fn known_limit_wp574_a_using_enum_beside_stayers_stops_the_run() {
+fn wp574_a_using_enum_beside_stayers_names_the_moved_enumeration() {
     let a = "namespace legacy { enum class Q { q0, q1 }; }\n// apart\n// apart\n\
              namespace legacy { int f() { return 0; } using enum Q; int fa() { return (int)q1; } }\n\
              int main() { return legacy::fa(); }\n";
-    let files = [("a.cpp", a)];
     let policy = "stay legacy::f\nstay legacy::fa\n";
-    let stopped = migrate("using-enum", &[], &files, policy);
-    let (code, stdout, err) = &stopped.ended;
-    assert_eq!(*code, 1, "{stdout}\n{err}");
-    let round = rounds_of(&stopped.summary).last().unwrap();
-    assert_eq!(get_str(round, "fold_error"), Some("unit_unknown"), "{round:?}");
-    assert_eq!(get_str(&stopped.summary, "overlay"), None);
-    assert_eq!(fs::read_to_string(stopped.root.join("final.patch")).unwrap(), "");
-    let image = run("using-enum", LADDERS, &files, policy);
-    assert_eq!(image.runs, 1);
-    assert!(added(&image).iter().any(|line| line.contains("using enum ::acme::Q;")));
-    assert_eq!(no_verdict(&image), [("a.cpp".to_owned(), vec!["stale".to_owned()])]);
+    both("using-enum", &[("a.cpp", a)], policy, |image| {
+        assert_eq!(image.runs, 1);
+        assert!(added(image).iter().any(|line| line.contains("using enum ::acme::Q;")));
+        assert_eq!(ties(image), (0, 0));
+        assert_eq!(no_verdict(image), [("a.cpp".to_owned(), vec!["stale".to_owned()])]);
+    });
 }
 
 /// The tied directive lies in a linkage block, which no cut can split, so the definition
