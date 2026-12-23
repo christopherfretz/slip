@@ -1220,7 +1220,7 @@ read the file": the fold's completeness check (§4.4) fails `MissingReading`
 instead.
 
 ```
-ReadingFact  := version:     u8 0, uv 2          the K2 payload (no version) is rejected
+ReadingFact  := version:     u8 0, uv 3          any other payload is rejected
                 paths:       list<list<bytes>>   strictly ascending; OpeningRole.path indexes it
                 probed_only: bool                1 iff instances is empty
                 instances:   list<ReadInstance>  in entry order
@@ -1257,8 +1257,7 @@ OpeningRole  := open:      uv                    the offset blocks are keyed by
   of one that did), else the reason: `name_elsewhere = 1`, `brace_elsewhere =
   2`, `spans_inclusions = 3` (the definition's two ends in different readings:
   `BEGIN_NS` / `END_NS` headers), `linkage_block = 4`, `whole_macro_nested =
-  5`, `bounds = 6`, `no_path = 7`, `offset_shared = 8` (another declaration at
-  the offset, not a component of it, wrote the block row).
+  5`, `bounds = 6`, `no_path = 7`. Code 8 was removed with version 3 (WP-594).
 - `probed_only`: the record names the file in a query row only, and the unit
   has no unattributed (`Embedded`) row. No reading lexes it. Kiln names the
   file in a `__has_include` query row and in no `__has_embed` one, so a file
@@ -1272,7 +1271,7 @@ OpeningRole  := open:      uv                    the offset blocks are keyed by
   not `probed_only`. An `Embedded` row names no file (ledger row 47), so a
   unit with one gives every owned file it reads one more opaque instance.
 
-Encoding: `u8 0`, `uv 2`, the path table (`count`, each path a `count` of
+Encoding: `u8 0`, `uv 3`, the path table (`count`, each path a `count` of
 `bytes`), `bool probed_only`, `count` instances; per instance `u8 opaque`,
 `count` skipped groups each as `uv (lo - previous hi)`, `uv (hi - lo)`, then
 `count` roles, each `uv (open - previous open)` (the first from 0), `uv

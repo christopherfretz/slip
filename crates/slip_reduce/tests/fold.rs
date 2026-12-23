@@ -8218,7 +8218,7 @@ fn k3_a_reading_with_an_incomplete_role_is_unaccounted() {
     let mut store = BTreeMap::new();
     let a = x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(vec![root_role()])]);
     let files = blank_x(110);
-    for gap in [RoleGap::LinkageBlock, RoleGap::BraceElsewhere, RoleGap::OffsetShared] {
+    for gap in [RoleGap::LinkageBlock, RoleGap::BraceElsewhere, RoleGap::Bounds] {
         let (path, row) = root_role();
         let b = x_reading_blob(
             &mut store,
@@ -8238,7 +8238,7 @@ fn k3_a_reading_with_an_incomplete_role_is_unaccounted() {
     }
     // In the recording blob itself: an incomplete second row at the offset.
     let (path, row) = root_role();
-    let shared = (path, OpeningRole { complete: Some(RoleGap::OffsetShared), ..row });
+    let shared = (path, OpeningRole { complete: Some(RoleGap::Bounds), ..row });
     let a =
         x_reading_blob(&mut store, vec![root_x(k)], vec![inst_roles(vec![root_role(), shared])]);
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![a])))] };

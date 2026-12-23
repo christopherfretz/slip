@@ -5885,6 +5885,61 @@ fn fold_wk2_ties_every_alias_redeclaration() {
     assert!(!out.stay_set.contains(&fx.key_named("legacy::Q")), "Q moves");
 }
 
+/// WP-594 (spec/migrate.md §2.2, kind 33). Each component of a nested-name
+/// definition has a role row with its place in the name and their number. Of a
+/// name written in the file all three are complete, although only the innermost
+/// one is an opening, and the fold's check of the rows has to tell them apart.
+#[test]
+fn wp594_role_rows_have_the_place_of_their_component() {
+    let plain = "namespace legacy::a::b { int f(); }\n";
+    let body = "#define TWO namespace legacy::a::b { int f(); } namespace legacy::a::b { int g(); }\nTWO\n";
+    let single = [(1, (0, 3)), (2, (1, 3)), (3, (2, 3))];
+    for (name, source, expected) in [
+        ("plain", plain, single.to_vec()),
+        ("macro", body, single.iter().flat_map(|&row| [row, row]).collect()),
+    ] {
+        let tag = format!("wp594_components_{name}");
+        let fx = Fixture::build(&tag, &[("a.cpp", source)], &[("a.cpp", &[])]);
+        let a = fx.path("a.cpp");
+        let (blob, _) = fx.extracted[0].blobs.values().find(|(b, _)| b.file == a).unwrap();
+        let row = blob.rows.iter().find(|r| r.kind == FACT_KIND_READING).unwrap();
+        let rf = ReadingFact::from_bytes(&row.payload).unwrap();
+        let mut found: Vec<_> = rf
+            .instances
+            .iter()
+            .flat_map(|i| i.roles.iter())
+            .map(|r| {
+                assert!(name == "macro" || r.complete.is_none(), "{:?}", r.complete);
+                (rf.path_of(r).len(), r.component)
+            })
+            .collect();
+        found.sort_unstable();
+        assert_eq!(found, expected, "{name}");
+    }
+}
+
+/// WP-594 (spec/migrate.md §2.2, kind 38). `TWICE(M)` writes `legacy` as the
+/// root's name and as that of `other::legacy`. The use that opens the root has
+/// the offset of the root's block, where the outer invocation starts. The other
+/// use has that of `M`. Both have the line and column of `M`.
+#[test]
+fn wp594_only_the_use_that_opens_the_root_has_its_offset() {
+    use slip_model::migrate::body::{BodyUse, Delivery, FACT_KIND_BODY};
+    let source = "#define M namespace legacy { inline int g() { return 1; } }\n#define TWICE(x) x namespace other { x }\nTWICE(M)\n";
+    let fx = Fixture::build("wp594_body_offsets", &[("a.cpp", source)], &[("a.cpp", &[])]);
+    let a = fx.path("a.cpp");
+    let (blob, _) = fx.extracted[0].blobs.values().find(|(b, _)| b.file == a).unwrap();
+    let found: Vec<_> = blob
+        .rows
+        .iter()
+        .filter(|r| r.kind == FACT_KIND_BODY)
+        .flat_map(|r| BodyUse::read(&r.payload).unwrap())
+        .map(|u| (matches!(u.delivery, Delivery::Opening(_)), u.offset, u.line, u.column))
+        .collect();
+    let invocation = source.rfind("TWICE").unwrap() as u64;
+    assert_eq!(found, [(true, invocation, 3, 7), (false, invocation + 6, 3, 7)]);
+}
+
 /// WP-193 closing round, re-check l finding 4 (mutant R2): one owned macro
 /// writes the root and the nested `yaml` opening at one offset (`m-both`). The
 /// members writer declines the nested opening (`whole_macro_nested`: its units

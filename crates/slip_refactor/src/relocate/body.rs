@@ -74,9 +74,11 @@ fn locate(row: &mut BodyUse, unit: &Unit<'_>, name: Loc, files: &mut FileCache<'
     }
 }
 
+/// `opens` holds the offset the members writer keys each opening by.
 pub(super) fn collect(
     unit: &Unit<'_>,
     root: &[u8],
+    opens: &HashMap<DeclId, u64>,
     keys: &mut Keys<'_>,
     ns: &mut NsCache<'_>,
     files: &mut FileCache<'_>,
@@ -177,6 +179,7 @@ pub(super) fn collect(
                 } else {
                     roles.delivery(unit, fate, ns, keys, files, &mut row.names)
                 };
+                roles.place(&mut row, fate, opens);
                 uses.insert(row);
             }
         }
@@ -206,6 +209,18 @@ impl Roles {
             names.insert(name.lo, (def.decl, enclosed));
         }
         Self { names, qualifiers: None }
+    }
+
+    /// The fold joins an opening's delivery to its block by the offset of the
+    /// block. The invocation can start elsewhere: `ID(M)` writes the opening of
+    /// `M` from the start of `ID`.
+    fn place(&self, row: &mut BodyUse, fate: Fate, opens: &HashMap<DeclId, u64>) {
+        if matches!(row.delivery, Delivery::Opening(_))
+            && let Fate::Delivered { at } = fate
+            && let Some(&open) = self.names.get(&at).and_then(|(d, _)| opens.get(d))
+        {
+            row.offset = open;
+        }
     }
 
     fn delivery(

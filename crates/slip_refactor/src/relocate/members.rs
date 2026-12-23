@@ -370,39 +370,23 @@ pub(super) fn collect(
         }
     }
 
-    // N1: for C++17 nested form (`namespace legacy::a::b {`), multiple `Namespace` decls
-    // share `(inclusion, open_offset)`; deterministically retain the innermost one (longest
-    // path). MF1: the key is the inclusion, not the file, so every inclusion of one header
-    // in this TU keeps its own candidate (its own members and its own view).
-    let mut deduped: BTreeMap<(Loc, u64), OpeningCandidate> = BTreeMap::new();
-    let mut dropped: Vec<(DeclId, (Loc, u64))> = Vec::new();
-    for cand in candidates {
-        let key = (cand.incl, cand.open_offset);
-        match deduped.get(&key) {
-            Some(prev) if prev.ns_path.len() > cand.ns_path.len() => dropped.push((cand.decl, key)),
-            _ => {
-                if let Some(prev) = deduped.insert(key, cand) {
-                    dropped.push((prev.decl, key));
-                }
-            }
-        }
+    // N1: `namespace legacy::a::b {` is one opening with a `Namespace` declaration for
+    // each component. Its members are the innermost one's, so only that one becomes a
+    // row. Openings are told apart by Kiln's record of the definition, never by where
+    // they start: one macro invocation can write several.
+    let component = |c: &OpeningCandidate| {
+        ast.namespace_def(c.decl).map_or((c.decl, 0), |n| (n.first_decl, n.component_index))
+    };
+    let mut innermost: HashMap<DeclId, u32> = HashMap::new();
+    for (first, index) in candidates.iter().map(component) {
+        let last = innermost.entry(first).or_insert(index);
+        *last = index.max(*last);
     }
-    // WP-193 K3: a candidate the dedup drops wrote no block row of its own. An
-    // outer component of the kept nested-name definition is accounted for by it
-    // (the rows share `full`); anything else at that offset is not.
-    if !dropped.is_empty() {
-        let row_of: HashMap<DeclId, usize> =
-            roles.iter().enumerate().map(|(i, r)| (r.decl, i)).collect();
-        for (dd, key) in dropped {
-            let kept = deduped.get(&key).map(|c| c.decl);
-            let outer = kept.is_some_and(|k| component_chain(ast, sm, k).contains(&dd));
-            if !outer && let Some(&i) = row_of.get(&dd) {
-                roles[i].complete = Some(RoleGap::OffsetShared);
-            }
-        }
-    }
-    component_counts(ast, sm, &mut roles);
-    let candidates: Vec<OpeningCandidate> = deduped.into_values().collect();
+    candidates.retain(|c| {
+        let (first, index) = component(c);
+        innermost[&first] == index
+    });
+    component_counts(ast, &mut roles);
     // Outside-opening units (MF3) per owned file path.
     let mut outside_by_file: BTreeMap<Vec<u8>, BTreeSet<Digest>> = BTreeMap::new();
 
@@ -417,12 +401,12 @@ pub(super) fn collect(
     let mut foreign_home: HashMap<DeclId, (usize, u64, u64)> = HashMap::new();
     let mut cand_of_decl: HashMap<DeclId, usize> = HashMap::new();
     let mut foreign_barriers: Vec<(usize, u64, u64)> = Vec::new();
-    if !foreign.is_empty() {
-        for (i, c) in candidates.iter().enumerate() {
-            if c.under_from {
-                cand_of_decl.insert(c.decl, i);
-            }
+    for (i, c) in candidates.iter().enumerate() {
+        if c.under_from {
+            cand_of_decl.insert(c.decl, i);
         }
+    }
+    if !foreign.is_empty() {
         for &(f, full) in &foreign {
             let Some(ci) = enclosing_candidate(ast, f, &cand_of_decl) else { continue };
             let c = &candidates[ci];
@@ -726,7 +710,7 @@ pub(super) fn collect(
 
     // Build per-file opening containment index (O(K log K)) and Pass-3a merged member spans
     // so Pass 3b attributes explicit instantiations (and any other member-level `decl_extents`
-    // rows not in `ast.decls.members(ns)`, WA1) in O(log K + depth).
+    // rows not in `ast.decls.members(ns)`, WA1).
     let file_openings = build_file_opening_index(&candidates);
     let merged_3a: Vec<Vec<(u64, u64)>> =
         states.iter().map(|s| merge_non_contained_spans(s.member_spans.clone())).collect();
@@ -837,17 +821,17 @@ pub(super) fn collect(
         let Some((mf, _)) = sm.offset_of(exp_lo) else { continue };
         // MF1: openings are indexed per inclusion (buffer range), not per file.
         let entry_key = sm.entry_bounds(exp_lo).map_or(exp_lo, |(lo, _)| lo);
-        let slots = file_openings.get(&entry_key);
         let inc_targets = inc_targets_cache.entry(entry_key).or_insert_with(|| {
             compute_include_targets(sm, exp_lo, &file_openings, &pp_by_file, pp_barrier_checks)
         });
         let span = file_span_offsets(sm, ext.full).filter(|&(sf, _, _)| sf == mf);
-        let inner = match (slots, span) {
-            (Some(slots), Some((_, mlo, mhi))) => {
-                innermost_opening(slots, mlo, mhi, pp_barrier_checks)
-            }
-            _ => None,
-        };
+        // The opening that holds a declaration is its context, never the one whose range it
+        // has: the openings of one invocation share its range with each other and with what
+        // the invocation writes at file scope. An opening around the `#include` of this
+        // file has offsets of another file.
+        let inner = span
+            .and_then(|_| enclosing_candidate(ast, raw_d, &cand_of_decl))
+            .filter(|&i| candidates[i].incl == entry_key);
         if inner.is_none() && inc_targets.is_empty() {
             // MF3: a unit under `--from` written in an owned file outside every opening
             // under `--from` (a qualified file-scope declaration) gets the accepted status
@@ -1317,6 +1301,10 @@ pub(super) fn collect(
             }
             std::collections::btree_map::Entry::Occupied(mut o) => {
                 let op = o.get_mut();
+                // Two openings of one invocation can end at different places.
+                op.body_lo = op.body_lo.min(body_lo);
+                op.body_hi = op.body_hi.max(body_hi);
+                op.close_offset = op.close_offset.max(cand.close_offset);
                 let members: BTreeSet<MemberUnit> =
                     std::mem::take(&mut op.members).into_iter().chain(st.members_set).collect();
                 let barriers: BTreeSet<MemberBarrier> =
@@ -1433,53 +1421,13 @@ pub(super) fn collect(
     Ok((out, roles))
 }
 
-/// Openings sharing one physical block, from outermost through `d`. Distinct
-/// macro tokens may share the same file span. Both the full and body spans must
-/// agree before they can occupy one block row.
-fn component_chain(ast: &Ast, sm: &SourceManager, d: DeclId) -> Vec<DeclId> {
-    let mut chain = vec![d];
-    let Some(ext) = ast.decl_extents.get(d) else { return chain };
-    let physical = |row: &slip_kiln::kiln::ast::decl_extents::DeclExtent| {
-        Some((file_span_offsets(sm, row.full)?, file_span_offsets_allow_empty(sm, row.body)?))
-    };
-    let macro_span = ext.full.lo.is_macro().then(|| physical(ext)).flatten();
-    let mut cur = ast.decls.lexical_ctx(d);
-    for _ in 0..256 {
-        let Some(p) = cur else { break };
-        if ast.decls.get(p).kind() != DeclKind::Namespace {
-            break;
-        }
-        let Some(parent) = ast.decl_extents.get(p) else { break };
-        if parent.full != ext.full
-            && !(parent.full.lo.is_macro()
-                && macro_span.is_some()
-                && physical(parent) == macro_span)
-        {
-            break;
-        }
-        chain.push(p);
-        cur = ast.decls.lexical_ctx(p);
-    }
-    chain.reverse();
-    chain
-}
-
 /// Sets each role row's `component` `(index, count)`: its place in its
-/// nested-name definition's chain ([`component_chain`]) and the chain's length
-/// among the rows written.
-fn component_counts(ast: &Ast, sm: &SourceManager, roles: &mut [RoleCand]) {
-    let mut count: HashMap<DeclId, u64> = HashMap::new();
-    let mut place: Vec<(DeclId, u64)> = Vec::with_capacity(roles.len());
-    for r in roles.iter() {
-        let chain = component_chain(ast, sm, r.decl);
-        let top = chain[0];
-        let index = chain.len() as u64 - 1;
-        let c = count.entry(top).or_insert(0);
-        *c = (*c).max(index + 1);
-        place.push((top, index));
-    }
-    for (r, (top, index)) in roles.iter_mut().zip(place) {
-        r.component = (index, count.get(&top).copied().unwrap_or(index + 1));
+/// nested-name definition, and the number of components.
+fn component_counts(ast: &Ast, roles: &mut [RoleCand]) {
+    for r in roles {
+        if let Some(def) = ast.namespace_def(r.decl) {
+            r.component = (def.component_index.into(), def.component_count.into());
+        }
     }
 }
 
@@ -1609,6 +1557,16 @@ fn opening_candidate(
     if body_file != file || brace_hi <= brace_lo {
         return decline(role, RoleGap::BraceElsewhere);
     }
+    // An opening can be a whole macro argument that the macro writes beside other text
+    // (`#define TWICE(x) x namespace other { x }`). Its own range is then the argument's,
+    // but each part of it, and so each member, has the range of the whole invocation.
+    // The other openings hold their braces already, so for them this would change nothing.
+    let (open_offset, close_offset) = if whole_macro_invocation {
+        (open_offset.min(brace_lo), close_offset.max(brace_hi))
+    } else {
+        (open_offset, close_offset)
+    };
+    role.open = open_offset;
     let Some(file_path) = file_cache.path(file).map(<[u8]>::to_vec) else {
         return decline(role, RoleGap::NoPath);
     };
@@ -1871,7 +1829,7 @@ fn spans_inclusions(sm: &SourceManager, span: Span) -> bool {
     }
 }
 
-/// The nearest lexical ancestor of foreign namespace `f` that is an opening under
+/// The nearest lexical ancestor of `f` that is an opening under
 /// `--from` of this translation unit (through foreign namespaces, linkage specifications
 /// and namespaces that are no opening), if any (MF-F1).
 fn enclosing_candidate(

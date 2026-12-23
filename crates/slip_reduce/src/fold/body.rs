@@ -16,7 +16,9 @@ pub struct Body {
     pub name: String,
     pub observations: BTreeSet<BodyUse>,
     pub owned_entities: BTreeSet<Digest>,
-    pub owned_invocations: BTreeSet<(Vec<u8>, u64)>,
+    /// `(path, line, column)`. The offset of a [`BodyUse`] can be that of the block it
+    /// opens, and one invocation can write a block and something else.
+    pub owned_invocations: BTreeSet<(Vec<u8>, u64, u64)>,
     pub subjects: BTreeSet<Digest>,
     pub reason: Option<String>,
     pub disagreement: Option<BodyUse>,
@@ -96,7 +98,7 @@ impl Bodies {
                     continue;
                 }
                 if options.ownership.is_owned(&row.invocation) {
-                    body.owned_invocations.insert((row.invocation.clone(), row.offset));
+                    body.owned_invocations.insert((row.invocation.clone(), row.line, row.column));
                     if let Delivery::Opening(keys) | Delivery::Declarator(keys) = &row.delivery {
                         body.owned_entities.extend(keys);
                     }

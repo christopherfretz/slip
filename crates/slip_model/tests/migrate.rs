@@ -2325,7 +2325,7 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
                     OpeningRole {
                         name: None,
                         spelled: false,
-                        complete: Some(RoleGap::OffsetShared),
+                        complete: Some(RoleGap::Bounds),
                         ..role(26, (0, 1), 0)
                     },
                     OpeningRole {
@@ -2350,7 +2350,7 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
     let back = FactBlob::from_bytes(&blob.to_bytes()).unwrap();
     assert_eq!(ReadingFact::from_bytes(back.row(FACT_KIND_READING).unwrap()).unwrap(), rf);
     // Every gap code round-trips.
-    for code in 1..=8u8 {
+    for code in 1..=7u8 {
         let gap = RoleGap::from_code(code).unwrap();
         assert_eq!(gap.code(), code);
         let one = ReadingFact {
@@ -2363,7 +2363,7 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
         };
         assert_eq!(ReadingFact::from_bytes(&one.to_bytes()).unwrap(), one);
     }
-    assert!(RoleGap::from_code(0).is_none() && RoleGap::from_code(9).is_none());
+    assert!(RoleGap::from_code(0).is_none() && RoleGap::from_code(8).is_none());
     // A probed-only file has no instance.
     let probed = ReadingFact { probed_only: true, ..ReadingFact::default() };
     assert_eq!(ReadingFact::from_bytes(&probed.to_bytes()).unwrap(), probed);
@@ -2451,13 +2451,15 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
     let mut k2 = Encoder::new();
     k2.count(1).u8(0).count(0).count(1).uv(0).count(0);
     assert_eq!(malformed(&k2), ErrorKind::Malformed);
-    let mut e = Encoder::new();
-    e.u8(0).uv(1).count(0).bool(false).count(1).u8(0).count(0).count(0);
-    assert_eq!(malformed(&e), ErrorKind::Malformed);
-    // The version-2 header with a well-formed body decodes.
+    for version in [1, 2, 4] {
+        let mut e = Encoder::new();
+        e.u8(0).uv(version).count(0).bool(false).count(1).u8(0).count(0).count(0);
+        assert_eq!(malformed(&e), ErrorKind::Malformed, "{version}");
+    }
+    // The version-3 header with a well-formed body decodes.
     let ok = |f: &dyn Fn(&mut Encoder)| {
         let mut e = Encoder::new();
-        e.u8(0).uv(2).count(1).count(1).bytes(b"legacy").bool(false).count(1).u8(0).count(0);
+        e.u8(0).uv(3).count(1).count(1).bytes(b"legacy").bool(false).count(1).u8(0).count(0);
         f(&mut e);
         e
     };
@@ -2475,7 +2477,7 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
             e.count(1).uv(4).uv(0).uv(1).uv(0).u8(1).uv(10).uv(6).u8(0x10).u8(0);
         },
         &|e| {
-            e.count(1).uv(4).uv(0).uv(1).uv(0).u8(1).uv(10).uv(6).u8(1).u8(9);
+            e.count(1).uv(4).uv(0).uv(1).uv(0).u8(1).uv(10).uv(6).u8(1).u8(8);
         },
         &|e| {
             e.count(1).uv(4).uv(0).uv(1).uv(1).u8(1).uv(10).uv(6).u8(1).u8(0);
@@ -2491,13 +2493,13 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
     }
     // A bad boolean, an empty group, an opaque instance with a list.
     let mut e = Encoder::new();
-    e.u8(0).uv(2).count(0).bool(false).count(1).u8(2).count(0).count(0);
+    e.u8(0).uv(3).count(0).bool(false).count(1).u8(2).count(0).count(0);
     assert_eq!(malformed(&e), ErrorKind::Malformed);
     let mut e = Encoder::new();
-    e.u8(0).uv(2).count(0).bool(false).count(1).u8(0).count(1).uv(4).uv(0).count(0);
+    e.u8(0).uv(3).count(0).bool(false).count(1).u8(0).count(1).uv(4).uv(0).count(0);
     assert_eq!(malformed(&e), ErrorKind::Malformed);
     let mut e = Encoder::new();
-    e.u8(0).uv(2).count(0).bool(false).count(1).u8(1).count(1).uv(4).uv(1).count(0);
+    e.u8(0).uv(3).count(0).bool(false).count(1).u8(1).count(1).uv(4).uv(1).count(0);
     assert_eq!(malformed(&e), ErrorKind::Malformed);
 
     // The opening's name: flags bit 2 and two offsets after `close_offset`; two
