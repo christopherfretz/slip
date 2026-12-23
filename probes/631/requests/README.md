@@ -23,6 +23,10 @@ The front end follows a Clang compatibility level, which it takes from the name 
 `g++` and `clang++`. Both are given. In the text and in the log column "the front end" is level 22,
 the one it has where the code is built with g++; level 19 is named where it differs. No clang 22 was at hand, so nothing here says what clang 22 does.
 
+The front end's columns are no evidence for the start-up of a `static const int` member that is not constant-initialized: used as a
+compiler it can give such a member its value early where g++ and clang do not (`late_constexpr_const`). "Wrong" is always read from
+the values of g++ and clang.
+
 `main` is an ordinary
 `slip migrate run --from legacy --to acme` at ed4c90c1aa on `pre/`: whether it publishes the move, and the
 exits of the published image with g++ and clang. It ran with `clang++-19` as the compiler in the compilation
