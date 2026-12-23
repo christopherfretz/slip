@@ -86,30 +86,17 @@ pub(super) fn ran(
     policy: &str,
     result: i32,
 ) -> Ran {
-    ran_linked(tag, run, files, &[], policy, [[result; 2]; 2])
+    ran_linked(tag, run, files, &[], policy, result)
 }
 
-/// [`ran`] of a program whose image has a wrong value: `after` is its result with Clang
-/// and with GCC.
-pub(super) fn ran_wrong(
-    tag: &str,
-    run: (&[&str], &str),
-    files: &[(&str, &str)],
-    result: i32,
-    after: [i32; 2],
-) -> Ran {
-    ran_linked(tag, run, files, &[], "", [[result; 2], after])
-}
-
-/// [`ran`] with symbolic links, as (path, target). The results are those before and after,
-/// each with Clang and with GCC.
+/// [`ran`] with symbolic links, as (path, target).
 fn ran_linked(
     tag: &str,
     (options, standard): (&[&str], &str),
     files: &[(&str, &str)],
     links: &[(&str, &str)],
     policy: &str,
-    [before, after]: [[i32; 2]; 2],
+    result: i32,
 ) -> Ran {
     let tag = format!("wp625-{tag}");
     let policies = test_root(&format!("{tag}-policy"));
@@ -127,7 +114,7 @@ fn ran_linked(
     };
     link_in(&root.join("src"));
     let on_image = |src: &Path, vfs: &Path| {
-        assert_eq!(values(&tag, standard, src, &tus), before, "{tag}: before");
+        assert_eq!(values(&tag, standard, src, &tus), [result; 2], "{tag}: before");
         if !vfs.exists() {
             return;
         }
@@ -146,7 +133,7 @@ fn ran_linked(
         for (path, content) in edited {
             fs::copy(content, image.join(path.strip_prefix(src).unwrap())).unwrap();
         }
-        assert_eq!(values(&tag, standard, &image, &tus), after, "{tag}: after");
+        assert_eq!(values(&tag, standard, &image, &tus), [result; 2], "{tag}: after");
     };
     let (patch, _, summary) =
         wp343_run_in(&root, &tag, files, &tus, false, None, &options, standard, &on_image);
@@ -339,7 +326,7 @@ fn wp625_a_header_with_an_owned_and_a_read_only_path_has_one_class() {
             &files,
             &[(link, target)],
             "",
-            [[7; 2]; 2],
+            7,
         );
         assert_eq!(ran.frozen(), 1, "{tag}");
         ran.publishes(tag, &[OTHER_MOVED]);

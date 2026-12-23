@@ -261,19 +261,22 @@ fn wp625_an_owned_declaration_of_the_unit_is_still_a_pin() {
     }
 }
 
-/// C linkage, declared read-only and defined in an owned header: one function, whose
-/// name moves with its definition, in both modes.
+/// C linkage, declared read-only in the root and defined in an owned header. That is one
+/// function of the dependency (S1, `spec/landed/migrate/WP-622.md`): the owned definition
+/// stays with the declaration, in both modes, and everything beside it moves. Moving it
+/// gave the right value here too, but not where a constant expression calls it.
 #[test]
-fn wp625_a_c_linkage_function_defined_in_an_owned_file_moves() {
+fn wp625_a_c_linkage_function_a_read_only_file_declares_stays() {
     let dep = "namespace legacy { extern \"C\" int f(int); }";
     let own = "namespace legacy { extern \"C\" inline int f(int) { return 2; } \
                inline int g() { return 5; } }";
+    let own_moved = "namespace acme { } namespace legacy { extern \"C\" inline int f(int) \
+                     { return 2; } } namespace acme { inline int g() { return 5; } }";
     for (mode, options) in [("ordinary", ORDINARY), ("ladders", LADDERS)] {
         for standard in ["c++20", "c++23"] {
             let tag = format!("names-c-defined-{mode}-{standard}");
             let ran = names_run(&tag, (options, standard), "", (dep, own, MAIN), 7);
-            let moved = own.replace("legacy", "acme");
-            ran.publishes(&tag, &[OTHER_MOVED, "#define F() ::acme::f", MAIN_MOVED, &moved]);
+            ran.publishes(&tag, &[OTHER_MOVED, MAIN_MOVED, own_moved]);
         }
     }
 }
@@ -801,11 +804,10 @@ const OWN_HV: &str = "#include \"dep/dep.h\"\nnamespace legacy { int o(); }";
 
 /// A function with C linkage has no ownership row in a read-only file either, but it is one
 /// entity in the whole program. `m.cpp`, whose owned overload stands beside it, declares it
-/// in the read-only header alone, and `b.cpp` defines it. It keeps its pin, so the
-/// definition stays: without the pin the run published another value (GCC: 72 for 71, 32
-/// for 31) or an image that does not link, as `verified`.
+/// in the read-only header alone, and `b.cpp` defines it. The definition stays: had it
+/// moved, GCC would give another value (72 for 71, 32 for 31) or not link.
 #[test]
-fn wp625_a_c_linkage_definition_in_another_file_keeps_its_pin() {
+fn wp625_a_c_linkage_definition_in_another_file_stays() {
     let dep = "namespace legacy { extern \"C\" constexpr int hv(int); }\n\
                namespace legacy { template <class T> constexpr int look(T t) { return hv(t); } }";
     let hv = "namespace legacy { extern \"C\" constexpr int hv(int a) { return a; } }";
@@ -833,12 +835,11 @@ fn wp625_a_c_linkage_definition_in_another_file_keeps_its_pin() {
     }
 }
 
-/// Limit (WP-622): where a read-only file alone declares the C-linkage function, or a
-/// using-declaration that names one, its pin still stops the run. The using-declaration
-/// has no linkage, but its target's definition can be in another file and would move
-/// without the stop (GCC: 72 for 71, as above). Nothing is published.
+/// Limit: a refused name that finds a read-only using-declaration of a C-linkage function
+/// pins it, and that stops an ordinary run. With ladders the run publishes nothing, or
+/// the right image. A read-only C-linkage function itself is no pin and stops nothing.
 #[test]
-fn wp625_limit_a_refused_name_of_a_c_linkage_function_stops_the_run() {
+fn wp625_limit_a_refused_using_declaration_of_a_c_linkage_function_stops_the_run() {
     let look =
         "namespace legacy { template <class T> constexpr int look(T t) { return in::hv(t); } }";
     let target = "namespace legacy::in { extern \"C\" constexpr int hv(int); }";
@@ -866,42 +867,66 @@ fn wp625_limit_a_refused_name_of_a_c_linkage_function_stops_the_run() {
     let function = "namespace legacy { extern \"C\" inline int f(long) { return 1; } }";
     let own_f = format!("#include \"dep/dep.h\"\n{OWN}");
     let main_f = format!("#include \"own.h\"\n{MAIN}");
-    let forms: [(&str, [File<'_>; 4], i32); 5] = [
-        (
-            "function",
-            [("dep/dep.h", function), ("own.h", &own_f), ("m.cpp", &main_f), ("b.cpp", OTHER)],
-            7,
-        ),
+    let of_function =
+        [("dep/dep.h", function), ("own.h", &own_f), ("m.cpp", &main_f), ("b.cpp", OTHER)];
+    for (mode, options, lines) in [
+        ("ordinary", ORDINARY, &[OTHER_MOVED, MAIN_MOVED, OWN_KEPT][..]),
+        ("ladders", LADDERS, &[OTHER_MOVED]),
+    ] {
+        for standard in ["c++20", "c++23"] {
+            let tag = format!("names-c-stop-function-{mode}-{standard}");
+            files_run(&tag, (options, standard), &of_function, 7).publishes(&tag, lines);
+        }
+    }
+    let mixed_lines = [
+        "namespace acme { int o() { return pick<int>(0); } }",
+        "int main() { return (LV()(\"a\") + LV()(1L, 1L) + int(sizeof(LV()(1)))) * 10 + acme::o(); }",
+        "namespace acme { int o(); }",
+    ];
+    // The lines are those of the run with ladders.
+    let forms: [Form<'_>; 4] = [
         (
             "target",
-            [("dep/dep.h", &using), ("own.h", OWN_HV), ("m.cpp", &in_main), ("b.cpp", &b)],
+            &[("dep/dep.h", &using), ("own.h", OWN_HV), ("m.cpp", &in_main), ("b.cpp", &b)],
             71,
+            &[],
         ),
         (
             "target-header",
-            [("dep/dep.h", &using), ("own.h", &own_with), ("m.cpp", &in_header), ("b.cpp", &b)],
+            &[("dep/dep.h", &using), ("own.h", &own_with), ("m.cpp", &in_header), ("b.cpp", &b)],
             71,
+            &[],
         ),
         (
             "target-alias",
-            [("dep/dep.h", &through_alias), ("own.h", OWN_HV), ("m.cpp", &in_main), ("b.cpp", &b)],
+            &[("dep/dep.h", &through_alias), ("own.h", OWN_HV), ("m.cpp", &in_main), ("b.cpp", &b)],
             71,
+            &[],
         ),
         (
             "target-mixed",
-            [("dep/dep.h", &mixed), ("own.h", OWN_HV), ("m.cpp", &of_mixed), ("b.cpp", &b)],
+            &[("dep/dep.h", &mixed), ("own.h", OWN_HV), ("m.cpp", &of_mixed), ("b.cpp", &b)],
             81,
+            &mixed_lines,
         ),
     ];
-    for (form, files, result) in &forms {
-        let texts = whole(files);
+    for (form, given, result, lines) in forms {
+        let texts = whole(given);
         let files: Vec<_> =
-            files.iter().zip(&texts).map(|(f, text)| (f.0, text.as_str())).collect();
+            given.iter().zip(&texts).map(|(f, text)| (f.0, text.as_str())).collect();
         for standard in ["c++20", "c++23"] {
             let tag = format!("names-c-stop-{form}-{standard}");
-            let (code, text) = stopped(&tag, (ORDINARY, standard), &files, *result);
+            let (code, text) = stopped(&tag, (ORDINARY, standard), &files, result);
             assert_eq!(code, 1, "{tag}: {text}");
             assert!(text.contains("unit_unknown: owned stay-set unit "), "{tag}: {text}");
+            let tag = format!("{tag}-ladders");
+            let ran = ran(&tag, (LADDERS, standard), &files, "", result);
+            if lines.is_empty() {
+                assert_eq!(get_str(&ran.summary, "stop_reason"), Some("base_verified"), "{tag}");
+                assert!(ran.added().is_empty(), "{tag}");
+            } else {
+                ran.publishes(&tag, lines);
+            }
         }
     }
 }
