@@ -18,6 +18,8 @@ mod constants;
 mod engine;
 #[path = "wp631_known_wrong.rs"]
 mod known_wrong;
+#[path = "wp631_later_constants.rs"]
+mod later_constants;
 #[path = "wp631_refused_right.rs"]
 mod refused_right;
 
