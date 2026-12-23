@@ -15,7 +15,7 @@ use std::process::Command;
 const STANDARDS: [&str; 2] = ["c++20", "c++23"];
 const JUDGED: &[&str] = &["--judged-control"];
 
-fn control(summary: &Value) -> &Value {
+pub(super) fn control(summary: &Value) -> &Value {
     report(summary).get("judged_control").unwrap()
 }
 
@@ -86,7 +86,7 @@ pub(super) fn causes(root: &Path, summary: &Value) -> Vec<String> {
 
 /// Why each reader was rejected: its file, and the reason, the kind and the
 /// message of every row.
-fn rejection(unpublished: &Value) -> BTreeSet<[String; 4]> {
+pub(super) fn rejection(unpublished: &Value) -> BTreeSet<[String; 4]> {
     let mut all = BTreeSet::new();
     for reader in rows(unpublished, "readers") {
         let main = get_str(reader, "main").unwrap().rsplit_once('/').unwrap().1;
