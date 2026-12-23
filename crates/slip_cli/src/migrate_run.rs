@@ -217,8 +217,12 @@ struct GateRecord {
     /// Readers whose only definite findings are dropped nominations Kiln's
     /// directive witnesses clear (WP-255): published unverified.
     nomination_only: u64,
-    /// Published, not verified: each reader by observer, with its main file.
+    /// Neither rejected nor verified: each reader by observer, with its main
+    /// file.
     unverified: BTreeMap<Digest, Vec<u8>>,
+    /// The part of `unverified` whose image the run published: the readers
+    /// that read a file of the patch. Empty until the run is over.
+    published: BTreeSet<Digest>,
     /// Why each rejected or unverified reader is not verified.
     why: BTreeMap<Digest, publication::Why>,
     pins_added: u64,
@@ -226,6 +230,15 @@ struct GateRecord {
     frozen_added: u64,
     /// WP-264: units made bringer holders for the next round.
     holders_added: u64,
+}
+
+impl GateRecord {
+    /// WP-609: the readers whose image the run published and that verify did
+    /// not accept, with their main files.
+    fn published_not_verified(&self) -> BTreeMap<Digest, Vec<u8>> {
+        let published = |(observer, _): &(&Digest, &Vec<u8>)| self.published.contains(observer);
+        self.unverified.iter().filter(published).map(|(&id, main)| (id, main.clone())).collect()
+    }
 }
 
 /// Per-observer tracking across rounds for `--summary`.
@@ -2213,6 +2226,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if let Some(stopped) = &unpublished {
             stopped.project(last, final_fold.as_ref().map(|f| stayer_census(f, &pinned_by)));
         }
+        if let Some(gate) = &mut last.publication {
+            let edited = |t: &&UnitTrack| t.inputs.iter().any(|p| changed_files.contains(p));
+            gate.published = (tracks.iter().filter(edited).map(|t| t.observer))
+                .filter(|observer| gate.unverified.contains_key(observer))
+                .collect();
+        }
         write_round_record(a.rounds_dir.as_deref(), last)?;
     }
 
@@ -3938,11 +3957,11 @@ fn refutations_json(rounds: &[RoundSummary]) -> Value {
 /// WP-609: the readers whose image is published and that verify did not
 /// accept, one line each, with what verify reported.
 fn write_not_verified(gate: &GateRecord, out: &mut dyn Write) {
-    if gate.unverified.is_empty() {
+    if gate.published.is_empty() {
         return;
     }
-    let _ = writeln!(out, "published, not verified: {} file(s)", gate.unverified.len());
-    for (observer, main) in &gate.unverified {
+    let _ = writeln!(out, "published, not verified: {} file(s)", gate.published.len());
+    for (observer, main) in &gate.published_not_verified() {
         let _ = write!(out, "  {}:", String::from_utf8_lossy(main));
         let why = gate.why.get(observer).cloned().unwrap_or_default();
         for reason in why.reasons {
@@ -3996,7 +4015,7 @@ fn publication_json(gate: &GateRecord) -> Value {
         ("no_pre_image", readers(&gate.no_pre_image)),
         ("nomination_only", json_u64(gate.nomination_only)),
         ("unverified", json_u64(gate.unverified.len() as u64)),
-        ("published_not_verified", explained(&gate.unverified)),
+        ("published_not_verified", explained(&gate.published_not_verified())),
         ("pins_added", json_u64(gate.pins_added)),
         (
             "pins_withdrawn",

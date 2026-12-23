@@ -14,6 +14,8 @@ struct End {
     exits: (i32, Option<i32>),
     /// The gate's record of the last round.
     gate: Value,
+    /// The findings of each reader that a gate rejected, in every round.
+    rejected: Vec<Counts>,
     /// Why each reader that the run gave up was given up.
     frozen: Vec<String>,
     out: String,
@@ -76,9 +78,13 @@ fn migrate_by_policy(
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     let rounds = summary.get("rounds").unwrap().as_array().unwrap();
     let gate = rounds.iter().rev().find_map(|r| r.get("publication")).expect("a gate").clone();
+    let rejected = (rounds.iter().filter_map(|r| r.get("publication")))
+        .flat_map(|gate| gate.get("rejected").unwrap().as_array().unwrap())
+        .map(|row| members(row, "findings"))
+        .collect();
     let frozen = summary.get("frozen_observers").unwrap().as_array().unwrap();
     let frozen = frozen.iter().map(|row| get_str(row, "cause").unwrap().to_owned()).collect();
-    End { exits: (exit(&root, standard, None), after), gate, frozen, out, patch }
+    End { exits: (exit(&root, standard, None), after), gate, rejected, frozen, out, patch }
 }
 
 type Counts = Vec<(String, u64)>;
@@ -88,15 +94,16 @@ fn named(gate: &Value, key: &str) -> (Counts, Counts) {
     let rows = gate.get(key).unwrap().as_array().unwrap();
     let [row] = rows else { panic!("{key}: {rows:?}") };
     assert!(get_str(row, "main").unwrap().ends_with("m.cpp"), "{row:?}");
-    let counts = |key| {
-        let Some(Value::Object(counts)) = row.get(key) else { panic!("{key}: {row:?}") };
-        let count = |(name, n): &(String, Value)| match n {
-            Value::Int(n) => (name.clone(), u64::try_from(*n).unwrap()),
-            _ => panic!("{name}: {n:?}"),
-        };
-        counts.iter().map(count).collect()
+    (members(row, "findings"), members(row, "causes"))
+}
+
+fn members(row: &Value, key: &str) -> Counts {
+    let Some(Value::Object(counts)) = row.get(key) else { panic!("{key}: {row:?}") };
+    let count = |(name, n): &(String, Value)| match n {
+        Value::Int(n) => (name.clone(), u64::try_from(*n).unwrap()),
+        _ => panic!("{name}: {n:?}"),
     };
-    (counts("findings"), counts("causes"))
+    counts.iter().map(count).collect()
 }
 
 fn counts(rows: &[(&str, u64)]) -> Counts {
@@ -191,6 +198,134 @@ fn a_reader_not_accepted_whose_pair_is_cleared_is_published_and_named() {
                 .unwrap()
             );
             assert!(end.out.contains(&line), "{}\n{line}", end.out);
+        }
+    }
+}
+
+/// The summary and the last lines name a reader only when its image is
+/// published. With a policy that keeps everything the site ladders check an
+/// image without an edit; the ordinary mode has then nothing to check.
+#[test]
+fn a_reader_is_named_only_when_its_image_is_published() {
+    let main = "namespace legacy { inline int s() { return 7; } }\n\
+        int k(int n) { int a[n]; a[0] = 0; return a[0]; }\n\
+        int main() { return legacy::s() + k(1); }\n";
+    let [ordinary, ladders] = MODES;
+    for standard in STANDARDS {
+        for ((mode, options), policy, published) in
+            [(ordinary, "", true), (ladders, "", true), (ladders, "stay legacy::s\n", false)]
+        {
+            let tag = format!("published-{published}-{mode}");
+            let end = migrate_by_policy(&tag, standard, options, policy, "", main);
+            let at = format!("{tag} {standard}: {}\n{}", end.out, end.patch);
+            assert_eq!(end.exits, (7, published.then_some(7)), "{at}");
+            let rows = end.gate.get("published_not_verified").unwrap().as_array().unwrap();
+            assert_eq!(rows.len(), usize::from(published), "{at}");
+            assert_eq!(end.out.contains("published, not verified:"), published, "{at}");
+            // The count beside the rows is of every reader, as before.
+            assert_eq!(get_u64(&end.gate, "unverified"), Some(1), "{at}");
+        }
+    }
+}
+
+/// After the move the call `f(t, 0)` has one more candidate and chooses the
+/// same function. The type of that candidate instantiates `g`, so only the
+/// image after the move has what `@USE@` names: a definition that a program
+/// can reach by its assembler label or by a declaration outside the class.
+const CANDIDATE: &str = "@ENTITY@\n\
+    namespace acme { template <class T> inline auto g() { @USE@; return 0; }\n\
+    template <class T> auto f(T, long) -> decltype(g<T>()) { return 50; } }\n";
+const CHOSEN: &str = "#include \"dep/d.h\"\n\
+    namespace legacy { struct S {}; inline int f(S, int) { return 7; }\n\
+    template <class T> int h(T t) { return f(t, 0); } }\n";
+/// Each entity: its name, itself, how `g` names it, and a `main` that
+/// returns 50 when the image has it.
+const ENTITIES: [(&str, &str, &str, &str); 4] = [
+    (
+        "label-function",
+        "extern \"C\" __attribute__((weak)) int hook();\n\
+         template <class T> struct Reg { static int r() __asm__(\"hook\") { return 50; } };",
+        "(void)&Reg<T>::r",
+        "return hook ? hook() : 7;",
+    ),
+    (
+        "label-variable",
+        "extern \"C\" __attribute__((weak)) int hook;\n\
+         template <class T> struct Reg { static int r __asm__(\"hook\"); };\n\
+         template <class T> int Reg<T>::r = 50;",
+        "(void)&Reg<T>::r",
+        "return &hook ? hook : 7;",
+    ),
+    (
+        "friend",
+        "__attribute__((weak)) int hook(int);\n\
+         template <class T> struct Set { friend int hook(int) { return 50; } };",
+        "(void)sizeof(Set<T>)",
+        "return hook ? hook(0) : 7;",
+    ),
+    (
+        "friend-template",
+        "template <class U> __attribute__((weak)) int hook(U);\n\
+         template <class T> struct Set { template <class U> friend int hook(U) { return 50; } };",
+        "(void)sizeof(Set<T>)",
+        "int (*volatile p)(int) = &hook<int>; return p ? p(0) : 7;",
+    ),
+];
+
+fn one_image(tag: &str, entity: &str, user: &str, body: &str) {
+    let dep = CANDIDATE.replace("@ENTITY@", entity).replace("@USE@", user);
+    let main = format!("{CHOSEN}int main() {{ int x = legacy::h(legacy::S()); {body} }}\n");
+    for standard in ["c++20", "c++23"] {
+        for (mode, options) in MODES {
+            let end = migrate(&format!("{tag}-{mode}"), standard, options, &dep, &main);
+            assert_eq!(end.exits, (7, None), "{tag} {mode} {standard}: {}", end.patch);
+            assert_eq!(end.frozen, ["verify_rejected"], "{tag} {mode} {standard}");
+            // The ladders' record keeps no row: their judge gives the reader up.
+            if options.is_empty() {
+                let row = counts(&[("derived_only_post", 1)]);
+                assert_eq!(end.rejected, [row], "{tag} {standard}");
+            }
+        }
+    }
+}
+
+/// Published before WP-609, 50 for 7.
+#[test]
+fn a_definition_of_one_image_that_the_program_finds_is_refused() {
+    for (name, entity, user, body) in ENTITIES {
+        one_image(&format!("found-{name}"), entity, user, body);
+    }
+}
+
+/// Refused; right in this program, 7 and 7: `main` names the definition and
+/// never reaches it, or nothing refers to its label. A definition that one
+/// image alone emits changes what the object file defines, and a weak
+/// reference or another file can refer to it, as above.
+#[test]
+fn a_definition_of_one_image_is_refused_also_where_the_program_is_right() {
+    for (name, entity, user, body) in ENTITIES {
+        let body = format!("if (x == 7) return 7; {body}");
+        one_image(&format!("unreached-{name}"), entity, user, &body);
+    }
+    for (name, entity, user, _) in &ENTITIES[..2] {
+        one_image(&format!("unnamed-{name}"), entity, user, "return x;");
+    }
+}
+
+/// The same move without a label, and with a friend that nothing calls.
+#[test]
+fn a_definition_of_one_image_that_nothing_can_name_is_published() {
+    let plain = "template <class T> struct Reg { static int r() { return 50; } };";
+    for (name, entity, user) in
+        [("plain", plain, "(void)&Reg<T>::r"), ("uncalled", ENTITIES[2].1, ENTITIES[2].2)]
+    {
+        let dep = CANDIDATE.replace("@ENTITY@", entity).replace("@USE@", user);
+        let main = format!("{CHOSEN}int main() {{ return legacy::h(legacy::S()); }}\n");
+        for standard in ["c++20", "c++23"] {
+            for (mode, options) in MODES {
+                let end = migrate(&format!("{name}-{mode}"), standard, options, &dep, &main);
+                assert_eq!(end.exits, (7, Some(7)), "{name} {mode} {standard}: {}", end.out);
+            }
         }
     }
 }
