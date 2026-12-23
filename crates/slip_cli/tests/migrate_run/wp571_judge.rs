@@ -1,8 +1,9 @@
 //! WP-571. Which images a run with site ladders publishes, and which stale
-//! rows can stop one (`spec/landed/migrate/WP-477.md`). All programs are C++20.
+//! rows can stop one (`spec/landed/migrate/WP-477.md`). A program is C++20
+//! where its test names no other standard.
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::rows;
-use super::wp571_split::{LADDERS, OPEN, USER, WRAP, migrate};
+use super::wp571_split::{LADDERS, OPEN, USER, WRAP, migrate, migrate_at};
 use super::*;
 
 /// `f` is declared and defined by one macro, in openings only the first of
@@ -256,6 +257,68 @@ fn wp571_a_reader_of_no_mover_can_hold_back_the_image() {
                 run.withheld(&tag);
             }
         }
+    }
+}
+
+/// `m.cpp` has the only declaration that moves, and the image is right.
+const MOVES: &str = "namespace legacy { int moves() { return 5; } }\n\
+                     int main() { return legacy::moves(); }\n";
+
+/// Migrates [`MOVES`] beside `b.cpp`, which reads nothing that moves.
+/// Ordinary mode publishes the right image. With ladders it is held back
+/// for `b.cpp` in the `held` standards.
+fn a_file_beside_the_mover(name: &str, other: &str, standards: &[(&str, bool)]) {
+    for &(standard, held) in standards {
+        for (mode, options) in [("ladders", LADDERS), ("ordinary", &[])] {
+            let tag = format!("wp571-{name}-{standard}-{mode}");
+            let run = migrate_at(standard, &tag, MOVES, &[("b.cpp", other)], "", options, None);
+            // Both programs, from the sources and from what is published.
+            assert_eq!(run.code, 5, "{tag}");
+            if held && mode == "ladders" {
+                run.withheld(&tag);
+                assert_eq!(run.held_back_by(), ["b.cpp"], "{tag}");
+            } else {
+                assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+                assert!(run.patch.contains("+namespace acme { int moves()"), "{tag}");
+                assert!(get_field(&run.summary, "not_accepted").is_none(), "{tag}");
+            }
+        }
+    }
+}
+
+/// What a run does today, not what it should do. Verify has no account of
+/// a `using enum` in a function template, and `<compare>` has one. WP-620
+/// changes this test: then the image is published with ladders too.
+#[test]
+fn wp571_a_using_enum_in_a_template_holds_back_the_image() {
+    let other = "enum class E { a, b };\n\
+                 template <class T> int item(T) { using enum E; return int(a); }\n";
+    a_file_beside_the_mover("using-enum", other, &[("c++20", true), ("c++23", true)]);
+}
+
+/// What a run does today, not what it should do: from C++20 on a file that
+/// includes `<vector>` holds back every image.
+#[test]
+fn wp571_a_standard_header_holds_back_the_image() {
+    let other = "#include <vector>\nint other() { return 1; }\n";
+    let standards = [("c++17", false), ("c++20", true), ("c++23", true)];
+    a_file_beside_the_mover("vector", other, &standards);
+}
+
+/// The list has every reader verify does not accept and no other, by main
+/// file and not in the order of the compilation database.
+#[test]
+fn wp571_a_withheld_run_names_its_readers() {
+    let held = "enum class E { a, b };\n\
+                template <class T> int item(T) { using enum E; return int(a); }\n";
+    let extra = [("d.cpp", held), ("a.cpp", "int third() { return 1; }\n"), ("b.cpp", held)];
+    let run = migrate("wp571-names", MOVES, &extra, "", LADDERS, None);
+    run.withheld("names");
+    assert_eq!(run.held_back_by(), ["b.cpp", "d.cpp"]);
+    for reader in rows(get_field(&run.summary, "not_accepted").unwrap(), "readers") {
+        let reason = get_field(reader, "reason").unwrap();
+        assert_eq!(get_str(reason, "reason"), Some("finding"), "{reader:?}");
+        assert_eq!(get_str(reason, "kind"), Some("indeterminate"), "{reader:?}");
     }
 }
 

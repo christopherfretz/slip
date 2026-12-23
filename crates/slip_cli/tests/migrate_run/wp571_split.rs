@@ -113,8 +113,16 @@ impl Run {
         assert!(kept.is_disjoint(&movers));
     }
 
+    /// The main files of the readers the summary lists as not accepted.
+    pub(super) fn held_back_by(&self) -> Vec<&str> {
+        let Some(list) = get_field(&self.summary, "not_accepted") else { return vec![] };
+        let mains = rows(list, "readers").iter().map(|r| get_str(r, "main").unwrap());
+        mains.map(|main| main.rsplit_once('/').unwrap().1).collect()
+    }
+
     /// Verify does not accept a reader of the last image, so nothing is
-    /// published, and the last round says so as the summary does.
+    /// published, and the last round says so as the summary does. Both list
+    /// the readers, each with its first reason, and the printed line has one.
     pub(super) fn withheld(&self, tag: &str) {
         assert_eq!(self.stop(), "reader_not_accepted", "{tag}: {:?}", self.summary);
         assert!(self.patch.is_empty(), "{tag}: {}", self.patch);
@@ -131,6 +139,20 @@ impl Run {
         }
         let ladders = get_field(last, "site_ladders").unwrap();
         assert!(rows(ladders, "aliases").is_empty(), "{tag}: {ladders:?}");
+        let list = get_field(&self.summary, "not_accepted").unwrap();
+        assert_eq!(get_field(last, "not_accepted"), Some(list), "{tag}");
+        let readers = rows(list, "readers");
+        assert!(!readers.is_empty(), "{tag}: {last:?}");
+        assert_eq!(get_u64(list, "count"), Some(readers.len() as u64), "{tag}: {list:?}");
+        assert_eq!(get_u64(list, "omitted"), Some(0), "{tag}: {list:?}");
+        for reader in readers {
+            let reason = get_field(reader, "reason").unwrap();
+            assert!(get_str(reason, "reason").is_some(), "{tag}: {reader:?}");
+        }
+        let main = get_str(&readers[0], "main").unwrap();
+        let line = format!(", {} reader(s) not accepted, first {main}\n", readers.len());
+        let printed = fs::read_to_string(self.root.join("stdout")).unwrap();
+        assert!(printed.contains(&line), "{tag}: {printed}");
         let refused = Value::Str("edit_set_refused:verify_rejected".into());
         let units = rows(&self.summary, "units");
         // A unit refused for a reason of its own keeps that reason only.
