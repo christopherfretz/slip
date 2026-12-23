@@ -113,3 +113,21 @@ fn zz_wp526_lost_moves_that_the_list_does_not_have() {
     ];
     assert_eq!(refused, forms, "refused in the pattern alone");
 }
+
+/// `spec/verify.md` §4.4 says "Uses that Kiln answers `Unknown` stay strict
+/// in the pattern and in the instantiation, so the edit is refused". Kiln
+/// answers `Unknown` for an argument of a compiler builtin, and this edit is
+/// accepted: the literal has a conversion in its own stream, so Kiln is not
+/// asked. The program prints the literal's bound, 22 before and 20 after.
+#[test]
+fn zz_wp526_a_use_that_kiln_answers_unknown_is_accepted() {
+    let source = "namespace legacy { int v = 3; }\n\
+        template<class T> T pick(int n) { return T(n); }\n\
+        #define ONE(x) int(__builtin_object_size(#x, 0) + (x))\n\
+        template<class T> int check() { return ONE(pick<T>(legacy::v)); }\n\
+        int use() { return check<int>(); }\n";
+    let v = judge_all("zz-wp526-builtin", source, &[]).unwrap();
+    assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Verified);
+    assert_eq!(counter(&v, DEFERRED_STRINGS), None);
+    assert_eq!(v.relaxed.iter().flatten().filter(|n| n.strings > 0).count(), 2);
+}
