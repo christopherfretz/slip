@@ -40,6 +40,7 @@ use crate::openings::{
     A5ExternalMacroPolicy, AssumedExternalMacros, ExternalMacroNeutrality, PlacementOptions,
     PlacementRefusal,
 };
+use crate::start_list::{NoStartList, StartList};
 use kiln_driver::{
     AssumedObservedArms, ExternalMacroNeutralityEvidence, PlacementAssumptions, PlacementReason,
 };
@@ -1218,6 +1219,34 @@ pub fn parse_observer_with<R: Send>(
     parse_observer_hooked(observer, phase, round, options, f, |_| {}, None)
 }
 
+/// As [`parse_observer_with`], and what the unit starts. `read` sees the
+/// unit, and what it returns can borrow nothing of it. Then the front end is
+/// asked for the list, which takes the unit, and `then` joins the two. It
+/// runs once for each unit that `read` saw, also when there is no list.
+///
+/// # Errors
+///
+/// As [`parse_observer_with`].
+pub fn parse_observer_then<T: Send, R: Send>(
+    observer: &Observer,
+    phase: Phase,
+    round: u64,
+    options: ParseOptions<'_>,
+    read: impl FnOnce(&Unit<'_>) -> T + Send,
+    then: impl FnOnce(T, Result<StartList, NoStartList>) -> R + Send,
+) -> Result<(Shard, Option<R>), String> {
+    parse_observer_ending(
+        observer,
+        phase,
+        round,
+        options,
+        read,
+        |_| {},
+        None,
+        |read, fe| then(read, StartList::of(fe.ast, fe.lang.cplusplus, fe.diags.error_count())),
+    )
+}
+
 /// As [`parse_observer_with`], with optional physical error carets and typed
 /// ambiguity candidate notes from Kiln. The shard's error count also includes
 /// errors whose physical locations are unavailable.
@@ -1310,7 +1339,23 @@ fn parse_observer_hooked<R: Send>(
     options: ParseOptions<'_>,
     f: impl FnOnce(&Unit<'_>) -> R + Send,
     before_collect: impl FnOnce(&FrontEnd<'_, '_>) + Send,
+    points: Option<&mut Capture>,
+) -> Result<(Shard, Option<R>), String> {
+    parse_observer_ending(observer, phase, round, options, f, before_collect, points, |v, _| v)
+}
+
+/// As [`parse_observer_hooked`]. `end` is the last use of the front end: it
+/// runs after everything else was taken from the unit, with what `f` made.
+#[allow(clippy::too_many_arguments, reason = "the parameters of one parse and its three hooks")]
+fn parse_observer_ending<T: Send, R: Send>(
+    observer: &Observer,
+    phase: Phase,
+    round: u64,
+    options: ParseOptions<'_>,
+    f: impl FnOnce(&Unit<'_>) -> T + Send,
+    before_collect: impl FnOnce(&FrontEnd<'_, '_>) + Send,
     mut points: Option<&mut Capture>,
+    end: impl FnOnce(T, &FrontEnd<'_, '_>) -> R + Send,
 ) -> Result<(Shard, Option<R>), String> {
     if let Some(out) = &mut points {
         out.clear();
@@ -1389,9 +1434,10 @@ fn parse_observer_hooked<R: Send>(
             fact_placement: options.fact_placement,
             placement_discovery: std::sync::Mutex::default(),
         };
-        let value = Some(f(&unit));
+        let value = f(&unit);
         let diagnostic_inputs =
             capture.then(|| DiagnosticInputs::collect(fe, buffers, ladder)).flatten();
+        let value = Some(end(value, fe));
         Ok(Seen { inputs, tally, value, diagnostic_inputs })
     };
     FRONTEND_RUNS.set(observer_frontend_runs() + 1);

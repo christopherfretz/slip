@@ -2,19 +2,22 @@
 //! (`spec/landed/migrate/WP-631.md`).
 //!
 //! The order in which a compiler defines instantiated variables is its own,
-//! and Slip proves nothing about it. [`start_up`] answers for one image of a
-//! unit, and [`why`] says from the answers for both what is unproven. They
-//! are the one place that knows where the answers come from.
+//! and Slip proves nothing about it. [`Table::join`] answers for one image of
+//! a unit, and [`why`] says from the answers for both what is unproven.
 //!
-//! What starts, and how, is Kiln's fact (`Ast::static_init_fact`, Kiln
-//! `spec/ast.md` §25). Nothing here looks at an initialiser.
+//! What starts, and how, is the front end's list
+//! (`slip_kiln::start_list::StartList`). Nothing here looks at an
+//! initialiser. Asking for the list takes the unit, so what only the tree can
+//! say is read before: [`Table::of`] has the name, the keys and the origin of
+//! every variable, and the list is joined to it by declaration.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, TemplLinkKind};
 use slip_kiln::kiln::ast::static_init::{StaticDestruction, StaticInit};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::{Ast, DeclId};
+use slip_kiln::start_list::{StartList, StartPhase, VariableStart};
 use slip_model::Digest;
 use slip_model::hash::tagged_digest;
 use slip_model::keys::RuleTable;
@@ -45,6 +48,52 @@ pub struct Variable {
     /// Its key as it is, and with the run's rule applied. A name in either
     /// namespace has the same second key. `None`: it has no key.
     keys: Option<[Digest; 2]>,
+    /// Its entry in the order of the start-up. `None`: the front end lists
+    /// none, as for each variable of a function.
+    place: Option<Place>,
+}
+
+/// An entry of the front end's order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Place {
+    phase: StartPhase,
+    if_used: bool,
+    /// Its position among all entries of the unit.
+    at: u64,
+}
+
+impl Place {
+    /// What it says besides the position.
+    fn mark(self) -> (StartPhase, bool) {
+        (self.phase, self.if_used)
+    }
+
+    fn encode(place: Option<Place>, e: &mut Encoder) {
+        let Some(place) = place else {
+            e.u8(0);
+            return;
+        };
+        match place.phase {
+            StartPhase::Prioritized(n) => e.u8(1).uv(u64::from(n)),
+            StartPhase::Unordered => e.u8(2),
+            StartPhase::Ordered => e.u8(3),
+            StartPhase::PerThread => e.u8(4),
+        };
+        e.bool(place.if_used).uv(place.at);
+    }
+
+    fn decode(d: &mut Decoder<'_>) -> Result<Option<Place>, Error> {
+        let bad = |d: &Decoder<'_>| Error::new(ErrorKind::Malformed, d.offset(), "start-up phase");
+        let phase = match d.u8()? {
+            0 => return Ok(None),
+            1 => StartPhase::Prioritized(u32::try_from(d.uv()?).map_err(|_| bad(d))?),
+            2 => StartPhase::Unordered,
+            3 => StartPhase::Ordered,
+            4 => StartPhase::PerThread,
+            _ => return Err(bad(d)),
+        };
+        Ok(Some(Place { phase, if_used: d.bool()?, at: d.uv()? }))
+    }
 }
 
 /// What one image of a unit starts.
@@ -67,6 +116,9 @@ pub enum Why {
     OrderSensitive,
     /// An instantiated variable starts in one image, and none in the other.
     OneImageOnly,
+    /// These start in both images, and the front end lists them in another
+    /// order or with another mark.
+    OrderChanged(Vec<String>),
     /// These are no longer constant. One that is outside a function may also
     /// have been absent from the pre-image.
     NoLongerConstant(Vec<String>),
@@ -99,6 +151,7 @@ impl StartUp {
                 for key in v.keys.iter().flatten() {
                     e.digest(key);
                 }
+                Place::encode(v.place, e);
             }
         }
     }
@@ -126,6 +179,7 @@ impl StartUp {
                         }
                     },
                     keys: if d.bool()? { Some([d.digest()?, d.digest()?]) } else { None },
+                    place: Place::decode(d)?,
                 });
             }
             Ok(out)
@@ -142,8 +196,34 @@ pub fn why(pre: &StartUp, post: &StartUp) -> Option<Why> {
     if pre.starts_instantiated() != post.starts_instantiated() {
         return Some(Why::OneImageOnly);
     }
+    let changed = order_changed(pre, post);
+    if !changed.is_empty() {
+        return Some(Why::OrderChanged(changed));
+    }
     let changed = no_longer_constant(pre, post);
     (!changed.is_empty()).then_some(Why::NoLongerConstant(changed))
+}
+
+/// The variables that start in both images, but not in the same place. The
+/// ones that one image lacks do not count: only their order among those of
+/// both images is compared.
+fn order_changed(pre: &StartUp, post: &StartUp) -> Vec<String> {
+    let mut both: Vec<(&Variable, &Variable)> = matched(&pre.starts, &post.starts)
+        .into_iter()
+        .filter_map(|(before, after)| Some((before?, after)))
+        .collect();
+    both.sort_by_key(|(_, after)| after.place.map(|p| p.at));
+    let mut last = None;
+    let mut changed: Vec<String> = Vec::new();
+    for (before, after) in both {
+        let at = before.place.map(|p| p.at);
+        if before.place.map(Place::mark) != after.place.map(Place::mark) || at < last {
+            changed.push(after.name.clone());
+        }
+        last = last.max(at);
+    }
+    changed.sort_unstable();
+    changed
 }
 
 /// The variables of `post` that run more to get their value than in `pre`.
@@ -190,35 +270,74 @@ fn matched<'a>(
     out
 }
 
-/// The start-up of the unit `input`. `rule` is the run's rename.
+/// The start-up of the unit `input`, from the facts that its parse recorded.
+/// They say nothing of an order, so the answer has none and [`why`] compares
+/// none. `rule` is the run's rename.
 ///
 /// # Errors
 ///
 /// The parse did not record how its variables start
 /// (`slip_kiln::ParseOptions::start_up`): there is no answer.
 pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> {
-    let ast = input.ast;
-    if !ast.static_init_facts {
-        return Err("the parse recorded no start-up facts".to_owned());
-    }
-    let mut raw = Keys::new(input);
-    let mut mapped = Keys::with_rules(input, rule, ReadOnly::NO_FILE, &[], &[], &[]);
-    let mut out = StartUp::default();
-    let mut seen: HashSet<DeclId> = HashSet::new();
-    let mut nth: HashMap<(DeclId, String), u64> = HashMap::new();
-    for d in ast.decls.ids() {
-        if !matches!(ast.decls.get(d).kind(), DeclKind::Var | DeclKind::VarTemplateSpecialization) {
-            continue;
-        }
-        if in_template(ast, d) || !seen.insert(ast.first(d)) {
-            continue;
-        }
-        if let Some(holder) = function_of(ast, d) {
-            if ast.is_static_local(d) {
-                let init = start(ast, d).0;
+    let mut list = StartList::recorded(input.ast).map_err(|e| e.to_string())?;
+    list.order.clear();
+    Table::of(input, rule).join(&list)
+}
+
+/// Every variable of a unit, with all that the tree says of it and the list
+/// of what starts does not. It borrows nothing of the unit.
+#[derive(Debug, Default)]
+pub struct Table {
+    entities: Vec<Entity>,
+    /// Each declaration of a variable, with its place in `entities`. `None`:
+    /// a variable that starts nothing here, such as the pattern of a template.
+    by_decl: HashMap<DeclId, Option<usize>>,
+}
+
+#[derive(Debug)]
+struct Entity {
+    name: String,
+    instantiated: bool,
+    keys: Option<[Digest; 2]>,
+    holds: Holds,
+}
+
+/// Where a variable is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Holds {
+    Function,
+    /// `defined`: the unit has its definition. `counts`: that, or a definition
+    /// was required here and none was made.
+    Unit {
+        defined: bool,
+        counts: bool,
+    },
+}
+
+impl Table {
+    /// Reads the variables of `input`. `rule` is the run's rename.
+    pub fn of(input: &Input<'_>, rule: &RuleTable) -> Table {
+        let ast = input.ast;
+        let mut raw = Keys::new(input);
+        let mut mapped = Keys::with_rules(input, rule, ReadOnly::NO_FILE, &[], &[], &[]);
+        let mut out = Table::default();
+        let mut entity_of: HashMap<DeclId, usize> = HashMap::new();
+        let mut nth: HashMap<(DeclId, String), u64> = HashMap::new();
+        for d in ast.decls.ids().filter(|&d| ast.decls.var(d).is_some()) {
+            out.by_decl.insert(d, None);
+            let kind = ast.decls.get(d).kind();
+            if !matches!(kind, DeclKind::Var | DeclKind::VarTemplateSpecialization)
+                || in_template(ast, d)
+                || entity_of.contains_key(&ast.first(d))
+            {
+                continue;
+            }
+            let entity = if let Some(holder) = function_of(ast, d) {
+                if !ast.is_static_local(d) {
+                    continue;
+                }
                 let short = display_name(ast, d);
                 let short = short.rsplit("::").next().unwrap_or_default();
-                let name = format!("{}::{short}", display_name(ast, holder));
                 // A variable of a function has no key of its own: its
                 // function's, its name and its place among those of the name.
                 let place = nth.entry((holder, short.to_owned())).or_default();
@@ -228,38 +347,100 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
                     e.digest(&keys.key_id(holder).ok()?).str(short).uv(*place);
                     Some(tagged_digest("slip.start_up.local", e.as_bytes()))
                 };
-                let keys = key(&mut raw).and_then(|a| Some([a, key(&mut mapped)?]));
-                let instantiated = origin(ast, d) != Origin::Ordinary;
-                out.locals.push(Variable { name, instantiated, init, keys });
-            }
-            continue;
+                Entity {
+                    name: format!("{}::{short}", display_name(ast, holder)),
+                    instantiated: origin(ast, d) != Origin::Ordinary,
+                    keys: key(&mut raw).and_then(|a| Some([a, key(&mut mapped)?])),
+                    holds: Holds::Function,
+                }
+            } else {
+                let redecls = || ast.redecls_of(d).chain([d]);
+                let defined = redecls().any(|r| ast.is_var_definition(r));
+                let (instantiated, counts) = match origin(ast, d) {
+                    Origin::Instantiated { declared_elsewhere } => {
+                        let required = || redecls().any(|r| ast.decls.get(r).has(DeclFlags::USED));
+                        // Without a definition: required here, and none was made.
+                        (true, defined || (!declared_elsewhere && required()))
+                    }
+                    Origin::Ordinary => (false, defined),
+                };
+                Entity {
+                    name: display_name(ast, d),
+                    instantiated,
+                    keys: raw.key_id(d).and_then(|a| Ok([a, mapped.key_id(d)?])).ok(),
+                    holds: Holds::Unit { defined, counts },
+                }
+            };
+            entity_of.insert(ast.first(d), out.entities.len());
+            out.entities.push(entity);
         }
-        let redecls = || ast.redecls_of(d).chain([d]);
-        let defined = redecls().any(|r| ast.is_var_definition(r));
-        let (init, quiet) = if defined { start(ast, d) } else { (Init::Runs, false) };
-        let (instantiated, counts) = match origin(ast, d) {
-            Origin::Instantiated { declared_elsewhere } => {
-                let required = || redecls().any(|r| ast.decls.get(r).has(DeclFlags::USED));
-                // Without a definition: required here, and none was made.
-                (true, defined || (!declared_elsewhere && required()))
-            }
-            Origin::Ordinary => (false, defined),
-        };
-        if !counts || (init == Init::Constant && quiet) {
-            continue;
+        for (&d, entity) in &mut out.by_decl {
+            *entity = entity_of.get(&ast.first(d)).copied();
         }
-        let keys = raw.key_id(d).and_then(|a| Ok([a, mapped.key_id(d)?])).ok();
-        out.starts.push(Variable { name: display_name(ast, d), instantiated, init, keys });
+        out
     }
-    out.starts.sort_by(|a, b| a.name.cmp(&b.name));
-    out.locals.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(out)
+
+    /// What the unit starts, by the list of the same unit.
+    ///
+    /// # Errors
+    ///
+    /// The list and the tree do not agree, so there is no answer: the list has
+    /// a declaration that the table does not know, two rows or two entries for
+    /// one variable, or an entry for one that cannot have any.
+    pub fn join(self, list: &StartList) -> Result<StartUp, String> {
+        let entity = |d: DeclId| {
+            self.by_decl.get(&d).copied().ok_or_else(|| {
+                "the start-up list names a declaration that is no variable of the unit".to_owned()
+            })
+        };
+        let name = |i: usize| self.entities[i].name.as_str();
+        let mut facts: Vec<Option<VariableStart>> = vec![None; self.entities.len()];
+        for &row in &list.variables {
+            if let Some(i) = entity(row.decl)?
+                && facts[i].replace(row).is_some()
+            {
+                return Err(format!("the start-up list has two rows for {}", name(i)));
+            }
+        }
+        let mut places: Vec<Option<Place>> = vec![None; self.entities.len()];
+        for (at, entry) in (0..).zip(&list.order) {
+            let Some(i) = entity(entry.decl)? else {
+                return Err("the start-up list starts the variable of a template".to_owned());
+            };
+            if self.entities[i].holds == Holds::Function {
+                return Err(format!("the start-up list starts {} of a function", name(i)));
+            }
+            let place = Place { phase: entry.phase, if_used: entry.if_used, at };
+            if places[i].replace(place).is_some() {
+                return Err(format!("the start-up list starts {} twice", name(i)));
+            }
+        }
+        let mut out = StartUp::default();
+        for ((entity, fact), place) in self.entities.into_iter().zip(facts).zip(places) {
+            let (init, quiet) = fact.map_or((Init::Runs, false), read);
+            let Entity { name, instantiated, keys, holds } = entity;
+            let variable = |init| Variable { name, instantiated, init, keys, place };
+            match holds {
+                Holds::Function => out.locals.push(variable(init)),
+                // Whatever has an entry starts.
+                Holds::Unit { .. } if place.is_some() && init == Init::Constant && quiet => {
+                    out.starts.push(variable(Init::Runs));
+                }
+                Holds::Unit { counts, .. } if !counts && place.is_none() => {}
+                Holds::Unit { defined: false, .. } => out.starts.push(variable(Init::Runs)),
+                Holds::Unit { .. } if init == Init::Constant && quiet => {}
+                Holds::Unit { .. } => out.starts.push(variable(init)),
+            }
+        }
+        out.starts.sort_by(|a, b| a.name.cmp(&b.name));
+        out.locals.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(out)
+    }
 }
 
-/// How the definition of `d` gets its value, and whether nothing runs for it
-/// at exit. No fact, or one that Kiln could not decide, says nothing.
-fn start(ast: &Ast, d: DeclId) -> (Init, bool) {
-    let Some(fact) = ast.static_init_fact(d) else { return (Init::Runs, false) };
+/// How a definition gets its value, and whether nothing runs for it at exit.
+/// What the front end could not decide says nothing.
+fn read(fact: VariableStart) -> (Init, bool) {
     let init = match fact.init {
         StaticInit::Constant => Init::Constant,
         StaticInit::EarlyStatic => Init::Early,

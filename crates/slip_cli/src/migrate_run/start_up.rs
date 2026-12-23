@@ -197,6 +197,7 @@ impl Row {
         match &self.cause {
             Cause::Unproven(Why::OrderSensitive) => "order_sensitive",
             Cause::Unproven(Why::OneImageOnly) => "one_image_only",
+            Cause::Unproven(Why::OrderChanged(_)) => "order_changed",
             Cause::Unproven(Why::NoLongerConstant(_)) => "no_longer_constant",
             Cause::Undecided { .. } => "undecided",
         }
@@ -213,6 +214,10 @@ impl Row {
             Cause::Unproven(Why::OneImageOnly) => {
                 format!("instantiated variables start in one image only: {started}")
             }
+            Cause::Unproven(Why::OrderChanged(list)) => format!(
+                "start in another order after the move: {}",
+                names(&mut list.iter().map(String::as_str))
+            ),
             Cause::Unproven(Why::NoLongerConstant(list)) => format!(
                 "not constant after the move, and constant or not there before it: {}",
                 names(&mut list.iter().map(String::as_str))
@@ -240,6 +245,9 @@ impl Row {
         match &self.cause {
             Cause::Unproven(Why::NoLongerConstant(names)) => {
                 fields.push(("no_longer_constant", list(&mut names.iter())));
+            }
+            Cause::Unproven(Why::OrderChanged(names)) => {
+                fields.push(("order_changed", list(&mut names.iter())));
             }
             Cause::Undecided { timed_out, message } => {
                 let how = if *timed_out { "timed_out" } else { "failed" };

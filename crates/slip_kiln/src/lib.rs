@@ -5,8 +5,8 @@
 //! Slip's own model types (`slip_model`).
 //!
 //! **No Kiln type outside [`kiln`], [`Unit`]'s methods, [`inclusions`],
-//! [`openings`], [`ranges`], [`readings`], [`sites`], [`snippet`] and
-//! [`written`].**
+//! [`openings`], [`ranges`], [`readings`], [`sites`], [`snippet`],
+//! [`start_list`] and [`written`].**
 //! The public interface is:
 //!
 //! - the parse task (`spec/model.md` §8.4): [`parse_observer`] (an
@@ -28,6 +28,8 @@
 //! - the module [`written`]: a unit's names as written, from Kiln's
 //!   written-reference and declaration-extent tables (`spec/edits.md`
 //!   §9.7), whose types name Kiln's spans and declarations;
+//! - the module [`start_list`]: which variables a unit starts and in what
+//!   order, the last thing asked of a unit ([`parse_observer_then`]);
 //! - the module [`openings`]: a namespace opening as Kiln's records tell
 //!   it (whether it is plain, written `inline`, macro names, where a paste
 //!   is admissible), failing closed where no record answers (WP-193
@@ -123,6 +125,7 @@ pub mod scan;
 pub mod session;
 pub mod sites;
 pub mod snippet;
+pub mod start_list;
 pub mod toolchain;
 pub mod tree;
 pub mod written;
@@ -133,8 +136,8 @@ pub use check::KilnCheck;
 pub use lookups::Lookups;
 pub use parse::{
     EffectiveRecording, ParseOptions, Tokens, Unit, observer_frontend_runs, parse_observer,
-    parse_observer_with, parse_with_diagnostics, parse_with_migration_diagnostics,
-    with_verify_snapshot,
+    parse_observer_then, parse_observer_with, parse_with_diagnostics,
+    parse_with_migration_diagnostics, with_verify_snapshot,
 };
 pub use toolchain::{GccInstallInfo, HostToolchain, PROBE_FLAG_SETS, SearchProbe, host_toolchain};
 
