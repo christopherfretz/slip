@@ -1721,7 +1721,7 @@ fn driver(program: &str, line: &[String]) -> Driver {
 }
 
 /// The message of a unit refused by [`kiln_switch_in_environment`].
-pub(crate) fn switch_message(var: &str) -> String {
+pub fn switch_message(var: &str) -> String {
     format!("{var} is set: Slip does not parse under a Kiln check it does not model")
 }
 
