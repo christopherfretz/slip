@@ -7841,7 +7841,10 @@ holds the definition at the end of the translation unit.
   (`int O<char>::I<int>::s = 7;`) is not in the class, for the class around it is
   an explicit specialisation; but an instantiation made the member, and its own
   unit leaves the definition out as one that an instantiation made. It has a
-  `definition`, read from that declaration, and its `init` is written.
+  `definition`, read from that declaration, and its `init` is written. When the
+  initialiser is in the class (`static constexpr int c = 7;`, then
+  `constexpr int O<char>::I<int>::c;` outside), the member's own unit writes it, and
+  the `init` of `definition` is absent and its `0-init-style` `C`: no body is in two units.
   When an instantiation's pattern has no initialiser, the variable is default-initialised
   and Kiln adds that initialisation (a constructor call for a class
   type) only when it instantiates the definition, on use

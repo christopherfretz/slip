@@ -657,10 +657,17 @@ pub(crate) fn var_definition(w: &mut Walk<'_>, s: &mut Stream, e: DeclId, def: D
             def
         }
     };
-    let (init, style) = ast
-        .decls
-        .var(holder)
-        .map_or((var.init, var.spec.init_style()), |h| (h.init, h.spec.init_style()));
+    // The definition outside of a member of a class specialised in its class
+    // (`demand::defining_declaration`): an initialiser in the class is in
+    // source, and the own unit writes it.
+    let own_unit_writes = holder != def && !crate::demand::definition_class(w, e);
+    let (init, style) = if own_unit_writes {
+        (None, InitStyle::C)
+    } else {
+        ast.decls
+            .var(holder)
+            .map_or((var.init, var.spec.init_style()), |h| (h.init, h.spec.init_style()))
+    };
     // A declaration in source has its own initialiser and no pattern: a member
     // of a partial specialisation of an implicit instantiation's member
     // template, in the definition class for the class around it, or of a class

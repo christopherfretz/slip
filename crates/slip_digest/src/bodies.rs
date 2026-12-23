@@ -349,7 +349,8 @@ mod tests {
         const HEAD: &str = "template<class T> struct P { template<class U, int n> struct B { }; \
              template<class U> static constexpr int v = 1; };\n\
              template<class T> struct O { template<class U> struct I; \
-             template<> struct I<int> { static int s; }; };\n";
+             template<> struct I<int> { static int s; static constexpr int c = 7; \
+             static const int d = 7; }; };\n";
         for std in ["c++17", "c++20", "c++23"] {
             for src in [
                 "template<> template<class U> struct P<long>::B<U*, 3> \
@@ -361,6 +362,9 @@ mod tests {
                  { struct N { static constexpr int w = sizeof(U); }; };",
                 "template<> template<class U> constexpr int P<long>::v<U*> = sizeof(U);",
                 "int O<char>::I<int>::s = 7;",
+                // The initialiser is in the class: the own unit writes it.
+                "int g() { return O<char>::I<int>::c; }\nconstexpr int O<char>::I<int>::c;",
+                "const int O<char>::I<int>::d;\nint g() { return O<char>::I<int>::d; }",
             ] {
                 let ((), out) = read(&format!("{HEAD}{src}"), std, |_| ());
                 assert_eq!(held(&out), Held::default(), "{std}: {src}");
