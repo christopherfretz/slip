@@ -167,7 +167,8 @@ fn s3_bounds_concurrency_by_pool_plus_implicit() {
     let peak = peak.load(Ordering::SeqCst);
     assert!(peak <= 3, "peak {peak} exceeds 2 pool tokens + the implicit one");
     assert_eq!(peak, 3, "peak {peak}: expected all 2 pool tokens + implicit held at once");
-    eventually("every byte back", || idle(&f) == 2);
+    eventually("the helper out of its read", || !c.helper_is_reading());
+    assert_eq!(idle(&f), 2, "every byte back");
 }
 
 /// §3 "The implicit token": the first acquisition reads nothing, and a
@@ -281,7 +282,9 @@ fn s3_request_delivers_over_a_channel() {
     let (n, t3) = rx.recv_timeout(HANG_BACKSTOP).expect("request 3 hung (60s backstop)");
     assert_eq!((n, t3.kind()), (3, Kind::Implicit));
     drop((t2, t3));
-    eventually("the byte back", || idle(&f) == 1);
+    // The helper, still in the read for r3, takes the byte and puts it back.
+    eventually("the helper out of its read", || !c.helper_is_reading());
+    assert_eq!(idle(&f), 1, "the byte back");
 }
 
 /// §3 last paragraph: an abandoned request gets nothing, and a byte read
@@ -318,10 +321,48 @@ fn s3_request_with_a_dead_receiver_returns_its_token() {
     let _implicit = c.acquire();
     let (tx, rx) = mpsc::channel::<Token>();
     drop(rx);
+    let (done, served) = mpsc::channel::<()>();
     let _r = c.request(move |t| {
+        // The failed send hands the token back, and it is dropped here.
         let _ = tx.send(t);
+        let _ = done.send(());
     });
-    eventually("the byte back", || idle(&f) == 1);
+    served.recv_timeout(HANG_BACKSTOP).expect("the request was never served (60s backstop)");
+    assert_eq!(idle(&f), 1, "the byte back, once");
+}
+
+/// §3 last paragraph: a request served by another token leaves the helper in
+/// its read. It takes the next byte that comes back, finds nobody waiting and
+/// writes it back again, so a count in between misses that byte. Once the
+/// helper is out of its read every byte is there.
+#[test]
+fn s3_every_byte_is_back_once_the_helper_is_out_of_its_read() {
+    let spin_until = |what: &str, cond: &dyn Fn() -> bool| {
+        let t = Instant::now();
+        while !cond() {
+            assert!(t.elapsed() < HANG_BACKSTOP, "hung waiting for {what} (60s backstop)");
+            std::thread::yield_now();
+        }
+    };
+    let f = fifo("left-reading", 1);
+    let c = Pool::from_fifo(&f.path).unwrap();
+    for _ in 0..2_000 {
+        let implicit = c.acquire();
+        assert_eq!(implicit.kind(), Kind::Implicit);
+        let byte = c.acquire();
+        assert_eq!(byte.kind(), Kind::Pool(b'+'));
+        let (tx, rx) = mpsc::channel::<Token>();
+        let request = c.request(move |t| {
+            let _ = tx.send(t);
+        });
+        spin_until("the helper in its read", &|| c.helper_is_reading());
+        drop(implicit);
+        let served = rx.recv_timeout(HANG_BACKSTOP).expect("request hung (60s backstop)");
+        assert_eq!(served.kind(), Kind::Implicit);
+        drop((request, served, byte));
+        spin_until("the helper out of its read", &|| !c.helper_is_reading());
+        assert_eq!(idle(&f), 1);
+    }
 }
 
 /// §3 and §7: `release_all` writes back every held byte (delivered or not)
@@ -336,10 +377,13 @@ fn s3_release_all_returns_each_byte_once() {
     // Delivered into a channel but never received.
     let (tx, rx) = mpsc::channel::<Token>();
     let tx2 = tx.clone();
-    let _ra = c.request(move |t| {
+    let ra = c.request(move |t| {
         let _ = tx.send(t);
     });
-    eventually("the second byte delivered", || idle(&f) == 0);
+    // The pool's own record: the fifo is empty as soon as the helper has read
+    // the byte, before it is in the bytes held that `release_all` returns.
+    eventually("the second byte delivered", || !ra.is_pending());
+    assert_eq!(idle(&f), 0);
     let (txp, rxp) = mpsc::channel::<Token>();
     let rp = c.request(move |t| {
         let _ = txp.send(t);
