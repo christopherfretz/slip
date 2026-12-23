@@ -1,0 +1,3493 @@
+# Programs that the move does not change (g++ 14.2 and clang 19.1), and what the
+# gate says of each: `== name | outcome | standards`, then its files.
+== arg_enum | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+struct B{}; template<class U> int hit(const U&,int){return 0;}
+enum En{e1};
+namespace legacy{ } namespace acme{ int hit(const B&,En); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return hit(legacy::E{},k<int>()); }
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== arg_narrow_agg | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+struct B{}; template<class U> int hit(const U&,int){return 0;}
+struct G{ char c; };
+namespace legacy{ } namespace acme{ int hit(const B&,G); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return hit(legacy::E{},{k<int>()}); }
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== arg_narrow_array | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+struct B{}; template<class U> int hit(const U&,int){return 0;}
+namespace legacy{ } namespace acme{ int hit(const B&,const char(&)[1]); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return hit(legacy::E{},{k<int>()}); }
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== arg_narrow_char | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+struct B{}; template<class U> int hit(const U&,int){return 0;}
+namespace legacy{ } namespace acme{ int hit(const B&,char); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return hit(legacy::E{},{k<int>()}); }
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== arg_ptr | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+struct B{}; template<class U> int hit(const U&,int){return 0;}
+namespace legacy{ } namespace acme{ int hit(const B&,void*); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return hit(legacy::E{},k<int>()); }
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== class_moved_base_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+template<class T> struct C{ decltype(af<T>()) k; C(){} };
+template<class T> struct D:C<T>{ D(){} };
+template<class T> constexpr int cf(){ return sizeof(D<T>); }
+struct A{ template<class T> A(T){} }; inline int hit(A){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E{int v;}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{});
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== class_moved_call_ret_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+template<class T> struct C{ decltype(af<T>()) k; C(){} };
+template<bool B,class T=int> struct eif{}; template<class T> struct eif<true,T>{ using type=T; };
+template<class T> struct I{ using type=int; };
+template<class T> C<T> mk();
+template<class T> constexpr int cf(){ return sizeof(C<T>); }
+struct A{ template<class T> A(T){} }; inline int hit(A){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E{int v;}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{});
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== class_moved_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+template<class T> struct C{ decltype(af<T>()) k; C(){} };
+template<class T> constexpr int cf(){ return sizeof(C<T>); }
+struct A{ template<class T> A(T){} }; inline int hit(A){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E{int v;}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{});
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== class_moved_da_fn_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+template<class T> struct C{ decltype(af<T>()) k; C(){} };
+template<bool B,class T=int> struct eif{}; template<class T> struct eif<true,T>{ using type=T; };
+template<class T> struct I{ using type=int; };
+template<class T> char(&sz(T,int=sizeof(C<typename I<T>::type>)))[1];
+template<class T> constexpr int cf(){ return sizeof(C<T>); }
+struct A{ template<class T> A(T){} }; inline int hit(A){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E{int v;}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{});
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== class_moved_da_tmpl_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+template<class T> struct C{ decltype(af<T>()) k; C(){} };
+template<bool B,class T=int> struct eif{}; template<class T> struct eif<true,T>{ using type=T; };
+template<class T> struct I{ using type=int; };
+template<class T> constexpr int cf(){ return sizeof(C<T>); }
+struct A{ template<class T> A(T){} }; inline int hit(A){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E{int v;}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{});
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== class_moved_ref_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+template<class T> struct C{ decltype(af<T>()) k; C(){} };
+template<class T> constexpr int cf(){ return sizeof(C<T>); }
+struct A{ template<class T> A(T){} }; inline int hit(A){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E{int v;}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{});
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== class_moved_ret_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+template<class T> struct C{ decltype(af<T>()) k; C(){} };
+template<bool B,class T=int> struct eif{}; template<class T> struct eif<true,T>{ using type=T; };
+template<class T> struct I{ using type=int; };
+template<class T> constexpr int cf(){ return sizeof(C<T>); }
+struct A{ template<class T> A(T){} }; inline int hit(A){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E{int v;}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{});
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== concept_requires_ctl | order_sensitive | c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> concept K=requires(T t){ af<T>(); };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=K<int>;
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== concept_requires_late_ctl | order_sensitive | c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> concept K=requires(T t){ af<T>(); };
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return K<T>; }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== concept_sat_ctl | order_sensitive | c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> concept K=sizeof(af<T>())>0;
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=K<int>;
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== concept_sat_late_ctl | order_sensitive | c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> concept K=sizeof(af<T>())>0;
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return K<T>; }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== concept_unsat_ctl | order_sensitive | c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> concept K=sizeof(af<T>())==0;
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=K<int>;
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== concept_unsat_late_ctl | order_sensitive | c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> concept K=sizeof(af<T>())==0;
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return K<T>; }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== conv_arity | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; C(); };
+struct No{}; struct Q{}; extern C<int>* pc; template<class T> struct D:C<T>{};
+namespace legacy{ } namespace acme{ int hit(const B&,C<int>,int); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{};  }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== conv_arity_less | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; C(); };
+struct No{}; struct Q{}; extern C<int>* pc; template<class T> struct D:C<T>{};
+namespace legacy{ } namespace acme{ int hit(C<int>); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{};  }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== conv_braces_ptr | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U> int hit(const U&,int){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; C(); };
+struct No{}; struct Q{}; extern C<int>* pc; template<class T> struct D:C<T>{};
+namespace legacy{ } namespace acme{ int hit(const B&,C<int>*); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{};  }
+int x=hit(legacy::E{},{});
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== conv_eptr_ptr | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; C(); };
+struct No{}; struct Q{}; extern C<int>* pc; template<class T> struct D:C<T>{};
+namespace legacy{ } namespace acme{ int hit(C<int>*,int); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{};  }
+int x=hit((legacy::E*)0,0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== conv_eptr_ptrref | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; C(); };
+struct No{}; struct Q{}; extern C<int>* pc; template<class T> struct D:C<T>{};
+namespace legacy{ } namespace acme{ int hit(C<int>*&,int); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{};  }
+int x=hit((legacy::E*)0,0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== conv_explicit_ret | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; C(); };
+struct No{}; struct Q{}; extern C<int>* pc; template<class T> struct D:C<T>{};
+namespace legacy{ } namespace acme{ C<int> hit(const B&,No); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{};  }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== conv_fail_first | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; C(); };
+struct No{}; struct Q{}; extern C<int>* pc; template<class T> struct D:C<T>{};
+namespace legacy{ } namespace acme{ int hit(No,C<int>); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{};  }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== conv_fail_mid | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V,class W> int hit(const U&,const V&,const W&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; C(); };
+struct No{}; struct Q{}; extern C<int>* pc; template<class T> struct D:C<T>{};
+namespace legacy{ } namespace acme{ int hit(const B&,No,C<int>); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{};  }
+int x=hit(legacy::E{},0,0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== conv_first_lref | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; C(); };
+struct No{}; struct Q{}; extern C<int>* pc; template<class T> struct D:C<T>{};
+namespace legacy{ } namespace acme{ int hit(C<int>&,int); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{};  }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== conv_first_lref_lv | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; C(); };
+struct No{}; struct Q{}; extern C<int>* pc; template<class T> struct D:C<T>{};
+namespace legacy{ } namespace acme{ int hit(C<int>&,int); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{};  }
+legacy::E e;
+int x=hit(e,0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== conv_fnptr | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; C(); };
+struct No{}; struct Q{}; extern C<int>* pc; template<class T> struct D:C<T>{};
+namespace legacy{ } namespace acme{ int hit(const B&,C<int>(*)()); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{};  }
+int fa(){return 0;}
+int x=hit(legacy::E{},fa);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== conv_fnptr_param | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; C(); };
+struct No{}; struct Q{}; extern C<int>* pc; template<class T> struct D:C<T>{};
+namespace legacy{ } namespace acme{ int hit(const B&,int(*)(C<int>)); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{};  }
+int fa(int){return 0;}
+int x=hit(legacy::E{},fa);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== conv_lref | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; C(); };
+struct No{}; struct Q{}; extern C<int>* pc; template<class T> struct D:C<T>{};
+namespace legacy{ } namespace acme{ int hit(const B&,C<int>&); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{};  }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== conv_op_ne_eq | order_sensitive | c++17
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U> bool operator!=(const U&,int){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; C(); };
+struct No{}; struct Q{}; extern C<int>* pc; template<class T> struct D:C<T>{};
+namespace legacy{ } namespace acme{ bool operator==(const B&,C<int>); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{};  }
+int x=legacy::E{}!=0;
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== conv_op_ne_rev | order_sensitive | c++17
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U> bool operator!=(const U&,int){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; C(); };
+struct No{}; struct Q{}; extern C<int>* pc; template<class T> struct D:C<T>{};
+namespace legacy{ } namespace acme{ bool operator==(C<int>,const B&); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{};  }
+int x=legacy::E{}!=0;
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== conv_overset | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U> int hit(const U&,int(*)(int)){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; C(); };
+struct No{}; struct Q{}; extern C<int>* pc; template<class T> struct D:C<T>{};
+namespace legacy{ } namespace acme{ int hit(const B&,int(*)(C<int>)); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{};  }
+int fa(int){return 0;} int fa(long){return 0;}
+int x=hit(legacy::E{},fa);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== conv_ptr | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; C(); };
+struct No{}; struct Q{}; extern C<int>* pc; template<class T> struct D:C<T>{};
+namespace legacy{ } namespace acme{ int hit(const B&,C<int>*); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{};  }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== conv_template_ded_fail | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; C(); };
+struct No{}; struct Q{}; extern C<int>* pc; template<class T> struct D:C<T>{};
+namespace legacy{ } namespace acme{ template<class T> int hit(C<int>,T*); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{};  }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== conv_template_ded_ptr | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; C(); };
+struct No{}; struct Q{}; extern C<int>* pc; template<class T> struct D:C<T>{};
+namespace legacy{ } namespace acme{ template<class T> int hit(const C<T>&,int); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{};  }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== conv_vref | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; C(); };
+struct No{}; struct Q{}; extern C<int>* pc; template<class T> struct D:C<T>{};
+namespace legacy{ } namespace acme{ int hit(const B&,const volatile C<int>&); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{};  }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== defarg_auto_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> char f(T,int=af<T>());
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(f(0));
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== defarg_auto_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> char f(T,int=af<T>());
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return sizeof(f(T())); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== defarg_direct_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> char f(T,int=X<T>::m);
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(f(0));
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== defarg_direct_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> char f(T,int=X<T>::m);
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return sizeof(f(T())); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== defarg_eval_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> char f(T,int=X<T>::m){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=f(0);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== defarg_eval_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> char f(T,int=X<T>::m){return 0;}
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return f(T()); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== defarg_member | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct S{ template<class T> S(T,int=af<T>()); };
+namespace legacy{ } namespace acme{ int hit(const B&,S); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(S{0});
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== defarg_member_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct S{ template<class T> S(T,int=af<T>()); };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(S{0});
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== defarg_member_late | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct S{ template<class T> S(T,int=af<T>()); };
+namespace legacy{ } namespace acme{ int hit(const B&,S); }
+template<class T> constexpr int cf(){ return sizeof(S{T()}); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== defarg_member_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct S{ template<class T> S(T,int=af<T>()); };
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return sizeof(S{T()}); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== dtor_class_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+extern "C" [[noreturn]] void _Exit(int);
+inline int s=0; struct R{ int v; constexpr R(int i):v(i){} ~R(){ s=s*4+v; } };
+struct Z{ ~Z(){ _Exit(s); } }; __attribute__((init_priority(101))) Z z0;
+template<class T> struct X{ static R m; }; template<class T> R X<T>::m(sizeof(T)==4?1:3);
+template<class T> auto af(){ return &X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+R a(2);
+R* q=&X<long>::m;
+int z=sizeof(C<int>);
+int main(){}
+== dtor_class_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+extern "C" [[noreturn]] void _Exit(int);
+inline int s=0; struct R{ int v; constexpr R(int i):v(i){} ~R(){ s=s*4+v; } };
+struct Z{ ~Z(){ _Exit(s); } }; __attribute__((init_priority(101))) Z z0;
+template<class T> struct X{ static R m; }; template<class T> R X<T>::m(sizeof(T)==4?1:3);
+template<class T> auto af(){ return &X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return sizeof(C<T>); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+R a(2); R c(3);
+int main(){}
+== dtor_step_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+extern "C" [[noreturn]] void _Exit(int);
+inline int s=0; struct R{ int v; constexpr R(int i):v(i){} ~R(){ s=s*4+v; } };
+struct Z{ ~Z(){ _Exit(s); } }; __attribute__((init_priority(101))) Z z0;
+template<class T> struct X{ static R m; }; template<class T> R X<T>::m(sizeof(T)==4?1:3);
+template<class T> auto af(){ return &X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> char f(T,int=sizeof(af<T>()));
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+R a(2);
+R* q=&X<long>::m;
+int z=sizeof(f(0));
+int main(){}
+== dtor_step_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+extern "C" [[noreturn]] void _Exit(int);
+inline int s=0; struct R{ int v; constexpr R(int i):v(i){} ~R(){ s=s*4+v; } };
+struct Z{ ~Z(){ _Exit(s); } }; __attribute__((init_priority(101))) Z z0;
+template<class T> struct X{ static R m; }; template<class T> R X<T>::m(sizeof(T)==4?1:3);
+template<class T> auto af(){ return &X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> char f(T,int=sizeof(af<T>()));
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return sizeof(f(T())); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+R a(2); R c(3);
+int main(){}
+== dtor_var_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+extern "C" [[noreturn]] void _Exit(int);
+inline int s=0; struct R{ int v; constexpr R(int i):v(i){} ~R(){ s=s*4+v; } };
+struct Z{ ~Z(){ _Exit(s); } }; __attribute__((init_priority(101))) Z z0;
+template<class T> struct X{ static R m; }; template<class T> R X<T>::m(sizeof(T)==4?1:3);
+template<class T> auto af(){ return &X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+R a(2);
+R* q=&X<long>::m;
+int z=(&X<int>::m!=nullptr);
+int main(){}
+== dtor_var_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+extern "C" [[noreturn]] void _Exit(int);
+inline int s=0; struct R{ int v; constexpr R(int i):v(i){} ~R(){ s=s*4+v; } };
+struct Z{ ~Z(){ _Exit(s); } }; __attribute__((init_priority(101))) Z z0;
+template<class T> struct X{ static R m; }; template<class T> R X<T>::m(sizeof(T)==4?1:3);
+template<class T> auto af(){ return &X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return (&X<T>::m!=nullptr); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+R a(2); R c(3);
+int main(){}
+== enum_arg_class_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct H{ enum class K:int; };
+template<class T> enum class H<T>::K:int{ v=sizeof(af<T>()) };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},(H<int>*)0);
+int a=next();
+int q=X<long>::m;
+int z=(int)H<int>::K::v;
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== enum_arg_class_late | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct H{ enum class K:int; };
+template<class T> enum class H<T>::K:int{ v=sizeof(af<T>()) };
+namespace legacy{ } namespace acme{ template<class T,auto=T::K::v> int hit(const B&,T*); }
+template<class T> constexpr int cf(){ return (int)H<T>::K::v; }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},(H<int>*)0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== enum_arg_class_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct H{ enum class K:int; };
+template<class T> enum class H<T>::K:int{ v=sizeof(af<T>()) };
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return (int)H<T>::K::v; }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},(H<int>*)0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== enum_inclass_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct H{ enum class K:int{ v=sizeof(af<T>()) }; };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},H<int>::K());
+int a=next();
+int q=X<long>::m;
+int z=(int)H<int>::K::v;
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== enum_inclass_late | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct H{ enum class K:int{ v=sizeof(af<T>()) }; };
+namespace legacy{ } namespace acme{ template<class T,T=T::v> int hit(const B&,T); }
+template<class T> constexpr int cf(){ return (int)H<T>::K::v; }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},H<int>::K());
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== enum_inclass_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct H{ enum class K:int{ v=sizeof(af<T>()) }; };
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return (int)H<T>::K::v; }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},H<int>::K());
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== enumdef_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct H{ enum class K:int; }; template<class T> enum class H<T>::K:int{ v=sizeof(af<T>()) };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},H<int>::K());
+int a=next();
+int q=X<long>::m;
+int z=(int)H<int>::K::v;
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== enumdef_late | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct H{ enum class K:int; }; template<class T> enum class H<T>::K:int{ v=sizeof(af<T>()) };
+namespace legacy{ } namespace acme{ template<class T,T=T::v> int hit(const B&,T); }
+template<class T> constexpr int cf(){ return (int)H<T>::K::v; }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},H<int>::K());
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== enumdef_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct H{ enum class K:int; }; template<class T> enum class H<T>::K:int{ v=sizeof(af<T>()) };
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return (int)H<T>::K::v; }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},H<int>::K());
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== ext_args_fail_need | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class,class> struct P;
+namespace legacy{ } namespace acme{ template<class T> P<typename T::nope,decltype(af<T>())>* hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== ext_arity_da_need | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T,int=sizeof(af<T>())> int hit(const B&,T,int); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== ext_comma_var_fail_need | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T> decltype(typename T::nope(),X<T>::m) hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== ext_constraint_conj | order_sensitive | c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T> requires (sizeof(T)==0) && (sizeof(af<T>())>0) int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== ext_constraint_disj | order_sensitive | c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T> requires (sizeof(T)>0) || (sizeof(af<T>())>0) int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== ext_conv_fail_constraint_need | order_sensitive | c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct No{};
+namespace legacy{ } namespace acme{ template<class T> requires (sizeof(af<T>())>0) int hit(No,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== ext_conv_fail_par_need | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct No{};
+namespace legacy{ } namespace acme{ template<class T> int hit(No,T,decltype(af<T>())* =0); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== ext_conv_fail_ret_need | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct No{};
+namespace legacy{ } namespace acme{ template<class T> decltype(af<T>()) hit(No,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== ext_da_fail_need | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T,class=typename T::nope,int=sizeof(af<T>())> int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== ext_da_fail_ret_need | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T,class=typename T::nope> decltype(af<T>()) hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== ext_ded_fail_da_need | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T,class U,int=sizeof(af<T>())> int hit(U*,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== ext_par_fail_need | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T> int hit(const B&,T,typename T::nope* =0,decltype(af<T>())* =0); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== ext_plain_fail_need | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V,class W> int hit(const U&,const V&,const W&){return 0;}
+struct No{};
+template<class T> decltype(af<T>()) s(T);
+struct Co{ template<class T,class=decltype(s(T()))> Co(T); };
+namespace legacy{ } namespace acme{ int hit(const B&,No,Co); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0,0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== ext_requires_fail_need | order_sensitive | c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T> requires requires{ typename T::nope(); af<T>(); } int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== ext_requires_two_params | order_sensitive | c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T> requires requires(typename T::nope p){ af<T>(); } int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== ext_ret_fail_par_need | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T> typename T::nope hit(const B&,T,decltype(af<T>())* =0); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== ext_tret_need_par_fail | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T> auto hit(const B&,T,typename T::nope* =0)->decltype(af<T>()); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fnstatic | published | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> int& sl(){ static int v=next(); return v; }
+template<class T> auto af(){ return sl<T>(); }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=sl<long>();
+int z=sizeof(C<int>);
+int main(){ return a*16+sl<int>()*4+sl<long>(); }
+== fnstatic_ctl | published | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> int& sl(){ static int v=next(); return v; }
+template<class T> auto af(){ return sl<T>(); }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=sl<long>();
+int z=sizeof(C<int>);
+int main(){ return a*16+sl<int>()*4+sl<long>(); }
+== fnstatic_tls | published | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> int& sl(){ static thread_local int v=next(); return v; }
+template<class T> auto af(){ return sl<T>(); }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=sl<long>();
+int z=sizeof(C<int>);
+int main(){ return a*16+sl<int>()*4+sl<long>(); }
+== fnstatic_tls_ctl | published | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> int& sl(){ static thread_local int v=next(); return v; }
+template<class T> auto af(){ return sl<T>(); }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=sl<long>();
+int z=sizeof(C<int>);
+int main(){ return a*16+sl<int>()*4+sl<long>(); }
+== fold_alignof_type | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+namespace legacy{ } namespace acme{ template<class T,int=alignof(decltype(k<T>()))> int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_body_discarded | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+template<class T> constexpr int kk(){ if constexpr(sizeof(T)!=0) return 1; else return k<T>(); }
+namespace legacy{ } namespace acme{ template<class T,int=kk<T>()> int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_decltype_arg | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+namespace legacy{ } namespace acme{ template<class T,class=decltype(k<T>())> int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_decltype_call | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+namespace legacy{ } namespace acme{ template<class T> decltype(k<T>())* hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_decltype_var | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T> decltype(X<T>::m)* hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_decltype_var_sum | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T> decltype(X<T>::m+1)* hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_default_arg_unused | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+namespace legacy{ } namespace acme{ template<class T> int hit(const B&,T,int=k<T>()); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_div | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+namespace legacy{ } namespace acme{ template<class T> decltype(1/k<T>())* hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_div_var | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T> decltype(1/X<T>::m)* hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_enum | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+enum En{e1};
+namespace legacy{ } namespace acme{ template<class T> decltype(static_cast<En>(k<T>()))* hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_new | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+namespace legacy{ } namespace acme{ template<class T> decltype(new int[k<T>()])* hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_noexcept_call | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+namespace legacy{ } namespace acme{ template<class T,int=noexcept(k<T>())> int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_noexcept_operator_not | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+namespace legacy{ } namespace acme{ template<class T,int=(!noexcept(k<T>()))> int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_noexcept_spec | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+namespace legacy{ } namespace acme{ template<class T> int hit(const B&,T) noexcept(k<T>()!=0); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_noexcept_var | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T,int=noexcept(X<T>::m)> int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_null | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+char qp(void*); int qp(...);
+namespace legacy{ } namespace acme{ template<class T> decltype(qp(k<T>()))* hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_requires_call | order_sensitive | c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+namespace legacy{ } namespace acme{ template<class T> requires requires{ k<T>(); } int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_shift | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+namespace legacy{ } namespace acme{ template<class T> decltype(1<<k<T>())* hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_sizeof_addr | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+namespace legacy{ } namespace acme{ template<class T,int=sizeof(&k<T>)> int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_sizeof_const | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> constexpr int k(){ return sizeof(af<T>()); }
+template<class T> constexpr int kv=k<T>();
+namespace legacy{ } namespace acme{ template<class T,int=sizeof(kv<T>)> int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_sizeof_ctor | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct S{ int i; template<class T> constexpr S(T):i(sizeof(af<T>())){} };
+namespace legacy{ } namespace acme{ template<class T,int=sizeof(S(T()))> int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_sizeof_nonconstexpr | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> int k(){ return sizeof(af<T>()); }
+namespace legacy{ } namespace acme{ template<class T,int=sizeof(k<T>())> int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== fold_sizeof_var | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T,int=sizeof(X<T>::m)> int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== hidden_braces_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+template<class T> constexpr int k(){ return sizeof(hit(T(),0)); }
+template<class T,class=decltype(long{k<T>()})> int probe(T){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=probe(legacy::E{});
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== hidden_constraint_ctl | order_sensitive | c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+template<class T> requires (sizeof(T)==0) decltype(hit(T(),0)) probe(T);
+inline int probe(const B&){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=probe(legacy::E{});
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== hidden_failure_call_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+char two(...);
+template<class T> decltype(two(typename T::nope(),hit(T(),0))) probe(T);
+inline int probe(const B&){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=probe(legacy::E{});
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== hidden_failure_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+template<class T> decltype(typename T::nope(),hit(T(),0)) probe(T);
+inline int probe(const B&){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=probe(legacy::E{});
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== hidden_perfect_adl_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+template<class T> decltype(hit(T(),0)) probe(T);
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; inline int probe(E){return 0;} }
+int x=probe(legacy::E{});
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== hidden_perfect_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+template<class T> decltype(hit(T(),0)) probe(T);
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; using ::probe; inline int probe(E){return 0;} }
+int x=legacy::probe(legacy::E{});
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== hidden_sizeof_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+template<class T> constexpr int k(){ return sizeof(hit(T(),0)); }
+template<class T,int=sizeof(k<T>())> int probe(T){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=probe(legacy::E{});
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== implicit_braces | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U> int hit(const U&,int){return 0;}
+template<class T> struct Qm{ Qm() noexcept(noexcept(af<T>())); };
+struct M{ Qm<int> q; };
+namespace legacy{ } namespace acme{ int hit(const B&,M); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},{});
+int a=next();
+int q=X<long>::m;
+int z=noexcept(M());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== implicit_braces_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U> int hit(const U&,int){return 0;}
+template<class T> struct Qm{ Qm() noexcept(noexcept(af<T>())); };
+struct M{ Qm<int> q; };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},{});
+int a=next();
+int q=X<long>::m;
+int z=noexcept(M());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== implicit_braces_late | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U> int hit(const U&,int){return 0;}
+template<class T> struct Qm{ Qm() noexcept(noexcept(af<T>())); };
+struct M{ Qm<int> q; };
+namespace legacy{ } namespace acme{ int hit(const B&,M); }
+template<class T> constexpr int cf(){ return noexcept(M()); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},{});
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== implicit_braces_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U> int hit(const U&,int){return 0;}
+template<class T> struct Qm{ Qm() noexcept(noexcept(af<T>())); };
+struct M{ Qm<int> q; };
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return noexcept(M()); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},{});
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== implicit_copy | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Qm{ Qm(); template<class U,class=decltype(af<T>())> Qm(U&&); };
+struct M{ Qm<int> q; };
+M& mr();
+namespace legacy{ } namespace acme{ template<class T,int=sizeof(T(mr()))> int hit(const B&,T*); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},(M*)0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(M(mr()));
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== implicit_copy_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Qm{ Qm(); template<class U,class=decltype(af<T>())> Qm(U&&); };
+struct M{ Qm<int> q; };
+M& mr();
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},(M*)0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(M(mr()));
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== implicit_copy_late | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Qm{ Qm(); template<class U,class=decltype(af<T>())> Qm(U&&); };
+struct M{ Qm<int> q; };
+M& mr();
+namespace legacy{ } namespace acme{ template<class T,int=sizeof(T(mr()))> int hit(const B&,T*); }
+template<class T> constexpr int cf(){ return sizeof(M(mr())); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},(M*)0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== implicit_copy_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Qm{ Qm(); template<class U,class=decltype(af<T>())> Qm(U&&); };
+struct M{ Qm<int> q; };
+M& mr();
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return sizeof(M(mr())); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},(M*)0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== implicit_ctor_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Qm{ int i; constexpr Qm():i(sizeof(af<T>())){} };
+struct M{ Qm<int> q; };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},(M*)0);
+int a=next();
+int q=X<long>::m;
+int z=(M().q.i);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== implicit_ctor_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Qm{ int i; constexpr Qm():i(sizeof(af<T>())){} };
+struct M{ Qm<int> q; };
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return (M().q.i); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},(M*)0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== implicit_dtor_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Qm{ Qm(); ~Qm() noexcept(noexcept(af<T>())); };
+struct M{ Qm<int> q; };
+template<class T> T* mp();
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},(M*)0);
+int a=next();
+int q=X<long>::m;
+int z=noexcept(mp<M>()->~M());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== implicit_dtor_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Qm{ Qm(); ~Qm() noexcept(noexcept(af<T>())); };
+struct M{ Qm<int> q; };
+template<class T> T* mp();
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return noexcept(mp<M>()->~M()); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},(M*)0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== implicit_noexc_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Qm{ Qm() noexcept(noexcept(af<T>())); };
+struct M{ Qm<int> q; };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},(M*)0);
+int a=next();
+int q=X<long>::m;
+int z=noexcept(M());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== implicit_noexc_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Qm{ Qm() noexcept(noexcept(af<T>())); };
+struct M{ Qm<int> q; };
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return noexcept(M()); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},(M*)0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== implicit_plain | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Qm{ template<class U,class=decltype(af<T>())> Qm(U&&); };
+struct M{ Qm<int> q; };
+namespace legacy{ } namespace acme{ int hit(const B&,M); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(Qm<int>(0));
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== implicit_plain_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Qm{ template<class U,class=decltype(af<T>())> Qm(U&&); };
+struct M{ Qm<int> q; };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(Qm<int>(0));
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== implicit_plain_late | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Qm{ template<class U,class=decltype(af<T>())> Qm(U&&); };
+struct M{ Qm<int> q; };
+namespace legacy{ } namespace acme{ int hit(const B&,M); }
+template<class T> constexpr int cf(){ return sizeof(Qm<T>(0)); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== implicit_plain_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Qm{ template<class U,class=decltype(af<T>())> Qm(U&&); };
+struct M{ Qm<int> q; };
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return sizeof(Qm<T>(0)); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== lambda_da_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== lambda_generic_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== lambda_requires_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== lambda_ret_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== lambda_step_ctl | order_sensitive | c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> decltype([]{ return X<T>::m; }()) s(T);
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(s(0));
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== lambda_step_discarded_ctl | order_sensitive | c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> char s(T,decltype([]{ return X<T>::m; }())=0);
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(s(0));
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== lambda_type_only_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== lambda_written_ret_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(af<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== late_constexpr_const_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+// X<int>::m starts with a constexpr function; X<long>::m reads X<int>::m
+constexpr int f(int); int f(long);
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=f(T());
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=sizeof(hit(legacy::E{},0));
+int z=sizeof(af<long>())+sizeof(af<int>());
+constexpr int f(int){ return 5; }
+int f(long){ return X<int>::m; }
+int main(){ return X<long>::m*10+X<int>::m; }
+== late_constexpr_const_twin | order_sensitive | c++17 c++20 c++23
+-- d.h
+// X<int>::m starts with a constexpr function; X<long>::m reads X<int>::m
+constexpr int f(int){ return 5; } int f(long);
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=f(T());
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T> int hit(const B&,T,char(*)[sizeof(af<T>())]=0); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=sizeof(hit(legacy::E{},0));
+int z=sizeof(af<long>())+sizeof(af<int>());
+int f(long){ return X<int>::m; }
+int main(){ return X<long>::m*10+X<int>::m; }
+== late_constexpr_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+// X<int>::m starts with a constexpr function; X<long>::m reads X<int>::m
+constexpr int f(int); int f(long);
+template<class T> struct X{ static int m; }; template<class T> int X<T>::m=f(T());
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=sizeof(hit(legacy::E{},0));
+int z=sizeof(af<long>())+sizeof(af<int>());
+constexpr int f(int){ return 5; }
+int f(long){ return X<int>::m; }
+int main(){ return X<long>::m*10+X<int>::m; }
+== late_constexpr_twin | order_sensitive | c++17 c++20 c++23
+-- d.h
+// X<int>::m starts with a constexpr function; X<long>::m reads X<int>::m
+constexpr int f(int){ return 5; } int f(long);
+template<class T> struct X{ static int m; }; template<class T> int X<T>::m=f(T());
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T> int hit(const B&,T,char(*)[sizeof(af<T>())]=0); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=sizeof(hit(legacy::E{},0));
+int z=sizeof(af<long>())+sizeof(af<int>());
+int f(long){ return X<int>::m; }
+int main(){ return X<long>::m*10+X<int>::m; }
+== lookup_instantiation_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+template<class T> auto call(T t){ return hit(t,0); }
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=call(legacy::E{});
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== lookup_qualified_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; inline int hit(const B&,long){return 0;} }
+int x=legacy::hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== lookup_range_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class U> int* begin(const U&){return 0;} template<class U> int* end(const U&){return 0;}
+struct R0{};
+template<class T> struct C{ decltype(af<T>()) k; };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; struct R:B{}; inline int u(){ for(int i:R{}) return i; return 0; } }
+int x=legacy::u();
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== lookup_signature_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+template<class T> decltype(hit(T(),0)) probe(T){return 0;}
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=probe(legacy::E{});
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== lookup_unqualified_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+namespace legacy{ } namespace acme{ using ::hit; }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; inline int u(){ return hit(B{},0); } }
+int x=legacy::u();
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== noexc_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> void g() noexcept(noexcept(af<T>()));
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=noexcept(g<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== noexc_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> void g() noexcept(noexcept(af<T>()));
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return noexcept(g<T>()); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== noexc_member_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct S{ template<class T> S(T) noexcept(sizeof(af<T>())==1); };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=noexcept(S(0));
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== noexc_member_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct S{ template<class T> S(T) noexcept(sizeof(af<T>())==1); };
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return noexcept(S(T())); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== nsdmi_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct S{ int k=af<T>(); };
+template<class T> char s(T,decltype(S<T>{}.k)*);
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(s(0,0));
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== nsdmi_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct S{ int k=af<T>(); };
+template<class T> char s(T,decltype(S<T>{}.k)*);
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return sizeof(s(T(),0)); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== order_basearg_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U0,class U1> int hit(const U0&,const U1&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+struct Any{ template<class T> Any(const T&); };
+template<class...> struct Tu{};
+namespace legacy{ } namespace beta{ struct F{}; }
+namespace acme{ struct G{}; int hit(const Any&,C<int>); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; template<class T> struct W:beta::F{}; }
+int x=hit(legacy::W<acme::G>{},0);
+int a=next();
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== order_feg | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U0,class U1,class U2,class U3> int hit(const U0&,const U1&,const U2&,const U3&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+struct Any{ template<class T> Any(const T&); };
+template<class...> struct Tu{};
+namespace legacy{ } namespace beta{ struct F{}; int hit(const Any&,const Any&,const Any&,C<long>); }
+namespace acme{ struct G{}; int hit(const Any&,const Any&,const Any&,C<int>); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(beta::F{},legacy::E{},acme::G{},0);
+int a=next();
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== order_fn_egf_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U0,class U1> int hit(const U0&,const U1&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+struct Any{ template<class T> Any(const T&); };
+template<class...> struct Tu{};
+namespace legacy{ } namespace beta{ struct F{}; }
+namespace acme{ struct G{}; int hit(const Any&,C<int>); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit((legacy::E(*)(acme::G,beta::F))0,0);
+int a=next();
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== order_gfe_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U0,class U1,class U2,class U3> int hit(const U0&,const U1&,const U2&,const U3&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+struct Any{ template<class T> Any(const T&); };
+template<class...> struct Tu{};
+namespace legacy{ } namespace beta{ struct F{}; }
+namespace acme{ struct G{}; int hit(const Any&,const Any&,const Any&,C<int>); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(acme::G{},beta::F{},legacy::E{},0);
+int a=next();
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== order_mfn_egf_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U0,class U1> int hit(const U0&,const U1&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+struct Any{ template<class T> Any(const T&); };
+template<class...> struct Tu{};
+namespace legacy{ } namespace beta{ struct F{}; }
+namespace acme{ struct G{}; int hit(const Any&,C<int>); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit((legacy::E(acme::G::*)(beta::F))0,0);
+int a=next();
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== order_two_fge_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U0,class U1,class U2> int hit(const U0&,const U1&,const U2&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+struct Any{ template<class T> Any(const T&); };
+template<class...> struct Tu{};
+namespace legacy{ } namespace beta{ struct F{}; }
+namespace acme{ struct G{}; int hit(const Any&,const Any&,C<int>); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(Tu<beta::F,acme::G>{},legacy::E{},0);
+int a=next();
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== order_unchanged | order_sensitive | c++17 c++20 c++23
+-- d.h
+// n: which variable was initialized, in order, two bits each: X<char>::m 0, vt<char> 1, X<int>::m 2, vt<int> 3
+inline int n=0; inline int next(int i){ return n=n*4+i; }
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next(sizeof(T)/2);
+template<class T> inline int vt=next(sizeof(T)/2+1);
+-- m.cpp
+#include "d.h"
+namespace legacy{ template<class T> int rd(){ return vt<T>+X<T>::m; } }
+int b=legacy::rd<char>()+legacy::rd<int>();
+int main(){ return n; }
+== order_unchanged_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+// n: which variable was initialized, in order, two bits each: X<char>::m 0, vt<char> 1, X<int>::m 2, vt<int> 3
+inline int n=0; inline int next(int i){ return n=n*4+i; }
+template<class T> struct X{ static int m; }; template<class T> int X<T>::m=next(sizeof(T)/2);
+template<class T> inline int vt=next(sizeof(T)/2+1);
+-- m.cpp
+#include "d.h"
+namespace legacy{ template<class T> int rd(){ return vt<T>+X<T>::m; } }
+int b=legacy::rd<char>()+legacy::rd<int>();
+int main(){ return n; }
+== sig_convfn_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct S{ template<class T> operator T*() const; template<class T,class=decltype(af<T>())> operator T() const; };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(static_cast<int>(S()));
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== sig_convfn_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct S{ template<class T> operator T*() const; template<class T,class=decltype(af<T>())> operator T() const; };
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return sizeof(static_cast<T>(S())); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== sig_fail_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> decltype(af<T>()) s(T);
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(s(0));
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== sig_fail_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> decltype(af<T>()) s(T);
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return sizeof(s(T())); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== sig_member_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct S{ template<class T> static decltype(af<T>()) s(T); };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(S::s(0));
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== sig_member_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct S{ template<class T> static decltype(af<T>()) s(T); };
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return sizeof(S::s(T())); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== sig_param_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> char s(T,decltype(af<T>())*);
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(s<int>(0,0));
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== sig_param_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> char s(T,decltype(af<T>())*);
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return sizeof(s<T>(T(),0)); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== sig_plain_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> decltype(af<T>()) s(T);
+struct Co{ template<class T,class=decltype(s(T()))> Co(T); };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(Co{0});
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== sig_plain_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> decltype(af<T>()) s(T);
+struct Co{ template<class T,class=decltype(s(T()))> Co(T); };
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return sizeof(Co{T()}); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== sig_rank_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T> decltype(af<T>()) cand(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(acme::cand(B{},0));
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== sig_rank_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ template<class T> decltype(af<T>()) cand(const B&,T); }
+template<class T> constexpr int cf(){ return sizeof(acme::cand(B{},T())); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== sig_var_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> extern decltype(af<T>()) vd;
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(vd<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== sig_var_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> extern decltype(af<T>()) vd;
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return sizeof(vd<T>); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== spelling | order_sensitive | c++17 c++20 c++23
+-- d.h
+
+-- m.cpp
+inline int n=0; int s[64]; inline int next(int i){ s[n]=i; return ++n; }
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next(T::id);
+template<class T> struct Y{ static int m; }; template<class T> int Y<T>::m=next(20+T::id);
+template<class T> inline int vt=next(40+T::id);
+template<class T> auto af(){ return Y<T>::m; }
+template<class T> int rd(){ return X<T>::m+vt<T>; }
+template<class T> struct V{ virtual int f(){ return Y<V<T>>::m; } static constexpr int id=T::id+10; V(){} };
+namespace legacy{ template<int N> struct E{ static constexpr int id=N; };
+template<class T> int hit(T){ return rd<T>()+af<T>(); } inline int iv=next(60); static int sv=next(61);
+template<class T> struct Reg{ static int r; }; template<class T> int Reg<T>::r=next(62); }
+int aa_=next(63);
+inline int y(){ return hit(legacy::E<1>{})+rd<legacy::E<2>>()+(new V<legacy::E<3>>)->id+legacy::Reg<legacy::E<4>>::r; }
+int b=hit(legacy::E<5>{})+rd<legacy::E<6>>();
+int main(){ y(); (void)(new V<legacy::E<7>>)->f(); int h=0; for(int i=0;i<n;++i) h=(h*31+s[i])%251; return h; }
+== tls_alone_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static thread_local int m; }; template<class T> thread_local int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+inline int z(){ return X<long>::m+sizeof(C<int>); }
+int main(){ int l=X<long>::m, i=X<int>::m; return a*16+i*4+l; }
+== tls_plain_first_class_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static thread_local int m; }; template<class T> thread_local int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+thread_local int a=next();
+inline int z(){ return X<long>::m+sizeof(C<int>); }
+int main(){ int b=a, i=X<int>::m, l=X<long>::m; return b*16+i*4+l; }
+== tls_plain_first_step_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static thread_local int m; }; template<class T> thread_local int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> char f(T,int=af<T>());
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+thread_local int a=next();
+inline int z(){ return X<long>::m+sizeof(f(0)); }
+int main(){ int b=a, i=X<int>::m, l=X<long>::m; return b*16+i*4+l; }
+== tls_var_first_class_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static thread_local int m; }; template<class T> thread_local int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+thread_local int a=next();
+inline int z(){ return X<long>::m+sizeof(C<int>); }
+int main(){ int i=X<int>::m, l=X<long>::m, b=a; return b*16+i*4+l; }
+== tls_var_first_step_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static thread_local int m; }; template<class T> thread_local int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> char f(T,int=af<T>());
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+thread_local int a=next();
+inline int z(){ return X<long>::m+sizeof(f(0)); }
+int main(){ int i=X<int>::m, l=X<long>::m, b=a; return b*16+i*4+l; }
+== units_begin | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }
+-- m.cpp
+#include "d.h"
+int a=next();
+inline int y(){ return X<int>::m; }
+int main(){ return a*4+X<int>::m; }
+-- u.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+== units_begin_ctl | published | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+int a=next();
+inline int y(){ return X<int>::m; }
+int main(){ return a*4+X<int>::m; }
+-- u.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+== units_begin_hidden | published | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+template<class T> decltype(typename T::nope(),hit(T(),0)) probe(T);
+inline int probe(const B&){return 0;}
+namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }
+-- m.cpp
+#include "d.h"
+int a=next();
+inline int y(){ return X<int>::m; }
+int main(){ return a*4+X<int>::m; }
+-- u.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+using U=decltype(probe(legacy::E{}));
+== units_begin_hidden_ctl | published | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+template<class T> decltype(typename T::nope(),hit(T(),0)) probe(T);
+inline int probe(const B&){return 0;}
+namespace legacy{ } namespace acme{ }
+-- m.cpp
+#include "d.h"
+int a=next();
+inline int y(){ return X<int>::m; }
+int main(){ return a*4+X<int>::m; }
+-- u.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+using U=decltype(probe(legacy::E{}));
+== units_begin_only | one_image_only | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }
+-- m.cpp
+#include "d.h"
+int a=next();
+inline int y(){ return X<int>::m; }
+int main(){ return a*4+X<int>::m; }
+-- u.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+using U=decltype(hit(legacy::E{},0));
+== units_begin_only_ctl | published | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+int a=next();
+inline int y(){ return X<int>::m; }
+int main(){ return a*4+X<int>::m; }
+-- u.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+using U=decltype(hit(legacy::E{},0));
+== units_both | published | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }
+-- m.cpp
+#include "d.h"
+int a=next();
+inline int y(){ return X<int>::m; }
+int main(){ return a*4+X<int>::m; }
+-- u.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+using U=decltype(hit(legacy::E{},0));
+int* u(){ return (int*)&X<int>::m; }
+== units_both_ctl | published | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+int a=next();
+inline int y(){ return X<int>::m; }
+int main(){ return a*4+X<int>::m; }
+-- u.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+using U=decltype(hit(legacy::E{},0));
+int* u(){ return (int*)&X<int>::m; }
+== units_first_owns_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct C{ decltype(af<T>()) k; };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int main(){ return a*4+X<int>::m; }
+-- u.cpp
+#include "d.h"
+int* u(){ return (int*)&X<int>::m; }
+== vtable | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Vt{ virtual int f(){ return X<T>::m; } constexpr Vt(){} constexpr int g() const{ return 1; } };
+namespace legacy{ } namespace acme{ template<class T,int=Vt<T>().g()> int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=(Vt<int>().g());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== vtable_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Vt{ virtual int f(){ return X<T>::m; } constexpr Vt(){} constexpr int g() const{ return 1; } };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=(Vt<int>().g());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== vtable_dtor_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Vt{ virtual ~Vt() noexcept(sizeof(af<T>())>0); };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=noexcept(Vt<int>());
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== vtable_dtor_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Vt{ virtual ~Vt() noexcept(sizeof(af<T>())>0); };
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return noexcept(Vt<T>()); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== vtable_late | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Vt{ virtual int f(){ return X<T>::m; } constexpr Vt(){} constexpr int g() const{ return 1; } };
+namespace legacy{ } namespace acme{ template<class T,int=Vt<T>().g()> int hit(const B&,T); }
+template<class T> constexpr int cf(){ return (Vt<T>().g()); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== vtable_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Vt{ virtual int f(){ return X<T>::m; } constexpr Vt(){} constexpr int g() const{ return 1; } };
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return (Vt<T>().g()); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== vtable_queue | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> int rd(){ return X<T>::m; }
+template<class T> struct Vt{ virtual int f(){ return X<T>::m; } constexpr Vt(){} constexpr int g() const{ return 1; } };
+namespace legacy{ } namespace acme{ template<class T,int=Vt<T>().g()> int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+inline int y(){ return rd<long>(); }
+int z=Vt<int>().g();
+int main(){ return rd<int>()*4+rd<long>(); }
+== vtable_queue_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> int rd(){ return X<T>::m; }
+template<class T> struct Vt{ virtual int f(){ return X<T>::m; } constexpr Vt(){} constexpr int g() const{ return 1; } };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+inline int y(){ return rd<long>(); }
+int z=Vt<int>().g();
+int main(){ return rd<int>()*4+rd<long>(); }
+== vtable_step | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Vt{ virtual int f(){ return X<T>::m; } constexpr Vt(){} constexpr int g() const{ return 1; } };
+template<class T> char s(T,char(*)[Vt<T>().g()]);
+namespace legacy{ } namespace acme{ template<class T,int=sizeof(s(T(),0))> int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(s(0,0));
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== vtable_step_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Vt{ virtual int f(){ return X<T>::m; } constexpr Vt(){} constexpr int g() const{ return 1; } };
+template<class T> char s(T,char(*)[Vt<T>().g()]);
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(s(0,0));
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+== vtable_step_late | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Vt{ virtual int f(){ return X<T>::m; } constexpr Vt(){} constexpr int g() const{ return 1; } };
+template<class T> char s(T,char(*)[Vt<T>().g()]);
+namespace legacy{ } namespace acme{ template<class T,int=sizeof(s(T(),0))> int hit(const B&,T); }
+template<class T> constexpr int cf(){ return sizeof(s(T(),0)); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== vtable_step_late_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> struct Vt{ virtual int f(){ return X<T>::m; } constexpr Vt(){} constexpr int g() const{ return 1; } };
+template<class T> char s(T,char(*)[Vt<T>().g()]);
+namespace legacy{ } namespace acme{  }
+template<class T> constexpr int cf(){ return sizeof(s(T(),0)); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+inline int y(){ return cf<int>(); }
+int x=hit(legacy::E{},0);
+int a=next(); int c=next();
+int main(){ return a*16+c*4+X<int>::m; }
+== vtable_two_body | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct VB{ virtual int f()=0; };
+template<class T> struct Vt:VB{ virtual int f(){ return X<T>::m; } constexpr Vt(){} constexpr int g() const{ return 1; } };
+template<class T> int fb(){ Vt<T> v; return 0; }
+namespace legacy{ } namespace acme{ template<class T,int=(&fb<T>!=nullptr)> int hit(const B&,T); }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+inline VB* vl(){ static Vt<long> v; return &v; }
+inline VB* vi(){ static Vt<int> v; return &v; }
+int main(){ return vi()->f()*4+vl()->f(); }
+== vtable_two_body_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct VB{ virtual int f()=0; };
+template<class T> struct Vt:VB{ virtual int f(){ return X<T>::m; } constexpr Vt(){} constexpr int g() const{ return 1; } };
+template<class T> int fb(){ Vt<T> v; return 0; }
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+inline VB* vl(){ static Vt<long> v; return &v; }
+inline VB* vi(){ static Vt<int> v; return &v; }
+int main(){ return vi()->f()*4+vl()->f(); }
+== vtable_two_class_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct VB{ virtual int f()=0; };
+template<class T> struct Vt:VB{ virtual int f(){ return X<T>::m; } constexpr Vt(){} constexpr int g() const{ return 1; } };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+inline VB* vl(){ static Vt<long> v; return &v; }
+inline VB* vi(){ static Vt<int> v; return &v; }
+int main(){ return vi()->f()*4+vl()->f(); }
+== vtable_two_constobj_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct VB{ virtual int f()=0; };
+template<class T> struct Vt:VB{ virtual int f(){ return X<T>::m; } constexpr Vt(){} constexpr int g() const{ return 1; } };
+template<class T> constexpr Vt<T> ko;
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+inline VB* vl(){ static Vt<long> v; return &v; }
+inline VB* vi(){ static Vt<int> v; return &v; }
+int main(){ return vi()->f()*4+vl()->f(); }
+== vtable_two_eval_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct VB{ virtual int f()=0; };
+template<class T> struct Vt:VB{ virtual int f(){ return X<T>::m; } constexpr Vt(){} constexpr int g() const{ return 1; } };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+inline VB* vl(){ static Vt<long> v; return &v; }
+inline VB* vi(){ static Vt<int> v; return &v; }
+int main(){ return vi()->f()*4+vl()->f(); }
+== vtable_two_ordinary_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct VB{ virtual int f()=0; };
+template<class T> struct Vt:VB{ virtual int f(){ return X<T>::m; } constexpr Vt(){} constexpr int g() const{ return 1; } };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+inline VB* vl(){ static Vt<long> v; return &v; }
+inline VB* vi(){ static Vt<int> v; return &v; }
+int main(){ return vi()->f()*4+vl()->f(); }
+== vtable_two_step_class_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct VB{ virtual int f()=0; };
+template<class T> struct Vt:VB{ virtual int f(){ return X<T>::m; } constexpr Vt(){} constexpr int g() const{ return 1; } };
+template<class T> char s(T,char(*)[sizeof(Vt<T>)]);
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+inline VB* vl(){ static Vt<long> v; return &v; }
+inline VB* vi(){ static Vt<int> v; return &v; }
+int z=sizeof(s(0,0));
+int main(){ return vi()->f()*4+vl()->f(); }
+== vtable_two_step_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct VB{ virtual int f()=0; };
+template<class T> struct Vt:VB{ virtual int f(){ return X<T>::m; } constexpr Vt(){} constexpr int g() const{ return 1; } };
+template<class T> char s(T,char(*)[Vt<T>().g()]);
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+inline VB* vl(){ static Vt<long> v; return &v; }
+inline VB* vi(){ static Vt<int> v; return &v; }
+int z=sizeof(s(0,0));
+int main(){ return vi()->f()*4+vl()->f(); }
+== vtable_two_uneval_ctl | order_sensitive | c++17 c++20 c++23
+-- d.h
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static const int m; }; template<class T> const int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+struct VB{ virtual int f()=0; };
+template<class T> struct Vt:VB{ virtual int f(){ return X<T>::m; } constexpr Vt(){} constexpr int g() const{ return 1; } };
+namespace legacy{ } namespace acme{  }
+-- m.cpp
+#include "d.h"
+namespace legacy{ struct E:B{}; }
+int x=hit(legacy::E{},0);
+inline VB* vl(){ static Vt<long> v; return &v; }
+inline VB* vi(){ static Vt<int> v; return &v; }
+int main(){ return vi()->f()*4+vl()->f(); }

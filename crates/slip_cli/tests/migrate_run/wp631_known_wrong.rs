@@ -1,6 +1,7 @@
 //! Programs that the move changes and the gate does not see
-//! (`spec/landed/migrate/WP-631.md`, section 4). WP-668 owns them. When it
-//! lands these tests fail, and each program is to be refused.
+//! (`spec/landed/migrate/WP-631.md`, section 4). Kiln WP-5584 owns the calls
+//! of a function that is defined later, WP-668 the others. When the owner
+//! lands, its test fails, and the program is to be refused.
 //!
 //! The values are the exits before and after the move, of g++ 13.3, g++ 14.2
 //! and clang 19.1, at -O0 and at C++17, C++20 and C++23.
