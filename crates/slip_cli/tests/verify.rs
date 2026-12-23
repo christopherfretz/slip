@@ -74,6 +74,8 @@ mod wp504_ctor_errors;
 mod wp512_created;
 #[path = "verify/wp557_import_evidence.rs"]
 mod wp557_import_evidence;
+#[path = "verify/wp567_member_qualifier.rs"]
+mod wp567_member_qualifier;
 #[path = "verify/wp574_entity_split.rs"]
 mod wp574_entity_split;
 
