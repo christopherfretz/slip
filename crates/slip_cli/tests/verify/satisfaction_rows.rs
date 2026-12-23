@@ -8,7 +8,7 @@
 //! Every program here moves the class `E` from `legacy` to `acme`, runs at
 //! C++20 and C++23, and has the values it is said to have with clang and gcc.
 
-use super::{Value, groups, states, str_at, u64_at, wp261_run};
+use super::{Value, get, groups, states, str_at, u64_at, wp261_run};
 
 /// One way to write a check in which `hit(t)` fails for `legacy::E`.
 struct Form {
@@ -200,7 +200,7 @@ fn an_error_of_the_program_in_one_image_is_refused() {
 /// 0: the instantiations that looking at `hit` causes are choices the front
 /// end counts and does not hold.
 mod counted {
-    use super::{Value, by_outcome, groups, moved, str_at};
+    use super::{Value, by_outcome, get, groups, moved, str_at};
 
     /// What a class `K<int>` that `acme`'s `hit` instantiates does.
     struct Program {
@@ -275,6 +275,34 @@ mod counted {
         }
     }
 
+    /// The same with the check in a concept that `C` asks for inside a
+    /// `requires`. The front end records `C` as delegating to `In`, and the
+    /// unit of `C` is the same in both images: only the number in the unit of
+    /// `In` tells them apart.
+    #[test]
+    fn another_number_of_choices_in_a_delegated_check_is_refused() {
+        let concept = "template <class T> concept In = \
+            !(requires (T t) { hit(t); } && T::nope) || (sizeof(T) > 0);\n\
+            template <class T> concept C = requires { requires In<T>; };";
+        for p in [&STATIC_MEMBER, &VARIABLE_TEMPLATE] {
+            for std in ["20", "23"] {
+                let at = format!("satisfaction-delegated-{}-{std}", p.name);
+                let report = report(p, concept, &at);
+                assert_eq!(str_at(&report, "verdict"), "not_verified", "{at}");
+                assert!(!by_outcome(&report), "{at}: {:?}", groups(&report));
+                let found = get(&report, "findings.groups").as_array().unwrap();
+                let differs: Vec<(&str, bool)> = found
+                    .iter()
+                    .map(|g| (str_at(g, "name"), str_at(g, "pre") != str_at(g, "post")))
+                    .collect();
+                let names = ["C<legacy::E>", "In<legacy::E>"]
+                    .map(|n| format!("bindings in the satisfaction of {n}"));
+                let want = vec![(names[0].as_str(), false), (names[1].as_str(), true)];
+                assert_eq!(differs, want, "{at}");
+            }
+        }
+    }
+
     /// Known loss: this program keeps its value, and its two checks differ in
     /// the same way. What the rejected candidate instantiates is in the
     /// account and not in the rows, so nothing says that it changes nothing.
@@ -290,10 +318,12 @@ mod counted {
 
     /// Known wrong, and not for a failed lookup: here `hit(...)` is found on
     /// both sides, in the initialiser of a variable template, and the value
-    /// still goes from 7 to 50. A verification of images made by hand accepts
-    /// it. `slip migrate run` compares the order in which the images start up
-    /// and publishes neither (WP-631); that answer becomes a finding of
-    /// `slip verify` with WP-674, and this test then changes to a refusal.
+    /// still goes from 7 to 50. The front end has no key for that initialiser
+    /// and counts it as one choice of `C`, whatever is in it, so the numbers
+    /// are equal. A verification of images made by hand accepts it. `slip
+    /// migrate run` compares the order in which the images start up and
+    /// publishes neither (WP-631); that answer becomes a finding of `slip
+    /// verify` with WP-674, and this test then changes to a refusal.
     #[test]
     fn known_wrong_another_start_up_order_is_verified_by_outcome() {
         let concept = "template <class T> struct Bx { };\n\

@@ -742,7 +742,12 @@ impl Account {
     /// one, [`UNACCOUNTED`] for a positive one. The number of a positive
     /// one is written: a key that leaves out two choices and one that
     /// leaves out three are different facts, which no answer about the
-    /// cause makes equal (digest §4.2).
+    /// cause makes equal (digest §4.2). 0 stands for a delegated account
+    /// alone: the number is in the unit of the key that has it, since
+    /// [`write_all`] writes each key a delegation can link to, and a kind
+    /// it does not read or a local template gives a sentinel that no tier
+    /// accepts. An unlinked delegation is in the own number (Kiln
+    /// §18.14.11).
     fn write(&self, s: &mut Stream) {
         if self.own.is_none() || self.delegated_none {
             s.indeterminate(NO_ACCOUNT);

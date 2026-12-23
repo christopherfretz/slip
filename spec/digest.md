@@ -1263,10 +1263,12 @@ delegation without a key that Kiln does not report as trivial is
 an absent account (`unaccounted=?`, `SUBST_NO_ACCOUNT`) on the key or a
 delegated key is `substitution/no-account` (Kiln has no count at all).
 Both are raised whatever the outcome. The number of a positive own account
-is written with its cause, 0 when only a delegated key's is positive
-(WP-619): the account says how many choices the check met whose bindings
-Kiln does not hold, so a check that met three is another check than one
-that met two, and no answer about the cause makes the two equal.
+is written with its cause (WP-619): it says how many choices the check met
+whose bindings Kiln does not hold, so a check that met three is another
+check than one that met two, and no answer about the cause makes the two
+equal. It is 0 when only a delegated key's account is positive. That number
+is in the delegated key's own unit, which is compared too; a delegation
+without a key counts in the own account.
 `substitution/outcome` means one thing only: an attempt's outcome that
 Kiln's `SubstOutcome::allows` does not permit for the key's kind.
 The first cause of a failed or rejected attempt stays where it was: an
