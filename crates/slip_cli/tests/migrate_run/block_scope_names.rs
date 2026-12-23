@@ -562,7 +562,9 @@ fn published_by_the_ordinary_mode(program: &closures::Program, after: i32) {
 fn known_wrong_a_moved_closure_of_a_type_is_published_by_the_ordinary_mode() {
     let programs = closures::of_a_type();
     assert_eq!(programs.len(), 8);
-    programs.iter().for_each(|program| published_by_the_ordinary_mode(program, 50));
+    for program in &programs {
+        published_by_the_ordinary_mode(program, 50);
+    }
 }
 
 /// KNOWN WRONG as in the test above, for a closure that a type measures and for
@@ -577,7 +579,9 @@ fn known_wrong_a_moved_closure_a_type_measures_is_published_by_the_ordinary_mode
     assert_eq!(programs.len(), 5);
     let [equal, other_lambda, _] = closures::assertions();
     programs.extend([equal, other_lambda]);
-    programs.iter().for_each(|program| published_by_the_ordinary_mode(program, 7));
+    for program in &programs {
+        published_by_the_ordinary_mode(program, 7);
+    }
 }
 
 /// As in the test above. No value depends on the directive here.
