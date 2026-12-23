@@ -1,14 +1,17 @@
-//! KNOWN WRONG, not a wanted result: with `--site-ladders` a run publishes
-//! an image in which a dependent call, resolved by argument-dependent lookup
-//! where its template is instantiated, chooses another function or none. The
-//! call stays, and its function or its argument's type moves.
+//! A dependent call, resolved by argument-dependent lookup where its
+//! template is instantiated, that chooses another function or none in the
+//! image. The call stays, and its function or its argument's type moves.
 //!
-//! These are the wrong images of WP-620's measurement that main publishes
-//! too. All but one hold no `using enum`; that one has a twin without it,
-//! which is as wrong. `slip verify` refuses each image: a `derived_changed`
-//! row on an instantiated entity, which the publication gate does not count.
-//! The owner is WP-609. When its gate counts the row, nothing is published
-//! and this expectation changes.
+//! These are the wrong images of WP-620's measurement. All but one hold no
+//! `using enum`; that one has a twin without it, which is as wrong. Verify
+//! refuses each image for a `derived_changed` row on an instantiated entity.
+//! With `--site-ladders` no reader with such a row is accepted, so nothing is
+//! published (WP-571).
+//!
+//! KNOWN WRONG, not a wanted result: the ordinary run publishes the two images
+//! in which the argument's type moves. Its publication gate does not count the
+//! row. The owner is WP-609. When its gate counts the row, that expectation
+//! changes.
 
 use super::wp438_judge::run_with_standard;
 use super::*;
@@ -41,7 +44,7 @@ const FAILS_FIRST: &str = "template <class T> concept C = \
                            requires (T t) { typename T::nope; } || requires (T t) { hit(t); };\n";
 
 /// Name, what is declared outside, the program, and its value: 7, and 50 in
-/// the published image. `X` is the class `E`, `N` the program's name.
+/// the image the ladders reach. `X` is the class `E`, `N` the program's name.
 #[allow(clippy::too_many_lines)]
 fn programs() -> Vec<(&'static str, String, String, &'static str)> {
     let int = || BASE.replace("RESULT", "int");
@@ -258,7 +261,8 @@ fn printed(root: &Path, standard: &str, name: &str, vfs: bool) -> Vec<String> {
     String::from_utf8(out.stdout).unwrap().lines().map(str::to_owned).collect()
 }
 
-/// One migration of all programs, a file each, at each standard.
+/// Two migrations of all programs, a file each, at each standard: with ladders
+/// and without.
 #[test]
 fn known_wrong_a_staying_call_that_finds_another_function_is_published() {
     let programs = programs();
@@ -286,11 +290,34 @@ fn known_wrong_a_staying_call_that_finds_another_function_is_published() {
     let all = |value: i32| -> Vec<String> {
         programs.iter().map(|(name, ..)| format!("{name} {value}")).collect()
     };
+    let mut names: Vec<_> = programs.iter().map(|(name, ..)| format!("{name}.cpp")).collect();
+    names.sort();
     for standard in ["c++20", "c++23"] {
         let root = test_root(&format!("lost-calls-{standard}"));
         let options = ["--site-ladders"];
         let summary = run_with_standard(&root, "20", &main, &policy, &files, &options, standard);
         assert_eq!(printed(&root, standard, "pre", false), all(7), "{standard}");
-        assert_eq!(printed(&root, standard, "post", true), all(50), "{standard}: {summary:?}");
+        assert_eq!(get_str(&summary, "stop_reason"), Some("reader_not_accepted"), "{standard}");
+        assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), "", "{standard}");
+        let listed = get_field(&summary, "not_accepted").unwrap();
+        let readers = get_field(listed, "readers").and_then(Value::as_array).unwrap();
+        let mut refused = Vec::new();
+        for reader in readers {
+            let reason = get_field(reader, "reason").unwrap();
+            assert_eq!(get_str(reason, "kind"), Some("derived_changed"), "{standard}: {reader:?}");
+            let file = Path::new(get_str(reader, "main").unwrap()).file_name().unwrap();
+            refused.push(file.to_str().unwrap().to_owned());
+        }
+        assert_eq!(refused, names, "{standard}");
+
+        let root = test_root(&format!("lost-calls-ordinary-{standard}"));
+        let summary = run_with_standard(&root, "20", &main, &policy, &files, &[], standard);
+        let known_wrong: Vec<_> = programs
+            .iter()
+            .map(|(name, outside, ..)| {
+                format!("{name} {}", if outside == DESTINATION { 50 } else { 7 })
+            })
+            .collect();
+        assert_eq!(printed(&root, standard, "post", true), known_wrong, "{standard}: {summary:?}");
     }
 }

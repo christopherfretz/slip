@@ -819,28 +819,33 @@ fn ladders_in_both_forms(tag: &str, body: &str, policy: &str, lines: &[&str]) ->
     })
 }
 
-/// Pinned here and named in `spec/landed/migrate/WP-569.md`: in the site ladders a tie
-/// says an end stays that the ladders do not keep, so verify accepts the unit,
-/// reports nothing and withholds the run (`not_verified`). The program, its image
-/// and the verdict are the same with the text in the function `make`. A lambda's
-/// tie used to name the closure, which verify looked for nowhere, and the run
-/// passed for that reason only.
-fn a_ladder_limit(tag: &str, body: &str, policy: &str, lines: &[&str]) {
-    for run in ladders_in_both_forms(tag, body, policy, lines) {
-        assert_eq!(run.verdict(), "not_verified", "{tag}: {:?}", run.report);
-        assert_eq!(run.causes(), BTreeSet::new(), "{tag}");
-        let failed = get_field(&run.report, "run_wide_failure");
-        assert_eq!(failed, Some(&Value::Bool(true)), "{tag}");
+/// A right move the site ladders lose, named in `spec/landed/migrate/WP-569.md`.
+/// A tie says `make` stays, and the ladders move it all the same. That image
+/// compiles and returns the same value, but the run's declaration still says
+/// `make` stays, so verify reports a stale row for it (`kept_via`). `make` is a
+/// mover of the plan, so the row refutes it (WP-571): it is pinned, the other
+/// lines stay as they were, and image and declaration agree. The pin's cause
+/// reads `split` although nothing is split; that name is part of the limit. Without WP-571 the
+/// run published `make` moved, and `slip verify` of that image with that
+/// declaration was `not_verified`. `name` is the function's name; that of the
+/// variable has no `()`.
+fn a_lost_move(tag: &str, body: &str, policy: &str, lines: &[&str], name: &str) {
+    let runs = ladders_in_both_forms(tag, body, policy, lines);
+    for (run, name) in runs.iter().zip([name.trim_end_matches("()"), name]) {
+        wp343_verified(tag, &run.report, &run.lines.join("\n"));
+        let Some(Value::Array(rows)) = get_field(&run.summary, "refutations") else {
+            panic!("{tag}: {:?}", run.summary);
+        };
+        let [row] = &rows[..] else { panic!("{tag}: {rows:?}") };
+        let text = ["cause", "why", "name"].map(|key| get_str(row, key));
+        assert_eq!(text, [Some("split"), Some("kept_via"), Some(name)], "{tag}: {row:?}");
+        assert_eq!(get_str(row, "pin"), get_str(row, "entity"), "{tag}: {row:?}");
     }
 }
 
-/// `make` and the alias of its enumeration, and what the ladders make of them
-/// when only the alias stays.
+/// `make` and the alias of its enumeration.
 const MAKE: &str =
     "inline auto make = [] { enum E { a = 4 }; return a; }; using FE = decltype(make());";
-const MAKE_MOVED: &str = "namespace acme { \
-    inline auto make = [] { enum E { a = 4 }; return a; }; } \
-    namespace legacy { using FE = decltype(::acme::make()); } namespace acme { }";
 const G: &str = "namespace legacy { inline int g() { return static_cast<int>(a); } }\n\
     int main() { return legacy::g(); }";
 const G_MOVED: &str = "namespace acme { inline int g() { return static_cast<int>(a); } }";
@@ -848,23 +853,22 @@ const G_KEPT: &str = "namespace acme { } namespace legacy {  \
     inline int g() { return static_cast<int>(a); } } namespace acme {  }";
 const MAIN_MOVED: &str = "int main() { return acme::g(); }";
 
-/// The using-declaration is kept by name: `make`, which it ties, moves. The user
-/// `g` stays beside the using-declaration.
+/// The using-declaration is kept by name: `make`, which it ties, stays, and so
+/// does the user `g` beside the using-declaration.
 #[test]
 fn wp569_ladder_limit_a_kept_using_declaration() {
     let body = macro_using(MAKE, "");
-    let lines = [MAKE_MOVED, G_KEPT, MOVED];
-    a_ladder_limit("using", &body, "stay legacy::a\n", &lines);
+    a_lost_move("using", &body, "stay legacy::a\n", &[G_KEPT, MOVED], "acme::make()");
 }
 
-/// Everything but `make` is kept by name.
+/// Everything but `make` is kept by name, and `make` stays with it.
 #[test]
 fn wp569_ladder_limit_everything_else_kept() {
     let policy = "stay legacy::FE\nstay legacy::a\nstay legacy::g\n";
-    a_ladder_limit("all", &macro_using(MAKE, ""), policy, &[MAKE_MOVED, MOVED]);
+    a_lost_move("all", &macro_using(MAKE, ""), policy, &[MOVED], "acme::make()");
 }
 
-/// The using-declaration is kept by a wildcard.
+/// The using-declaration is kept by a wildcard, and `make` stays with it.
 #[test]
 fn wp569_ladder_limit_a_using_declaration_kept_by_a_wildcard() {
     let body = format!(
@@ -873,14 +877,8 @@ fn wp569_ladder_limit_a_using_declaration_kept_by_a_wildcard() {
          namespace legacy {{ namespace in2 {{ UE }} }}\n// apart\n// apart\n{}",
         G.replace("(a)", "(in2::a)")
     );
-    let lines = [
-        "namespace acme { namespace in { inline auto make = [] { enum E { a = 4 }; return a; }; }} \
-         namespace legacy { namespace in { using FE = decltype(::acme::in::make()); }} \
-         namespace acme { namespace in { } }",
-        &G_KEPT.replace("(a)", "(in2::a)"),
-        MOVED,
-    ];
-    a_ladder_limit("wildcard", &body, "stay legacy::in2::*\n", &lines);
+    let lines = [&G_KEPT.replace("(a)", "(in2::a)"), MOVED];
+    a_lost_move("wildcard", &body, "stay legacy::in2::*\n", &lines, "acme::in::make()");
 }
 
 /// A name the same macro stringizes keeps nothing: it is respelled
