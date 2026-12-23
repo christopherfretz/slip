@@ -3120,6 +3120,8 @@ mod wp492_directives;
 #[path = "migrate_run/wp366_tier1_gstr.rs"]
 mod wp366_tier1_gstr;
 
+#[path = "migrate_run/zz_wp569_limits.rs"]
+mod zz_wp569_limits;
 #[path = "migrate_run/wp378_namespace_pin.rs"]
 mod wp378_namespace_pin;
 
