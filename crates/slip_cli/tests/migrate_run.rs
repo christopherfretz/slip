@@ -107,8 +107,12 @@ fn get_u64(v: &Value, key: &str) -> Option<u64> {
 }
 
 fn clang_runs_fixture(main: &Path, program: &Path, vfs: Option<&Path>) -> i32 {
+    clang_runs_standard("c++20", main, program, vfs)
+}
+
+fn clang_runs_standard(standard: &str, main: &Path, program: &Path, vfs: Option<&Path>) -> i32 {
     let mut clang = oracle::oracle().link();
-    clang.arg("-std=c++20");
+    clang.arg(format!("-std={standard}"));
     if let Some(vfs) = vfs {
         clang.arg("-ivfsoverlay").arg(vfs);
     }
@@ -2642,10 +2646,21 @@ fn wp343_run_edited(
 
 /// Clang accepts each of `tus` on the image `vfs` overlays on `src`.
 fn wp343_compile_image(tag: &str, src: &Path, vfs: &Path, tus: &[&str], patch_text: &str) {
+    wp343_compile_image_standard(tag, "c++20", src, vfs, tus, patch_text);
+}
+
+fn wp343_compile_image_standard(
+    tag: &str,
+    standard: &str,
+    src: &Path,
+    vfs: &Path,
+    tus: &[&str],
+    patch_text: &str,
+) {
     for tu in tus {
         let output = oracle::oracle()
             .compile()
-            .args(["-std=c++20", "-fsyntax-only"])
+            .args([&format!("-std={standard}"), "-fsyntax-only"])
             .arg(format!("-I{}", src.display()))
             .arg("-ivfsoverlay")
             .arg(vfs)
@@ -2685,7 +2700,7 @@ fn wp343_run_image(
     on_image: &dyn Fn(&Path, &Path),
 ) -> (String, Value, Value) {
     let root = test_root(&format!("wp343-{tag}"));
-    wp343_run_in(&root, tag, files, tus, every_edited, rebuilt, options, on_image)
+    wp343_run_in(&root, tag, files, tus, every_edited, rebuilt, options, "c++20", on_image)
 }
 
 /// Keep the migrate store available to tests that inspect the map decisions.
@@ -2697,15 +2712,32 @@ fn wp343_run_at(
     every_edited: bool,
     rebuilt: Option<&str>,
 ) -> (String, Value, Value) {
-    wp343_run_in(root, tag, files, tus, every_edited, rebuilt, &[], &|_, _| ())
+    wp343_run_in(root, tag, files, tus, every_edited, rebuilt, &[], "c++20", &|_, _| ())
 }
 
 /// The body of [`wp343_run_image`] and [`wp343_run_at`]: the run in `root`, with
-/// the options and the call on the image of the first.
+/// the options and the call on the image of the first, parsed as `standard`.
 #[allow(clippy::too_many_arguments, reason = "the inputs of both callers")]
 fn wp343_run_in(
     root: &Path,
     tag: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+    every_edited: bool,
+    rebuilt: Option<&str>,
+    options: &[&str],
+    standard: &str,
+    on_image: &dyn Fn(&Path, &Path),
+) -> (String, Value, Value) {
+    wp343_run_standard(root, tag, standard, files, tus, every_edited, rebuilt, options, on_image)
+}
+
+/// [`wp343_run_in`] at the C++ standard `standard`.
+#[allow(clippy::too_many_arguments, reason = "the inputs of its caller and the standard")]
+fn wp343_run_standard(
+    root: &Path,
+    tag: &str,
+    standard: &str,
     files: &[(&str, &str)],
     tus: &[&str],
     every_edited: bool,
@@ -2722,7 +2754,7 @@ fn wp343_run_in(
     for (path, text) in files {
         fs::write(src.join(path), text).unwrap();
     }
-    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), tus);
+    let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), tus, standard);
     let migrate_store = root.join("migrate-store");
     let verify_store = root.join("verify-store");
     let (patch, vfs, decl, summary, report) = (
@@ -2753,7 +2785,7 @@ fn wp343_run_in(
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag}: migrate run: {out}\n{err}");
     let patch_text = fs::read_to_string(&patch).unwrap_or_default();
-    wp343_compile_image(tag, &src, &vfs, tus, &patch_text);
+    wp343_compile_image_standard(tag, standard, &src, &vfs, tus, &patch_text);
     on_image(&src, &vfs);
     let mut args = os(&["parse", "-j", "1"]);
     for (flag, path) in [
@@ -2799,6 +2831,7 @@ fn wp343_run_in(
     }
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert!(matches!(code, 0 | 1), "{tag}: verify: {out}\n{err}");
+    fs::write(root.join("verify-output.txt"), out).unwrap();
     (patch_text, json::parse(&fs::read(&report).unwrap()).unwrap(), summary)
 }
 
@@ -3339,11 +3372,20 @@ mod wp547_stringized_unknown;
 #[path = "migrate_run/wp567_member_qualifier.rs"]
 mod wp567_member_qualifier;
 
+#[path = "migrate_run/wp569_held_in_a_lambda.rs"]
+mod wp569_held_in_a_lambda;
+
+#[path = "migrate_run/wp569_limits.rs"]
+mod wp569_limits;
+
 #[path = "migrate_run/wp532.rs"]
 mod wp532;
 
 #[path = "migrate_run/wp557_using_shadow.rs"]
 mod wp557_using_shadow;
+
+#[path = "migrate_run/wp580_using_enum.rs"]
+mod wp580_using_enum;
 
 #[path = "migrate_run/wp474_rollback.rs"]
 mod wp474_rollback;
@@ -3353,6 +3395,12 @@ mod wp474_gate;
 
 #[path = "migrate_run/wp553_changed.rs"]
 mod wp553_changed;
+
+#[path = "migrate_run/using_enum.rs"]
+mod using_enum;
+
+#[path = "migrate_run/lost_calls.rs"]
+mod lost_calls;
 
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {
