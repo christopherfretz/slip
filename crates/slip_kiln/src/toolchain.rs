@@ -642,7 +642,10 @@ mod tests {
         assert_eq!(doubt_of(&gxx, Some(&default(true, false))), None);
         assert_eq!(doubt_of(&gxx, Some(&default(false, false))), not_recognized);
         assert_eq!(doubt_of(&gxx, Some(&default(true, true))), not_recognized);
-        for name in [older, clang] {
+        std::fs::create_dir(tmp.0.join("elsewhere")).unwrap();
+        // Another program of the same name.
+        let same_name = script(&tmp.0.join("elsewhere/g++"));
+        for name in [older, clang, same_name] {
             assert_eq!(doubt_of(&name, Some(&default(true, false))), not_recognized, "{name}");
         }
         assert_eq!(doubt_of("/no/g++", Some(&default(true, false))), Some(CompilerDoubt::NotFound));
