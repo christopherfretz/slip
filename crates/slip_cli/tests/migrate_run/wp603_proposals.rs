@@ -3,7 +3,7 @@
 //! judged search tries them, and only its judgment of the image decides.
 use super::wp463_ladders::{report, rows};
 use super::wp512_created::verify_report;
-use super::wp571_split::{Run, migrate, migrate_values};
+use super::wp571_split::{Run, migrate, migrate_at, migrate_values};
 use super::*;
 use std::collections::BTreeSet;
 
@@ -2254,9 +2254,13 @@ struct Changed {
 }
 
 fn changed_values(family: &str, cases: &[Changed]) {
+    changed_values_at("c++20", family, cases);
+}
+
+fn changed_values_at(standard: &str, family: &str, cases: &[Changed]) {
     for case in cases {
-        let tag = format!("wp603-{family}-{}", case.name);
-        let (run, values) = migrate_values("c++20", &tag, case.main, case.extra, "", JUDGED, None);
+        let tag = format!("wp603-{family}-{}-{standard}", case.name);
+        let (run, values) = migrate_values(standard, &tag, case.main, case.extra, "", JUDGED, None);
         assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
         let expected = [case.before, case.after].map(|(code, out)| (code, out.to_owned()));
         assert_eq!(values, expected, "{tag}: {}", run.patch);
@@ -2290,6 +2294,19 @@ fn wp603_a_position_read_at_run_time_is_neither_verified_nor_noted() {
 #[test]
 fn wp603_known_wrong_result_position_of_the_expansions_start_instead_of_its_end() {
     changed_values("known-wrong", KNOWN_WRONG_POSITION);
+}
+
+/// KNOWN WRONG RESULT, the same cause, in a dependent call: the program
+/// returns 79 before and 80 after, and where the value is tested at compile
+/// time the image runs the other branch. Only the judged search tries this
+/// call, because Kiln cannot tell who owns its name (`argument_writable`).
+/// Without that exception neither image is published. The right end is the one
+/// above.
+#[test]
+fn wp603_known_wrong_result_position_in_a_dependent_call_of_an_argument() {
+    for standard in ["c++20", "c++23"] {
+        changed_values_at(standard, "known-wrong-dependent", KNOWN_WRONG_DEPENDENT_CALL);
+    }
 }
 
 /// The same reads without a macro: verify compares the value and rejects it.
@@ -2363,18 +2380,6 @@ int main() { return llvm::pick(__builtin_COLUMN()); }
         strings: 0,
     },
     Changed {
-        name: "passed-on-in-a-macro-argument",
-        main: "namespace llvm { template <class T> int pick(T x, int c) { return c; } }
-#define ID(c) c
-template <class T> int call(T x) { return ID(llvm::pick(x, __builtin_COLUMN())); }
-int main() { return call(1); }
-",
-        extra: &[],
-        before: (79, ""),
-        after: (80, ""),
-        strings: 0,
-    },
-    Changed {
         name: "tested",
         main: "namespace llvm { inline constexpr int pick(int c) { return c; } template <int N> struct K { static constexpr int v = N; }; template <class T> constexpr int tp(T, int c) { return c; } }
 int main() { return llvm::pick(__builtin_COLUMN()) == 32 ? 1 : 2; }
@@ -2386,20 +2391,33 @@ int main() { return llvm::pick(__builtin_COLUMN()) == 32 ? 1 : 2; }
     },
 ];
 
-const KNOWN_WRONG_POSITION: &[Changed] = &[
-    Changed {
-        name: "call",
-        main: "namespace llvm { inline constexpr int pick(int c) { return c; } }
+const KNOWN_WRONG_POSITION: &[Changed] = &[Changed {
+    name: "call",
+    main: "namespace llvm { inline constexpr int pick(int c) { return c; } }
 #define ID(c) c
 int main() { if constexpr (ID(llvm::pick(__builtin_COLUMN())) == 61) return 1; else return 2; }
 ",
+    extra: &[],
+    before: (1, ""),
+    after: (2, ""),
+    strings: 0,
+}];
+
+const KNOWN_WRONG_DEPENDENT_CALL: &[Changed] = &[
+    Changed {
+        name: "read-at-run-time",
+        main: "namespace llvm { template <class T> int pick(T x, int c) { return c; } }
+#define ID(c) c
+template <class T> int call(T x) { return ID(llvm::pick(x, __builtin_COLUMN())); }
+int main() { return call(1); }
+",
         extra: &[],
-        before: (1, ""),
-        after: (2, ""),
+        before: (79, ""),
+        after: (80, ""),
         strings: 0,
     },
     Changed {
-        name: "dependent-call",
+        name: "read-at-compile-time",
         main: "namespace llvm { template <class T> constexpr int pick(T, int c) { return c; } }
 #define ID(c) c
 template <class T> int f(T x) { if constexpr (ID(llvm::pick(T(), __builtin_COLUMN())) == 85) return 1; else return 2; }
@@ -2435,3 +2453,62 @@ int main() { return f(1); }
         end: Rejected(&["unverified"]),
     },
 ];
+
+/// A read-only `mason` whose functions are better than the ones that move
+/// there: for every call, for one of two instantiations, for each of them
+/// another one, and for the class that moves with them.
+const TAKEN_DEP: &str = "#pragma once
+namespace mason {
+inline int all(int) { return 2; }
+inline int one(long) { return 3; }
+inline int each(int) { return 4; }
+inline int each(long) { return 5; }
+}
+";
+const TAKEN: &str = "#include \"dep/d.h\"
+#define CHECK(c) (c)
+#define TWICE(c) ((c) + (c))
+namespace llvm {
+template <class T> int all(T) { return 0; }
+template <class T> int one(T) { return 0; }
+template <class T> int each(T) { return 0; }
+}
+template <class T> int f(T x) { return CHECK(llvm::all(x)); }
+template <class T> int g(T x) { return CHECK(llvm::one(x)); }
+template <class T> int h(T x) { return TWICE(llvm::each(x)); }
+";
+
+/// Kiln cannot tell who owns a dependent call in a macro argument, so only the
+/// judge stands between these spellings and a wrong image. It rejects each
+/// call by a row at the call itself that says the found set changed. That row
+/// is of the template, so no instantiation is needed for it.
+#[test]
+fn wp603_a_taken_call_in_an_argument_is_rejected_at_the_call() {
+    let used = "int main() { return f(1) + g(1) + g(1L) + h(1) + h(1L); }\n";
+    for (use_, main) in [("used", used), ("never-instantiated", "int main() { return 0; }\n")] {
+        let main = format!("{TAKEN}{main}");
+        for standard in ["c++17", "c++20", "c++23"] {
+            let tag = format!("wp603-taken-call-{use_}-{standard}");
+            let extra = [("dep/d.h", TAKEN_DEP)];
+            let run = migrate_at(standard, &tag, &main, &extra, "", JUDGED, None);
+            assert_eq!(run.stop(), "rejected", "{tag}: {:?}", run.summary);
+            assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
+            let control = report(&run.summary).get("judged_control").unwrap();
+            let changed: BTreeSet<_> = rows(control.get("unpublished").unwrap(), "readers")
+                .iter()
+                .flat_map(|reader| rows(reader, "rows"))
+                .map(|row| {
+                    let evidence = row.get("evidence").unwrap();
+                    assert_eq!(get_str(evidence, "kind"), Some("Changed"), "{tag}: {row:?}");
+                    let post = evidence.get("post").unwrap();
+                    (get_u64(post, "line").unwrap(), get_str(post, "node").unwrap())
+                })
+                .collect();
+            for call in ["CHECK(llvm::all(x))", "CHECK(llvm::one(x))", "TWICE(llvm::each(x))"] {
+                let line = main.lines().position(|line| line.contains(call)).unwrap() + 1;
+                let row = (line as u64, "UnresolvedLookupExpr");
+                assert!(changed.contains(&row), "{tag}: {call} {changed:?}");
+            }
+        }
+    }
+}

@@ -1059,7 +1059,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 && tier == Tier::MacroArgument
                                 && matches!(planned, Err(Why::Spell(SpellRejected::AnchorUnnamed)))
                                 && !site_reads.get(&site).is_some_and(SiteFates::stringized)
-                                && let Some((write, rooted)) = spell::renamed_qualifier(&ask, keys)
+                                && let Some((write, rooted)) =
+                                    spell::renamed_qualifier(&ask, keys, spell::argument_writable)
                             {
                                 planned = Ok(spell::Spelled::Replace(write));
                                 next_rung = rooted.and_then(|r| r.bytes());
