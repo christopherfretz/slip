@@ -3656,6 +3656,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                         s.uv(0).indeterminate(Cause::Unaccounted("ExprNode/CXXDefaultArgExpr.a"));
                     }
                 }
+                crate::expr_init::other_default(self.w, &mut s, e);
                 crate::expr_misc::default_use_names(self.w, &mut s, e);
             }
             ExprKind::CXXDefaultInitExpr => {

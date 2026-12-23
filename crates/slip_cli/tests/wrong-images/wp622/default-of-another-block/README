@@ -1,0 +1,1 @@
+No C language linkage. The using-declaration names another function in the edited image, so the call finds the block-scope declaration, which has a default argument of its own: 7 before and 5 after.

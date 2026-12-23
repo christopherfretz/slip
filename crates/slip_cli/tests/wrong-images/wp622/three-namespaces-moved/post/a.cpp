@@ -1,0 +1,5 @@
+namespace other { extern "C" int w(int); }
+namespace third { extern "C" int w(int); }
+namespace acme { extern "C" int w(int a) { return a; } }
+namespace acme { extern "C" int w(int); int m() { return w(1) + other::w(1) + third::w(1); } }
+int main() { return acme::m(); }

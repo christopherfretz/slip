@@ -66,7 +66,7 @@ fn wp571_an_overload_that_stays_must_not_change_a_call() {
     // Alone, the first image splits this `f`.
     let also = BOTH.replace("BOTH", "ALSO");
     // `m.cpp` moves its declaration and keeps its definition. `b.cpp`
-    // declares the name that stays. Only C++ linkage makes that a split.
+    // declares the name that stays. That is a split with either linkage.
     let split = |linkage: &str| {
         let main = format!(
             "{OPEN}{include}#define BOTH(M) OPEN {{ {linkage} int hv(N); }} \
@@ -89,19 +89,19 @@ fn wp571_an_overload_that_stays_must_not_change_a_call() {
     let alias = "namespace legacy { inline int Name() { return 0; } }\n\
                  #define USE(acme) legacy::Name\nint item = USE(x)();\n";
     let programs = [
-        ("planned", format!("{planned}{main}"), vec![], false),
-        ("planned-beside-both", format!("{planned}{also}{main}"), vec![], false),
-        ("c-linkage", c_main, c_extra, false),
-        ("cxx-linkage", cxx_main, cxx_extra, true),
-        ("argument", format!("{types}{define}{main}"), vec![], false),
+        ("planned", format!("{planned}{main}"), vec![], None),
+        ("planned-beside-both", format!("{planned}{also}{main}"), vec![], None),
+        ("c-linkage", c_main, c_extra, Some("acme::id()")),
+        ("cxx-linkage", cxx_main, cxx_extra, Some("legacy::id()")),
+        ("argument", format!("{types}{define}{main}"), vec![], None),
         (
             "argument-declared",
             format!("{types}namespace legacy {{ int hv(N); }}\n{define}{main}"),
             vec![],
-            false,
+            None,
         ),
-        ("argument-third-file", format!("{include}{go}"), third, false),
-        ("argument-and-an-alias", format!("{alias}{types}{define}{main}"), vec![], false),
+        ("argument-third-file", format!("{include}{go}"), third, None),
+        ("argument-and-an-alias", format!("{alias}{types}{define}{main}"), vec![], None),
     ];
     for (name, main, extra, splits) in programs {
         let extra: Vec<_> = extra.iter().map(|(path, text)| (*path, text.as_str())).collect();
@@ -115,11 +115,10 @@ fn wp571_an_overload_that_stays_must_not_change_a_call() {
                 .iter()
                 .map(|r| (get_str(r, "cause").unwrap(), get_str(r, "name").unwrap()))
                 .collect();
-            let expected: &[_] = if splits {
-                &[("split", "acme::hv(acme::N)"), ("split", "legacy::id()")]
-            } else {
-                &[]
-            };
+            let expected: Vec<_> = splits
+                .iter()
+                .flat_map(|id| [("split", "acme::hv(acme::N)"), ("split", *id)])
+                .collect();
             assert_eq!(found, expected, "{tag}: {:?}", run.summary);
         }
     }
@@ -357,34 +356,32 @@ fn wp571_a_withheld_run_names_its_readers() {
 }
 
 /// The two halves of a function with C language linkage are one entity
-/// ([dcl.link]/6), so parting them is no split. Here every call names the
-/// function and the image is the same program. A call by argument-dependent
-/// lookup can change: `wp571_an_overload_that_stays_must_not_change_a_call`.
+/// ([dcl.link]/6), so parting them is no split of a unit, and no ladder has
+/// evidence. Verify refuses the image (WP-622), and the run publishes
+/// nothing. That is a loss here, where every call names the function and both
+/// compilers build the image to the same program.
 #[test]
-fn wp571_a_c_linkage_function_may_split() {
+fn wp571_a_c_linkage_function_must_not_split() {
     let both = "#define BOTH(N) OPEN { extern \"C\" int f(); } \
                 namespace N { extern \"C\" int f() { return 3; } }\nBOTH(legacy)\n";
     let main = format!("{OPEN}{both}");
     let user =
         "namespace legacy { extern \"C\" int f(); }\nint main() { return legacy::f() - 3; }\n";
     let run = migrate("wp571-c-linkage", &main, &[("b.cpp", user)], "", LADDERS, None);
+    assert_eq!((run.stop(), &*run.patch), ("base_verified", ""), "{:?}", run.summary);
+    let run = migrate("wp571-c-linkage-ordinary", &main, &[("b.cpp", user)], "", &[], None);
     assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-    assert!(run.patch.contains("+#define OPEN namespace acme"), "{}", run.patch);
-    assert!(run.patch.contains("\n BOTH(legacy)"), "{}", run.patch);
-    assert!(run.patch.contains("acme::f()"), "{}", run.patch);
-    assert!(rows(&run.summary, "refutations").is_empty(), "{:?}", run.summary);
+    assert!(!run.patch.contains("+#define OPEN namespace acme"), "{}", run.patch);
 }
 
-/// What a run does today, not what it should do: WP-622 is to treat this.
 /// The halves of an `inline` or `constexpr` function with C language linkage
-/// are parted like those of any other. Verify accepts every reader, and
-/// Clang builds the image to the same value. GCC 14 does not build these
+/// were parted like those of any other, and verify accepted every reader:
+/// Clang builds such an image to the same value. GCC 14 does not build these
 /// two. It says `inline function 'int acme::hv(acme::N)' used but never
-/// defined`, and the link or the constant expression fails. GCC can also
-/// build such an image, to a program that returns another value:
-/// [`wp571_known_wrong_a_constexpr_c_linkage_split_changes_an_overload`].
+/// defined`, and the link or the constant expression fails. Nothing is
+/// published now (WP-622).
 #[test]
-fn wp571_an_inline_c_linkage_function_still_splits() {
+fn wp571_an_inline_c_linkage_function_must_not_split() {
     let types = |kind: &str| {
         format!(
             "namespace legacy {{ struct N {{ int n; }}; \
@@ -407,30 +404,27 @@ fn wp571_an_inline_c_linkage_function_still_splits() {
     let header = format!("#pragma once\n{}{}", types("inline"), both("inline"));
     let caller = "#include \"n.h\"\nint go() { return legacy::look(legacy::N{3}); }\n";
     let extra = [("b.cpp", caller), ("n.h", header.as_str())];
-    for (name, main, extra) in [("constexpr", constant.as_str(), &[][..]), ("inline", main, &extra)]
-    {
+    for (name, stop, main, extra) in [
+        ("constexpr", "base_verified", constant.as_str(), &[][..]),
+        ("inline", "reader_not_accepted", main, &extra),
+    ] {
         let run = migrate(&format!("wp571-c-{name}"), main, extra, "", LADDERS, None);
-        assert_eq!((run.stop(), run.code), ("refusal_free", 3), "{name}: {:?}", run.summary);
-        assert!(run.patch.contains("+#define OPEN namespace acme"), "{name}: {}", run.patch);
-        assert!(run.patch.contains("\n BOTH(legacy)"), "{name}: {}", run.patch);
-        assert!(rows(&run.summary, "refutations").is_empty(), "{name}: {:?}", run.summary);
-        let last = rows(&run.summary, "rounds").last().unwrap();
-        let gate = get_field(last, "publication").unwrap();
-        assert_eq!(get_u64(gate, "unverified"), Some(0), "{name}: {gate:?}");
+        assert_eq!((run.stop(), run.code), (stop, 3), "{name}: {:?}", run.summary);
+        assert_eq!(run.patch, "", "{name}");
     }
 }
 
-/// KNOWN WRONG, and WP-622 is to treat it: with ladders a run publishes an
-/// image that GCC builds to another value. `hv(N)` is one entity with C
-/// language linkage, its declaration moves and its `constexpr` definition
-/// stays. Clang takes the definition for the call in `look`, and the program
+/// With ladders a run published an image that GCC builds to another value.
+/// `hv(N)` is one entity with C language linkage, its declaration moved and
+/// its `constexpr` definition stayed. Clang takes the definition for the call in `look`, and the program
 /// returns 1 as before. GCC 14 finds none for `acme::hv`, so the call is no
 /// constant expression. In a template argument that is a substitution
-/// failure and no error: the other `pick` is chosen and the program returns
-/// 2. Verify accepts every reader. The image of ordinary mode is right: both
-/// halves stay, and both compilers return 1.
+/// failure and no error: the other `pick` was chosen and the program returned
+/// 2. Verify refuses that image (WP-622), and with ladders nothing is
+/// published. The image of ordinary mode is right: both halves stay, and
+/// both compilers return 1.
 #[test]
-fn wp571_known_wrong_a_constexpr_c_linkage_split_changes_an_overload() {
+fn wp571_a_constexpr_c_linkage_split_must_not_change_an_overload() {
     let main = format!(
         "{OPEN}namespace legacy {{ struct N {{ int n; }}; \
          template<class T> constexpr int hv(T) {{ return 9; }} \
@@ -444,23 +438,17 @@ fn wp571_known_wrong_a_constexpr_c_linkage_split_changes_an_overload() {
     );
     let gcc = oracle::find_subject(&["g++", "g++-14"]);
     if gcc.is_none() {
-        eprintln!("SKIP wp571_known_wrong GCC half: no g++ on PATH");
+        eprintln!("SKIP wp571_a_constexpr_c_linkage_split GCC half: no g++ on PATH");
     }
     for standard in ["c++17", "c++20", "c++23"] {
-        for (mode, options, published) in [("ordinary", &[][..], 1), ("ladders", LADDERS, 2)] {
+        for (mode, options, stop) in
+            [("ordinary", &[][..], "refusal_free"), ("ladders", LADDERS, "base_verified")]
+        {
             let tag = format!("wp571-constexpr-overload-{standard}-{mode}");
             // Clang's programs of the sources and of the image return the same.
             let run = migrate_at(standard, &tag, &main, &[], "", options, None);
-            assert_eq!((run.stop(), run.code), ("refusal_free", 1), "{tag}: {:?}", run.summary);
-            let split = run.patch.contains("+#define OPEN namespace acme")
-                && run.patch.contains("\n BOTH(legacy)");
-            assert_eq!(split, mode == "ladders", "{tag}: {}", run.patch);
-            assert!(rows(&run.summary, "refutations").is_empty(), "{tag}: {:?}", run.summary);
-            if split {
-                let last = rows(&run.summary, "rounds").last().unwrap();
-                let gate = get_field(last, "publication").unwrap();
-                assert_eq!(get_u64(gate, "unverified"), Some(0), "{tag}: {gate:?}");
-            }
+            assert_eq!((run.stop(), run.code), (stop, 1), "{tag}: {:?}", run.summary);
+            assert_eq!(run.patch.is_empty(), mode == "ladders", "{tag}: {}", run.patch);
             let Some(gcc) = &gcc else { continue };
             let returned = || {
                 let program = run.root.join("gcc-prog");
@@ -480,7 +468,7 @@ fn wp571_known_wrong_a_constexpr_c_linkage_split_changes_an_overload() {
                 let status = patch.arg("-i").arg(run.root.join("final.patch")).status();
                 assert!(status.unwrap().success(), "{tag}: {}", run.patch);
             }
-            assert_eq!((before, returned()), (1, published), "{tag}: {}", run.patch);
+            assert_eq!((before, returned()), (1, 1), "{tag}: {}", run.patch);
         }
     }
 }

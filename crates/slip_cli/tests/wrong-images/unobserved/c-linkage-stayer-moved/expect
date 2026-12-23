@@ -1,3 +1,4 @@
 declare ok
 states verified
-kept unfit
+stale kept_via
+stale moved acme::w()

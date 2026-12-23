@@ -418,9 +418,11 @@ fn inherited_ctor_init_rows(_: &Walk<'_>, s: &mut Stream, _: ExprId, n: &Node, o
 /// `CXXDefaultArgExpr`: `a`, the parameter by its position (`ParamData`
 /// `index`); its function is the callee or constructor of the enclosing
 /// call, written there. The default argument itself is the function's
-/// (§7 "Shared nodes"); `b`, the context of the use, is `out`.
+/// (§7 "Shared nodes") unless [`other_default`] writes it; `b`, the
+/// context of the use, is `out`.
 pub(crate) fn cxx_default_arg_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     run(w, s, e, default_arg_rows);
+    other_default(w, s, e);
     crate::expr_misc::default_use_names(w, s, e);
 }
 
@@ -434,6 +436,60 @@ fn default_arg_rows(w: &Walk<'_>, s: &mut Stream, _: ExprId, n: &Node, out: &mut
         out.push(R::Uv(0));
         s.indeterminate(Cause::Unaccounted("ExprNode/CXXDefaultArgExpr.a"));
     }
+}
+
+/// The first row [`other_default`] writes.
+const OTHER_DEFAULT: u64 = 1;
+
+/// Which default argument the use `e` takes, where that is not the one the
+/// unit of its function writes. Declarations of one function in different
+/// scopes have default arguments of their own ([dcl.fct.default]/4): at
+/// block scope, or with C language linkage in two namespaces. Kiln keeps
+/// the parameter of the declaration lookup found, and with it the
+/// expression. A default whose digest is the one of the unit's writes
+/// nothing, so equal defaults are not told apart.
+pub(crate) fn other_default(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
+    let ast = w.ast;
+    let p = ast.exprs.default_arg_param(e);
+    let Some(data) = ast.decls.param(p) else { return };
+    let function = ast.decls.get(p).ctx().filter(|&f| ast.decls.function(f).is_some());
+    let (Some(used), Some(f)) = (data.default_arg, function) else { return };
+    // An instantiated declaration's is the `default_argument` unit's (§11.4).
+    if !w.is_local_extern(f) && crate::decl_func::instantiated_decl(w, f) {
+        return;
+    }
+    let read = crate::units::read_decl(w, w.entity(f));
+    let written = ast
+        .decls
+        .function(read)
+        .and_then(|x| ast.lists.iter::<DeclId>(x.params).nth(usize::from(data.index)))
+        .and_then(|q| crate::decl_func::written_default(w, q).1);
+    if written == Some(used) {
+        return;
+    }
+    let e = w.entity(f);
+    let h = default_digest(w, e, used);
+    if h.cause.is_none() && written.is_some_and(|x| default_digest(w, e, x).digest == h.digest) {
+        return;
+    }
+    s.uv(OTHER_DEFAULT).absorb(h.cause).digest(&h.digest);
+}
+
+/// The digest of the default argument `x` of a declaration of function `f`,
+/// in a unit state of its own: what it says does not depend on the use.
+fn default_digest(w: &mut Walk<'_>, f: DeclId, x: ExprId) -> crate::stream::Hashed {
+    let saved = w.take_unit();
+    // Names in it are its declaration's, not the asking unit's.
+    let names = w.names_off();
+    w.unit.local.holder = Some(f);
+    w.dropped += 1;
+    let mut s = Stream::new();
+    child(w, &mut s, x);
+    w.dropped -= 1;
+    w.names_end(names);
+    w.restore_unit(saved);
+    let h = s.finish(crate::stream::DEFAULT_TAG);
+    w.hashed(h)
 }
 
 /// `CXXDefaultInitExpr`: `a`, the field. The initialiser is the field's
