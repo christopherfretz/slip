@@ -9,11 +9,23 @@ const RULE: &str = "relocate legacy => :: acme";
 
 /// The groups of `pre` against `post`, the same at both standards.
 fn findings(name: &str, pre: &str, post: &str, dep: Option<&str>) -> Vec<(String, String)> {
+    findings_under(RULE, name, pre, post, dep)
+}
+
+/// [`findings`] with a declaration of its own.
+fn findings_under(
+    declared: &str,
+    name: &str,
+    pre: &str,
+    post: &str,
+    dep: Option<&str>,
+) -> Vec<(String, String)> {
     let include = if dep.is_some() { "#include \"d.h\"\n" } else { "" };
     let (pre, post) = (format!("{include}{pre}"), format!("{include}{post}"));
     let [a, b] = STDS.map(|std| {
         let at = format!("using-enum-{name}-{}", &std[8..]);
-        let (out, report) = wp261_run(&at, &[("m.cpp", &pre, &post)], &[("m.cpp", std)], RULE, dep);
+        let (out, report) =
+            wp261_run(&at, &[("m.cpp", &pre, &post)], &[("m.cpp", std)], declared, dep);
         let found = groups(&report);
         assert_verdict(&out, &report, if found.is_empty() { "verified" } else { "not_verified" });
         found
@@ -174,4 +186,64 @@ fn an_operand_of_the_qualifier_that_finds_another_function_changes() {
         |ns: &str| format!("{q}namespace {ns} {{ {user} }}\nint u() {{ return {ns}::f(1); }}\n");
     wrong("operand", &at("legacy"), &at("acme"), Some("namespace acme { int hit(long); }\n"));
     right("operand-twin", &at("legacy"), None);
+}
+
+/// The user's `using enum` names the enumeration through an alias that would
+/// name the destination's if it moved. An image that leaves the alias (declared
+/// `kept`), and roots the name in the moved user, verifies: `migrate run` publishes
+/// nothing for these two programs because it pins the user with its alias
+/// (`migrate_run`'s `using_enum::*_stays_with_it`), not because of the
+/// comparison. The cure is WP-626. Without the rooted name the user has a
+/// definite row.
+#[test]
+fn an_image_that_leaves_only_the_alias_verifies() {
+    for (tag, dep, outside, alias, kept, name, rooted, lost) in [
+        (
+            "namespace-alias",
+            "namespace acme { namespace q { enum class E { a = 50 }; } }\n",
+            "namespace q { enum class E { a = 7 }; }\n",
+            "namespace al = q;",
+            "legacy::al",
+            "al::E",
+            "::q::E",
+            "q::E",
+        ),
+        (
+            "member-alias",
+            "namespace acme { enum class E { a = 50 }; }\n",
+            "enum class E { a = 7 };\n",
+            "struct H { using A = E; };",
+            "legacy::H",
+            "H::A",
+            "::legacy::H::A",
+            "E",
+        ),
+    ] {
+        let user = |name: &str| {
+            format!("template <class T> int f() {{ using enum {name}; return int(a); }}")
+        };
+        let pre = format!(
+            "{outside}namespace legacy {{ {alias} {} }}\nint u() {{ return legacy::f<int>(); }}\n",
+            user(name)
+        );
+        let post = |name: &str| {
+            format!(
+                "{outside}namespace legacy {{ {alias} }}\nnamespace acme {{ {} }}\n\
+                 int u() {{ return acme::f<int>(); }}\n",
+                user(name)
+            )
+        };
+        let declared = format!("{RULE}\nkept {kept}");
+        let under = |at: &str, name| {
+            findings_under(&declared, &format!("{at}-{tag}"), &pre, &post(name), Some(dep))
+        };
+        let found = under("left", rooted);
+        assert!(found.is_empty(), "{tag}: {found:?}");
+        let found = under("lost", lost);
+        assert!(
+            found.iter().any(|(k, at)| k == "changed" && at.contains("::f")),
+            "{tag}: {found:?}"
+        );
+        assert!(found.iter().all(|(k, _)| !k.contains("indeterminate")), "{tag}: {found:?}");
+    }
 }
