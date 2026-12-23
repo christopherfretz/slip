@@ -433,6 +433,15 @@ fn compare_live(
 
     // Step 5: the verdict from the comparison.
     let mut comparison = compared(comparison, observer)?;
+    // Step 1b is not for an observer whose image is its pre-image byte for
+    // byte (§5.5): nothing there can move an instantiation (WP-631). A base
+    // image is an edited one, so equal to it is not unchanged.
+    if through.is_some()
+        && pre.shard.base_image.is_none()
+        && pre.shard.inputs.as_deref() == Some(post_inputs)
+    {
+        comparison.findings.retain(|f| f.kind != FindingKind::SideEffectUnplaced);
+    }
     comparison.notes = notes;
     post.relaxed = std::mem::take(&mut comparison.accepted);
     post.relaxed_stats = comparison.relaxed_stats;
@@ -538,7 +547,7 @@ fn compare_live(
         keys.dedup();
     }
     let determinate: Vec<Finding> =
-        comparison.findings.iter().filter(|f| !is_indeterminate(f.kind)).cloned().collect();
+        comparison.findings.iter().filter(|f| !f.kind.has_cause()).cloned().collect();
     let unproven = std::mem::take(&mut comparison.unproven);
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
     let mut sides = (None, None);
@@ -594,7 +603,7 @@ fn compare_live(
             (post.unstable, post.panicked) = locate::unplaced(pre_side.as_ref(), &post_side);
             sides = (pre_side, Some(post_side));
         } else {
-            post.by_kind = [0; 8];
+            post.by_kind = [0; FindingKind::COUNT];
             post.outcome = None;
             post.not_waived.clear();
             post.finding_causes.clear();
@@ -1640,7 +1649,7 @@ struct Post {
     /// `verify.reparsed`.
     reparsed: u64,
     /// The findings of each kind, by [`kind_index`].
-    by_kind: [u64; 8],
+    by_kind: [u64; FindingKind::COUNT],
     /// `verify.derived.operands_one_sided` (§4 step 3, WP-156 fix round
     /// 5), present only when not 0.
     operands_one_sided: u64,
@@ -1878,7 +1887,7 @@ fn verdict_counters(
     v: &Verdict,
     differing: u64,
     reparsed: u64,
-    by_kind: &[u64; 8],
+    by_kind: &[u64; FindingKind::COUNT],
 ) -> Vec<Counter> {
     let by_name = [
         ("verify.groups.differing", differing),
@@ -1929,7 +1938,7 @@ impl Post {
             digests: output.digests,
             differing: 0,
             reparsed: 0,
-            by_kind: [0; 8],
+            by_kind: [0; FindingKind::COUNT],
             operands_one_sided: 0,
             names: Names {
                 units: output
@@ -2094,7 +2103,7 @@ impl Post {
     }
 }
 
-fn extend_finding_counters(counters: &mut Vec<Counter>, by_kind: [u64; 8]) {
+fn extend_finding_counters(counters: &mut Vec<Counter>, by_kind: [u64; FindingKind::COUNT]) {
     counters.extend(
         KINDS
             .iter()
@@ -2142,12 +2151,6 @@ fn consequence_counters(n: u64, only: bool) -> Vec<Counter> {
     v
 }
 
-/// An `indeterminate` or `derived_indeterminate` finding; every other
-/// kind is determinate (§4 step 5 "Blame").
-fn is_indeterminate(kind: FindingKind) -> bool {
-    matches!(kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate)
-}
-
 /// Section 67 (`blame`, WP-287; `spec/verify.md` §4 step 5 "Blame"):
 /// beside a `mismatch` verdict `v`, the field ([`locate::field`]) of each
 /// listed determinate finding with a key, the reason
@@ -2180,7 +2183,7 @@ fn blame_section(
     let mut reasons = Vec::new();
     let mut attempts = Vec::new();
     for (i, f) in v.findings.iter().enumerate() {
-        if is_indeterminate(f.kind) || f.key.is_none() {
+        if f.kind.has_cause() || f.key.is_none() {
             continue;
         }
         fields.push((i as u64, locate::field(f, pre, post)));
@@ -2233,9 +2236,7 @@ fn causes_section(
         .findings
         .iter()
         .enumerate()
-        .filter(|(_, f)| {
-            matches!(f.kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate)
-        })
+        .filter(|(_, f)| f.kind.has_cause())
         .filter_map(|(i, f)| Some((i as u64, causes.get(&f.key?)?.as_str())))
         .collect();
     let names: Vec<String> = listed
@@ -2270,9 +2271,7 @@ fn finding_causes(
 ) -> BTreeMap<Digest, String> {
     findings
         .iter()
-        .filter(|f| {
-            matches!(f.kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate)
-        })
+        .filter(|f| f.kind.has_cause())
         .filter_map(|f| {
             let key = f.key?;
             let cause = outcome::finding_cause(&key, pre, post)?;
@@ -2724,8 +2723,8 @@ fn guard_rb(image: &Image, declares: &[slip_digest::Declares]) -> Option<String>
     })
 }
 
-/// The eight kinds, in the order of `by_kind`, with their counter word.
-const KINDS: [(FindingKind, &str); 8] = [
+/// The nine kinds, in the order of `by_kind`, with their counter word.
+const KINDS: [(FindingKind, &str); FindingKind::COUNT] = [
     (FindingKind::Changed, "changed"),
     (FindingKind::Removed, "removed"),
     (FindingKind::Added, "added"),
@@ -2734,6 +2733,7 @@ const KINDS: [(FindingKind, &str); 8] = [
     (FindingKind::DerivedIndeterminate, "derived_indeterminate"),
     (FindingKind::DerivedOnlyPre, "derived_only_pre"),
     (FindingKind::DerivedOnlyPost, "derived_only_post"),
+    (FindingKind::SideEffectUnplaced, "side_effect_unplaced"),
 ];
 
 fn kind_index(kind: FindingKind) -> usize {

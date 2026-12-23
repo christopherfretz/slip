@@ -2963,8 +2963,12 @@ in an unvouched file when all of its readers still fail to map.
 **Publication gate (WP-250).** A stop that would publish an accepted edit
 set first verifies its image against the pre-image (`verify.md` §4). A reader
 is *rejected* when its post-image does not parse, or when it has a `changed`,
-`removed` or `added` finding outside the outcome tier. Derived and
-indeterminate findings and residue remain report evidence. The gate also
+`removed`, `added` or `side_effect_unplaced` finding (its *direct* findings)
+outside the outcome tier. The last kind is never in that tier and never
+cleared: Kiln's tables do not order the effect against what reads it
+(`verify.md` §4 step 1b, WP-631), so no mode publishes it. A reader of an
+image that edits no file it reads does not have it (`verify.md` §5.5). Derived
+and indeterminate findings and residue remain report evidence. The gate also
 repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md),
 and pins a mover that a stale row names (the image splits that entity),
 even when every reader accepts independently. Verify accepts a dropped
@@ -3035,7 +3039,9 @@ holders only grow, so the loop ends. When no repair is left, the run stops
 `verify_rejected` and withholds the whole edit set; this is the last resort. The round's
 `publication` object reports `checked`, `verify_round`, `rejected` and
 `no_pre_image` (observer and main file), `nomination_only`, `unverified`, `pins_added`,
-`frozen_added` and `holders_added` (WP-264). The judge's accepted image (WP-438) is read the same way
+`frozen_added` and `holders_added` (WP-264). If a rejected reader lists a
+`side_effect_unplaced` finding, `unplaced` has a row for each: observer, main
+file, `finding`, the `name` of what the effect is on and its `cause`. The judge's accepted image (WP-438) is read the same way
 before it is published. One with a rejected reader is repaired by the same
 steps, and its judged sites are deferred, not pinned, so the next judge pass
 offers them again over the repaired basis; when no repair is left, the

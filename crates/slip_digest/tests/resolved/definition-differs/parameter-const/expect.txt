@@ -3,3 +3,6 @@
 # (Walk::redecls leaves out a pattern's friend).
 changed A::friend f(int)
 changed f(int)::<definition>
+# An instantiated class defines a friend that is declared elsewhere too: the
+# friend has a unit of its own, which is indeterminate (digest §2.1a).
+indeterminate f(int)::<injected_friend>

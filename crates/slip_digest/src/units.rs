@@ -1569,6 +1569,13 @@ pub(crate) fn order_unit(w: &mut Walk<'_>) -> Written {
     let key = Key { kind: KeyKind::Order, parent: Parent::Root, name: Name::Order, disc: None };
     let mut s = Stream::new();
     crate::order::write(w, &mut s);
+    unit_wide(w, key, GroupClass::Tu, s)
+}
+
+/// The unit `key` that is the translation unit's, not an entity's, with
+/// the stream `s`.
+pub(crate) fn unit_wide(w: &mut Walk<'_>, key: Key, class: GroupClass, s: Stream) -> Written {
+    let kind = key.kind;
     let (h, causes) = s.finish_unit(UNIT_TAG);
     w.respell_unit(h.digest);
     let h = w.hashed(h);
@@ -1580,9 +1587,9 @@ pub(crate) fn order_unit(w: &mut Walk<'_>) -> Written {
         entity: None,
         read: None,
         key: key.id(),
-        kind: KeyKind::Order,
+        kind,
         digest: h.digest,
-        class: GroupClass::Tu,
+        class,
         file: empty_file(),
         view: None,
         stays: false,
