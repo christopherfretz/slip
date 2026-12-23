@@ -371,24 +371,26 @@ fn a_skipped_include_of_a_macro_stops_the_change() {
     }
 }
 
+/// The library's own build includes a system header through a macro.
+fn harmless_macro(flags: &'static [&'static str], listed: bool) -> Program<'static> {
+    let skipped = "#if DEP_MORE\n#define DEP_STD <typeinfo>\n#include DEP_STD\n#endif\n";
+    let program = library(skipped)
+        .with("dep/dep.cpp", "#include \"dep/dep.h\"\nint dep::call() { return 5; }\n");
+    Program { flags: [flags; 2], library: Some(&["-DDEP_MORE=1"]), listed, ..program }
+}
+
 // Known cost: the same include of a header that has nothing to do with the
 // owned code stops a right change, since the record does not say which file
 // the macro names. The library's build in the run does not settle it either:
 // another build may set the macro. The way out is the closed world.
 #[test]
 fn known_cost_a_harmless_skipped_include_of_a_macro_stops_a_right_change() {
-    let program = |flags: &'static [&'static str], listed| {
-        let skipped = "#if DEP_MORE\n#define DEP_STD <typeinfo>\n#include DEP_STD\n#endif\n";
-        let program = library(skipped)
-            .with("dep/dep.cpp", "#include \"dep/dep.h\"\nint dep::call() { return 5; }\n");
-        Program { flags: [flags; 2], library: Some(&["-DDEP_MORE=1"]), listed, ..program }
-    };
     for flags in [&[][..], &["-DDEP_MORE=0"]] {
-        program(flags, false).refused("macro-harmless", ("dep/dep.h", 4), "DEP_STD", "");
+        harmless_macro(flags, false).refused("macro-harmless", ("dep/dep.h", 4), "DEP_STD", "");
     }
-    program(&[], true).refused("macro-listed", ("dep/dep.h", 4), "DEP_STD", "");
+    harmless_macro(&[], true).refused("macro-listed", ("dep/dep.h", 4), "DEP_STD", "");
     for listed in [false, true] {
-        program(&[], listed).every("macro-closed", &["--closed-world"], |what, did| {
+        harmless_macro(&[], listed).every("macro-closed", &["--closed-world"], |what, did| {
             did.has_value(what, (8, 8));
             let row = did.only(what, ("dep/dep.h", 4), "DEP_STD", "");
             assert_eq!(get_str(row, "answer"), Some("closed world declared"), "{what}");
@@ -472,32 +474,73 @@ fn a_configuration_in_the_run_is_judged_closed_world_or_not() {
     }
 }
 
+const MORE_OF_MACRO: &str =
+    "#if DEP_USES_OWN\n#define DEP_MORE \"more.h\"\n#include DEP_MORE\n#endif\n";
+
+/// Both configurations of `code/m.cpp`, each a command of the run.
+fn both_listed(skipped: &str) -> Program<'static> {
+    let main = "#include \"own/own.h\"\n#include \"dep/dep.h\"\n\
+                int main() { return legacy::size(DEP_USES_OWN); }\n";
+    let program = Program {
+        library: None,
+        flags: [&["-DDEP_USES_OWN=0"], &[]],
+        other: &["-UDEP_USES_OWN", "-DDEP_USES_OWN=1"],
+        other_listed: true,
+        ..library(skipped)
+    };
+    program.with("code/m.cpp", main).with("dep/more.h", "#pragma once\n")
+}
+
 // The right twin: both configurations keep their values and both commands
 // are in the run. An older rule leaves the reader that takes the include of a
 // macro not verified (`spec/verify.md` §2.1 (g)); it is compared all the same.
 #[test]
 fn a_right_change_is_published_for_both_configurations_in_the_run() {
-    let main = "#include \"own/own.h\"\n#include \"dep/dep.h\"\n\
-                int main() { return legacy::size(DEP_USES_OWN); }\n";
-    let of_macro = "#if DEP_USES_OWN\n#define DEP_MORE \"more.h\"\n#include DEP_MORE\n#endif\n";
     let more = "#if DEP_USES_OWN\n#include \"more.h\"\n#endif\n";
     let runs: [(&str, &[&str], u64); 3] =
-        [(more, &[], 0), (more, &["--closed-world"], 0), (of_macro, &["--closed-world"], 1)];
+        [(more, &[], 0), (more, &["--closed-world"], 0), (MORE_OF_MACRO, &["--closed-world"], 1)];
     for (skipped, options, unverified) in runs {
-        let program = Program {
-            library: None,
-            flags: [&["-DDEP_USES_OWN=0"], &[]],
-            other: &["-UDEP_USES_OWN", "-DDEP_USES_OWN=1"],
-            other_listed: true,
-            ..library(skipped)
-        };
-        let program = program.with("code/m.cpp", main).with("dep/more.h", "#pragma once\n");
-        program.every("held-right", options, |what, did| {
+        both_listed(skipped).every("held-right", options, |what, did| {
             did.has_value(what, (3, 3));
             assert_eq!(did.unverified(), Some(unverified), "{what}: {}", did.text);
             assert!(did.other_before.iter().all(|&v| v == 4), "{what}");
             assert_eq!(did.other_after.as_ref(), Some(&did.other_before), "{what}");
         });
+    }
+}
+
+// The same readers with site ladders, where a run publishes only an image of
+// which verify accepts every reader (`spec/landed/migrate/WP-477.md`). The
+// library's own source reads no name that moves, so it is accepted. The second
+// command of `code/m.cpp` reads one: the change is right and withheld, and the
+// summary names the reader.
+#[test]
+fn known_cost_with_ladders_a_moved_reader_that_takes_the_include_of_a_macro_withholds() {
+    let ladders = ["--closed-world", "--site-ladders", "--judge-rounds", "20"];
+    let runs = [
+        ("not-listed", harmless_macro(&[], false), Some(0)),
+        ("library", harmless_macro(&[], true), Some(1)),
+        ("command", both_listed(MORE_OF_MACRO), None),
+    ];
+    for (name, program, published) in runs {
+        for std in STANDARDS {
+            let did = program.migrate(name, std, &ladders);
+            let what = format!("{name} {std}");
+            if let Some(unverified) = published {
+                did.has_value(&what, (8, 8));
+                assert_eq!(did.unverified(), Some(unverified), "{what}: {}", did.text);
+                assert!(did.summary.get("not_accepted").is_none(), "{what}: {}", did.text);
+                continue;
+            }
+            assert!(did.after.is_none() && did.patch.is_empty(), "{what}: {}", did.patch);
+            let stop = get_str(&did.summary, "stop_reason");
+            assert_eq!(stop, Some("reader_not_accepted"), "{what}: {}", did.text);
+            let list = did.summary.get("not_accepted").unwrap();
+            let readers = list.get("readers").and_then(Value::as_array).unwrap();
+            let [reader] = readers else { panic!("{what}: {list:?}") };
+            let main = get_str(reader, "main").unwrap();
+            assert!(main.ends_with("/code/m.cpp"), "{what}: {reader:?}");
+        }
     }
 }
 
