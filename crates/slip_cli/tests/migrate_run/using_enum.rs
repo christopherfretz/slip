@@ -353,3 +353,52 @@ fn a_lambda_in_a_free_functions_signature_is_refused_by_an_ordinary_run() {
         }
     }
 }
+
+/// A lambda in a template argument that is a value. Called there, its result
+/// is the argument, and the `changed` row of the function around it refused
+/// the image before WP-609 too. When the lambda itself is the argument, the
+/// function has no `changed` row: the image was published, 50 for 7, until the
+/// gate counts the row of the template's instantiation (WP-609). Each program
+/// returns 7 with g++-14 and with clang++-19.
+#[test]
+fn a_lambda_in_a_value_argument_is_refused() {
+    let dep = "namespace acme { enum class E { a = 50 }; }\n";
+    let function = "template <auto F> int q() { return F(); }";
+    let class = "template <auto F> struct Q { static int q() { return F(); } };";
+    let variable = "template <auto F> int q = F();";
+    let result = "template <int N> int q() { return N; }";
+    for (tag, template, call, row) in [
+        ("function", function, "q<@>()", "derived_changed"),
+        ("class", class, "Q<@>::q()", "derived_changed"),
+        ("variable", variable, "q<@>", "derived_changed"),
+        ("called", result, "q<@()>()", "changed"),
+    ] {
+        for (body, operand) in
+            [("using enum E; return int(a);", "using"), ("return int(E::a);", "named")]
+        {
+            let call = call.replace('@', &format!("[] {{ {body} }}"));
+            let source = format!(
+                "#include \"dep/d.h\"\nenum class E {{ a = 7 }};\n\
+                 namespace legacy {{ {template} inline int g() {{ return {call}; }}\n\
+                 template <class T> int k() {{ return g(); }} }}\n{MAIN}"
+            );
+            for standard in ["c++20", "c++23"] {
+                let at = format!("{tag} {operand} {standard}");
+                let root =
+                    test_root(&format!("using-enum-lambda-value-{tag}-{operand}-{standard}"));
+                let files = [("dep/d.h", dep)];
+                let summary = run_with_standard(&root, "", &source, "", &files, &[], standard);
+                let values =
+                    [("pre", false), ("post", true)].map(|(n, v)| value(&root, standard, n, v));
+                assert_eq!(values, [7, 7], "{at}");
+                let rejected = rejected(&summary);
+                let [reader] = rejected[..] else { panic!("{at}: {rejected:?}") };
+                let findings = reader.get("findings").unwrap();
+                assert!(get_u64(findings, row) >= Some(1), "{at}: {reader:?}");
+                if row != "changed" {
+                    assert_eq!(findings.get("changed"), None, "{at}: {reader:?}");
+                }
+            }
+        }
+    }
+}

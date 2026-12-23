@@ -2981,7 +2981,10 @@ rejects although the size is the same. The tier is the reader's own (section
 An `indeterminate` or `derived_indeterminate` finding also rejects when both
 images have the unit indeterminate and its *recorded part differs*
 (`verify.md` §4 step 3, WP-609): what was not recorded is the same constant in
-both, so something that was recorded is not the same. The row names it
+both, so something that was recorded is not the same. It rejects too when one
+image alone has a definition that is not recorded completely and that a program
+can miss although nothing names it (the mark *emitted unreferenced*): what is
+not recorded of it does not matter, for all of it is new. The row names either
 `recorded_part_differs`, apart from the changed kinds, because what changed is
 not known by name. The relaxed comparison of step 2r is no way out of it: it
 accepts a changed string (`strings_changed`), and beside an unrecorded part
@@ -2995,7 +2998,8 @@ such a reader withholds the run instead
 ([WP-477](landed/migrate/WP-477.md#every-reader-is-accepted)). So a reader
 whose findings are all indeterminate, and that verify does not accept by
 outcome, is published only when no unit that is indeterminate in both images
-has a recorded part that differs: in a unit indeterminate in both images, a
+has a recorded part that differs, and no marked definition is in one image
+only: in a unit indeterminate in both images, a
 part that is not recorded does not hide the rest
 (`wp609_gate::a_part_that_is_not_recorded_hides_no_change_beside_it`).
 
@@ -3003,13 +3007,13 @@ part that is not recorded does not hide the rest
 is published although the program means something else in three cases, each
 pinned in `wp609_gate` as known wrong:
 
-- a unit is indeterminate in one image only. The other image has no recorded
-  part to compare with, so the whole unit can have changed;
+- a unit of both images is indeterminate in one of them only. The other has no
+  recorded part to compare with, so the whole unit can have changed (WP-667);
 - the changed name is inside the part that is not recorded, as the element type
-  of an array of variable length;
+  of an array of variable length (WP-644 records it);
 - a reflection (`^^e`) is used only as a template argument. It is recorded
   neither by entity nor by name, and the program can depend on which
-  specialisation it makes (its static, its address, its type).
+  specialisation it makes (its static, its address, its type) (WP-691).
 
 The summary never leaves such a reader out. `publication.unverified` counts
 them, also in a round whose image is not published. In the last round
@@ -3088,8 +3092,10 @@ did not check, and one such reader does not withhold the rest.
 Each such round extends the round bound by one. Pins, freezes and bringer
 holders only grow, so the loop ends. When no repair is left, the run stops
 `verify_rejected` and withholds the whole edit set; this is the last resort. The round's
-`publication` object reports `checked`, `verify_round`, `rejected` and
-`no_pre_image` (observer and main file), `nomination_only`, `unverified`, `pins_added`,
+`publication` object reports `checked`, `verify_round`, `rejected` (observer,
+main file, `reasons`, `findings` and `causes`), `no_pre_image` (observer and
+main file), `nomination_only`, `unverified`, `published_not_verified` (the
+members of `rejected`), `pins_added`, `pins_withdrawn`,
 `frozen_added` and `holders_added` (WP-264). The judge's accepted image (WP-438) is read the same way
 before it is published. One with a rejected reader is repaired by the same
 steps, and its judged sites are deferred, not pinned, so the next judge pass
@@ -4538,7 +4544,9 @@ applied image. A spelling §11.5 does not admit is `refuse` with §11.5's reason
 With `--site-ladders`, [WP-513](landed/migrate/WP-463.md#stringized-argument-offers-wp-513)
 also offers a refused moving argument's spelling when its stringized
 copies and all its landings are accounted for. The ordinary claim remains
-unchanged.
+unchanged. With `--judged-control`,
+[WP-603](landed/migrate/WP-603.md) gives some sites that have no answer here a
+spelling, and a directive its original text.
 
 **D-1, certify the selected spelling.** The table still fixes P0's initial
 choice. Read a site's candidates in the order below. Begin with P0's choice

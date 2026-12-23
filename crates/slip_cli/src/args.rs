@@ -523,6 +523,7 @@ pub struct MigrateRunArgs {
     pub passes: u64,
     pub judge_rounds: u64,
     pub site_ladders: bool,
+    pub judged_control: bool,
     pub no_old_spelling_aliases: bool,
     pub patch: Option<PathBuf>,
     pub vfs: Option<PathBuf>,
@@ -558,6 +559,8 @@ pub struct WorkerArgs {
     pub migrate_sites_dir: Option<PathBuf>,
     pub migrate_judge_sites: bool,
     pub migrate_physical: bool,
+    /// `--migrate-judged`: the plan is for the judged search.
+    pub migrate_judged: bool,
     /// `--migrate-census`: the worker also writes its refusal chains
     /// (`<observer>.chains` in the sites directory; `spec/harness.md` §6.6).
     pub migrate_census: bool,
@@ -659,6 +662,7 @@ const FLAGS: &[&str] = &[
     "--no-old-spelling-aliases",
     "--assert-flatten-i4",
     "--site-ladders",
+    "--judged-control",
     "--members-only",
     "--json",
     "--unlisted-readonly",
@@ -1569,6 +1573,7 @@ fn with_pass_default(args: &[OsString]) -> Vec<OsString> {
     expanded
 }
 
+#[allow(clippy::too_many_lines, reason = "flat flag parser for migrate run")]
 fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let args = &with_pass_default(args);
     let own = [
@@ -1591,6 +1596,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--passes",
         "--judge-rounds",
         "--site-ladders",
+        "--judged-control",
         "--no-old-spelling-aliases",
         "--patch",
         "--vfs",
@@ -1630,7 +1636,8 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let max_rounds = values.number("--max-rounds", 1)?.unwrap_or(DEFAULT_MIGRATE_MAX_ROUNDS);
     let max_pins = values.number("--max-pins", 0)?;
     let residue_budget = values.number("--residue-budget", 0)?;
-    let site_ladders = values.flag("--site-ladders");
+    let judged_control = values.flag("--judged-control");
+    let site_ladders = judged_control || values.flag("--site-ladders");
     let no_old_spelling_aliases = values.flag("--no-old-spelling-aliases");
     if no_old_spelling_aliases && !site_ladders {
         return usage("`--no-old-spelling-aliases` requires `--site-ladders`");
@@ -1639,9 +1646,20 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     if passes.is_some() && !site_ladders {
         return usage("`--passes` requires `--site-ladders`");
     }
-    let judge_rounds = values
-        .number("--judge-rounds", u64::from(site_ladders))?
-        .unwrap_or(if site_ladders { 3 } else { DEFAULT_MIGRATE_JUDGE_ROUNDS });
+    let judge_rounds = values.number("--judge-rounds", u64::from(site_ladders))?.unwrap_or(match (
+        judged_control,
+        site_ladders,
+    ) {
+        (true, _) => 40,
+        (_, true) => 3,
+        _ => DEFAULT_MIGRATE_JUDGE_ROUNDS,
+    });
+    let patch = values.one("--patch").map(PathBuf::from);
+    let vfs = values.one("--vfs").map(PathBuf::from);
+    let declared = values.one("--declared").map(PathBuf::from);
+    let rounds_dir = values.one("--rounds-dir").map(PathBuf::from);
+    let summary = values.one("--summary").map(PathBuf::from);
+    let relative_to = values.one("--relative-to").map(PathBuf::from);
     Ok(Invocation::MigrateRun(MigrateRunArgs {
         source,
         closed_world,
@@ -1661,13 +1679,14 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         passes: passes.unwrap_or(1),
         judge_rounds,
         site_ladders,
+        judged_control,
         no_old_spelling_aliases,
-        patch: values.one("--patch").map(PathBuf::from),
-        vfs: values.one("--vfs").map(PathBuf::from),
-        declared: values.one("--declared").map(PathBuf::from),
-        rounds_dir: values.one("--rounds-dir").map(PathBuf::from),
-        summary: values.one("--summary").map(PathBuf::from),
-        relative_to: values.one("--relative-to").map(PathBuf::from),
+        patch,
+        vfs,
+        declared,
+        rounds_dir,
+        summary,
+        relative_to,
         run: values.run()?,
     }))
 }
@@ -1732,6 +1751,7 @@ fn parse_migrate_survey(args: &[OsString]) -> Result<Invocation, UsageError> {
     }))
 }
 
+#[allow(clippy::too_many_lines, reason = "flat flag parser for the worker")]
 fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
     let values = options_only_with(
         args,
@@ -1748,6 +1768,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-sites-dir",
             "--migrate-judge-sites",
             "--migrate-physical",
+            "--migrate-judged",
             "--migrate-census",
             "--verify-diagnostics-dir",
             "--verify-ladders",
@@ -1762,6 +1783,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--verify-ladders",
             "--migrate-pre",
             "--migrate-physical",
+            "--migrate-judged",
         ],
         &[],
     )?;
@@ -1803,6 +1825,12 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
     if migrate_physical && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
         return usage("`--migrate-physical` requires the migration plan and sites directory");
     }
+    let migrate_judged = values.flag("--migrate-judged");
+    if migrate_judged && !(migrate_judge_sites && migrate_physical) {
+        return usage(
+            "`--migrate-judged` requires `--migrate-judge-sites` and `--migrate-physical`",
+        );
+    }
     let migrate_census = values.flag("--migrate-census");
     if migrate_census && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
         return usage("`--migrate-census` requires the migration plan and sites directory");
@@ -1825,6 +1853,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_sites_dir,
         migrate_judge_sites,
         migrate_physical,
+        migrate_judged,
         migrate_census,
         migrate_pre: values.flag("--migrate-pre"),
         verify_ladders: values.flag("--verify-ladders"),

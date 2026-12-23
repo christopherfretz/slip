@@ -400,8 +400,9 @@ pub struct Comparison {
     pub indeterminate_attempts: Vec<Digest>,
     /// The indeterminate findings whose recorded part differs (WP-609): the
     /// key has indeterminate units in both images and each image has a
-    /// digest among them that the other has not. The publication gate reads
-    /// it; [`verdict`] does not.
+    /// digest among them that the other has not; or, for a derived key, one
+    /// image alone has a unit emitted unreferenced. The publication gate
+    /// reads it; [`verdict`] does not.
     pub recorded_part_differs: u64,
 }
 
@@ -934,7 +935,8 @@ fn indeterminate(kind: FindingKind, key: Digest, p: &[Occ<'_>], q: &[Occ<'_>]) -
 /// record it writes as a constant, so equal digests say that all it did
 /// record is equal, and different ones that something recorded is not. A
 /// key with an indeterminate unit in one image only says neither: there is
-/// nothing to compare with, or only a unit without the gap.
+/// nothing to compare with ([`emitted_in_one_image`]), or only a unit
+/// without the gap.
 fn recorded_differs(p: &[Occ<'_>], q: &[Occ<'_>]) -> bool {
     let flagged = |run: &[Occ<'_>]| -> Vec<Digest> {
         run.iter().filter(|o| o.indeterminate).map(|o| o.digest).collect()
@@ -942,6 +944,15 @@ fn recorded_differs(p: &[Occ<'_>], q: &[Occ<'_>]) -> bool {
     let (p, q) = (flagged(p), flagged(q));
     let lacks = |a: &[Digest], b: &[Digest]| a.iter().any(|d| !b.contains(d));
     lacks(&p, &q) && lacks(&q, &p)
+}
+
+/// Whether one image of a derived key with an indeterminate unit has all the
+/// other has and, beyond it, a unit emitted unreferenced ([`emitted`],
+/// WP-155, WP-609): a definition that a program can miss although nothing
+/// names it is in one image only, whatever its unit does not record.
+fn emitted_in_one_image(p: &[Occ<'_>], q: &[Occ<'_>]) -> bool {
+    let (r, a) = differences(p, q);
+    (a.is_empty() && emitted(p, &r)) || (r.is_empty() && emitted(q, &a))
 }
 
 /// §4 over the unit lists of the groups given: the groups of `G` from each
@@ -1608,7 +1619,8 @@ fn compare_derived(
         // An indeterminate unit on either side, also on one side only.
         if pk.iter().chain(qk).any(|o| o.indeterminate) {
             findings.push(indeterminate(FindingKind::DerivedIndeterminate, key, pk, qk));
-            *recorded_part_differs += u64::from(recorded_differs(pk, qk));
+            *recorded_part_differs +=
+                u64::from(recorded_differs(pk, qk) || emitted_in_one_image(pk, qk));
             // WP-299 requires a namespace rule to list a one-sided
             // indeterminate failed attempt for step 5's R4. The finding stays.
             if relaxed.is_some_and(|cx| cx.has_namespace_rule)
