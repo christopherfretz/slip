@@ -680,14 +680,30 @@ fn wp580_limit_a_shadow_that_is_the_only_mover_is_no_pin() {
 #[test]
 fn wp580_limit_a_name_that_cannot_be_edited_does_not_keep_its_using_enum() {
     let k = "namespace legacy { int k() { return 0; } }";
-    for (tag, enumeration, declaration, pins, causes, round) in [
-        ("outside", "ext", "using enum ext::E;", 0, &[Some(1), Some(1)][..], 1),
-        ("apart", "legacy", "using enum E;", 1, &[None, Some(1), Some(1)], 2),
+    let apart = |enumeration: &str, declaration: &str| {
+        format!("{enumeration}\n{APART}namespace legacy {{ {declaration} }}\n{APART}{k}")
+    };
+    // An unscoped enumeration's enumerator is a member of its namespace, and what the
+    // name finds is the shadow all the same.
+    let plain = "namespace legacy { namespace in { enum E { a = 4 }; } \
+                 using enum in::E; int k() { return 0; } }";
+    for (tag, source, pins, causes, round) in [
+        (
+            "outside",
+            apart("namespace ext { enum class E { a = 4 }; }", "using enum ext::E;"),
+            0,
+            &[Some(1), Some(1)][..],
+            1,
+        ),
+        (
+            "apart",
+            apart("namespace legacy { enum class E { a = 4 }; }", "using enum E;"),
+            1,
+            &[None, Some(1), Some(1)],
+            2,
+        ),
+        ("plain", plain.to_owned(), 1, &[None, Some(1), None], 2),
     ] {
-        let source = format!(
-            "namespace {enumeration} {{ enum class E {{ a = 4 }}; }}\n{APART}\
-             namespace legacy {{ {declaration} }}\n{APART}{k}"
-        );
         let run =
             ran(&format!("uneditable-{tag}"), &[], &source, "legacy::/*c*/a) + legacy::k(", "");
         assert_eq!(run.patch, "", "{tag}");
