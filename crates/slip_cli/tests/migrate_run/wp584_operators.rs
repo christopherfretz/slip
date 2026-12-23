@@ -426,7 +426,8 @@ fn files(programs: &[Program], split: bool) -> Files {
         };
         let alias =
             if p.class.starts_with("template") { "using Arg@ = ArgT@<oth@::T>;\n" } else { "" };
-        let includes: String = p.headers.iter().map(|h| format!("#include <{h}>\n")).collect();
+        let includes =
+            p.headers.iter().fold(String::new(), |all, h| all + "#include <" + h + ">\n");
         let text = format!(
             "{includes}{}namespace legacy {{\n{}{print} }};\n{alias}{}\n{show}\
              bool right@() {{ Arg@ a, b; a.v = 1; b.v = 2; return {}; }}\n}}\n",
@@ -435,18 +436,17 @@ fn files(programs: &[Program], split: bool) -> Files {
         let text = if split { text } else { text.replace(" void print() const;", "") };
         let number = format!("{i:02}");
         files.units.push((unit(i), text.replace('@', &number)));
-        files.main += &format!("bool right{number}();\n");
-        calls +=
-            &format!("  if (!legacy::right{number}()) {{ puts(\"{}\"); bad = 50; }}\n", p.name);
+        writeln!(files.main, "bool right{number}();").unwrap();
+        writeln!(calls, "  if (!legacy::right{number}()) {{ puts(\"{}\"); bad = 50; }}", p.name)
+            .unwrap();
         if let Some(keep) = p.keep.filter(|_| split) {
             let class = if alias.is_empty() { "Arg@" } else { "ArgT@<oth@::T>" };
             let keep = keep.replace("Arg@", class).replace('@', &number);
-            files.policy += &format!("stay {keep}\n");
+            writeln!(files.policy, "stay {keep}").unwrap();
         }
     }
-    files.main += &format!(
-        "}}\nextern \"C\" int puts(const char *);\nint main() {{\n  int bad = 7;\n{calls}  return bad;\n}}\n"
-    );
+    files.main += "}\nextern \"C\" int puts(const char *);\nint main() {\n  int bad = 7;\n";
+    files.main += &(calls + "  return bad;\n}\n");
     files
 }
 
@@ -556,7 +556,7 @@ fn refused(standard: &str, programs: &[Program]) {
             let stub = format!("namespace acme {{ bool right{i:02}() {{ return true; }} }}\n");
             fs::write(image.join(unit(i)), stub).unwrap();
         } else if !same {
-            wrong += &format!("{}\n", p.name);
+            writeln!(wrong, "{}", p.name).unwrap();
         }
     }
     // `m.cpp` only calls the programs.

@@ -20,7 +20,10 @@ fn judge(tag: &str, standard: &str, main: &str, extra: &[(&str, &str)]) -> Judge
     let root = test_root(&format!("wp584-{tag}-{standard}"));
     let summary = run_with_standard(&root, "40", main, "", extra, &["--judged-control"], standard);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-    let units = extra.iter().map(|(path, _)| *path).filter(|path| path.ends_with(".cpp"));
+    let units = extra
+        .iter()
+        .map(|(path, _)| *path)
+        .filter(|path| Path::new(path).extension().is_some_and(|e| e == "cpp"));
     let units: Vec<_> = units.chain(["m.cpp"]).map(|u| root.join("src").join(u)).collect();
     for image in [false, true] {
         if image && patch.is_empty() {
@@ -160,9 +163,9 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
         assert!(matches!(rejected["b.cpp"][..], [("diagnostic", _)]), "{rejected:?}");
         assert_eq!(blind.unverified(), ("site_blinded", true), "{standard}");
 
-        let changed = run("changed-only", changes, "a == b");
-        assert_eq!(changed.rejected().keys().collect::<Vec<_>>(), [&"m.cpp"], "{standard}");
-        assert_eq!(changed.unverified(), ("mismatch", false), "{standard}");
+        let alone = run("changed-only", changes, "a == b");
+        assert_eq!(alone.rejected().keys().collect::<Vec<_>>(), [&"m.cpp"], "{standard}");
+        assert_eq!(alone.unverified(), ("mismatch", false), "{standard}");
 
         run("not-blind", "swap(a, b)", "a == b").published();
     }
@@ -244,7 +247,9 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
                 [("dep/dep.h", dep)].into_iter().chain(other.map(|o| ("b.cpp", o))).collect();
             let run = judge(name, standard, main, &extra);
             let mut rejected = run.rejected();
-            rejected.values_mut().for_each(|rows| rows.sort_unstable());
+            for rows in rejected.values_mut() {
+                rows.sort_unstable();
+            }
             assert_eq!(rejected, BTreeMap::from([(reader, wanted.to_vec())]), "{name} {standard}");
             if wanted == broken {
                 continue;
