@@ -15,11 +15,12 @@ A read-only header declares one `extern "C"` entity in the root and in `acme`. T
 
 Why verify sees nothing: the digest of a reference is the entity it names, not the declaration it was found through (`spec/digest-kinds.md`, `DeclRefExpr`).
 
-What the front end records (`kiln++ -fsyntax-only -fkiln-dump-written-refs`, pin 93c1f65b63, C++20), the route of the use of `c` or `k`:
+What the front end records (`kiln++ -fsyntax-only -fkiln-dump-written-refs`, pin 93c1f65b63, C++20) at the use of `c` or `k`. It differs between the two images in all six programs:
 
-| Program | before | after |
-|---|---|---|
-| `address_template_argument`, `constant_template_argument`, `const_variable`, `inline_function_called`, `plain_function_called` | the root's two declarations (header and source file) | acme's declaration |
-| `default_template_argument` | no route: dependent, `held def=1+adl` | the same row |
+| Program | row | before | after |
+|---|---|---|---|
+| the five without a dependent call | the route of the use | the root's two declarations (header and source file) | acme's declaration |
+| `default_template_argument` | the set held at the definition: `def=c@dep.h:2:26 found=` | `c@2:26`, the root's declaration in the source file | `acme::c@dep.h:3:43` |
+| `default_template_argument` | the route of the instantiated use (`spec=...p<int, 7>`) | the root's two declarations | acme's declaration |
 
-So the route tells the two images apart in five of the six programs. In the sixth the call is dependent, and its row is the same in both images.
+Only the entry line of the dependent call, `(dependent) ... held def=1+adl`, is the same in both images.
