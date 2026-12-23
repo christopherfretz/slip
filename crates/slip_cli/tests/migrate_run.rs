@@ -2611,6 +2611,8 @@ mod wp584_programs;
 mod wp584_readers;
 #[path = "migrate_run/wp603_proposals.rs"]
 mod wp603_proposals;
+#[path = "migrate_run/zz_wp526_engine.rs"]
+mod zz_wp526_engine;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
