@@ -1,0 +1,1 @@
+namespace target { struct Q { }; }
