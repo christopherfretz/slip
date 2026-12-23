@@ -5509,8 +5509,8 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
 type Wp216Case = (&'static str, &'static str, &'static [&'static [u8]], Option<Cause>, u64);
 
 /// WP-216, WP-242: a read-only skipped group makes `<order>` indeterminate
-/// only when Kiln's record shows an `#include` of an owned file in it or in a
-/// group nested in it, whatever decided the group; without one it is counted
+/// only when Kiln's record shows an `#include` or `#embed` of an owned file in
+/// it or in a group nested in it, whatever decided the group; without one it is counted
 /// and noted when the command line governs it, and the unit stays
 /// determinate. Each shape is its own read-only header, so each case decides
 /// alone.
@@ -5545,9 +5545,24 @@ fn wp216_limit_iii_only_a_group_with_a_skipped_inclusion() {
             iii,
             1,
         ),
-        // `#embed` brings in no declaration: no file it names matters.
+        // `#embed` is an inclusion directive too: the bytes of the owned file
+        // change with it. Of a file nothing owns it is only counted.
         (
             "wp216-iii-embed",
+            "#ifndef CMD_E\nconst char blob[] = {\n#embed \"../own/own.h\"\n};\n#endif\n",
+            &[b"-DCMD_E"],
+            iii,
+            1,
+        ),
+        (
+            "wp216-iii-embed-name",
+            "#ifndef CMD_E\nconst char blob[] = {\n#embed <own/own.h>\n};\n#endif\n",
+            &[b"-DCMD_E"],
+            iii,
+            1,
+        ),
+        (
+            "wp216-iii-embed-data",
             "#ifndef CMD_E\nconst char blob[] = {\n#embed \"data.bin\"\n};\n#endif\n",
             &[b"-DCMD_E"],
             None,
@@ -5607,8 +5622,8 @@ fn wp216_limit_iii_only_a_group_with_a_skipped_inclusion() {
 
 /// WP-242: a macro operand names no file in Kiln's record. In any skipped
 /// group it makes `<order>` indeterminate with a cause of its own, whatever
-/// skipped the group and however deep the groups within; a malformed operand
-/// or an `#embed` does not.
+/// skipped the group and however deep the groups within, also of an `#embed`;
+/// a malformed operand does not.
 #[test]
 fn a_skipped_macro_operand_counts_whatever_skipped_it() {
     let unknown = Some(Cause::Unsupported("ownership/skipped-include-of-macro"));
@@ -5631,8 +5646,14 @@ fn a_skipped_macro_operand_counts_whatever_skipped_it() {
             unknown,
             1,
         ),
-        ("macro-embed", "#if CMD_M\n#embed OWN_H\n#endif\n", &[b"-DCMD_M=0"], None, 1),
-        ("malformed", "#if CMD_M\n#include\n#include <\n#endif\n", &[b"-DCMD_M=0"], None, 1),
+        ("macro-embed", "#if CMD_M\n#embed OWN_H\n#endif\n", &[b"-DCMD_M=0"], unknown, 1),
+        (
+            "malformed",
+            "#if CMD_M\n#include\n#include <\n#embed\n#endif\n",
+            &[b"-DCMD_M=0"],
+            None,
+            1,
+        ),
     ];
     wp216_run_cases(cases);
 }
@@ -6379,6 +6400,61 @@ fn wp216_r3_limit_iii_in_an_imported_image() {
         assert_eq!(cause, iii.filter(|_| owned), "{:?}", out.causes);
         assert_eq!(out.skipped_group_opener, owned.then(|| (dep_real.clone(), 2, 1)));
         assert_eq!(counted, 1, "{header}: {:?}", out.cmdline_skipped_groups);
+    }
+}
+
+/// WP-242: who holds a skipped include is asked per inclusion. An owned
+/// header is judged where a read-only file includes it, also through another
+/// owned one, where a guard skipped that inclusion because owned code read the
+/// header first, and in an image that a read-only file imports; not where
+/// owned code alone includes it.
+#[test]
+fn an_owned_header_is_judged_where_a_read_only_file_includes_it() {
+    let iii = Cause::Unsupported("ownership/skipped-include-of-owned-file");
+    let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
+    let hook = "#pragma once\n#if HOOK_MORE\n#include \"own.h\"\n#endif\n";
+    let outer = "#pragma once\n#include \"hook.h\"\n";
+    let use_it = "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
+    let owned_first = format!("#include \"own/hook.h\"\n{use_it}");
+    let outer_first = format!("#include \"own/outer.h\"\n{use_it}");
+    let takes = |header: &str| format!("#include \"../own/{header}\"\nnamespace dep_ns {{ void k(); }}\n");
+    // The library's header, the main file, whether there is a row, whether
+    // the hook is moved to an image that the library's header imports.
+    let cases = [
+        ("hook", takes("hook.h"), use_it, true, false),
+        ("hook-of-a-hook", takes("outer.h"), use_it, true, false),
+        ("read-first", takes("hook.h"), &owned_first, true, false),
+        ("outer-read-first", takes("outer.h"), &outer_first, true, false),
+        ("inner-read-first", takes("outer.h"), &owned_first, true, false),
+        ("owned-alone", "namespace dep_ns { void k(); }\n".to_owned(), &owned_first, false, false),
+        ("image", takes("hook.h"), use_it, true, true),
+    ];
+    for (name, dep, main, row, image) in cases {
+        let root = wp180_disk_case(
+            &format!("wp242-holder-{name}"),
+            &[
+                ("own/own.h", own),
+                ("own/hook.h", hook),
+                ("own/outer.h", outer),
+                ("dep/dep.h", &dep),
+                ("main.cpp", main),
+            ],
+        );
+        let (out, ok) = wp180_disk_digest_edited(&root, "main.cpp", &[], |inc, _| {
+            assert_eq!(inc.skipped_incs.len(), 1, "{name}");
+            if image {
+                // As if `dep/dep.h` imported it: a location that does not
+                // lead back to the import.
+                let hash = inc.skipped_incs[0].hash;
+                let import = inc.skipped_incs[0].row.take().unwrap() as usize;
+                inc.skipped_incs[0].import_at = Some(inc.rows[import].hash);
+                inc.skipped_incs[0].hash = slip_kiln::kiln::source::Loc::INVALID;
+                assert!(hash.is_valid());
+            }
+        });
+        let causes: Vec<_> = out.causes.iter().filter(|(k, _)| *k == ok).map(|(_, c)| *c).collect();
+        assert_eq!(causes.contains(&iii), row, "{name}: {causes:?}");
+        assert_eq!(out.skipped_includes.named.len(), usize::from(row), "{name}");
     }
 }
 

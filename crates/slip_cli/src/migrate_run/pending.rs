@@ -94,7 +94,7 @@ fn encode(groups: &[Group], skipped: &SkippedIncludes) -> Vec<u8> {
 }
 
 fn encode_include(e: &mut Encoder, x: &SkippedInclude) {
-    e.bytes(&x.file).uv(x.line).uv(x.column).str(&x.written).bytes(&x.target);
+    e.bytes(&x.file).uv(x.line).uv(x.column).bool(x.embed).str(&x.written).bytes(&x.target);
     e.bool(x.found).bool(x.refused);
 }
 
@@ -103,6 +103,7 @@ fn decode_include(d: &mut Decoder<'_>) -> std::result::Result<SkippedInclude, Er
         file: d.bytes()?.to_vec(),
         line: d.uv()?,
         column: d.uv()?,
+        embed: d.bool()?,
         written: d.str()?.to_owned(),
         target: d.bytes()?.to_vec(),
         found: d.bool()?,

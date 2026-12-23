@@ -1,4 +1,4 @@
-//! The run's fold of the skipped `#include`s of read-only files
+//! The run's fold of the skipped `#include`s and `#embed`s of read-only files
 //! (`spec/verify.md` §2.1 limit (iii), §9.4; WP-242): each one that names
 //! an owned file or may (a macro operand), with how many observers skipped it, and the read-only
 //! files others name that no observer of the run read. Whether one refuses
@@ -40,6 +40,11 @@ impl Answer {
             Answer::ClosedWorld => "closed world declared",
         }
     }
+}
+
+/// The report's word for the directive.
+fn directive(x: &SkippedInclude) -> &'static str {
+    if x.embed { "embed" } else { "include" }
 }
 
 /// The readers of one skipped include.
@@ -142,7 +147,8 @@ impl Fold {
             };
             let _ = writeln!(
                 out,
-                "skipped include {} at {at} {what} in {} observer(s) (first {}): {}",
+                "skipped {} {} at {at} {what} in {} observer(s) (first {}): {}",
+                directive(x),
                 text(&x.written),
                 readers.observers,
                 path(&readers.first.1),
@@ -185,6 +191,7 @@ impl Fold {
                     ("file", bytes(&x.file)),
                     ("line", uv(x.line)),
                     ("column", uv(x.column)),
+                    ("directive", Value::Str(directive(x).to_owned())),
                     ("written", Value::Str(x.written.clone())),
                     ("target", if x.target.is_empty() { Value::Null } else { bytes(&x.target) }),
                     ("found", Value::Bool(x.found)),

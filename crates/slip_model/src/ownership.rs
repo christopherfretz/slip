@@ -153,6 +153,8 @@ pub struct SkippedInclude {
     pub line: u64,
     /// 1-based column of the `#`; 0 iff `line` is 0.
     pub column: u64,
+    /// The directive is an `#embed`.
+    pub embed: bool,
     /// The operand as written, with its delimiters.
     pub written: String,
     /// The owned or rebuilt file it names; empty when the operand is a macro,

@@ -97,11 +97,11 @@ pub struct ImportedSkippedCond {
     pub has_skipped_inc: bool,
 }
 
-/// One `#include`, `#include_next` or `#import` inside a skipped
+/// One `#include`, `#include_next`, `#import` or `#embed` inside a skipped
 /// conditional group (Kiln's `PpRecord::skipped_inclusions`): the file it
 /// would name is Kiln's answer, never a second lookup (`spec/verify.md`
-/// §2.1 limit (iii), WP-242). An `#embed` brings in no declaration and a
-/// malformed operand names no file: neither has a row here.
+/// §2.1 limit (iii), WP-242). A malformed operand names no file and has no
+/// row here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SkippedInc {
     /// The directive's `#`.
@@ -111,6 +111,11 @@ pub struct SkippedInc {
     /// The instance holding it (an index into [`Inclusions::rows`]; `None`:
     /// the main file or an imported image).
     pub row: Option<u32>,
+    /// The import directive that brought in the image holding it
+    /// (`ImageUnit::at`), when an imported image does.
+    pub import_at: Option<Loc>,
+    /// It is an `#embed`: it reads the file's bytes, not its declarations.
+    pub embed: bool,
     /// The operand as written, with its delimiters.
     pub written: Box<str>,
     /// What the operand names.
@@ -678,17 +683,20 @@ impl Inclusions {
         (inc, steps.get())
     }
 
-    /// Whether `skipped` is written in a file of the toolchain's own
-    /// directories: the file holding it, or the one it was included beside,
-    /// was found through a search directory the driver added by itself (the
-    /// resource directory, the standard and C library directories), by
-    /// Kiln's word. A directory the command line names is never one, and
-    /// without a lookup log nothing is (WP-242).
-    pub fn in_toolchain_file(&self, skipped: &SkippedInc) -> bool {
+    /// Whether `skipped` is written in a header of the C++ standard library
+    /// or of the compiler: the file holding it, or the one it was included
+    /// beside, was found through a search directory the driver added by
+    /// itself for one of the two, by Kiln's word. A directory the command
+    /// line names is never one, nor is a system directory any package
+    /// installs into (`/usr/include`, `/usr/local/include`), and without a
+    /// lookup log nothing is (WP-242).
+    pub fn in_compiler_header(&self, skipped: &SkippedInc) -> bool {
+        let is_compilers =
+            |o: &SearchDirOrigin| matches!(o, SearchDirOrigin::CxxStdlib | SearchDirOrigin::ResourceDir);
         let mut at = skipped.row;
         while let Some(row) = at.and_then(|i| self.rows.get(i as usize)) {
             if let Some(dir) = row.lookup {
-                return self.search_origins.get(dir as usize).is_some_and(|o| o.is_toolchain());
+                return self.search_origins.get(dir as usize).is_some_and(is_compilers);
             }
             // An absolute name says nothing of who installed the file.
             if row.written.trim_start_matches(['"', '<']).starts_with('/') {
@@ -918,7 +926,7 @@ fn inclusion_rows(
 }
 
 /// One row per inclusion directive in a skipped group that could name a
-/// C++ file, with the end of its line in `directive_ends`.
+/// file, with the end of its line in `directive_ends`.
 fn skipped_incs(
     record: &MeteredRecord<'_>,
     sm: &SourceManager,
@@ -928,9 +936,6 @@ fn skipped_incs(
 ) -> Vec<SkippedInc> {
     let mut out = Vec::new();
     for x in record.skipped_inclusions() {
-        if x.kind == IncKind::Embed {
-            continue;
-        }
         let target = match (x.operand_kind, x.resolution) {
             (SkippedIncOperandKind::Malformed, _) => continue,
             (SkippedIncOperandKind::Macro, _) => SkippedTarget::Computed,
@@ -943,13 +948,26 @@ fn skipped_incs(
             ) => SkippedTarget::Missing,
         };
         let row = x.parent().map(|p| p.index() as u32);
-        let file = match (row, record.inclusion_of(sm, x.hash)) {
+        let context = record.inclusion_of(sm, x.hash);
+        let import_at = match context {
+            IncContext::Imported { image } => record.images().get(image as usize).map(|i| i.at),
+            _ => None,
+        };
+        let file = match (row, context) {
             (Some(i), _) => rows.get(i as usize).and_then(|r| r.file),
             (None, IncContext::Main) => main_file,
             (None, _) => sm.offset_of(sm.expansion_loc(x.hash)).map(|(f, _)| f),
         };
         directive_ends.insert(x.hash, x.directive().hi);
-        out.push(SkippedInc { hash: x.hash, file, row, written: x.written.clone(), target });
+        out.push(SkippedInc {
+            hash: x.hash,
+            file,
+            row,
+            import_at,
+            embed: x.kind == IncKind::Embed,
+            written: x.written.clone(),
+            target,
+        });
     }
     out
 }

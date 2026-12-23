@@ -1443,7 +1443,7 @@ impl Walk<'_> {
         let mut walk = None;
         self.check_tainted_skipped_groups(inc, &tainted, &row_sites, &mut walk);
         self.check_read_only_skipped_groups(inc, &row_sites, &tainted, walk);
-        self.check_skipped_includes(inc);
+        self.check_skipped_includes(inc, &tainted);
         self.owned_state.skipped =
             SkippedInclusions::Ready { tainted, tainted_cutters, skipped_rebuilt };
     }
@@ -1834,21 +1834,29 @@ impl Walk<'_> {
         }
     }
 
-    /// Limit (iii) (`spec/verify.md` §2.1; WP-242): every `#include` a
-    /// skipped group of a read-only file holds, by the file Kiln's record
-    /// says it names, whatever decided the group. One that names an owned
-    /// or rebuilt file is a pending row of its own, unless the run declares
-    /// its closed world. A name Kiln found no file for counts when an owned
-    /// file's path ends with it, unless the toolchain's own header holds
-    /// the directive (it asks for a file of the toolchain's build). A found
-    /// read-only file this unit did not read is only listed: what it would
-    /// include is unknown.
+    /// Limit (iii) (`spec/verify.md` §2.1; WP-242): every `#include` or
+    /// `#embed` a skipped group of a read-only file holds, by the file
+    /// Kiln's record says it names, whatever decided the group. One that
+    /// names an owned or rebuilt file is a pending row of its own, unless
+    /// the run declares its closed world. A name Kiln found no file for
+    /// counts when an owned file's path ends with it, unless a header of the
+    /// C++ library or of the compiler holds the directive (it asks for a
+    /// file of the compiler's build). A found read-only file this unit did
+    /// not read is only listed: what it would include is unknown.
+    ///
+    /// The holding file is judged per inclusion, as everywhere in §2.1: an
+    /// owned header that a read-only one includes is compiled by the
+    /// library's own build too, and with the library's flags.
     ///
     /// A macro operand names no file in Kiln's record, so it is a row
     /// wherever it is written, with a cause of its own. A malformed operand
     /// names no file in any build: the record says which of the two it is,
     /// and it has no entry here.
-    fn check_skipped_includes(&mut self, inc: &slip_kiln::inclusions::Inclusions) {
+    fn check_skipped_includes(
+        &mut self,
+        inc: &slip_kiln::inclusions::Inclusions,
+        tainted: &HashMap<FileId, Option<FileId>>,
+    ) {
         let Some(policy) = self.read_only.skipped.filter(|_| !self.rules.is_empty()) else {
             return;
         };
@@ -1856,7 +1864,7 @@ impl Walk<'_> {
         // By cause, the first include that makes the order indeterminate.
         let mut first: Vec<(Cause, Loc)> = Vec::new();
         for x in &inc.skipped_incs {
-            if x.file.is_some_and(|f| self.file_class(f) != Class::ReadOnly) {
+            if !self.in_read_only_inclusion(x, tainted) {
                 continue;
             }
             let (target, found) = match x.target {
@@ -1864,7 +1872,7 @@ impl Walk<'_> {
                 SkippedTarget::Found(f) if self.file_class(f) != Class::ReadOnly => {
                     ((self.subject_path)(f), true)
                 }
-                _ if inc.in_toolchain_file(x) => continue,
+                _ if inc.in_compiler_header(x) => continue,
                 SkippedTarget::Found(f) => {
                     if self.sm.file_origin(f) == FileOrigin::Identified {
                         unread.insert((self.subject_path)(f));
@@ -1884,6 +1892,7 @@ impl Walk<'_> {
                 file,
                 line,
                 column,
+                embed: x.embed,
                 written: x.written.to_string(),
                 target,
                 found,
@@ -1913,6 +1922,21 @@ impl Walk<'_> {
             self.owned_state.pending.push(cause);
             self.record_skipped_group_opener(loc);
         }
+    }
+
+    /// Whether a build of a read-only file reads `x`: a read-only file
+    /// holds it, or the inclusion of its file, or of one on that chain, is
+    /// written in one, also where a guard or `#pragma once` skipped that
+    /// inclusion (`tainted`) or an imported image holds it. A directive in
+    /// no known file counts as one.
+    fn in_read_only_inclusion(
+        &mut self,
+        x: &slip_kiln::inclusions::SkippedInc,
+        tainted: &HashMap<FileId, Option<FileId>>,
+    ) -> bool {
+        x.file.is_none_or(|f| self.file_class(f) == Class::ReadOnly || tainted.contains_key(&f))
+            || matches!(self.site_chain_of_loc(x.hash), SiteChain::ReadOnly(_))
+            || x.import_at.is_some_and(|at| self.import_site_is_ro(at, tainted))
     }
 
     /// Rule (2)(g) and (h) (design 180r3 G3, G4): the `#` of the first
