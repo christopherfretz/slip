@@ -30,8 +30,8 @@ struct FileRefs {
 /// `written` has the units an owned file of this observer writes (kind 3), the only
 /// ones listed. No rename reaches another (`spec/verify.md` §2.1), so a file that names
 /// it asks for no stay (WP-625): S1 holds a dependency's unit with an ownership row, and
-/// the fold took one without (a using-declaration, an alias, a C-linkage function) for
-/// an owned unit with no member row. It can still be a namespace's witness.
+/// the fold took one without (a using-declaration, an alias) for an owned unit with no
+/// member row. It can still be a namespace's witness.
 pub(super) fn collect(
     unit: &Unit<'_>,
     keys: &mut Keys<'_>,

@@ -1674,9 +1674,9 @@ A unit is listed only when an owned file of the observer writes it, that is,
 when a kind-3 row of the observer has it (WP-625,
 `spec/landed/migrate/WP-625.md`). No rename reaches a dependency's text, so
 naming it asks for no stay: S1 holds the units that have a kind-1 row, and a
-using-declaration, a namespace alias or a function with C linkage in a
-read-only file has no row at all, so the fold took it for an owned unit that
-nothing accounts for (`unit_unknown`).
+using-declaration or a namespace alias in a read-only file has no row at all,
+so the fold took it for an owned unit that nothing accounts for
+(`unit_unknown`).
 
 File each reference under its owned expansion and token spelling files. Kiln
 provides both locations. Each valid range stays within one location entry,

@@ -29,7 +29,6 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::ast::linkage::LanguageLinkage;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
@@ -733,10 +732,10 @@ impl<'u> World<'u> {
     /// has no ownership row, and no members fact records it.
     ///
     /// The answer is per translation unit, which is right for these kinds: each
-    /// translation unit has its own declaration, without linkage. An entity with C
-    /// language linkage has no ownership row either, but it is one entity in the whole
-    /// program: its owned definition can be in another file and would move with no pin
-    /// left. So neither it nor a using-declaration that names one is asked.
+    /// translation unit has its own declaration, without linkage. What a using-declaration
+    /// names is a unit of its own: one under the root that a read-only file declares
+    /// stays by S1, a function or variable with C language linkage too (WP-622),
+    /// whatever file defines it.
     ///
     /// Compared by unit id, not by redeclaration chain: a repeated using-declaration is
     /// one unit and has no chain. A declaration a macro writes is in the file of the
@@ -768,11 +767,7 @@ impl<'u> World<'u> {
                 continue;
             }
             let read_only = |(_, class)| class == FileClass::ReadOnly;
-            let using = ast.shadow_using(other).unwrap_or(other);
-            let names_c = ast
-                .using_shadows(using)
-                .any(|s| ast.language_linkage(ast.strip_shadow(s)) == LanguageLinkage::C);
-            if names_c || !files.expansion_file(sm, decl.loc()).is_some_and(read_only) {
+            if !files.expansion_file(sm, decl.loc()).is_some_and(read_only) {
                 answer = false;
                 break;
             }

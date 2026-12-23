@@ -1,7 +1,7 @@
 //! WP-625 (`spec/landed/migrate/WP-625.md`, "A refused name that a read-only file also
 //! declares"): the read-only declaration stays by itself and is no pin. An owned
 //! declaration of the same unit in the translation unit is one, as before.
-use super::wp625_single_sites::{LADDERS, ORDINARY, OTHER, OTHER_MOVED, Ran, ran, stopped};
+use super::wp625_single_sites::{LADDERS, ORDINARY, OTHER, OTHER_MOVED, Ran, ran};
 use super::wp625_text_stays::reported_in;
 use super::*;
 
@@ -907,11 +907,12 @@ fn wp625_a_c_linkage_definition_in_another_file_stays() {
     }
 }
 
-/// Limit: a refused name that finds a read-only using-declaration of a C-linkage function
-/// pins it, and that stops an ordinary run. With ladders the run publishes nothing, or
-/// the right image. A read-only C-linkage function itself is no pin and stops nothing.
+/// The rule holds for a using-declaration of a C-linkage function too, whose definition is
+/// in `b.cpp`. The definition stays by S1 (WP-622): had it moved, GCC would give 72 for 71
+/// and 82 for 81. The read-only C-linkage function itself is no pin either. With ladders
+/// three of the forms publish nothing.
 #[test]
-fn wp625_limit_a_refused_using_declaration_of_a_c_linkage_function_stops_the_run() {
+fn wp625_a_refused_using_declaration_of_a_c_linkage_function_is_no_pin() {
     let look =
         "namespace legacy { template <class T> constexpr int look(T t) { return in::hv(t); } }";
     let target = "namespace legacy::in { extern \"C\" constexpr int hv(int); }";
@@ -946,34 +947,38 @@ fn wp625_limit_a_refused_using_declaration_of_a_c_linkage_function_stops_the_run
         ("ladders", LADDERS, &[OTHER_MOVED]),
     ] {
         for standard in ["c++20", "c++23"] {
-            let tag = format!("names-c-stop-function-{mode}-{standard}");
+            let tag = format!("names-c-using-function-{mode}-{standard}");
             files_run(&tag, (options, standard), &of_function, 7).publishes(&tag, lines);
         }
     }
+    let using_lines = [
+        "namespace acme { int o() { return pick<int>(0); } }",
+        "int main() { return (LV()(\"a\") + int(sizeof(LV()(1)))) * 10 + acme::o(); }",
+        "namespace acme { int o(); }",
+    ];
     let mixed_lines = [
         "namespace acme { int o() { return pick<int>(0); } }",
         "int main() { return (LV()(\"a\") + LV()(1L, 1L) + int(sizeof(LV()(1)))) * 10 + acme::o(); }",
         "namespace acme { int o(); }",
     ];
-    // The lines are those of the run with ladders.
     let forms: [Form<'_>; 4] = [
         (
             "target",
             &[("dep/dep.h", &using), ("own.h", OWN_HV), ("m.cpp", &in_main), ("b.cpp", &b)],
             71,
-            &[],
+            &using_lines,
         ),
         (
             "target-header",
             &[("dep/dep.h", &using), ("own.h", &own_with), ("m.cpp", &in_header), ("b.cpp", &b)],
             71,
-            &[],
+            &using_lines,
         ),
         (
             "target-alias",
             &[("dep/dep.h", &through_alias), ("own.h", OWN_HV), ("m.cpp", &in_main), ("b.cpp", &b)],
             71,
-            &[],
+            &using_lines,
         ),
         (
             "target-mixed",
@@ -987,13 +992,11 @@ fn wp625_limit_a_refused_using_declaration_of_a_c_linkage_function_stops_the_run
         let files: Vec<_> =
             given.iter().zip(&texts).map(|(f, text)| (f.0, text.as_str())).collect();
         for standard in ["c++20", "c++23"] {
-            let tag = format!("names-c-stop-{form}-{standard}");
-            let (code, text) = stopped(&tag, (ORDINARY, standard), &files, result);
-            assert_eq!(code, 1, "{tag}: {text}");
-            assert!(text.contains("unit_unknown: owned stay-set unit "), "{tag}: {text}");
+            let tag = format!("names-c-using-{form}-{standard}");
+            ran(&tag, (ORDINARY, standard), &files, "", result).publishes(&tag, lines);
             let tag = format!("{tag}-ladders");
             let ran = ran(&tag, (LADDERS, standard), &files, "", result);
-            if lines.is_empty() {
+            if form != "target-mixed" {
                 assert_eq!(get_str(&ran.summary, "stop_reason"), Some("base_verified"), "{tag}");
                 assert!(ran.added().is_empty(), "{tag}");
             } else {

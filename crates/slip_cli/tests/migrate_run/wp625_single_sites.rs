@@ -646,7 +646,7 @@ const FRIEND_STOP: &str = "a.cpp but is recorded as no member of any opening and
 
 /// The exit code and output of a run of `files` that stops. Their program returns
 /// `result`.
-pub(super) fn stopped(
+fn stopped(
     tag: &str,
     (options, standard): (&[&str], &str),
     files: &[(&str, &str)],

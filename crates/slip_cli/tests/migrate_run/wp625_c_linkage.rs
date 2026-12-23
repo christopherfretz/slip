@@ -1,4 +1,4 @@
-//! WP-625 (`spec/landed/migrate/WP-625.md`, "Not with C linkage"): a run that no longer
+//! WP-625 (`spec/landed/migrate/WP-625.md`, "With C linkage"): a run that no longer
 //! stops moves the rest of its program too. A function with C linkage that a read-only
 //! file declares stays with that declaration (`spec/landed/verify/WP-622.md`).
 use std::collections::BTreeSet;
