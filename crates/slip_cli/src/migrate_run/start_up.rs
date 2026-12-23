@@ -583,7 +583,8 @@ mod tests {
             fs::write(&main, "int f(); int a=1;\n").unwrap();
             assert_eq!(before(&request, &observer).unwrap_err(), changed, "nothing is kept");
             fs::write(&main, text).unwrap();
-            assert_eq!(before(&request, &observer).unwrap().ordinary(), 1);
+            let (answer, inputs) = before(&request, &observer).unwrap();
+            assert_eq!((answer.ordinary(), inputs), (1, shard.inputs.clone().unwrap()));
             assert_eq!(fs::read_dir(store.root().join("start-up")).unwrap().count(), 1);
             fs::write(&main, "int f(); int a=1;\n").unwrap();
             assert_eq!(before(&request, &observer).unwrap_err(), changed, "it is kept");

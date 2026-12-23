@@ -11,7 +11,7 @@ use super::*;
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const LADDERS: &[&str] = &["--site-ladders", "--judge-rounds", "10"];
 
-/// `dep/d.h`, which is read-only, and the owned units.
+/// `dep/d.h`, which is read-only, and the owned files. Each `.cpp` is a unit.
 #[derive(Clone, Copy)]
 struct Program {
     header: &'static str,
@@ -45,7 +45,8 @@ impl Ran {
         options: &[&str],
     ) -> Ran {
         let src = root.join("src");
-        let names: Vec<&str> = program.units.iter().map(|(name, _)| *name).collect();
+        let names: Vec<&str> =
+            program.units.iter().map(|(name, _)| *name).filter(|n| n.ends_with(".cpp")).collect();
         let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &names, standard);
         let mut args = os(&["migrate", "run", "-j", "1", "--from", "legacy", "--to", "acme"]);
         for (flag, path) in [
@@ -741,5 +742,349 @@ fn an_automatic_constant_is_missed() {
     };
     for standard in STANDARDS {
         Ran::new("automatic", form, standard, &[]).assert_published("none");
+    }
+}
+
+/// The owned `h.h` opens the namespace that `m.cpp` names, and moves with it.
+/// `m.cpp` alone, moved, does not parse.
+const WITH_OWNED_HEADER: &[(&str, &str)] = &[
+    (
+        "h.h",
+        r#"#pragma once
+#include "dep/d.h"
+namespace legacy{ struct E:B{}; }
+"#,
+    ),
+    (
+        "m.cpp",
+        r#"#include "h.h"
+using namespace legacy;
+int x=hit(E{},0);
+int a=next();
+int q=X<long>::m;
+int z=sizeof(C<int>);
+int main(){ return a*16+X<int>::m*4+X<long>::m; }
+"#,
+    ),
+];
+
+/// The second parse is given every moved file that the survey read, as verify
+/// gives them. Given only the main file, both programs are `undecided`.
+#[test]
+fn a_unit_whose_owned_header_moves_with_it_is_decided() {
+    // The variables are constant: g++ 31 -> 31, clang 31 -> 31.
+    let right = Program {
+        header: concat!(
+            "inline int n=0; inline int next(){return ++n;}\n",
+            member!("3"),
+            "namespace acme{ int hit(const B&,C<int>); }\n"
+        ),
+        units: WITH_OWNED_HEADER,
+    };
+    // g++ 30 -> 39, clang 57 -> 54.
+    let wrong = Program {
+        header: next!("namespace acme{ int hit(const B&,C<int>); }\n"),
+        units: WITH_OWNED_HEADER,
+    };
+    for standard in STANDARDS {
+        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+            let ran = Ran::new(&format!("owned-header{mode}"), right, standard, options);
+            ran.assert_published("none");
+            assert_eq!(ran.findings(), [""; 0]);
+            assert_eq!(get_u64(ran.gate(), "parsed"), Some(1));
+            assert!(ran.patch().contains("using namespace acme;"), "{}", ran.patch());
+
+            let ran = Ran::new(&format!("owned-header-wrong{mode}"), wrong, standard, options);
+            ran.assert_refused(ORDER);
+        }
+    }
+}
+
+macro_rules! rejected {
+    ($carrier:literal, $call:literal) => {
+        rejected!($carrier, $call, "int z = sizeof(K<int>);\n")
+    };
+    ($carrier:literal, $call:literal, $last:literal) => {
+        Program {
+            header: "",
+            units: &[(
+                "m.cpp",
+                concat!(
+                    "inline int n = 7;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 7 : 50);
+template <class T> struct K { char c[&St<T>::v ? 1 : 2]; };
+int touch(...);
+namespace acme { int touch(const K<int>&); }
+",
+                    $carrier,
+                    "namespace legacy { struct E { int v; }; }\n",
+                    $call,
+                    "int *b = &St<long>::v;
+int *a = &St<int>::v;
+",
+                    $last,
+                    "int main() { return n; }\n"
+                ),
+            )],
+        }
+    };
+}
+
+/// The call `touch(legacy::E{})` picks `::touch(...)` in both images. After the
+/// move it also looks at `acme::touch(const K<int>&)`, rejects it, and in doing
+/// so instantiates `K<int>`, which starts `St<int>::v` before `St<long>::v`.
+/// The call resolves, and the gate withholds the image. With clang 19.1, g++
+/// 13.3 and g++ 14.2, at -O0 and -O2, each form gives 7 -> 50, but `function`
+/// 7 -> 7: its body is instantiated at the end of the unit. With ladders the
+/// unit is not accepted when the call is in a concept or beside a candidate
+/// that fails (`derived_indeterminate`), and the run stops before the gate.
+#[test]
+fn an_order_changed_by_a_rejected_candidate_is_not_published() {
+    let forms = [
+        ("direct", rejected!("", "static_assert(sizeof(touch(legacy::E{})) == 4);\n")),
+        ("no-last", rejected!("", "static_assert(sizeof(touch(legacy::E{})) == 4);\n", "")),
+        (
+            "constexpr-function",
+            rejected!(
+                "template <class T> constexpr int f() { return sizeof(touch(T{})); }\n",
+                "static_assert(f<legacy::E>() == 4);\n"
+            ),
+        ),
+        (
+            "function",
+            rejected!(
+                "template <class T> int f() { return sizeof(touch(T{})); }\n",
+                "int y = f<legacy::E>();\n"
+            ),
+        ),
+        (
+            "class-constant",
+            rejected!(
+                "template <class T> struct Cc { static constexpr int k = sizeof(touch(T{})); };\n",
+                "static_assert(Cc<legacy::E>::k == 4);\n"
+            ),
+        ),
+        (
+            "class-array",
+            rejected!(
+                "template <class T> struct Cc { char k[sizeof(touch(T{}))]; };\n",
+                "static_assert(sizeof(Cc<legacy::E>) == 4);\n"
+            ),
+        ),
+        (
+            "variable",
+            rejected!(
+                "template <class T> constexpr int vv = sizeof(touch(T{}));\n",
+                "static_assert(vv<legacy::E> == 4);\n"
+            ),
+        ),
+        (
+            "default-argument",
+            rejected!(
+                "template <class T, int = sizeof(touch(T{}))> int g(T) { return 1; }\n",
+                "int y = g(legacy::E{});\n"
+            ),
+        ),
+        (
+            "return-type",
+            rejected!(
+                "template <class T> auto g(T t) -> decltype(touch(t)) { return 1; }\n",
+                "int y = g(legacy::E{});\n"
+            ),
+        ),
+        (
+            "failed-candidate",
+            rejected!(
+                "struct W { template <class U, int = sizeof(touch(U{})), class = typename U::nope> W(U); };
+int hit(W);
+int hit(...);
+template <class T> constexpr int f() { return sizeof(hit(T{})); }
+",
+                "static_assert(f<legacy::E>() == 4);\n"
+            ),
+        ),
+    ];
+    let concepts = [
+        (
+            "concept",
+            rejected!(
+                "template <class T> concept C = sizeof(touch(T{})) == 4;\n",
+                "static_assert(C<legacy::E>);\n"
+            ),
+        ),
+        (
+            "requires",
+            rejected!(
+                "template <class T> concept C = requires (T t) { touch(t); };\n",
+                "static_assert(C<legacy::E>);\n"
+            ),
+        ),
+    ];
+    let not_accepted = ["failed-candidate", "concept", "requires"];
+    for standard in STANDARDS {
+        let concepts = if standard == "c++17" { &[][..] } else { &concepts[..] };
+        for &(tag, program) in forms.iter().chain(concepts) {
+            for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+                let ran = Ran::new(&format!("rejected-{tag}{mode}"), program, standard, options);
+                if not_accepted.contains(&tag) && !mode.is_empty() {
+                    assert_eq!(get_str(&ran.summary, "stop_reason"), Some("reader_not_accepted"));
+                    assert_eq!(ran.state(), "not_run");
+                    assert_eq!(ran.patch(), "", "nothing is published");
+                    continue;
+                }
+                ran.assert_refused(ORDER);
+                assert_eq!(strs(ran.row(0), "variables"), ["St<int>::v", "St<long>::v"], "{tag}");
+            }
+        }
+    }
+}
+
+macro_rules! in_file_order {
+    ($what:literal) => {
+        concat!(
+            "template <class T, class U> struct dep_s { using type = U; };
+template <class T, class U> using dep_t = typename dep_s<T, U>::type;
+",
+            $what,
+            "struct B { };
+constexpr int hit(const B&) { return 1; }
+namespace legacy { }
+namespace acme { constexpr int hit(const K<int>&) { return 1; } }
+"
+        )
+    };
+}
+
+/// KNOWN WRONG: published although g++ 14.2 changes 7 -> 50 at -O0 and 50 -> 7
+/// at -O2, at C++17, C++20 and C++23 (clang 19.1 7 -> 7; g++ 13.3 ignores the
+/// attribute on an instantiated member, and the program does not link). The
+/// entries of a named section are in the order in which the compiler defines
+/// them. Both variables are constant, so nothing starts. WP-668 is to count
+/// such variables. This test then fails, and the program is to be refused.
+#[test]
+fn the_order_of_a_named_section_is_missed() {
+    const SECTION: Program = Program {
+        header: in_file_order!(
+            r#"template <class T> struct St { __attribute__((section("regset"), used)) static int v; };
+template <class T> int St<T>::v = sizeof(T) == 4 ? 7 : 50;
+extern int __start_regset[];
+template <class T> struct K { static constexpr int *p = &St<dep_t<T, long>>::v; char c[p ? 1 : 2]; };
+"#
+        ),
+        units: &[(
+            "m.cpp",
+            r#"#include "dep/d.h"
+namespace legacy { struct E : B { int v; }; }
+int x = hit(legacy::E{}) * 0;
+int *pa = &St<int>::v; int *pb = &St<long>::v; int zz = sizeof(K<int>);
+int main() { return __start_regset[0]; }
+"#,
+        )],
+    };
+    for standard in STANDARDS {
+        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+            let ran = Ran::new(&format!("section{mode}"), SECTION, standard, options);
+            ran.assert_published("none");
+            assert_eq!(ran.findings(), [""; 0]);
+        }
+    }
+}
+
+/// KNOWN WRONG: published although g++ 13.3 and g++ 14.2 change 7 -> 50, at -O0
+/// and -O2, at C++17, C++20 and C++23 (clang 19.1 7 -> 7). Each `put` writes an
+/// entry of `.init_array` itself, and the entries run in the order in which the
+/// compiler defines the functions. The gate does not read `asm`. WP-668 is to
+/// count such functions. This test then fails, and the program is to be
+/// refused.
+#[test]
+fn an_asm_that_writes_a_start_up_entry_is_missed() {
+    const ASM: Program = Program {
+        header: in_file_order!(
+            r#"inline int n = 7;
+template <class T> void reg() { n = sizeof(T) == 4 ? 50 : 7; }
+template <class T> void put() {
+  __asm__(".pushsection .init_array,\"aw\"\n.quad %c0\n.popsection" :: "i"(&reg<T>));
+}
+template <class T> auto touch() { return &put<T>; }
+template <class T> struct K { char c[sizeof(touch<dep_t<T, long>>())]; };
+"#
+        ),
+        units: &[(
+            "m.cpp",
+            r#"#include "dep/d.h"
+namespace legacy { struct E : B { int v; }; }
+int x = hit(legacy::E{}) * 0;
+void (*pa)() = &put<int>; void (*pb)() = &put<long>; int zz = sizeof(K<int>);
+int main() { return n; }
+"#,
+        )],
+    };
+    for standard in STANDARDS {
+        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+            let ran = Ran::new(&format!("asm{mode}"), ASM, standard, options);
+            ran.assert_published("none");
+            assert_eq!(ran.findings(), [""; 0]);
+        }
+    }
+}
+
+/// `slip verify` accepts the move of `CLASS_ASKED`, whose values are g++ 30 ->
+/// 39 and clang 57 -> 54. Its output says what it did not compare, once, when
+/// it compared a unit, and its exit code and report are as without that line.
+#[test]
+fn a_verify_by_hand_says_that_it_did_not_compare_the_start_up_order() {
+    const NOTE: &str = "note: the start-up order of instantiated variables was not compared; \
+                        `slip migrate run` compares it";
+    let by_hand = |tag: &str, standard: &str, moved: &dyn Fn(&str) -> String| {
+        let root = test_root(&format!("wp631-by-hand-{tag}-{standard}"));
+        let (pre, post) = (root.join("pre"), root.join("post"));
+        let (unit, text) = CLASS_ASKED.units[0];
+        for (tree, text) in [(&pre, text.to_owned()), (&post, moved(text))] {
+            fs::create_dir_all(tree.join("dep")).unwrap();
+            fs::write(tree.join("dep/d.h"), CLASS).unwrap();
+            fs::write(tree.join(unit), text).unwrap();
+        }
+        let cdb = write_cdb_standard(&pre, oracle::oracle().as_command_word(), &[unit], standard);
+        let rules = root.join("rules.txt");
+        fs::write(&rules, "relocate legacy => :: acme\nenumerate\n").unwrap();
+        let (store, declared) = (root.join("store"), root.join("rules.decl"));
+        let slip = |words: &[&str], paths: &[(&str, &Path)]| {
+            let mut args = os(words);
+            for (flag, path) in paths {
+                args.push(flag.into());
+                args.push(path.as_os_str().to_owned());
+            }
+            run_slip_env(&args, None)
+        };
+        let (code, out, err) =
+            slip(&["parse", "-j", "1"], &[("--db", &cdb), ("--store", &store), ("--owned", &pre)]);
+        assert_eq!(code, 0, "{out}{err}");
+        let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim();
+        let images = [("--store", store.as_path()), ("--root", &pre), ("--post", &post)];
+        let (code, out, err) = slip(
+            &["declare", "--plan", plan],
+            &[&images[..], &[("--from", &rules), ("--out", &declared), ("--owned", &pre)]].concat(),
+        );
+        assert_eq!(code, 0, "{out}{err}");
+        let (code, out, err) = slip(
+            &["verify", "-j", "1", "--plan", plan],
+            &[&images[..], &[("--declared", &declared)]].concat(),
+        );
+        let notes = out.lines().filter(|l| *l == NOTE).count();
+        assert!(!err.contains("start-up order"), "{err}");
+        (code, out.lines().last().unwrap().to_owned(), notes)
+    };
+    let moved = |text: &str| {
+        text.replace("namespace legacy", "namespace acme").replace("legacy::", "acme::")
+    };
+    for standard in STANDARDS {
+        let verified = by_hand("verified", standard, &moved);
+        assert_eq!(verified, (0, "verdict verified".to_owned(), 1));
+        let changed = by_hand("changed", standard, &|t| moved(t).replace("a*16", "a*8"));
+        assert_eq!(changed, (1, "verdict not verified".to_owned(), 1));
+        // No unit was compared.
+        let broken = by_hand("broken", standard, &|t| moved(t).replace("next()", "nxt()"));
+        assert_eq!((broken.0, broken.2), (1, 0), "{}", broken.1);
     }
 }
