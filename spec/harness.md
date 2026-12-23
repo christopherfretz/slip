@@ -592,13 +592,22 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   `profile.overflow_checks=true` on every compiler artifact, including
   dependencies, build scripts and procedural macros. They also require
   `profile.opt_level="0"` on workspace artifacts other than build scripts
-  and procedural macros. Cargo metadata identifies workspace crates. An
-  absent or different required value names the crate and fails the check.
+  and procedural macros, but for the exceptions below. Cargo metadata
+  identifies workspace crates. An absent or different required value names
+  the crate and fails the check.
   Clippy's stream must contain compiler artifacts and a successful
   completion record. Its test-mode artifacts can have null executable
   paths. Doc tests and the Cargo environment probe use the profile pins
   without inspecting their artifacts. The release check exercises the
   release profile.
+  **Opt-level exceptions.** A workspace crate with a row in
+  `OPT_LEVEL_EXCEPTIONS` (`xtask/src/test_runner.rs`) must have exactly the
+  opt-level of its row, and every other one exactly 0. Debug assertions and
+  overflow checks stay required for all. The only row is `slip_model` at 3:
+  every `slip migrate run` hashes its own executable with that crate, and a
+  run over one file of two lines takes 3.7 s of CPU time at opt-level 0 and
+  0.5 s at 3. A new row needs its reason and measured cost here. A row that
+  names no workspace crate fails a test of xtask.
   **Dev-only dependency-profile limit.** Standalone `lint`, `fmt`, `test`
   and `release` steps lack a checked dev build. `test` checks the test
   profile and the initiating executable. Any Cargo environment probe
