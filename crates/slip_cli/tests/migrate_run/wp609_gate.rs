@@ -3,6 +3,7 @@
 //! of a reader that is published and not verified. At C++17, C++20 and C++23,
 //! in the ordinary mode and with the site ladders.
 
+use super::wp571_split::migrate_values;
 use super::*;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -632,13 +633,14 @@ fn a_definition_of_one_image_that_is_not_recorded_is_refused() {
     }
 }
 
+const STAYING_CALL: &str = "#include \"dep/d.h\"\n\
+    namespace legacy { struct S {}; inline int f(S, int) { return 7; } }\n\
+    template <class T> int h(T t) { return f(t, 0); }\n";
+
 /// The definition that only the image before the move has, 7 for 50: the
 /// template stays, and the call that moves finds it no more.
 #[test]
 fn a_definition_that_goes_and_is_not_recorded_is_refused() {
-    let main = "#include \"dep/d.h\"\n\
-        namespace legacy { struct S {}; inline int f(S, int) { return 7; } }\n\
-        template <class T> int h(T t) { return f(t, 0); }\n";
     let of = |name: &str| NOT_RECORDED_ENTITIES.iter().find(|e| e.0 == name).unwrap();
     for (name, vla) in [("constructor", VLA), ("label", VLA), ("local-label", "")] {
         let (entity, user, body) = if name == "local-label" {
@@ -649,7 +651,7 @@ fn a_definition_that_goes_and_is_not_recorded_is_refused() {
         };
         let dep = CANDIDATE.replace("namespace acme", "namespace legacy");
         let dep = dep.replace("@ENTITY@", entity).replace("@USE@", user).replace("@VLA@", vla);
-        let main = format!("{main}int main() {{ int x = h(legacy::S()); {body} }}\n");
+        let main = format!("{STAYING_CALL}int main() {{ int x = h(legacy::S()); {body} }}\n");
         for standard in STANDARDS {
             for (mode, options) in MODES {
                 let end = migrate(&format!("goes-{name}-{mode}"), standard, options, &dep, &main);
@@ -734,6 +736,49 @@ fn a_local_member_that_is_not_static_marks_too() {
         for (mode, options) in MODES {
             let end = migrate(&format!("local-object-{mode}"), standard, options, &dep, &main);
             assert_eq!(end.exits, (7, None), "{mode} {standard}: {}", end.patch);
+        }
+    }
+}
+
+/// The judged engine publishes none of the shapes above, whether the program
+/// finds the definition that the image after the move has or misses the one
+/// that goes.
+#[test]
+fn the_judged_engine_refuses_a_definition_of_one_image() {
+    let mut programs = Vec::new();
+    for &(name, entity, user, body) in ENTITIES.iter().chain(&NOT_RECORDED_ENTITIES) {
+        programs.push((name.to_owned(), entity, user.to_owned(), body));
+    }
+    let label = "return hook ? hook() : 7;";
+    for (name, user) in LOCAL_LABELS {
+        programs.push((format!("local-{name}"), LOCAL_LABEL, user.to_owned(), label));
+    }
+    // The image does not compile, see above.
+    let object = LOCAL_LABELS[0].1.replace("static ", "");
+    programs.push(("local-object".to_owned(), LOCAL_LABEL, object, label));
+    let of = |goes: bool, entity: &str, user: &str, body: &str| {
+        let dep = CANDIDATE.replace("@ENTITY@", entity).replace("@USE@", user);
+        let dep = dep.replace("@VLA@", VLA);
+        if goes {
+            let dep = dep.replace("namespace acme", "namespace legacy");
+            (dep, format!("{STAYING_CALL}int main() {{ int x = h(legacy::S()); {body} }}\n"))
+        } else {
+            (dep, format!("{CHOSEN}int main() {{ int x = legacy::h(legacy::S()); {body} }}\n"))
+        }
+    };
+    let goes = |name: &str| matches!(name, "constructor" | "label" | "local-member");
+    let programs = programs.iter().flat_map(|(name, entity, user, body)| {
+        let comes = (name, 7, of(false, entity, user, body));
+        [comes].into_iter().chain(goes(name).then(|| (name, 50, of(true, entity, user, body))))
+    });
+    for (name, value, (dep, main)) in programs {
+        for standard in STANDARDS {
+            let tag = format!("wp609-engine-{name}-{value}-{standard}");
+            let extra = [("dep/d.h", &dep[..])];
+            let (run, [before, _]) =
+                migrate_values(standard, &tag, &main, &extra, "", &["--judged-control"], None);
+            assert_eq!(before.0, value, "{tag}");
+            assert_eq!((run.stop(), &run.patch[..]), ("rejected", ""), "{tag}");
         }
     }
 }

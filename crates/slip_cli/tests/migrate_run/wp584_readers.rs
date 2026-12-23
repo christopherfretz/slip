@@ -112,7 +112,8 @@ const PRINT: &str = " void print() const;";
 const SHOW: &str = "void show(const Arg &a) { if (false) a.print(); }\n";
 
 /// The library has a `swap` of its own, so the image builds and returns 50.
-/// The one row is verify's `DerivedChanged`. No other rule sees it.
+/// The one row is verify's `DerivedChanged`, which rejects a reader (WP-609).
+/// No other rule sees it.
 #[test]
 fn wp584_a_swap_that_the_library_replaces_is_one_changed_row() {
     let main = format!(
@@ -123,10 +124,10 @@ fn wp584_a_swap_that_the_library_replaces_is_one_changed_row() {
     let moves = main.replace(SHOW, "");
     let library = LIBRARY.replace(PRINT, "");
     let split = judge("swap-split", &main, &[("r.h", LIBRARY)]);
-    let wanted = BTreeMap::from([("m.cpp", vec![("unverified", "DerivedChanged")])]);
+    let wanted = BTreeMap::from([("m.cpp", vec![("finding", "DerivedChanged")])]);
     assert_eq!(split.rejected(), wanted);
     let c = split.control();
-    assert_eq!(rows(c, "stopped_by_verify_alone").len(), 1, "{c:?}");
+    assert!(rows(c, "stopped_by_verify_alone").is_empty(), "{c:?}");
     judge("swap-together", &moves, &[("r.h", &library)]).published();
 }
 
@@ -157,7 +158,7 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
     let rejected = both.rejected();
     assert_eq!(rejected.keys().collect::<Vec<_>>(), [&"b.cpp", &"m.cpp"]);
     assert!(matches!(rejected["b.cpp"][..], [("diagnostic", _)]), "{rejected:?}");
-    assert!(rejected["m.cpp"].contains(&("unverified", "DerivedChanged")), "{rejected:?}");
+    assert!(rejected["m.cpp"].contains(&("finding", "DerivedChanged")), "{rejected:?}");
     assert_eq!(both.unverified(), ("mismatch site_blinded", false));
 
     let blind = run("blind-only", "swap(a, b)", breaks);
@@ -227,7 +228,7 @@ int main() { return c(legacy::A{1}); }
             run.published();
             continue;
         }
-        let row = ("unverified", "DerivedChanged");
+        let row = ("finding", "DerivedChanged");
         assert_eq!(run.rejected(), BTreeMap::from([("m.cpp", vec![row])]), "{name}");
         let image = judged_image(&run.root, &run.summary);
         let mut clang = oracle::oracle().link();
@@ -267,7 +268,8 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
     let plain = template("p->~B()");
     let reads = format!("#include \"dep/dep.h\"\n{apart}");
     let undecided = &[("unverified", "DerivedIndeterminate"), ("unverified", "Indeterminate")][..];
-    let changed = &[("finding", "Changed")][..];
+    let changed =
+        &[("finding", "Changed"), ("finding", "DerivedChanged"), ("finding", "DerivedChanged")][..];
     let broken = &[(
         "diagnostic",
         "'B' does not refer to a type name in pseudo-destructor expression; \

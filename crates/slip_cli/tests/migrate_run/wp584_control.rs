@@ -1,8 +1,11 @@
 //! WP-584. The judged control publishes an image that one comparison
 //! accepted whole, or none. It never pins.
+use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
-use super::wp571_split::{LADDERS, OPEN, Run, USER, migrate_at, programs};
+use super::wp571_split::{LADDERS, OPEN, Run, USER, migrate_at, migrate_values, programs};
+use super::wp584_compilers::code_at;
+use super::wp584_operators::judged_image;
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control"];
@@ -124,7 +127,7 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
 ";
     let (summary, patch) = run("wp584-conversion", source, &[("c.cpp", USE)]);
     assert_eq!(unpublished(&summary, &patch, "/m.cpp"), [("finding", true)]);
-    assert_eq!(steps(control(&summary)), ["accepted", "withdrawn"]);
+    assert_eq!(steps(control(&summary)), ["accepted"]);
 }
 
 /// The only candidate is the original spelling, and the reader rejects it.
@@ -295,25 +298,6 @@ namespace legacy { namespace sys { int moved() { return 2; } } }
     }
 }
 
-/// The one reader of the program is rejected for no reason but that verify
-/// does not accept it. The summary names it, with the judge's findings.
-fn stopped_by_verify_alone(run: &Run, name: &str) {
-    let c = control(&run.summary);
-    let [reader] = rows(c, "stopped_by_verify_alone") else { panic!("{name}: {c:?}") };
-    assert_eq!(reader.get("final"), Some(&Value::Bool(true)), "{name}");
-    assert_eq!(get_str(reader, "reasons"), Some("mismatch"), "{name}");
-    let kinds: Vec<_> = rows(reader, "rows").iter().map(|r| get_str(r, "kind")).collect();
-    assert!(kinds.contains(&Some("DerivedChanged")), "{name}: {kinds:?}");
-    // The search and the publication each refuse the image.
-    let left = unpublished(&run.summary, &run.patch, "/m.cpp");
-    assert!(left.iter().all(|row| *row == ("unverified", false)), "{name}: {left:?}");
-    let why = c.get("unpublished").unwrap();
-    assert_eq!(why.get("publishable"), Some(&Value::Bool(false)), "{name}");
-    let [unverified] = rows(c, "unverified") else { panic!("{name}: {c:?}") };
-    assert_eq!(unverified.get("accepted"), Some(&Value::Bool(false)), "{name}");
-    assert_eq!(unverified.get("observer"), reader.get("observer"), "{name}");
-}
-
 /// `g` calls an operator through a directive, in the bound of a
 /// variable-length array. The digest does not support that type, so verify
 /// cannot decide `g`.
@@ -336,12 +320,19 @@ int main() {{ return legacy::w::g(); }}
     migrate(&format!("wp584-bound-{name}"), &main, &[("a.h", header)], "", &options, None)
 }
 
-/// Verify's only answer is that it cannot decide.
+/// Verify's only answer is that it cannot decide. That is all it refuses alone
+/// since WP-609: a row that says that something changed is the judge's finding.
 fn undecided(run: &Run, name: &str) {
     let left = unpublished(&run.summary, &run.patch, "/m.cpp");
     assert!(left.iter().all(|row| *row == ("unverified", false)), "{name}: {left:?}");
     let c = control(&run.summary);
     let [reader] = rows(c, "stopped_by_verify_alone") else { panic!("{name}: {c:?}") };
+    assert_eq!(reader.get("final"), Some(&Value::Bool(true)), "{name}");
+    let why = c.get("unpublished").unwrap();
+    assert_eq!(why.get("publishable"), Some(&Value::Bool(false)), "{name}");
+    let [unverified] = rows(c, "unverified") else { panic!("{name}: {c:?}") };
+    assert_eq!(unverified.get("accepted"), Some(&Value::Bool(false)), "{name}");
+    assert_eq!(unverified.get("observer"), reader.get("observer"), "{name}");
     let kinds: Vec<_> = rows(reader, "rows").iter().map(|r| get_str(r, "kind")).collect();
     assert!(kinds.contains(&Some("Indeterminate")), "{name}: {kinds:?}");
 }
@@ -364,7 +355,35 @@ fn wp584_limit_a_right_image_that_verify_cannot_decide_is_not_published() {
 
 const UNRELATED: &str = "namespace legacy { int unrelated() { return 0; } }\n";
 
-fn c_linkage(name: &str, otherwise: u8) -> Run {
+/// The values of the program and of the first image the run judged, with Clang and, if
+/// it is there, GCC.
+fn judged_values(run: &Run, standard: &str) -> [Option<i32>; 2] {
+    let image = judged_image(&run.root, &run.summary);
+    let programs = [run.root.join("src/m.cpp"), image.join("m.cpp")];
+    let clang =
+        programs.each_ref().map(|main| code_at(standard, &run.root, oracle::oracle().link(), main));
+    if let Some(gcc) = gcc("the judged image") {
+        let with_gcc =
+            programs.each_ref().map(|main| code_at(standard, &run.root, with_linker(&gcc), main));
+        assert_eq!(with_gcc, clang, "{standard}");
+    }
+    clang
+}
+
+/// `call` stays, and so does the class of its argument. The overload `f` moves, so the
+/// `requires` no longer finds it.
+fn requires(name: &str, standard: &str, otherwise: u8) -> Run {
+    let main = format!(
+        "{TYPE}namespace legacy {{ template <class T> int call(T x) {{
+  if constexpr (requires {{ f(x); }}) return 9; else return {otherwise}; }} }}
+{LATER}int main() {{ return legacy::call(legacy::A{{}}); }}
+{UNRELATED}"
+    );
+    let tag = format!("wp584-requires-{name}-{standard}");
+    migrate_at(standard, &tag, &main, &[], STAY, JUDGED, None)
+}
+
+fn c_linkage(name: &str, standard: &str, otherwise: u8) -> Run {
     let dep = "namespace acme { extern \"C\" int cf(int, int = 3); }\n";
     let main = format!(
         "#include \"dep/dep.h\"
@@ -374,23 +393,64 @@ namespace app {{ template <class T> int f(T t) {{
 int main() {{ return app::f(1); }}
 {UNRELATED}"
     );
-    migrate(&format!("wp584-c-linkage-{name}"), &main, &[("dep/dep.h", dep)], "", JUDGED, None)
+    let tag = format!("wp584-c-linkage-{name}-{standard}");
+    migrate_at(standard, &tag, &main, &[("dep/dep.h", dep)], "", JUDGED, None)
+}
+
+/// The judge itself rejects the reader, by what changed.
+fn stopped_by_the_judge(run: &Run, name: &str) {
+    let left = unpublished(&run.summary, &run.patch, "/m.cpp");
+    assert!(!left.is_empty(), "{name}");
+    assert!(left.iter().all(|(why, _)| *why == "finding"), "{name}: {left:?}");
+    let c = control(&run.summary);
+    assert!(rows(c, "stopped_by_verify_alone").is_empty(), "{name}: {c:?}");
 }
 
 /// The default argument of the C function's other declaration comes into
 /// view with the move, so a `requires` in a template changes its answer.
-/// The program returned 4, and the image that verify does not accept 3.
+/// The program returned 4, and the image 3. The changed answer is a row of
+/// the template, and the judge refuses it (WP-609).
 #[test]
 fn wp584_a_changed_requires_answer_of_a_c_function_is_not_published() {
-    stopped_by_verify_alone(&c_linkage("wrong", 3), "c linkage");
+    for standard in ["c++20", "c++23"] {
+        let run = c_linkage("wrong", standard, 3);
+        stopped_by_the_judge(&run, "c linkage");
+        assert_eq!(judged_values(&run, standard), [Some(4), Some(3)], "{standard}");
+    }
+}
+
+/// The same without C linkage: 4 for 9.
+#[test]
+fn wp584_a_changed_requires_answer_is_not_published() {
+    for standard in ["c++20", "c++23"] {
+        let run = requires("wrong", standard, 4);
+        stopped_by_the_judge(&run, "requires");
+        assert_eq!(judged_values(&run, standard), [Some(9), Some(4)], "{standard}");
+    }
 }
 
 /// A STATED LIMIT, not wanted behaviour. This image is right, since both
-/// answers of the `requires` return 4. Verify sees the changed answer and
-/// not that nothing depends on it, so the control publishes nothing.
+/// answers of the `requires` return 4. The judge refuses the changed answer
+/// and does not see that nothing depends on it.
+#[test]
+fn wp584_limit_a_right_image_that_joins_a_c_function_is_not_published() {
+    for standard in ["c++20", "c++23"] {
+        let run = c_linkage("right", standard, 4);
+        stopped_by_the_judge(&run, "equal answers");
+        assert_eq!(judged_values(&run, standard), [Some(4), Some(4)], "{standard}");
+    }
+}
+
+/// A STATED LIMIT, not wanted behaviour. This image is right, since both
+/// answers of the `requires` return 9. The judge refuses the changed answer
+/// and does not see that nothing depends on it.
 #[test]
 fn wp584_limit_a_right_image_that_verify_does_not_accept_is_not_published() {
-    stopped_by_verify_alone(&c_linkage("right", 4), "equal answers");
+    for standard in ["c++20", "c++23"] {
+        let run = requires("right", standard, 9);
+        stopped_by_the_judge(&run, "equal answers");
+        assert_eq!(judged_values(&run, standard), [Some(9), Some(9)], "{standard}");
+    }
 }
 
 /// One overload is read-only and stays, so the set's other members cannot
@@ -444,7 +504,7 @@ fn lookup(name: &str, parts: &[&str], dep: &str, policy: &str) -> Run {
 fn wp584_a_kept_call_that_loses_its_overload_is_not_published() {
     // The generic one is read-only, so the first image parses.
     let run = lookup("read-only", &[CALL, LATER], GENERIC, STAY);
-    stopped_by_verify_alone(&run, "later overload");
+    stopped_by_the_judge(&run, "later overload");
 
     // With the generic one moved as well, the kept call names nothing.
     let run = lookup("later", &[GENERIC, CALL, LATER], "", STAY);
@@ -506,14 +566,11 @@ namespace depns { void consume(int); }
     assert_eq!(reader.get("accepted"), Some(&Value::Bool(true)));
 }
 
-/// A STATED LIMIT, not wanted behaviour. The string of a macro argument
-/// changes its spelling with the move. If the call that takes it depends on
-/// a template parameter, its conversion is only decided at instantiation, and
-/// verify does not accept the change. The ladder loop publishes with the old
-/// spelling and an alias for it. The twin's call does not depend on the
-/// parameter, and its string may change.
+/// The string of a macro argument changes its spelling with the move. That
+/// is accepted, also where the call that takes it depends on a template
+/// parameter and its conversion is only decided at instantiation (WP-526).
 #[test]
-fn wp584_limit_a_string_in_a_dependent_call_is_not_published() {
+fn wp584_a_string_in_a_dependent_call_changes_with_its_argument() {
     let main = |callee: &str| {
         format!(
             "namespace legacy {{ struct S {{ const char *p; S(const char *q) : p(q) {{}} }}; }}
@@ -525,19 +582,20 @@ int main() {{ return P<int>().run(); }}
 "
         )
     };
-    let run = |name: &str, callee: &str, mode| migrate(name, &main(callee), &[], "", mode, None);
-    let dependent = run("wp584-string-dependent", "hw<T>", JUDGED);
-    let left = unpublished(&dependent.summary, &dependent.patch, "/m.cpp");
-    assert!(left.iter().any(|(why, _)| *why == "finding"), "{left:?}");
-
-    let ladder = run("wp584-string-ladder", "hw<T>", &["--site-ladders"]);
-    assert_eq!(ladder.stop(), "refusal_free", "{:?}", ladder.summary);
-    assert!(ladder.patch.contains("using ::acme::S;"), "{}", ladder.patch);
-    assert!(!ladder.patch.contains("acme::S(\"123\")"), "{}", ladder.patch);
-
-    let twin = run("wp584-string-twin", "hw<int>", JUDGED);
-    assert_eq!(get_str(control(&twin.summary), "stop"), Some("published"));
-    assert!(twin.patch.contains("acme::S(\"123\")"), "{}", twin.patch);
+    for (callee, name) in [("hw<T>", "dependent"), ("hw<int>", "twin")] {
+        for (mode, options) in [("engine", JUDGED), ("ladders", LADDERS)] {
+            let tag = format!("wp584-string-{name}-{mode}");
+            let run = migrate(&tag, &main(callee), &[], "", options, None);
+            assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+            assert_eq!(run.code, i32::from(b'1'), "{tag}");
+            if mode == "engine" {
+                assert_eq!(get_str(control(&run.summary), "stop"), Some("published"));
+            }
+            let call = format!("{callee}(acme::S(\"123\"))");
+            assert!(run.patch.contains(&call), "{tag}: {}", run.patch);
+            assert!(!run.patch.contains("using ::acme::S;"), "{tag}: {}", run.patch);
+        }
+    }
 }
 
 /// STATED LIMITS. The macro body opens `legacy` for a helper, and its
@@ -585,5 +643,45 @@ int main() { return legacy::gr() - legacy::w(); }
         let (code, out, err) = run_slip_env(&verify, None);
         assert_ne!(code, 0, "{standard}: {out}\n{err}");
         assert!(out.contains("stale rule 0 direct 1"), "{standard}: {out}\n{err}");
+    }
+}
+
+/// KNOWN WRONG, not a wanted result: every mode publishes an image whose
+/// program returns 21 for 23. The function reads the characters of the string
+/// when the program runs, and the call depends on a template parameter. When
+/// a text that the program reads refuses the image (WP-664), the expectation
+/// turns round. In the control the value is a constant, and the engine and the
+/// ordinary mode refuse it. The ladders keep the old spelling for the string.
+#[test]
+fn wp584_limit_a_dependent_call_that_reads_a_string_changes_its_value() {
+    let main = |constant: &str, result: &str| {
+        format!(
+            "namespace legacy {{ struct S {{ const char *p; {constant} S(const char *q) : p(q) {{}} }}; }}
+{constant} int rep(const char *s, int) {{ int n = 0; while (s[n]) ++n; return n; }}
+#define ONE(x) rep(#x, x)
+template <class HE> {constant} int hw(legacy::S s) {{ return s.p[0]; }}
+template <class T> struct P {{ int run() {{ {result} }} }};
+int main() {{ return P<int>().run(); }}
+"
+        )
+    };
+    let call = "ONE(hw<T>(legacy::S(\"123\")))";
+    let read = main("", &format!("return {call};"));
+    let constant = main("constexpr", &format!("constexpr int k = {call}; return k;"));
+    for standard in ["c++17", "c++23"] {
+        for (mode, options) in [("ordinary", &[][..]), ("ladders", LADDERS), ("engine", JUDGED)] {
+            let run = |name: &str, main: &str| {
+                let tag = format!("wp584-string-{name}-{mode}-{standard}");
+                let (run, values) = migrate_values(standard, &tag, main, &[], "", options, None);
+                (run, values.map(|(code, _)| code))
+            };
+            let (wrong, values) = run("read", &read);
+            assert_eq!((wrong.stop(), values), ("refusal_free", [23, 21]), "{mode} {standard}");
+            let (control, values) = run("constant", &constant);
+            assert_eq!(values, [23, 23], "{mode} {standard}");
+            let kept = control.patch.is_empty() || control.patch.contains("using ::acme::S;");
+            assert!(kept, "{mode} {standard}: {}", control.patch);
+            assert_eq!(control.patch.is_empty(), mode != "ladders", "{mode} {standard}");
+        }
     }
 }
