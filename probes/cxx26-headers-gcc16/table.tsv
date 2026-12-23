@@ -1,0 +1,128 @@
+header	g++	verdict	causes
+(none)	accepts	verified	
+algorithm	accepts	not_verified	unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+any	accepts	not_verified	unsupported kiln/var-template-ctad-undeduced
+array	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+atomic	accepts	not_verified	unaccounted substitution/unaccounted; unsupported kiln/var-template-ctad-undeduced
+barrier	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+bit	accepts	not_verified	unsupported ExprKind/CXXReflectExpr
+bitset	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+cassert	accepts	verified	
+ccomplex	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+cctype	accepts	verified	
+cerrno	accepts	verified	
+cfenv	accepts	verified	
+cfloat	accepts	verified	
+charconv	accepts	not_verified	unsupported ExprKind/CXXReflectExpr
+chrono	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; undeclared_local; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+cinttypes	accepts	verified	
+ciso646	accepts	verified	
+climits	accepts	verified	
+clocale	accepts	verified	
+cmath	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+codecvt	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+compare	accepts	not_verified	unsupported ExprKind/CXXReflectExpr
+complex	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+complex.h	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+concepts	accepts	not_verified	unsupported ExprKind/CXXReflectExpr
+condition_variable	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+contracts	accepts	not_verified	unsupported ExprKind/CXXReflectExpr
+coroutine	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported ExprKind/CXXReflectExpr
+csetjmp	accepts	verified	
+csignal	accepts	verified	
+cstdalign	accepts	verified	
+cstdarg	accepts	verified	
+cstdbool	accepts	verified	
+cstddef	accepts	verified	
+cstdint	accepts	verified	
+cstdio	accepts	verified	
+cstdlib	accepts	verified	
+cstring	accepts	verified	
+ctgmath	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+ctime	accepts	verified	
+cuchar	accepts	verified	
+cwchar	accepts	verified	
+cwctype	accepts	verified	
+cxxabi.h	accepts	verified	
+debugging	accepts	verified	
+deque	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+exception	accepts	not_verified	unsupported ExprKind/CXXReflectExpr
+execution	accepts	not_verified	unaccounted spelling/profile; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+expected	accepts	not_verified	unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+fenv.h	accepts	verified	
+filesystem	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+flat_map	accepts	not_verified	unaccounted spelling/decltype; unaccounted spelling/profile; unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; undeclared_local; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+flat_set	accepts	not_verified	unaccounted spelling/profile; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+format	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+forward_list	accepts	not_verified	unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+fstream	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+functional	accepts	not_verified	unaccounted spelling/profile; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+future	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+generator	accepts	not_verified	unaccounted spelling/decltype; unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; undeclared_local; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+initializer_list	accepts	verified	
+inplace_vector	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+iomanip	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+ios	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+iosfwd	accepts	verified	
+iostream	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+istream	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+iterator	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+latch	accepts	not_verified	unaccounted substitution/unaccounted; unsupported kiln/var-template-ctad-undeduced
+limits	accepts	verified	
+list	accepts	not_verified	unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+locale	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+map	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+math.h	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+mdspan	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+memory	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+memory_resource	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+meta	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported ExprKind/CXXReflectExpr; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+mutex	accepts	not_verified	unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+new	accepts	verified	
+numbers	accepts	not_verified	unsupported ExprKind/CXXReflectExpr
+numeric	accepts	not_verified	unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+optional	accepts	not_verified	unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+ostream	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+print	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+queue	accepts	not_verified	unaccounted spelling/decltype; unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; undeclared_local; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+random	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+ranges	accepts	not_verified	unaccounted spelling/decltype; unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; undeclared_local; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+ratio	accepts	not_verified	unsupported ExprKind/CXXReflectExpr
+regex	accepts	not_verified	unaccounted spelling/decltype; unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; undeclared_local; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+scoped_allocator	accepts	not_verified	unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+semaphore	accepts	not_verified	unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported kiln/var-template-ctad-undeduced
+set	accepts	not_verified	unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+shared_mutex	accepts	not_verified	unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported ExprKind/CXXReflectExpr
+simd	accepts	rejected	simd_x86.h:855:26: function '__duplicate_each_bit' with deduced return type cannot be used before it is defined
+source_location	accepts	verified	
+span	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+spanstream	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+sstream	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+stack	accepts	not_verified	unaccounted spelling/decltype; unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; undeclared_local; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+stacktrace	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+stdatomic.h	accepts	not_verified	unaccounted substitution/unaccounted; unsupported kiln/var-template-ctad-undeduced
+stdbit.h	accepts	not_verified	unsupported ExprKind/CXXReflectExpr
+stdckdint.h	accepts	not_verified	unsupported ExprKind/CXXReflectExpr
+stdexcept	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+stdfloat	accepts	verified	
+stdlib.h	accepts	verified	
+stop_token	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+streambuf	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+string	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+string_view	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+syncstream	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+system_error	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+text_encoding	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+tgmath.h	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+thread	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+tuple	accepts	not_verified	unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+type_traits	accepts	not_verified	unsupported ExprKind/CXXReflectExpr
+typeindex	accepts	not_verified	unsupported ExprKind/CXXReflectExpr
+typeinfo	accepts	verified	
+unordered_map	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+unordered_set	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+utility	accepts	not_verified	unsupported kiln/var-template-ctad-undeduced
+valarray	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+variant	accepts	not_verified	unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+vector	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+version	accepts	verified	
