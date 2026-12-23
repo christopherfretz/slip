@@ -300,7 +300,10 @@ fn wp571_a_using_enum_in_a_template_holds_back_the_image() {
 
 /// What a run does today, not what it should do. Verify has no account of a
 /// lambda in a `static_assert` at namespace scope (`unsupported
-/// local/closure-owner`), at C++17 already.
+/// local/closure-owner`), at C++17 already. The row is equal before and after,
+/// `b.cpp` has no edit, and the whole image is withheld. WP-643 is to let
+/// verify read the unit; WP-616 is to stop a row that is equal before and
+/// after from withholding a run.
 #[test]
 fn wp571_a_lambda_in_a_static_assert_holds_back_the_image() {
     let other = "static_assert([] { return 4; }() == 4);\n";

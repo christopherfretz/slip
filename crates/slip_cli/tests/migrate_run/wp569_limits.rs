@@ -101,6 +101,8 @@ fn wp569_a_name_in_a_class_head_keeps_its_whole_file_in_the_ladders() {
 /// local/closure-owner`, equal before and after), and a ladder run publishes
 /// only what verify accepts for every reader (WP-571). Before that rule it
 /// published a right image with both functions moved, as `not_verified`.
+/// WP-643 is to let verify read the unit; WP-616 is to stop a row that is
+/// equal before and after from withholding a run.
 #[test]
 fn wp569_ladder_limit_the_file_of_an_explicitly_instantiated_function() {
     let body = format!(
@@ -116,7 +118,8 @@ fn wp569_ladder_limit_the_file_of_an_explicitly_instantiated_function() {
 /// lambda of its `static_assert` nothing is published: verify accepts neither of the files
 /// that include it (`unsupported local/closure-owner`, equal before and after),
 /// though the run edits neither (WP-571). Before that rule the third file's
-/// function moved here too, in a right image.
+/// function moved here too, in a right image. WP-643 and WP-616 are to treat
+/// it, as in the test above.
 #[test]
 fn wp569_ladder_limit_the_files_that_include_a_refused_name() {
     for (tag, value) in [("header-name", "DEPK()"), ("header-lambda", LAMBDA)] {

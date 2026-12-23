@@ -824,7 +824,8 @@ fn ladders_in_both_forms(tag: &str, body: &str, policy: &str, lines: &[&str]) ->
 /// compiles and returns the same value, but the run's declaration still says
 /// `make` stays, so verify reports a stale row for it (`kept_via`). `make` is a
 /// mover of the plan, so the row refutes it (WP-571): it is pinned, the other
-/// lines stay as they were, and image and declaration agree. Without WP-571 the
+/// lines stay as they were, and image and declaration agree. The pin's cause
+/// reads `split` although nothing is split; that name is part of the limit. Without WP-571 the
 /// run published `make` moved, and `slip verify` of that image with that
 /// declaration was `not_verified`. `name` is the function's name; that of the
 /// variable has no `()`.
