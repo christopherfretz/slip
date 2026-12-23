@@ -48,11 +48,64 @@ In each of the six, the first of four requirements fails and has its row. The
 other three (`!=`, `==`, `!=`) are the whole charge, and the two aliases that
 the check delegates to are certified.
 
+## What may count as "after the stop"
+
+**Later requirements: yes. The rest of the failing requirement: no.** Both
+compilers go on inside a failing requirement in some forms, and what they
+instantiate there changes a value while every row before it is equal.
+
+`before.cpp` is a source and `after.cpp` is what a migration of namespace
+`legacy` to `acme` makes of it. `dep.h` is not moved. The check is unsatisfied
+in all images. `hit` finds `acme::hit(const K<int> &)` only after the move, and
+looking at that candidate instantiates `K<int>`, which defines a friend.
+
+| exit value, C++20 and C++23 | requirement | clang++ 19 | g++ 13, g++ 14 |
+|---|---|---|---|
+| `rest-gcc/` | `T::nope + hit(t);` | 7, 7 | 7, **50** |
+| `rest-clang/` | `{ T::nope } -> Is<decltype(hit(t))>;` | 7, **50** | 7, 7 |
+
+The records are the same in both images and at levels 19 and 22: a row for
+`nope`, and silent charges for `hit` and `+`. The front end does not
+instantiate `K<int>` in either program. In the second one it differs from
+clang++ 19, which it follows at that level.
+
+If `hit` counted as "after the stop" here, `cert` would be 1 in both images,
+the rows would be equal, and a wrong image would be accepted.
+
+### What was tried
+
+`N` is `T::nope`, `H` is `hit(t)`. Two observers (the friend above, and a
+static data member whose dynamic initializer runs earlier), C++20 and C++23,
+clang++ 19, g++ 13, g++ 14; the same result with both observers and both
+standards. Records at levels 19 and 22.
+
+| what differs after the stop | value changes with |
+|---|---|
+| a later requirement: ten first failures (operator, call, type, static member, member, nested, nested concept, return type, `noexcept`, `&N`), each followed by `H` in a simple, compound, `noexcept`, type, nested and inner `requires` requirement | none |
+| a later requirement in the first or second disjunct, or in both | none |
+| the second operand of `&&` between constraints, inside a nested requirement, or in an atomic constraint of type `bool` | none |
+| a parameter, or the body, after a parameter whose type fails | none |
+| later template arguments: `Tys<typename N, decltype(H)>`, `Tys<decltype(N), decltype(H)>`, `In<N, sizeof(H)>`; `Any(N, H)` | none |
+| the other operand: `N + H`, `(t == t) + H`, `nope(t) + H`, `N == H`, `N, H`, `N && H`, `N \|\| H`, `N = H`, `N[H]`, `t.nope[H]`, `N ? H : 0`, `true ? N : H`, `sizeof(N) + sizeof(H)` | g++ |
+| a later argument: `fv(N, H)`, `fv(t == t, H)`, `fv(nope(t), H)`, `nope(N, H)`, `Any{N, H}` | g++ |
+| the arguments of a callee that fails: `N(H)`, `t.nope(H)`, `(&t)->nope(H)`, `fv<typename N>(H)` | g++ |
+| the operand of a cast or `new` whose type fails | g++ |
+| `decltype(N, H)` as a template argument | g++ |
+| an atomic constraint `(N + sizeof(hit(T{})) == 77)` without a requires-expression | g++ |
+| the return-type constraint after an expression, or a `noexcept`, that fails | clang++ |
+
+Clang 20 to 22 were not run.
+
+An entry that needs the failed operand itself, such as the `&` of `&T::nope`
+or the `+` above, has nothing to look up with. It can count as after the stop, if the
+record says so for that reason and not for its position.
+
+In the six checks of `library-keys.txt` every silent charge is a later requirement.
+
 ## What `cert=1` then means
 
-Every entry has a row, or lies after a recorded stop. "After the stop" covers
-the later requirements and the rest of the failing one, such as the `&` of
-`&T::nope`. An entry without a row for any other reason stays charged.
+Every entry has a row, or is a requirement after a recorded stop, or needs an
+operand that failed. An entry without a row for any other reason stays charged.
 
 The failing row, with its routes, is the evidence for the stop, so a comparison
 of two images has to keep it.

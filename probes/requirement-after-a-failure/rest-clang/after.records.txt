@@ -1,0 +1,23 @@
+dep.h:2:20-2:23  type  'Tag' -> Tag@dep.h:1:8 in=(anonymous)@dep.h:2:23 routes=ord(::->Tag@dep.h:1:8)
+dep.h:3:57-3:60  type  'Tag' -> Tag@dep.h:1:8 in=(anonymous)@dep.h:3:60 routes=ord(::->Tag@dep.h:1:8)
+dep.h:4:32-4:33  template  'K' -> K@dep.h:3:27 in=(anonymous)@dep.h:4:40 routes=ord(::->K@dep.h:3:27)
+dep.h:6:42-6:43  type  'T' -> T@dep.h:6:17 in=C@dep.h:6:28
+dep.h:6:51-6:52  nns  'T' -> T@dep.h:6:17 in=C@dep.h:6:28
+dep.h:6:54-6:58  expr  'nope' -> (dependent) q=dep.h:6:51 in=C@dep.h:6:28 dep-lookup=type-member
+dep.h:6:54-6:58  expr  'nope' -> (unresolved) key=sat:C@dep.h:6:28<acme::E> unsatisfied
+dep.h:6:76-6:79  expr  'hit' -> (dependent) in=C@dep.h:6:28 held def=0+adl
+dep.h:6:80-6:81  expr  't' -> t@dep.h:6:44 in=C@dep.h:6:28
+dep.h:6:64-6:66  concept  'Is' -> Is@dep.h:5:37 in=C@dep.h:6:28 routes=ord(::->Is@dep.h:5:37)
+3:18-3:22  nns  'acme' -> acme@dep.h:4:11 in=static_assert@3:1 routes=ord(::->acme@2:11)
+3:24-3:25  type  'E' -> acme::E@2:25 q=3:18 in=static_assert@3:1 routes=qual(acme@dep.h:4:11->acme::E@2:25)
+3:16-3:17  concept  'C' -> C@dep.h:6:28 in=static_assert@3:1 routes=ord(::->C@dep.h:6:28)
+4:10-4:30  expr  '__builtin_constant_p' -> __builtin_constant_p@4:10 in=seen@4:5 how=builtin routes=none
+4:31-4:35  expr  'flag' -> flag@dep.h:2:15 in=seen@4:5 how=both adl-ns=:: adl-cls=Tag@dep.h:1:8 adl-bring=::<-Tag@dep.h:1:8 routes=ord(::->flag@dep.h:2:15),adl-ns(::->flag@dep.h:2:15)
+4:36-4:39  type  'Tag' -> Tag@dep.h:1:8 in=seen@4:5 routes=ord(::->Tag@dep.h:1:8)
+5:28-5:32  expr  'seen' -> seen@4:5 in=main@5:5 routes=ord(::->seen@4:5)
+keys  key=sat:C@dep.h:6:28<acme::E> rows=1 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C@dep.h:6:28<acme::E> place=written:concept@3:16
+keys  key=sat:C@dep.h:6:28<acme::E> root[0]=requires (acme::E t) { }
+keys  key=sat:C@dep.h:6:28<acme::E> unaccounted-silent=dep.h:6:76 expr 'hit'
+token-less  4:30  builtin-conversion -> (builtin) in=seen@4:5 how=builtin
+token-less  5:34  builtin-conversion -> (builtin) in=main@5:5 how=builtin
