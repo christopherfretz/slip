@@ -1,0 +1,6 @@
+program                 clang  gcc   verify    migrate run  with --site-ladders  engine
+----------------------  -----  ----  --------  -----------  -------------------  --------
+friend_twice            7->7   7->7  refused   publishes    publishes            rejected
+friend_twice_not_named  7->7   7->7  refused   publishes    publishes            rejected
+friend_once             7->7   7->7  accepted  publishes    publishes            publishes
+friend_declared_only    7->7   7->7  accepted  publishes    publishes            publishes
