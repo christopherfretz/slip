@@ -1624,124 +1624,14 @@ impl<'a, 'u> OpWalker<'a, 'u> {
 
     fn push_expr_children(&mut self, e: ExprId) {
         let ast = self.ast;
-        let ex = &ast.exprs;
         let mark = self.work.len();
-        // Type-carrying expressions (`sizeof(T)`, explicit casts, `new T`,
-        // `typeid(T)`): include any expressions written inside the type.
-        let n = ex.get(e);
-        let kind = n.kind();
-        if kind.is_explicit_cast() {
-            self.type_exprs.clear();
-            ast.types.written_exprs(n.ty(), &mut self.type_exprs);
-            for &te in &self.type_exprs {
-                self.work.push(WorkItem::Expr(te));
-            }
-        } else if matches!(kind, ExprKind::UnaryExprOrTypeTraitExpr | ExprKind::CXXTypeidExpr)
-            && n.has(ExprFlags::ARG_IS_TYPE)
-            && let Some(t) = QualType::from_raw(n.a())
-        {
-            self.type_exprs.clear();
-            ast.types.written_exprs(t, &mut self.type_exprs);
-            for &te in &self.type_exprs {
-                self.work.push(WorkItem::Expr(te));
-            }
-        } else if matches!(
-            kind,
-            ExprKind::CXXUnresolvedConstructExpr
-                | ExprKind::CXXTemporaryObjectExpr
-                | ExprKind::CXXScalarValueInitExpr
-        ) {
-            // WP-191 fix round 3 MF-1: `T<(N ^ 1)>{}`, `T<sizeof(a == a)>()`.
-            let t = if kind == ExprKind::CXXUnresolvedConstructExpr {
-                ex.unresolved_construct_type(e)
-            } else {
-                n.ty()
-            };
-            self.type_exprs.clear();
-            ast.types.written_exprs(t, &mut self.type_exprs);
-            for &te in &self.type_exprs {
-                self.work.push(WorkItem::Expr(te));
-            }
-        } else if kind == ExprKind::CXXNewExpr {
-            let extra = ex.new_extra(e);
-            self.type_exprs.clear();
-            ast.types.written_exprs(extra.allocated_ty, &mut self.type_exprs);
-            for &te in &self.type_exprs {
-                self.work.push(WorkItem::Expr(te));
-            }
-        }
-        self.push_name_written_exprs(e, kind);
         self.kids.clear();
-        ex.children_into(e, &ast.lists, &mut self.kids);
+        expr_type_exprs(ast, e, &mut self.kids);
+        ast.exprs.children_into(e, &ast.lists, &mut self.kids);
         for &c in &self.kids {
             self.work.push(WorkItem::Expr(c));
         }
         self.work[mark..].reverse();
-    }
-
-    /// WP-191 fix round 3 MF-1: the expressions written in a name
-    /// expression's nested-name-specifier and explicit template arguments
-    /// (`same<decltype(a == a), bool>`, `g<sizeof(a == a)>()`,
-    /// `I<(N / 2)>::value`), in a concept-id's arguments (`C<decltype(a +
-    /// a)>`) and in a type trait's type operands. `ExprArena::children`
-    /// holds none of them.
-    fn push_name_written_exprs(&mut self, e: ExprId, kind: ExprKind) {
-        let ast = self.ast;
-        let ex = &ast.exprs;
-        let (qualifier, args) = match kind {
-            ExprKind::DeclRefExpr => {
-                ex.decl_ref_extra(e).map_or((None, None), |x| (x.qualifier, x.template_args))
-            }
-            ExprKind::MemberExpr | ExprKind::CXXDependentScopeMemberExpr => {
-                ast.member_access_name(e).map_or((None, None), |x| (x.qualifier, x.template_args))
-            }
-            ExprKind::UnresolvedLookupExpr => {
-                (ast.templates.expr_nns.get(e).copied(), ast.templates.expr_targs.get(e).copied())
-            }
-            // The qualifier of a `DependentScopeDeclRefExpr` is its `a`.
-            ExprKind::DependentScopeDeclRefExpr => {
-                (NnsId::from_raw(ex.get(e).a()), ast.templates.expr_targs.get(e).copied())
-            }
-            ExprKind::ConceptSpecializationExpr => {
-                (ast.templates.expr_nns.get(e).copied(), ex.concept_spec_args(e))
-            }
-            ExprKind::TypeTraitExpr => {
-                self.type_exprs.clear();
-                for t in ast.lists.iter::<QualType>(ex.type_trait_args(e)) {
-                    ast.types.written_exprs(t, &mut self.type_exprs);
-                }
-                for &te in &self.type_exprs {
-                    self.work.push(WorkItem::Expr(te));
-                }
-                return;
-            }
-            _ => return,
-        };
-        self.type_exprs.clear();
-        let mut nns = qualifier;
-        for _ in 0..512 {
-            let Some(n) = nns else { break };
-            nns = match ast.types.nns_view(n) {
-                Nns::Type { prefix, ty, .. } => {
-                    ast.types.written_exprs(ty, &mut self.type_exprs);
-                    prefix
-                }
-                Nns::Splice(x) => {
-                    self.type_exprs.push(x);
-                    None
-                }
-                Nns::Namespace { prefix, .. }
-                | Nns::NamespaceAlias { prefix, .. }
-                | Nns::Identifier { prefix, .. } => prefix,
-                Nns::Global => None,
-            };
-        }
-        if let Some(l) = args {
-            ast.types.written_arg_exprs(l, &mut self.type_exprs);
-        }
-        for &te in &self.type_exprs {
-            self.work.push(WorkItem::Expr(te));
-        }
     }
 
     // -----------------------------------------------------------------------
@@ -2988,6 +2878,96 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             return Loc::from_raw(loc.to_raw() + len);
         }
         self.unit.token_end(loc).unwrap_or(loc)
+    }
+}
+
+/// Appends to `out` the expressions written in the types and the name of `e`,
+/// which `ExprArena::children` does not hold.
+pub fn expr_type_exprs(ast: &Ast, e: ExprId, out: &mut Vec<ExprId>) {
+    let ex = &ast.exprs;
+    // Type-carrying expressions (`sizeof(T)`, explicit casts, `new T`,
+    // `typeid(T)`): include any expressions written inside the type.
+    let n = ex.get(e);
+    let kind = n.kind();
+    if kind.is_explicit_cast() {
+        ast.types.written_exprs(n.ty(), out);
+    } else if matches!(kind, ExprKind::UnaryExprOrTypeTraitExpr | ExprKind::CXXTypeidExpr)
+        && n.has(ExprFlags::ARG_IS_TYPE)
+        && let Some(t) = QualType::from_raw(n.a())
+    {
+        ast.types.written_exprs(t, out);
+    } else if matches!(
+        kind,
+        ExprKind::CXXUnresolvedConstructExpr
+            | ExprKind::CXXTemporaryObjectExpr
+            | ExprKind::CXXScalarValueInitExpr
+    ) {
+        // WP-191 fix round 3 MF-1: `T<(N ^ 1)>{}`, `T<sizeof(a == a)>()`.
+        let t = if kind == ExprKind::CXXUnresolvedConstructExpr {
+            ex.unresolved_construct_type(e)
+        } else {
+            n.ty()
+        };
+        ast.types.written_exprs(t, out);
+    } else if kind == ExprKind::CXXNewExpr {
+        ast.types.written_exprs(ex.new_extra(e).allocated_ty, out);
+    }
+    name_written_exprs(ast, e, kind, out);
+}
+
+/// WP-191 fix round 3 MF-1: the expressions written in a name
+/// expression's nested-name-specifier and explicit template arguments
+/// (`same<decltype(a == a), bool>`, `g<sizeof(a == a)>()`,
+/// `I<(N / 2)>::value`), in a concept-id's arguments (`C<decltype(a +
+/// a)>`) and in a type trait's type operands. `ExprArena::children`
+/// holds none of them.
+fn name_written_exprs(ast: &Ast, e: ExprId, kind: ExprKind, out: &mut Vec<ExprId>) {
+    let ex = &ast.exprs;
+    let (qualifier, args) = match kind {
+        ExprKind::DeclRefExpr => {
+            ex.decl_ref_extra(e).map_or((None, None), |x| (x.qualifier, x.template_args))
+        }
+        ExprKind::MemberExpr | ExprKind::CXXDependentScopeMemberExpr => {
+            ast.member_access_name(e).map_or((None, None), |x| (x.qualifier, x.template_args))
+        }
+        ExprKind::UnresolvedLookupExpr => {
+            (ast.templates.expr_nns.get(e).copied(), ast.templates.expr_targs.get(e).copied())
+        }
+        // The qualifier of a `DependentScopeDeclRefExpr` is its `a`.
+        ExprKind::DependentScopeDeclRefExpr => {
+            (NnsId::from_raw(ex.get(e).a()), ast.templates.expr_targs.get(e).copied())
+        }
+        ExprKind::ConceptSpecializationExpr => {
+            (ast.templates.expr_nns.get(e).copied(), ex.concept_spec_args(e))
+        }
+        ExprKind::TypeTraitExpr => {
+            for t in ast.lists.iter::<QualType>(ex.type_trait_args(e)) {
+                ast.types.written_exprs(t, out);
+            }
+            return;
+        }
+        _ => return,
+    };
+    let mut nns = qualifier;
+    for _ in 0..512 {
+        let Some(n) = nns else { break };
+        nns = match ast.types.nns_view(n) {
+            Nns::Type { prefix, ty, .. } => {
+                ast.types.written_exprs(ty, out);
+                prefix
+            }
+            Nns::Splice(x) => {
+                out.push(x);
+                None
+            }
+            Nns::Namespace { prefix, .. }
+            | Nns::NamespaceAlias { prefix, .. }
+            | Nns::Identifier { prefix, .. } => prefix,
+            Nns::Global => None,
+        };
+    }
+    if let Some(l) = args {
+        ast.types.written_arg_exprs(l, out);
     }
 }
 
