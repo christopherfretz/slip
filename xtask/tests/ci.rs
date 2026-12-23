@@ -6085,6 +6085,42 @@ fn wp281_clippy_refuses_a_dev_override_that_hides_a_lint() {
     assert!(!err.contains("clippy::clone_on_copy"), "{out}\n{err}");
 }
 
+/// WP-653: with a real build. The gate takes `slip_model` at opt-level 3 only,
+/// and still refuses it without one of the two compiler checks.
+#[test]
+fn wp653_gate_takes_slip_model_at_opt_level_3_only() {
+    let fixture = wp281_profile_fixture("wp653-slip-model");
+    fixture.write(
+        "slip_model/Cargo.toml",
+        "[package]\nname = \"slip_model\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    );
+    fixture.write("slip_model/src/lib.rs", "#[test]\nfn model_test() {}\n");
+    let workspace = WP281_MANIFEST
+        .replace("\"slip_cli\"]", "\"slip_cli\", \"slip_model\"]")
+        .replace("[\"profile_fixture\"]", "[\"profile_fixture\", \"slip_model\"]");
+    for (settings, required) in [
+        ("opt-level = 3", None),
+        ("", Some("opt_level=3")),
+        ("opt-level = 2", Some("opt_level=3")),
+        ("opt-level = 3\ndebug-assertions = false", Some("debug_assertions=true")),
+        ("opt-level = 3\noverflow-checks = false", Some("overflow_checks=true")),
+    ] {
+        fixture.write(
+            "Cargo.toml",
+            &format!("{workspace}\n[profile.dev.package.slip_model]\n{settings}\n"),
+        );
+        let (ok, out) = wp281_run_gate(&fixture, "test", Path::new(env!("CARGO_BIN_EXE_xtask")));
+        match required {
+            None => assert!(ok && out.contains("test model_test ... ok"), "{out}"),
+            Some(need) => assert!(
+                !ok && out.contains("workspace crate `slip_model`")
+                    && out.contains(&format!("Required: {need}")),
+                "{settings}: {out}"
+            ),
+        }
+    }
+}
+
 #[test]
 fn wp281_gate_pins_the_profile_against_package_overrides() {
     let fixture = wp281_profile_fixture("wp281-package-overrides");
