@@ -946,8 +946,10 @@ fn signature(w: &mut Walk<'_>, d: DeclId, params: bool, out: &mut Vec<Op>) {
                 scan_nns(w, q, out, 0);
             }
         }
-        // `using enum Q<sizeof(make(x))>::E;`: Kiln keeps the enumeration
-        // only; the qualifier's names are the ledger's (L3, L4).
+        // `using enum Q<sizeof(make(x))>::E;`: the qualifier
+        // (`Ast::decl_qualifier`) is read into the own-spelling list
+        // (`own_spelling::using_enum`), not here; its names are the
+        // ledger's (L3, L4).
         DeclKind::UsingEnum => {}
         // A template's head and pattern are read below; a parameter's by
         // its template's head ([`head`]).

@@ -66,9 +66,11 @@ fn value(root: &Path, standard: &str, name: &str, vfs: bool) -> i32 {
     proc::program(program).status().unwrap().code().unwrap()
 }
 
-/// Whether the run publishes an edit; the program returns 7 either way.
+/// Whether the run under `policy` publishes an edit; the program returns 7
+/// either way.
 fn publishes(
     tag: &str,
+    policy: &str,
     stays: &str,
     user: &str,
     dependency: bool,
@@ -85,7 +87,7 @@ fn publishes(
         (format!("{stays}{user}"), None)
     };
     let additional: Vec<_> = dep.into_iter().collect();
-    let summary = run_with_standard(&root, limit, &source, "", &additional, options, standard);
+    let summary = run_with_standard(&root, limit, &source, policy, &additional, options, standard);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert_eq!(value(&root, standard, "pre", false), 7, "{tag}");
     assert_eq!(value(&root, standard, "post", true), 7, "{tag} {standard}: {summary:?}\n{patch}");
@@ -102,9 +104,12 @@ fn check(tag: &str) {
     let twin = format!("{tag}-rooted");
     for dependency in [false, true] {
         for standard in ["c++20", "c++23"] {
-            assert!(!publishes(tag, stays, user, dependency, false, standard), "{tag} {standard}");
             assert!(
-                publishes(&twin, stays, &rooted, dependency, false, standard),
+                !publishes(tag, "", stays, user, dependency, false, standard),
+                "{tag} {standard}"
+            );
+            assert!(
+                publishes(&twin, "", stays, &rooted, dependency, false, standard),
                 "{twin} {standard}"
             );
         }
@@ -136,41 +141,136 @@ fn a_using_enum_through_the_destinations_class_is_not_published() {
     check("class");
 }
 
-/// A named loss, WP-620: `user`, whose `using enum` names the enumeration
-/// through an alias that is moved too, stays, although an image that leaves
-/// only the alias is right and verifies (`verify`'s
+/// A named loss, WP-620: `user` stays with the declaration `keeps`, through
+/// which it names the enumeration or calls. An image that leaves only that
+/// declaration is right and verifies (`verify`'s
 /// `using_enum::an_image_that_leaves_only_the_alias_verifies`). In the image
-/// that moves both, each has a definite row, so both are pinned. The cure is
-/// WP-626: a user is pinned together with the alias that caused its row.
-fn stays_with_its_alias(tag: &str, dep: &str, user: &str, ladders: &[bool]) {
+/// that moves both, each has a definite row, so both are pinned; main did not
+/// read the `using enum` and pinned the declaration alone. With `keeps` in the
+/// policy the user moves here too: the pin of the user is all that is lost.
+/// The cure is WP-626: a user is not pinned together with the declaration that
+/// caused its row.
+///
+/// `modes` are the ones asked, with site ladders or not.
+fn stays_with(tag: &str, dep: &str, user: &str, keeps: &[&str], modes: &[bool]) {
     let user = format!("{user}{MAIN}");
-    for &ladders in ladders {
-        for standard in ["c++20", "c++23"] {
-            assert!(!publishes(tag, dep, &user, true, ladders, standard), "{tag} {standard}");
+    let policy = format!("stay legacy::{}\n", keeps.join("\nstay legacy::"));
+    for standard in ["c++20", "c++23"] {
+        for &ladders in modes {
+            assert!(!publishes(tag, "", dep, &user, true, ladders, standard), "{tag} {standard}");
         }
+        let twin = format!("{tag}-kept");
+        assert!(publishes(&twin, &policy, dep, &user, true, true, standard), "{twin} {standard}");
+    }
+}
+
+/// `legacy` holds `declaration` and a template whose `using enum` names the
+/// enumeration as `name`, through it.
+fn through(declaration: &str, name: &str) -> String {
+    format!(
+        "enum class E {{ a = 7 }};\nstruct B {{ enum class E {{ a = 7 }}; }};\n\
+         namespace legacy {{ {declaration} \
+         template <class T> int k() {{ using enum {name}; return int(a); }} }}\n"
+    )
+}
+
+/// The destination has each enumeration of [`through`].
+const TAKEN: &str =
+    "namespace acme { enum class E { a = 50 }; struct B { enum class E { a = 50 }; }; }\n";
+
+#[test]
+fn a_using_enum_through_a_moved_alias_stays_with_it() {
+    for (tag, declaration, name, keeps) in [
+        ("alias", "using A = E;", "A", &["A"][..]),
+        ("typedef", "typedef E A;", "A", &["A"]),
+        ("alias-of-alias", "using A = E; using A2 = A;", "A2", &["A", "A2"]),
+    ] {
+        stays_with(tag, TAKEN, &through(declaration, name), keeps, &[false, true]);
     }
 }
 
 #[test]
-fn a_using_enum_through_a_moved_namespace_alias_stays_with_it() {
-    stays_with_its_alias(
-        "namespace-alias",
+fn a_using_enum_through_a_moved_derived_class_stays_with_it() {
+    let user = through("struct W : B {};", "W::E");
+    stays_with("derived-class", TAKEN, &user, &["W"], &[false, true]);
+}
+
+#[test]
+fn a_using_enum_through_a_moved_using_declaration_stays_with_it() {
+    stays_with(
+        "using-declaration",
         "namespace acme { namespace q { enum class E { a = 50 }; } }\n",
         "namespace q { enum class E { a = 7 }; }\n\
-         namespace legacy { namespace al = q; \
-         template <class T> int k() { using enum al::E; return int(a); } }\n",
+         namespace legacy { using q::E; \
+         template <class T> int k() { using enum E; return int(a); } }\n",
+        &["E"],
         &[false, true],
     );
 }
 
 #[test]
-fn a_using_enum_through_a_moved_member_alias_stays_with_it() {
-    stays_with_its_alias(
-        "member-alias",
-        "namespace acme { enum class E { a = 50 }; }\n",
-        "enum class E { a = 7 };\n\
-         namespace legacy { struct H { using A = E; }; \
-         template <class T> int k() { using enum H::A; return int(a); } }\n",
-        &[true],
+fn a_using_enum_through_a_moved_namespace_alias_stays_with_it() {
+    stays_with(
+        "namespace-alias",
+        "namespace acme { namespace q { enum class E { a = 50 }; } }\n",
+        "namespace q { enum class E { a = 7 }; }\n\
+         namespace legacy { namespace al = q; \
+         template <class T> int k() { using enum al::E; return int(a); } }\n",
+        &["al"],
+        &[false, true],
     );
+}
+
+/// In ordinary mode main publishes nothing either.
+#[test]
+fn a_using_enum_through_a_moved_member_alias_stays_with_it() {
+    for (tag, declaration, name) in [
+        ("member-alias", "struct H { using A = E; };", "H::A"),
+        ("template-member-alias", "template <class T> struct H { using A = E; };", "H<int>::A"),
+    ] {
+        stays_with(tag, TAKEN, &through(declaration, name), &["H"], &[true]);
+    }
+}
+
+/// The call finds the destination's `pick` when both `pick` and the user
+/// move. No alias: the enumeration moves too. In ordinary mode main publishes
+/// an image that returns 50, so nothing is lost there. Without the
+/// `using enum` main publishes nothing in either mode, as here.
+#[test]
+fn a_user_whose_call_takes_an_enumerator_stays_with_the_function() {
+    let dep = "namespace acme { template <class T> int pick(T, int) { return 50; } }\n";
+    let user = |call: &str| {
+        format!(
+            "namespace legacy {{ enum class E {{ a = 7 }}; \
+             template <class T> int pick(T, long) {{ return 7; }} \
+             template <class T> int k() {{ {call} }} }}\n"
+        )
+    };
+    stays_with("call", dep, &user("using enum E; return pick(a, 0);"), &["pick"], &[false, true]);
+    stays_with("call-named", dep, &user("return pick(E::a, 0);"), &["pick"], &[false, true]);
+}
+
+/// KNOWN WRONG, not a wanted result: the lambda is in an alias template, so
+/// neither it nor its `using enum` has a definite row (`local/closure-owner`,
+/// `operands/dependent-body`), and an ordinary run publishes the image that
+/// finds the destination's enumeration. `return int(E::a);` in its place is
+/// published as wrong, here and on main. With site ladders nothing is
+/// published. The owner is WP-611.
+#[test]
+fn known_wrong_a_using_enum_in_a_lambda_of_an_alias_template_is_published() {
+    let dep = "namespace acme { enum class E { a = 50 }; }\n";
+    for (tag, body) in [("using", "using enum E; return int(a);"), ("named", "return int(E::a);")] {
+        let source = format!(
+            "#include \"dep/d.h\"\nenum class E {{ a = 7 }};\n\
+             namespace legacy {{ template <class T> using X = decltype([] {{ {body} }}); \
+             template <class T> int k() {{ return X<T>()(); }} }}\n{MAIN}"
+        );
+        for standard in ["c++20", "c++23"] {
+            let root = test_root(&format!("using-enum-lambda-alias-{tag}-{standard}"));
+            run_with_standard(&root, "", &source, "", &[("dep/d.h", dep)], &[], standard);
+            let values =
+                [("pre", false), ("post", true)].map(|(n, v)| value(&root, standard, n, v));
+            assert_eq!(values, [7, 50], "{tag} {standard}");
+        }
+    }
 }

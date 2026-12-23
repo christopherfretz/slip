@@ -3355,6 +3355,9 @@ mod wp553_changed;
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 
+#[path = "migrate_run/lost_calls.rs"]
+mod lost_calls;
+
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {
     let last = rounds_of(summary).last()?;

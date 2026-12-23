@@ -710,7 +710,7 @@ struct S {
     // 1. Dependent type / template-id with no expression:
     using R1 = typename T::type;
     using R2 = typename T::template X<U>;
-    // 2. using enum (WP-041 rule 11, spelling/using-enum):
+    // 2. using enum (WP-041 rule 11, its qualifier read since WP-620):
     void f_using_enum() { using enum B::E; (void)a; }
     // 3. Qualified pseudo-destructor (WP-041 rule 11):
     using I = int;
