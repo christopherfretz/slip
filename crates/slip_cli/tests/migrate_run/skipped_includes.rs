@@ -656,11 +656,11 @@ fn a_header_that_is_not_found_counts_by_the_owned_files_of_its_name() {
 }
 
 // The toolchain's own headers skip such names too: `<config.h>` in
-// libstdc++'s `gthr-default.h`, which `<mutex>` brings in. It asks for a file
+// libstdc++'s `gthr-default.h`, which this header reads. It asks for a file
 // of the toolchain's build, not for the owned one.
 #[test]
 fn a_header_of_the_toolchain_does_not_ask_for_an_owned_file() {
-    let main = "#include <mutex>\n#include \"own/own.h\"\n#include \"dep/dep.h\"\n\
+    let main = "#include <ext/atomicity.h>\n#include \"own/own.h\"\n#include \"dep/dep.h\"\n\
                 int main() { return dep::twice(legacy::size(1)); }\n";
     header_library("").with("code/m.cpp", main).with("code/own/config.h", "").published(
         "toolchain",
