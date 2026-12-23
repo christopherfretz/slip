@@ -221,9 +221,10 @@ fn refused(summary: &Value, mode: &str) -> usize {
         }
         for row in list(round, &["site_ladders", "blame"]) {
             for row in list(&row, &["refutations"]) {
-                let after = get_field(&row, "evidence").and_then(|e| get_field(e, "post")).unwrap();
-                assert_eq!(get_str(after, "what"), cause, "{row:?}");
-                readers.insert(get_str(&row, "reader").unwrap().to_owned());
+                let after = get_field(&row, "evidence").and_then(|e| get_field(e, "post"));
+                if after.is_some_and(|after| get_str(after, "what") == cause) {
+                    readers.insert(get_str(&row, "reader").unwrap().to_owned());
+                }
             }
         }
     }
@@ -270,45 +271,105 @@ template <class T> struct Inj { friend constexpr int flag(Tag) { return 1; } };
 ";
     let reader = "#include \"dep/inj.h\"\nint z = sizeof(Inj<int>);\n";
     let main = "int b(); int main() { return 6 + b(); }\n";
-    only_b_moves("unchanged", main, &[("dep/inj.h", dep), ("a.cpp", reader), ("b.cpp", MOVER)]);
+    let files = [("dep/inj.h", dep), ("a.cpp", reader), ("b.cpp", MOVER)];
+    for (_, summary) in moves("unchanged", main, &files, &["b.cpp"]) {
+        assert!(!format!("{summary:?}").contains("injected-friend"), "{summary:?}");
+    }
 }
 
-/// The wrong program with its edit in a header. The header keeps its text, for
-/// its other reader too; what the refused reader does not read moves. The
-/// program with the refused reader linked in keeps its value.
+/// The wrong program with its edit in a header, and a reader that has edits of
+/// its own beside that header. The header keeps its text, the rest moves, and
+/// the refused and the published reader still share one class, one inline
+/// function and one variable of the header.
 #[test]
-fn wp631_a_refused_reader_takes_the_files_it_reads_with_it() {
-    let source = SOURCE.replace(E, "#include \"e.h\"\n").replace("int main()", "int a()");
-    let main = "int a(); int b(); int o(); int main() { return a() + b() - o(); }\n";
-    let other = "#include \"e.h\"\nint o() { return legacy::E{1}.v; }\n";
-    only_b_moves(
-        "withdrawn",
-        main,
-        &[("dep/inj.h", DEP), ("e.h", E), ("a.cpp", &source), ("o.cpp", other), ("b.cpp", MOVER)],
+fn wp631_a_refused_reader_keeps_the_files_it_reads() {
+    let header = "#pragma once
+namespace legacy {
+struct E { int v; };
+struct Count { int n = 0; };
+inline Count& count(E e) { static Count c; c.n += e.v; return c; }
+inline Count* last = nullptr;
+}
+";
+    let source = SOURCE
+        .replace(E, "#include \"e.h\"\n")
+        .replace("int main() {", "int a() { legacy::last = &legacy::count(legacy::E{1});");
+    let other = "#include \"e.h\"
+namespace legacy { struct O { int v; }; inline int own(O o) { return o.v; } }
+int o() {
+  legacy::Count& c = legacy::count(legacy::E{2});
+  return legacy::last == &c && c.n == 3 ? legacy::own(legacy::O{1}) : 40;
+}
+";
+    let main = "int a(); int b(); int o();
+int main() { int r = a(); r += o(); return r - b(); }
+";
+    let files = [
+        ("dep/inj.h", DEP),
+        ("e.h", header),
+        ("a.cpp", &source),
+        ("o.cpp", other),
+        ("b.cpp", MOVER),
+    ];
+    for (mode, summary) in moves("reached", main, &files, &["b.cpp", "o.cpp"]) {
+        assert_eq!(refused(&summary, mode), 1, "{mode}: {summary:?}");
+    }
+}
+
+/// The second reader is right when the header moves and wrong when the header
+/// alone is kept: with `E` in `legacy`, the call no longer finds a `pick` that
+/// has moved, and 7 becomes 50. So what the withheld header leaves must be
+/// judged again.
+#[test]
+fn wp631_what_a_refused_reader_leaves_is_judged_again() {
+    let dep = format!(
+        "{DEP}struct Any {{ template <class T> Any(T) {{ }} }};
+inline int pick(Any, int) {{ return 50; }}
+"
     );
+    let source = SOURCE.replace(E, "#include \"e.h\"\n").replace("int main()", "int a()");
+    let other = "#include \"dep/inj.h\"
+#include \"e.h\"
+namespace legacy { template <class T> inline int pick(T, int) { return 7; } }
+int o() { return pick(legacy::E{1}, 0); }
+";
+    let main = "int a(); int b(); int o(); int main() { return a() + o() - 8 + b(); }\n";
+    let files =
+        [("dep/inj.h", &*dep), ("e.h", E), ("a.cpp", &source), ("o.cpp", other), ("b.cpp", MOVER)];
+    moves("again", main, &files, &["b.cpp"]);
 }
 
 const MOVER: &str =
     "namespace legacy { struct B { int v; }; }\nint b() { return legacy::B{1}.v; }\n";
 
-/// Of `main` and `files` the run moves `b.cpp` alone, and the program that
-/// all of them make returns 7 before and after, with clang and with g++.
-fn only_b_moves(name: &str, main: &str, files: &[(&str, &str)]) {
+/// Runs both modes at three standards. Each publishes edits of the files
+/// `moved` and no other. The program of all units returns 7 before and after,
+/// with clang and with g++, and the last image that verify judged is the one
+/// published.
+fn moves(
+    name: &str,
+    main: &str,
+    files: &[(&str, &str)],
+    moved: &[&str],
+) -> Vec<(&'static str, Value)> {
     let gcc = oracle::find_subject(&["g++", "g++-14"]);
     if gcc.is_none() {
         eprintln!("SKIP the g++ half of {name}: no g++ on PATH");
     }
+    let mut units: Vec<_> = files.iter().map(|f| f.0).collect();
+    units.retain(|path| Path::new(path).extension().is_some_and(|e| e == "cpp"));
+    units.push("m.cpp");
+    let mut runs = Vec::new();
     for std in ["c++17", "c++20", "c++23"] {
         for (mode, options) in [("ordinary", &[][..]), ("ladders", &["--site-ladders"][..])] {
             let root = test_root(&format!("wp631-{name}-{mode}-{}", &std[3..]));
             let summary = run_with_standard(&root, "", main, "", files, options, std);
             let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-            assert!(patch.contains("+++ b.cpp"), "{mode} {std}: {summary:?}");
-            assert_eq!(patch.matches("+++ ").count(), 1, "{mode} {std}\n{patch}");
+            let mut edited: Vec<_> =
+                patch.lines().filter_map(|line| line.strip_prefix("+++ ")).collect();
+            edited.sort_unstable();
+            assert_eq!(edited, moved, "{mode} {std}: {summary:?}");
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-            let mut units: Vec<_> = files.iter().map(|f| f.0).collect();
-            units.retain(|path| Path::new(path).extension().is_some_and(|e| e == "cpp"));
-            units.push("m.cpp");
             let returned = || {
                 let clang = exit(&root, "src", &units, oracle::oracle().link(), std);
                 (clang, gcc.as_ref().map(|gcc| exit(&root, "src", &units, gcc.command(), std)))
@@ -320,6 +381,30 @@ fn only_b_moves(name: &str, main: &str, files: &[(&str, &str)]) {
             assert!(status.success(), "{mode} {std}\n{patch}");
             let seven = (7, gcc.as_ref().map(|_| 7));
             assert_eq!((before, returned()), (seven, seven), "{mode} {std}\n{patch}");
+            assert_judged(&root, &summary, units.len());
+            runs.push((mode, summary));
+        }
+    }
+    runs
+}
+
+/// The files under `src`, where the patch is applied, are byte for byte what
+/// each reader read in the last verify run.
+fn assert_judged(root: &Path, summary: &Value, readers: usize) {
+    let plan = Digest::from_hex(get_str(summary, "plan").unwrap()).unwrap();
+    let runs = fs::read_dir(root.join("store/runs").join(plan.to_string())).unwrap();
+    let runs = runs.map(|f| RunRecord::from_bytes(&fs::read(f.unwrap().path()).unwrap()).unwrap());
+    let last = runs.filter(|r| r.run.phase == Phase::Verify).max_by_key(|r| r.run.started_unix_ns);
+    let last = last.unwrap();
+    assert_eq!(last.jobs.len(), readers);
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    for job in &last.jobs {
+        let shard = store.read_shard(&plan, Phase::Verify, last.run.round, &job.observer);
+        let shard = slip_model::Shard::from_bytes(&shard.unwrap().unwrap()).unwrap();
+        for file in shard.inputs.unwrap() {
+            let bytes = fs::read(Path::new(std::str::from_utf8(&file.path).unwrap())).unwrap();
+            let path = String::from_utf8_lossy(&file.path);
+            assert_eq!(file.content, slip_model::hash::content_digest(&bytes), "{path}");
         }
     }
 }
