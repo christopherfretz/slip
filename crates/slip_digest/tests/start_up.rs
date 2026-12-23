@@ -298,3 +298,58 @@ fn a_moved_variable_answers_for_itself() {
         format!("{g}namespace acme{{ int a=f(); int c=f(); }} namespace legacy{{ int a=f(); }}");
     compare(&pre, Some(&post), Some(&changed(&["legacy::a"])));
 }
+
+/// `EarlyStatic` before and a dynamic initialization after is a change.
+#[test]
+fn zz_early_then_runs() {
+    let pre = "int f(); int g; namespace legacy{ struct E; long a=(long)&g; int b=f(); }";
+    let post = "int f(); int g; namespace acme{ struct E; long a=f(); int b=f(); }";
+    compare(pre, Some(post), Some(&changed(&["acme::a"])));
+}
+
+/// Of two variables that the rule makes one, the one of the same key answers.
+#[test]
+fn zz_match_same_key_first() {
+    // The rule is legacy -> acme; `acme` sorts first. A constant acme::a, a dynamic legacy::a.
+    let g = "int f(); constexpr int g(){ return 1; } ";
+    let pre = format!("{g}namespace legacy{{ int a=f(); }} namespace acme{{ int a=g(); }}");
+    let post = format!("{g}namespace legacy{{ int a=f(); }} namespace acme{{ int a=f(); }}");
+    compare(&pre, Some(&post), Some(&changed(&["acme::a"])));
+    let pre = format!("{g}namespace legacy{{ int a=g(); }} namespace acme{{ int a=f(); }}");
+    compare(&pre, Some(&post), Some(&changed(&["legacy::a"])));
+}
+
+/// A variable of a function answers for the one of its function and name.
+#[test]
+fn zz_a_local_is_matched_by_function_and_name() {
+    let pre = format!(
+        "{ASKS}namespace legacy{{ struct E; inline int a(){{ static int v=g(1); return v; }} inline int b(){{ static int v=g(0); return v; }} }}"
+    );
+    let post = format!(
+        "{ASKS}namespace acme{{ struct E; inline int b(){{ static int v=g(1); return v; }} }}"
+    );
+    compare(&pre, Some(&post), Some(&changed(&["acme::b()::v"])));
+    let pre =
+        format!("{ASKS}inline int o(){{ static int a=g(1); static int b=g(0); return a+b; }}");
+    let post = format!("{ASKS}inline int o(){{ static int b=g(1); return b; }}");
+    compare(&pre, Some(&post), Some(&changed(&["o()::b"])));
+}
+
+/// What is only declared does not start; what Kiln could not decide does.
+#[test]
+fn zz_declared_and_undecided() {
+    let user = "namespace legacy{ inline int u(){ return X<int>::m; } } ";
+    compare(&format!("{X}f(); extern int e; {user}"), None, None);
+    starts(&format!("{X}f(); extern int e; {user}"), &["X<int>::m"], 0);
+    let steps = "constexpr int s(int n){ int r=0; for(int i=0;i<n;++i) r+=i&1; return r; } ";
+    starts(&format!("{steps}int a=s(30000000);"), &[], 1);
+}
+
+/// A constant whose evaluation reaches the step limit is no longer constant.
+#[test]
+fn zz_undecided_local() {
+    let steps = "constexpr int s(int n){ int r=0; for(int i=0;i<n;++i) r+=i&1; return r; } ";
+    let pre = format!("{steps}inline int o(){{ static int v=s(3); return v; }}");
+    let post = pre.replace("s(3)", "s(30000000)");
+    compare(&pre, Some(&post), Some(&changed(&["o()::v"])));
+}
