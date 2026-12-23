@@ -15,9 +15,9 @@ Kiln `93c1f65b63` are identical.
 
 ## The scope
 
-Clause: [dcl.type.elab]/4, "the nearest enclosing namespace or block scope".
-The clause is cited from memory of C++23 wording. The table is measured, and
-the three compilers agree on every line of it.
+Clause: [dcl.type.elab]/3 in N4950 (C++23): the target scope "is the nearest
+enclosing namespace or block scope". The table is measured, and the three
+compilers agree on every line of it.
 
 | Program | `X` belongs to |
 |---|---|
