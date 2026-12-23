@@ -2727,7 +2727,7 @@ fn wp343_run_in(
     standard: &str,
     on_image: &dyn Fn(&Path, &Path),
 ) -> (String, Value, Value) {
-    wp343_run_standard(root, tag, "c++20", files, tus, every_edited, rebuilt, options, on_image)
+    wp343_run_standard(root, tag, standard, files, tus, every_edited, rebuilt, options, on_image)
 }
 
 /// [`wp343_run_in`] at the C++ standard `standard`.
