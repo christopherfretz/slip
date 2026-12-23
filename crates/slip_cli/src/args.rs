@@ -1609,41 +1609,43 @@ fn with_pass_default(args: &[OsString]) -> Vec<OsString> {
     expanded
 }
 
+/// The options of `migrate run` beside [`RUN_OPTIONS`].
+const MIGRATE_RUN_OPTIONS: &[&str] = &[
+    "--plan",
+    "--closed-world",
+    "--placement-assumptions",
+    "--assert-flatten-i4",
+    "--db",
+    "--from",
+    "--to",
+    "--owned",
+    "--readonly",
+    "--rebuilt",
+    "--unobserved",
+    "--allow-startup-order",
+    "--unlisted-readonly",
+    "--policy",
+    "--max-rounds",
+    "--max-pins",
+    "--residue-budget",
+    "--passes",
+    "--judge-rounds",
+    "--site-ladders",
+    "--no-old-spelling-aliases",
+    "--patch",
+    "--vfs",
+    "--declared",
+    "--rounds-dir",
+    "--summary",
+    "--relative-to",
+];
+
 fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let args = &with_pass_default(args);
-    let own = [
-        "--plan",
-        "--closed-world",
-        "--placement-assumptions",
-        "--assert-flatten-i4",
-        "--db",
-        "--from",
-        "--to",
-        "--owned",
-        "--readonly",
-        "--rebuilt",
-        "--unobserved",
-        "--allow-startup-order",
-        "--unlisted-readonly",
-        "--policy",
-        "--max-rounds",
-        "--max-pins",
-        "--residue-budget",
-        "--passes",
-        "--judge-rounds",
-        "--site-ladders",
-        "--no-old-spelling-aliases",
-        "--patch",
-        "--vfs",
-        "--declared",
-        "--rounds-dir",
-        "--summary",
-        "--relative-to",
-    ];
     // Never accepts `--write` (`docs/wp/WP-272.md` Scope 1).
     let values = options_only(
         args,
-        &with_run_options(&own),
+        &with_run_options(MIGRATE_RUN_OPTIONS),
         &[
             "--db",
             "--only",

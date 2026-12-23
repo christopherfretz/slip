@@ -368,7 +368,10 @@ int main(){ return legacy::f(); }
 
 /// Many instantiated variables, all constant.
 const CONSTANT: Program = Program {
-    header: concat!(member!("3"), "namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }\n"),
+    header: concat!(
+        member!("3"),
+        "namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }\n"
+    ),
     units: &[(
         "m.cpp",
         r#"#include "dep/d.h"
@@ -548,8 +551,8 @@ fn a_value_that_a_compiler_may_give_early_is_a_start() {
 /// KNOWN WRONG: published although g++ 5 -> 55, at C++17, C++20 and C++23
 /// (clang 55 -> 55). As above without `const`. clang makes `X<int>::m`
 /// constant, because it instantiates the member at the end of the unit, where
-/// `f` is defined. g++ does not. Kiln's fact is `constant`; Kiln WP-5584 is to
-/// leave such a variable undecided, and then it starts here.
+/// `f` is defined. g++ does not. Kiln's fact is constant, and Kiln WP-5584 is
+/// to change it. This test then fails, and the unit is to be refused.
 #[test]
 fn a_member_that_is_constant_only_by_its_place_is_missed() {
     let late = Program {
@@ -558,5 +561,126 @@ fn a_member_that_is_constant_only_by_its_place_is_missed() {
     };
     for standard in STANDARDS {
         Ran::new("by-place", late, standard, &[]).assert_published("none");
+    }
+}
+
+/// A function template whose value is that of a variable in it. The value
+/// asks whether it is a constant. The lookup asks for `sl<int>` before `f` is
+/// defined, but only after the move.
+macro_rules! local {
+    ($before:literal, $sl:literal) => {
+        concat!(
+            $before,
+            $sl,
+            "
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{
+template<class T> int hit(const B&,T,char(*)[sizeof(sl<T>())]=0); }
+"
+        )
+    };
+}
+macro_rules! local_unit {
+    ($after:literal) => {
+        &[(
+            "m.cpp",
+            concat!(
+                r#"#include "dep/d.h"
+namespace legacy{ struct E:B{}; }
+int x=sizeof(hit(legacy::E{},0));
+"#,
+                $after,
+                "int main(){ return sl<int>(); }
+"
+            ),
+        )]
+    };
+}
+const LATE: &[(&str, &str)] =
+    local_unit!("constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; }\n");
+
+/// g++ 30 -> 55, clang 30 -> 55, at C++17, C++20 and C++23. The function runs in both images, so
+/// nothing about an order is in question. Kiln's fact is constant before the
+/// move and early-static after it.
+#[test]
+fn a_variable_of_a_function_that_is_no_longer_constant_is_not_published() {
+    let form = Program {
+        header: local!(
+            "constexpr int f(int); ",
+            "template<class T> auto sl(){ static const int v=f(T()); return v; }"
+        ),
+        units: LATE,
+    };
+    let defined = Program {
+        header: local!(
+            "constexpr int f(int){ return __builtin_is_constant_evaluated()?30:55; } ",
+            "template<class T> auto sl(){ static const int v=f(T()); return v; }"
+        ),
+        units: local_unit!(""),
+    };
+    for standard in STANDARDS {
+        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+            let ran = Ran::new(&format!("local{mode}"), form, standard, options);
+            ran.assert_refused(&["m.cpp: no_longer_constant"]);
+            assert_eq!(strs(ran.row(0), "no_longer_constant"), ["sl<int>()::v"]);
+            assert!(strs(ran.row(0), "variables").is_empty());
+            assert_eq!(get_u64(ran.row(0), "ordinary"), Some(0));
+        }
+        // The twin, defined before the use: 30 -> 30 for both.
+        Ran::new("local-twin", defined, standard, &[]).assert_published("none");
+    }
+}
+
+/// KNOWN WRONG: published although g++ 30 -> 55 and clang 30 -> 55, at C++17,
+/// C++20 and C++23. As above without `const`, and also `thread_local`, in a
+/// lambda and in a member function. Kiln decides whether an initializer is a
+/// constant when it can see the later definition of `f`, so its fact is
+/// constant in both images. Kiln WP-5584 is to say dynamic after the move.
+/// This test then fails, and each form is to be refused with
+/// `no_longer_constant`, as the one above.
+#[test]
+fn a_variable_of_a_function_that_is_constant_only_to_kiln_is_missed() {
+    let headers = [
+        local!(
+            "constexpr int f(int); ",
+            "template<class T> auto sl(){ static int v=f(T()); return v; }"
+        ),
+        local!(
+            "constexpr int f(int); ",
+            "template<class T> auto sl(){ static thread_local int v=f(T()); return v; }"
+        ),
+        local!(
+            "constexpr int f(int); ",
+            "template<class T> auto sl(){ return []{ static int v=f(T()); return v; }(); }"
+        ),
+        local!(
+            "constexpr int f(int); ",
+            "template<class T> struct S{ static auto g(){ static int v=f(T()); return v; } };
+template<class T> auto sl(){ return S<T>::g(); }"
+        ),
+    ];
+    for standard in STANDARDS {
+        for header in headers {
+            let form = Program { header, units: LATE };
+            Ran::new("local-missed", form, standard, &[]).assert_published("none");
+        }
+    }
+}
+
+/// KNOWN WRONG: published although g++ 30 -> 55 and clang 30 -> 55, at C++17,
+/// C++20 and C++23. An automatic `const` variable has no start-up, so no rule
+/// about start-up sees it. WP-649 has the cause, and Kiln WP-5606 what Kiln
+/// says about such a variable. A plain `int v` is no constant: 55 -> 55.
+#[test]
+fn an_automatic_constant_is_missed() {
+    let form = Program {
+        header: local!(
+            "constexpr int f(int); ",
+            "template<class T> auto sl(){ const int v=f(T()); return v; }"
+        ),
+        units: LATE,
+    };
+    for standard in STANDARDS {
+        Ran::new("automatic", form, standard, &[]).assert_published("none");
     }
 }
