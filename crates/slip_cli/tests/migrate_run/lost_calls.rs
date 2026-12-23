@@ -14,6 +14,7 @@
 //! changes.
 
 use super::wp438_judge::run_with_standard;
+use super::wp571_split::migrate_at;
 use super::*;
 
 /// `E` stays and `hit` moves: nothing finds `hit` then.
@@ -319,5 +320,36 @@ fn known_wrong_a_staying_call_that_finds_another_function_is_published() {
             })
             .collect();
         assert_eq!(printed(&root, standard, "post", true), known_wrong, "{standard}: {summary:?}");
+    }
+}
+
+/// The class moves to the namespace in which a read-only header has a better
+/// match for the call in the template. The image would build, and the program
+/// would return 1. The engine keeps the value, today by publishing nothing.
+#[test]
+fn a_better_match_beside_the_moved_argument_type_does_not_change_the_value() {
+    let dep = "#pragma once
+namespace legacy { namespace detail { inline constexpr int inner = 4; } }
+namespace acme { template <class X> int hook(X, int) { return 1; } }
+";
+    let main = "#include \"dep/dep.h\"
+namespace legacy { int f() { return 0; } }
+int g();
+int main() { return g(); }
+";
+    let other = "#include \"dep/dep.h\"
+namespace legacy {
+struct T { int q; };
+template <class X> int add(X x) { return hook(x, 0); }
+template <class X> int hook(X, long) { return 4; }
+}
+int g() { return legacy::add(legacy::T{0}); }
+";
+    let extra = [("dep/dep.h", dep), ("b.cpp", other)];
+    for standard in ["c++20", "c++23"] {
+        let tag = format!("better-match-{standard}");
+        // Builds the sources and what is published. Both return the same.
+        let run = migrate_at(standard, &tag, main, &extra, "", &["--judged-control"], None);
+        assert_eq!(run.code, 4, "{standard}: {}", run.patch);
     }
 }
