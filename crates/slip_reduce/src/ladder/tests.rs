@@ -443,9 +443,15 @@ fn wp584_retry_moves_no_member_of_a_group_and_no_dropped_site() {
     p.add(offer(&site(20, 21), 2, b"z", 1));
     p.tie([&site(10, 14), &site(30, 31)]);
     p.add(offer(&site(30, 31), 1, b"y", 1));
+    for (lo, hi, rank) in [(40, 44, 1), (42, 46, 3)] {
+        p.add(offer(&site(lo, hi), rank, b"y", 1));
+        p.add(offer(&site(lo, hi), rank + 1, b"z", 1));
+    }
     let mut ls = p.reduce(terminal);
-    let dropped = site(9, 12);
-    assert!(ls.dropped.contains_key(&dropped));
+    // The first is a member of a group, the second stands alone.
+    let dropped = [site(9, 12), site(42, 46)];
+    assert!(dropped.iter().all(|at| ls.dropped.contains_key(at)), "{:?}", ls.dropped);
+    assert_eq!(dropped.each_ref().map(|at| ls.sites[at].unit.is_some()), [true, false]);
 
     let alone = site(20, 21);
     assert!(ls.retry(&alone, &write(b"z")));
@@ -454,7 +460,7 @@ fn wp584_retry_moves_no_member_of_a_group_and_no_dropped_site() {
     assert_eq!(*ls.sites[&alone].chosen(), write(b"y"));
     assert!(!ls.retry(&alone, &write(b"not offered")));
 
-    for at in [site(10, 14), dropped] {
+    for at in [site(10, 14)].into_iter().chain(dropped) {
         let chosen = ls.sites[&at].chosen().clone();
         let other = ls.sites[&at].rungs().iter().map(|(_, r)| r).find(|r| **r != chosen);
         let other = other.expect("a second spelling").clone();

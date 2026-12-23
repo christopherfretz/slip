@@ -1,11 +1,23 @@
 //! WP-584. The judged control publishes an image that one comparison
 //! accepted whole, or none. It never pins.
-use super::wp438_judge::run_with_options;
+use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
-use super::wp571_split::{LADDERS, OPEN, Run, USER, migrate, programs};
+use super::wp571_split::{LADDERS, OPEN, Run, USER, migrate_at, programs};
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control"];
+
+/// Each program gives the same result as C++20 and C++23, and runs as C++23.
+pub(super) fn migrate(
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    options: &[&str],
+    define: Option<&str>,
+) -> Run {
+    migrate_at("c++23", tag, main, extra, policy, options, define)
+}
 
 fn control(summary: &Value) -> &Value {
     assert_eq!(get_u64(summary, "pins_added"), Some(0));
@@ -50,7 +62,7 @@ fn unpublished<'a>(summary: &'a Value, patch: &str, main: &str) -> Vec<(&'a str,
 
 fn run(tag: &str, source: &str, extra: &[(&str, &str)]) -> (Value, String) {
     let root = test_root(tag);
-    let summary = run_with_options(&root, "40", source, "", extra, JUDGED);
+    let summary = run_with_standard(&root, "40", source, "", extra, JUDGED, "c++23");
     (summary, fs::read_to_string(root.join("final.patch")).unwrap_or_default())
 }
 
@@ -200,7 +212,7 @@ fn wp584_a_split_between_two_readers_is_not_published() {
         fs::write(moved.join(file), text).unwrap();
     }
     let mut clang = oracle::oracle().link();
-    clang.arg("-std=c++20").args(["m.cpp", "b.cpp"].map(|f| moved.join(f)));
+    clang.arg("-std=c++23").args(["m.cpp", "b.cpp"].map(|f| moved.join(f)));
     let out = clang.arg("-o").arg(moved.join("prog")).output().unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && err.contains("acme::f()"), "{err}");
@@ -228,7 +240,7 @@ namespace legacy { namespace sys { int moved() { return 2; } } }
     let run = |tag: &str, main: &str| {
         let root = test_root(tag);
         let main = format!("#include \"a.h\"\n{main}int main() {{ return g(); }}\n");
-        let summary = run_with_options(&root, "20", &main, "", &extra, &options);
+        let summary = run_with_standard(&root, "20", &main, "", &extra, &options, "c++23");
         (summary, fs::read_to_string(root.join("final.patch")).unwrap_or_default())
     };
     let programs = [

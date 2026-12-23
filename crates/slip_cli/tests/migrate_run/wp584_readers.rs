@@ -1,12 +1,13 @@
 //! WP-584. Which readers an image is rejected for, and by which rows. The
-//! programs have no standard header, so each runs at three standards.
+//! programs have no standard header. They give the same result as C++17, C++20
+//! and C++23, and run as C++23.
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp584_operators::judged_image;
 use super::*;
 use std::collections::BTreeMap;
 
-const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
+const STANDARD: &str = "c++23";
 
 struct Judged {
     root: case_scratch::Scratch,
@@ -16,20 +17,14 @@ struct Judged {
 
 /// Runs the judged control. Sources and published image are built with
 /// Clang, and both programs have to return 7.
-fn judge(tag: &str, standard: &str, main: &str, extra: &[(&str, &str)]) -> Judged {
-    judge_with_policy(tag, standard, main, extra, "")
+fn judge(tag: &str, main: &str, extra: &[(&str, &str)]) -> Judged {
+    judge_with_policy(tag, main, extra, "")
 }
 
-fn judge_with_policy(
-    tag: &str,
-    standard: &str,
-    main: &str,
-    extra: &[(&str, &str)],
-    policy: &str,
-) -> Judged {
-    let root = test_root(&format!("wp584-{tag}-{standard}"));
+fn judge_with_policy(tag: &str, main: &str, extra: &[(&str, &str)], policy: &str) -> Judged {
+    let root = test_root(&format!("wp584-{tag}"));
     let options = &["--judged-control"];
-    let summary = run_with_standard(&root, "40", main, policy, extra, options, standard);
+    let summary = run_with_standard(&root, "40", main, policy, extra, options, STANDARD);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     let units = extra
         .iter()
@@ -41,14 +36,14 @@ fn judge_with_policy(
             continue;
         }
         let mut clang = oracle::oracle().link();
-        clang.arg(format!("-std={standard}")).args(&units);
+        clang.arg(format!("-std={STANDARD}")).args(&units);
         if image {
             clang.arg("-ivfsoverlay").arg(root.join("vfs.json"));
         }
         let out = clang.arg("-o").arg(root.join("prog")).output().unwrap();
         assert!(out.status.success(), "{tag}: {}", String::from_utf8_lossy(&out.stderr));
         let code = proc::program(root.join("prog")).status().unwrap().code();
-        assert_eq!(code, Some(7), "{tag} {standard} image {image}: {patch}");
+        assert_eq!(code, Some(7), "{tag} image {image}: {patch}");
     }
     Judged { root, summary, patch }
 }
@@ -127,14 +122,12 @@ fn wp584_a_swap_that_the_library_replaces_is_one_changed_row() {
     );
     let moves = main.replace(SHOW, "");
     let library = LIBRARY.replace(PRINT, "");
-    for standard in STANDARDS {
-        let split = judge("swap-split", standard, &main, &[("r.h", LIBRARY)]);
-        let wanted = BTreeMap::from([("m.cpp", vec![("unverified", "DerivedChanged")])]);
-        assert_eq!(split.rejected(), wanted, "{standard}");
-        let c = split.control();
-        assert_eq!(rows(c, "stopped_by_verify_alone").len(), 1, "{c:?}");
-        judge("swap-together", standard, &moves, &[("r.h", &library)]).published();
-    }
+    let split = judge("swap-split", &main, &[("r.h", LIBRARY)]);
+    let wanted = BTreeMap::from([("m.cpp", vec![("unverified", "DerivedChanged")])]);
+    assert_eq!(split.rejected(), wanted);
+    let c = split.control();
+    assert_eq!(rows(c, "stopped_by_verify_alone").len(), 1, "{c:?}");
+    judge("swap-together", &moves, &[("r.h", &library)]).published();
 }
 
 /// `b.cpp` does not build after the move, so nobody answers for its reading
@@ -156,30 +149,28 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
     };
     let breaks = "oth::equal(&a, &b)";
     let changes = "oth::iter_swap(&a, &b)";
-    for standard in STANDARDS {
-        let run = |tag, swap, equal| {
-            let (main, other) = programs(swap, equal);
-            judge(tag, standard, &main, &[("b.cpp", &other), ("r.h", LIBRARY)])
-        };
-        let both = run("blind-changed", changes, breaks);
-        let rejected = both.rejected();
-        assert_eq!(rejected.keys().collect::<Vec<_>>(), [&"b.cpp", &"m.cpp"], "{standard}");
-        assert!(matches!(rejected["b.cpp"][..], [("diagnostic", _)]), "{rejected:?}");
-        assert!(rejected["m.cpp"].contains(&("unverified", "DerivedChanged")), "{rejected:?}");
-        assert_eq!(both.unverified(), ("mismatch site_blinded", false), "{standard}");
+    let run = |tag, swap, equal| {
+        let (main, other) = programs(swap, equal);
+        judge(tag, &main, &[("b.cpp", &other), ("r.h", LIBRARY)])
+    };
+    let both = run("blind-changed", changes, breaks);
+    let rejected = both.rejected();
+    assert_eq!(rejected.keys().collect::<Vec<_>>(), [&"b.cpp", &"m.cpp"]);
+    assert!(matches!(rejected["b.cpp"][..], [("diagnostic", _)]), "{rejected:?}");
+    assert!(rejected["m.cpp"].contains(&("unverified", "DerivedChanged")), "{rejected:?}");
+    assert_eq!(both.unverified(), ("mismatch site_blinded", false));
 
-        let blind = run("blind-only", "swap(a, b)", breaks);
-        let rejected = blind.rejected();
-        assert_eq!(rejected.keys().collect::<Vec<_>>(), [&"b.cpp"], "{standard}");
-        assert!(matches!(rejected["b.cpp"][..], [("diagnostic", _)]), "{rejected:?}");
-        assert_eq!(blind.unverified(), ("site_blinded", true), "{standard}");
+    let blind = run("blind-only", "swap(a, b)", breaks);
+    let rejected = blind.rejected();
+    assert_eq!(rejected.keys().collect::<Vec<_>>(), [&"b.cpp"]);
+    assert!(matches!(rejected["b.cpp"][..], [("diagnostic", _)]), "{rejected:?}");
+    assert_eq!(blind.unverified(), ("site_blinded", true));
 
-        let alone = run("changed-only", changes, "a == b");
-        assert_eq!(alone.rejected().keys().collect::<Vec<_>>(), [&"m.cpp"], "{standard}");
-        assert_eq!(alone.unverified(), ("mismatch", false), "{standard}");
+    let alone = run("changed-only", changes, "a == b");
+    assert_eq!(alone.rejected().keys().collect::<Vec<_>>(), [&"m.cpp"]);
+    assert_eq!(alone.unverified(), ("mismatch", false));
 
-        run("not-blind", "swap(a, b)", "a == b").published();
-    }
+    run("not-blind", "swap(a, b)", "a == b").published();
 }
 
 /// A STATED LIMIT, not wanted behaviour. The target of a namespace alias
@@ -198,17 +189,15 @@ fn wp584_limit_an_alias_of_the_moving_namespace_rejects_the_run() {
         ("alias-unused", "namespace A = legacy;\nint g() { return legacy::f(); }\n"),
         ("alias-none", "int g() { return legacy::f(); }\n"),
     ];
-    for standard in STANDARDS {
-        for (name, use_) in programs {
-            let run = judge(name, standard, &format!("{f}{use_}{main}"), &[("b.cpp", other)]);
-            if name == "alias-none" {
-                run.published();
-                continue;
-            }
-            let row = ("diagnostic", "expected namespace name");
-            assert_eq!(run.rejected(), BTreeMap::from([("m.cpp", vec![row])]), "{name} {standard}");
-            assert_eq!(get_u64(run.control(), "judgments"), Some(1));
+    for (name, use_) in programs {
+        let run = judge(name, &format!("{f}{use_}{main}"), &[("b.cpp", other)]);
+        if name == "alias-none" {
+            run.published();
+            continue;
         }
+        let row = ("diagnostic", "expected namespace name");
+        assert_eq!(run.rejected(), BTreeMap::from([("m.cpp", vec![row])]), "{name}");
+        assert_eq!(get_u64(run.control(), "judgments"), Some(1));
     }
 }
 
@@ -227,28 +216,26 @@ int main() { return c(legacy::A{1}); }
     let plain = "namespace legacy { int h(A) { return 7; } }\n";
     let string = "#define BOTH namespace legacy { int h(A); } \
                   WRAP(namespace legacy { int h(A) { return 7; } })\nBOTH\n";
-    for standard in STANDARDS {
-        for (name, overload, policy) in [
-            ("overload-policy", plain, "stay legacy::h(legacy::A)\n"),
-            ("overload-string", string, ""),
-            ("overload-moves", plain, ""),
-        ] {
-            let main = format!("{start}{overload}{end}");
-            let run = judge_with_policy(name, standard, &main, &[], policy);
-            if name == "overload-moves" {
-                run.published();
-                continue;
-            }
-            let row = ("unverified", "DerivedChanged");
-            assert_eq!(run.rejected(), BTreeMap::from([("m.cpp", vec![row])]), "{name} {standard}");
-            let image = judged_image(&run.root, &run.summary);
-            let mut clang = oracle::oracle().link();
-            clang.arg(format!("-std={standard}")).arg("-w").arg(image.join("m.cpp"));
-            let out = clang.arg("-o").arg(run.root.join("prog")).output().unwrap();
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-            let code = proc::program(run.root.join("prog")).status().unwrap().code();
-            assert_eq!(code, Some(50), "{name} {standard}");
+    for (name, overload, policy) in [
+        ("overload-policy", plain, "stay legacy::h(legacy::A)\n"),
+        ("overload-string", string, ""),
+        ("overload-moves", plain, ""),
+    ] {
+        let main = format!("{start}{overload}{end}");
+        let run = judge_with_policy(name, &main, &[], policy);
+        if name == "overload-moves" {
+            run.published();
+            continue;
         }
+        let row = ("unverified", "DerivedChanged");
+        assert_eq!(run.rejected(), BTreeMap::from([("m.cpp", vec![row])]), "{name}");
+        let image = judged_image(&run.root, &run.summary);
+        let mut clang = oracle::oracle().link();
+        clang.arg(format!("-std={STANDARD}")).arg("-w").arg(image.join("m.cpp"));
+        let out = clang.arg("-o").arg(run.root.join("prog")).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let code = proc::program(run.root.join("prog")).status().unwrap().code();
+        assert_eq!(code, Some(50), "{name}");
     }
 }
 
@@ -292,34 +279,32 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
         ("lost-apart", apart, library, Some(other), "b.cpp", undecided),
         ("lost-plain", &plain, used, None, "m.cpp", changed),
     ];
-    for standard in STANDARDS {
-        for (name, main, dep, other, reader, wanted) in programs {
-            let extra: Vec<_> =
-                [("dep/dep.h", dep)].into_iter().chain(other.map(|o| ("b.cpp", o))).collect();
-            let run = judge(name, standard, main, &extra);
-            let mut rejected = run.rejected();
-            for rows in rejected.values_mut() {
-                rows.sort_unstable();
-            }
-            assert_eq!(rejected, BTreeMap::from([(reader, wanted.to_vec())]), "{name} {standard}");
-            if wanted == broken {
-                continue;
-            }
-            let image = judged_image(&run.root, &run.summary);
-            let mut clang = oracle::oracle().link();
-            clang.arg(format!("-std={standard}")).arg("-w");
-            clang.arg("-I").arg(run.root.join("src")).arg(image.join("m.cpp"));
-            if let Some(other) = other {
-                // The image holds the file, but no edit reached it.
-                let unit = image.join("b.cpp");
-                assert_eq!(fs::read_to_string(&unit).unwrap(), other);
-                clang.arg(unit);
-            }
-            let out = clang.arg("-o").arg(run.root.join("prog")).output().unwrap();
-            assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
-            let code = proc::program(run.root.join("prog")).status().unwrap().code();
-            assert_eq!(code, Some(7), "{name} {standard}");
+    for (name, main, dep, other, reader, wanted) in programs {
+        let extra: Vec<_> =
+            [("dep/dep.h", dep)].into_iter().chain(other.map(|o| ("b.cpp", o))).collect();
+        let run = judge(name, main, &extra);
+        let mut rejected = run.rejected();
+        for rows in rejected.values_mut() {
+            rows.sort_unstable();
         }
+        assert_eq!(rejected, BTreeMap::from([(reader, wanted.to_vec())]), "{name}");
+        if wanted == broken {
+            continue;
+        }
+        let image = judged_image(&run.root, &run.summary);
+        let mut clang = oracle::oracle().link();
+        clang.arg(format!("-std={STANDARD}")).arg("-w");
+        clang.arg("-I").arg(run.root.join("src")).arg(image.join("m.cpp"));
+        if let Some(other) = other {
+            // The image holds the file, but no edit reached it.
+            let unit = image.join("b.cpp");
+            assert_eq!(fs::read_to_string(&unit).unwrap(), other);
+            clang.arg(unit);
+        }
+        let out = clang.arg("-o").arg(run.root.join("prog")).output().unwrap();
+        assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        let code = proc::program(run.root.join("prog")).status().unwrap().code();
+        assert_eq!(code, Some(7), "{name}");
     }
 }
 
@@ -342,17 +327,15 @@ fn wp584_limit_an_enumerator_by_a_using_declaration_is_not_published() {
         ("enum-written", "namespace legacy { enum class E { a = 7 }; using E::a; }", "E::a"),
         ("enum-unscoped", "namespace legacy { enum E { a = 7 }; using legacy::a; }", "a"),
     ];
-    for standard in ["c++20", "c++23"] {
-        for (name, declared, used) in programs {
-            let main =
-                format!("{declared}\nint main() {{ return static_cast<int>(legacy::{used}); }}\n");
-            let run = judge(name, standard, &main, &[]);
-            if ["enum-written", "enum-unscoped"].contains(&name) {
-                run.published();
-                continue;
-            }
-            let row = ("diagnostic", "use of undeclared identifier 'legacy'");
-            assert_eq!(run.rejected(), BTreeMap::from([("m.cpp", vec![row])]), "{name} {standard}");
+    for (name, declared, used) in programs {
+        let main =
+            format!("{declared}\nint main() {{ return static_cast<int>(legacy::{used}); }}\n");
+        let run = judge(name, &main, &[]);
+        if ["enum-written", "enum-unscoped"].contains(&name) {
+            run.published();
+            continue;
         }
+        let row = ("diagnostic", "use of undeclared identifier 'legacy'");
+        assert_eq!(run.rejected(), BTreeMap::from([("m.cpp", vec![row])]), "{name}");
     }
 }

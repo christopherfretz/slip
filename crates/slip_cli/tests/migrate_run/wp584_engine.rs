@@ -1,7 +1,7 @@
 //! WP-584. Where a run of the judged control ends: at the gate that it shares
 //! with the ladder loop, at a rejected reader, or with the image that the
 //! ladder loop publishes too. Every program runs as C++23.
-use super::wp438_judge::run_configured;
+use super::wp438_judge::{run_configured, run_with_standard};
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{LADDERS, Run, migrate_at};
 use super::*;
@@ -225,8 +225,7 @@ fn ends_rejected(tag: &str, main: &str, extra: &[(&str, &str)], policy: &str) ->
     let rebuilt = ["--judged-control", "--rebuilt", generated.to_str().unwrap()];
     let has = extra.iter().any(|(path, _)| *path == "gen.inc");
     let options = if has { &rebuilt[..] } else { JUDGED };
-    let summary =
-        super::wp438_judge::run_with_standard(&root, "", main, policy, extra, options, "c++23");
+    let summary = run_with_standard(&root, "", main, policy, extra, options, "c++23");
     let c = control(&summary);
     assert_eq!(get_str(c, "stop"), Some("rejected"), "{tag}: {c:?}");
     assert_eq!(get_str(c, "forward_stop"), Some("nothing_to_propose"), "{tag}");
