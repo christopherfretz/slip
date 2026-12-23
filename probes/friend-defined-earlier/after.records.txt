@@ -1,0 +1,16 @@
+2:20-2:23  type  'Tag' -> Tag@1:8 in=(anonymous)@2:23 routes=ord(::->Tag@1:8)
+3:57-3:60  type  'Tag' -> Tag@1:8 in=(anonymous)@3:60 routes=ord(::->Tag@1:8)
+5:34-5:35  template  'K' -> K@3:27 in=(anonymous)@5:41 routes=ord(::->K@3:27)
+10:22-10:27  expr  'touch' -> touch@4:5 in=static_assert@10:1 adl-ns=acme@5:11 adl-cls=acme::E@9:25 adl-bring=acme@5:11<-acme::E@9:25 routes=ord(::->touch@4:5)
+10:28-10:32  nns  'acme' -> acme@5:11 in=static_assert@10:1 routes=ord(::->acme@9:11)
+10:34-10:35  type  'E' -> acme::E@9:25 q=10:28 in=static_assert@10:1 routes=qual(acme@5:11->acme::E@9:25)
+12:21-12:41  expr  '__builtin_constant_p' -> __builtin_constant_p@12:21 in=pf@12:13 how=builtin routes=none
+12:42-12:46  expr  'flag' -> flag@2:15 in=pf@12:13 how=both adl-ns=:: adl-cls=Tag@1:8 adl-bring=::<-Tag@1:8 routes=ord(::->flag@2:15),adl-ns(::->flag@2:15)
+12:47-12:50  type  'Tag' -> Tag@1:8 in=pf@12:13 routes=ord(::->Tag@1:8)
+12:57-12:62  expr  'fifty' -> fifty@7:5 in=pf@12:13 routes=ord(::->fifty@7:5)
+12:65-12:70  expr  'seven' -> seven@6:5 in=pf@12:13 routes=ord(::->seven@6:5)
+13:16-13:17  template  'K' -> K@3:27 in=z@13:5 routes=ord(::->K@3:27)
+14:21-14:23  expr  'pf' -> pf@12:13 in=main@14:5 routes=ord(::->pf@12:13)
+token-less  10:43  builtin-conversion -> (builtin) in=static_assert@10:1 how=builtin
+token-less  12:41  builtin-conversion -> (builtin) in=pf@12:13 how=builtin
+token-less  13:9  builtin-conversion -> (builtin) in=z@13:5 how=builtin
