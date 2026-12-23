@@ -612,3 +612,5 @@ fn wp574_tu_local_functions_of_one_name_are_two_entities() {
 
 mod wp574_tied_overload;
 mod wp574_ties;
+#[path = "zz_wp574_tie_c_linkage.rs"]
+mod zz_wp574_tie_c_linkage;
