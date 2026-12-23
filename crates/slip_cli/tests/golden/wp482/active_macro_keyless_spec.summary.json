@@ -290,6 +290,11 @@
     "stayers": 5
   },
   "stop_reason": "refusal_free",
+  "strings": {
+    "changed": 0,
+    "listed": [],
+    "markers": 0
+  },
   "to": "acme",
   "tool_kiln": "<normalized>",
   "tool_slip": "0.0.0",
