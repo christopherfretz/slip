@@ -3395,6 +3395,9 @@ mod wp625_single_sites;
 #[path = "migrate_run/wp625_read_only_names.rs"]
 mod wp625_read_only_names;
 
+#[path = "migrate_run/wp625_c_linkage.rs"]
+mod wp625_c_linkage;
+
 #[path = "migrate_run/wp625_text_stays.rs"]
 mod wp625_text_stays;
 

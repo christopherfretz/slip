@@ -7,6 +7,18 @@ use super::*;
 
 /// The read-only `dep/dep.h`, the owned `own.h` that includes it, and `m.cpp`.
 type Program<'a> = (&'a str, &'a str, &'a str);
+/// A path and its text.
+type File<'a> = (&'a str, &'a str);
+/// A file, the right text in it and the wrong one.
+type Edit<'a> = (&'a str, &'a str, &'a str);
+/// A tag, `dep/dep.h`, `own.h`, `main`, the result and the lines the run adds.
+type OwnedForm<'a> = (&'a str, String, String, &'a str, i32, Vec<String>);
+/// A tag, the files, the result, the edits that make the image wrong and its rows.
+type Wrong<'a> = (&'a str, &'a [File<'a>], i32, &'a [Edit<'a>], &'a [&'a str]);
+/// As [`Wrong`], with the inner header and the program for the files.
+type Inner<'a> = (&'a str, &'a str, Program<'a>, i32, &'a [Edit<'a>], &'a [&'a str]);
+/// A tag, the files, the result and the lines the run adds.
+type Form<'a> = (&'a str, &'a [File<'a>], i32, &'a [&'a str]);
 
 /// The run of `program`, which returns `result` before and after. `inner` is the text of
 /// an owned header that `own.h` includes before `dep/dep.h`, if any.
@@ -120,6 +132,7 @@ fn wp625_a_name_a_read_only_file_declares_too_does_not_stop_the_run() {
 /// read-only file writes it, through a macro of the owned file, a `using enum` or an
 /// alias, it is no pin and everything owned moves.
 #[test]
+#[allow(clippy::too_many_lines)]
 fn wp625_an_owned_declaration_of_the_unit_is_still_a_pin() {
     let k_main = "#define K() legacy::k\nint main() { return K()(1) + legacy::g(); }";
     let k_moved = "int main() { return K()(1) + acme::g(); }";
@@ -135,7 +148,7 @@ fn wp625_an_owned_declaration_of_the_unit_is_still_a_pin() {
     let third = |text: &str| format!("{THIRD}{text}");
     let f = "inline int f(int) { return 2; }";
     let e = "enum class E : int { a = 7 };";
-    let forms: [(&str, String, String, &str, i32, Vec<String>); 9] = [
+    let forms: [OwnedForm<'_>; 9] = [
         // Declared in both kinds of file.
         (
             "function",
@@ -226,10 +239,26 @@ fn wp625_an_owned_declaration_of_the_unit_is_still_a_pin() {
     }
     // The owned file defines the macro, the read-only one invokes it: no pin.
     let dep = third("namespace legacy { U }");
-    let program = (dep.as_str(), "namespace legacy { inline int g() { return 5; } }", k_main);
-    let tag = "names-owned-own-macro";
-    let ran = names_run(tag, (ORDINARY, "c++20"), "#define U using third::k;", program, 12);
-    ran.publishes(tag, &[OTHER_MOVED, k_moved, g_moved]);
+    let overload = "inline int k(char) { return 9; }";
+    for (form, arg, result, own, lines) in [
+        (
+            "alone",
+            "(1)",
+            12,
+            own(""),
+            "namespace acme {  inline int g() { return 5; } }".to_owned(),
+        ),
+        ("overload", "('x')", 14, own(overload), kept(overload)),
+    ] {
+        for standard in ["c++20", "c++23"] {
+            let tag = format!("names-owned-own-macro-{form}-{standard}");
+            let main = k_main.replace("(1)", arg);
+            let program = (dep.as_str(), own.as_str(), main.as_str());
+            let macro_u = "#define U using third::k;";
+            let ran = names_run(&tag, (ORDINARY, standard), macro_u, program, result);
+            ran.publishes(&tag, &[OTHER_MOVED, &k_moved.replace("(1)", arg), &lines]);
+        }
+    }
 }
 
 /// C linkage, declared read-only and defined in an owned header: one function, whose
@@ -260,7 +289,7 @@ fn wp625_an_image_that_moves_what_the_name_needs_is_refused() {
     let inner_wrong = ("own0.h", "namespace legacy::in", "namespace acme::in");
     let g = "namespace legacy { inline int g() { return 3; } }";
     let shadow = "removed legacy::<shadow legacy::in::f(int)>";
-    let tests: [(&str, &str, Program<'_>, i32, &[(&str, &str, &str)], &[&str]); 4] = [
+    let tests: [Inner<'_>; 4] = [
         (
             "overload",
             "",
@@ -319,6 +348,127 @@ fn wp625_an_image_that_moves_what_the_name_needs_is_refused() {
     assert_eq!(found, expected);
 }
 
+/// Wrong images of three programs whose verdict this rule changed: what stays moves, or
+/// the repeated using-declaration stays. Each keeps its value and is refused by the
+/// stale rows of the names on the wrong side.
+#[test]
+fn wp625_the_wrong_side_in_a_program_that_publishes_now_is_refused() {
+    let no_pin = "namespace legacy { enum class E { a = 4 }; using enum E; int k() { return 0; } }\n\
+                  namespace other { using legacy::a; }\nint g();\n\
+                  int main() { return static_cast<int>(other::a) + legacy::k() + g(); }";
+    let k2 = "namespace legacy { int k2() { return 0; } }\nint g() { return legacy::k2(); }";
+    let using = format!("{THIRD}namespace legacy {{ using third::k; }}");
+    let repeated = "#include \"dep/dep.h\"\nnamespace legacy { using third::k; }\n// apart\n// apart\n\
+                    namespace legacy { inline int through() { return k(7); } }\n\
+                    int b() { return legacy::through(); }";
+    let k_main = "#include \"dep/dep.h\"\n#define K() legacy::k\nint b();\n\
+                  int main() { return K()(7) + b(); }";
+    let enumerator = format!("{THIRD}namespace legacy {{ using enum third::E; }}");
+    let own = "#include \"dep/dep.h\"\nnamespace legacy { using enum third::E; }";
+    let a_main = "#include \"own.h\"\n#define A() legacy::a\nint g();\n\
+                  int main() { return static_cast<int>(A()) + g(); }";
+    let programs: [Wrong<'_>; 3] = [
+        (
+            "no-pin",
+            &[("m.cpp", no_pin), ("b.cpp", k2)],
+            4,
+            &[
+                (
+                    "m.cpp",
+                    "using enum E;",
+                    "} namespace acme { using enum legacy::E; } namespace legacy {",
+                ),
+                ("m.cpp", "using legacy::a", "using acme::a"),
+            ],
+            &["stale acme::E", "stale acme::a"],
+        ),
+        (
+            "repeated",
+            &[("dep/dep.h", &using), ("m.cpp", k_main), ("b.cpp", repeated)],
+            14,
+            &[
+                (
+                    "b.cpp",
+                    "namespace acme { using third::k; }",
+                    "namespace legacy { using third::k; }",
+                ),
+                ("b.cpp", "return k(7)", "return legacy::k(7)"),
+            ],
+            &["stale legacy::k"; 3],
+        ),
+        (
+            "enumerator",
+            &[("dep/dep.h", &enumerator), ("own.h", own), ("m.cpp", a_main), ("b.cpp", k2)],
+            7,
+            &[("own.h", "namespace legacy {", "namespace acme {")],
+            &["stale acme::a", "stale acme::E"],
+        ),
+    ];
+    let (mut found, mut expected) = (Vec::new(), Vec::new());
+    for (form, files, result, edits, rows) in programs {
+        for standard in ["c++20", "c++23"] {
+            let tag = format!("names-side-{form}-{standard}");
+            let ran = files_run(&tag, (ORDINARY, standard), files, result);
+            wp343_verified(&tag, &ran.report, &ran.patch);
+            found.push((tag.clone(), reported_in(&tag, &ran, edits)));
+            expected.push((tag, rows.iter().map(|row| (*row).to_owned()).collect::<Vec<_>>()));
+        }
+    }
+    assert_eq!(found, expected);
+}
+
+/// A global alias of a read-only alias for the root, or for a namespace in it, is an edit
+/// the requalifier cannot make. The pin was the read-only alias, and the ordinary run ended
+/// with `unit_unknown`. Its file stays now, with the overload it calls, and the rest moves.
+/// Where the overload moves all the same, the call finds the read-only one.
+#[test]
+fn wp625_an_alias_of_a_read_only_alias_does_not_stop_the_run() {
+    let k = "inline int k(int) { return 4; }";
+    let other =
+        "namespace legacy { inline int z() { return 0; } }\nint y() { return legacy::z(); }";
+    let moved =
+        ["namespace acme { inline int z() { return 0; } }", "int y() { return acme::z(); }"];
+    for (form, space, target) in [("root", "legacy", "::legacy"), ("nested", "legacy::in", "in")] {
+        let dep = format!(
+            "namespace {space} {{ inline int k(long) {{ return 6; }} }}\n\
+             namespace legacy {{ namespace n = {target}; }}"
+        );
+        let own = format!(
+            "#include \"dep/dep.h\"\nnamespace {space} {{ {k} }}\nnamespace legacy {{ int g(); }}"
+        );
+        let inner = ("own.h", format!("namespace {space} {{ {k} }}"));
+        let wrong = format!("namespace {} {{ {k} }}", space.replace("legacy", "acme"));
+        for (how, alias) in [
+            ("comment", "namespace m = legacy::/*c*/n;"),
+            ("macro", "#define N() legacy::n\nnamespace m = N();"),
+        ] {
+            let main = format!(
+                "#include \"own.h\"\n{alias}\nint use() {{ return m::k(1); }}\n\
+                 int main() {{ return use() * 10 + legacy::g(); }}"
+            );
+            let files = [
+                ("dep/dep.h", dep.as_str()),
+                ("own.h", &own),
+                ("m.cpp", &main),
+                ("b.cpp", "#include \"own.h\"\nnamespace legacy { int g() { return 2; } }"),
+                ("c.cpp", other),
+            ];
+            for (options, mode) in [(ORDINARY, "ordinary"), (LADDERS, "ladders")] {
+                for standard in ["c++20", "c++23"] {
+                    let tag = format!("names-global-alias-{form}-{how}-{mode}-{standard}");
+                    let ran = files_run(&tag, (options, standard), &files, 42);
+                    ran.publishes(&tag, &moved);
+                    assert_eq!(ran.frozen(), 1, "{tag}: {:?}", ran.summary);
+                    let edit = [(inner.0, inner.1.as_str(), wrong.as_str())];
+                    let found = reported_in(&tag, &ran, &edit);
+                    let row = "changed use()".to_owned();
+                    assert!(found.contains(&row), "{tag}: {found:?}");
+                }
+            }
+        }
+    }
+}
+
 /// The run of `files`, given without the guard of a header and the last line end. The
 /// program returns `result` before and after.
 fn files_run(tag: &str, run: (&[&str], &str), files: &[(&str, &str)], result: i32) -> Ran {
@@ -328,7 +478,9 @@ fn files_run(tag: &str, run: (&[&str], &str), files: &[(&str, &str)], result: i3
 }
 
 fn whole(files: &[(&str, &str)]) -> Vec<String> {
-    let guard = |path: &str| if path.ends_with(".h") { "#pragma once\n" } else { "" };
+    let guard = |path: &str| {
+        if Path::new(path).extension().is_some_and(|e| e == "h") { "#pragma once\n" } else { "" }
+    };
     files.iter().map(|(path, text)| format!("{}{text}\n", guard(path))).collect()
 }
 
@@ -350,13 +502,14 @@ const BOTH_MOVED: &str = "int main() { return (F()(1) + F()(1L)) * 10 + acme::o(
 /// entity, or it stands beside the entity's definition, a nested one or a specialization.
 /// In ladders the reader of the name is frozen, and the rule is not asked.
 #[test]
+#[allow(clippy::too_many_lines)]
 fn wp625_a_using_declaration_of_another_file_moves() {
     let own = OWN_LINES;
     let to_in = "namespace legacy::in { int f(long); }\nnamespace legacy { using in::f; }";
     let defined = "namespace other { int f(long); }\nnamespace legacy { using other::f; }";
     let specialized = "namespace other {\ntemplate <class T> int f(T);\n\
          template <> int f(long);\n}\nnamespace legacy { using other::f; }";
-    let forms: [(&str, &[(&str, &str)], i32, &[&str]); 7] = [
+    let forms: [Form<'_>; 7] = [
         (
             "same",
             &[
@@ -552,7 +705,7 @@ fn wp625_a_definition_in_another_file_stays_by_ownership() {
     let special = format!(
         "#include \"own.h\"\nnamespace legacy {{ template <> int f(long) {{ return 1; }} }}\n{f_defined}"
     );
-    let forms: [(&str, &[(&str, &str)], i32, &[&str]); 4] = [
+    let forms: [Form<'_>; 4] = [
         (
             "function",
             &[
@@ -713,7 +866,7 @@ fn wp625_limit_a_refused_name_of_a_c_linkage_function_stops_the_run() {
     let function = "namespace legacy { extern \"C\" inline int f(long) { return 1; } }";
     let own_f = format!("#include \"dep/dep.h\"\n{OWN}");
     let main_f = format!("#include \"own.h\"\n{MAIN}");
-    let forms: [(&str, [(&str, &str); 4], i32); 5] = [
+    let forms: [(&str, [File<'_>; 4], i32); 5] = [
         (
             "function",
             [("dep/dep.h", function), ("own.h", &own_f), ("m.cpp", &main_f), ("b.cpp", OTHER)],

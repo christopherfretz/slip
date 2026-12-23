@@ -41,8 +41,12 @@ impl Ran {
 
     pub(super) fn frozen(&self) -> usize {
         let frozen = get_field(&self.summary, "frozen_observers").and_then(Value::as_array);
-        frozen.map_or(0, |f| f.len())
+        frozen.map_or(0, <[Value]>::len)
     }
+}
+
+fn is_source(file: &&str) -> bool {
+    Path::new(file).extension().is_some_and(|e| e == "cpp")
 }
 
 /// The files of the image `vfs` names, as (path, content).
@@ -56,10 +60,10 @@ fn image_files(at: &Path, entry: &Value, out: &mut Vec<(PathBuf, PathBuf)>) {
     }
 }
 
-/// The exit code of the program of `tus` in `src`, the same with Clang and GCC.
-fn value(tag: &str, standard: &str, src: &Path, tus: &[&str]) -> i32 {
+/// The exit codes of the program of `tus` in `src` with Clang and with GCC.
+fn values(tag: &str, standard: &str, src: &Path, tus: &[&str]) -> [i32; 2] {
     let program = src.join("program");
-    let codes = [oracle::oracle().link(), proc::program("g++")].map(|mut compiler| {
+    [oracle::oracle().link(), proc::program("g++")].map(|mut compiler| {
         let output = compiler
             .args([&format!("-std={standard}"), "-w"])
             .arg(format!("-I{}", src.display()))
@@ -70,9 +74,7 @@ fn value(tag: &str, standard: &str, src: &Path, tus: &[&str]) -> i32 {
             .unwrap();
         assert!(output.status.success(), "{tag}: {}", String::from_utf8_lossy(&output.stderr));
         proc::program(&program).status().unwrap().code().unwrap()
-    });
-    assert_eq!(codes[0], codes[1], "{tag}: Clang and GCC");
-    codes[0]
+    })
 }
 
 /// Migrates `files`, whose program returns `result` before and after the edit with
@@ -84,17 +86,30 @@ pub(super) fn ran(
     policy: &str,
     result: i32,
 ) -> Ran {
-    ran_linked(tag, run, files, &[], policy, result)
+    ran_linked(tag, run, files, &[], policy, [[result; 2]; 2])
 }
 
-/// [`ran`] with symbolic links, as (path, target).
+/// [`ran`] of a program whose image has a wrong value: `after` is its result with Clang
+/// and with GCC.
+pub(super) fn ran_wrong(
+    tag: &str,
+    run: (&[&str], &str),
+    files: &[(&str, &str)],
+    result: i32,
+    after: [i32; 2],
+) -> Ran {
+    ran_linked(tag, run, files, &[], "", [[result; 2], after])
+}
+
+/// [`ran`] with symbolic links, as (path, target). The results are those before and after,
+/// each with Clang and with GCC.
 fn ran_linked(
     tag: &str,
     (options, standard): (&[&str], &str),
     files: &[(&str, &str)],
     links: &[(&str, &str)],
     policy: &str,
-    result: i32,
+    [before, after]: [[i32; 2]; 2],
 ) -> Ran {
     let tag = format!("wp625-{tag}");
     let policies = test_root(&format!("{tag}-policy"));
@@ -102,7 +117,6 @@ fn ran_linked(
     fs::write(&policy_file, policy).unwrap();
     let mut options = options.to_vec();
     options.extend(["--policy", policy_file.to_str().unwrap()]);
-    let is_source = |f: &&str| Path::new(f).extension().is_some_and(|e| e == "cpp");
     let tus: Vec<&str> = files.iter().map(|f| f.0).filter(is_source).collect();
     let root = test_root(&tag);
     let link_in = |dir: &Path| {
@@ -113,7 +127,7 @@ fn ran_linked(
     };
     link_in(&root.join("src"));
     let on_image = |src: &Path, vfs: &Path| {
-        assert_eq!(value(&tag, standard, src, &tus), result, "{tag}: before");
+        assert_eq!(values(&tag, standard, src, &tus), before, "{tag}: before");
         if !vfs.exists() {
             return;
         }
@@ -132,7 +146,7 @@ fn ran_linked(
         for (path, content) in edited {
             fs::copy(content, image.join(path.strip_prefix(src).unwrap())).unwrap();
         }
-        assert_eq!(value(&tag, standard, &image, &tus), result, "{tag}: after");
+        assert_eq!(values(&tag, standard, &image, &tus), after, "{tag}: after");
     };
     let (patch, _, summary) =
         wp343_run_in(&root, &tag, files, &tus, false, None, &options, standard, &on_image);
@@ -325,7 +339,7 @@ fn wp625_a_header_with_an_owned_and_a_read_only_path_has_one_class() {
             &files,
             &[(link, target)],
             "",
-            7,
+            [[7; 2]; 2],
         );
         assert_eq!(ran.frozen(), 1, "{tag}");
         ran.publishes(tag, &[OTHER_MOVED]);
@@ -658,8 +672,8 @@ pub(super) fn stopped(
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
-    let tus: Vec<&str> = files.iter().map(|f| f.0).filter(|f| f.ends_with(".cpp")).collect();
-    assert_eq!(value(tag, standard, &src, &tus), result, "{tag}");
+    let tus: Vec<&str> = files.iter().map(|f| f.0).filter(is_source).collect();
+    assert_eq!(values(tag, standard, &src, &tus), [result; 2], "{tag}");
     let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &tus, standard);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
     for (flag, path) in [

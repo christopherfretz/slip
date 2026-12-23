@@ -789,7 +789,8 @@ fn wp625_owned_refs_lists_no_unit_that_only_a_read_only_file_writes() {
         ("own.h", "inline int u6() { return legacy::own(7); }\n"),
         ("several.h", "inline int u7() { using namespace legacy; return k(T{7}.v); }\n"),
     ];
-    let main: String = uses.iter().map(|(file, _)| format!("#include \"{file}\"\n")).collect();
+    let main =
+        uses.iter().fold(String::new(), |main, (file, _)| main + "#include \"" + file + "\"\n");
     let main = format!("#include \"dep/api.h\"\n{main}");
     let mut files = vec![("dep/api.h", FORMS), ("main.cpp", main.as_str())];
     files.extend(uses);
