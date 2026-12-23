@@ -919,6 +919,7 @@ mod tests {
             column: 99,
             source: Some(SourcePoint {
                 directive: Some((12, true)),
+                spelled: Some(offset + 1),
                 offset,
                 buffer: Content { size: 50, content: Digest([byte; 32]) },
             }),
@@ -967,6 +968,14 @@ mod tests {
         assert_eq!(read(good(), binding), place);
         assert_eq!(read(good(), slip_model::Binding { pre: 2, ..binding }), empty);
         assert_eq!(read(vec![job(observer, Some(id)), job(observer, Some(id))], binding), empty);
+        // WP-603: a token's written place lies inside its buffer of 50 bytes.
+        for (at, inside) in [(49, true), (50, false)] {
+            let mut moved = place.clone();
+            moved.pre.source.as_mut().unwrap().spelled = Some(at);
+            parsed.verdict.as_mut().unwrap().findings[0].location = Some(moved.clone());
+            write_ladder(&dir, plan, &parsed, &UnitEvidence::default()).unwrap();
+            assert_eq!(read(good(), binding), if inside { moved } else { empty.clone() });
+        }
         let path = dir.join(format!("{id}.points"));
         let mut encoded = std::fs::read(&path).unwrap();
         encoded.pop();
