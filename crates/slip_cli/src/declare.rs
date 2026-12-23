@@ -335,10 +335,6 @@ pub struct Resolved {
     pub members: Vec<Digest>,
     /// Entities or namespaces from `unlisted` lines, sorted, no two equal (WP-172).
     pub unlisted: Vec<Digest>,
-    /// The `relocate` lines, ascending, that are accepted and write no
-    /// rule: an entity with C language linkage moved without a new name,
-    /// which changes no key (`spec/verify.md` §2.3).
-    pub unwritten: Vec<u64>,
     /// The keys of the `kept` lines and the covers of the `stayer` lines,
     /// sorted, no two equal (WP-220 fix rounds 2 and 4: resolved in the
     /// pre-images with no rules).
@@ -1551,7 +1547,7 @@ fn resolve_with_meta(
     facts: &Facts,
 ) -> Result<(Resolved, EnumerateMeta), LineError> {
     let (pre, post) = (Index::new(pre), Index::new(post));
-    let (mut rules, mut unwritten, mut looked) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut rules, mut looked) = (Vec::new(), Vec::new());
     let (mut matches, mut produced) = (BTreeSet::new(), BTreeMap::new());
     let mut friend_rules: HashSet<Rule> = HashSet::new();
     let (mut table, mut stale) = (RuleTable::empty(), false);
@@ -1636,7 +1632,9 @@ fn resolve_with_meta(
                     to_name: k.name.clone(),
                 };
                 if c_linkage && main.name == main.to_name {
-                    unwritten.push(n);
+                    let what =
+                        format!("the rule of `{}` is refused: {C_LINKAGE_MOVE}", entity.text);
+                    record_err(&mut first_err, error(n, ErrorKind::Refused, what));
                     continue;
                 }
                 let mut line_failed = false;
@@ -1818,7 +1816,6 @@ fn resolve_with_meta(
         enumerate: enumerate_line.is_some(),
         members: members.into_iter().collect(),
         unlisted: unlisted.into_iter().collect(),
-        unwritten,
         kept: kept.union(&covers).copied().collect(),
         stayers,
         bound: bound_lines,
@@ -2121,9 +2118,10 @@ pub fn main(args: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> Exi
     commands::finish(result, out, err)
 }
 
-/// §8.8's note for a `relocate` line that writes no rule (§2.3, an entity
-/// with C language linkage moved and not renamed).
-const UNWRITTEN: &str = "the entity has C language linkage and keeps its name: the move changes no key, and the line writes no rule";
+/// Why a `relocate` line of an entity with C language linkage needs a new
+/// name (§2.3): the namespaces that declare the entity are compared (§4.6),
+/// and no rule of its key could say that they change.
+const C_LINKAGE_MOVE: &str = "it has C language linkage, so its key names no namespace, and a line of its own cannot say that its declarations move without a new name: the line of its namespace moves them";
 
 /// WP-053 review F2: an `--owned` entry that covers no file a pre-image
 /// read (`--owned <post tree>`, say) makes no file owned through it: a
@@ -2262,10 +2260,6 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
             return Ok(line_error(&e, err));
         }
     };
-    for n in &resolved.unwritten {
-        let _ = writeln!(err, "slip: note: {}:{n}: {UNWRITTEN}", a.from.display());
-    }
-
     // WP-172: when `enumerate` is present, read every observer's round-0 map
     // shard from the store and enumerate existing entries BEFORE resolving
     // `created` / `kept` in `post_mapped`. On any error nothing is written.

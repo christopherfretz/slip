@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
 use slip_model::Digest;
+use slip_model::c_homes::{CEntity, PlacedEntity};
 use slip_model::declared::Declared;
 use slip_model::digests::{
     self, Alternate, Digests, Group, GroupClass, Unit, group_digest, tu_alt_digest, tu_digest,
@@ -176,6 +177,63 @@ fn group_id(g: &Group) -> (GroupClass, &[u8]) {
 
 // ---------------------------------------------------------------------------
 // §4.1: group sums
+
+/// The entities with C language linkage of the post-image that other
+/// namespaces declare than in the pre-image (§4.6, WP-622). `pre` is the map
+/// shard's section, `post` what the verify walk found, each ascending by key.
+/// An entity `pre` does not have is declared in the global namespace alone,
+/// or not at all: [`homes_changed`] tells the two apart.
+pub fn homes_differ<'t>(pre: &[CEntity], post: &'t [PlacedEntity]) -> Vec<&'t PlacedEntity> {
+    let agrees = |entity: &&PlacedEntity| {
+        let after = &entity.homes;
+        let Ok(i) = pre.binary_search_by_key(&entity.key, |e| e.key) else {
+            return after.iter().all(|h| h.stands_for.contains(&None));
+        };
+        let before = &pre[i].homes;
+        before.len() == after.len()
+            && before
+                .iter()
+                .zip(after)
+                .all(|(b, a)| b.defines == a.defines && a.stands_for.contains(&b.namespace))
+    };
+    post.iter().filter(|e| !agrees(e)).collect()
+}
+
+/// Adds a `changed` finding to `c` for each of `differ` ([`homes_differ`])
+/// that has a unit in the pre-image's groups `pre` and no determinate finding
+/// yet. No exemption prevents it: an entity's own digest does not say in which
+/// namespaces it is declared, so `Declared.changed` does not speak of them.
+/// Returns the keys that changed, ascending, those with a finding as well.
+pub fn homes_changed(c: &mut Comparison, differ: &[&PlacedEntity], pre: &[&Group]) -> Vec<Digest> {
+    let in_pre = |key: &Digest| {
+        let units = |g: &Group| {
+            g.units.as_ref().is_some_and(|u| u.binary_search_by_key(key, |u| u.key).is_ok())
+        };
+        pre.iter().any(|g| units(g))
+    };
+    let changed: Vec<&PlacedEntity> = differ.iter().copied().filter(|e| in_pre(&e.key)).collect();
+    for e in &changed {
+        let found = |f: &Finding| f.key == Some(e.key) && f.kind == FindingKind::Changed;
+        if !c.findings.iter().any(found) {
+            c.findings.push(Finding {
+                kind: FindingKind::Changed,
+                key: Some(e.key),
+                file: e.file.clone(),
+                pre: None,
+                post: None,
+                name: String::new(),
+                location: None,
+            });
+        }
+    }
+    sort_findings(&mut c.findings);
+    changed.iter().map(|e| e.key).collect()
+}
+
+/// The order of findings (§6).
+fn sort_findings(findings: &mut [Finding]) {
+    findings.sort_by(|a, b| (a.kind.rank(), &a.file, a.key).cmp(&(b.kind.rank(), &b.file, b.key)));
+}
 
 /// §4.1 step 1 and the definition of `G`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1483,7 +1541,7 @@ pub fn compare_groups_full(
     }
     unproven.sort_unstable_by_key(|&(key, _)| key);
 
-    findings.sort_by(|a, b| (a.kind.rank(), &a.file, a.key).cmp(&(b.kind.rank(), &b.file, b.key)));
+    sort_findings(&mut findings);
     one_sided_derived.sort_by(|a, b| (a.side, &a.file, a.key).cmp(&(b.side, &b.file, b.key)));
     accepted.sort_by_key(|a| (a.class, a.key));
     // Each key is visited once in D, so `used` has no two equal; it is in

@@ -1178,6 +1178,7 @@ pub(super) mod tests {
             pins: None,
             cmdline_skipped: None,
             token_homes: None,
+            c_homes: None,
             read_only_cuts: None,
             made_by: None,
             by_outcome: None,

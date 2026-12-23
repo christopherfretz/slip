@@ -616,29 +616,53 @@ fn linkage(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
 /// language).
 const LINKAGE_HOMES: u64 = 2;
 
-/// `linkage`'s first row, which the entity's tree writes too: [`homes`] of
-/// an entity with C language linkage that more than one namespace declares,
-/// nothing for any other.
-pub(crate) fn linkage_homes(w: &Walk<'_>, s: &mut Stream, e: DeclId) {
-    if w.keyed_c_linkage(e) {
-        let homes = homes(w, e);
-        if homes.iter().any(|&h| h != 0) {
-            s.uv(LINKAGE_HOMES).count(homes.len());
-            for h in homes {
-                s.uv(h);
-            }
+/// `linkage`'s first row, which the entity's tree writes too, of an entity
+/// with C language linkage that more than one namespace declares: for each
+/// of its declarations [`homes`] and what the program reads of the
+/// declaration that name lookup finds rather than of the entity. That is
+/// `inline` (GCC emits the definition for a use of the declaration that
+/// says so, and refers to a symbol for a use of the other) and a variable's
+/// type, which can lack an array bound or carry an alignment ([dcl.array],
+/// `typedef` with `aligned`). Which declaration defines the entity is the
+/// comparison's (`slip_model::c_homes`), and which has an attribute is
+/// `attrs`'. Nothing for any other entity.
+pub(crate) fn linkage_homes(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
+    if !w.keyed_c_linkage(e) {
+        return;
+    }
+    let homes = homes(w, e);
+    if homes.iter().all(|&(_, h)| h == 0) {
+        return;
+    }
+    s.uv(LINKAGE_HOMES).count(homes.len());
+    for (d, home) in homes {
+        let decls = &w.ast.decls;
+        let inline = decls.function(d).is_some_and(|f| f.spec.is_inline())
+            || decls.var(d).is_some_and(|v| v.spec.is_inline());
+        s.uv(home).bool(inline);
+        let ty = decls.get(d).ty().filter(|_| decls.var(d).is_some());
+        s.opt(ty.is_some());
+        if let Some(ty) = ty {
+            let t = w.type_digest(ty, false);
+            s.digest(&t.digest).absorb(t.cause);
         }
     }
 }
 
-/// For each declaration of `e` in declaration order, the namespace that
+/// Whether more than one namespace declares `e`, an entity with C language
+/// linkage.
+pub(crate) fn several_homes(w: &Walk<'_>, e: DeclId) -> bool {
+    w.keyed_c_linkage(e) && homes(w, e).iter().any(|&(_, h)| h != 0)
+}
+
+/// Each declaration of `e` in declaration order with the namespace that
 /// encloses it (the global namespace is one, and a declaration at block
 /// scope counts for the namespace around the function), as the number of
-/// namespaces first met before it: `[0, 0]` for two declarations of one namespace,
-/// `[0, 1]` for one each in two. It says which declarations share a
+/// namespaces first met before it: 0 and 0 for two declarations of one
+/// namespace, 0 and 1 for one each in two. It says which declarations share a
 /// namespace and names none, so an edit that moves all of them together
 /// does not change it.
-fn homes(w: &Walk<'_>, e: DeclId) -> Vec<u64> {
+fn homes(w: &Walk<'_>, e: DeclId) -> Vec<(DeclId, u64)> {
     let mut chain = w.redecls(e);
     chain.reverse();
     let mut met: Vec<DeclId> = Vec::new();
@@ -650,7 +674,7 @@ fn homes(w: &Walk<'_>, e: DeclId) -> Vec<u64> {
                 met.push(home);
                 met.len() - 1
             });
-            at as u64
+            (d, at as u64)
         })
         .collect()
 }
@@ -1061,6 +1085,38 @@ pub(crate) mod tests {
         assert_eq!(local, top);
     }
 
+    // The same row: what belongs to one declaration changes places with it.
+    #[test]
+    fn linkage_keeps_what_belongs_to_one_declaration_at_its_place() {
+        let bytes = |one: &str, two: &str, kind| {
+            let src = format!(
+                "typedef char A __attribute__((aligned(16)));\n\
+                 namespace a {{ extern \"C\" {{ {one} }} }}\n\
+                 namespace b {{ extern \"C\" {{ {two} }} }}"
+            );
+            let (bytes, cause) = linkage_bytes(&src, "x", kind);
+            assert_eq!(cause, None, "{src}");
+            bytes
+        };
+        for (plain, other, kind) in [
+            ("int x();", "inline int x();", DeclKind::Function),
+            ("extern int x;", "extern inline int x;", DeclKind::Var),
+            ("extern int x[];", "extern int x[3];", DeclKind::Var),
+            ("extern char x;", "extern A x;", DeclKind::Var),
+        ] {
+            let (first, second) = (bytes(plain, other, kind), bytes(other, plain, kind));
+            assert_ne!(first, second, "{plain} {other}");
+            assert_ne!(first, bytes(plain, plain, kind), "{plain} {other}");
+        }
+        // What says nothing of the entity or of a use writes nothing.
+        for (one, two, kind) in [
+            ("int x(int);", "extern int x(const int y);", DeclKind::Function),
+            ("extern int x;", "extern \"C\" int x;", DeclKind::Var),
+        ] {
+            assert_eq!(bytes(one, two, kind), bytes(two, one, kind), "{one} {two}");
+        }
+    }
+
     // digest-kinds §5.6, "C language linkage in more than one namespace"
     // (WP-622): which declarations share a namespace, in declaration order,
     // and nothing when all of them do.
@@ -1093,7 +1149,7 @@ pub(crate) mod tests {
             if !want.is_empty() {
                 expected.uv(2).count(want.len());
                 for &home in want {
-                    expected.uv(home);
+                    expected.uv(home).bool(false).opt(false);
                 }
             }
             expected

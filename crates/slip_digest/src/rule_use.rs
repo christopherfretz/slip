@@ -237,11 +237,6 @@ pub(crate) struct Counting {
     /// An unmapped entity's (or unmapped namespace's) parent namespace in
     /// the dependency view (WP-144).
     dep_parents: HashMap<DeclId, DeclId>,
-    /// WP-622: an entity with C language linkage is a member of every
-    /// namespace that declares it, and its key names none. For each of its
-    /// declarations in an owned file, the namespaces around it, innermost
-    /// first (none for the global namespace).
-    c_homes: HashMap<DeclId, BTreeSet<Vec<DeclId>>>,
     /// The dependency namespaces that have a unit of their own in the
     /// owned view (`units::view_units`, WP-140): the rule that matched
     /// that view's key counts `via` once for each.
@@ -281,6 +276,12 @@ impl Counting {
 
     fn kept_index_of(&self, id: &Digest) -> Option<usize> {
         self.kept.binary_search(id).ok()
+    }
+
+    /// Whether `e` is in `Declared.kept`, and whether it is a member the
+    /// namespace rules move (`c_homes.rs`).
+    pub(crate) fn kept_or_member(&self, e: DeclId) -> (bool, bool) {
+        self.entry(e).map_or((false, false), |x| (x.kept.is_some(), x.member))
     }
 
     /// The trace of namespace `ns`'s own key in the owned view.
@@ -338,7 +339,6 @@ pub(crate) fn map(w: &mut Walk<'_>, e: DeclId, key: Key, rank: u32, keyed: bool)
     let (mapped, trace) = traced(w, key);
     let namespace = mapped.kind == KeyKind::Namespace;
     let member = !namespace && !guide_of_dependency(w, e, &mapped);
-    note_c_homes(w, e, &mapped);
     let id = mapped.id();
     let kept = w.rule_use.as_ref().and_then(|c| c.kept_index_of(&id));
     let unfit = kept.is_some() && !namespace && !fit(w, e, &mapped);
@@ -355,43 +355,13 @@ pub(crate) fn map(w: &mut Walk<'_>, e: DeclId, key: Key, rank: u32, keyed: bool)
 /// root, or a namespace it is keyed directly under (`Walk::key_namespace`:
 /// not a class member, not a specialisation or friend keyed under its
 /// template or class, not a local entity, not `builtin`), or it has C
-/// language linkage, whose namespaces [`note_c_homes`] records (WP-622).
+/// language linkage, whose namespaces are compared (`c_homes.rs`, WP-622).
 /// Structural: no key is computed. Not asked of a namespace.
 pub(crate) fn fit(w: &Walk<'_>, e: DeclId, key: &Key) -> bool {
     match key.parent {
         Parent::Root | Parent::CLinkage => true,
         Parent::Builtin => false,
         Parent::Unit(_) => w.key_namespace(e).is_some(),
-    }
-}
-
-/// Records the namespaces around each owned declaration of `e`, an entity
-/// with C language linkage ([`Counting::c_homes`]; WP-622). From the front
-/// end's declaration contexts: no key is computed.
-fn note_c_homes(w: &mut Walk<'_>, e: DeclId, key: &Key) {
-    if key.parent != Parent::CLinkage
-        || w.rule_use.as_ref().is_none_or(|c| c.c_homes.contains_key(&e))
-    {
-        return;
-    }
-    let mut homes = BTreeSet::new();
-    for d in w.redecls(e) {
-        if !w.in_owned_file(d) {
-            continue;
-        }
-        let mut home = Vec::new();
-        // A declaration at block scope is one of the namespace around it.
-        let mut at = Some(w.ast.enclosing_namespace_by_ctx(d)).filter(|&ns| ns != w.ast.tu);
-        while let Some(ns) = at
-            && home.len() < CHAIN_LIMIT
-        {
-            home.push(w.entity(ns));
-            at = w.enclosing_namespace(ns);
-        }
-        homes.insert(home);
-    }
-    if let Some(c) = w.rule_use.as_mut() {
-        c.c_homes.insert(e, homes);
     }
 }
 
@@ -431,7 +401,6 @@ pub(crate) fn unmapped(w: &mut Walk<'_>, e: DeclId, key: Key, rank: u32, keyed: 
     let namespace = key.kind == KeyKind::Namespace;
     let member =
         !namespace && (w.owned(e) || w.only_by_inclusion(e)) && !guide_of_dependency(w, e, &key);
-    note_c_homes(w, e, &key);
     let produced = w.rules.produces(&key);
     let trace = produced.map(Trace::Direct);
     let id = key.id();
@@ -571,14 +540,6 @@ impl Counting {
             }
             self.through.insert(e, x.clone());
         }
-        for (&e, x) in &o.c_homes {
-            if let Some(m) = self.c_homes.get(&e)
-                && m != x
-            {
-                conflicts.push(format!("c_homes {e:?}: {m:?} and {x:?}"));
-            }
-            self.c_homes.insert(e, x.clone());
-        }
         self.view_units.extend(o.view_units.iter().copied());
         self.ns_refs.extend(o.ns_refs.iter().cloned());
         conflicts
@@ -592,13 +553,12 @@ impl Counting {
             m.join(";")
         };
         format!(
-            "entries[{}] views[{}] dep_direct[{}] parents[{}] dep_parents[{}] c_homes[{}] view_units{:?} through[{}] ns_refs[{}] uses{:?}",
+            "entries[{}] views[{}] dep_direct[{}] parents[{}] dep_parents[{}] view_units{:?} through[{}] ns_refs[{}] uses{:?}",
             sorted(self.entries.iter().map(|(e, x)| format!("{e:?}={x:?}")).collect()),
             sorted(self.views.iter().map(|(e, x)| format!("{e:?}={x:?}")).collect()),
             sorted(self.dep_direct.iter().map(|(e, x)| format!("{e:?}={x:?}")).collect()),
             sorted(self.parents.iter().map(|(e, x)| format!("{e:?}={x:?}")).collect()),
             sorted(self.dep_parents.iter().map(|(e, x)| format!("{e:?}={x:?}")).collect()),
-            sorted(self.c_homes.iter().map(|(e, x)| format!("{e:?}={x:?}")).collect()),
             self.view_units,
             sorted(self.through.iter().map(|(e, x)| format!("{e:?}={x:?}")).collect()),
             sorted(self.ns_refs.iter().map(|x| format!("{x:?}")).collect()),
@@ -616,7 +576,6 @@ fn finish_ref(c: &Counting) -> (Vec<Use>, Vec<KeptUse>) {
         dep_direct: c.dep_direct.clone(),
         parents: c.parents.clone(),
         dep_parents: c.dep_parents.clone(),
-        c_homes: c.c_homes.clone(),
         view_units: c.view_units.clone(),
         kept: c.kept.clone(),
         through: c.through.clone(),
@@ -900,7 +859,7 @@ fn counts(c: &Counting, e: DeclId, entry: &Entry) -> Counts {
         }
         Some(Trace::Direct(_)) | None => {}
     }
-    let chain = levels(c, e, entry);
+    let chain = if entry.member { chain(c, e, entry.dep_chain) } else { None };
     match entry.kept {
         Some(k) if entry.namespace || entry.unfit => out.kept = Some((k, KeptState::Unfit)),
         Some(k) => {
@@ -1062,7 +1021,7 @@ pub(crate) fn imports(
                 }
                 return chain(c, owner, entry.dep_chain);
             }
-            levels(c, target, target_entry)
+            chain(c, target, target_entry.dep_chain)
         });
         for rule in direct.intersection(&counts(c, intro, outer).direct) {
             rows.insert(CreatedImport {
@@ -1230,33 +1189,6 @@ fn chain(c: &Counting, e: DeclId, dep_chain: bool) -> Option<(BTreeSet<usize>, B
         match c.parents.get(&ns) {
             Some(&p) => ns = p,
             None => break,
-        }
-    }
-    Some((direct, via))
-}
-
-/// The rules that produce (`direct`) and that matched (`via`) a namespace
-/// around entity `e`. For a member of one namespace, its [`chain`]. For an
-/// entity with C language linkage, every namespace around one of its owned
-/// declarations (WP-622), so that one the rule moved and one it left both
-/// count; asked of a kept one whoever owns its first declaration.
-fn levels(c: &Counting, e: DeclId, entry: &Entry) -> Option<(BTreeSet<usize>, BTreeSet<usize>)> {
-    let Some(homes) = c.c_homes.get(&e) else {
-        return if entry.member { chain(c, e, entry.dep_chain) } else { None };
-    };
-    if !entry.member && entry.kept.is_none() {
-        return None;
-    }
-    let (mut direct, mut via) = (BTreeSet::new(), BTreeSet::new());
-    for ns in homes.iter().flatten() {
-        match c.level(*ns) {
-            Some(Trace::Via(r)) => {
-                via.insert(*r);
-            }
-            Some(Trace::Direct(r)) => {
-                direct.insert(*r);
-            }
-            None => {}
         }
     }
     Some((direct, via))

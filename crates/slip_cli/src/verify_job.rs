@@ -38,6 +38,7 @@ use slip_exec::store::Store;
 use slip_exec::worker::Job;
 use slip_kiln::{Lookups, ParseOptions, observer_frontend_runs};
 use slip_model::agreement::{Binding, Declares, ExistingUse, RebuiltUse, RuleUse, Surplus, Use};
+use slip_model::c_homes::PlacedEntity;
 use slip_model::declared::{Declared, ExistingOpening};
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
 use slip_model::formats::{clip_message, content_id};
@@ -58,7 +59,8 @@ use slip_model::verdict::{
 use slip_model::{Command, Counter, Digest, FileRef, Observer, Phase, Shard, Status};
 use slip_verify::compare::{
     AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, Unproven, at_sums,
-    comparable, compare_groups_full, names_changed, unverifiable, verdict, verified,
+    comparable, compare_groups_full, homes_changed, homes_differ, names_changed, unverifiable,
+    verdict, verified,
 };
 use slip_verify::guards::{
     OverlayGuard, SPANS_MISMATCH_REASON, check_overlay_spans, overlay_inputs,
@@ -108,6 +110,18 @@ type PreParse = (PreImage, Result<Comparison, CompareError>, Option<locate::Side
 /// side of step 6.
 type Compared = (Result<Comparison, CompareError>, Option<locate::Side>, PreImage);
 
+/// The groups of the post-image without a unit list, with that of the group
+/// of `pre_g` that has their sum: equal sums are equal lists. Only a group
+/// that §4.6 adds to `G` is without one there (`Detail::Differing`).
+fn equal_groups(post: &Digests, pre_g: &[&Group]) -> Vec<Group> {
+    let sum = |g: &Group| (g.count, g.indeterminate, g.digest);
+    let listed = |g: &Group| {
+        let same = |p: &&&Group| (p.class, &p.file) == (g.class, &g.file) && sum(p) == sum(g);
+        pre_g.iter().find(same).map(|&p| p.clone())
+    };
+    post.groups.iter().filter(|g| g.units.is_none()).filter_map(listed).collect()
+}
+
 /// What step 5's tier (`spec/verify.md` §4 step 5, WP-342) reads of step
 /// 4's walk of the pre-image: its digests, with the unit lists of `G`, and
 /// what it says of each indeterminate key.
@@ -127,7 +141,15 @@ struct PreImage {
     /// determinate `derived_changed` findings' keys, and each declared
     /// site's place condition.
     sites: crate::verify_sites::PreSites,
+    /// The C-linkage entities both images have that other namespaces declare
+    /// (§4.6, WP-622), ascending.
+    homes: Vec<Digest>,
+    /// [`equal_groups`].
+    equal: Vec<Group>,
 }
+
+/// What the site of a finding of §4.6 says when no digest differs there.
+const HOMES_SITE: &str = "the namespaces that declare it, or the one that defines it";
 
 /// `spec/verify.md` §5.2: the verify job of `job` with `params`, reading
 /// the pre shard from `store`. The shard returned is for `job`'s observer,
@@ -312,6 +334,7 @@ fn compare_live(
     // WP-118: what the walk says of the rebuilt files: section 33 from it
     // (R6.4, R1.3), and guard RB below.
     let walked_rebuilt = std::mem::take(&mut output.rebuilt);
+    let c_homes = std::mem::take(&mut output.c_homes);
     let created = params.declared.created();
     output.imports.retain(|row| {
         created.binary_search(&row.declaration).is_ok()
@@ -372,12 +395,18 @@ fn compare_live(
         post.counters
             .push(Counter { name: "verify.sites.refused.unmappable_place".to_owned(), value: 1 });
     }
-    // Step 3: the sums.
-    let g = match at_sums(pre_digests, &post.digests) {
+    // Step 3: the sums, and the namespaces of the C-linkage entities, which
+    // no sum holds (§4.6): the group of one that differs is compared too.
+    let differ = homes_differ(pre.shard.c_homes.as_deref().unwrap_or_default(), &c_homes);
+    let mut g = match at_sums(pre_digests, &post.digests) {
+        AtSums::Equal if !differ.is_empty() => Vec::new(),
         AtSums::Equal if unmappable => return unverifiable_now(post, "unmappable_place"),
         AtSums::Equal => return Ok((post, verified(pre.id, rules_id))),
         AtSums::Differing(g) => g,
     };
+    g.extend(differ.iter().map(|e| (e.class, e.file.clone())));
+    g.sort_unstable();
+    g.dedup();
     if g.is_empty() {
         // `at_sums` names a group whenever the `tu` digests differ or a
         // group is flagged, and `comparable` tied each `tu` to its groups:
@@ -415,6 +444,7 @@ fn compare_live(
         params,
         &pre,
         &g,
+        &differ,
         &post.digests,
         &post.relaxed_units,
         &post.attempts,
@@ -426,10 +456,17 @@ fn compare_live(
         walk.ladders,
     )?;
     post.reparsed += 1;
-    let (comparison, pre_side, pre_image) = match parsed {
+    let (comparison, pre_side, mut pre_image) = match parsed {
         Ok(parsed) => parsed,
         Err(reason) => return unverifiable_now(post, &reason),
     };
+    let homes = std::mem::take(&mut pre_image.homes);
+    for group in std::mem::take(&mut pre_image.equal) {
+        let same = |g: &&mut Group| (g.class, &g.file) == (group.class, &group.file);
+        if let Some(g) = post.digests.groups.iter_mut().find(same) {
+            g.units = group.units;
+        }
+    }
 
     // Step 5: the verdict from the comparison.
     let mut comparison = compared(comparison, observer)?;
@@ -566,6 +603,17 @@ fn compare_live(
     if v.total > 0 && locate_n > 0 {
         if let Some(post_side) = trace(&keys) {
             locate::fill(&mut v.findings, locate_n, pre_side.as_ref(), &post_side);
+            for f in v.findings.iter_mut().filter(|f| f.kind == FindingKind::Changed) {
+                if let Some(at) = f.location.as_mut()
+                    && f.key.is_some_and(|k| homes.binary_search(&k).is_ok())
+                {
+                    for site in [&mut at.pre, &mut at.post] {
+                        if site.what.is_empty() {
+                            HOMES_SITE.clone_into(&mut site.what);
+                        }
+                    }
+                }
+            }
             if params.declared.site_scoped()
                 && let Some(before) = &pre_side
             {
@@ -1435,6 +1483,7 @@ fn pre_image(
     params: &Params,
     pre: &Pre,
     g: &[(GroupClass, Vec<u8>)],
+    differ: &[&PlacedEntity],
     post_digests: &Digests,
     post_relaxed: &[RelaxedUnit],
     post_attempts: &[AttemptFeed],
@@ -1448,7 +1497,6 @@ fn pre_image(
     let in_g = |grp: &&Group| {
         g.binary_search_by(|(c, f)| (*c, f.as_slice()).cmp(&(grp.class, &grp.file))).is_ok()
     };
-    let post_g: Vec<&Group> = post_digests.groups.iter().filter(in_g).collect();
     let exemptions = Exemptions::from_declared(&params.declared);
     let (limit, locate_n) = (params.limit, params.locate);
     let no_rules = RuleTable::empty();
@@ -1520,6 +1568,16 @@ fn pre_image(
                         (None, _) => digest(input, &options),
                     };
                     let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
+                    let equal = equal_groups(post_digests, &pre_g);
+                    let post_g: Vec<&Group> = post_digests
+                        .groups
+                        .iter()
+                        .filter(in_g)
+                        .map(|g| {
+                            let same = |e: &&Group| (e.class, &e.file) == (g.class, &g.file);
+                            equal.iter().find(same).unwrap_or(g)
+                        })
+                        .collect();
                     let post_alts =
                         post_digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
                     // The context is built for every comparison
@@ -1566,8 +1624,11 @@ fn pre_image(
                         pre_attempts: &out.attempts,
                         post_attempts,
                     };
-                    let comparison =
+                    let mut comparison =
                         compare_groups_full(&pre_g, &post_g, post_alts, &exemptions, Some(&rcx));
+                    let homes = comparison
+                        .as_mut()
+                        .map_or_else(|_| Vec::new(), |c| homes_changed(c, differ, &pre_g));
                     let side = match &comparison {
                         Ok(c) if locate_n > 0 => {
                             let mut keys = locate::traced(&c.findings, limit, locate_n);
@@ -1589,10 +1650,14 @@ fn pre_image(
                     // Rule S (§4.5, WP-291) on the pre-image.
                     let sites = match &comparison {
                         Ok(c) => {
+                            // No declared site moves a declaration (§4.6).
+                            let mut keys =
+                                crate::verify_sites::candidates(&c.findings, declared_sites);
+                            keys.retain(|k| homes.binary_search(k).is_err());
                             let mut sides = crate::verify_sites::pre_sites(
                                 input,
                                 unit.tokens(),
-                                &crate::verify_sites::candidates(&c.findings, declared_sites),
+                                &keys,
                                 &declared_sites.pre,
                             );
                             crate::verify_sites::restrict_direct(&mut sides.sides, declared_sites);
@@ -1608,6 +1673,8 @@ fn pre_image(
                         string_qualified,
                         sites,
                         directives: out.directives,
+                        homes,
+                        equal,
                     };
                     (image, comparison, side)
                 })
