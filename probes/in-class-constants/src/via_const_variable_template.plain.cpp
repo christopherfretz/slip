@@ -1,0 +1,8 @@
+constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) ++r; return r?3:4; }
+template<class T> const int vt=f(sizeof(T)/4*300000);
+struct X{ static const int m=vt<int>+0; };
+const int X::m;
+int rd();
+int a=rd();
+int rd(){ return int(*&X::m); }
+int main(){ return a*10+int(X::m); }

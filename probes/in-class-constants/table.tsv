@@ -1,0 +1,228 @@
+form	function_call	builtin_call	floating_point	rejected_shift	other_undefined	past_a_limit	initializer	function	front_end:template	front_end:outside	template-O0:g++-13	template-O0:g++-14	template-O0:clang++-19	template-O2:g++-13	template-O2:g++-14	template-O2:clang++-19	nodef-O0:g++-13	nodef-O0:g++-14	nodef-O0:clang++-19	plain-O0:g++-13	plain-O0:g++-14	plain-O0:clang++-19	outside-O0:g++-13	outside-O0:g++-14	outside-O0:clang++-19	call_or_floating_point:own	call_or_floating_point:through_const_names	call_or_floating_point:through_all_names	in_class:constant_but_gcc_starts	in_class:constant_but_clang_starts	outside:constant_but_gcc_starts	outside:constant_but_clang_starts
+literal	no	no	no	no	no	no	int m=3		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+sizeof	no	no	no	no	no	no	int m=sizeof(T)		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+alignof	no	no	no	no	no	no	int m=alignof(T)		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+sizeof_arith	no	no	no	no	no	no	unsigned long m=sizeof(T)*2-1		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+sizeof_pack_cond	no	no	no	no	no	no	int m=sizeof(T)>2?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+bool	no	no	no	no	no	no	bool m=sizeof(T)==4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+enum_dep	no	no	no	no	no	no	int m=N<T>::v	template<class T> struct N{ enum{ v=sizeof(T) }; }; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+enum_type	no	no	no	no	no	no	K m=sizeof(T)==4?k3:k2	enum K{ k0,k1,k2,k3 }; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+enum_class	no	no	no	no	no	no	K m=sizeof(T)==4?K::k3:K::k2	enum class K{ k0,k1,k2,k3 }; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+other_member	no	no	no	no	no	no	int m=N<T>::v+1	template<class T> struct N{ static const int v=sizeof(T); }; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+constexpr_member	no	no	no	no	no	no	int m=N<T>::v+1	template<class T> struct N{ static constexpr int v=sizeof(T); }; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+const_variable	no	no	no	no	no	no	int m=g+sizeof(T)-4	const int g=3; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+variable_template	no	no	no	no	no	no	int m=vt<T>	template<class T> constexpr int vt=sizeof(T); 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+cast_neg	no	no	no	no	no	no	unsigned m=unsigned(-1)>sizeof(T)?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+narrow	no	no	no	no	no	no	signed char m=300+0*sizeof(T)-297		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+narrow_out_of_range	no	no	no	no	no	no	signed char m=(signed char)(259+0*sizeof(T))		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+int_min_literal	no	no	no	no	no	no	int m=(-2147483647-1)<int(sizeof(T))?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+overflow_add	no	no	no	no	yes	no	int m=2147483647+int(sizeof(T))<0?3:4		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	FFF	no	no	no				
+overflow_mul	no	no	no	no	yes	no	int m=2147483647*int(sizeof(T))<0?3:4		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	FFF	no	no	no				
+overflow_neg	no	no	no	no	yes	no	int m=-(-2147483647-1*int(sizeof(T)/4))<0?3:4		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	FFF	no	no	no				
+overflow_value	no	no	no	no	yes	no	int m=(2147483647+int(sizeof(T)))*0+3		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	EEE	EEE	EEE	EEE	EEE	EEE	FFF	FFF	FFF	no	no	no				
+div_int_zero	no	no	no	no	yes	no	int m=3/int(sizeof(T)-4)		XXX	SSS	UUU	UUU	EEE	UUU	UUU	EEE	EEE	EEE	EEE	EEE	EEE	EEE	UUU	UUU	UUU	no	no	no				
+mod_int_zero	no	no	no	no	yes	no	int m=3%int(sizeof(T)-4)		XXX	SSS	UUU	UUU	EEE	UUU	UUU	EEE	EEE	EEE	EEE	EEE	EEE	EEE	UUU	UUU	UUU	no	no	no				
+div_min_by_minus1	no	no	no	no	yes	no	int m=(-2147483647-1)/-int(sizeof(T)/4)<0?3:4		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	FFF	no	no	no				
+overflow_unevaluated	no	no	no	no	no	no	int m=sizeof(T)==4?3:2147483647+int(sizeof(T))		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+unsigned_wrap	no	no	no	no	no	no	int m=4294967295u+unsigned(sizeof(T))==3?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+shift_ok	no	no	no	no	no	no	int m=(int(sizeof(T))<<1)-3		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+shift_neg_count	no	no	no	yes	no	no	int m=(1<<-int(sizeof(T)))*0+3		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	EEE	EEE	EEE	EEE	EEE	EEE	FFF	FFF	FFF	no	no	no				
+shift_right_neg_count	no	no	no	yes	no	no	int m=(8>>-int(sizeof(T)))*0+3		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	EEE	EEE	EEE	EEE	EEE	EEE	FFF	FFF	FFF	no	no	no				
+shift_too_large	no	no	no	yes	no	no	int m=(1<<int(sizeof(T)*8))*0+3		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	EEE	EEE	EEE	EEE	EEE	EEE	FFF	FFF	FFF	no	no	no				
+shift_right_too_large	no	no	no	yes	no	no	int m=(8>>int(sizeof(T)*8))*0+3		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	EEE	EEE	EEE	EEE	EEE	EEE	FFF	FFF	FFF	no	no	no				
+shift_of_negative	no	no	no	yes	no	no	int m=5+(-int(sizeof(T)/4)<<1)		CCC	CCC	FFF	FFF	EFF	FFF	FFF	EFF	EFF	EFF	EFF	EFF	EFF	EFF	FFF	FFF	FFF	no	no	no				
+shift_into_sign	no	no	no	no	no	no	int m=(1<<int(sizeof(T)*8-1))<0?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+shift_past_sign	no	no	no	yes	no	no	int m=(3<<int(sizeof(T)*8-1))<0?3:4		CCC	CCC	FFF	FFF	EFF	FFF	FFF	EFF	EFF	EFF	EFF	EFF	EFF	EFF	FFF	FFF	FFF	no	no	no				
+shift_unsigned_too_large	no	no	no	yes	no	no	int m=(1u<<int(sizeof(T)*8))*0+3		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	EEE	EEE	EEE	EEE	EEE	EEE	FFF	FFF	FFF	no	no	no				
+shift_right_of_negative	no	no	no	no	no	no	int m=4+(-int(sizeof(T)/4)>>1)		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+fp_add	no	no	yes	no	no	no	int m=sizeof(T)+0.5>4?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+fp_compare	no	no	yes	no	no	no	int m=double(sizeof(T))>1.0?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+fp_compare_literals	no	no	yes	no	no	no	int m=1.5>1.0?int(sizeof(T))-1:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+fp_equal	no	no	yes	no	no	no	int m=0.1*sizeof(T)==0.4?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+fp_to_int	no	no	yes	no	no	no	int m=int(3.9)+0*sizeof(T)		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+fp_to_int_dep	no	no	yes	no	no	no	int m=int(sizeof(T)*0.8)		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+fp_implicit_to_int	no	no	yes	no	no	no	int m=sizeof(T)*0.8		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+fp_to_int_out_of_range	no	no	yes	no	yes	no	int m=int(sizeof(T)*1e10)==5?4:3		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	FFF	yes	yes	yes				
+fp_neg_to_unsigned	no	no	yes	no	yes	no	int m=unsigned(-1.0*sizeof(T))==5?4:3		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	FFF	yes	yes	yes				
+fp_overflow	no	no	yes	no	yes	no	int m=1e308*10*sizeof(T)>1?3:4		CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	yes	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+fp_overflow_mul_dep	no	no	yes	no	yes	no	int m=sizeof(T)*1e308>1?3:4		CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	yes	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+fp_div_zero	no	no	yes	no	yes	no	int m=1.0/(int(sizeof(T))-4)>1?3:4		XXX	SSS	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	yes	yes	yes				
+fp_div_zero_literal	no	no	yes	no	yes	no	int m=1.0/0.0>sizeof(T)?3:4		XXX	SSS	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	yes	yes	yes				
+fp_nan	no	no	yes	no	yes	no	int m=0.0/(int(sizeof(T))-4)==1?4:3		XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	FFF	yes	yes	yes				
+fp_underflow	no	no	yes	no	no	no	int m=1e-308/1e10/sizeof(T)<1?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+fp_double_to_float_overflow	no	no	yes	no	yes	no	int m=float(1e300*sizeof(T))>1?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+fp_float_inexact	no	no	yes	no	no	no	int m=float(0.1)*sizeof(T)>0?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+fp_long_double	no	no	yes	no	no	no	int m=1.0L/3*sizeof(T)>1?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_inf	no	yes	yes	no	no	no	int m=__builtin_inf()>sizeof(T)?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_huge_val	no	yes	yes	no	no	no	int m=__builtin_huge_val()>sizeof(T)?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_nan	no	yes	yes	no	no	no	int m=__builtin_nan("")==double(sizeof(T))?4:3		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_nan_less	no	yes	yes	no	no	no	int m=__builtin_nan("")<double(sizeof(T))?4:3		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_inf_minus_inf	no	yes	yes	no	yes	no	int m=__builtin_inf()-__builtin_inf()==sizeof(T)?4:3		XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	FFF	yes	yes	yes				
+b_inf_times	no	yes	yes	no	no	no	int m=__builtin_inf()*sizeof(T)>1?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_isnan	no	yes	yes	no	no	no	int m=__builtin_isnan(double(sizeof(T)))?4:3		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_isinf_sign	no	yes	yes	no	no	no	int m=__builtin_isinf_sign(double(sizeof(T)))?4:3		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_fabs	no	yes	yes	no	no	no	int m=int(__builtin_fabs(-3.0*sizeof(T)/4))		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_floor	no	yes	yes	no	no	no	int m=int(__builtin_floor(0.9*sizeof(T)))		CCC	CCC	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	yes	yes	yes				C++17,C++20,C++23
+b_sqrt	no	yes	yes	no	no	no	int m=int(__builtin_sqrt(9.0*sizeof(T)/4))		CCC	CCC	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	yes	yes	yes				C++17,C++20,C++23
+b_pow	no	yes	yes	no	no	no	int m=int(__builtin_pow(3.0,sizeof(T)/4))		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	yes	yes	yes				
+b_fmax	no	yes	yes	no	no	no	int m=int(__builtin_fmax(3.0,sizeof(T)/4.0))		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_copysign	no	yes	yes	no	no	no	int m=int(__builtin_copysign(3.0,sizeof(T)))		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_signbit	no	yes	yes	no	no	no	int m=__builtin_signbit(-1.0*sizeof(T))?3:4		CCC	CCC	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	yes	yes	yes				C++17,C++20,C++23
+b_popcount	no	yes	no	no	no	no	int m=__builtin_popcount(sizeof(T))+2		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_clz	no	yes	no	no	no	no	int m=__builtin_clz(sizeof(T))-26		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_clz_zero	no	yes	no	no	yes	no	int m=__builtin_clz(sizeof(T)-4)==5?4:3		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	yes	yes	yes				
+b_ctz_zero	no	yes	no	no	yes	no	int m=__builtin_ctz(sizeof(T)-4)==5?4:3		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	yes	yes	yes				
+b_ffs	no	yes	no	no	no	no	int m=__builtin_ffs(sizeof(T))		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_bswap	no	yes	no	no	no	no	int m=__builtin_bswap32(sizeof(T))>>24		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_parity	no	yes	no	no	no	no	int m=__builtin_parity(sizeof(T))+2		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_abs	no	yes	no	no	no	no	int m=__builtin_abs(-int(sizeof(T)))		CCC	CCC	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	yes	yes	yes				C++17,C++20,C++23
+b_abs_min	no	yes	no	no	yes	no	int m=__builtin_abs(-2147483647-int(sizeof(T)/4))<0?3:4		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	yes	yes	yes				
+b_strlen	no	yes	no	no	no	no	int m=__builtin_strlen("abc")+0*sizeof(T)		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_strcmp	no	yes	no	no	no	no	int m=__builtin_strcmp("abc","abd")<int(sizeof(T))?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_memcmp	no	yes	no	no	no	no	int m=__builtin_memcmp("abc","abd",sizeof(T)/2)==0?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_constant_p	no	yes	no	no	no	no	int m=__builtin_constant_p(sizeof(T))?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_is_constant_evaluated	no	yes	no	no	no	no	int m=__builtin_is_constant_evaluated()?int(sizeof(T))-1:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_expect	no	yes	no	no	no	no	int m=__builtin_expect(sizeof(T),4)		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_offsetof	no	yes	no	no	no	no	int m=__builtin_offsetof(O,b)+0*sizeof(T)	struct O{ int a,b; }; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+b_line	no	yes	no	no	no	no	int m=__builtin_LINE()*0+sizeof(T)		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+b_add_overflow_p	no	yes	no	no	no	no	int m=__builtin_add_overflow_p(2147483647,int(sizeof(T)),0)?3:4		CCC	CCC	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	no	no	no				
+b_bit_cast	no	yes	yes	no	no	no	int m=__builtin_bit_cast(int,1.0f)>int(sizeof(T))?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_object_size	no	yes	no	no	no	no	int m=__builtin_object_size(os,0)+0*sizeof(T)	constexpr char os[3]={}; 	CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	yes	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+b_choose_trap	no	yes	no	no	no	no	int m=sizeof(T)==4?3:(__builtin_trap(),4)		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_unreachable	yes	yes	no	no	yes	no	int m=f(sizeof(T))	constexpr int f(int n){ if(n==4) __builtin_unreachable(); return 3; } 	XXX	SSS	RRR	RRR	EEE	UUU	UUU	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	RRR	yes	yes	yes				
+call_plain	yes	no	no	no	no	no	int m=f(sizeof(T))	constexpr int f(int n){ return n-1; } 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+call_noexcept_member	yes	no	no	no	no	no	int m=N<T>::g()	template<class T> struct N{ static constexpr int g(){ return sizeof(T); } }; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+call_ctor	yes	no	no	no	no	no	int m=R(sizeof(T)).v	struct R{ int v; constexpr R(int n):v(n){} }; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+call_conversion	yes	no	no	no	no	no	int m=R{int(sizeof(T))}	struct R{ int v; constexpr operator int() const{ return v; } }; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+call_lambda	yes	no	no	no	no	no	int m=[]{ return int(sizeof(T)); }()		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+call_not_constexpr	yes	no	no	no	no	no	int m=f(sizeof(T))	inline int f(int n){ return n; } 	XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	RRR	yes	yes	yes				
+call_reads_global	yes	no	no	no	no	no	int m=f(sizeof(T))	int g=3; constexpr int f(int n){ return n==4?g:n; } 	XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	RRR	yes	yes	yes				
+call_throw	yes	no	no	no	no	no	int m=f(sizeof(T))	constexpr int f(int n){ return n==5?throw 1:n; } 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+call_fp_ok	yes	no	yes	no	no	no	int m=f(sizeof(T))	constexpr int f(double d){ return d*2.0>1.0?3:4; } 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+call_fp_overflow	yes	no	yes	no	yes	no	int m=f(sizeof(T))	constexpr int f(double d){ return d*1e308*10>1?3:4; } 	CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	yes	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+call_fp_div_zero	yes	no	yes	no	yes	no	int m=f(sizeof(T))	constexpr int f(double d){ return 1/(d-4)>1?3:4; } 	XXX	SSS	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	yes	yes	yes				
+call_fp_nan	yes	no	yes	no	yes	no	int m=f(sizeof(T))	constexpr int f(double d){ return 0/(d-4)==1?4:3; } 	XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	FFF	yes	yes	yes				
+call_fp_to_int_range	yes	no	yes	no	yes	no	int m=f(sizeof(T))	constexpr int f(double d){ return int(d*1e10)==5?4:3; } 	XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	FFF	yes	yes	yes				
+call_shift_negative	yes	no	no	yes	no	no	int m=f(-int(sizeof(T)/4))	constexpr int f(int n){ return 5+(n<<1); } 	CCC	CCC	RFF	RFF	EFF	RFF	RFF	EFF	EFF	EFF	EFF	EFF	EFF	EFF	RFF	RFF	FFF	yes	yes	yes	C++17		C++17	
+call_shift_too_large	yes	no	no	yes	no	no	int m=f(sizeof(T)*8)	constexpr int f(int n){ return (1<<n)*0+3; } 	XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	FFF	yes	yes	yes				
+call_shift_neg_count	yes	no	no	yes	no	no	int m=f(sizeof(T))	constexpr int f(int n){ return (1<<-n)*0+3; } 	XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	FFF	yes	yes	yes				
+call_overflow_add	yes	no	no	no	yes	no	int m=f(sizeof(T))	constexpr int f(int n){ return 2147483647+n<0?3:4; } 	XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	FFF	yes	yes	yes				
+call_uninit	yes	no	no	no	yes	no	int m=f(sizeof(T))	constexpr int f(int n){ int a[2]={1,2}; return a[n]*0+3; } 	XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	RRR	yes	yes	yes				
+call_static_cast_ptr	yes	no	no	no	no	no	int m=f(&q)+0*sizeof(T)	struct P{}; struct Q:P{ int v=3; }; constexpr Q q{}; constexpr int f(const P* p){ return static_cast<const Q*>(p)->v; } 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+loop_262143	yes	no	no	no	no	no	int m=f(sizeof(T)/4*262143)	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) ++r; return r?3:4; } 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+loop_262144	yes	no	no	no	no	yes	int m=f(sizeof(T)/4*262144)	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) ++r; return r?3:4; } 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+loop_262145	yes	no	no	no	no	yes	int m=f(sizeof(T)/4*262145)	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) ++r; return r?3:4; } 	CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	yes	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+loop_300000	yes	no	no	no	no	yes	int m=f(sizeof(T)/4*300000)	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) ++r; return r?3:4; } 	CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	yes	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+loop_1048575	yes	no	no	no	no	yes	int m=f(sizeof(T)/4*1048575)	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) ++r; return r?3:4; } 	XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	RRR	yes	yes	yes				
+loop_1100000	yes	no	no	no	no	yes	int m=f(sizeof(T)/4*1100000)	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) ++r; return r?3:4; } 	XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	RRR	yes	yes	yes				
+nested_1000x300	yes	no	no	no	no	yes	int m=f(sizeof(T)/4*1000)	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) for(int j=0;j<300;++j) r^=1; return r?4:3; } 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+nested_1000x900	yes	no	no	no	no	yes	int m=f(sizeof(T)/4*1000)	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) for(int j=0;j<900;++j) r^=1; return r?4:3; } 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+nested_2000x600	yes	no	no	no	no	yes	int m=f(sizeof(T)/4*2000)	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) for(int j=0;j<600;++j) r^=1; return r?4:3; } 	XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	yes	yes	yes				
+nested_1000x5000	yes	no	no	no	no	yes	int m=f(sizeof(T)/4*1000)	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) for(int j=0;j<5000;++j) r^=1; return r?4:3; } 	XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	RRR	yes	yes	yes				
+nested_3000x6000	yes	no	no	no	no	yes	int m=f(sizeof(T)/4*3000)	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) for(int j=0;j<6000;++j) r^=1; return r?4:3; } 	XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	RRR	yes	yes	yes				
+depth_500	yes	no	no	no	no	no	int m=f(sizeof(T)/4*500)	constexpr int f(int n){ return n==1?3:f(n-1); } 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+depth_510	yes	no	no	no	no	no	int m=f(sizeof(T)/4*510)	constexpr int f(int n){ return n==1?3:f(n-1); } 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+depth_511	yes	no	no	no	no	yes	int m=f(sizeof(T)/4*511)	constexpr int f(int n){ return n==1?3:f(n-1); } 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+depth_512	yes	no	no	no	no	yes	int m=f(sizeof(T)/4*512)	constexpr int f(int n){ return n==1?3:f(n-1); } 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+depth_513	yes	no	no	no	no	yes	int m=f(sizeof(T)/4*513)	constexpr int f(int n){ return n==1?3:f(n-1); } 	XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	RRR	yes	yes	yes				
+depth_600	yes	no	no	no	no	yes	int m=f(sizeof(T)/4*600)	constexpr int f(int n){ return n==1?3:f(n-1); } 	XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	RRR	yes	yes	yes				
+depth_1100	yes	no	no	no	no	yes	int m=f(sizeof(T)/4*1100)	constexpr int f(int n){ return n==1?3:f(n-1); } 	XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	RRR	yes	yes	yes				
+depth_templates_600	yes	no	no	no	no	yes	int m=f<sizeof(T)*150>()	template<int N> constexpr int f(){ if constexpr(N==0) return 3; else return f<N-1>(); } 	XXX	SSS	RRR	RRR	EEE	FFF	FFF	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	RRR	yes	yes	yes				
+ptr_equal	no	no	no	no	no	no	int m=&g1==&g2?4:3+0*sizeof(T)	constexpr int g1=1,g2=2; constexpr int ga[4]={1,2,3,4}; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+ptr_less_same_array	no	no	no	no	no	no	int m=&ga[0]<&ga[sizeof(T)/4]?3:4	constexpr int g1=1,g2=2; constexpr int ga[4]={1,2,3,4}; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+ptr_less_unrelated	no	no	no	no	yes	no	int m=(&g1<&g2)*0+3+0*sizeof(T)	constexpr int g1=1,g2=2; constexpr int ga[4]={1,2,3,4}; 	XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	no	no	no				
+ptr_diff	no	no	no	no	no	no	int m=&ga[sizeof(T)-1]-&ga[0]	constexpr int g1=1,g2=2; constexpr int ga[4]={1,2,3,4}; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+ptr_diff_unrelated	no	no	no	no	yes	no	int m=(&g1-&g2)*0+3+0*sizeof(T)	constexpr int g1=1,g2=2; constexpr int ga[4]={1,2,3,4}; 	XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	EEE	EEE	EEE	EEE	EEE	EEE	FFF	FFF	RRR	no	no	no				
+ptr_past_end	no	no	no	no	yes	no	int m=&ga[sizeof(T)+1]==&ga[0]?4:3	constexpr int g1=1,g2=2; constexpr int ga[4]={1,2,3,4}; 	XXX	SSS	FFF	FFF	FFF	FFF	FFF	FFF	EEE	EEE	FFF	EEE	EEE	FFF	FFF	FFF	FFF	no	no	no				
+ptr_past_end_equal	no	no	no	no	yes	no	int m=&g1+sizeof(T)/4==&g2?3:3	constexpr int g1=1,g2=2; constexpr int ga[4]={1,2,3,4}; 	XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	EEE	EEE	EEE	FFF	FFF	RRR	no	no	no				
+ptr_null	no	no	no	no	no	no	int m=&g1!=nullptr?3+0*sizeof(T):4	constexpr int g1=1,g2=2; constexpr int ga[4]={1,2,3,4}; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+ptr_reinterpret_int	no	no	no	no	yes	no	int m=(__UINTPTR_TYPE__)&g1!=0?3+0*sizeof(T):4	constexpr int g1=1,g2=2; constexpr int ga[4]={1,2,3,4}; 	XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	EEE	EEE	EEE	FFF	FFF	RRR	no	no	no				
+ptr_reinterpret_null	no	no	no	no	yes	no	int m=(__UINTPTR_TYPE__)(void*)0+3+0*sizeof(T)		XXX	SSS	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+ptr_int_to_ptr	no	no	no	no	yes	no	int m=reinterpret_cast<int*>(sizeof(T))!=nullptr?3:4		XXX	SSS	FFF	FFF	FFF	FFF	FFF	FFF	EEE	EEE	FFF	EEE	EEE	FFF	FFF	FFF	FFF	no	no	no				
+offsetof_by_hand	no	no	no	no	yes	no	int m=(__UINTPTR_TYPE__)&((O*)0)->b+0*sizeof(T)	struct O{ int a,b; }; 	XXX	SSS	FFF	FFF	FFF	FFF	FFF	FFF	EEE	EEE	FFF	EEE	EEE	FFF	FFF	FFF	FFF	no	no	no				
+string_literal_equal	no	no	no	no	yes	no	int m="a"=="a"?3:3+0*sizeof(T)		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	no	no	no				
+string_literal_index	no	no	no	no	no	no	int m="abc"[sizeof(T)-4]-94		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+array_index_const	no	no	no	no	no	no	int m=ga[sizeof(T)-2]	constexpr int g1=1,g2=2; constexpr int ga[4]={1,2,3,4}; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+array_index_out	no	no	no	no	yes	no	int m=ga[sizeof(T)]*0+3	constexpr int g1=1,g2=2; constexpr int ga[4]={1,2,3,4}; 	XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	EEE	EEE	EEE	EEE	EEE	EEE	FFF	FFF	RRR	no	no	no				
+weak_address	no	no	no	no	yes	no	int m=&w==nullptr?3+0*sizeof(T):4	extern int w __attribute__((weak));  	XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	RRR	no	no	no				
+function_address	no	no	no	no	no	no	int m=&fn!=nullptr?3+0*sizeof(T):4	inline void fn(){} 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+comma	no	no	no	no	no	no	int m=(sizeof(T),3)		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+volatile_read	no	no	no	no	yes	no	int m=gv+0*sizeof(T)	constexpr volatile int gv=3; 	XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	RRR	no	no	no				
+extern_const	no	no	no	no	no	no	int m=ge+0*sizeof(T)	extern const int ge; int use(); const int ge=3; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+nonconst_read	no	no	no	no	yes	no	int m=gn+0*sizeof(T)	int gn=3; 	XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	RRR	no	no	no				
+stmt_expr	no	no	no	no	yes	no	int m=({ int q=sizeof(T); q-1; })		XXX	XXX	EEE	EEE	EEE	EEE	EEE	EEE	EEE	EEE	EEE	EEE	EEE	EEE	EEE	EEE	EEE							
+typeid_equal	no	no	no	no	no	no	int m=__is_same(T,int)?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+requires_like	no	no	no	no	no	no	int m=noexcept(T())?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+complex_type	no	no	yes	no	no	no	int m=int(__real__(3.0+0*sizeof(T)))		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+vector_size	no	no	no	no	no	no	int m=sizeof(V4)/4+0*sizeof(T)	typedef int V4 __attribute__((vector_size(16))); 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+temporary_string	no	no	no	no	no	no	int m=sizeof("ab")+0*sizeof(T)		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+via_const_member_loop	no	no	no	no	no	yes	int m=N<T>::v+0	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) ++r; return r?3:4; } template<class T> struct N{ static const int v=f(sizeof(T)/4*300000); }; template<class T> const int N<T>::v; 	CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	no	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+via_const_member_loop_nodef	no	no	no	no	no	yes	int m=N<T>::v+0	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) ++r; return r?3:4; } template<class T> struct N{ static const int v=f(sizeof(T)/4*300000); }; 	CCC	CCC	EEE	EEE	FFF	EEE	EEE	FFF	EEE	EEE	FFF	EEE	EEE	FFF	EEE	EEE	FFF	no	yes	yes				
+via_const_member_fp	no	no	no	no	yes	no	int m=N<T>::v+0	template<class T> struct N{ static const int v=sizeof(T)*1e308>1?3:4; }; template<class T> const int N<T>::v; 	CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	no	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+via_constexpr_member_loop	no	no	no	no	no	yes	int m=N<T>::v+0	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) ++r; return r?3:4; } template<class T> struct N{ static constexpr int v=f(sizeof(T)/4*300000); }; 	CCC	CCC	EEE	EEE	FFF	EEE	EEE	FFF	EEE	EEE	FFF	EEE	EEE	FFF	EEE	EEE	FFF	no	no	yes				
+via_const_variable_loop	no	no	no	no	no	yes	int m=g+0*sizeof(T)	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) ++r; return r?3:4; } const int g=f(300000); 	CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	no	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+via_const_variable_fp	no	no	no	no	yes	no	int m=g+0*sizeof(T)	const int g=1e308*10>1?3:4; 	CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	no	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+via_const_variable_template	no	no	no	no	no	yes	int m=vt<T>+0	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) ++r; return r?3:4; } template<class T> const int vt=f(sizeof(T)/4*300000); 	CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	no	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+via_const_double	no	no	yes	no	yes	no	int m=g>sizeof(T)?3:4	const double g=1e308*10; 	XXX	SSS	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	yes	yes	yes				
+via_constexpr_double_member	no	no	yes	no	no	no	int m=int(N<T>::v)	template<class T> struct N{ static constexpr double v=sizeof(T)*0.8; }; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+via_enumerator_loop	no	no	no	no	no	yes	int m=N<T>::v+0	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) ++r; return r?3:4; } template<class T> struct N{ enum{ v=f(sizeof(T)/4*300000) }; }; 	CCC	CCC	EEE	EEE	FFF	EEE	EEE	FFF	EEE	EEE	FFF	EEE	EEE	FFF	EEE	EEE	FFF	no	no	yes				
+via_enumerator_call	no	no	no	no	no	no	int m=N<T>::v+0	constexpr int f(int n){ return n-1; } template<class T> struct N{ enum{ v=f(sizeof(T)) }; }; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	yes				
+via_template_argument_loop	yes	no	no	no	no	yes	int m=N<f(sizeof(T)/4*300000)>::v	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) ++r; return r?3:4; } template<int I> struct N{ static const int v=I; }; 	CCC	CCC	EEE	EEE	FFF	EEE	EEE	FFF	EEE	EEE	FFF	EEE	EEE	FFF	EEE	EEE	FFF	no	no	no				
+via_reference	no	no	yes	no	yes	no	int m=r*sizeof(T)*1e10>1?3:4	constexpr double g=1e300; constexpr const double& r=g; 	CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	yes	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+ctor_loop	yes	no	no	no	no	yes	int m=R(sizeof(T)/4*300000).v?3:4	struct R{ int v; constexpr R(int n):v(0){ for(int i=0;i<n;++i) ++v; } }; 	CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	yes	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+member_initializer_fp	yes	no	yes	no	yes	no	int m=R().w>sizeof(T)?3:4	struct R{ double v=1e308; double w=v*10; }; 	CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	yes	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+conversion_loop	yes	no	no	no	no	yes	int m=R{int(sizeof(T)/4*300000)}	struct R{ int v; constexpr operator int() const{ int r=0; for(int i=0;i<v;++i) ++r; return r?3:4; } }; 	CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	yes	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+lambda_loop	yes	no	no	no	no	yes	int m=[]{ int r=0; for(int i=0;i<int(sizeof(T))/4*300000;++i) ++r; return r?3:4; }()		CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	yes	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+literal_operator	yes	no	yes	no	yes	no	int m=1.0_f+0*sizeof(T)	constexpr int operator""_f(long double d){ return d*1e4931L*10>1?3:4; } 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+operator_fp	yes	no	yes	no	yes	no	int m=V{1e300}+V{1e300}>sizeof(T)?3:4	struct V{ double d; }; constexpr double operator+(V a,V b){ return a.d*b.d; } 	CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	yes	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+noexcept_of_call	yes	no	no	no	no	no	int m=noexcept(f(300000))?3:4+0*sizeof(T)	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) ++r; return r?3:4; } 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+sizeof_of_call	yes	no	no	no	no	no	int m=sizeof(f(300000))	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) ++r; return r?3:4; } 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+conditional_not_taken_fp	no	no	yes	no	yes	no	int m=sizeof(T)==4?3:int(1e308*10)		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+conditional_not_taken_call	yes	no	no	no	no	yes	int m=sizeof(T)==4?3:f(300000)	constexpr int f(int n){ int r=0; for(int i=0;i<n;++i) ++r; return r?3:4; } 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+logical_not_evaluated_fp	no	no	yes	no	yes	no	int m=(sizeof(T)==4||1e308*10>1)?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+fp_infinite_float	no	no	yes	no	yes	no	int m=1e38f*100*sizeof(T)>1?3:4		CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	yes	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+fp_cast_only	no	no	yes	no	no	no	int m=double(sizeof(T))==4?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+fp_literal_infinite_compare	no	no	yes	no	no	no	int m=1e400>sizeof(T)?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+fp_long_double_overflow	no	no	yes	no	yes	no	int m=1e4931L*10*sizeof(T)>1?3:4		CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	yes	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+fp_inf_minus	no	yes	yes	no	no	no	int m=__builtin_inf()-sizeof(T)>1?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+fp_inf_plus_inf	no	yes	yes	no	no	no	int m=__builtin_inf()+__builtin_inf()>sizeof(T)?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+fp_inf_to_int	no	yes	yes	no	yes	no	int m=int(__builtin_inf())+0*sizeof(T)==5?4:3		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	FFF	yes	yes	yes				
+fp_nan_propagates	no	yes	yes	no	no	no	int m=__builtin_nan("")*sizeof(T)==1?4:3		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	FFF	yes	yes	yes				
+fp_signaling_nan	no	yes	yes	no	no	no	int m=__builtin_nans("")*sizeof(T)==1?4:3		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	FFF	yes	yes	yes				
+fp_underflow_to_zero	no	no	yes	no	no	no	int m=1e-300*1e-300*sizeof(T)==0?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_constant_p_variable	no	yes	no	no	no	no	int m=__builtin_constant_p(gn)?3:4+0*sizeof(T)	int gn=3; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_strlen_array	no	yes	no	no	no	no	int m=__builtin_strlen(os)+0*sizeof(T)	constexpr char os[]="abc"; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_strchr	no	yes	no	no	no	no	int m=__builtin_strchr("abc",98)!=0?3+0*sizeof(T):4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_memchr	no	yes	no	no	no	no	int m=__builtin_memchr("abc",98,3)!=0?3+0*sizeof(T):4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_function	no	yes	no	no	no	no	int m=__builtin_FUNCTION()!=0?3+0*sizeof(T):4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+b_classify_type	no	yes	no	no	no	no	int m=__builtin_classify_type(1)*0+3+0*sizeof(T)		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_dynamic_object_size	no	yes	no	no	no	no	int m=__builtin_dynamic_object_size(os,0)+0*sizeof(T)	constexpr char os[3]={}; 	CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	yes	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+b_object_size_member	no	yes	no	no	no	no	int m=__builtin_object_size(oo.a,1)+0*sizeof(T)	struct O{ char a[3]; }; constexpr O oo{}; 	CCC	CCC	RRR	RRR	FFF	RRR	RRR	FFF	EEE	EEE	FFF	EEE	EEE	FFF	RRR	RRR	FFF	yes	yes	yes	C++17,C++20,C++23		C++17,C++20,C++23	
+b_object_size_literal	no	yes	no	no	no	no	int m=__builtin_object_size("ab",0)+0*sizeof(T)		XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	RRR	yes	yes	yes				
+b_fpclassify	no	yes	yes	no	no	no	int m=__builtin_fpclassify(1,2,3,4,5,double(sizeof(T)))		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_isgreater	no	yes	yes	no	no	no	int m=__builtin_isgreater(double(sizeof(T)),1.0)?3:4		CCC	CCC	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	yes	yes	yes				C++17,C++20,C++23
+b_isnormal	no	yes	yes	no	no	no	int m=__builtin_isnormal(double(sizeof(T)))?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_isfinite	no	yes	yes	no	no	no	int m=__builtin_isfinite(double(sizeof(T)))?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_round	no	yes	yes	no	no	no	int m=int(__builtin_round(0.7*sizeof(T)))		CCC	CCC	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	yes	yes	yes				C++17,C++20,C++23
+b_lround	no	yes	yes	no	no	no	int m=int(__builtin_lround(0.7*sizeof(T)))		CCC	CCC	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	yes	yes	yes				C++17,C++20,C++23
+b_trunc	no	yes	yes	no	no	no	int m=int(__builtin_trunc(0.8*sizeof(T)))		CCC	CCC	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	yes	yes	yes				C++17,C++20,C++23
+b_fmod	no	yes	yes	no	no	no	int m=int(__builtin_fmod(7.0,sizeof(T)))		CCC	CCC	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	yes	yes	yes				C++17,C++20,C++23
+b_exp	no	yes	yes	no	no	no	int m=int(__builtin_exp(sizeof(T)/4)+0.5)		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	yes	yes	yes				
+b_log2	no	yes	yes	no	no	no	int m=int(__builtin_log2(sizeof(T)))+1		XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	yes	yes	yes				
+b_ceil	no	yes	yes	no	no	no	int m=int(__builtin_ceil(0.6*sizeof(T)))		CCC	CCC	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	yes	yes	yes				C++17,C++20,C++23
+b_clzg	no	yes	no	no	no	no	int m=__builtin_clzg(unsigned(sizeof(T)))-26		CCC	CCC	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	yes	yes	yes				
+b_expect_with_probability	no	yes	yes	no	no	no	int m=__builtin_expect_with_probability(sizeof(T),4,0.9)		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_assume_aligned	no	yes	no	no	no	no	int m=*(const int*)__builtin_assume_aligned(&ga[2],4)+0*sizeof(T)	constexpr int ga[4]={1,2,3,4}; 	XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	RRR	yes	yes	yes				
+b_mul_overflow_call	yes	yes	no	no	no	no	int m=f(sizeof(T))	constexpr int f(int n){ int r=0; return __builtin_mul_overflow(n,2147483647,&r)?3:4; } 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_launder	no	yes	no	no	no	no	int m=__builtin_launder(&pp)->a+0*sizeof(T)	struct P{ int a; }; constexpr P pp{3}; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	yes	yes	yes				
+b_alloca_with	no	yes	no	no	no	no	int m=__builtin_types_compatible_p(int,int)*3+0*sizeof(T)		XXX	XXX	EEE	EEE	EEE	EEE	EEE	EEE	EEE	EEE	EEE	EEE	EEE	EEE	EEE	EEE	EEE							
+b_has_attribute_like	no	no	no	no	no	no	int m=__has_trivial_destructor(T)?3:4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	EEE	EEE	EEE	FFF	FFF	FFF	no	no	no				
+b_shuffle_vector	no	yes	no	no	no	no	int m=__builtin_shufflevector(V4{1,2,3,4},V4{},2,1,0,3)[0]+0*sizeof(T)	typedef int V4 __attribute__((vector_size(16))); 	XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	no	no	no				
+vector_subscript	no	no	no	no	no	no	int m=V4{1,2,3,4}[2]+0*sizeof(T)	typedef int V4 __attribute__((vector_size(16))); 	XXX	SSS	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	EEE	FFF	FFF	RRR	no	no	no				
+int128	no	no	no	no	no	no	int m=int((__int128(sizeof(T))<<70)>>70)-1		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+complex_int	no	no	no	no	no	no	int m=int(__imag__(3i))+0*sizeof(T)		CCC	CCC	EEE	EEE	FFF	EEE	EEE	FFF	EEE	EEE	FFF	EEE	EEE	FFF	EEE	EEE	FFF	no	no	no				
+label_like_pack	no	no	no	no	no	no	int m=Q<1,2>::v+0*sizeof(T)	template<int... I> struct Q{ static const int v=(I+...); }; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+dynamic_cast_like	yes	no	no	no	no	no	int m=q.g()+0*sizeof(T)	struct P{ virtual int g() const{ return 3; } }; struct Q:P{}; constexpr Q q{}; 	XXX	SSS	RRR	RRR	EEE	RRR	RRR	EEE	EEE	EEE	EEE	EEE	EEE	EEE	RRR	RRR	RRR	yes	yes	yes				
+typeid_compare	no	no	no	no	no	no	int m=&typeid(T)==&typeid(int)?3:3	#include <typeinfo> 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	EEE	EEE	EEE	FFF	FFF	FFF	no	no	no				
+member_pointer	no	no	no	no	no	no	int m=&P::a!=nullptr?3+0*sizeof(T):4	struct P{ int a; }; 	CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	no	no	no				
+address_of_self_class	no	no	no	no	no	no	int m=&X::m!=nullptr?3+0*sizeof(T):4		CCC	CCC	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	FFF	EEE	EEE	FFF	FFF	FFF	FFF	no	no	no				
