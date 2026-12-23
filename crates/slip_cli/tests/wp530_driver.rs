@@ -349,7 +349,7 @@ fn run_files(
     fs::write(root.join("policy"), policy).unwrap();
     let cc = oracle::oracle().as_command_word().display();
     let dir = src.display();
-    let units = files.iter().filter(|(name, _)| name.ends_with(".cpp"));
+    let units = files.iter().filter(|(name, _)| name.contains(".cpp"));
     let db: Vec<_> = units.map(|(file, _)| format!(
         r#"{{"directory":"{dir}","file":"{dir}/{file}","arguments":["{cc}","-std=c++20","-c","{dir}/{file}"]}}"#
     )).collect();

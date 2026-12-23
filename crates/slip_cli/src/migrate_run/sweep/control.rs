@@ -188,6 +188,16 @@ impl protocol::Driver for Engine<'_, '_> {
     }
 }
 
+impl Engine<'_, '_> {
+    fn search(&mut self, first: Prepared) -> Result<protocol::Outcome<Prepared, Measured>> {
+        let readers = self.basis.selected.iter().map(|o| o.id.0).collect();
+        let result = protocol::run(self, first, readers, self.basis.args.judge_rounds)?;
+        #[cfg(test)]
+        result.control.iter().try_for_each(|c| self.audit(c))?;
+        Ok(result)
+    }
+}
+
 // The caller plans again as often as it is asked to, and a search starts
 // afresh with each plan. The return type leaves no way to ask.
 #[allow(clippy::too_many_arguments)]
@@ -229,13 +239,7 @@ pub(super) fn run(
         Err("incomplete_verification".into())
     };
     let searched = match first {
-        Ok(first) => {
-            let readers = basis.selected.iter().map(|o| o.id.0).collect();
-            let result = protocol::run(&mut engine, first, readers, basis.args.judge_rounds)?;
-            #[cfg(test)]
-            result.control.iter().try_for_each(|c| engine.audit(c))?;
-            Ok(result)
-        }
+        Ok(first) => Ok(engine.search(first)?),
         Err(why) => Err(why),
     };
     let Engine { counts, judges, outside, unavailable, steps, stopped, .. } = engine;

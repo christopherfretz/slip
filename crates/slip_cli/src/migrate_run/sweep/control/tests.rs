@@ -233,13 +233,14 @@ fn answer(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named) {
     (reader, named)
 }
 
+type Change = fn(&mut Case);
+
 /// One fact at a time, with every other in the reader's favour.
 #[test]
 fn wp584_each_fact_against_a_reader_rejects_it() {
     let (reader, rows) = answer(|_| ());
     assert!(reader.accepted && rows.is_empty(), "{rows:?}");
     assert_eq!(*reader.inputs, paths(&["/src/n.cpp"]));
-    type Change = fn(&mut Case);
     let cases: [(&str, Change, &str, bool); 8] = [
         (
             "its files are not known",
