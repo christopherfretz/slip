@@ -184,6 +184,10 @@ pub fn digest_with_creations(
                     && (key != u.key || bare.key_id(entity) != Ok(key))
                 {
                     renamed.insert((key, u.key));
+                    // A TU-local entity has a second key, by its file.
+                    if let (Some(before), Some(file)) = record_unit_id(w, u, false) {
+                        renamed.insert((slip_model::migrate::local_unit_key(&key, &file), before));
+                    }
                 }
             }
         }
@@ -1170,11 +1174,15 @@ mod tests {
 
     /// `Z` was in `acme` before `Arg` came there from `legacy`. Its key does
     /// not change, and it is written because a unit of `legacy` could get it.
-    /// `other` has a key that no rule gives.
+    /// `other` has a key that no rule gives. `local` has two keys, and a pair
+    /// for each.
     #[test]
     fn wp610_a_unit_at_a_key_of_the_destination_is_written_with_the_renamed_ones() {
-        let files =
-            [("main.cpp", "namespace acme { struct Z {}; struct Arg {}; } struct other {};")];
+        let files = [(
+            "main.cpp",
+            "namespace acme { struct Z {}; struct Arg {}; static void local(Arg) {} } \
+             struct other {};",
+        )];
         let snippet = slip_kiln::snippet::Snippet {
             files: &files,
             main: "main.cpp",
@@ -1183,7 +1191,8 @@ mod tests {
         };
         slip_kiln::snippet::parse(&snippet, |p| {
             assert_eq!(p.errors, 0, "{}", p.diagnostics);
-            let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+            let path =
+                |f| p.path(f).map(|s: &str| format!("/{s}").into_bytes()).unwrap_or_default();
             let input = Input {
                 ast: p.ast,
                 sm: p.sm,
@@ -1200,7 +1209,7 @@ mod tests {
             let class = |parent, name| named(KeyKind::Class, parent, name).id();
             let rules = RuleTable::new(vec![ns_rule("legacy", "acme")]).unwrap();
             let [acme, legacy] = ["acme", "legacy"].map(|name| Parent::Unit(space(name)));
-            let existing = [class(acme.clone(), "Z")];
+            let existing = [class(acme, "Z")];
             let opts = super::record_options(&rules, crate::ReadOnly::NO_FILE, &existing, &[], &[]);
             let mut renamed = std::collections::BTreeSet::new();
             super::digest_with_creations(
@@ -1213,8 +1222,11 @@ mod tests {
                 (&[], &mut std::collections::BTreeSet::new(), Some(&mut renamed)),
             );
             let pair = |post, pre, name| (class(post, name), class(pre, name));
-            assert!(renamed.contains(&pair(acme.clone(), acme.clone(), "Z")), "{renamed:?}");
+            assert!(renamed.contains(&pair(acme, acme, "Z")), "{renamed:?}");
             assert!(renamed.contains(&pair(acme, legacy, "Arg")), "{renamed:?}");
+            let local = |key| slip_model::migrate::local_unit_key(key, b"/main.cpp");
+            let pairs = renamed.iter().filter(|(k, pre)| renamed.contains(&(local(k), local(pre))));
+            assert_eq!(pairs.count(), 1, "{renamed:?}");
             let other = class(Parent::Root, "other");
             assert!(renamed.iter().all(|&(post, pre)| post != other && pre != other));
         })

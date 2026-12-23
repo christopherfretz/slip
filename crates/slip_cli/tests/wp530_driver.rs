@@ -28,7 +28,7 @@ use slip_model::{
     json::{self, Value},
 };
 
-const CASES: [(&str, &str); 10] = [
+const CASES: [(&str, &str); 11] = [
     ("wp530_unreconciled_pass_publishes_the_first_bank", "abandon"),
     ("wp530_second_frame_rebuild_carries_or_refuses_the_forwarder", "rebuild"),
     ("wp530_replay_drops_the_first_pass_forwarder", "drop"),
@@ -39,6 +39,7 @@ const CASES: [(&str, &str); 10] = [
     ("wp571_the_last_gate_knows_a_mover_the_report_lacks", "unplaced"),
     ("wp571_a_replay_declares_what_it_left_behind", "declared"),
     ("wp571_an_unedited_replay_keeps_every_mover", "unedited"),
+    ("wp610_the_last_gate_knows_a_mover_whose_key_changed", "key"),
 ];
 
 fn main() -> ExitCode {
@@ -65,6 +66,7 @@ fn main() -> ExitCode {
                 "repair" => check_repair(),
                 "declared" => check_declared(),
                 "unedited" => check_unedited(),
+                "key" => check_key(),
                 _ => check(case),
             }
             println!("test {name} ... ok");
@@ -132,8 +134,9 @@ fn verify(root: &Path, summary: &Value) {
     let src = root.join("src");
     let post = root.join("post");
     fs::create_dir(&post).unwrap();
-    for name in ["m.cpp", "b.cpp"] {
-        fs::copy(src.join(name), post.join(name)).unwrap();
+    for file in fs::read_dir(&src).unwrap() {
+        let file = file.unwrap();
+        fs::copy(file.path(), post.join(file.file_name())).unwrap();
     }
     for file in Overlay::from_bytes(&raw).unwrap().files {
         let name = file.path.rsplit(|&b| b == b'/').next().unwrap();
@@ -252,10 +255,59 @@ fn check_repair() {
     assert!(!patch.lines().any(edited), "{patch}");
 }
 
+/// The first pass moves `Arg` and changes the key of `f`. The second moves
+/// `f`, and its image has lost the edit of the second declaration. The last
+/// gate has to name `f` by its key in the sources, and only `f` stays.
+fn check_key() {
+    let shared = "namespace legacy { struct Arg { int v; }; }
+namespace legacy { template<class T> int f(T*, Arg* a = nullptr){ return a ? a->v : 5; } }
+namespace legacy { inline int* h(){ return nullptr; } }
+namespace sub { namespace acme {
+#ifdef B
+int h();
+#endif
+}
+#define FUN ::legacy::f
+static int use(){ return FUN(legacy::h()); }
+}\n";
+    let main = "#include \"s.h\"\nint main(){ return sub::use() + (legacy::h() ? 1 : 0); }
+namespace legacy { template<class T> int f(T*, Arg*); }\n";
+    let other = "#define B\n#include \"s.h\"\nint b(){ return sub::use(); }\n";
+    let files = [("m.cpp", main), ("b.cpp", other), ("s.h", shared)];
+    let from = main.rfind("namespace").unwrap().to_string();
+    let options = ["--site-ladders", "--judge-rounds", "10", "--passes", "2"];
+    for standard in ["c++17", "c++20", "c++23"] {
+        let root = run_files("key", ("WP571_LOSE", &from), &files, "", standard, &options);
+        let summary = summary(&root);
+        assert_eq!(field(&summary, "stop_reason"), "refusal_free", "{standard}");
+        let states: Vec<_> = rows(&summary, "passes").iter().map(|p| field(p, "state")).collect();
+        assert_eq!(states, ["banked", "banked"], "{standard}");
+        let actions: Vec<_> =
+            rows(&summary, "replays").iter().map(|r| field(r, "action")).collect();
+        assert_eq!(actions, ["step_back", "step_back"], "{standard}");
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert!(patch.contains("+namespace acme { struct Arg"), "{patch}");
+        assert!(!patch.contains("+namespace acme { template"), "{patch}");
+        verify(&root, &summary);
+    }
+}
+
 fn run_with(
     case: &str,
-    (variable, value): (&str, &str),
+    variable: (&str, &str),
     main: &str,
+    options: &[&str],
+) -> case_scratch::Scratch {
+    let files = [("m.cpp", main), ("b.cpp", ADL)];
+    run_files(case, variable, &files, "stay legacy::T\n", "c++20", options)
+}
+
+fn run_files(
+    case: &str,
+    (variable, value): (&str, &str),
+    files: &[(&str, &str)],
+    policy: &str,
+    standard: &str,
     options: &[&str],
 ) -> case_scratch::Scratch {
     let root = case_scratch::Scratch::in_test_root_or_temp(&format!("wp530-{case}"))
@@ -264,13 +316,14 @@ fn run_with(
         .unwrap();
     let src = root.join("src");
     fs::create_dir_all(&src).unwrap();
-    fs::write(src.join("m.cpp"), main).unwrap();
-    fs::write(src.join("b.cpp"), ADL).unwrap();
-    fs::write(root.join("policy"), "stay legacy::T\n").unwrap();
+    for (name, text) in files {
+        fs::write(src.join(name), text).unwrap();
+    }
+    fs::write(root.join("policy"), policy).unwrap();
     let cc = oracle::oracle().as_command_word().display();
     let dir = src.display();
     let db = ["m.cpp", "b.cpp"].map(|file| format!(
-        r#"{{"directory":"{dir}","file":"{dir}/{file}","arguments":["{cc}","-std=c++20","-c","{dir}/{file}"]}}"#
+        r#"{{"directory":"{dir}","file":"{dir}/{file}","arguments":["{cc}","-std={standard}","-c","{dir}/{file}"]}}"#
     ));
     fs::write(root.join("compile_commands.json"), format!("[{}]", db.join(","))).unwrap();
     let output = proc::program(env::current_exe().unwrap())

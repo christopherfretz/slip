@@ -144,6 +144,23 @@ int main(){ return sub::one() * 40 + sub::two() * 10 + sub::three() + other(); }
     }
 }
 
+/// `loc` stays, and the first pass changes its key. The declaration names it
+/// by the original one, or the second pass is abandoned and `f` stays too.
+#[test]
+fn wp610_a_local_stayer_whose_key_changed_does_not_end_the_passes() {
+    let loc = "namespace legacy { namespace { \
+template<class T> int loc(T*, Arg* a = nullptr){ return a ? a->v : 5; } } }\n";
+    let shared = "#define FUN ::legacy::f
+static int use(){ return FUN(legacy::h()); }
+static int more(){ int x = 0; return legacy::loc(&x); }\n";
+    let program = Program { defs: format!("{F}{loc}"), shared, ..two() };
+    for standard in STANDARDS {
+        let (states, patch) = run("local", standard, &program, 57);
+        assert_eq!(states, ["banked", "banked", "no_advance"], "{standard}");
+        assert!(patch.contains("+#define FUN ::acme::f\n"), "{patch}");
+    }
+}
+
 /// After the first pass `::acme::f` in the macro would call the function
 /// that `acme` has, which returns 9. The macro keeps its text.
 #[test]

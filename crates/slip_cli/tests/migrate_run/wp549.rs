@@ -1,6 +1,6 @@
 //! WP-549. The two single-overload readers must agree with the reader
 //! calling both. Replay the published image in a fresh verify store.
-use super::wp438_judge::{run_with_options, run_with_standard};
+use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::*;
 use slip_model::{Shard, verdict::VerdictKind};
@@ -17,9 +17,22 @@ void check(const char*, int);
 const FIRST: &str = "void first(){ CALL(1); }\n";
 const SECOND: &str = "void second(){ CALL(1L); }\n";
 
-fn run(root: &Path, header: &str, [a, b, both]: [&str; 3]) -> Value {
+fn run(root: &Path, header: &str, readers: [&str; 3]) -> Value {
+    let summary = migrate(root, header, readers, "--site-ladders", "c++20");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert!(rows(&summary, "frozen_observers").is_empty());
+    summary
+}
+
+fn migrate(
+    root: &Path,
+    header: &str,
+    [a, b, both]: [&str; 3],
+    loop_: &str,
+    standard: &str,
+) -> Value {
     let inc = "#include \"def.h\"\n";
-    let summary = run_with_options(
+    let summary = run_with_standard(
         root,
         "12",
         &format!("{inc}#include \"gen.inc\"\n{a}"),
@@ -31,16 +44,15 @@ fn run(root: &Path, header: &str, [a, b, both]: [&str; 3]) -> Value {
             ("both.cpp", &format!("{inc}{both}")),
         ],
         &[
-            "--site-ladders",
+            loop_,
             "--rebuilt",
             root.join("src/gen.inc").to_str().unwrap(),
             "--declared",
             root.join("declared").to_str().unwrap(),
         ],
+        standard,
     );
     assert_eq!(rows(&summary, "units").len(), 3);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-    assert!(rows(&summary, "frozen_observers").is_empty());
     summary
 }
 
@@ -159,16 +171,32 @@ fn wp549_three_readers_agree_on_the_first_judgment_and_on_replay() {
     accepted(&root, &result, [1, 1, 2], "::acme::choose");
 }
 
+/// A lost move. `acme::choose` is wrong for one reader, and the original
+/// spelling would need a declaration that no run adds here. Nothing is
+/// published, by the ladder loop or by the control.
 #[test]
 fn wp549_one_reader_rebinding_a_nested_call_refutes_the_body_write() {
-    let root = test_root("wp549-rebound");
     // Only this reader sees a better match at the destination. Its other
     // expansion still calls the long overload.
     let both = "namespace acme { inline int choose(short) { return 9; } }
 void both(){ CALL(1L); NEST(short(1)); }
 ";
-    let summary = run(&root, OVERLOADS, [FIRST, SECOND, both]);
-    let first = &rows(report(&summary), "blame")[0];
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (loop_, stop) in [("--site-ladders", "base_verified"), ("--judged-control", "rejected")]
+        {
+            let root = test_root("wp549-rebound");
+            let summary = migrate(&root, OVERLOADS, [FIRST, SECOND, both], loop_, standard);
+            assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{standard}");
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+            assert!(patch.is_empty(), "{patch}");
+            assert_eq!(get_u64(&summary, "alias_count"), Some(0));
+            only_the_last_reader_is_refuted(&root, &summary);
+        }
+    }
+}
+
+fn only_the_last_reader_is_refuted(root: &Path, summary: &Value) {
+    let first = &rows(report(summary), "blame")[0];
     let hit = rows(first, "refutations")
         .iter()
         .find(|r| get_str(r, "reason") == Some("spelling"))
@@ -179,7 +207,7 @@ void both(){ CALL(1L); NEST(short(1)); }
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let round = get_u64(first, "verify_round").unwrap();
     for file in READERS {
-        let shard = reader(&store, id(&summary, "plan"), round, &summary, file);
+        let shard = reader(&store, id(summary, "plan"), round, summary, file);
         let spelling = shard.spellings.unwrap();
         if file == "both.cpp" {
             let [failure] = spelling.failed.as_slice() else { panic!("{spelling:?}") };
@@ -193,11 +221,6 @@ void both(){ CALL(1L); NEST(short(1)); }
             assert_eq!(shard.verdict.unwrap().kind, VerdictKind::Verified);
         }
     }
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(!patch.lines().any(|l| l.starts_with("+#define CALL")), "{patch}");
-    let [alias] = rows(&summary, "aliases") else { panic!("{patch}") };
-    assert_eq!(rows(alias, "shadows").len(), 2);
-    assert_eq!(patch.matches("using ::acme::choose;").count(), 1);
 }
 
 // The stringised value reaches a member template through the predicate

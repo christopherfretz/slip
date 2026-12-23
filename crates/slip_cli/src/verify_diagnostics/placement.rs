@@ -27,7 +27,7 @@ pub(crate) fn write_placement(
     for (key, moved) in &rows.sides {
         e.digest(key).bool(*moved);
     }
-    let used = if !rows.renamed.is_empty() { 2 } else { usize::from(!rows.created.is_empty()) };
+    let used = if rows.renamed.is_empty() { usize::from(!rows.created.is_empty()) } else { 2 };
     for pairs in [&rows.created, &rows.renamed].into_iter().take(used) {
         e.count(pairs.len());
         for (key, other) in pairs {

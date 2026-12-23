@@ -624,11 +624,14 @@ pub(super) struct Frame {
     pub stayed: BTreeSet<Digest>,
 }
 
-/// The movers of the earlier passes moved too.
-pub(super) fn include_movers(reported: &mut FoldOutput, prior: &FoldOutput) {
+/// The movers of the earlier passes moved too. Those of `reported` that are
+/// local to a file have the keys of the input of its pass, `last`.
+pub(super) fn include_movers(reported: &mut FoldOutput, prior: &FoldOutput, last: &Frame) {
     reported.mover_units.extend(&prior.mover_units);
     reported.mover_units.sort_unstable();
     reported.mover_units.dedup();
+    let local = std::mem::take(&mut reported.local_movers);
+    reported.local_movers = local.into_iter().map(|(k, file)| (last.first(k), file)).collect();
     reported.local_movers.extend(prior.local_movers.iter().cloned());
 }
 
@@ -636,7 +639,8 @@ pub(super) fn include_movers(reported: &mut FoldOutput, prior: &FoldOutput) {
 /// are the reported side, without the entities whose declarations the
 /// ladder census holds, and the image can still move those.
 pub(super) fn image_movers(reported: &FoldOutput, passes: &[Frame]) -> FoldOutput {
-    let movers: BTreeSet<_> = passes.iter().flat_map(|f| &f.movers).copied().collect();
+    let movers: BTreeSet<_> =
+        passes.iter().flat_map(|f| f.movers.iter().map(|&k| f.first(k))).collect();
     FoldOutput { mover_units: movers.into_iter().collect(), ..reported.clone() }
 }
 
@@ -656,7 +660,12 @@ fn physical(flat: &EditSet, origin: ProvenanceSite) -> Site {
     }
 }
 
-fn origins(set: &EditSet, overlay: &Overlay, checked: &Gate) -> BTreeSet<ProvenanceSite> {
+fn origins(
+    set: &EditSet,
+    overlay: &Overlay,
+    checked: &Gate,
+    frames: &[Frame],
+) -> BTreeSet<ProvenanceSite> {
     let Some(flat) = &set.flat else { return BTreeSet::new() };
     let mut ranges = BTreeSet::new();
     for &(index, offset, post) in &checked.points {
@@ -675,11 +684,13 @@ fn origins(set: &EditSet, overlay: &Overlay, checked: &Gate) -> BTreeSet<Provena
         if ranges.contains(&(set.files[e.file as usize].path.as_slice(), e.lo, e.hi)) {
             hits.extend(p.origins.iter().copied());
         }
-        let named = |k: &Digest| {
-            checked.verdict.rejected.values().any(|r| r.units.contains(k))
-                || checked.verdict.issues.iter().any(|i| i.entity == Some(*k))
+        let named = |k: Digest| {
+            checked.verdict.rejected.values().any(|r| r.units.contains(&k))
+                || checked.verdict.issues.iter().any(|i| i.entity == Some(k))
         };
-        if p.subjects.iter().any(named) {
+        // The gate names units of T(0).
+        let first = |pass, k| frames.get(pass as usize - 1).map_or(k, |f| f.first(k));
+        if p.origins.iter().any(|o| p.subjects.iter().any(|&k| named(first(o.pass, k)))) {
             units.extend(p.origins.iter().copied());
         }
     }
@@ -786,6 +797,11 @@ fn respond(
 }
 
 impl Frame {
+    /// The key in T(0) of an entity in the input of this pass.
+    pub fn first(&self, key: Digest) -> Digest {
+        self.base.as_ref().map_or(key, |b| b.first_key(key))
+    }
+
     fn previous(&self) -> Option<Repair> {
         self.base.as_ref().map(|base| Repair {
             set: base.flat.clone(),
@@ -816,8 +832,7 @@ impl Frame {
     ) -> Result<Declared> {
         let creations = self.creations.units();
         let original = self.stayed.union(unmoved).filter(|k| !creations.contains(k));
-        let first = |&k: &Digest| self.base.as_ref().map_or(k, |b| b.first_key(k));
-        let original = original.map(first).collect();
+        let original = original.map(|&k| self.first(k)).collect();
         let kept =
             crate::declare::cover_records::kept(store, survey, &original, self.declared.rules())?;
         let d = &self.declared;
@@ -960,8 +975,10 @@ pub(super) fn replay(
     let bound = log.sweep_budget(basis.args.passes, basis.args.judge_rounds);
     let mut last = BTreeSet::<Origin>::new();
     while log.sweeps < bound {
-        let mut hits: BTreeSet<_> =
-            origins(&set, &image, checked).into_iter().map(|o| Origin::from_set(&set, o)).collect();
+        let mut hits: BTreeSet<_> = origins(&set, &image, checked, frames)
+            .into_iter()
+            .map(|o| Origin::from_set(&set, o))
+            .collect();
         if hits.is_empty() {
             // A site stepped back to base has no flat edit left. Preserve
             // its physical identity even when another file disappeared.
@@ -1027,6 +1044,7 @@ mod tests {
 
     const F: Digest = Digest([1; 32]);
     const G: Digest = Digest([2; 32]);
+    const NEW: Digest = Digest([3; 32]);
 
     fn at(lo: u64) -> Site {
         Site::Range(Range { path: b"/source.h".to_vec(), lo, hi: lo + 1 })
@@ -1085,9 +1103,67 @@ mod tests {
         let verdict = Verdict { checked: true, issues: vec![split], ..Verdict::default() };
         let placement = crate::verify_diagnostics::Evidence::default();
         let mut gate = Gate { id: F, clean: false, verdict, points: vec![], placement };
-        assert_eq!(origins(&set, &overlay, &gate), expected);
+        assert_eq!(origins(&set, &overlay, &gate, &[]), expected);
         gate.verdict.issues.clear();
-        assert!(origins(&set, &overlay, &gate).is_empty());
+        assert!(origins(&set, &overlay, &gate, &[]).is_empty());
+    }
+
+    /// A frame whose input has F under the key NEW.
+    fn renamed() -> Frame {
+        use super::super::publication::tests::{golden_set, image};
+        let flat = golden_set();
+        let base = Bank {
+            id: F,
+            overlay: Arc::new(image(&flat)),
+            flat,
+            bytes: BTreeMap::new(),
+            survey: 1,
+            judged: F,
+            declared: Declared::none(),
+            lines: slip_apply::LineCounts::default(),
+            keys: FirstKeys(BTreeMap::from([(NEW, F)])),
+        };
+        Frame { base: Some(base), movers: BTreeSet::from([NEW]), ..frame() }
+    }
+
+    /// The gate names F, and the writes on it are the second pass's, under
+    /// its new key.
+    #[test]
+    fn wp610_the_last_gate_finds_the_writes_and_the_movers_of_a_later_pass() {
+        use super::super::issues::{Issue, SPLIT, Source, tests::fold_with_movers};
+        use super::super::publication::{
+            Verdict,
+            tests::{golden_set, image},
+        };
+        use slip_model::editset::{EditProvenance, FlatSet};
+        let mut set = golden_set();
+        let provenance: Vec<_> = set
+            .edits
+            .iter()
+            .enumerate()
+            .map(|(i, edit)| {
+                let mut row = EditProvenance::from_edit(if i == 0 { 2 } else { 1 }, 0, edit);
+                row.subjects = vec![NEW];
+                row
+            })
+            .collect();
+        let expected: BTreeSet<_> = provenance[0].origins.iter().copied().collect();
+        set.flat = Some(FlatSet { provenance, cancelled: vec![] });
+        let mut split = Issue::new(SPLIT, Source::Unit(F), vec![]);
+        split.entity = Some(F);
+        let verdict = Verdict { checked: true, issues: vec![split], ..Verdict::default() };
+        let placement = crate::verify_diagnostics::Evidence::default();
+        let gate = Gate { id: F, clean: false, verdict, points: vec![], placement };
+        let frames = [frame(), renamed()];
+        assert_eq!(origins(&set, &image(&set), &gate, &frames), expected);
+
+        let mut reported = fold_with_movers(&[NEW]);
+        assert_eq!(image_movers(&reported, &frames).mover_units, [F, G]);
+        let file = b"/m.cpp".to_vec();
+        reported.local_movers.insert((NEW, file.clone()));
+        let prior = fold_with_movers(&[]);
+        include_movers(&mut reported, &prior, &frames[1]);
+        assert_eq!(reported.local_movers, BTreeSet::from([(F, file)]));
     }
 
     #[test]
@@ -1100,7 +1176,7 @@ mod tests {
         let mut prior = super::super::issues::tests::fold_with_movers(&[F]);
         prior.local_movers.insert((F, b"/m.cpp".to_vec()));
         let mut reported = reported;
-        include_movers(&mut reported, &prior);
+        include_movers(&mut reported, &prior, &frame());
         assert_eq!(reported.mover_units, [F, G]);
         assert_eq!(image_movers(&reported, &[]).local_movers, prior.local_movers);
     }

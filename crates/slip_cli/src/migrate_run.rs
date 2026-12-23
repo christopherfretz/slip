@@ -1164,6 +1164,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                                 .stay_set
                                 .local_kept
                                 .retain(|l| !units.contains(&local_unit_key(&l.key, &l.file)));
+                            for l in &mut cumulative.stay_set.local_kept {
+                                l.key = first(l.key);
+                            }
+                            cumulative.stay_set.local_kept.sort();
                             #[cfg(test)]
                             if pass == 2 && std::env::var("WP530_CASE").as_deref() == Ok("abandon")
                             {
@@ -1382,7 +1386,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 sweep_pins = keys;
             }
             if let Some(prior) = &final_fold {
-                passes::include_movers(&mut reported, prior);
+                let last = frames.last().expect("earlier pass");
+                passes::include_movers(&mut reported, prior, last);
                 reported.residents.clone_from(&prior.residents);
                 // The written-declaration denominator stays in T(0) coordinates.
                 reported.physical.clone_from(&prior.physical);

@@ -50,7 +50,7 @@ pub fn same_value(root: &Path, overlay: &str, units: &[&str], calls: &str, value
         fs::write(image.join(path.file_name().unwrap()), post).unwrap();
     }
     // `main` is renamed in the units and not in the driver.
-    let used: String = calls.split('+').map(|call| format!("int {};", call.trim())).collect();
+    let used = calls.split('+').fold(String::new(), |all, call| all + "int " + call.trim() + ";");
     let driver = root.join("driver.cpp");
     let text = format!(
         "#undef main\nint program();\n{used}\nint main() {{ return program() * 10 + {calls}; }}\n"
