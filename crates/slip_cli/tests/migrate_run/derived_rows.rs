@@ -334,6 +334,18 @@ fn known_lost_moves_of_uncovered_entities() {
     }
 }
 
+/// Programs that would mean the same, lost to a row on the order unit. WP-627
+/// gives back those with a skipped group.
+#[test]
+fn known_lost_moves_by_the_order_unit() {
+    let fixture = include_str!("derived_rows/lost_order.txt");
+    check("lost-order", fixture, kept);
+    let root = test_root("wp609-order-causes");
+    for p in programs(fixture).iter().filter(|p| p.name.starts_with("pragma_lib_")) {
+        assert_eq!(causes(&root, p), p.causes, "{}", p.name);
+    }
+}
+
 /// Images that no row on an entity stops. A package that cures one moves its
 /// programs to the fixture of what then holds.
 #[test]

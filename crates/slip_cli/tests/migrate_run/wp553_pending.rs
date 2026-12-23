@@ -45,12 +45,18 @@ fn wp553_ordinary_gate_lists_the_group_without_clearing_a_nomination() {
         ],
         &["a.cpp", "b.cpp"],
     );
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-    assert!(patch.contains(MOVED), "{patch}");
+    // WP-609. The group makes the order unit indeterminate, which rejects
+    // the reader. The move is right; WP-627 is to give it back.
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+    assert!(patch.is_empty(), "{patch}");
     assert!(rows(&summary, "refutations").is_empty());
-    let gate = rounds_of(&summary).last().unwrap().get("publication").unwrap();
-    assert_eq!(get_u64(gate, "nomination_only"), Some(1));
-    assert_eq!(get_u64(gate, "unverified"), Some(1));
+    let gates: Vec<_> = rounds_of(&summary).iter().filter_map(|r| r.get("publication")).collect();
+    let [first, last] = gates[..] else { panic!("{gates:?}") };
+    let [rejected] = rows(first, "rejected") else { panic!("{first:?}") };
+    assert_eq!(rejected.get("observer"), unit(&summary, "/a.cpp").get("observer"));
+    assert_eq!(get_u64(first, "nomination_only"), Some(0));
+    assert!(rows(last, "rejected").is_empty());
+    assert_eq!(get_u64(last, "unverified"), Some(0));
     listed(&summary, &["/a.cpp"]);
 }
 
@@ -77,13 +83,18 @@ fn strict(tag: &str, judge: &str, shared: bool, openers: usize) {
     );
     let rounds = rounds_of(&summary);
     let gates: Vec<_> = rounds.iter().filter_map(|r| r.get("publication")).collect();
-    assert_eq!(gates.len(), if shared { 3 } else { 2 });
-    for (index, gate) in gates[..gates.len() - 1].iter().enumerate() {
-        assert_eq!(get_u64(gate, "unverified"), Some(1));
-        assert_eq!(get_u64(gate, "nomination_only"), Some(1));
-        assert_eq!(get_u64(gate, "frozen_added"), Some(u64::from(index == 0)));
-    }
-    if shared {
+    if !shared {
+        wp492_pending::rejected_once(&summary);
+        if judge != "0" {
+            wp492_pending::judged_image(&root, &summary);
+        }
+    } else {
+        assert_eq!(gates.len(), 3);
+        for (index, gate) in gates[..2].iter().enumerate() {
+            assert_eq!(get_u64(gate, "unverified"), Some(1));
+            assert_eq!(get_u64(gate, "nomination_only"), Some(1));
+            assert_eq!(get_u64(gate, "frozen_added"), Some(u64::from(index == 0)));
+        }
         assert_eq!(get_u64(&rounds[4], "pins_added"), Some(1));
         let pins = summary.get("stayer_census").unwrap().get("pinned_by_class").unwrap();
         assert_eq!(get_u64(pins, "shared_with_held_reader"), Some(1));
@@ -91,8 +102,13 @@ fn strict(tag: &str, judge: &str, shared: bool, openers: usize) {
     let frozen = rows(&summary, "frozen_observers");
     assert_eq!(frozen.len(), 2);
     let reader = unit(&summary, "/a.cpp");
-    assert!(frozen.iter().any(|r| r.get("observer") == reader.get("observer")
-        && get_str(r, "cause") == Some("nomination_only")));
+    let cause = if shared { "nomination_only" } else { "verify_rejected" };
+    assert!(
+        frozen
+            .iter()
+            .any(|r| r.get("observer") == reader.get("observer")
+                && get_str(r, "cause") == Some(cause))
+    );
     let last = *gates.last().unwrap();
     assert!(get_u64(last, "verify_round") > get_u64(gates[0], "verify_round"));
     assert_eq!(last.get("checked"), Some(&Value::Bool(true)));
@@ -237,17 +253,35 @@ fn strict_pair(tag: &str, applied: bool) {
     assert!(get_str(issue, "entity").is_some());
     assert_eq!(issue.get("entity"), issue.get("pin"));
     let gates: Vec<_> = rounds_of(&summary).iter().filter_map(|r| r.get("publication")).collect();
-    assert_eq!(gates.len(), 3);
-    assert_eq!(get_u64(gates[1], "nomination_only"), Some(1));
-    assert_eq!(get_u64(gates[1], "frozen_added"), Some(2));
-    assert_eq!(get_u64(gates[2], "nomination_only"), Some(0));
-    assert_eq!(get_u64(gates[2], "unverified"), Some(u64::from(!applied)));
-    assert!(
-        rows(&summary, "frozen_observers")
-            .iter()
-            .any(|r| r.get("observer") == unit(&summary, "/a.cpp").get("observer")
-                && get_str(r, "cause") == Some("nomination_only"))
-    );
+    // WP-609. The gate rejects a.cpp for its order unit, and c.cpp too if it
+    // moves something. Before, it held both, and froze them a round later.
+    let readers: &[&str] = if applied { &["/a.cpp", "/c.cpp"] } else { &["/a.cpp"] };
+    let rejected = rows(gates[0], "rejected");
+    assert_eq!(rejected.len(), readers.len());
+    for reader in readers {
+        let id = unit(&summary, reader).get("observer");
+        assert!(rejected.iter().any(|r| r.get("observer") == id));
+        assert!(
+            rows(&summary, "frozen_observers")
+                .iter()
+                .any(|r| r.get("observer") == id && get_str(r, "cause") == Some("verify_rejected"))
+        );
+    }
+    assert_eq!(get_u64(gates[0], "frozen_added"), Some(readers.len() as u64));
+    assert_eq!(gates.len(), if applied { 2 } else { 3 });
+    for (index, gate) in gates.iter().enumerate() {
+        assert_eq!(get_u64(gate, "nomination_only"), Some(0));
+        assert_eq!(get_u64(gate, "unverified"), Some(u64::from(!applied)));
+        assert!(index == 0 || rows(gate, "rejected").is_empty());
+    }
+    if !applied {
+        let c = unit(&summary, "/c.cpp").get("observer");
+        assert!(
+            rows(&summary, "frozen_observers")
+                .iter()
+                .any(|r| r.get("observer") == c && get_str(r, "cause") == Some("unverified"))
+        );
+    }
     listed(&summary, &["/a.cpp", "/c.cpp"]);
     if applied {
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));

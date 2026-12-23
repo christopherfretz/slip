@@ -8,7 +8,78 @@ fn pending() -> String {
     format!("{CLEAR}#define OWN_FLAG 1\n#include \"dep/observe.h\"\n")
 }
 
-fn unchanged_group(root: &Path, summary: &Value) {
+/// WP-609. The group makes the order unit of a.cpp indeterminate, so the gate
+/// rejects the reader. Before, it held the reader for its nomination. WP-627
+/// is to give the row back, and `nomination_only` with it.
+pub(super) fn rejected_once(summary: &Value) {
+    let gates: Vec<_> = rounds_of(summary).iter().filter_map(|r| r.get("publication")).collect();
+    let [first, last] = gates[..] else { panic!("{gates:?}") };
+    for gate in [first, last] {
+        assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+        for key in ["nomination_only", "unverified", "pins_added"] {
+            assert_eq!(get_u64(gate, key), Some(0));
+        }
+        assert!(gate.get("no_pre_image").unwrap().as_array().unwrap().is_empty());
+    }
+    let [rejected] = first.get("rejected").unwrap().as_array().unwrap() else {
+        panic!("{first:?}")
+    };
+    assert_eq!(rejected.get("observer"), unit(summary, "/a.cpp").get("observer"));
+    assert_eq!(get_u64(first, "frozen_added"), Some(1));
+    assert!(last.get("rejected").unwrap().as_array().unwrap().is_empty());
+    assert_eq!(get_u64(last, "frozen_added"), Some(0));
+    assert!(get_u64(last, "verify_round") > get_u64(first, "verify_round"));
+    let frozen = summary.get("frozen_observers").unwrap().as_array().unwrap();
+    assert_eq!(frozen.len(), 2);
+}
+
+/// With judge passes the rejection comes one round earlier than the hold did,
+/// and two pins fewer are needed: `pick` moves too. Both images are built and
+/// run by two compilers.
+pub(super) fn judged_image(root: &Path, summary: &Value) {
+    assert_eq!(get_u64(summary, "pins_added"), Some(1));
+    let last = rounds_of(summary).last().unwrap();
+    assert_eq!(get_u64(last, "m4.rq.cert.post"), Some(1));
+    let patch = root.join("final.patch");
+    assert!(
+        fs::read_to_string(&patch)
+            .unwrap()
+            .contains("+template<class T> int call(T t) { return acme::pick(t); }")
+    );
+    let post = root.join("post");
+    fs::create_dir_all(post.join("dep")).unwrap();
+    for file in ["m.cpp", "dep/lookup.h"] {
+        fs::copy(root.join("src").join(file), post.join(file)).unwrap();
+    }
+    let status =
+        proc::tool("patch").args(["-p0", "-s", "-i"]).arg(&patch).current_dir(&post).status();
+    assert!(status.unwrap().success());
+    let driver = root.join("driver.cpp");
+    fs::write(
+        &driver,
+        "#include <cstdlib>\nint instantiate();\n\
+        static int seen = instantiate() == 42 ? 0 : (std::_Exit(9), 1);\n",
+    )
+    .unwrap();
+    let gcc = oracle::find_subject(&["g++-14"]).expect("g++-14");
+    for image in [root.join("src"), post] {
+        for (name, mut compiler) in [("clang", oracle::oracle().link()), ("gcc", gcc.command())] {
+            let executable = root.join(format!("run-{name}"));
+            let output = compiler
+                .args(["-std=c++20", "-w"])
+                .args([&image.join("m.cpp"), &driver])
+                .arg("-o")
+                .arg(&executable)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            let status = proc::program(&executable).status().unwrap();
+            assert_eq!(status.code(), Some(0), "{name} {}", image.display());
+        }
+    }
+}
+
+fn unchanged_group(root: &Path, summary: &Value, cause: &str) {
     let checked = rounds_of(summary).last().unwrap().get("publication").unwrap();
     assert_eq!(checked.get("checked"), Some(&Value::Bool(true)));
     assert_eq!(get_u64(checked, "nomination_only"), Some(0));
@@ -17,7 +88,7 @@ fn unchanged_group(root: &Path, summary: &Value) {
     wp553_pending::listed(summary, &["/a.cpp"]);
     let frozen = summary.get("frozen_observers").unwrap().as_array().unwrap();
     let a = frozen.iter().find(|r| get_str(r, "main_path").unwrap().ends_with("/a.cpp")).unwrap();
-    assert_eq!(get_str(a, "cause"), Some("nomination_only"));
+    assert_eq!(get_str(a, "cause"), Some(cause));
     assert_eq!(a.get("observer"), unit(summary, "/a.cpp").get("observer"));
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"));
     assert_eq!(get_str(summary, "plan_state"), Some("partial"));
@@ -40,8 +111,11 @@ fn wp492_withdrawn_reader_carries_the_unchanged_group() {
             Q,
             &["--max-rounds", "20"],
         );
-        check_withdrawal(&summary, judge);
-        unchanged_group(&root, &summary);
+        rejected_once(&summary);
+        unchanged_group(&root, &summary, "verify_rejected");
+        if judge != "0" {
+            judged_image(&root, &summary);
+        }
     }
 }
 
@@ -75,7 +149,7 @@ fn wp492_shared_writer_retry_carries_the_unchanged_group() {
 
     let pins = summary.get("stayer_census").unwrap().get("pinned_by_class").unwrap();
     assert_eq!(get_u64(pins, "shared_with_held_reader"), Some(1));
-    unchanged_group(&root, &summary);
+    unchanged_group(&root, &summary, "nomination_only");
 }
 
 #[test]
@@ -92,9 +166,14 @@ fn wp492_ordinary_gate_lists_the_carried_row() {
         ],
         &["a.cpp", "b.cpp"],
     );
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    // WP-609. The group makes the order unit indeterminate, which rejects
+    // the reader. The move is right; WP-627 is to give it back.
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
     assert!(summary.get("refutations").unwrap().as_array().unwrap().is_empty());
     wp553_pending::listed(&summary, &["/a.cpp"]);
-    nomination_only(&summary);
-    assert!(patch.contains(MOVED), "{patch}");
+    let frozen = summary.get("frozen_observers").unwrap().as_array().unwrap();
+    assert_eq!(frozen.len(), 1);
+    assert_eq!(frozen[0].get("observer"), unit(&summary, "/a.cpp").get("observer"));
+    assert_eq!(get_str(&frozen[0], "cause"), Some("verify_rejected"));
+    assert!(patch.is_empty(), "{patch}");
 }
