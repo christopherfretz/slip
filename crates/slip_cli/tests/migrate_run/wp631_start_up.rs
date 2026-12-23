@@ -278,7 +278,7 @@ struct Ref{ const char* p; unsigned long n;
 ];
 
 /// KNOWN WRONG: published although g++ 13.3 and 14.2 change 3 -> 0, at C++17,
-/// C++20 and C++23, at -O0 and -O2 (clang 19.1 3 -> 3).
+/// C++20 and C++23, at -O0 and -O2 (clang 19.1 3 -> 3). WP-668 owns it.
 #[test]
 fn an_ordinary_variable_that_only_gcc_starts_is_missed() {
     for standard in STANDARDS {
@@ -617,7 +617,7 @@ using U=decltype(hit(legacy::E{},0));
 /// candidate that has failed already. g++ goes on and defines `X<int>::m` in
 /// `u.cpp`; Kiln, as clang, stops there, so the unit starts nothing in either
 /// image. The limit is a variable that only a compiler instantiates
-/// (`spec/landed/migrate/WP-631.md`).
+/// (`spec/landed/migrate/WP-631.md`). WP-695 owns it.
 #[test]
 fn units_begin_hidden() {
     const HIDDEN: Program = Program {
