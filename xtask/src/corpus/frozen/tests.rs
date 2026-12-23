@@ -7,6 +7,8 @@ use crate::corpus::build_env::Jobserver;
 use crate::corpus::generated::tests::{content, corpus, scratch};
 use crate::corpus::support_tests::{DEFAULT_TEST_TIMEOUT, Reaper, Tools};
 
+mod zz_own_overlay;
+
 const GENERATED: &str = "build/include/tiny.inc";
 const UNCHANGED: &str = "build/lib/llvm-config/also.h";
 const SOURCE: &str = "src/expected.h";
