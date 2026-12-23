@@ -11,6 +11,9 @@ template or in one; `member_`: a member function of the local class compares.
 In an enumerator and in an array bound g++ 14 and clang++ 19 give 7 and then 50.
 In the other places the class stands in a `decltype`, which g++ refuses: the
 values are those of clang++.
+Two further forms of the same class, one place each (the place and the cause
+are the same): `nested_`, the class stands one lambda deeper; `depdefault_`, the
+class has a member of the template's own type.
 //== alias_template_20 c++20 7 50
 //-- ../dep.h
 struct E;
@@ -344,4 +347,52 @@ template<class T> constexpr bool operator==(const T&, const T&) { return true; }
 namespace llvm::sys { namespace member_variable_template_23 { inline int other() { return 0; } } }
 template<class T> inline decltype([] { using namespace llvm::sys::member_variable_template_23; struct L { E e; bool operator==(const L&) const = default; int c() { return L{} == L{} ? 7 : 50; } }; return L{}.c(); }) v;
 int g() { return v<int>(); }
+int main() { return g(); }
+//== nested_enumerator_in_template_20 c++20 7 50
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace nested_enumerator_in_template_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../nested_enumerator_in_template_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace nested_enumerator_in_template_20 { inline int other() { return 0; } } }
+template<class T> struct S { enum N { n = [] { return [] { using namespace llvm::sys::nested_enumerator_in_template_20; struct O { struct L { E e; bool operator==(const L&) const = default; }; }; using P = typename O::L; return P{} == P{} ? 7 : 50; }(); }() }; };
+int g() { return S<int>::n; }
+int main() { return g(); }
+//== nested_enumerator_in_template_23 c++23 7 50
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace nested_enumerator_in_template_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../nested_enumerator_in_template_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace nested_enumerator_in_template_23 { inline int other() { return 0; } } }
+template<class T> struct S { enum N { n = [] { return [] { using namespace llvm::sys::nested_enumerator_in_template_23; struct O { struct L { E e; bool operator==(const L&) const = default; }; }; using P = typename O::L; return P{} == P{} ? 7 : 50; }(); }() }; };
+int g() { return S<int>::n; }
+int main() { return g(); }
+//== depdefault_enumerator_in_template_20 c++20 7 50
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace depdefault_enumerator_in_template_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../depdefault_enumerator_in_template_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace depdefault_enumerator_in_template_20 { inline int other() { return 0; } } }
+template<class T> struct S { enum N { n = [] { using namespace llvm::sys::depdefault_enumerator_in_template_20; struct L { E e; T t; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() }; };
+int g() { return S<int>::n; }
+int main() { return g(); }
+//== depdefault_enumerator_in_template_23 c++23 7 50
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace depdefault_enumerator_in_template_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../depdefault_enumerator_in_template_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace depdefault_enumerator_in_template_23 { inline int other() { return 0; } } }
+template<class T> struct S { enum N { n = [] { using namespace llvm::sys::depdefault_enumerator_in_template_23; struct L { E e; T t; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() }; };
+int g() { return S<int>::n; }
 int main() { return g(); }
