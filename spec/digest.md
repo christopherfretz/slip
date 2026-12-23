@@ -306,10 +306,11 @@ implicit member is, and its `definition` holds the body with the functions
 the body selects. Before WP-611 it was no unit and the body was in no
 stream.
 
-An operand unit (`<operands>`) is no holder. It says what a lookup found, its
-rows are evidence for a report, and the gate that publishes a change does not
-count them (`verify.md` §4 step 3 "Lookup records"): a body that only such a
-unit wrote is compared by nobody, and counts as unheld.
+An operand unit (`<operands>`) is no holder. It says what a lookup found. The
+gate that publishes a change rejects a row of it as any other (`migrate.md`
+§8), but it holds no body that nobody wrote where it stands: a member that the
+front end supplies in a lambda, whose selection no text names, is in no operand
+unit. A body that only such a unit wrote counts as unheld.
 
 A body that one image alone has gives no row of its own unless its unit is
 marked. The wrong image is refused by the row of what uses the body. The
@@ -2120,9 +2121,9 @@ is the owner of what its own body or initialiser declares.
   in a template argument) is a derived unit, keyed `local(n)` under the
   owner like any other. The owner's stream writes the type as a reference,
   and the operand unit writes its number alone; the unit holds what the
-  type is, with its members in place. Were it in the operand unit, a
-  changed selection in the lambda's body would show there only, as a
-  changed lookup record, which rejects nothing. The numbering finds these
+  type is, with its members in place. The operand unit alone would show a
+  changed selection only where the lambda's text names a function, and not
+  what a member defaulted in it selects. The numbering finds these
   types when it walks the owner's operands; a local type that the stream of
   such a unit declares is in that unit's place, as in a function's.
 - What would be a derived unit were the type not local is a derived

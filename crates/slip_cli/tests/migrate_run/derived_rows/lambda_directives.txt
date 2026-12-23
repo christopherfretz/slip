@@ -1,8 +1,8 @@
 A lambda in a type whose using-directive or using-declaration names the moved
 namespace. A header that is not owned has another function in the destination:
 the better `k(char)` in each `_other_` program, which the lambda calls after the
-move, and `z` in its twin, which then means the same. A `_same_` twin moves. A
-`_lost_` one does not: its closure has no number, so its user is indeterminate.
+move, and `z` in its twin, which then means the same. A `_same_` twin
+moves, also where its closure has no number and its user is indeterminate.
 No owned file here may open the destination: a directive for a nested moved
 namespace then stops the whole ordinary run (`unattributed_spelling`), as it
 did before WP-611.

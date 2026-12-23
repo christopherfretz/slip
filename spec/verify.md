@@ -2143,8 +2143,9 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    `g()::local(0)::L()::<definition>` when a defaulted constructor selects
    another constructor of a member. A lambda in a written type or a
    template argument is a derived unit under its user too, and the finding
-   is `derived_changed` on the closure, `g()::local(0)`: the user's
-   `<operands>` row beside it is a lookup record and rejects nothing. A body
+   is `derived_changed` on the closure, `g()::local(0)`, or on the member the
+   front end supplies in it. The user's `<operands>` row beside it, when there
+   is one, is a finding of its own. A body
    in no unit makes `<order>`
    indeterminate (`digest/body-unheld`), a cause no tier accepts.
    The mark is read on derived units only: a declared unit that carries

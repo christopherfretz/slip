@@ -325,8 +325,8 @@ fn a_recorded_part_that_differs_rejects() {
     });
 }
 
-/// The row is on the unit WP-611 gives such a body (`spec/digest.md` §2.2);
-/// without it the change is in a lookup record, or in no row.
+/// The row is on the unit WP-611 gives such a body (`spec/digest.md` §2.2).
+/// Without that unit the change is in an operand unit, or in no row.
 #[test]
 fn a_body_of_a_local_type_rejects() {
     check("local-bodies", include_str!("derived_rows/local_bodies.txt"), kept);
@@ -343,6 +343,14 @@ fn a_body_of_a_local_type_that_keeps_its_meaning_moves() {
 fn a_directive_in_a_lambda_in_a_type_rejects() {
     let fixture = include_str!("derived_rows/lambda_directives.txt");
     check("directives", fixture, |p| if p.name.contains("_same_") { moved(p) } else { kept(p) });
+}
+
+/// What such a lambda declares: a comparison that is defaulted has a unit, which
+/// says the function it selects.
+#[test]
+fn a_defaulted_comparison_in_a_lambda_in_a_type_rejects() {
+    let fixture = include_str!("derived_rows/defaulted_in_types.txt");
+    check("defaulted", fixture, |p| if p.name.contains("_same_") { moved(p) } else { kept(p) });
 }
 
 /// Published wrong by the site ladders only, before WP-609.
@@ -400,8 +408,11 @@ fn a_template_outside_that_finds_more_is_refused() {
     check("outside", include_str!("derived_rows/outside_same_name.txt"), kept);
 }
 
-/// Images that no row stops: the strings are a stated limit of verify.
+/// Images that no row stops: the strings are a stated limit of verify; in the
+/// templates the front end selects another function than the compilers.
 #[test]
 fn known_wrong_publications() {
     check("documented", include_str!("derived_rows/documented_strings.txt"), changed);
+    let fixture = include_str!("derived_rows/comparisons_in_templates.txt");
+    check("templates", fixture, changed);
 }
