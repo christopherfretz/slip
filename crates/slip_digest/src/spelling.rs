@@ -64,7 +64,8 @@ use crate::relax_str::MarkableEdit;
 use crate::{Cause, Detail, Input, Options, ReadOnly};
 mod expansion;
 pub use expansion::{
-    ExpansionClaims, compare_expansion_claims, post_expansion_selections, pre_expansion_claims,
+    ExpansionClaims, body_edits, compare_expansion_claims, post_expansion_selections,
+    pre_expansion_claims,
 };
 
 /// The written-reference role used by a scoped spelling obligation.

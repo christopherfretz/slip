@@ -4,7 +4,7 @@
 use super::{Observer, Params, Pre, Side, first_difference, spellings_section};
 use slip_digest::map::with_input;
 use slip_digest::spelling::{
-    ExpansionClaims, Requirement, Role, Spelling, WalkInputs, compare_expansion_claims,
+    ExpansionClaims, Requirement, Role, Spelling, WalkInputs, body_edits, compare_expansion_claims,
     post_expansion_selections, pre_expansion_claims,
 };
 use slip_digest::{Input, MarkableEdit};
@@ -42,6 +42,7 @@ impl BodyChecks {
             })
             .cloned()
             .collect();
+        let edits = body_edits(unit, input, edits);
         let after = post_expansion_selections(unit, input, walk, &edits);
         Self { edits, after, ..Self::default() }
     }
@@ -82,6 +83,12 @@ impl BodyChecks {
         *section =
             Some(spellings_section(&self.original, &self.indices, overlay.spellings.len() as u64)?);
         Ok(())
+    }
+
+    /// Whether a macro body has an edit, so that the original needs both
+    /// records too.
+    pub(super) fn any(&self) -> bool {
+        !self.edits.is_empty()
     }
 
     pub(super) fn needs_pre(&self) -> bool {

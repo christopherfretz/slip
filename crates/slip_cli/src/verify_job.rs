@@ -1519,7 +1519,7 @@ fn pre_image(
     parse_opts.decl_extents_only |= !declared_sites.pre.is_empty();
     // Macro bodies are compared by `written::recorded` rows, which need both
     // records of the original too (WP-549).
-    parse_opts.decl_extents_only |= body.is_some();
+    parse_opts.decl_extents_only |= body.is_some_and(|(checks, _)| checks.any());
     directive_recording(&mut parse_opts, ladder, Side::Pre)?;
     let parsed = pre_cache::run(
         store,

@@ -9,8 +9,8 @@ use slip_model::overlay::Overlay;
 
 use super::{
     Check, DeclId, DeclKind, Digest, ExpIx, HeadObligation, Input, KeyKind, Loc, MarkableEdit,
-    ReadOnly, Role, RuleTable, Spelling, Unit, WalkInputs, body_ref, expected_expansions, ranges,
-    takes_part, text_is_bytes, whole_written_range, written,
+    ReadOnly, Role, RuleTable, Spelling, Unit, WalkInputs, body_ref, def_bodies, expected_defs,
+    expected_expansions, ranges, takes_part, text_is_bytes, whole_written_range, written,
 };
 use crate::relax_str::RelaxSide;
 
@@ -59,6 +59,32 @@ pub fn post_expansion_selections(
     edits: &[MarkableEdit],
 ) -> ExpansionClaims {
     image(&mut Check::new(unit, input, walk), edits, None)
+}
+
+/// The edits whose place in this post-image is, or can be, in the replacement
+/// list of a macro. No other edit has an expansion to compare.
+pub fn body_edits(
+    unit: &Unit<'_>,
+    input: &Input<'_>,
+    edits: Vec<MarkableEdit>,
+) -> Vec<MarkableEdit> {
+    let heads = heads(edits.iter(), RelaxSide::Post);
+    let defs = expected_defs(def_bodies(unit, input).as_deref(), &heads);
+    let held = |defs: Option<Vec<_>>| defs.is_none_or(|defs| !defs.is_empty());
+    edits.into_iter().zip(defs).filter_map(|(edit, defs)| held(defs).then_some(edit)).collect()
+}
+
+fn heads<'a>(
+    edits: impl Iterator<Item = &'a MarkableEdit>,
+    side: RelaxSide,
+) -> Vec<HeadObligation> {
+    edits
+        .map(|m| HeadObligation {
+            file: m.file.clone(),
+            hi: u32::try_from(m.range(side).1).unwrap_or_default(),
+            members: vec![],
+        })
+        .collect()
 }
 
 /// Join both sets of answers for one reader. Every returned entry replaces
@@ -279,14 +305,7 @@ fn image(
     if active.is_empty() {
         return ExpansionClaims::default();
     }
-    let heads: Vec<_> = active
-        .iter()
-        .map(|(m, _)| HeadObligation {
-            file: m.file.clone(),
-            hi: u32::try_from(m.range(side).1).unwrap_or_default(),
-            members: vec![],
-        })
-        .collect();
+    let heads = heads(active.iter().map(|(m, _)| *m), side);
     let expected = expected_expansions(unit, input, &heads);
     ExpansionClaims(
         active
