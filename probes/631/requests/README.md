@@ -713,6 +713,34 @@ What is to refuse them, by the rule as designed (not in `main` at ed4c90c1aa, no
 - `units_begin_hidden`: **known wrong**. Nothing refuses it. It is the pinned program for a stated limit: a variable that only
   a compiler instantiates, and the front end does not.
 
+## A constexpr function defined after its use
+
+`X<int>::m` is initialized by `f(int)`, declared `constexpr` and defined only after the use. `X<long>::m` starts with an ordinary
+function that reads `X<int>::m`. Nothing else starts. The candidate in `acme` asks for `X<int>::m` first. The last digit is
+`X<int>::m`, the first is what `X<long>::m` read of it: 55 is `X<int>::m` ready, 5 is `X<long>::m` too early.
+
+| program | what differs | tier 1 log, by reading | g++ before → after | clang before → after | front end, level 22 | front end, level 19 | main (g++/clang) | namespaces |
+|---|---|---|---|---|---|---|---|---|
+| `late_constexpr` | the declaration is found in `acme` | differs: `X<int>::m` | 5 5 5 → 55 55 55 **changed** | 55 55 55 → 55 55 55 | 55 55 55 → 55 55 55 | 55 55 55 → 55 55 55 | published, 55/55; as g++: the same | yes / no |
+| `late_constexpr_ctl` | control: no overload in `acme` | equal | 5 5 5 → 5 5 5 | 55 55 55 → 55 55 55 | 55 55 55 → 55 55 55 | 55 55 55 → 55 55 55 | published, 5/55; as g++: the same | yes / no |
+| `late_constexpr_twin` | twin: `f(int)` is defined before the use | differs: the same | 55 55 55 → 55 55 55 | 55 55 55 → 55 55 55 | 55 55 55 → 55 55 55 | 55 55 55 → 55 55 55 | published, 55/55; as g++: the same | yes / no |
+| `late_constexpr_const` | as `late_constexpr`, the member is `const` | differs: the same | 5 5 5 → 55 55 55 **changed** | 5 5 5 → 55 55 55 **changed** | 55 55 55 → 55 55 55 | 55 55 55 → 55 55 55 | published, 55/55; as g++: the same | yes / no |
+| `late_constexpr_const_ctl` | control: no overload in `acme` | equal | 5 5 5 → 5 5 5 | 5 5 5 → 5 5 5 | 55 55 55 → 55 55 55 | 55 55 55 → 55 55 55 | published, 5/5; as g++: the same | yes / no |
+| `late_constexpr_const_twin` | twin: `f(int)` is defined before the use | differs: the same | 55 55 55 → 55 55 55 | 55 55 55 → 55 55 55 | 55 55 55 → 55 55 55 | 55 55 55 → 55 55 55 | published, 55/55; as g++: the same | yes / no |
+
+Is the start-up action real? By what each compiler emits at C++20, with `-O0`; the values are the same with `-O2`:
+
+| program | g++ | clang | the front end's fact at the end of the unit |
+|---|---|---|---|
+| `late_constexpr`: `static int m` | dynamic, with a guard | constant, 5 in the object | `constant` |
+| `late_constexpr_const`: `static const int m` | dynamic, with a guard | dynamic, in the list of start-up functions | `early-static` |
+| the twins | constant | constant | `constant` |
+
+- `late_constexpr`: **known gap of the start-up gate** (the front end's fact, Kiln WP-5584). The front end calls `X<int>::m` constant, so the unit
+  has one start-up action and passes. A fact that follows clang does not close it: clang is constant here too, and g++ is not.
+- `late_constexpr_const`: `early-static` means that the variable is not constant-initialized, and that a compiler may still
+  give it its value early. Another compiler may not, and both do not. A gate that takes only `constant` as certain refuses it.
+
 ## Programs whose dropped candidate is an ordinary function
 
 No template of its own, so nothing deduces for it.

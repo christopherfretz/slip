@@ -1,0 +1,6 @@
+// X<int>::m starts with a constexpr function; X<long>::m reads X<int>::m
+constexpr int f(int); int f(long);
+template<class T> struct X{ static int m; }; template<class T> int X<T>::m=f(T());
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{  }

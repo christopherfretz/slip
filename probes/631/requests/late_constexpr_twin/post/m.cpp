@@ -1,0 +1,6 @@
+#include "d.h"
+namespace acme{ struct E:B{}; }
+int x=sizeof(hit(acme::E{},0));
+int z=sizeof(af<long>())+sizeof(af<int>());
+int f(long){ return X<int>::m; }
+int main(){ return X<long>::m*10+X<int>::m; }
