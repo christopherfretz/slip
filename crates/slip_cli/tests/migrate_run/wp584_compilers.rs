@@ -47,42 +47,71 @@ int g() {
 int main() { return g() + legacy::f(); }
 ";
 
+/// GCC of one major version, if the host has it.
+pub(super) fn gcc_of(major: &str) -> Option<oracle::Subject> {
+    oracle::find_subject(&[&format!("g++-{major}"), "g++"]).filter(|gcc| {
+        let out = gcc.command().arg("-dumpversion").output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().split('.').next() == Some(major)
+    })
+}
+
 /// GCC 14, or `None` with a message that the test harness does not capture.
 /// The gate has the compiler (`SLIP_REQUIRE_ALL=1`), so it fails there.
-fn gcc() -> Option<oracle::Subject> {
-    let found = oracle::find_subject(&["g++-14", "g++"]).filter(|gcc| {
-        let out = gcc.command().arg("-dumpversion").output().unwrap();
-        String::from_utf8_lossy(&out.stdout).trim().split('.').next() == Some("14")
-    });
+/// `what` is the test that does without it.
+pub(super) fn gcc(what: &str) -> Option<oracle::Subject> {
+    let found = gcc_of("14");
     if found.is_none() {
         let gate = std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1");
         assert!(!gate, "no g++ 14 on PATH (SLIP_REQUIRE_ALL=1)");
-        let said =
-            "\n*** SKIPPED: wp584 two-compiler limit, the GCC half. No g++ 14 on PATH. ***\n";
+        let said = format!("\n*** SKIPPED: {what}, the GCC half. No g++ 14 on PATH. ***\n");
         std::io::stderr().write_all(said.as_bytes()).unwrap();
     }
     found
 }
 
 /// GCC looks for the linker on `PATH`.
-fn with_linker(gcc: &oracle::Subject) -> Command {
+pub(super) fn with_linker(gcc: &oracle::Subject) -> Command {
     let mut command = gcc.command();
     command.env("PATH", std::env::var_os("PATH").unwrap());
     command
 }
 
-/// Builds `main` with one compiler and gives the exit code of the program.
-fn code(root: &Path, mut compiler: Command, standard: &str, main: &Path) -> Option<i32> {
+/// Builds `main` with one compiler and gives the exit code of the program, or
+/// what the compiler says when it does not build.
+pub(super) fn built(
+    root: &Path,
+    mut compiler: Command,
+    standard: &str,
+    main: &Path,
+) -> Result<i32, String> {
     compiler.arg(format!("-std={standard}")).arg("-w").arg("-I").arg(root.join("src"));
     let out = compiler.arg(main).arg("-o").arg(root.join("prog")).output().unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    proc::program(root.join("prog")).status().unwrap().code()
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).into_owned());
+    }
+    Ok(proc::program(root.join("prog")).status().unwrap().code().unwrap())
+}
+
+/// [`built`] for a program that every compiler builds.
+fn code(root: &Path, compiler: Command, standard: &str, main: &Path) -> i32 {
+    built(root, compiler, standard, main).unwrap()
+}
+
+/// The one changed file of the published image, as a file beside the sources.
+pub(super) fn published(root: &Path) -> PathBuf {
+    let image = root.join("image.cpp");
+    let vfs = fs::read_to_string(root.join("vfs.json")).unwrap();
+    let [_, contents] = vfs.split("\"external-contents\": \"").collect::<Vec<_>>()[..] else {
+        panic!("not one changed file: {vfs}")
+    };
+    fs::copy(contents.split('"').next().unwrap(), &image).unwrap();
+    image
 }
 
 /// The read-only `acme` has a function that is named `k` or not. With `k`
 /// the two compilers disagree on the image, else they agree.
 fn limit(tag: &str, standard: &str, main: &str) {
-    let gcc = gcc();
+    let gcc = gcc("wp584 two-compiler limit");
     for (i, (x, y, list)) in LISTS.iter().enumerate() {
         let main = &main.replace("LIST", list);
         let dep = |name: &str| {
@@ -112,9 +141,9 @@ fn disagree(
         let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
         let source = root.join("src/m.cpp");
         let clang = || oracle::oracle().link();
-        assert_eq!(code(&root, clang(), standard, &source), Some(7), "{at}");
+        assert_eq!(code(&root, clang(), standard, &source), 7, "{at}");
         if let Some(gcc) = gcc {
-            assert_eq!(code(&root, with_linker(gcc), standard, &source), Some(7), "{at}");
+            assert_eq!(code(&root, with_linker(gcc), standard, &source), 7, "{at}");
         }
         if !mode.is_empty() {
             // Not a detection: verify has no answer for the reader, and none
@@ -134,14 +163,11 @@ fn disagree(
             continue;
         }
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}");
-        let image = root.join("image.cpp");
-        let mut vfs = fs::read_to_string(root.join("vfs.json")).unwrap();
-        vfs = vfs.split("\"external-contents\": \"").nth(1).unwrap().to_owned();
-        fs::copy(vfs.split('"').next().unwrap(), &image).unwrap();
+        let image = published(&root);
         assert!(fs::read_to_string(&image).unwrap().contains("using namespace acme"), "{at}");
-        assert_eq!(code(&root, clang(), standard, &image), Some(7), "{at}");
+        assert_eq!(code(&root, clang(), standard, &image), 7, "{at}");
         if let Some(gcc) = gcc {
-            assert_eq!(code(&root, with_linker(gcc), standard, &image), Some(by_gcc), "{at}");
+            assert_eq!(code(&root, with_linker(gcc), standard, &image), by_gcc, "{at}");
         }
     }
 }
