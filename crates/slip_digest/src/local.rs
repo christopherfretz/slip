@@ -1049,18 +1049,19 @@ pub(crate) fn has_shadow_units(w: &Walk<'_>, d: DeclId) -> bool {
 /// name the namespace or enumeration, through any alias; a using-declaration
 /// the set it brings in, or where its qualifier is dependent the qualifier
 /// and the name. In the own stream of a unit that holds its text, a
-/// using-directive or an alias writes its place instead (`nominee.rs`).
+/// using-directive or an alias writes its place instead of both
+/// (`nominee.rs`).
 pub(crate) fn write_nominee(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let ast = w.ast;
     let kind = ast.decls.get(d).kind();
     if has_shadow_units(w, d) {
         return;
     }
-    s.tag(crate::tables::decl_kind::row(&kind));
     if matches!(kind, DeclKind::UsingDirective | DeclKind::NamespaceAlias) {
         crate::nominee::write(w, s, d, kind);
         return;
     }
+    s.tag(crate::tables::decl_kind::row(&kind));
     crate::nominee::note(w, d);
     match kind {
         DeclKind::Using => using_targets(w, s, d),

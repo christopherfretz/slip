@@ -1168,6 +1168,23 @@ impl Walk<'_> {
             Reading::Unit(_, Some(_)) | Reading::Part(..) | Reading::None(_) => None,
         }
     }
+
+    /// Whether `d` is a block-scope using-directive whose namespace has two
+    /// view keys, one of them `want` and formed without a cause (A5,
+    /// WP-613): its nominee unit then compares equal by either
+    /// ([`nominee_alternates`]).
+    pub(crate) fn ns_block_directive_has(&mut self, d: DeclId, want: &Digest) -> bool {
+        if self.ast.decls.get(d).kind() != DeclKind::UsingDirective
+            || self.directive_scope(d).is_some()
+        {
+            return false;
+        }
+        let Some(t) = self.ast.using_target(d) else { return false };
+        let keys = self.ns_view_keys(self.ast.resolve_alias(t));
+        keys.len() > 1
+            && keys.iter().any(|(_, k)| k == want)
+            && !self.ns_by_key().key_causes.contains_key(want)
+    }
 }
 
 /// The cause the own key of `ns` was formed with, if any.

@@ -9,20 +9,24 @@
 //! same in both images, so:
 //!
 //! - the **holder**, a declared unit whose own stream writes a body as the
-//!   source has it, writes at the declaration's place which kind it is and
-//!   its ordinal ([`write`]), never what it names;
+//!   source has it, writes at the declaration's place its ordinal alone
+//!   ([`write`]);
 //! - the **nominee unit** of that ordinal, keyed under the holder's key,
-//!   holds what it names ([`units`]), and offers the namespace's other view
+//!   holds which of the two it is and what it names ([`units`]), so an edit
+//!   of either is one finding, and offers the namespace's other view
 //!   keys as alternates (`ns_refs::nominee_alternates`), as a declaration at
 //!   namespace scope does (WP-143);
-//! - a body an **instantiation** made writes the kind alone, when a
-//!   declared unit holds the text it was made from: what the declaration
-//!   names does not depend on a template argument, and that text's unit
+//! - a body an **instantiation** made writes only that one stands there,
+//!   when a declared unit holds the text it was made from: nothing of the
+//!   declaration depends on a template argument, and that text's unit
 //!   holds it;
-//! - every other stream (a content-keyed unit's, a type's, an operand
-//!   unit's) writes what is named in place, with no alternate.
+//! - an **operand unit** writes only that one stands there, when a declared
+//!   unit has a nominee unit for the text: a closure in a type is written
+//!   nowhere else;
+//! - every other stream (a content-keyed unit's, a type's) writes what is
+//!   named in place, with no alternate.
 //!
-//! Which of the four applies is read from the declarations alone, never
+//! Which of the five applies is read from the declarations alone, never
 //! from the rules or from which files are read-only, so it is the same for
 //! one entity in both images.
 //!
@@ -36,6 +40,7 @@ use std::sync::Arc;
 
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::source::Loc;
 use slip_model::digests::GroupClass;
 use slip_model::keys::{Key, KeyKind};
 
@@ -43,11 +48,11 @@ use crate::stream::{Stream, UNIT_TAG};
 use crate::units::{Written, WrittenPart};
 use crate::walk::Walk;
 
-/// The first number after the kind of a declaration [`write`] writes, after
+/// The first number after the tag of a declaration [`write`] writes, after
 /// the forms of `ref` (`refs.rs`, `ns_refs.rs`): in a holder's own stream,
 /// then the ordinal.
 const MARK_OWN: u64 = 8;
-/// In an instantiated body: nothing more.
+/// In an instantiated body or an operand unit: nothing more.
 const MARK_INSTANCE: u64 = 9;
 
 /// Instantiations of instantiations followed to the text they were made
@@ -63,9 +68,9 @@ enum Form {
     /// Not decided yet ([`form`]): the declaration the stream is read
     /// from, and whether the unit is a declared one's own.
     Undecided { from: DeclId, declared: bool },
-    /// The kind and the ordinal: the unit holds the text.
+    /// The ordinal: the unit's nominee unit holds the text.
     Own,
-    /// The kind: another unit holds the text.
+    /// Nothing more: another unit holds the text.
     Instance,
 }
 
@@ -102,6 +107,8 @@ pub(crate) struct Named {
     in_closure: HashMap<DeclId, Vec<DeclId>>,
     /// By the entity whose unit holds them.
     by_holder: HashMap<DeclId, Vec<DeclId>>,
+    /// Those entities, by where the declaration is written.
+    holder_at: HashMap<Loc, DeclId>,
 }
 
 /// Every declaration of [`Named`], made on first need.
@@ -139,6 +146,7 @@ fn named(w: &mut Walk<'_>) -> Arc<Named> {
             && ast.decls.get(e).kind() != DeclKind::Namespace
         {
             out.by_holder.entry(e).or_default().push(d);
+            out.holder_at.insert(ast.decls.get(d).loc(), e);
         }
     }
     let out = Arc::new(out);
@@ -172,14 +180,26 @@ pub(crate) fn note_unwritten(w: &mut Walk<'_>, t: DeclId) {
     }
 }
 
-/// Writes what stands for the target of the block-scope using-directive or
-/// namespace alias `d` in the stream it stands in, after its kind.
+/// Writes the block-scope using-directive or namespace alias `d` in the
+/// stream it stands in. A marker has one tag for both kinds: which it is,
+/// is in the unit.
 pub(crate) fn write(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, kind: DeclKind) {
     // A stream that is not kept as the unit's own (a type's, a key's, a
     // numbering's) is read by every unit that asks for it.
-    let form = if w.in_own_stream() { form(w) } else { Form::InPlace };
+    let form = if w.unit.operands.writing > 0 {
+        if has_unit(w, d) { Form::Instance } else { Form::InPlace }
+    } else if w.in_own_stream() {
+        form(w)
+    } else {
+        Form::InPlace
+    };
     #[cfg(debug_assertions)]
     record(w, d, form);
+    let written = match form {
+        Form::Own | Form::Instance => DeclKind::UsingDirective,
+        Form::InPlace | Form::Undecided { .. } => kind,
+    };
+    s.tag(crate::tables::decl_kind::row(&written));
     match form {
         Form::Own => {
             // A declaration a stream meets twice has one ordinal.
@@ -198,6 +218,17 @@ pub(crate) fn write(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, kind: DeclKind)
             w.write_data_target(s, d, kind);
         }
     }
+}
+
+/// Whether the declared unit that holds the text of `d`, which may be an
+/// instantiation's copy, has a nominee unit for it, or writes it in its own
+/// stream ([`units`]).
+fn has_unit(w: &mut Walk<'_>, d: DeclId) -> bool {
+    let at = w.ast.decls.get(d).loc();
+    named(w).holder_at.get(&at).is_some_and(|&e| {
+        crate::units::unit_class(w, e) == Some(crate::units::UnitClass::Declared)
+            && crate::units::declared_file(w, e).is_some()
+    })
 }
 
 /// The form of the stream being written, decided when it first meets such
@@ -310,6 +341,8 @@ pub(crate) fn units(w: &mut Walk<'_>, owner: &Written, state: &State) -> Vec<Wri
 }
 
 fn unit(w: &mut Walk<'_>, owner: &Written, k: u64, d: DeclId) -> Written {
+    #[cfg(debug_assertions)]
+    w.nominee_notes.held.insert(w.ast.decls.get(d).loc());
     let mut s = Stream::new();
     stream(w, &mut s, owner.entity, d, None);
     let (hashed, causes) = s.finish_unit(UNIT_TAG);
@@ -394,8 +427,8 @@ pub(crate) fn naming(
 #[cfg(debug_assertions)]
 #[derive(Debug, Default)]
 pub(crate) struct Notes {
-    held: std::collections::HashSet<slip_kiln::kiln::source::Loc>,
-    relied: Vec<slip_kiln::kiln::source::Loc>,
+    held: std::collections::HashSet<Loc>,
+    relied: Vec<Loc>,
 }
 
 #[cfg(debug_assertions)]
@@ -411,7 +444,7 @@ fn record(w: &mut Walk<'_>, d: DeclId, form: Form) {
     }
 }
 
-/// Debug builds: every body that wrote the kind alone was made from a text
+/// Debug builds: every body that wrote a marker alone was made from a text
 /// another unit holds.
 #[cfg(debug_assertions)]
 pub(crate) fn check(w: &Walk<'_>) {

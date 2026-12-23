@@ -8126,19 +8126,21 @@ none unless the stream of its unit met it: the unit of the pattern holds its
 text. A declaration in a `static_assert` at namespace scope has none from the
 namespace's unit: the assertion's unit holds it.
 
-**The marker of case 1.** Which of three forms a stream writes after the
-`tag DK` of a directive or an alias is read from the declarations alone: never
+**The marker of case 1.** Which of three forms a stream writes for a directive
+or an alias is read from the declarations alone: never
 from the rule table, nor from which files are read-only. One entity therefore
 has one form in both images.
 
-| The stream | Written after the kind | The namespace is in |
+| The stream | Written | The kind and the namespace are in |
 |---|---|---|
-| *holder*: the own stream of a declared unit with a source file, not keyed by content, read from a function with a body, a variable or field with an initialiser, or a concept, that no instantiation made | `uv` 8, `uv` of the ordinal | the holder's nominee unit of that ordinal |
-| *instance*: a body an instantiation made from a text that a holder has (followed through at most 64 patterns) and meets | `uv` 9 | the nominee unit of the text's holder: what the declaration names does not depend on a template argument |
-| every other: a unit keyed by content, a type's stream, an operand unit, an instantiated default argument or default member initialiser | the `ref` of the namespace | the stream itself, with no alternate: it fails closed |
+| *holder*: the own stream of a declared unit with a source file, not keyed by content, read from a function with a body, a variable or field with an initialiser, or a concept, that no instantiation made | `tag DK` of `UsingDirective`, `uv` 8, `uv` of the ordinal | the holder's nominee unit of that ordinal |
+| *instance*: a body an instantiation made from a text that a holder has (followed through at most 64 patterns) and meets | `tag DK` of `UsingDirective`, `uv` 9 | the nominee unit of the text's holder: nothing of the declaration depends on a template argument |
+| *operand*: an entry of an operand unit (§11.11), where the text, or the text an instantiation copied it from, is held by a declared unit with a source file | `tag DK` of `UsingDirective`, `uv` 9 | a nominee unit of that unit, or its own stream (case 3 without a cause) |
+| every other: a unit keyed by content, a type's stream, an operand entry in a `static_assert` at namespace scope, an instantiated default argument or default member initialiser | `tag DK`, the `ref` of the namespace | the stream itself, with no alternate: it fails closed |
 
 8 and 9 are no form of `ref` (digest §3.4), so no two of the three write
-the same bytes.
+the same bytes. A marker does not say which of the two kinds stands there, so
+a directive that becomes an alias is one finding, of the nominee unit.
 
 A holder does not *meet* a text that Kiln keeps as a value only: a lambda
 in a constant array bound (digest §2.4). No local type there has a number,

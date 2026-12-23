@@ -1565,6 +1565,92 @@ fn wp141_a5_directive_and_alias_targets_checked_two_views_fail() {
     }
 }
 
+/// The programs of WP-613: `old::nn` moves to `target::nn`, which read-only
+/// `dep` may open as well; `body` follows, its second half after the move.
+fn block_scope(dep: &str, pre: &str, post: &str, std: &str) -> Vec<Spelling> {
+    let program = |at: &str, body: &str| {
+        format!(
+            "#include \"dep.h\"\nnamespace {at} {{ namespace nn {{ int f(int); }} }}\n\
+             namespace elsewhere {{ namespace nn {{ int f(int); int g(int); }} }}\n{body}\n"
+        )
+    };
+    let (pre, post) = (program("old", pre), program("target", post));
+    let post_files = [("main.cpp", post.as_str()), ("dep.h", dep)];
+    let pre_files = [("main.cpp", pre.as_str()), ("dep.h", dep)];
+    let wants = vec![Named("old::nn"); unmark(&post).1.len()];
+    run(&Case {
+        post: &post_files,
+        pre: Some(&pre_files),
+        renames: &[("old", "target")],
+        wants: &wants,
+        tables: true,
+        std,
+        read_only: &["dep.h"],
+    })
+}
+
+const OPENS_BOTH: &str = "namespace target { namespace nn { int d(int); } }\n\
+                          namespace elsewhere { namespace nn { int e(int); } }\n";
+
+// WP-613: a block-scope directive's nominee unit has an alternate for each
+// view key of its namespace, so either key holds here too.
+#[test]
+fn a_block_scope_directive_holds_with_either_view_key() {
+    for std in ["c++17", "c++20", "c++23"] {
+        for body in [
+            "int u() { using namespace @; return f(1); }",
+            "int u() { using namespace @; return 0; }",
+            "template <class T> int u(T t) { using namespace @; return f(t); }",
+            "int u() { return [] { { using namespace @; return f(1); } }(); }",
+            "struct S { int u() { using namespace @; return f(1); } };",
+        ] {
+            let of = |to: &str| body.replace('@', to);
+            for dep in ["namespace target { int d(int); }\n", OPENS_BOTH] {
+                let got = block_scope(dep, &of("old::nn"), &of("target::«nn»"), std);
+                assert_eq!(got, [Holds], "{std} {body}");
+                // The text names another namespace, which has one view key
+                // or, as the right one, two.
+                let got = block_scope(dep, &of("old::nn"), &of("elsewhere::«nn»"), std);
+                assert!(fails(&got[0]).is_some(), "{std} {body}: {got:?}");
+            }
+        }
+    }
+}
+
+// The same text finds another namespace after the move: `nn` is looked up
+// from the function's own namespace. The check refuses it.
+#[test]
+fn a_block_scope_directive_whose_text_finds_another_namespace_fails() {
+    for std in ["c++17", "c++20", "c++23"] {
+        for inner in ["int f(int);", "", "int d(int);"] {
+            let own =
+                format!("namespace here {{ namespace target {{ namespace nn {{ {inner} }} }}\n");
+            let of = |to: &str| format!("{own}int u() {{ using namespace {to}; return 0; }} }}");
+            let got = block_scope(OPENS_BOTH, &of("old::nn"), &of("target::«nn»"), std);
+            assert!(fails(&got[0]).is_some(), "{std} {inner}: {got:?}");
+            let got = block_scope(OPENS_BOTH, &of("old::nn"), &of("::target::«nn»"), std);
+            assert_eq!(got, [Holds], "{std} {inner}");
+        }
+    }
+}
+
+// Nothing wider. An alias keeps the single key: a run does not retarget one
+// of a namespace that moves (WP-394). So does a directive at namespace
+// scope, which must name every part.
+#[test]
+fn an_alias_and_a_namespace_scope_directive_do_not_hold_with_either_view_key() {
+    for body in [
+        "int u() { namespace A = @; return A::f(1); }",
+        "using namespace @;",
+        "namespace A = @;",
+        "namespace m { using namespace @; }",
+    ] {
+        let of = |to: &str| body.replace('@', to);
+        let got = block_scope(OPENS_BOTH, &of("old::nn"), &of("target::«nn»"), "c++23");
+        assert!(fails(&got[0]).is_some(), "{body}: {got:?}");
+    }
+}
+
 /// An A5 case with no dependency: an owned `legacy` moved to `acme`.
 fn a5_case_alone(pre: &str, post: &str, wants: &[Want<'_>]) -> Vec<Spelling> {
     let pre_files = [("main.cpp", pre)];
