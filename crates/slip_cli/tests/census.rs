@@ -182,6 +182,8 @@ fn it_counts_the_units_that_the_rule_would_refuse() {
             "floating arithmetic whose result is not finite, as `1.0 / 0.0`",
             "NOT shown to be harmless",
             "names a constant that the file defines only after",
+            "With GCC the count is known to be too low for one kind of code",
+            "as `struct S { F f = 1; };`",
             "Functions with the attribute `constructor` or `destructor` count, except",
         ] {
             assert!(summary.contains(limit), "{summary}");
@@ -221,6 +223,13 @@ fn a_function_that_runs_by_itself_and_an_undeclared_constant_count() {
          template struct C<int>; extern const int k=7;",
     );
     let inside = class("static const int m=3; }; template<class T> const int C<T>::m;");
+    // Known to be too low with GCC: g++ 13 and 14 start `C<int>::m` in both,
+    // clang++ 19 only where a constructor uses the initializer.
+    let unused = "int f(); int a=f(); template<class T> struct C{ static int m; }; \
+         template<class T> int C<T>::m=f(); \
+         struct F{ int* p; template<class T> F(T): p(&C<T>::m){} }; struct S{ F x=1; };\n"
+        .to_owned();
+    let used = format!("{unused}S s(){{ return {{}}; }}\n");
     for standard in ["c++20", "c++23"] {
         let rows = [
             (&marked, [1, 0]),
@@ -228,6 +237,8 @@ fn a_function_that_runs_by_itself_and_an_undeclared_constant_count() {
             (&infinite, [0, 1]),
             (&later, [0, 1]),
             (&inside, [0, 0]),
+            (&unused, [0, 0]),
+            (&used, [1, 0]),
         ];
         for (text, by) in rows {
             let summary = Tree::new("rule", &[("g++", standard, text)]).count(&[]);
