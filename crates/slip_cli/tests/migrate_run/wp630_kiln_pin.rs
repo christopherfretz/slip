@@ -1,0 +1,287 @@
+//! WP-630 (`docs/wp/WP-630.md`): programs whose end changes with the move of the
+//! Kiln pin to `301d44dbb8`. The names that move again since Kiln's WP-5578 are in
+//! `wp580_using_enum.rs`.
+use super::*;
+
+/// One run over `a.cpp`: its patch, verify's report and the summary. Clang and GCC
+/// build the program before and after the edit at `standard`, and each returns 4.
+fn run(
+    tag: &str,
+    standard: &str,
+    options: &[&str],
+    source: &str,
+    dependency: &str,
+) -> (String, Value, Value) {
+    let four = |source: &Path, program: &Path, vfs: Option<&Path>, when: &str| {
+        assert_eq!(clang_runs_standard(standard, source, program, vfs), 4, "{tag}: {when}");
+    };
+    wp343_run_standard(
+        &test_root(&format!("wp630-{tag}")),
+        tag,
+        standard,
+        &[("a.cpp", source), ("dep/dep.h", dependency)],
+        &["a.cpp"],
+        false,
+        None,
+        options,
+        &|src, vfs| {
+            let (main, program) = (src.join("a.cpp"), src.join("program"));
+            four(&main, &program, None, "before");
+            gcc_returns_four(tag, standard, &main, &program);
+            if !vfs.exists() {
+                return;
+            }
+            four(&main, &program, Some(vfs), "after");
+            let overlay = fs::read_to_string(vfs).unwrap();
+            for image in overlay.split("\"external-contents\": \"").skip(1) {
+                let image = fs::read(image.split('"').next().unwrap()).unwrap();
+                // Beside the source, so that it finds the same headers.
+                let after = src.join("after.cpp");
+                fs::write(&after, image).unwrap();
+                gcc_returns_four(tag, standard, &after, &program);
+            }
+        },
+    )
+}
+
+fn gcc_returns_four(tag: &str, standard: &str, main: &Path, program: &Path) {
+    let mut gcc = proc::program("g++");
+    let output =
+        gcc.arg(format!("-std={standard}")).arg("-w").arg(main).arg("-o").arg(program).output();
+    let output = output.unwrap();
+    assert!(output.status.success(), "{tag}: {}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(
+        proc::program(program).status().unwrap().code(),
+        Some(4),
+        "{tag}: {}",
+        main.display()
+    );
+}
+
+fn refused(summary: &Value, reason: &str) -> Option<u64> {
+    let rounds = get_field(summary, "rounds").and_then(Value::as_array).unwrap();
+    get_field(&rounds[0], "sites_by_reason").and_then(|sites| get_u64(sites, reason))
+}
+
+/// The names of the stale rows of verify's report.
+fn stale(report: &Value) -> Vec<&str> {
+    let rows = get_field(report, "agreement").and_then(|a| get_field(a, "stale"));
+    rows.and_then(Value::as_array)
+        .unwrap()
+        .iter()
+        .flat_map(|row| get_field(row, "entities").and_then(Value::as_array).unwrap())
+        .map(|entity| get_str(entity, "name").unwrap())
+        .collect()
+}
+
+/// Known loss (Kiln WP-5523), in ordinary mode the file and with ladders the verdict. The namespace qualifier in
+/// `x.In::Base::m()` is looked up in the class of `x` too, which is not known
+/// before the template is instantiated. Kiln now records no lookup route for it
+/// (`NotInScope`), as for every other name of that kind. Slip does not write or
+/// keep a name without a route: it refuses it with `route_unseen`. It refuses it
+/// again when what the name finds stays, so no pin helps, and the whole file stays,
+/// also `k`, which has nothing to do with the name.
+///
+/// At the pin before, the first program moved and returned 4. Of the three others
+/// only what the name finds stayed (`dependent_member_qualifier`), and `k` moved.
+///
+/// With `--site-ladders`, which judges the image, all of them are published, and the
+/// value stays. The first moves as a whole and is verified. In the others the name is
+/// not written, and `Base` stays reachable by it through a using-declaration that the
+/// ladders add. `slip verify` of that image reports the using-declaration as stale,
+/// twice (it and its shadow), and answers `not_verified`: its evidence of a use is
+/// the lookup route that Kiln no longer records. A stale row alone holds no image
+/// back (`spec/landed/migrate/WP-477.md`), so the run publishes. Kiln's WP-5661 is to
+/// give the rows at instantiation. With the pin that has them the three are
+/// `verified` again, as they were at the pin before this one.
+#[test]
+fn wp630_known_loss_a_namespace_qualifier_on_a_dependent_object_keeps_the_file() {
+    let outside = "namespace legacy { namespace In { struct Base { int m() { return 4; } }; } }\n\
+                   struct D : legacy::In::Base {};\n";
+    let programs = [
+        (
+            "inside",
+            "namespace legacy { namespace In { struct Base { int m() { return 4; } }; } }\n\
+             namespace legacy { template <class T> int g(T x) { return x.In::Base::m(); } }\n\
+             namespace legacy { struct D : In::Base {}; }"
+                .to_owned(),
+            "legacy::g(legacy::D{})",
+            &["c++17", "c++20", "c++23"][..],
+        ),
+        (
+            "object",
+            format!("{outside}template <class T> int g(T x) {{ return x.legacy::In::Base::m(); }}"),
+            "g(D{})",
+            &["c++20", "c++23"],
+        ),
+        (
+            "pointer",
+            format!(
+                "{outside}template <class T> int g(T *p) {{ return p->legacy::In::Base::m(); }}\n\
+                 D d;"
+            ),
+            "g(&d)",
+            &["c++20", "c++23"],
+        ),
+        (
+            "this",
+            format!(
+                "{outside}template <class T> struct C : T {{\n\
+                 int g() {{ return this->legacy::In::Base::m(); }}\n}};"
+            ),
+            "C<D>{}.g()",
+            &["c++20", "c++23"],
+        ),
+    ];
+    for (name, declarations, result, standards) in programs {
+        let source = format!(
+            "{declarations}\n// apart\n// apart\nnamespace legacy {{ int k() {{ return 0; }} }}\n\
+             int main() {{ return {result} + legacy::k(); }}\n"
+        );
+        for standard in standards {
+            let tag = format!("dependent-{name}-{standard}");
+            let (patch, _, summary) = run(&tag, standard, &[], &source, "");
+            assert_eq!(patch, "", "{tag}");
+            assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{tag}");
+            assert_eq!(refused(&summary, "route_unseen"), Some(1), "{tag}: {summary:?}");
+            let frozen = get_field(&summary, "frozen_observers").and_then(Value::as_array);
+            let cause = frozen.and_then(|f| f.first()).and_then(|f| get_str(f, "cause"));
+            assert_eq!(cause, Some("route_unseen"), "{tag}: {summary:?}");
+
+            let tag = format!("{tag}-ladders");
+            let (patch, report, summary) = run(&tag, standard, &["--site-ladders"], &source, "");
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {patch}");
+            if name == "inside" {
+                wp343_verified(&tag, &report, &patch);
+            } else {
+                assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{tag}");
+                assert_eq!(stale(&report), ["legacy::In::Base"; 2], "{tag}: {report:?}");
+                let groups = get_field(&report, "findings").and_then(|f| get_field(f, "groups"));
+                let groups = groups.and_then(Value::as_array).unwrap();
+                assert_eq!(groups.len(), 0, "{tag}: nothing else is found: {report:?}");
+            }
+            let edited = source.replace("legacy", "acme");
+            let alias = "namespace legacy::In { using ::acme::In::Base; }";
+            assert_eq!(patch.contains(alias), name != "inside", "{tag}: {patch}");
+            for line in edited.lines().filter(|l| l.contains("acme")) {
+                let written = !line.contains(".acme") && !line.contains(">acme");
+                let found = patch.contains(&format!("+{line}"));
+                assert_eq!(found, written, "{tag}: `{line}`:\n{patch}");
+            }
+        }
+    }
+}
+
+/// Known loss of the ordinary mode (Kiln WP-5580). `E(detail::f(S{}))` also makes a
+/// string of its argument, so the ordinary mode respells the argument only where
+/// Kiln proves that the call uses the literal as a plain `const char *`. Kiln no
+/// longer proves it for a static member function, a call operator or a constructor
+/// that some friend declaration of the translation unit names: it does not record
+/// what such a declaration adds. The argument stays, and with it what it names.
+///
+/// Slip asks for that proof only where the ordinary check of the new path has no
+/// answer and it checks the edited file itself (WP-450). Here a `__LINE__` causes
+/// that, or a directive inside the namespace that moves. Neither has to do with
+/// the call.
+///
+/// At the pin before, the argument was respelled in all five programs. The controls
+/// have no such friend declaration, or neither of the two causes, and the ordinary
+/// mode still respells them.
+///
+/// The right twin is the same program with `--site-ladders`: the argument is
+/// respelled, everything moves, and the image returns the same 4.
+#[test]
+fn wp630_known_loss_a_friend_of_the_callee_keeps_a_stringized_argument() {
+    let member = "struct R { static int F(int v, const char *) { return v; } };";
+    let operator = "struct R { int operator()(int v, const char *) const { return v; } };";
+    let constructor = "struct R { int v; R(int a, const char *) : v(a) {} };";
+    let programs = [
+        ("member", member, "", "R::F((e), #e)", false),
+        (
+            "other-member",
+            member,
+            "struct Q { static int F(int, const char *); };\n\
+             struct Fr { friend int Q::F(int, const char *); };",
+            "R::F((e), #e)",
+            false,
+        ),
+        (
+            "member-friend",
+            member,
+            "struct Fr { friend int R::F(int, const char *); };",
+            "R::F((e), #e)",
+            true,
+        ),
+        (
+            "member-friend-plain",
+            member,
+            "struct Fr { friend int R::F(int, const char *); };",
+            "R::F((e), #e)",
+            false,
+        ),
+        (
+            "member-friend-directive",
+            member,
+            "struct Fr { friend int R::F(int, const char *); };",
+            "R::F((e), #e)",
+            true,
+        ),
+        (
+            "dependent-friend",
+            member,
+            "template <class T> struct Fr { friend int T::F(int, const char *); };",
+            "R::F((e), #e)",
+            true,
+        ),
+        ("operator", operator, "", "R()((e), #e)", false),
+        (
+            "operator-friend",
+            operator,
+            "struct Fr { friend int R::operator()(int, const char *) const; };",
+            "R()((e), #e)",
+            true,
+        ),
+        ("constructor", constructor, "", "R((e), #e)", false),
+        (
+            "constructor-friend",
+            constructor,
+            "struct Fr { friend R::R(int, const char *); };",
+            "R((e), #e)",
+            true,
+        ),
+    ];
+    let dependency = "namespace legacy::detail { inline int fixed() { return 0; } }\n\
+                      using namespace legacy;\nusing namespace detail;\n";
+    for (name, callee, friend, call, kept) in programs {
+        let value = if name.starts_with("constructor") { ".v" } else { "" };
+        let (line, directive) = match name {
+            "member-friend-plain" => ("", ""),
+            "member-friend-directive" => ("", "\n#ifdef X\nint x;\n#endif\n"),
+            _ => ("int line = __LINE__;", ""),
+        };
+        let source = format!(
+            "#include \"dep/dep.h\"\n{callee}\n{friend}\n{line}\n#define E(e) {call}\n\
+             namespace legacy::detail {{ struct S {{}}; int f(S) {{ return 4; }} {directive}}}\n// apart\n\
+             int g() {{ return E(detail::f(S{{}})){value}; }}\n// apart\n\
+             namespace legacy {{ int apart() {{ return 0; }} }}\nint main() {{ return g(); }}\n"
+        );
+        let respelled = "+int g() { return E(::acme::detail::f(::acme::detail::S{}))";
+        for standard in ["c++17", "c++20", "c++23"] {
+            for (mode, options) in [("ordinary", &[][..]), ("ladders", &["--site-ladders"])] {
+                let tag = format!("friend-{name}-{standard}-{mode}");
+                let (patch, report, summary) = run(&tag, standard, options, &source, dependency);
+                assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+                wp343_verified(&tag, &report, &patch);
+                let kept = kept && mode == "ordinary";
+                assert!(patch.contains("+namespace acme { int apart()"), "{tag}: {patch}");
+                assert_eq!(patch.contains("+namespace acme::detail {"), !kept, "{tag}: {patch}");
+                assert_eq!(patch.contains(respelled), !kept, "{tag}: {patch}");
+                // The patch can show the kept line as context, but never as a changed one.
+                let changed = patch.contains("\n+int g()") || patch.contains("\n-int g()");
+                assert_eq!(changed, !kept, "{tag}: {patch}");
+                let held = refused(&summary, "spell_rejected:admit_image_lookup_failed");
+                assert_eq!(held.unwrap_or(0), if kept { 2 } else { 0 }, "{tag}: {summary:?}");
+            }
+        }
+    }
+}

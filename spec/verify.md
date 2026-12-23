@@ -5855,12 +5855,24 @@ it is looked up in the object's class when the template is instantiated
 preprocessing record to ask it with, no unqualified qualifier or type name
 is evidence.
 
-Three uses of an import are therefore reported stale, which can only refuse
-a plan: the fallback of such a lookup, when the object's class has no such
+Four uses of an import are therefore reported stale: the fallback of such a lookup, when the object's class has no such
 name; the first name of a member access without a written object in a class
 with a dependent base (`Name::m()`, `Name::d`), which is looked up where it
-is written but gets the same Kiln answer; and a destructor name on a
-type-dependent object (`x->~Name()`), for which Kiln records no route.
+is written but gets the same Kiln answer; a destructor name on a
+type-dependent object (`x->~Name()`), for which Kiln records no route; and a
+name behind a namespace there (`t.legacy::Name::m()`), for which Kiln records
+none since WP-5523. In the last, `legacy` is searched in the class of the object
+first, at instantiation, so the definition alone does not prove the use: an
+object whose class has a member `legacy` never comes to the import. Kiln's
+WP-5661 is to give the rows at instantiation. The using-declaration that the site
+ladders add for such a name is one of these (`spec/landed/migrate/WP-567.md`).
+
+A false report cannot accept a wrong image. In `slip verify` it makes the run
+**not verified** (below). In `migrate run` a stale row alone refuses nothing. The run holds an image
+back for a row that names a mover, and no other stale row makes a reader
+unaccepted (`spec/landed/migrate/WP-477.md`). So a run can publish an image that
+`slip verify` does not confirm. Its summary then counts the reader in
+`publication.unverified`, without a name or a reason.
 
 The run groups sightings by rule and both keys. For a sighting to count,
 comparison must have consumed both created exemptions. The pair is used

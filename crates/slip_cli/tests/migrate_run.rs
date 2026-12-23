@@ -3388,6 +3388,8 @@ mod wp557_using_shadow;
 
 #[path = "migrate_run/wp580_using_enum.rs"]
 mod wp580_using_enum;
+#[path = "migrate_run/wp630_kiln_pin.rs"]
+mod wp630_kiln_pin;
 
 #[path = "migrate_run/wp474_rollback.rs"]
 mod wp474_rollback;
