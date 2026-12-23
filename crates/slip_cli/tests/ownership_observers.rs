@@ -2406,6 +2406,8 @@ fn wp180_sf_e2_tainted_skipped_group_dropped_and_carried() {
         "#define DEP_WANTS_Y 1\n#include \"../own/x.h\"\nnamespace depns { void other(int); }\n";
     const U2: &str = "#include \"own/x.h\"\n#include \"dep/dep.h\"\nint user2() { depns::other(1); return 2; }\n";
     const TAINTED: &str = "unsupported ownership/skipped-group-in-tainted-file";
+    // The group's include names an owned file, and `dep.h` can bring it in.
+    let causes = format!("{TAINTED},{SKIPPED_OWNED}");
 
     for obs in [U0_U2, U2_U0] {
         let mut shape = wp180_fr4_witness("sf_e2_taint2", DEP, U2, obs);
@@ -2418,7 +2420,7 @@ fn wp180_sf_e2_tainted_skipped_group_dropped_and_carried() {
         let ran = run(shape);
         assert_eq!(ran.verdict, RunVerdict::NotVerified, "\n{}", ran.summary);
         assert!(
-            ran.summary.contains(&format!("u2.cpp: Verified [pending {TAINTED} own/x.h:2:1]")),
+            ran.summary.contains(&format!("u2.cpp: Verified [pending {causes} own/x.h:2:1]")),
             "\n{}",
             ran.summary
         );
@@ -2438,6 +2440,9 @@ fn wp180_sf_e2_tainted_skipped_group_dropped_and_carried() {
         assert_eq!(pending.len(), 1);
     }
 }
+
+/// The cause of a skipped `#include` of an owned file (WP-242).
+const SKIPPED_OWNED: &str = "unsupported ownership/skipped-include-of-owned-file";
 
 /// u2's summary line when `dep.h`'s skipped `#include` names an owned file
 /// (`spec/landed/verify/WP-242.md`): held at the `#include`.
