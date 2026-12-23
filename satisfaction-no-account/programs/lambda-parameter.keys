@@ -1,0 +1,3 @@
+keys  key=sat:a::(lambda #1)::operator()@2:9<int> rows=0 unaccounted=? cert=0
+keys  key=sat:a::(lambda #1)::operator()@2:9<int> place=written:operator@2:33
+keys  key=sat:a::(lambda #1)::operator()@2:9<int> root[0]=C<int>

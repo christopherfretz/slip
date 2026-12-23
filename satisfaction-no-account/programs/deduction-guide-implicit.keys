@@ -1,0 +1,6 @@
+keys  key=sat:<deduction guide for G>@2:30<int> rows=0 unaccounted=? cert=0
+keys  key=sat:<deduction guide for G>@2:30<int> place=written:template@3:1
+keys  key=sat:<deduction guide for G>@2:30<int> root[0]=C<int>
+keys  key=sat:G<int>::G@2:30<int> rows=0 unaccounted=0 cert=1
+keys  key=sat:G<int>::G@2:30<int> place=written:template@3:1
+keys  key=sat:G<int>::G@2:30<int> root[0]=C<int>

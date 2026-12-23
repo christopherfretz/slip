@@ -1,0 +1,6 @@
+keys  key=sat:w<int>(type-parameter-0-0) -> int template<type-parameter-0-0>::(lambda #1)::operator int (*)(int)() const requires(C<type-parameter-0-0>)@2:39<int> rows=0 unaccounted=? cert=0
+keys  key=sat:w<int>(type-parameter-0-0) -> int template<type-parameter-0-0>::(lambda #1)::operator int (*)(int)() const requires(C<type-parameter-0-0>)@2:39<int> place=spec:operator@2:72 in=w<int>@2:23
+keys  key=sat:w<int>(type-parameter-0-0) -> int template<type-parameter-0-0>::(lambda #1)::operator int (*)(int)() const requires(C<type-parameter-0-0>)@2:39<int> root[0]=C<int>
+keys  key=sat:w<int>(type-parameter-0-0) -> int template<type-parameter-0-0>::(lambda #1)::operator()(int) const requires(C<type-parameter-0-0>)@2:39<int> rows=0 unaccounted=? cert=0
+keys  key=sat:w<int>(type-parameter-0-0) -> int template<type-parameter-0-0>::(lambda #1)::operator()(int) const requires(C<type-parameter-0-0>)@2:39<int> place=spec:operator@2:72 in=w<int>@2:23
+keys  key=sat:w<int>(type-parameter-0-0) -> int template<type-parameter-0-0>::(lambda #1)::operator()(int) const requires(C<type-parameter-0-0>)@2:39<int> root[0]=C<int>

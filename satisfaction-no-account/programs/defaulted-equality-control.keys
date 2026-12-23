@@ -1,0 +1,3 @@
+keys  key=sat:W<int>::operator==@2:40<int> rows=0 unaccounted=0 cert=1
+keys  key=sat:W<int>::operator==@2:40<int> place=written:operator@3:20
+keys  key=sat:W<int>::operator==@2:40<int> root[0]=C<int>

@@ -1,0 +1,4 @@
+keys  key=sat:R<int>::R@2:47<int> rows=0 unaccounted=0 cert=1
+keys  key=sat:R<int>::R@2:47<int> place=written:template@3:1
+keys  key=sat:R<int>::R@2:47<int> root[0]=C<int, int>
+keys  key=sat:R<int>::R@2:47<int> root[1]=sizeof(int) > 1

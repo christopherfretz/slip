@@ -1,0 +1,5 @@
+2:47-2:50  expr  'hit' -> n::hit@1:33 key=sat:C@2:27<n::A> how=adl adl-ns=n@1:11 adl-cls=n::A@1:22 adl-bring=n@1:11<-n::A@1:22 routes=adl-ns(n@1:11->n::hit@1:33)
+keys  key=sat:C@2:27<n::A> rows=1 unaccounted=0 cert=1
+keys  key=sat:C@2:27<n::A> made=spec:2:47-2:50 expr 'hit' -> n::hit@1:33 spec=C@2:27 how=adl adl-ns=n@1:11 adl-cls=n::A@1:22 adl-bring=n@1:11<-n::A@1:22 routes=adl-ns(n@1:11->n::hit@1:33)
+keys  key=sat:C@2:27<n::A> place=unplaced reason=unswept:hook
+keys  key=sat:C@2:27<n::A> root[0]=requires (n::A t) { }
