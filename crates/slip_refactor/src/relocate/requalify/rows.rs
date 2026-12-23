@@ -2007,8 +2007,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
     }
 
     /// `carried(s)` for a using-shadow `s` found on a route (design 253r3 §4,
-    /// RQ-24): `u` is the using-declaration that introduced it (Kiln
-    /// `shadow_using`) and `U` the one name whose rows `u` holds with terminal
+    /// RQ-24): `u` is the using-declaration or `using enum` that introduced it
+    /// (Kiln `shadow_using`) and `U` the one name whose rows `u` holds with terminal
     /// role `using-decl`. True when P0's outcome for `U` keeps its entity:
     /// `keep`, or `reroot`/`spell` with a claim site (an edit Slip writes,
     /// A-applied). No such name, two, a walk of `U` in progress, no holder, or
@@ -2532,7 +2532,8 @@ fn targets(ast: &Ast) -> HashMap<DeclId, WrittenRefId> {
 
 /// Each using-declaration's declarator names (design 253r3 §4): the terminal
 /// rows (no row names them as its qualifier) of role `using-decl` held by a
-/// `Using` declaration (`enclosing == u`, Kiln §18.3).
+/// `Using` declaration (`enclosing == u`, Kiln §18.3), or by a `UsingEnum`,
+/// whose one name is the enumeration (WP-580).
 fn declarators(ast: &Ast) -> HashMap<DeclId, Vec<WrittenRefId>> {
     let wr = &ast.written_refs;
     let mut qualifiers = HashSet::new();

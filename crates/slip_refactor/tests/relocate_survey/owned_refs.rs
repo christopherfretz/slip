@@ -720,3 +720,32 @@ int legacy::run() {
         "legacy::Base"
     )));
 }
+
+/// WP-580: the file of a `using enum` names the enumeration that holds the
+/// enumerators it introduces, also when it writes an alias outside the root.
+#[test]
+fn wp580_owned_refs_of_a_using_enum_is_the_enumeration() {
+    let survey = SurveyFixture::build(
+        "owned-refs-using-enum",
+        &[
+            ("api.h", "namespace legacy { enum class E { a, b }; }\n"),
+            ("alias.h", "using Alias = legacy::E;\n"),
+            ("direct.h", "namespace one { using enum legacy::E; }\n"),
+            ("through.h", "namespace two { using enum Alias; }\n"),
+            (
+                "main.cpp",
+                "#include \"api.h\"\n#include \"alias.h\"\n#include \"direct.h\"\n#include \"through.h\"\n",
+            ),
+        ],
+        &[("main.cpp", &[])],
+        false,
+    );
+    let enumeration = unit(&survey, 0, "api.h", "legacy::E");
+    for file in ["direct.h", "through.h"] {
+        assert_eq!(
+            owned_refs(&survey, 0, file),
+            OwnedRefsFact { incomplete: false, units: vec![enumeration] },
+            "{file}"
+        );
+    }
+}
