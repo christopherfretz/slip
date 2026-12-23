@@ -15,6 +15,9 @@ const HEAD: &str = "namespace acme { struct E {}; template <class T> char f(cons
     namespace legacy { int f(const acme::E &, int); }\nusing acme::E;\n\
     template <class T> struct Z { ~Z() noexcept(sizeof(f(T{}, 0)) == 1) {} };\n\
     struct M { ~M() {} };\n";
+/// `acme` holds these in both images.
+const RULE: &str = "relocate legacy => :: acme\nexisting acme::E\n\
+    existing template <class> char acme::f(const type-parameter-0-0 &, ...)";
 /// 7 before the move and 50 after it.
 const VALUE: &str = "(sizeof(f(E{}, 0)) == 1 ? 7 : 50)";
 const IN_TEMPLATE: &str = "(sizeof(f(T{}, 0)) == 1 ? 7 : 50)";
@@ -24,8 +27,7 @@ fn findings(name: &str, pre: &str) -> Vec<(String, String)> {
     let post = pre.replace("namespace legacy", "namespace acme");
     let mut all = STDS.map(|std| {
         let at = format!("wp616-{name}-{}", &std[8..]);
-        let rule = "relocate legacy => :: acme";
-        let (out, report) = wp261_run(&at, &[("m.cpp", pre, &post)], &[("m.cpp", std)], rule, None);
+        let (out, report) = wp261_run(&at, &[("m.cpp", pre, &post)], &[("m.cpp", std)], RULE, None);
         let found = groups(&report);
         assert_verdict(&out, &report, if found.is_empty() { "verified" } else { "not_verified" });
         found
@@ -52,6 +54,10 @@ fn check(name: &str, program: &str, expected: &[(&str, &str)]) {
 }
 
 const G: (&str, &str) = ("changed", "g()");
+const G_OPERANDS: (&str, &str) = ("derived_changed", "g()::<operands>");
+const Z_SPEC: (&str, &str) = ("derived_changed", "Z<acme::E>::~Z()::<exception_spec>");
+const Z_OPERANDS: (&str, &str) =
+    ("derived_changed", "Z<acme::E>::~Z()::<exception_spec>::<operands>");
 const H_BODY: (&str, &str) = ("derived_changed", "h<acme::E>(acme::E)::<definition>");
 
 #[test]
@@ -95,9 +101,13 @@ fn a_changed_specification_is_seen_where_it_is_read() {
         format!("int g() {{ struct L {{ Z<E> z; ~L() = default; }}; L *p = nullptr; {rest} }}")
     };
     // Kiln answers the trait and leaves the specification deferred.
-    check("trait", &local("return __is_nothrow_destructible(L) && !p ? 7 : 50;"), &[G]);
-    check("operator", &local("return noexcept(p->~L()) ? 7 : 50;"), &[G]);
-    check("delete", &local("return noexcept(delete p) ? 7 : 50;"), &[G]);
+    check(
+        "trait",
+        &local("return __is_nothrow_destructible(L) && !p ? 7 : 50;"),
+        &[G, Z_SPEC, Z_OPERANDS],
+    );
+    check("operator", &local("return noexcept(p->~L()) ? 7 : 50;"), &[G, Z_SPEC, Z_OPERANDS]);
+    check("delete", &local("return noexcept(delete p) ? 7 : 50;"), &[G, Z_SPEC, Z_OPERANDS]);
 }
 
 /// The specification no use needed is another one after the move. The row is
@@ -129,7 +139,7 @@ fn a_deferred_specification_that_differs_has_a_row_at_its_source() {
         "source-local",
         "int g() { struct S { ~S() noexcept(sizeof(f(E{}, 0)) == 1) {} }; \
          struct L { S s; ~L() = default; }; L *p = nullptr; return p ? 1 : 7; }",
-        &[G],
+        &[G, G_OPERANDS],
     );
     check(
         "source-type",
@@ -139,7 +149,7 @@ fn a_deferred_specification_that_differs_has_a_row_at_its_source() {
              template <> struct C<false> {{ using type = B; }};\n{}",
             g(" { C<sizeof(f(E{}, 0)) == 1>::type s; ~L() = default; }")
         ),
-        &[G],
+        &[G, G_OPERANDS],
     );
 }
 
@@ -153,24 +163,29 @@ fn a_specification_nothing_reads_is_compared_where_it_is_read() {
     let read = "L *p = nullptr; return noexcept(p->~L()) ? 7 : 50;";
     check("unread", &format!("int g() {{ {class} {unread} }}"), &[]);
     check("unread-namespace", &format!("{class}\nint g() {{ {unread} }}"), &[]);
-    check("read", &format!("int g() {{ {class} {read} }}"), &[G]);
-    check("read-namespace", &format!("{class}\nint g() {{ {read} }}"), &[G]);
+    check("read", &format!("int g() {{ {class} {read} }}"), &[G, Z_SPEC, Z_OPERANDS]);
+    let l = ("derived_changed", "L::~L()::<exception_spec>");
+    check("read-namespace", &format!("{class}\nint g() {{ {read} }}"), &[G, l, Z_SPEC, Z_OPERANDS]);
 }
 
 /// The specification is needed in one image only.
 #[test]
 fn a_destructor_needed_on_one_side_only() {
-    let unused = "struct M { ~M() {} };\nint g() { struct L { M m; ~L() = default; }; \
+    let unused = "int g() { struct L { M m; ~L() = default; }; \
         return noexcept(static_cast<L *>(nullptr)) ? 1 : 0; }\n";
     let needed = unused.replace("static_cast<L *>(nullptr)", "static_cast<L *>(nullptr)->~L()");
     for (name, pre, post) in [("after", unused, &*needed), ("before", &*needed, unused)] {
         for std in STDS {
             let at = format!("wp616-one-side-{name}-{}", &std[8..]);
-            let rule = "relocate legacy => :: acme";
+            let pre = format!("{HEAD}{pre}");
+            let post = format!("{HEAD}{post}").replace("namespace legacy", "namespace acme");
             let (out, report) =
-                wp261_run(&at, &[("m.cpp", pre, post)], &[("m.cpp", std)], rule, None);
+                wp261_run(&at, &[("m.cpp", &pre, &post)], &[("m.cpp", std)], RULE, None);
             assert_verdict(&out, &report, "not_verified");
-            assert_eq!(groups(&report), [("changed".to_owned(), "g()".to_owned())], "{at}");
+            let mut found = groups(&report);
+            found.sort();
+            let found: Vec<_> = found.iter().map(|(k, n)| (k.as_str(), n.as_str())).collect();
+            assert_eq!(found, [G, G_OPERANDS], "{at}");
         }
     }
 }
@@ -215,7 +230,7 @@ fn an_inherited_attribute_with_another_operand() {
         "operand",
         "template <class T> __attribute__((aligned(sizeof(f(T{}, 0)) == 1 ? 16 : 4096)))\n\
          int h(T) { return 0; }\ntemplate <> int h<E>(E) { return 1; }\n\
-         int g() { return (unsigned long)(int (*)(E))h<E> % 4096 ? 7 : 50; }",
+         int g() { return (unsigned long)(int (*)(E))h<E> & 4095 ? 7 : 50; }",
         &[("changed", "h<acme::E>(acme::E)")],
     );
 }
