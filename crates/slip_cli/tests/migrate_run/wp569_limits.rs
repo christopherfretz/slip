@@ -263,6 +263,53 @@ fn wp569_a_using_enum_at_namespace_scope_and_a_deduction_guide() {
     }
 }
 
+/// `body` in an opening of `legacy` runs through at C++20 and C++23, and the
+/// unrelated functions of both translation units move.
+fn runs_through(tag: &str, setup: &str, body: &str) {
+    for standard in ["c++20", "c++23"] {
+        let tag = format!("{tag}-{standard}");
+        let ((stop, _, lines), _) =
+            run_and_pins_at(standard, &tag, &[("a.cpp", &source(setup, body)), OTHER], &[]);
+        assert_eq!(stop, "refusal_free", "{tag}");
+        for line in [UNRELATED, ELSEWHERE] {
+            assert!(lines.iter().any(|l| l == line), "{tag}: {lines:?}");
+        }
+    }
+}
+
+/// A block-scope `extern` declaration in a lambda fails the extract only where Kiln
+/// gives the lambda to the namespace, not where a declaration owns it.
+#[test]
+fn wp569_a_block_scope_extern_in_a_lambda_a_declaration_owns_moves() {
+    let lambda = "[] { extern int gv; return 8; }()";
+    for (tag, body) in [
+        ("template-head", "template <class T> struct alignas($) A { T v; };"),
+        ("nested-head", "struct O { struct alignas($) I { int v; }; };"),
+        ("local-head", "int f() { struct alignas($) I { int v; }; return 0; }"),
+        ("variable-head", "struct alignas($) A { int v; } a;"),
+        ("class-assert", "struct S { static_assert($ == 8); };"),
+        ("block-assert", "int f() { static_assert($ == 8); return 0; }"),
+    ] {
+        runs_through(tag, "namespace legacy { int gv = 1; }", &body.replace('$', lambda));
+    }
+}
+
+/// A lambda in a parameter's type of a guide template at namespace scope stops the run
+/// ([`wp569_a_using_enum_at_namespace_scope_and_a_deduction_guide`]). One in a guide
+/// template of a member class template, or in a parameter's default argument, does not.
+#[test]
+fn wp569_a_lambda_in_a_guide_template_that_does_not_stop_the_run() {
+    let class = "template <class T> struct Dg { Dg(T *, int) {} };";
+    let member = format!(
+        "struct O {{ {class} template <class T> Dg(T *, Arg<[] {{ return 4; }}()>) -> Dg<T>; }};"
+    );
+    let default =
+        format!("{class} template <class T> Dg(T *, char, int = [] {{ return 4; }}()) -> Dg<T>;");
+    for (tag, body) in [("member-guide", member), ("default-argument", default)] {
+        runs_through(tag, "template <int> struct Arg {};", &body);
+    }
+}
+
 /// A use through a namespace-scope `using enum E;` stopped the ordinary run with
 /// `unit_unknown` until WP-580, which no longer pins the name the `using enum`
 /// introduces. A use from inside, in the same opening or in another, moves with
