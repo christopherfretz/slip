@@ -645,6 +645,27 @@ fn wp577_a_directive_in_the_body_is_read_from_the_templates_side() {
     }
 }
 
+/// A name in the body that cannot be respelled (the alias finds a namespace of both
+/// sides) pins the specialization, and its template with it. The ladders move the rest.
+/// A known limit: the ordinary mode gives the file up, as it does for a function defined
+/// out of line with this body. Written inside the opening, the same body is no problem.
+#[test]
+fn wp577_a_name_that_cannot_be_written_pins_the_specialization() {
+    let source = "namespace legacy { namespace sub { inline int h() { return 5; } struct X {}; } struct U {}; }\n\
+                  namespace legacy { template <class T> struct S { int v = 1; }; }\n\
+                  template <> struct legacy::S<int> { int g() { namespace q = sub; return q::h(); } };\n\
+                  int main() { return legacy::S<int>{}.g(); }\n";
+    let files = [("m.cpp".to_owned(), source.to_owned())];
+    for standard in STANDARDS {
+        for (options, counts) in LADDERS.into_iter().zip([(0, 5), (2, 3)]) {
+            let ran =
+                migrated("alias-body", &files, "stay legacy::sub::h\n", 5, (standard, options));
+            assert_eq!(ran.counts, counts, "{standard} {options:?}");
+            assert!(ran.image["m.cpp"].contains("template <> struct legacy::S<int>"));
+        }
+    }
+}
+
 /// A known limit, with or without a specialization: a namespace alias at file scope keeps
 /// everything in place.
 #[test]
