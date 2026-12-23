@@ -995,6 +995,56 @@ fn wp163_kiln_switch_in_environment_is_refused() {
     }
 }
 
+// `KILN_VERIFY_WRITTEN_REFS=1` turns on Kiln's written-reference verifier
+// (`kiln_driver/src/env.rs:91-93`, `syntax_cmd.rs:381`, `:405`); any other
+// value (`"0"`, `""`, `"yes"`, `"2"`) or unset is read as off.
+#[test]
+fn kiln_verify_written_refs_in_environment_is_refused() {
+    const CHILD: &str = "SLIP_KILN_WRITTEN_REFS_SWITCH_CHILD";
+    if let Some(expect) = std::env::var_os(CHILD) {
+        let f = Fixture::new("written-refs-switch");
+        f.write("main.cpp", "int x;\n");
+        let s = f.parse(".", &["c++", "-std=c++17", "main.cpp"]);
+        if expect == "refuse" {
+            assert_eq!(s.outcome.status, Status::Rejected, "{:?}", s.outcome);
+            assert!(s.outcome.message.contains("KILN_VERIFY_WRITTEN_REFS"), "{:?}", s.outcome);
+        } else {
+            assert_eq!(s.outcome.status, Status::Ok, "{:?}", s.outcome);
+        }
+        return;
+    }
+    for (value, expect) in [
+        (Some("1"), "refuse"),
+        (Some("0"), "ok"),
+        (Some(""), "ok"),
+        (Some("yes"), "ok"),
+        (Some("2"), "ok"),
+        (None, "ok"),
+    ] {
+        let mut cmd = proc::program(std::env::current_exe().unwrap());
+        cmd.args([
+            "kiln_verify_written_refs_in_environment_is_refused",
+            "--exact",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .env(CHILD, expect)
+        .env_remove("KILN_VERIFY_SUBST_FAILED")
+        .env_remove("KILN_FN_NAMES_VERIFY")
+        .env_remove("KILN_VERIFY_WRITTEN_REFS");
+        if let Some(v) = value {
+            cmd.env("KILN_VERIFY_WRITTEN_REFS", v);
+        }
+        let out = cmd.output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "KILN_VERIFY_WRITTEN_REFS={value:?} ({expect}): the child failed:\n{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
 // §8.4 outcome, at the Kiln pin `83566cc47` (WP-044): the smallest
 // reproducers of the Oven panics Slip reported (docs/requests/KD1, KD2),
 // which failed at the old pin `62d190007`, parse `ok`.

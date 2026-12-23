@@ -81,6 +81,9 @@ pub(crate) struct Evidence {
     pub created: std::collections::BTreeSet<(Digest, Digest)>,
     pub placement: std::collections::BTreeMap<Digest, bool>,
     pub missing: bool,
+    /// The files each reader opened in the image, if the caller asks. A
+    /// reader whose parse did not end has no entry.
+    pub inputs: Option<std::collections::BTreeMap<Digest, std::collections::BTreeSet<Vec<u8>>>>,
 }
 
 impl Evidence {
@@ -242,6 +245,10 @@ fn write_sources(
             e.bool(mark.source.is_some());
             if let Some(p) = mark.source {
                 e.uv(p.offset).uv(p.buffer.size).digest(&p.buffer.content);
+                e.bool(p.spelled.is_some());
+                if let Some(at) = p.spelled {
+                    e.uv(at);
+                }
                 e.bool(p.directive.is_some());
                 if let Some((end, split)) = p.directive {
                     e.uv(end).bool(split);
@@ -283,6 +290,10 @@ pub(crate) fn restore_sources(
                 if offset >= buffer.size || mark.file.is_empty() {
                     return None;
                 }
+                let spelled = if d.bool().ok()? { Some(d.uv().ok()?) } else { None };
+                if spelled.is_some_and(|at| at >= buffer.size) {
+                    return None;
+                }
                 let directive = if d.bool().ok()? {
                     let end = d.uv().ok()?;
                     if end <= offset || end > buffer.size {
@@ -292,7 +303,7 @@ pub(crate) fn restore_sources(
                 } else {
                     None
                 };
-                points.push((mark, SourcePoint { offset, buffer, directive }));
+                points.push((mark, SourcePoint { offset, spelled, buffer, directive }));
             }
         }
     }
