@@ -518,6 +518,7 @@ impl fmt::Display for Rendered<'_> {
                 Name::Parameter(k) => write!(f, "parameter({k})"),
                 Name::Substitution(k) => write!(f, "substitution({k})"),
                 Name::Operands => f.write_str("operands"),
+                Name::InjectedFriend => f.write_str("injected_friend"),
             },
         }
     }

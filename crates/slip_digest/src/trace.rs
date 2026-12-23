@@ -257,6 +257,7 @@ fn traces_into(
             _ if u.kind == KeyKind::Substitution => crate::subst::again(w, u),
             _ if let Some((_, d)) = u.nominee() => Some(crate::nominee::again(w, u, d)),
             (None, Some(_)) if u.operands.is_some() => Some(crate::operands::order_again(w)),
+            _ if u.kind == KeyKind::InjectedFriend => Some(crate::injected::again()),
             (None, _) => Some(order(w)),
             (Some(e), Some(parent))
                 if u.operands.is_some()
@@ -541,6 +542,10 @@ fn made(
 /// the first that has a location; none for the order unit or an entity no
 /// declaration of which has one.
 fn place(w: &Walk<'_>, u: &Written) -> Loc {
+    if u.kind == KeyKind::InjectedFriend {
+        // Where the friend is defined, not where it is first declared.
+        return u.read.map_or(Loc::INVALID, |d| w.ast.decls.get(d).loc());
+    }
     u.entity.map_or(Loc::INVALID, |e| entity_place(w, e))
 }
 

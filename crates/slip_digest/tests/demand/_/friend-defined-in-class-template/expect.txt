@@ -1,1 +1,4 @@
 added use()
+# The instantiated class defines a friend that is declared elsewhere too,
+# so that friend has a unit of its own, which is indeterminate (digest §2.1a).
+indeterminate-b template <class> void g(type-parameter-0-0)::<injected_friend>

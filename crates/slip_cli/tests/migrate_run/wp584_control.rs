@@ -483,14 +483,11 @@ namespace depns { void consume(int); }
     assert_eq!(reader.get("accepted"), Some(&Value::Bool(true)));
 }
 
-/// A STATED LIMIT, not wanted behaviour. The string of a macro argument
-/// changes its spelling with the move. If the call that takes it depends on
-/// a template parameter, its conversion is only decided at instantiation, and
-/// verify does not accept the change. The ladder loop publishes with the old
-/// spelling and an alias for it. The twin's call does not depend on the
-/// parameter, and its string may change.
+/// The string of a macro argument changes its spelling with the move. That
+/// is accepted, also where the call that takes it depends on a template
+/// parameter and its conversion is only decided at instantiation (WP-526).
 #[test]
-fn wp584_limit_a_string_in_a_dependent_call_is_not_published() {
+fn wp584_a_string_in_a_dependent_call_changes_with_its_argument() {
     let main = |callee: &str| {
         format!(
             "namespace legacy {{ struct S {{ const char *p; S(const char *q) : p(q) {{}} }}; }}
@@ -502,17 +499,18 @@ int main() {{ return P<int>().run(); }}
 "
         )
     };
-    let run = |name: &str, callee: &str, mode| migrate(name, &main(callee), &[], "", mode, None);
-    let dependent = run("wp584-string-dependent", "hw<T>", JUDGED);
-    let left = unpublished(&dependent.summary, &dependent.patch, "/m.cpp");
-    assert!(left.iter().any(|(why, _)| *why == "finding"), "{left:?}");
-
-    let ladder = run("wp584-string-ladder", "hw<T>", &["--site-ladders"]);
-    assert_eq!(ladder.stop(), "refusal_free", "{:?}", ladder.summary);
-    assert!(ladder.patch.contains("using ::acme::S;"), "{}", ladder.patch);
-    assert!(!ladder.patch.contains("acme::S(\"123\")"), "{}", ladder.patch);
-
-    let twin = run("wp584-string-twin", "hw<int>", JUDGED);
-    assert_eq!(get_str(control(&twin.summary), "stop"), Some("published"));
-    assert!(twin.patch.contains("acme::S(\"123\")"), "{}", twin.patch);
+    for (callee, name) in [("hw<T>", "dependent"), ("hw<int>", "twin")] {
+        for (mode, options) in [("engine", JUDGED), ("ladders", LADDERS)] {
+            let tag = format!("wp584-string-{name}-{mode}");
+            let run = migrate(&tag, &main(callee), &[], "", options, None);
+            assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+            assert_eq!(run.code, i32::from(b'1'), "{tag}");
+            if mode == "engine" {
+                assert_eq!(get_str(control(&run.summary), "stop"), Some("published"));
+            }
+            let call = format!("{callee}(acme::S(\"123\"))");
+            assert!(run.patch.contains(&call), "{tag}: {}", run.patch);
+            assert!(!run.patch.contains("using ::acme::S;"), "{tag}: {}", run.patch);
+        }
+    }
 }

@@ -86,11 +86,14 @@ pub enum KeyKind {
     /// What a block-scope declaration of a unit that only makes names visible
     /// names (`spec/digest-kinds.md` §11.12, WP-602).
     Nominee = 36,
+    /// The unit of a friend an instantiation defines
+    /// (`spec/digest.md` §2.1a, WP-631).
+    InjectedFriend = 37,
 }
 
 /// Every `KeyKind` with its number and its name in digest-kinds §3.1, in
 /// number order.
-pub(crate) const KEY_KINDS: [(KeyKind, u64, &str); 36] = [
+pub(crate) const KEY_KINDS: [(KeyKind, u64, &str); 37] = [
     (KeyKind::Namespace, 1, "namespace"),
     (KeyKind::Class, 2, "class"),
     (KeyKind::Enumeration, 3, "enumeration"),
@@ -127,14 +130,15 @@ pub(crate) const KEY_KINDS: [(KeyKind, u64, &str); 36] = [
     (KeyKind::Substitution, 34, "substitution"),
     (KeyKind::Operands, 35, "operands"),
     (KeyKind::Nominee, 36, "nominee"),
+    (KeyKind::InjectedFriend, 37, "injected_friend"),
 ];
 
 impl KeyKind {
     /// Every value, in number order.
-    pub const ALL: [KeyKind; 36] = {
-        let mut all = [KeyKind::Namespace; 36];
+    pub const ALL: [KeyKind; 37] = {
+        let mut all = [KeyKind::Namespace; 37];
         let mut i = 0;
-        while i < 36 {
+        while i < 37 {
             all[i] = KEY_KINDS[i].0;
             i += 1;
         }
@@ -254,10 +258,13 @@ pub enum Name {
     Substitution(u64),
     /// 17: the operand unit (`spec/digest.md` §2.4, WP-156).
     Operands,
+    /// 18: the unit of a friend an instantiation defines
+    /// (`spec/digest.md` §2.1a, WP-631).
+    InjectedFriend,
 }
 
 /// The name of each `Name` form in digest-kinds §3.2, by number − 1.
-pub(crate) const NAME_FORMS: [&str; 17] = [
+pub(crate) const NAME_FORMS: [&str; 18] = [
     "identifier",
     "operator",
     "constructor",
@@ -275,6 +282,7 @@ pub(crate) const NAME_FORMS: [&str; 17] = [
     "parameter",
     "substitution",
     "operands",
+    "injected_friend",
 ];
 
 /// The `what` of a `Name` whose `unnamed_by` nest too deep.
@@ -318,6 +326,7 @@ impl Name {
             Name::Parameter(_) => 15,
             Name::Substitution(_) => 16,
             Name::Operands => 17,
+            Name::InjectedFriend => 18,
         }
     }
 
@@ -377,7 +386,8 @@ impl Name {
                 | Name::Anonymous
                 | Name::Content
                 | Name::Order
-                | Name::Operands => {}
+                | Name::Operands
+                | Name::InjectedFriend => {}
             }
             return;
         }
@@ -420,6 +430,7 @@ impl Name {
                 15 => Name::Parameter(d.uv()?),
                 16 => Name::Substitution(d.uv()?),
                 17 => Name::Operands,
+                18 => Name::InjectedFriend,
                 _ => return Err(malformed(at, "unlisted Name value")),
             };
             break name;
@@ -544,6 +555,18 @@ impl Key {
             disc: None,
         }
     }
+
+    /// The key of the unit that says an instantiation defines the friend
+    /// whose `KeyId` is `friend` (`spec/digest.md` §2.1a). No rule maps it
+    /// either: a function of the friend's key in each image.
+    pub fn injected_friend(friend: Digest) -> Key {
+        Key {
+            kind: KeyKind::InjectedFriend,
+            parent: Parent::Unit(friend),
+            name: Name::InjectedFriend,
+            disc: None,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -625,6 +648,7 @@ impl Rule {
                 | KeyKind::Substitution
                 | KeyKind::Operands
                 | KeyKind::Nominee
+                | KeyKind::InjectedFriend
         ) {
             return Some(RULE_ON_PART);
         }
@@ -871,6 +895,7 @@ mod tests {
     // digest-kinds §3.1: `ALL` is the table in number order.
     #[test]
     fn key_kind_table_is_in_number_order() {
+        assert_eq!(KEY_KINDS.len(), 37);
         for (i, (kind, code, name)) in KEY_KINDS.iter().enumerate() {
             assert_eq!(kind.code(), *code);
             assert_eq!(*code, i as u64 + 1);
@@ -878,12 +903,13 @@ mod tests {
             assert_eq!(kind.name(), *name);
             assert_eq!(KeyKind::from_code(*code), Some(*kind));
         }
-        assert_eq!(KeyKind::from_code(0), None);
         assert_eq!(KeyKind::from_code(34), Some(KeyKind::Substitution));
         assert_eq!(KeyKind::from_code(35), Some(KeyKind::Operands));
         assert_eq!(KeyKind::from_code(36), Some(KeyKind::Nominee));
-        assert_eq!(KeyKind::from_code(37), None);
-        assert_eq!(KeyKind::from_code(u64::MAX), None);
+        assert_eq!(KeyKind::from_code(37), Some(KeyKind::InjectedFriend));
+        for unlisted in [0, 38, u64::MAX] {
+            assert_eq!(KeyKind::from_code(unlisted), None);
+        }
     }
 
     fn rule(kind: KeyKind, name: Name, to_name: Name) -> Rule {

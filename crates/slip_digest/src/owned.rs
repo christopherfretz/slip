@@ -584,6 +584,7 @@ impl Walk<'_> {
                     | KeyKind::Substitution
                     | KeyKind::Operands
                     | KeyKind::Nominee
+                    | KeyKind::InjectedFriend
             )
         {
             return false;

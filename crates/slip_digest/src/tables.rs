@@ -72,6 +72,7 @@ pub(crate) mod key_kind {
     pub(crate) const SUBSTITUTION: u32 = 34;
     pub(crate) const OPERANDS: u32 = 35;
     pub(crate) const NOMINEE: u32 = 36;
+    pub(crate) const INJECTED_FRIEND: u32 = 37;
 }
 
 /// §3.2 `Name`.
@@ -93,6 +94,7 @@ pub(crate) mod name {
     pub(crate) const PARAMETER: u32 = 15;
     pub(crate) const SUBSTITUTION: u32 = 16;
     pub(crate) const OPERANDS: u32 = 17;
+    pub(crate) const INJECTED_FRIEND: u32 = 18;
 }
 
 /// §11.1 the resolved properties.

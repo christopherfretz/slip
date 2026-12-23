@@ -1802,7 +1802,8 @@ impl Walk<'_> {
             | KeyKind::UnresolvedIfExists
             | KeyKind::Substitution
             | KeyKind::Operands
-            | KeyKind::Nominee => return None,
+            | KeyKind::Nominee
+            | KeyKind::InjectedFriend => return None,
         }
         let h = s.finish(DISC_TAG);
         let h = self.hashed(h);
@@ -2039,7 +2040,8 @@ fn follows_pattern(name: &Name) -> bool {
         | Name::Order
         | Name::Parameter(_)
         | Name::Substitution(_)
-        | Name::Operands => false,
+        | Name::Operands
+        | Name::InjectedFriend => false,
     }
 }
 
