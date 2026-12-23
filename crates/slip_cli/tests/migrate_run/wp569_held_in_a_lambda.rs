@@ -470,6 +470,28 @@ fn wp569_a_holder_in_a_linkage_block_stays_too() {
     assert_eq!(get_field(&run.report, "run_wide_failure"), Some(&Value::Bool(true)));
 }
 
+/// What verify withholds beside a linkage block is the function or variable with
+/// C linkage, not the block: a class, an alias or a static function kept there
+/// verifies (`beside_unrelated` asserts it), with a lambda as with the name alone.
+/// The same holds for the members of a nested class, where only a lambda in its
+/// head is unaccounted.
+#[test]
+fn wp569_a_holder_without_c_linkage_in_a_linkage_block_verifies() {
+    for (tag, declaration) in [
+        ("linkage-class", "extern \"C\" { struct C { int v = $; }; }"),
+        ("linkage-alias", "extern \"C\" { using A = Int<$>::type; }"),
+        ("linkage-static", "extern \"C\" { static int sf() { return $; } }"),
+        ("nested-member", "struct O { struct N { int v = $; }; };"),
+    ] {
+        let int = "template <int N> struct Int { using type = int; };";
+        let declaration = format!("{int}\nnamespace legacy {{ {declaration} }}");
+        for (form, name) in [("plain", "DEPK()"), ("lambda", LAMBDA)] {
+            let run = beside_unrelated(&format!("{tag}-{form}"), &declaration, name);
+            assert_eq!(run, only_the_holder_stays(), "{tag} {form}");
+        }
+    }
+}
+
 /// A variable defined outside its namespace. The closure belongs to the
 /// namespace while its text is the definition's, so the names in it are looked
 /// up from there. Another translation unit moves beside it.
