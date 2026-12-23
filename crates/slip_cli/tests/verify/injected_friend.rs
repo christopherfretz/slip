@@ -11,7 +11,7 @@
 
 use slip_model::json::Value;
 
-use super::{Fixture, get, image, u64_at};
+use super::{Fixture, get, image, oracle, proc, run_bounded, u64_at};
 
 #[path = "injected_friend/checks.rs"]
 mod checks;
@@ -383,8 +383,9 @@ fn the_summary_names_the_reader_and_the_friend() {
 
 /// The exits written here, with both compilers at every standard.
 #[test]
-#[ignore = "needs clang++-19 and g++-14 by these names; run after a change of a program"]
+#[ignore = "needs g++-14; run after a change of a program"]
 fn the_exits_are_those_of_the_table() {
+    let gcc = oracle::find_subject(&["g++-14"]).expect("g++-14 on PATH");
     let f = Fixture::new("friend-exits");
     let mut wrong = Vec::new();
     let all = [
@@ -398,16 +399,19 @@ fn the_exits_are_those_of_the_table() {
     ];
     for p in all.iter().flatten() {
         for std in p.standards {
-            for (compiler, want) in [("clang++-19", p.clang), ("g++-14", p.gcc)] {
+            for (compiler, want) in [("clang++", p.clang), ("g++", p.gcc)] {
                 let run = |image: &str| {
                     let source = f.write("m.cpp", &format!("{}{image}", p.dep));
                     let exe = f.path("m");
-                    let mut c = std::process::Command::new(compiler);
+                    let mut c = match compiler {
+                        "g++" => gcc.command(),
+                        _ => oracle::oracle().link(),
+                    };
+                    c.env("TMPDIR", f.path(""));
                     c.args([&format!("-std={std}"), "-w", "-o"]).arg(&exe).arg(source);
-                    let out = c.output().unwrap();
-                    let errors = String::from_utf8_lossy(&out.stderr);
-                    assert!(out.status.success(), "{} {compiler} {std}\n{errors}", p.name);
-                    std::process::Command::new(&exe).status().unwrap().code()
+                    let out = run_bounded(c);
+                    assert_eq!(out.code(), Some(0), "{} {compiler} {std}: {out:?}", p.name);
+                    run_bounded(proc::built(&exe)).code()
                 };
                 let got = (run(&p.pre), run(&p.post));
                 if got != (Some(i32::from(want.0)), Some(i32::from(want.1))) {

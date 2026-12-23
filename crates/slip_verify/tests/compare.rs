@@ -225,7 +225,7 @@ fn check_valid(v: &Verdict) {
         match x.kind {
             Indeterminate => {}
             Changed | DerivedChanged | DerivedIndeterminate | SideEffectUnplaced => {
-                assert!(x.key.is_some())
+                assert!(x.key.is_some());
             }
             Removed | DerivedOnlyPre => assert!(x.key.is_some() && x.post.is_none()),
             Added | DerivedOnlyPost => assert!(x.key.is_some() && x.pre.is_none()),
