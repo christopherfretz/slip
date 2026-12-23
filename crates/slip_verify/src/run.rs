@@ -4439,9 +4439,7 @@ impl Report {
                 ]),
             ));
         }
-        if let Some(v) = self.skipped_includes.to_json() {
-            members.push(("skipped_includes", v));
-        }
+        members.extend(self.skipped_includes.to_json().map(|v| ("skipped_includes", v)));
         if !self.read_only_cuts.is_empty() {
             members.push(("read_only_cuts", self.read_only_cuts_json()));
         }
