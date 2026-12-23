@@ -5,8 +5,10 @@ use crate::migrate_run::judge::tests::with_basis;
 use crate::migrate_run::judge_sites::tests::stale_reader;
 use crate::migrate_run::{UnitRound, UnitTrack, issues};
 use crate::verify_diagnostics::Evidence;
+use slip_model::edits::Side;
 use slip_model::migrate::MigrateRule;
-use slip_reduce::ladder::{Piece, Proposal};
+use slip_reduce::ladder::{Insertion, Piece, Proposal};
+use slip_refactor::relocate::requalify::PAIR_ORDER;
 use slip_verify::run::migration::{CandidateReading, CandidateSite, PhysicalSite};
 use std::collections::VecDeque;
 
@@ -404,4 +406,27 @@ fn wp584_a_step_names_the_readers_that_asked_for_it() {
     let delta = Delta::Step { site: ENTITY.0, write: ENTITY.0 };
     assert_eq!(m.unit(delta.clone(), &at(10)).requesters, m.requests[&at(10)]);
     assert!(m.unit(delta, &at(20)).requesters.is_empty());
+}
+
+/// The original text is a step for the target of a using-directive and for the
+/// slot of its companion. A wrap that opens or closes at the same byte writes
+/// half of a pair of braces, and leaving one half out is no step.
+#[test]
+fn wp603_a_wrap_beside_a_directive_is_not_its_companion() {
+    let path = b"/src/n.cpp".to_vec();
+    let mut table = Physical::default();
+    let target = BTreeSet::from([(16, 22, ENTITY, false)]);
+    table.directives.insert(path.clone(), BTreeMap::from([((0, 23), target)]));
+    let slot = |at, (side, rank)| {
+        proposals::directive(
+            &table,
+            &Site::Insert(Insertion { path: path.clone(), at, side, rank }),
+        )
+    };
+    assert!(proposals::directive(&table, &at(16)));
+    assert!(!proposals::directive(&table, &at(23)));
+    assert!(slot(23, PAIR_ORDER));
+    assert!(!slot(22, PAIR_ORDER));
+    assert!(!slot(23, (Side::Before, 0)));
+    assert!(!slot(23, (Side::After, 0)));
 }
