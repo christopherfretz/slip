@@ -8,3 +8,8 @@ names H<2, X> after every overload in both, so the operands H's default argument
 The waived rows name each image's causes: diverged on 2 keys, one from each image. A tier fed one
 image's facts for both would count 1.
 clang++-19 -std=c++17: both images compile; exit code 25 both.
+The diverged key's account is one higher than the other image's: Kiln adds one when it sets the
+mark. A unit holds the number only for a constraint check (WP-619, spec/digest.md "The key's
+account"), so the units of these default arguments are equal. With the number in every unit R4
+refuses <0, X> and <1, X>.
+g++-14 -std=c++17: exit code 25 both.

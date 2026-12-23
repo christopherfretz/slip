@@ -1176,6 +1176,11 @@ that is not 0 is indeterminate for that (`substitution/unaccounted`), with
 or without a failed lookup, and its number is written, so a lookup that
 fails for another number of such choices differs.
 
+A failed lookup in a key of any other kind stays
+`substitution/row-unresolved`, and the reader is refused, also where only an
+accepted check reaches the key: a default argument, an alias, a base clause or
+the type of a non-type parameter that the check names.
+
 **Failed and rejected attempts.** A committed `Failed` key's identity
 is independent of outcome. PartialMatch, Alias, DefaultArg, NttpType and
 Deduction can have this outcome. Deduction can also be `Rejected`, after reaching
@@ -1262,13 +1267,18 @@ delegation without a key that Kiln does not report as trivial is
 `substitution/unaccounted` (Kiln declares bindings it did not record);
 an absent account (`unaccounted=?`, `SUBST_NO_ACCOUNT`) on the key or a
 delegated key is `substitution/no-account` (Kiln has no count at all).
-Both are raised whatever the outcome. The number of a positive own account
-is written with its cause (WP-619): it says how many choices the check met
-whose bindings Kiln does not hold, so a check that met three is another
-check than one that met two, and no answer about the cause makes the two
-equal. It is 0 when only a delegated key's account is positive. That number
-is in the delegated key's own unit, which is compared too; a delegation
-without a key counts in the own account.
+Both are raised whatever the outcome. A `Satisfaction` key's unit holds the
+number of a positive own account with its cause (WP-619): it says how many
+choices the check met whose bindings Kiln does not hold, so a check that met
+three is another check than one that met two, and no answer about the cause
+makes the two equal. It is 0 when only a delegated key's account is positive.
+A key of another kind does not hold the number. It is no property of the
+choices alone: Kiln adds one when it marks a key as diverged (Kiln §18.14.12),
+which it does when an overload is declared between two uses of a
+specialization and not when both uses precede it, so two right images can
+differ in it (`wrong-images/wp342/j6-causes-each-side`). Another number of
+unrecorded choices in such a key is therefore not seen as a difference, also
+where only an accepted check reaches the key.
 `substitution/outcome` means one thing only: an attempt's outcome that
 Kiln's `SubstOutcome::allows` does not permit for the key's kind.
 The first cause of a failed or rejected attempt stays where it was: an
@@ -3881,7 +3891,7 @@ had.
 WP-619 reads a failed lookup of a completed check as an answer (§2.5) and
 moves `scheme` to **6**. A unit that was indeterminate for such a row alone is
 determinate, and a group's count of indeterminate units is in the `tu` digest.
-A unit with a positive account holds its number too ("The key's account"). An
+A check with a positive account holds its number too ("The key's account"). An
 image recorded under scheme 5 would not match the same image digested again,
 so a reader refuses the older number.
 

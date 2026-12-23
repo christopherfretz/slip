@@ -242,6 +242,8 @@ fn adl_hold_r1_defaulted_eq() {
 /// both sides, `common_comparison_category_t<strong_ordering,
 /// partial_ordering>` and `__compares_as<strong_ordering, partial_ordering>`:
 /// the pin lists them, and the rejection stays indeterminate-only.
+/// Since WP-619 the names that fail in the checks of `<compare>` are answers,
+/// and the image is verified by outcome.
 #[test]
 fn adl_hold_r2_co_await() {
     let x = format!(

@@ -310,22 +310,35 @@ fn wp571_a_lambda_in_a_static_assert_holds_back_the_image() {
     a_file_beside_the_mover("static-assert", other, &[], &standards);
 }
 
-/// What a run does today, not what it should do: from C++20 on a file that
-/// includes `<vector>` of libstdc++ holds back every image, also since WP-620.
-/// Substitution records are left that verify cannot resolve, and WP-619, after
-/// WP-631, is to treat them.
+/// A file that includes `<vector>` of libstdc++ no longer holds back the
+/// image from C++20 on: a name that fails in a completed constraint check is
+/// an answer since WP-619.
 #[test]
-fn wp571_a_standard_header_holds_back_the_image() {
+fn wp571_a_standard_header_beside_the_mover_is_published() {
     let other = "#include <vector>\nint other() { return 1; }\n";
-    let standards = [("c++17", false), ("c++20", true), ("c++23", true)];
+    let standards = [("c++17", false), ("c++20", false), ("c++23", false)];
     a_file_beside_the_mover("vector", other, &[], &standards);
+}
+
+/// A name that fails outside a constraint check, here in a default template
+/// argument, has no answer (`substitution/row-unresolved`), and the file that
+/// has it holds back every image. The same `requires` as a concept is a check,
+/// and its file does not.
+#[test]
+fn wp571_a_name_that_fails_in_a_default_argument_holds_back_the_image() {
+    let standards = |held| [("c++20", held), ("c++23", held)];
+    let default = "template <class T, bool B = !requires(T t) { hit(t); }> struct Q { char c; };\n\
+                   int other() { return sizeof(Q<int>); }\n";
+    a_file_beside_the_mover("fails-in-default", default, &[], &standards(true));
+    let check = "template <class T> concept C = !requires(T t) { hit(t); };\n\
+                 int other() { return C<int>; }\n";
+    a_file_beside_the_mover("fails-in-check", check, &[], &standards(false));
 }
 
 /// What a run does today, not what it should do: with libc++ `<vector>`
 /// holds back every image at C++17 already. Verify has no account of the
 /// flags of an attribute on four of its functions, such as `__do_strtod`
-/// (`unaccounted AttrNode/flags`), and leaves substitution records open as
-/// with libstdc++ (WP-619).
+/// (`unaccounted AttrNode/flags`).
 #[test]
 fn wp571_a_libcxx_header_holds_back_the_image_at_cxx17() {
     if !Path::new("/usr/include/c++/v1/vector").exists() {

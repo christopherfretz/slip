@@ -720,6 +720,8 @@ struct Account {
     /// A key it delegates to, transitively, has a positive account or
     /// diverged, or a delegation is neither linked nor trivial.
     delegated_positive: bool,
+    /// The key is a constraint check, satisfied or not.
+    check: bool,
 }
 
 impl Account {
@@ -729,6 +731,7 @@ impl Account {
             own: ast.written_refs.subst_key(id).unaccounted(),
             delegated_none,
             delegated_positive,
+            check: ast.written_refs.subst_key(id).kind == SubstKind::Satisfaction,
         }
     }
 
@@ -739,21 +742,22 @@ impl Account {
     }
 
     /// The causes of an incomplete account: [`NO_ACCOUNT`] for an absent
-    /// one, [`UNACCOUNTED`] for a positive one. The number of a positive
-    /// one is written: a key that leaves out two choices and one that
-    /// leaves out three are different facts, which no answer about the
+    /// one, [`UNACCOUNTED`] for a positive one. A check writes the number of
+    /// its own positive one: a check that leaves out two choices and one
+    /// that leaves out three are different facts, which no answer about the
     /// cause makes equal (digest §4.2). 0 stands for a delegated account
-    /// alone: the number is in the unit of the key that has it, since
-    /// [`write_all`] writes each key a delegation can link to, and a kind
-    /// it does not read or a local template gives a sentinel that no tier
-    /// accepts. An unlinked delegation is in the own number (Kiln
-    /// §18.14.11).
+    /// alone. No other kind of key writes it: Kiln adds one to the number
+    /// when it marks a key as diverged, which depends on where an overload
+    /// is declared among the uses, and a failed lookup in such a key is
+    /// [`ROW_UNRESOLVED`], which no tier accepts.
     fn write(&self, s: &mut Stream) {
         if self.own.is_none() || self.delegated_none {
             s.indeterminate(NO_ACCOUNT);
         }
         if self.own.is_some_and(|n| n > 0) || self.delegated_positive {
-            s.uv(u64::from(self.own.unwrap_or(0)));
+            if self.check {
+                s.uv(u64::from(self.own.unwrap_or(0)));
+            }
             s.indeterminate(UNACCOUNTED);
         }
     }

@@ -16597,13 +16597,12 @@ int main() { return legacy::adl_size(legacy::Box{}) == 7 ? legacy::unrelated() :
         let Some((verify_cli::Outcome::Rejected(rejection), _)) = outcome else {
             panic!("{outcome:?}");
         };
-        assert!(
-            rejection.lines.ends_with(&[
-                "observers mismatch=1 indeterminate_only=1".to_owned(),
-                "verdict not_verified".to_owned(),
-            ]),
-            "{rejection:?}"
-        );
+        // Verified by outcome since WP-619: the names that fail in the checks
+        // of `<iterator>` are answers.
+        let [.., observers, verdict, tier] = &rejection.lines[..] else { panic!("{rejection:?}") };
+        assert_eq!(observers, "observers mismatch=1 indeterminate_only=1 verified_by_outcome=1");
+        assert_eq!(verdict, "verdict not_verified");
+        assert!(tier.starts_with("verified_by_outcome m.cpp keys="), "{rejection:?}");
     }
 }
 
