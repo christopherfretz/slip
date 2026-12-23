@@ -2968,7 +2968,8 @@ outside the outcome tier. The last kind is never in that tier and never
 cleared: nothing in the image says when the effect happens (`verify.md` §4
 step 1b, WP-631), so no mode publishes it. Derived and
 indeterminate findings and residue remain report evidence. The gate also
-repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md)
+repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md),
+and pins a mover that a stale row names (the image splits that entity),
 even when every reader accepts independently. Verify accepts a dropped
 pair by outcome only under `verify.md` §4 step 5 R1 (WP-492). Outside that
 tier the gate keeps its separate WP-255 test. Kiln's directive witnesses
@@ -2982,8 +2983,8 @@ directive of the key is exact and has no witness reaching a moved
 declaration (an owned entity whose key a declared rule made): nothing in
 the reader looks a moved declaration up through it.
 Outside the outcome tier a reader whose only direct findings are cleared
-nominations is unverified. Outside the strict rollback above, it may
-be published and is counted as
+nominations is unverified. Outside the strict rollback above, and without
+[site ladders](landed/migrate/WP-477.md), it may be published and is counted as
 `nomination_only` (`verify.md` §7.1 `nominations_clear`). Every other
 nomination is rejected like any other finding: a directive whose nominee
 changed (a removed and an added directive of two nominees), a namespace alias, a directive with witnesses

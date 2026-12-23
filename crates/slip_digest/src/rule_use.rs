@@ -132,9 +132,9 @@ use slip_kiln::kiln::ast::written_refs::{RefQualifier, RefRole, WrittenRefId, Wr
 use slip_kiln::kiln::pp::PpRecord;
 use slip_kiln::kiln::requal::{RequalReason, RequalSession};
 use slip_kiln::kiln::source::FileId;
-use slip_model::Digest;
 use slip_model::agreement::{How, KeptUse, Named, RuleUse, Use};
 use slip_model::keys::{Key, KeyKind, Parent};
+use slip_model::{Counter, Digest};
 
 use crate::walk::Walk;
 
@@ -574,7 +574,7 @@ fn finish_ref(c: &Counting) -> (Vec<Use>, Vec<KeptUse>) {
         through: c.through.clone(),
         ns_refs: c.ns_refs.clone(),
     };
-    let f = finish(Some(copy), &|e| format!("{e:?}"));
+    let f = finish(Some(copy), &|e| format!("{e:?}"), &|_| false);
     (f.uses, f.kept)
 }
 
@@ -1040,6 +1040,8 @@ pub(crate) struct Finished {
     pub(crate) named: Vec<Named>,
     /// `Output::named_more`.
     pub(crate) named_more: [u64; 3],
+    /// Per rule, the counters `RuleUse::UNLISTED_ROWLESS`.
+    pub(crate) rowless: Vec<Counter>,
 }
 
 /// `Output::rule_use`: one `Use` per rule with a count that is not 0,
@@ -1048,8 +1050,13 @@ pub(crate) struct Finished {
 /// entities each `direct`, `kept_via` and `unfit` count stands for (WP-220
 /// fix round 2, `spec/verify.md` §9.1): per [`How`], the first
 /// `RuleUse::NAMED_MAX` by `(how, rule, key, name)` (`name` gives an
-/// entity's name), and how many more.
-pub(crate) fn finish(c: Option<Counting>, name: &dyn Fn(DeclId) -> String) -> Finished {
+/// entity's name), and how many more. The entities `rowless` tells have
+/// no ownership row are listed after all others (WP-571).
+pub(crate) fn finish(
+    c: Option<Counting>,
+    name: &dyn Fn(DeclId) -> String,
+    rowless: &dyn Fn(DeclId) -> bool,
+) -> Finished {
     let Some(c) = c else { return Finished::default() };
     let mut by_rule: BTreeMap<usize, Use> = BTreeMap::new();
     let mut kept: BTreeMap<usize, KeptUse> = BTreeMap::new();
@@ -1082,29 +1089,44 @@ pub(crate) fn finish(c: Option<Counting>, name: &dyn Fn(DeclId) -> String) -> Fi
             }
         }
     }
-    let mut named: Vec<Named> = named
+    let mut named: Vec<(bool, Named)> = named
         .into_iter()
-        .map(|(how, rule, key, keyed, e)| Named { how, rule, key, keyed, name: clip(name(e)) })
+        .map(|(how, rule, key, keyed, e)| {
+            (rowless(e), Named { how, rule, key, keyed, name: clip(name(e)) })
+        })
         .collect();
     // Two entities of one key and name each count, and each is listed.
     named.sort();
     let mut named_more = [0u64; 3];
+    let mut unlisted = BTreeMap::<u64, u64>::new();
     let mut listed = [0usize; 3];
     let mut out = Vec::with_capacity(named.len().min(3 * RuleUse::NAMED_MAX));
-    for n in named {
+    for (rowless, n) in named {
         let i = n.how.index();
         if listed[i] < RuleUse::NAMED_MAX {
             listed[i] += 1;
             out.push(n);
         } else {
             named_more[i] += 1;
+            if rowless && n.how != How::KeptUnfit {
+                *unlisted.entry(n.rule).or_default() += 1;
+            }
         }
     }
+    out.sort();
+    let rowless = unlisted
+        .into_iter()
+        .map(|(rule, value)| Counter {
+            name: format!("{}.{rule}", RuleUse::UNLISTED_ROWLESS),
+            value,
+        })
+        .collect();
     Finished {
         uses: by_rule.into_values().collect(),
         kept: kept.into_values().collect(),
         named: out,
         named_more,
+        rowless,
     }
 }
 
@@ -1171,13 +1193,51 @@ mod tests {
     use slip_kiln::kiln::ast::ids::DeclId;
     use slip_model::agreement::Use;
 
+    // `spec/verify.md` §9.1 (WP-571): the entities with no ownership row
+    // are listed after the others, and the unlisted ones are counted.
+    #[test]
+    fn wp571_entities_with_no_row_are_listed_last() {
+        let run = |rowless: usize, others: usize| {
+            let mut c = Counting::default();
+            for i in 0..rowless + others {
+                let rule = usize::from(i % 2 == 1);
+                c.record(DeclId::new(u32::try_from(i + 1).unwrap()), 0, Some(Trace::Direct(rule)));
+            }
+            let row = |e: DeclId| e.index() as usize <= rowless;
+            finish(Some(c), &|e| format!("{}", row(e)), &row)
+        };
+        let others = |f: &super::Finished| f.named.iter().filter(|n| n.name == "false").count();
+        let counts = |f: &super::Finished| -> Vec<_> {
+            f.rowless.iter().map(|c| (c.name.clone(), c.value)).collect()
+        };
+        let name = |rule| format!("digest.rule_use.unlisted_rowless.{rule}");
+        let few = run(60, 4);
+        assert_eq!((few.named.len(), few.named_more), (64, [0; 3]));
+        assert!(few.rowless.is_empty());
+        let some = run(100, 4);
+        assert_eq!((others(&some), some.named.len(), some.named_more), (4, 64, [40, 0, 0]));
+        assert!(some.named.is_sorted());
+        let total: u64 = some.rowless.iter().map(|c| c.value).sum();
+        assert_eq!(total, 40);
+        assert_eq!(counts(&run(2, 70)), [(name(0), 1), (name(1), 1)]);
+        assert!(run(0, 70).rowless.is_empty());
+        // An unfit kept key's `rule` is an index of `kept`, not a rule.
+        let mut c = Counting::default();
+        for i in 1..=70 {
+            c.set(DeclId::new(i), 0, Entry { kept: Some(0), unfit: true, ..Entry::default() });
+        }
+        let unfit = finish(Some(c), &|_| String::new(), &|_| true);
+        assert_eq!(unfit.named_more, [0, 0, 6]);
+        assert!(unfit.rowless.is_empty());
+    }
+
     // The trace is the one of least rank, whatever the order (WP-208 fix
     // round 2, MF-B; before, the last trace won: WP-069 review, F3), and
     // `None` at a lesser rank removes one (mutation D of WP-069, the first
     // trace wins, is the order of writes again).
     #[test]
     fn the_least_rank_wins_in_any_order() {
-        let finish = |c: Option<Counting>| finish(c, &|e| format!("{e:?}")).uses;
+        let finish = |c: Option<Counting>| finish(c, &|e| format!("{e:?}"), &|_| false).uses;
         let (e, other) = (DeclId::new(1), DeclId::new(2));
         let writes = [
             (e, 3, Some(Trace::Via(0))),
@@ -1262,7 +1322,7 @@ mod tests {
                 c.record(e, rank(true, 0), Some(Trace::Via(0)));
             }
             assert_eq!(
-                finish(Some(c), &|e| format!("{e:?}")).uses,
+                finish(Some(c), &|e| format!("{e:?}"), &|_| false).uses,
                 [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }],
                 "clean first: {clean_first}"
             );
@@ -1285,14 +1345,14 @@ mod tests {
         assert_eq!(c.level(ns), None);
         c.forget(ns, Some(false), 0);
         assert_eq!(c.level(ns), None);
-        assert_eq!(finish(Some(c), &|e| format!("{e:?}")).uses, []);
+        assert_eq!(finish(Some(c), &|e| format!("{e:?}"), &|_| false).uses, []);
         // Forgetting the dependency view clears `dep_direct` (WP-144).
         let mut c = Counting::default();
         c.dep_direct.insert(ns, (1, Some(2)));
         c.dep_parents.insert(member, ns);
         c.set(member, 0, Entry { member: true, dep_chain: true, ..Entry::default() });
         assert_eq!(
-            finish(Some(c), &|e| format!("{e:?}")).uses,
+            finish(Some(c), &|e| format!("{e:?}"), &|_| false).uses,
             [Use { rule: 2, via: 0, direct: 1, kept_via: 0 }]
         );
         let mut c = Counting::default();
@@ -1300,11 +1360,11 @@ mod tests {
         c.dep_parents.insert(member, ns);
         c.set(member, 0, Entry { member: true, dep_chain: true, ..Entry::default() });
         c.forget(ns, Some(false), 0);
-        assert_eq!(finish(Some(c), &|e| format!("{e:?}")).uses, []);
+        assert_eq!(finish(Some(c), &|e| format!("{e:?}"), &|_| false).uses, []);
         let mut c = Counting::default();
         c.set(member, 1, Entry { trace: Some(Trace::Via(1)), member: true, ..Entry::default() });
         c.forget(member, None, 0);
-        assert_eq!(finish(Some(c), &|e| format!("{e:?}")).uses, []);
+        assert_eq!(finish(Some(c), &|e| format!("{e:?}"), &|_| false).uses, []);
         // Forgotten at a greater rank, the level and the entry stay.
         let mut c = Counting::default();
         c.set(ns, 0, Entry { trace: Some(Trace::Direct(3)), namespace: true, ..Entry::default() });

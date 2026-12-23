@@ -231,49 +231,89 @@ impl TestArtifact {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedBuild {
     pub tests: Vec<TestArtifact>,
-    /// Compiler artifacts whose effective profile differs from the gate's
-    /// required settings. Workspace metadata determines whether to require
-    /// an unoptimized artifact in addition to the two compiler checks.
-    profile_violations: Vec<ArtifactProfileViolation>,
+    /// The effective profile of every compiler artifact. Workspace metadata
+    /// determines which opt-level [`Self::verify_gate_profiles`] requires in
+    /// addition to the two compiler checks.
+    profiles: Vec<ArtifactProfile>,
     /// `(package_id, bin_name) -> executable`, used by `transform` and
     /// `slip_run::find_slip` to take Cargo's reported `slip` executable. A
     /// second artifact for one key is an error of [`parse_cargo_messages`].
     pub bin_exes: BTreeMap<(String, String), PathBuf>,
 }
 
-/// A target's nonconforming or missing profile settings in Cargo's report.
+/// The profile Cargo's report gives for one target.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ArtifactProfileViolation {
+struct ArtifactProfile {
     package_id: String,
     target_name: String,
-    required_checks: Vec<&'static str>,
-    opt_level_unpinned: bool,
+    /// The compiler checks the report does not show as on.
+    missing_checks: Vec<&'static str>,
+    /// `None` when the report has no such text.
+    opt_level: Option<String>,
+    /// A custom build or a proc macro: its opt-level is free.
+    host: bool,
 }
+
+/// A workspace crate the gate requires at another opt-level than 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OptLevelException {
+    pub krate: &'static str,
+    /// The one level that passes.
+    pub opt_level: &'static str,
+    /// Why the crate is optimised; the measured cost is in `spec/harness.md`.
+    pub reason: &'static str,
+}
+
+/// Every exception to opt-level 0 (`spec/harness.md` §2 "Build settings"). A
+/// new row needs its measured cost there, and a test refuses a row that names
+/// no crate of this workspace.
+pub const OPT_LEVEL_EXCEPTIONS: &[OptLevelException] = &[OptLevelException {
+    krate: "slip_model",
+    opt_level: "3",
+    reason: "every `slip migrate run` hashes its own executable with it",
+}];
 
 impl ParsedBuild {
     /// Requires debug assertions and overflow checks on every compiler
-    /// artifact, and opt-level 0 on workspace targets other than custom
-    /// builds and proc macros. `metadata --no-deps` identifies workspace
-    /// packages.
+    /// artifact. Workspace targets other than custom builds and proc macros
+    /// must have the opt-level of their row in [`OPT_LEVEL_EXCEPTIONS`], or 0
+    /// without one. `metadata --no-deps` identifies workspace packages.
     pub fn verify_gate_profiles(&self, meta: &WorkspaceMeta) -> Result<(), String> {
-        for violation in &self.profile_violations {
-            let workspace = meta.packages.get(&violation.package_id);
-            let opt_level_unpinned = workspace.is_some() && violation.opt_level_unpinned;
-            if violation.required_checks.is_empty() && !opt_level_unpinned {
+        for artifact in &self.profiles {
+            let workspace = meta.packages.get(&artifact.package_id);
+            let exception =
+                workspace.and_then(|p| OPT_LEVEL_EXCEPTIONS.iter().find(|row| row.krate == p.name));
+            let opt_level = exception.map_or("0", |row| row.opt_level);
+            let mut required: Vec<String> =
+                artifact.missing_checks.iter().map(|&check| check.to_owned()).collect();
+            let mut why = String::new();
+            let mut remedy =
+                "Remove the Cargo profile override or unset the profile environment variable"
+                    .to_owned();
+            if workspace.is_some()
+                && !artifact.host
+                && artifact.opt_level.as_deref() != Some(opt_level)
+            {
+                required.push(format!("opt_level={opt_level}"));
+                if let Some(row) = exception {
+                    why = format!(" ({})", row.reason);
+                    remedy = format!(
+                        "Set exactly this level in `[profile.dev.package.{}]` of Cargo.toml and remove any other override",
+                        row.krate
+                    );
+                }
+            }
+            if required.is_empty() {
                 continue;
             }
 
             let package = workspace.map_or_else(
-                || format!("dependency package `{}`", violation.package_id),
+                || format!("dependency package `{}`", artifact.package_id),
                 |package| format!("workspace crate `{}`", package.name),
             );
-            let mut required = violation.required_checks.clone();
-            if opt_level_unpinned {
-                required.push("opt_level=0");
-            }
             return Err(format!(
-                "{package} artifact `{}` has an unpinned build profile. Required: {}. Remove the Cargo profile override or unset the profile environment variable",
-                violation.target_name,
+                "{package} artifact `{}` has an unpinned build profile. Required: {}{why}. {remedy}",
+                artifact.target_name,
                 required.join(", "),
             ));
         }
@@ -653,17 +693,13 @@ fn parse_compiler_artifact_message(
             "cargo JSON stream line {lineno}: compiler-artifact missing boolean `profile.test`"
         ));
     };
-    let required_checks = unpinned_profile_checks(profile);
-    let opt_level_unpinned = profile.get("opt_level").and_then(Value::as_str) != Some("0")
-        && !target_kind.iter().any(|kind| matches!(kind.as_str(), "custom-build" | "proc-macro"));
-    if !required_checks.is_empty() || opt_level_unpinned {
-        parsed.profile_violations.push(ArtifactProfileViolation {
-            package_id: package_id.to_owned(),
-            target_name: target_name.to_owned(),
-            required_checks,
-            opt_level_unpinned,
-        });
-    }
+    parsed.profiles.push(ArtifactProfile {
+        package_id: package_id.to_owned(),
+        target_name: target_name.to_owned(),
+        missing_checks: unpinned_profile_checks(profile),
+        opt_level: profile.get("opt_level").and_then(Value::as_str).map(str::to_owned),
+        host: target_kind.iter().any(|kind| matches!(kind.as_str(), "custom-build" | "proc-macro")),
+    });
 
     if check_only {
         return Ok(());

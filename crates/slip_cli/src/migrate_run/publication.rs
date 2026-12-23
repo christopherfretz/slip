@@ -23,6 +23,7 @@ use slip_model::migrate::StaySetPart;
 use slip_model::overlay::Overlay;
 use slip_reduce::fold::FrozenMapFailure;
 use slip_verify::run::Report;
+use slip_verify::run::acceptance::Tier;
 use slip_verify::run::migration::{JudgeInput, MigrationReport, MigrationTier, Unplaced};
 
 use super::judge::{Basis, Driver, FIRST_JUDGE_ROUND};
@@ -112,6 +113,10 @@ pub(super) struct Verdict {
     /// Retain the exact readers for a strict rollback. An ordinary image
     /// reports their count without withdrawing them.
     pub unverified: BTreeSet<Digest>,
+    /// Whether verify accepts every reader (`spec/verify.md` §7.4).
+    pub all_accepted: bool,
+    /// Those it does not accept, for the report of a run they hold back.
+    pub unaccepted: super::unaccepted::Unaccepted,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -253,7 +258,9 @@ impl Basis<'_> {
                 sites: &[],
             },
             no_pre_image,
+            (self.fold, self.tracks),
         )?;
+        driver.observe(overlay_id, &verdict);
         Ok(Publication { image, verdict })
     }
 }
@@ -261,14 +268,16 @@ impl Basis<'_> {
 /// The gate's reading of a verify `report` of an image, whose migration
 /// tiers are `checked`, made in verify round `round`. The readers in
 /// `no_pre_image` (all frozen) are left out. The judge reads its accepted
-/// images with it too.
+/// images with it too. `plan` tells which stale rows name a mover.
 pub(super) fn verdict_of(
     report: &Report,
     checked: &MigrationReport,
     image: &Overlay,
     round: u64,
     no_pre_image: BTreeSet<Digest>,
+    (fold, tracks): (&super::FoldOutput, &[super::UnitTrack]),
 ) -> Verdict {
+    let mut issues = super::issues::splits(report, fold, tracks);
     let mut definite = report.migration_definite_rejections();
     definite.rejected.retain(|observer| !no_pre_image.contains(observer));
     definite.nomination_only.retain(|observer| !no_pre_image.contains(observer));
@@ -300,16 +309,20 @@ pub(super) fn verdict_of(
         .map(|row| row.observer)
         .collect();
     let (missing, complete) = report.migration_coverage();
+    let acceptance = report.acceptance();
+    issues.extend(super::issues::collect(report, checked, image, !rejected.is_empty()));
     Verdict {
         checked: complete,
         missing,
         carried: Vec::new(),
-        issues: super::issues::collect(report, checked, image, !rejected.is_empty()),
+        issues,
         verify_round: round,
         no_pre_image,
         rejected,
         nomination_only: definite.nomination_only,
         unverified,
+        all_accepted: acceptance.observers.iter().all(|o| o.tier != Tier::NotAccepted),
+        unaccepted: super::unaccepted::Unaccepted::of(acceptance),
     }
 }
 

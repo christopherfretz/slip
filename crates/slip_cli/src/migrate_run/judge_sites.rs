@@ -1523,7 +1523,10 @@ mod tests {
                 checked.unparsed_files.insert(input.path.clone());
                 assert!(issues::collect(&report, &checked, &overlay, true).is_empty());
             }
-            let verdict = publication::verdict_of(&report, &checked, &overlay, 1, BTreeSet::new());
+            let fold = issues::tests::fold_with_movers(&[key]);
+            let plan = (&fold, [].as_slice());
+            let verdict =
+                publication::verdict_of(&report, &checked, &overlay, 1, BTreeSet::new(), plan);
             assert!(verdict.rejected.is_empty());
             if reason == "passed" {
                 assert!(checked.failed_spellings.is_empty());
@@ -1537,6 +1540,95 @@ mod tests {
                 matches!(row.source,issues::Source::Spelling{file:0,lo:1,hi:10,key:k} if k==key)
             );
             assert_eq!(row.evidence.get("why"), Some(&slip_model::json::Value::Str(reason.into())));
+        }
+    }
+
+    /// The only reader verifies, no spelling fails and every other fact lets
+    /// both drivers publish. Its stale row decides, and only for a mover.
+    #[test]
+    fn wp571_a_verified_image_that_splits_a_mover_is_refuted() {
+        use super::super::issues::{self, SPLIT};
+        use super::super::publication::{self, Decision};
+        use slip_model::Status;
+        use slip_model::agreement::{How, Named, RuleUse, Use};
+        use slip_model::declared::Declared;
+        use slip_model::migrate::MigrateRule;
+        use slip_model::overlay::{Content, OverlayFile};
+        use slip_verify::ownership::OwnershipFoldResult;
+        use slip_verify::run::migration::JudgeInput;
+        use slip_verify::run::{Header, MapShard, Report};
+        let [reader, old, new, left, image, plan, declared_id, other] =
+            [1, 2, 3, 4, 5, 6, 7, 8].map(|v| Digest([v; 32]));
+        let rule = MigrateRule::parse("acme", "legacy").unwrap().to_key_rule();
+        let declared = Declared::new(vec![rule], vec![], vec![], vec![]).unwrap();
+        let header = Header {
+            plan,
+            round: 1,
+            declared: declared_id,
+            rules: declared.rules_id(),
+            image: vec![],
+            limit: 8,
+            locate: 0,
+            plan_observers: 1,
+            run: b"/store/verify.run".to_vec(),
+        };
+        let input = FileRef { path: b"/src/m.cpp".to_vec(), size: 17, content: new };
+        let overlay = Overlay {
+            edits: old,
+            files: vec![OverlayFile {
+                path: input.path.clone(),
+                pre: Content { size: 17, content: old },
+                post: Content { size: 17, content: new },
+                spans: vec![],
+            }],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        };
+        let mut report = Report::new(header.clone(), &declared);
+        report.enable_migration_verdicts();
+        report.overlay(image, &overlay);
+        let mut shard = verified_reader(reader, &header, image, &input, true);
+        shard.spellings = None;
+        shard.ownership = Some(vec![]);
+        let name = "legacy::f()".to_owned();
+        shard.rule_use = Some(RuleUse {
+            rules: header.rules,
+            uses: vec![Use { rule: 0, via: 0, direct: 1, kept_via: 0 }],
+            kept: vec![],
+            named: vec![Named { how: How::Direct, rule: 0, key: left, keyed: true, name }],
+            named_more: [0; 3],
+            created: vec![],
+        });
+        let pre = Some(MapShard::Read { status: Status::Ok, id: Digest([7; 32]) });
+        report.add_at(0, &reader, b"/src/m.cpp", Some(&shard), pre);
+        report.set_ownership(OwnershipFoldResult {
+            folded_observers: 1,
+            ..OwnershipFoldResult::default()
+        });
+        assert_eq!(report.stale().len(), 1, "{:?}", report.states());
+        let checked = report
+            .migration_verdicts(JudgeInput {
+                plan,
+                declared: declared_id,
+                round: 1,
+                overlay: image,
+                sites: &[],
+            })
+            .unwrap();
+        for (mover, splits) in [(left, true), (other, false)] {
+            let fold = issues::tests::fold_with_movers(&[mover]);
+            let none = BTreeSet::new();
+            let plan = (&fold, [].as_slice());
+            let verdict =
+                publication::verdict_of(&report, &checked, &overlay, 1, none.clone(), plan);
+            assert!(verdict.rejected.is_empty() && verdict.missing.is_empty(), "{verdict:?}");
+            let expected = if splits { Decision::Repair } else { Decision::Publish };
+            assert_eq!(publication::decide(&none, &none, Some(&verdict)), expected);
+            assert_eq!(super::super::sweep::publishable(&checked, &verdict, 0, 1), !splits);
+            let named: Vec<_> = verdict.issues.iter().map(|i| (i.cause, i.entity)).collect();
+            assert_eq!(named, if splits { vec![(SPLIT, Some(left))] } else { vec![] });
         }
     }
 }

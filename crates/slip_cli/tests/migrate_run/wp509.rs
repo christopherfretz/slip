@@ -1,6 +1,7 @@
 //! WP-509. The planner offers the write. The reader judges both copies.
 use super::wp438_judge::run_with_options;
 use super::wp463_ladders::{report, rows};
+use super::wp571_split::{LADDERS, migrate};
 use super::*;
 use slip_model::Shard;
 use slip_model::verdict::VerdictKind;
@@ -341,9 +342,15 @@ const SIZED: &str = "#define CHECK(x) static_assert(((void)(x), sizeof(#x) == 13
 const MAIN: &str = "int main() { return legacy::f(1); }\nnamespace legacy { int spare; }\n";
 
 fn assertion(source: &str, via: &str, expected: &[(&str, &str)]) -> String {
+    let patch = assertion_until(source, via, expected, "refusal_free");
+    assert!(patch.contains("+namespace acme { int spare; }"), "{patch}");
+    patch
+}
+
+fn assertion_until(source: &str, via: &str, expected: &[(&str, &str)], stop: &str) -> String {
     let root = test_root("wp509-assert");
     let summary = run_with_options(&root, "6", source, "", &[], &["--site-ladders"]);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some(stop));
     assert!(rows(&summary, "frozen_observers").is_empty());
     let map = report(&summary);
     let first = &rows(map, "blame")[0];
@@ -376,9 +383,26 @@ fn assertion(source: &str, via: &str, expected: &[(&str, &str)]) -> String {
             .unwrap();
         assert_eq!(get_str(entry, "quality"), Some(quality));
     }
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(patch.contains("+namespace acme { int spare; }"), "{patch}");
-    patch
+    fs::read_to_string(root.join("final.patch")).unwrap()
+}
+
+/// `label` holds the text of a call whose namespace moves. The program reads
+/// it: 22, and 12 once the text says `acme`. Its assertion holds either way,
+/// so it gives `g` no vote and nothing pins the call. Verify sees the other
+/// string and does not accept the reader, so the run publishes nothing.
+fn label_changes(check: &str) {
+    let source = format!(
+        "{F}{G}{check}\nCHECK(legacy::f(1),legacy::g(1));\n\
+         int main() {{ return legacy::f(1) + (label[0] == 'l' ? 20 : 10); }}\n\
+         namespace legacy {{ int spare; }}\n"
+    );
+    let expected = [("legacy::f", "root")];
+    let patch = assertion_until(&source, "stringized_tokens", &expected, "reader_not_accepted");
+    assert_eq!(patch, "");
+    // This builds the sources, and an image if one is published.
+    let run = migrate("wp509-label", &source, &[], "", LADDERS, None);
+    run.withheld("wp509-label");
+    assert_eq!(run.code, 22);
 }
 
 #[test]
@@ -514,24 +538,16 @@ namespace legacy {{ int spare; }}
 
 #[test]
 fn wp509_stringization_outside_the_failed_condition_gets_no_vote() {
-    let source = format!(
-        r#"{F}{G}#define CHECK(x,y) static_assert(((void)(x),(void)(y), sizeof(#x) == 13), ""); constexpr const char* label = #y
-CHECK(legacy::f(1),legacy::g(1));
-{MAIN}"#
+    label_changes(
+        r#"#define CHECK(x,y) static_assert(((void)(x),(void)(y), sizeof(#x) == 13), ""); constexpr const char* label = #y"#,
     );
-    let patch = assertion(&source, "stringized_tokens", &[("legacy::f", "root")]);
-    assert!(patch.contains("+CHECK(legacy::f(1),acme::g(1));"), "{patch}");
 }
 
 #[test]
 fn wp509_stringization_before_the_failed_condition_gets_no_vote() {
-    let source = format!(
-        r#"{F}{G}#define CHECK(x,y) constexpr const char* label = #y; static_assert(((void)(x),(void)(y), sizeof(#x) == 13), "")
-CHECK(legacy::f(1),legacy::g(1));
-{MAIN}"#
+    label_changes(
+        r#"#define CHECK(x,y) constexpr const char* label = #y; static_assert(((void)(x),(void)(y), sizeof(#x) == 13), "")"#,
     );
-    let patch = assertion(&source, "stringized_tokens", &[("legacy::f", "root")]);
-    assert!(patch.contains("+CHECK(legacy::f(1),acme::g(1));"), "{patch}");
 }
 
 #[test]
