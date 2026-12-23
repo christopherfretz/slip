@@ -508,8 +508,8 @@ fn wp594_the_reach_of_an_argument_that_names_a_declarator() {
              int main() {{ return {value} + legacy::k() - 7; }}\n"
         )
     };
-    let uses = of_class("int z(S s) { return s.m(); }", "legacy::z(legacy::S{3})");
-    let reads = of_class("int z() { return 3; }", "legacy::z()");
+    let names_s = of_class("int z(S s) { return s.m(); }", "legacy::z(legacy::S{3})");
+    let reads_s = of_class("int z() { return 3; }", "legacy::z()");
     let (f, z, k_stays) = (("legacy::f()", REJECTED), "legacy::z()", ("legacy::k()", REJECTED));
     let s = ("legacy::S", REJECTED);
     for standard in STANDARDS {
@@ -518,12 +518,12 @@ fn wp594_the_reach_of_an_argument_that_names_a_declarator() {
             // `z` shares the opening that declares `f`.
             ("shared-opening", of_f, vec![k, ("b.cpp", &user(""))], 1, vec![f, (z, REJECTED)]),
             ("header-of-both", &f_and_k, vec![k, ("b.cpp", &own)], 1, vec![f]),
-            ("declared-in-one", &m_and_k, vec![class, k, ("b.cpp", &reads)], 1, vec![s, k_stays]),
-            ("reads", of_m, vec![class, k, ("b.cpp", &reads)], 1, vec![s]),
+            ("declared-in-one", &m_and_k, vec![class, k, ("b.cpp", &reads_s)], 1, vec![s, k_stays]),
+            ("reads", of_m, vec![class, k, ("b.cpp", &reads_s)], 1, vec![s]),
             (
                 "uses",
                 of_m,
-                vec![class, k, ("b.cpp", &uses)],
+                vec![class, k, ("b.cpp", &names_s)],
                 2,
                 vec![s, ("legacy::k()", CASCADE), ("legacy::z(legacy::S)", CASCADE)],
             ),
@@ -550,8 +550,7 @@ fn wp594_the_reach_of_an_argument_that_names_a_declarator() {
 
 /// The limit goes on through a connected program. `n.cpp` uses `k`, which stays
 /// because `b.cpp` uses `S`, so `n.cpp` is withdrawn too and `p`, which only it
-/// reads, stays: nothing is published. 7 of the 8 units moved while `m` was
-/// taken for a member of the opening. When `n.cpp` only reads the header of `k`
+/// reads, stays: nothing is published. When `n.cpp` only reads the header of `k`
 /// its own units move.
 #[test]
 fn wp594_the_reach_goes_on_through_a_third_unit() {
