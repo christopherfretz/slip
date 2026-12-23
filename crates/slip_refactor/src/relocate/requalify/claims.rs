@@ -90,7 +90,7 @@ use super::landings::{self, Combined, Fault, Want};
 use super::propose::{self, Decision, Judge};
 use super::rejected::{SPELL_NOTE, SpellRejected, Why};
 use super::rows::{self, BodyKey, Cause, Classifier, Proposal, Row, RowClass, RowsOut, Site};
-use super::spell::{self, Ask};
+use super::spell::{self, Ask, PostReason};
 use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
 use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
@@ -633,7 +633,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         let mut judge_views = HashMap::new();
         if builder.judge_sites.is_some() {
             for row in &rows {
-                if matches!(row.proposal, Proposal::Keep | Proposal::None | Proposal::Reroot)
+                if (matches!(row.proposal, Proposal::Keep | Proposal::None | Proposal::Reroot)
+                    || row.definition_only == Some(Proposal::Reroot))
                     && row.head.is_none()
                     && row.site.is_some()
                     && row.site != row.landing
@@ -1065,8 +1066,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 };
                                 if builder.site_ladders
                                     && let Err(why) = &planned
-                                    && let Some(more) =
-                                        spell::refused_spellings(&ask, keys, judge_target, *why)
+                                    && let Some(more) = spell::refused_spellings(
+                                        &ask,
+                                        keys,
+                                        judge_target,
+                                        PostReason::LookupRefused(*why),
+                                    )
                                 {
                                     if let Some(current) = &mut offer {
                                         current.supplement(more);
@@ -1186,6 +1191,39 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             }
                         }
                         Decision::Refuse(reason) => {
+                            // The claim is the refusal. What the definition context
+                            // found gives the judge something to try, and only the
+                            // judged image says whether it is right.
+                            if collect
+                                && builder.site_ladders
+                                && let Some(proposal) = row.definition_only
+                            {
+                                let target = match proposal {
+                                    Proposal::Spell { side, view } => Some((side, view)),
+                                    _ => judge_views.get(&row.id).copied(),
+                                };
+                                let ask = Ask {
+                                    unit,
+                                    rule,
+                                    sites: &sites,
+                                    world: &world,
+                                    partial_move: partial_move.as_ref(),
+                                    requal: requal.as_ref(),
+                                    retained: None,
+                                    keep_verdict: None,
+                                    split_reference: false,
+                                    refuse_wrapped_retained: false,
+                                    anchor: row.id,
+                                    terminal: row.terminal,
+                                    site,
+                                    tier,
+                                    qualifiers: qualifier_sets(&classifier, ast, row.id),
+                                    head: false,
+                                    missing_session: std::cell::Cell::new(false),
+                                };
+                                let why = PostReason::DefinitionOnlyRoutes;
+                                offer = spell::refused_spellings(&ask, keys, target, why);
+                            }
                             Stance::Refuse { reason: reason.into(), pins: refusal_pins(row, keys) }
                         }
                     };
@@ -4093,6 +4131,7 @@ using namespace legacy::fs;
                 route_decls: vec![],
                 bringers: vec![],
                 past_bringer: false,
+                definition_only: None,
             };
             assert!(independent_nomination(std::slice::from_ref(&row), id));
             row.through.push(DeclId::new(1));

@@ -116,6 +116,9 @@ pub enum PostReason {
     KeepAlternative,
     /// The candidate must preserve the complete definition-time set.
     DefinitionCandidates,
+    /// The name's routes are those of its definition context only: a
+    /// specialization can look it up again (Kiln `spec/ast.md` §18.16.9).
+    DefinitionOnlyRoutes,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -552,7 +555,7 @@ pub(super) fn refused_spellings(
     ask: &Ask<'_>,
     keys: &mut Keys<'_>,
     target: Option<(Side, DeclId)>,
-    why: Why,
+    why: PostReason,
 ) -> Option<super::judge::Offer> {
     let refs = &ask.unit.ast().written_refs;
     if ask.tier != Tier::File
@@ -572,11 +575,7 @@ pub(super) fn refused_spellings(
     let anchor = anchor_piece(ask, keys, definition).ok()?;
     let mut spellings = Vec::new();
     let mut add = |rung, lead, path| {
-        let reason = if definition {
-            PostReason::DefinitionCandidates
-        } else {
-            PostReason::LookupRefused(why)
-        };
+        let reason = if definition { PostReason::DefinitionCandidates } else { why };
         let candidate = JudgeSpelling {
             spelling: Spelled::Replace(spelled(lead, path, anchor.clone(), 3)),
             check: SpellingCheck::Post { expected, reason },

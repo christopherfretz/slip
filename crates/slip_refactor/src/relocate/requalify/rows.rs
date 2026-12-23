@@ -43,9 +43,9 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
-    DependentLookupKind, QualLink, QualStep, REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS,
-    RefLookup, RefRole, RefUdirPath, Route, RouteKind, RouteState, WrittenRef, WrittenRefId,
-    WrittenRefs,
+    DefOnlyRoutes, DependentLookupKind, QualLink, QualStep, REF_DEPENDENT, REF_INEXACT,
+    ROUTES_AMBIGUOUS, RefLookup, RefRole, RefUdirPath, Route, RouteKind, RouteState, WrittenRef,
+    WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::pp::{DefIx, Origin};
 use slip_kiln::kiln::source::{FileId, Span};
@@ -265,6 +265,12 @@ pub struct Row {
     /// of the unit that holds the name makes that unit a bringer holder
     /// ([`super::Survey::brought`]).
     pub past_bringer: bool,
+    /// On an `unseen` row of cause `route_missing`: what P0 would propose if the
+    /// name found in every specialization what it finds in its definition context
+    /// ([`Classifier::definition_only`]). A proposal and nothing else: only the
+    /// offers of a judged site read it. The claim stays the refusal, and no
+    /// certificate, keep or pin may rest on it.
+    pub(super) definition_only: Option<Proposal>,
 }
 
 /// Why a written name is `unseen` (design 253r2 §2.3, §2.6; counted per cause as
@@ -920,6 +926,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             route_decls,
             bringers,
             head,
+            definition_only,
         } = named;
         // A name written wholly in one macro argument, or in one macro's
         // replacement list: its row is a landing of that tier-1 or tier-2
@@ -969,6 +976,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     route_decls: Vec::new(),
                     bringers: Vec::new(),
                     past_bringer: false,
+                    definition_only: None,
                 };
                 match i.cmp(&last) {
                     std::cmp::Ordering::Less => other(Proposal::Prefix),
@@ -991,6 +999,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                         route_decls: if routed { route_decls.clone() } else { Vec::new() },
                         bringers: if routed { bringers.clone() } else { Vec::new() },
                         past_bringer: outcome.past_bringer,
+                        definition_only,
                     },
                     std::cmp::Ordering::Greater => other(Proposal::Tail),
                 }
@@ -1109,6 +1118,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let through = drain_sorted(&mut cx.through, mark_through);
         let route_decls = drain_sorted(&mut cx.route_decls, mark_route);
         let bringers = drain_sorted(&mut cx.bringers, mark_bringers);
+        let definition_only = (outcome.unseen == Some(Cause::RouteMissing) && anchor.is_some())
+            .then(|| self.definition_only(&chain[..=last], start, cx))
+            .flatten();
         Ok(Named {
             classes,
             last,
@@ -1121,7 +1133,59 @@ impl<'u, 'c> Classifier<'u, 'c> {
             route_decls,
             bringers,
             head,
+            definition_only,
         })
+    }
+
+    /// What P0 would propose for a name that Kiln gives no route because a
+    /// specialization can look it up again: the qualifier after `.` or `->` on an
+    /// object whose class is dependent or has a dependent base (Kiln
+    /// `spec/ast.md` §18.16.9). The walk reads the routes of the definition
+    /// context, of every component up to the anchor. They prove nothing about a
+    /// specialization, so the answer is a proposal ([`Row::definition_only`]).
+    ///
+    /// `None` when a component has no such record, or one that is incomplete or
+    /// ambiguous, and when the walk ends in no edit.
+    fn definition_only(
+        &self,
+        chain: &[WrittenRefId],
+        start: Start,
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) -> Option<Proposal> {
+        let marks = (cx.through.len(), cx.route_decls.len(), cx.bringers.len(), cx.applied.len());
+        let last = chain.len() - 1;
+        let mut components = Vec::with_capacity(chain.len());
+        let mut found_set = None;
+        for (i, &id) in chain.iter().enumerate() {
+            let read = self
+                .ast
+                .written_refs
+                .def_only_routes(id)
+                .and_then(|set| definition_routes(set, |s| self.written_udir(s).is_some()));
+            let Some(read) = read else { break };
+            let (component, found) = self.read_component(id, read, cx);
+            components.push(component);
+            if i == last {
+                found_set = Some(self.anchor_found(&found, cx));
+            }
+        }
+        let proposal = found_set.and_then(|found| {
+            let ast = self.ast;
+            let from = &self.rule.from;
+            let ns_cache = &mut *cx.ns_cache;
+            outcome(&components, start, Some(&found), false, |v| {
+                ns_cache.path_with_anon(ast, v).starts_with(from)
+            })
+            .ok()
+        });
+        // These routes are no evidence for the claim's pins or for A-applied.
+        cx.through.truncate(marks.0);
+        cx.route_decls.truncate(marks.1);
+        cx.bringers.truncate(marks.2);
+        cx.applied.truncate(marks.3);
+        proposal
+            .map(|o| o.proposal)
+            .filter(|p| matches!(p, Proposal::Spell { .. } | Proposal::Reroot))
     }
 
     /// H1 (b) (design macro-viability §3.1): a name whose anchor `chain[a]`
@@ -1211,13 +1275,25 @@ impl<'u, 'c> Classifier<'u, 'c> {
         anchor: bool,
         cx: &mut WalkCx<'_, '_, '_, '_>,
     ) -> (Component, Vec<DeclId>) {
+        match self.routes_of(id, anchor) {
+            Ok(read) => self.read_component(id, read, cx),
+            Err(cause) => (vec![vec![Event::Unseen(cause)]], Vec::new()),
+        }
+    }
+
+    /// [`Self::component`] from the routes read for it.
+    fn read_component(
+        &self,
+        id: WrittenRefId,
+        read: Read,
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) -> (Component, Vec<DeclId>) {
         let unqualified = matches!(self.ast.written_refs.get(id).qualifier.link(), QualLink::None);
-        let (read_routes, exposure, selected) = match self.routes_of(id, anchor) {
+        let (read_routes, exposure, selected) = match read {
             // Class lookup has no namespace placement needs. The written names
             // in the type-valued qualifier have their own P0 outcomes.
-            Ok(Read::Member(found)) => return (vec![Vec::new()], found),
-            Ok(Read::Namespace { routes, exposure, selected }) => (routes, exposure, selected),
-            Err(cause) => return (vec![vec![Event::Unseen(cause)]], Vec::new()),
+            Read::Member(found) => return (vec![Vec::new()], found),
+            Read::Namespace { routes, exposure, selected } => (routes, exposure, selected),
         };
         let step = is_step(self.ast, self.found(id, self.ast.written_refs.get(id)).as_deref());
         let mut routes = Vec::with_capacity(read_routes.len());
@@ -2491,6 +2567,8 @@ struct Named {
     /// A head site (H1 (b)): its range, Kiln's body site of the head, and the
     /// head.
     head: Option<(Site, BodyKey, HeadAnchor)>,
+    /// [`Row::definition_only`].
+    definition_only: Option<Proposal>,
 }
 
 impl Named {
@@ -2510,6 +2588,7 @@ impl Named {
             route_decls: Vec::new(),
             bringers: Vec::new(),
             head: None,
+            definition_only: None,
         }
     }
 }
@@ -2720,6 +2799,22 @@ pub(super) enum FoundKind {
 /// root and a namespace outside it, found as themselves, have one view.
 pub(super) fn exposes(kind: FoundKind) -> bool {
     matches!(kind, FoundKind::InnerNamespace | FoundKind::Alias)
+}
+
+/// The definition context's routes of one component, for a proposal
+/// ([`Classifier::definition_only`]): `None` when Kiln could not compute one
+/// exactly, when the lookup was ambiguous, and when it found nothing. `written`
+/// tells a written using-directive step.
+fn definition_routes(set: &DefOnlyRoutes, written: impl Fn(QualStep) -> bool) -> Option<Read> {
+    if !set.complete || set.ambiguous || set.routes.is_empty() {
+        return None;
+    }
+    let paths = set.routes.iter().any(|r| r.steps.iter().any(|&s| written(s)));
+    Some(Read::Namespace {
+        routes: set.routes.iter().map(|r| (r.found, r.steps.to_vec(), None)).collect(),
+        exposure: exposure(false, paths),
+        selected: false,
+    })
 }
 
 /// Whether π of a declaration on the route (`side`) agrees with whether the

@@ -2379,7 +2379,7 @@ mod tests {
 
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-353");
+        let base = test_dir("pch-362");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -2398,12 +2398,12 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &353u32.to_le_bytes());
+        assert_eq!(&header[..4], &362u32.to_le_bytes());
         assert_eq!(&header[4..12], &0x0d61_7906_63e2_58b6u64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
         // The attempt-evidence policy is "6" since format 352 (WP-548). Verify that
-        // the current PCH is loaded while stale format 352 and policy "5"
+        // the current PCH is loaded while stale format 361 and policy "5"
         // snapshots are not reused.
         let attempt_policy = b"written-reference attempt evidence";
         assert!(
@@ -2414,19 +2414,19 @@ mod tests {
         let fresh_note = pch_load_note(&base, &output);
         assert!(
             fresh_note.contains("snapshot matches; restoring it"),
-            "expected current format 353 PCH to be used, got:\n{fresh_note}"
+            "expected current format 362 PCH to be used, got:\n{fresh_note}"
         );
 
-        let old_pch = base.join("p_old_352.pch");
+        let old_pch = base.join("p_old_361.pch");
         let stale_ver = rewrite_pch_snapshot_section(&bytes, |sec| {
-            sec[8..12].copy_from_slice(&352u32.to_le_bytes());
+            sec[8..12].copy_from_slice(&361u32.to_le_bytes());
         });
         std::fs::write(&old_pch, &stale_ver).unwrap();
         let old_ver_note = pch_load_note(&base, &old_pch);
         assert!(
-            old_ver_note.contains("not used: its section has format version 352, expected 353")
+            old_ver_note.contains("not used: its section has format version 361, expected 362")
                 && !old_ver_note.contains("snapshot matches; restoring it"),
-            "expected stale format 352 PCH not to be reused, got:\n{old_ver_note}"
+            "expected stale format 361 PCH not to be reused, got:\n{old_ver_note}"
         );
 
         let old_pol_pch = base.join("p_old_pol5.pch");
