@@ -2603,6 +2603,8 @@ mod wp584_programs;
 mod wp584_readers;
 #[path = "migrate_run/wp603_proposals.rs"]
 mod wp603_proposals;
+#[path = "migrate_run/zz_wp603_positions.rs"]
+mod zz_wp603_positions;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
