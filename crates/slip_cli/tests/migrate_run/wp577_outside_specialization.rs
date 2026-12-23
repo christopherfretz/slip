@@ -678,6 +678,17 @@ fn wp577_a_name_that_cannot_be_written_pins_the_specialization() {
     }
 }
 
+/// An explicit instantiation written outside is no unit of its own, and what it holds is
+/// read from file scope, as before this change: the parameter's name is written in full.
+#[test]
+fn wp577_an_explicit_instantiation_is_read_from_file_scope() {
+    let source = "namespace legacy { struct X { int v = 5; }; template <class T> int k(T t) { return t.v; } }\n\
+                  template int legacy::k(X);\n\
+                  int main() { return legacy::k(legacy::X{}); }\n";
+    let image = source.replace("legacy::k(X)", "acme::k(::acme::X)").replace("legacy", "acme");
+    held("instantiation", &[("m.cpp", source)], "", 5, &image, (2, 0));
+}
+
 /// A known limit, with or without a specialization: a namespace alias at file scope keeps
 /// everything in place.
 #[test]
