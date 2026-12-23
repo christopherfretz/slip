@@ -570,7 +570,7 @@ fn known_wrong_a_moved_closure_of_a_type_is_published_by_the_ordinary_mode() {
 /// the destination's `sys` in the image.
 #[test]
 fn known_wrong_a_moved_closure_a_type_measures_is_published_by_the_ordinary_mode() {
-    // No edit is planned for a specialisation whose argument is the closure.
+    // Nothing moves in the two programs with a specialisation on the closure.
     let kept = ["measured-specialization", "measured-partial"];
     let mut programs = closures::measured();
     programs.retain(|program| !kept.contains(&program.tag.as_str()));
