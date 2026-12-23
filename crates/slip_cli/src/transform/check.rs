@@ -353,6 +353,7 @@ fn verify(
     };
     let mut report = Report::new(header, declared.1);
     report.set_pattern_premise(input.plan.closed_world, false, false);
+    crate::skipped_includes::tell_left_out(&mut report, input.plan);
     report.overlay(overlay.0, overlay.1);
     report.pre_round(input.round);
     report.identities(pass.identities.clone());

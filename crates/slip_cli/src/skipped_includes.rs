@@ -57,15 +57,30 @@ impl SkippedIncludes {
 /// Whether `plan` declares a closed world that holds for the verify walks:
 /// no compile of its databases was left out of it.
 pub(crate) fn declares_closed_world(plan: &slip_model::Plan) -> bool {
-    plan.closed_world && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile)
+    plan.closed_world && left_out(plan).is_none()
+}
+
+/// The first compile of its databases that `plan` left out.
+fn left_out(plan: &slip_model::Plan) -> Option<&slip_model::Excluded> {
+    plan.excluded.iter().find(|x| x.reason != slip_model::Reason::NotACompile)
+}
+
+/// Names in `report` the compile that keeps the plan's closed world from
+/// holding.
+pub(crate) fn tell_left_out(report: &mut slip_verify::Report, plan: &slip_model::Plan) {
+    if let Some(x) = left_out(plan).filter(|_| plan.closed_world) {
+        let colon = if x.detail.is_empty() { "" } else { ": " };
+        let why = format!("{}{colon}{}", x.reason.name(), x.detail);
+        report.closed_world_lacks(x.file.clone(), why);
+    }
 }
 
 /// The owned and rebuilt files on disk, by their last path component.
 #[derive(Debug, Default)]
 struct OwnedNames {
     by_name: BTreeMap<Vec<u8>, BTreeSet<Vec<u8>>>,
-    /// The first directory that could not be read: what it holds is not
-    /// known, so every missing header may name a file in it.
+    /// The first path that could not be read: what it holds is not known, so
+    /// every missing header may name a file in it.
     unread: Option<Vec<u8>>,
 }
 
@@ -99,7 +114,14 @@ impl OwnedNames {
     /// links to directories are not followed.
     fn walk(&mut self, path: &[u8], files: &Ownership, image: &Image) {
         let on_disk = Path::new(OsStr::from_bytes(path));
-        let Ok(meta) = fs::symlink_metadata(on_disk) else { return };
+        let meta = match fs::symlink_metadata(on_disk) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) => {
+                self.unread.get_or_insert_with(|| image.to_subject(path));
+                return;
+            }
+        };
         if !meta.is_dir() {
             let subject = image.to_subject(path);
             let is_file =
@@ -212,8 +234,46 @@ mod tests {
         assert_eq!(names.named("b.h"), Some(at("gen/b.h")));
         assert_eq!(names.named("later.h"), Some(at("made/later.h")));
         assert_eq!((names.named("r.h"), names.named("g.h")), (None, None));
+    }
 
-        let blind = OwnedNames { unread: Some(at("own/sealed")), ..OwnedNames::default() };
-        assert_eq!(blind.named("anything.h"), Some(at("own/sealed")));
+    // A directory that cannot be listed, and one whose path is too long to ask
+    // for: each may hold any name, and an owned file that is listed is still
+    // found first.
+    #[test]
+    fn an_unreadable_directory_of_the_owned_files_may_hold_every_name() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = Scratch::in_test_root_or_temp("skipped-include-unread").unwrap();
+        let dir = dir.canonicalized().unwrap();
+        let listed = |entry: &str| {
+            let owned = dir.join(entry).as_os_str().as_bytes().to_vec();
+            let files = Ownership { owned: vec![owned], readonly: vec![], rebuilt: vec![] };
+            OwnedNames::list(&files, &Image::identity())
+        };
+        for sub in ["sealed/in", "long", "tail"] {
+            fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        for file in ["sealed/a.h", "long/a.h"] {
+            fs::write(dir.join(file), "").unwrap();
+        }
+        assert_eq!(listed("sealed").named("anything.h"), None);
+
+        // Each half is short enough to make; together they pass `PATH_MAX`.
+        let half = vec!["d".repeat(200); 12].join("/");
+        fs::create_dir_all(dir.join("long").join(&half)).unwrap();
+        fs::create_dir_all(dir.join("tail").join(&half)).unwrap();
+        fs::rename(dir.join("tail"), dir.join("long").join(&half).join("tail")).unwrap();
+        let long = listed("long");
+        let hit = long.named("anything.h").unwrap();
+        assert!(hit.starts_with(dir.join("long").as_os_str().as_bytes()));
+        assert_eq!(long.named("a.h"), Some(dir.join("long/a.h").as_os_str().as_bytes().to_vec()));
+
+        let sealed = dir.join("sealed/in");
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0)).unwrap();
+        // Root reads it all the same.
+        let blind = fs::read_dir(&sealed).is_err();
+        let names = listed("sealed");
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o755)).unwrap();
+        let unread = sealed.as_os_str().as_bytes().to_vec();
+        assert_eq!(names.named("anything.h"), blind.then_some(unread));
     }
 }

@@ -668,8 +668,8 @@ is a **dependency entity** if
   conditional group in a read-only file or on a read-only chain whose
   condition (or an earlier branch) reads one may be taken there and
   bring in owned code. What a skipped inclusion directive there would name
-  decides, not what skipped the group: a group that holds one of an owned
-  or rebuilt file, or of a macro, makes `<order>` **indeterminate**, unless
+  decides, not what skipped the group: a group that holds one (an `#embed`
+  too) of an owned or rebuilt file, or of a macro, makes `<order>` **indeterminate**, unless
   the run declares its closed world (`spec/landed/verify/WP-242.md`). A
   skipped inclusion Kiln could not place in a group makes the record
   incomplete (`owned/incomplete-inclusions`, above). Any other such
@@ -6623,7 +6623,7 @@ unused rule <index>
 kept <key> held <n> via <n> unfit <n>[ <name>]   for each kept key not held by some folded observer with via 0 and unfit 0 (WP-220 fix round 2)
 ownership pending <causes, ", "> at <file>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    at most 100, then `ownership pending: <n> more (see the report)`; only under a namespace rule (WP-290, §9.3)
 limit open_configuration at <file>:<line>:<column> in <main file>: <causes, ", "> (a group this build skips holds an inclusion; a configuration no compile command enters may read the changed entities, and this run does not check it)    WP-290 (§9.3): section 44 without a namespace rule, in plan order; at most 100, then `limit open_configuration: <n> more (see the report)`
-skipped include <operand> at <file>:<line>:<column> ...    the lines and counts of `spec/landed/verify/WP-242.md` §3
+skipped <include | embed> <operand> at <file>:<line>:<column> ...    the lines and counts of `spec/landed/verify/WP-242.md` §3
 note: verify.ownership.cmdline_once_guard_skips <skips> (guard or once skip of a read-only file decided by a command-line macro or forced include; another build's flags may enter the file; not refused, limit (iii))    WP-247 fix round 1; omitted when 0
 note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group; not refused, limit (iii))    WP-180 limit (iii) option (c); omitted when 0
 note: cmdline skipped by macro[ (top 20 of <n>)]: <name>=<groups>, …    top 20 root macros by groups descending, macro name ascending on ties (N-g1); `(top 20 of <n>)` shown only when more than 20 distinct root macros occur

@@ -6412,12 +6412,15 @@ fn wp216_r3_limit_iii_in_an_imported_image() {
 fn an_owned_header_is_judged_where_a_read_only_file_includes_it() {
     let iii = Cause::Unsupported("ownership/skipped-include-of-owned-file");
     let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
+    let tainted = Cause::Unsupported("ownership/skipped-group-in-tainted-file");
     let hook = "#pragma once\n#if HOOK_MORE\n#include \"own.h\"\n#endif\n";
     let outer = "#pragma once\n#include \"hook.h\"\n";
-    let use_it = "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
+    let use_it =
+        "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
     let owned_first = format!("#include \"own/hook.h\"\n{use_it}");
     let outer_first = format!("#include \"own/outer.h\"\n{use_it}");
-    let takes = |header: &str| format!("#include \"../own/{header}\"\nnamespace dep_ns {{ void k(); }}\n");
+    let takes =
+        |header: &str| format!("#include \"../own/{header}\"\nnamespace dep_ns {{ void k(); }}\n");
     // The library's header, the main file, whether there is a row, whether
     // the hook is moved to an image that the library's header imports.
     let cases = [
@@ -6452,9 +6455,13 @@ fn an_owned_header_is_judged_where_a_read_only_file_includes_it() {
                 assert!(hash.is_valid());
             }
         });
-        let causes: Vec<_> = out.causes.iter().filter(|(k, _)| *k == ok).map(|(_, c)| *c).collect();
-        assert_eq!(causes.contains(&iii), row, "{name}: {causes:?}");
         assert_eq!(out.skipped_includes.named.len(), usize::from(row), "{name}");
+        // Where owned code read the hook first, the older rule on a skipped
+        // file has a cause for the order too, and that one is listed.
+        let cause = out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+        let first = name.ends_with("read-first");
+        let expected = if first { tainted } else { iii };
+        assert_eq!(cause, row.then_some(expected), "{name}");
     }
 }
 

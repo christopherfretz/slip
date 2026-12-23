@@ -200,13 +200,27 @@ pub fn take(
         output.names.into_iter().filter(|(k, _)| shown.binary_search(k).is_ok()).collect();
     names.sort();
     let skipped_group_opener = output.skipped_group_opener.clone();
-    let shown = |c: &slip_digest::Cause| match (c, &skipped_group_opener) {
+    // Each cause with a place of its own: the first group's when that has the
+    // cause, else that of the least opener that has it.
+    let groups = output.applied_pending.as_ref().map_or(&[][..], |p| &p.groups[..]);
+    let place_of = |c: &slip_digest::Cause| {
+        let (file, line, column) = skipped_group_opener.as_ref()?;
+        let first = (file, *line);
+        let mut places = groups.iter().filter(|g| g.causes.contains(c)).filter_map(|g| {
+            let (f, l, col, _) = g.opener.as_ref()?;
+            Some(((f, *l), *col))
+        });
+        let least = places.clone().next().map(|(at, _)| at);
+        let is_first = places.any(|at| at == (first, *column));
+        Some(least.filter(|_| !is_first).unwrap_or(first))
+    };
+    let shown = |c: &slip_digest::Cause| match (c, place_of(c)) {
         (
             slip_digest::Cause::Unsupported(
                 "ownership/skipped-group-in-tainted-file"
                 | "ownership/skipped-group-reads-owned-macro",
             ),
-            Some((file, line, _)),
+            Some((file, line)),
         ) => format!("{c} ({}:{line})", String::from_utf8_lossy(file)),
         _ => c.to_string(),
     };

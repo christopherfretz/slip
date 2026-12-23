@@ -61,6 +61,9 @@ pub struct Fold {
     named: BTreeMap<(Answer, SkippedInclude), Readers>,
     unread: BTreeSet<Vec<u8>>,
     read: BTreeSet<Vec<u8>>,
+    /// The first compile the plan left out though it declares its closed
+    /// world, which therefore does not hold: its file, and why.
+    left_out: Option<(Vec<u8>, String)>,
 }
 
 impl Fold {
@@ -93,6 +96,11 @@ impl Fold {
         if !self.read.contains(&*file) {
             self.read.insert(file.into_owned());
         }
+    }
+
+    /// See the field.
+    pub(super) fn left_out(&mut self, file: Vec<u8>, why: String) {
+        self.left_out = Some((file, why));
     }
 
     /// Nothing to report.
@@ -158,7 +166,16 @@ impl Fold {
         if let Some(more) = self.named.len().checked_sub(TEXT_MAX).filter(|&n| n > 0) {
             let _ = writeln!(out, "skipped include: {more} more (see the report)");
         }
-        if self.refused() {
+        if let Some((file, why)) = self.left_out.as_ref().filter(|_| self.refused()) {
+            let _ = writeln!(
+                out,
+                "skipped include: a build of the read-only file with other flags may read \
+                 owned code. The closed world is declared (`--closed-world`) and does not hold: \
+                 the run leaves out the compile of {} ({why}). Give the run a command for it \
+                 that Slip can read, or take the entry out of the database.",
+                path(file),
+            );
+        } else if self.refused() {
             out.push_str(
                 "skipped include: a build of the read-only file with other flags may read \
                  owned code. If every build that uses these files is in the run, declare the \

@@ -401,6 +401,7 @@ fn report_for_pass(
     let mut report = Report::new(header, declared);
     report.pre_round(pre_round);
     report.set_pattern_premise(plan.closed_world, closed_world, a.strict_patterns);
+    crate::skipped_includes::tell_left_out(&mut report, plan);
     if let Some((ov_id, ov)) = image.overlay_of() {
         report.overlay(ov_id, ov);
     }

@@ -2560,6 +2560,27 @@ fn wp290_rename_dep_with_our_api_prints_the_limit() {
     }
 }
 
+/// WP-242: `slip rename` checks its image under the closed world the plan
+/// declares, where the skipped include of an owned header is only listed.
+/// Under a plan without it the same include is a limit of the run.
+#[test]
+fn wp242_a_rename_hands_the_plans_closed_world_to_its_check() {
+    for (name, closed, answer) in [
+        ("wp242-rename-closed", true, "closed world declared"),
+        ("wp242-rename-open", false, "limit open_configuration"),
+    ] {
+        let t = wp180_rename_f_tree(name, "-DDEP_NO_F", false);
+        let mut args = vec!["plan", "--db", "cdb.json", "--store", "store"];
+        args.extend(closed.then_some("--closed-world"));
+        let plan = t.slip(&args);
+        let out = rename(&t, plan.value("plan").unwrap(), &["--readonly", "src/dep"]);
+        assert_eq!(last_state(&out), Some("verified"), "{out:?}");
+        let said = out.stdout.lines().find(|l| l.starts_with("skipped include "));
+        let said = said.unwrap_or_else(|| panic!("{}", out.stdout));
+        assert!(said.ends_with(&format!(": {answer}")), "{said}");
+    }
+}
+
 /// WP-290: `slip apply` names `ownership pending <n>` as a cause only under
 /// a namespace rule (`spec/edits.md` §10.5). The witness of
 /// [`wp180_sf_e3_and_ne2_rename_witness_pending_names_cause`] with `a.cpp`'s

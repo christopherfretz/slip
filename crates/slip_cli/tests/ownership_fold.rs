@@ -1042,6 +1042,22 @@ fn fail_closed_bad_blobs() {
         assert_eq!(state_count(&r, State::Failed), 1, "{label}: {}", r.to_text());
         assert_eq!(r.ownership().unwrap().folded_observers, 0, "{label}");
     }
+
+    // Case 3 (WP-242): the same of the blob that holds what the walk said of
+    // the skipped includes. Unread, nobody knows what they name.
+    for (label, bad_id) in
+        [("missing", id_missing), ("hash-bad", id_hash_bad), ("corrupt", id_corrupt)]
+    {
+        let mut r = make_report(1);
+        let mut f = OwnershipFolder::new(&tree.store);
+        let mut s = synthetic_ok_shard(Digest([9; 32]), decl_id, rules_id, vec![id_made]);
+        s.pending_sites = Some(bad_id);
+        f.add_observer(&mut r, 0, &s.observer, b"/s/u0.cpp", Some(&s), Some(map)).unwrap();
+        f.finish(&mut r, 64, &|_| b"/s/u0.cpp".to_vec()).unwrap();
+        assert_eq!(r.verdict(), RunVerdict::Incomplete, "{label}");
+        assert_eq!(state_count(&r, State::Failed), 1, "{label}: {}", r.to_text());
+        assert_eq!(r.ownership().unwrap().folded_observers, 0, "{label}");
+    }
 }
 
 #[test]

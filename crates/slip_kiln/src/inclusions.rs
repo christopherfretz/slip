@@ -691,8 +691,9 @@ impl Inclusions {
     /// installs into (`/usr/include`, `/usr/local/include`), and without a
     /// lookup log nothing is (WP-242).
     pub fn in_compiler_header(&self, skipped: &SkippedInc) -> bool {
-        let is_compilers =
-            |o: &SearchDirOrigin| matches!(o, SearchDirOrigin::CxxStdlib | SearchDirOrigin::ResourceDir);
+        let is_compilers = |o: &SearchDirOrigin| {
+            matches!(o, SearchDirOrigin::CxxStdlib | SearchDirOrigin::ResourceDir)
+        };
         let mut at = skipped.row;
         while let Some(row) = at.and_then(|i| self.rows.get(i as usize)) {
             if let Some(dir) = row.lookup {

@@ -2087,6 +2087,12 @@ impl Report {
         &self.skipped_includes
     }
 
+    /// The plan declares its closed world and left the compile of `file` out
+    /// (`why`), so no skipped include is lifted: the text names it.
+    pub fn closed_world_lacks(&mut self, file: Vec<u8>, why: String) {
+        self.skipped_includes.left_out(file, why);
+    }
+
     /// Adds what the walk of an observer said of its skipped `#include`s (the
     /// blob its section 52 names holds it). `pending`: no rule matched a key
     /// there, so its cause is in section 44, which bars nothing unless a
