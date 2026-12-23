@@ -1,9 +1,12 @@
 //! WP-584. Where a run of the judged control ends: at the gate that it shares
 //! with the ladder loop, at a rejected reader, or with the image that the
 //! ladder loop publishes too. Every program runs as C++23.
+use super::built::{gcc, judged_texts, with_linker};
 use super::wp438_judge::{run_configured, run_with_standard};
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{LADDERS, Run, migrate_at};
+use super::wp584_compilers::code_at;
+use super::wp584_operators::write_image;
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control"];
@@ -51,23 +54,126 @@ fn text(run: &Run) -> String {
     fs::read_to_string(run.root.join("stdout")).unwrap()
 }
 
-/// Two readers select different overloads at one macro site. The new spelling
-/// is right for each of them, but one spelling of the site has two meanings.
-/// Neither reader is rejected and only the gate holds the image back. The
-/// ladder loop asks the same gate, and publishes nothing.
-#[test]
-fn wp584_limit_one_macro_site_that_selects_two_overloads_is_not_published() {
-    let header = "#pragma once
+/// The program of `m.cpp` and `b.cpp` returns `sources` before and `image` in
+/// the image, built with Clang and with GCC.
+fn values(standard: &str, run: &Run, overlay: &str, sources: i32, image: i32) {
+    let src = run.root.join("src");
+    let changed = write_image(&run.root, overlay);
+    for unit in ["m.cpp", "b.cpp"].into_iter().filter(|unit| !changed.join(unit).exists()) {
+        fs::copy(src.join(unit), changed.join(unit)).unwrap();
+    }
+    let gcc = gcc("the overload of a macro site");
+    for (dir, value) in [(&src, sources), (&changed, image)] {
+        let all = dir.join("all.cpp");
+        fs::write(&all, "#include \"m.cpp\"\n#include \"b.cpp\"\n").unwrap();
+        for compiler in [oracle::oracle().link()].into_iter().chain(gcc.as_ref().map(with_linker)) {
+            assert_eq!(code_at(standard, &run.root, compiler, &all), Some(value), "{standard}");
+        }
+    }
+}
+
+/// `slip verify`, run by hand on the published image.
+fn verified(run: &Run) {
+    let path = |p: PathBuf| p.into_os_string().into_string().unwrap();
+    let src = run.root.join("src");
+    let (store, db) = (path(run.root.join("store")), path(src.join("compile_commands.json")));
+    let parse = ["parse", "-j", "1", "--db", &db, "--store", &store, "--owned", &path(src)];
+    let (code, out, err) = run_slip_env(&os(&parse), None);
+    assert_eq!(code, 0, "{out}\n{err}");
+    let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap();
+    let overlay = get_str(&run.summary, "overlay").unwrap();
+    let declared = path(run.root.join("declared.decl"));
+    let mut verify = os(&["verify", "--round", "1", "-j", "1", "--plan", plan]);
+    verify.extend(os(&["--overlay", overlay, "--store", &store, "--declared", &declared]));
+    let (code, out, err) = run_slip_env(&verify, None);
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(out.lines().any(|line| line == "verdict verified"), "{out}\n{err}");
+}
+
+const TWO_OVERLOADS: &str = "#pragma once
 namespace legacy { inline int pick(int) { return 1; } inline int pick(double) { return 2; } }
 #define CALL(x) legacy::pick(x)
 ";
-    let main = "#include \"h.h\"\nint g();\nint main() { return CALL(1) * 10 + g(); }\n";
-    let extra = [("h.h", header), ("b.cpp", "#include \"h.h\"\nint g() { return CALL(1.0); }\n")];
+const CALLS_INT: &str = "#include \"h.h\"\nint g();\nint main() { return CALL(1) * 10 + g(); }\n";
+
+/// Two readers select different overloads at one macro site. The new text is
+/// right for each of them, and it is one candidate (WP-610).
+#[test]
+fn wp584_one_macro_site_that_selects_two_overloads_is_published() {
+    let other = "#include \"h.h\"\nint g() { return CALL(1.0); }\n";
+    let extra = [("h.h", TWO_OVERLOADS), ("b.cpp", other)];
+    for standard in ["c++20", "c++23"] {
+        for mode in [JUDGED, LADDERS] {
+            let tag = format!("wp584-overloads-{standard}{}", mode.concat());
+            let run = migrate_at(standard, &tag, CALLS_INT, &extra, "", mode, None);
+            assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+            assert!(run.patch.contains("+#define CALL(x) ::acme::pick(x)\n"), "{}", run.patch);
+            assert!(run.side("stayers").is_empty(), "{tag}: {:?}", run.summary);
+            assert_eq!(rows(report(&run.summary), "blame").len(), 1, "{tag}");
+            if mode == JUDGED {
+                let c = control(&run.summary);
+                assert_eq!(get_str(c, "stop"), Some("published"), "{c:?}");
+                assert_eq!(get_u64(c, "judgments"), Some(1), "{c:?}");
+            }
+            values(standard, &run, get_str(&run.summary, "overlay").unwrap(), 12, 12);
+            verified(&run);
+        }
+    }
+}
+
+/// The same site, but `b.cpp` also reads a header that has a better match in
+/// the new namespace. The image would build and return 19. No mode publishes
+/// it, and the engine rejects that reader.
+#[test]
+fn wp584_one_macro_site_where_a_reader_gets_another_overload_is_not_published() {
+    let dep = "namespace acme { inline int pick(float) { return 9; } }\n";
+    let other = "#include \"dep/d.h\"\n#include \"h.h\"\nint g() { return CALL(1.0f); }\n";
+    let extra = [("h.h", TWO_OVERLOADS), ("dep/d.h", dep), ("b.cpp", other)];
+    for standard in ["c++20", "c++23"] {
+        for mode in [&[][..], LADDERS, JUDGED] {
+            let tag = format!("wp584-other-overload-{standard}{}", mode.concat());
+            let run = migrate_at(standard, &tag, CALLS_INT, &extra, "", mode, None);
+            assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
+            assert_eq!(run.code, 12, "{tag}");
+            if mode != JUDGED {
+                assert_eq!(run.stop(), "base_verified", "{tag}");
+                continue;
+            }
+            let c = control(&run.summary);
+            assert_eq!((run.stop(), get_u64(c, "judgments")), ("rejected", Some(1)), "{c:?}");
+            assert_eq!(main_files(&rejected(&run.summary)), ["b.cpp"], "{c:?}");
+            let image = get_str(&rows(report(&run.summary), "blame")[0], "overlay").unwrap();
+            values(standard, &run, image, 12, 19);
+        }
+    }
+}
+
+/// At one macro site a reader finds a class and the other a type alias. The
+/// new spelling is right for each of them, but only functions of one overload
+/// set may differ between the readers of a site. Neither reader is rejected
+/// and only the gate holds the image back. The ladder loop asks the same
+/// gate, and publishes nothing.
+#[test]
+fn wp584_limit_one_macro_site_that_names_two_kinds_of_entity_is_not_published() {
+    let header = "#pragma once
+namespace legacy {
+#ifdef ALT
+using Kind = long;
+#else
+struct Kind { int v; };
+#endif
+}
+#define SIZE int(sizeof(legacy::Kind))
+";
+    let main = "#include \"h.h\"\nint g();\nint main() { return SIZE * 10 + g(); }\n";
+    let other = "#define ALT\n#include \"h.h\"\nint g() { return SIZE; }\n";
+    let extra = [("h.h", header), ("b.cpp", other)];
     let run = |tag, mode| migrate(tag, main, &extra, "", mode);
-    let judged = run("wp584-overloads", JUDGED);
+    let judged = run("wp584-kinds", JUDGED);
+    assert_eq!(judged.code, 48);
     let c = control(&judged.summary);
     assert_eq!((judged.stop(), get_str(c, "stop")), ("gate_rejected", Some("gate_rejected")));
-    assert_eq!(get_u64(c, "judgments"), Some(2));
+    assert_eq!(get_u64(c, "judgments"), Some(1));
     assert!(judged.patch.is_empty(), "{}", judged.patch);
     assert!(rejected(&judged.summary).is_empty() && rows(c, "failure_readers").is_empty());
     let why = c.get("unpublished").unwrap();
@@ -76,10 +182,10 @@ namespace legacy { inline int pick(int) { return 1; } inline int pick(double) { 
     let cause = (get_str(issue, "cause"), get_str(issue, "why"));
     assert_eq!(cause, (Some("spelling"), Some("denotes_other")));
     let text = text(&judged);
-    assert!(text.contains("judged control: gate_rejected, 2 judgment(s)\n"), "{text}");
+    assert!(text.contains("judged control: gate_rejected, 1 judgment(s)\n"), "{text}");
     assert!(text.contains("blocked by spelling denotes_other\n"), "{text}");
 
-    let ladder = run("wp584-overloads-ladders", LADDERS);
+    let ladder = run("wp584-kinds-ladders", LADDERS);
     assert!(ladder.patch.is_empty(), "{}", ladder.patch);
 }
 
@@ -175,7 +281,9 @@ int main() { return a() * 10 + z(); }
 /// third one cannot read it: after its `C`, `::acme::S` is one name. The
 /// trial is refused and leaves nothing behind. The header keeps the control's
 /// spelling, the third reader stays accepted, and the step of the other site
-/// is still found alone.
+/// is still found alone. Each site has two proposals with the text `acme::`,
+/// for two entities. Equal texts are one candidate (WP-610), so no judgment is
+/// of a text that was judged before.
 #[test]
 fn wp584_a_step_that_cures_two_readers_and_harms_a_third_is_undone() {
     let types = "#pragma once
@@ -213,7 +321,10 @@ int main() {{ return legacy::f() * 10 + a() + b() + c(); }}
     let mut states: Vec<_> =
         rows(c, "units").iter().map(|u| get_str(u, "state").unwrap()).collect();
     states.sort_unstable();
-    assert_eq!(states, ["accepted", "accepted", "refuted", "withdrawn"], "{c:?}");
+    assert_eq!(states, ["accepted", "refuted"], "{c:?}");
+    let sites = [("m.cpp", "return ", "f()"), ("u.h", "TYPE ", "S::*")];
+    let texts = [["acme::", "acme::"], ["::acme::", "::acme::"], ["::acme::", "acme::"]];
+    assert_eq!(judged_texts(&run.root, c, sites), texts, "{c:?}");
     assert_eq!(main_files(&rejected(&run.summary)), ["a.cpp", "b.cpp"], "{c:?}");
 }
 

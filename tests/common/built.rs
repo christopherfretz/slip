@@ -2,7 +2,7 @@
 use std::{fs, io::Write as _, path::Path, path::PathBuf, process::Command};
 
 use slip_exec::store::{Access, Object, Store};
-use slip_model::{Digest, Overlay};
+use slip_model::{Digest, Overlay, json::Value};
 
 use crate::{oracle, proc};
 
@@ -68,4 +68,39 @@ pub fn same_value(root: &Path, overlay: &str, units: &[&str], calls: &str, value
             assert_eq!(code, Some(value), "{}", dir.display());
         }
     }
+}
+
+/// The text between the two marks of each file, in every image that a run of
+/// the judged control judged, in order. The first one is that of the control.
+#[allow(dead_code, reason = "not every binary looks into the search")]
+pub fn judged_texts<const N: usize>(
+    root: &Path,
+    control: &Value,
+    sites: [(&str, &str, &str); N],
+) -> Vec<[String; N]> {
+    let list = |value: &Value, name| match value.get(name) {
+        Some(Value::Array(rows)) => rows.clone(),
+        other => panic!("{name}: {other:?}"),
+    };
+    let trials: Vec<_> =
+        list(control, "generations").iter().flat_map(|g| list(g, "trials")).collect();
+    let images = trials.iter().map(|trial| trial.get("image"));
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    std::iter::once(trials[0].get("control"))
+        .chain(images)
+        .map(|image| {
+            let id = image.and_then(|image| image.get("overlay")).and_then(Value::as_str).unwrap();
+            let id = Digest::from_hex(id).unwrap();
+            let raw = store.read_object(Object::Overlay, &id).unwrap().unwrap();
+            let files = Overlay::from_bytes(&raw).unwrap().files;
+            sites.map(|(name, from, to)| {
+                let name = format!("/{name}");
+                let file = files.iter().find(|f| f.path.ends_with(name.as_bytes())).unwrap();
+                let text = store.read_blob(&file.post.content).unwrap().unwrap();
+                let text = String::from_utf8(text).unwrap();
+                let (_, rest) = text.split_once(from).unwrap();
+                rest.split_once(to).unwrap().0.to_owned()
+            })
+        })
+        .collect()
 }

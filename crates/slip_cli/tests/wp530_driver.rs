@@ -309,7 +309,9 @@ namespace legacy { template<class T> int f(T*, Arg*); }\n";
 /// `acme::` is ambiguous at both names. The step of the header's name cures
 /// a.cpp and b.cpp, but c.cpp cannot read it: after its `C`, `::acme::S` is
 /// one name. So that trial is refused, and the step of the other name is
-/// tried alone.
+/// tried alone. Each name has two proposals with the text `acme::`, for two
+/// entities. Equal texts are one candidate (WP-610), so no judgment is of a
+/// text that was judged before.
 fn check_audit() {
     let types = "#pragma once
 namespace legacy { struct S { int v; }; inline int f() { return 1; } }
@@ -339,10 +341,13 @@ using namespace other;
     assert_eq!(field(control, "stop"), "rejected");
     let mut states: Vec<_> = rows(control, "units").iter().map(|u| field(u, "state")).collect();
     states.sort_unstable();
-    assert_eq!(states, ["accepted", "accepted", "refuted", "withdrawn"], "{control:?}");
+    assert_eq!(states, ["accepted", "refuted"], "{control:?}");
     let audits: Vec<_> = stderr.lines().filter(|l| l.starts_with("audited")).collect();
     let after = |steps, judged| format!("audited {steps} step(s) after {judged} judgment(s)");
-    assert_eq!(audits, [after(0, 1), after(2, 2), after(2, 4), after(2, 4)], "{stderr}");
+    assert_eq!(audits, [after(0, 1), after(1, 3), after(1, 3)], "{stderr}");
+    let sites = [("m.cpp", "return ", "f()"), ("u.h", "TYPE ", "S::*")];
+    let texts = [["acme::", "acme::"], ["::acme::", "::acme::"], ["::acme::", "acme::"]];
+    assert_eq!(built::judged_texts(&root, control, sites), texts, "{control:?}");
 }
 
 fn judged(summary: &Value) -> &Value {
