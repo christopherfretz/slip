@@ -2589,6 +2589,8 @@ mod wp511_overloads;
 mod wp513;
 #[path = "migrate_run/wp571_judge.rs"]
 mod wp571_judge;
+#[path = "migrate_run/zz_wp571_round4.rs"]
+mod zz_wp571_round4;
 #[path = "migrate_run/wp571_split.rs"]
 mod wp571_split;
 
