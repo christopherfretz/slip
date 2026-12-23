@@ -2837,19 +2837,19 @@ template <class T> auto g(T t) -> decltype(f(t)) { return f(t); }
     fn net_uses_stream_predicate_for_generic_lambda_g1() {
         let src = r"
 char f(int);
-template <unsigned long N> struct Bq { enum class E { a }; };
+template <unsigned long N> struct Bq { using I = int; };
+int *p;
 void k() {
     auto lam = [](auto t) {
-        using enum Bq<sizeof(sizeof(f(t)))>::E;
-        (void)a;
+        p->Bq<sizeof(sizeof(f(t)))>::I::~I();
     };
     lam(0);
 }
 ";
         parse_and_tables(src, |input| {
             let rules = RuleTable::empty();
-            // With `using enum` lost-form cause disabled, `k()` is determinate on its own
-            // and `f(t)` inside `using enum Bq<sizeof(sizeof(f(t)))>::E` is unreached.
+            // With the lost-form causes disabled, `k()` is determinate on its own and
+            // `f(t)` inside the pseudo-destructor's unkept qualifier is unreached.
             crate::own_spelling::NO_LOST_FORM.with(|c| c.set(true));
             let off = crate::digest(input, &opts(&rules, false));
             let on = crate::digest(input, &opts(&rules, true));
@@ -2863,7 +2863,7 @@ void k() {
             let unacc: Vec<_> = rep.unaccounted().collect();
             assert!(
                 !unacc.is_empty(),
-                "f(t) in using-enum inside generic lambda must be unaccounted"
+                "f(t) in an unkept qualifier inside generic lambda must be unaccounted"
             );
             assert!(
                 unacc.iter().any(|n| n.unit_name.as_deref() == Some("k()") && n.unit_templated),
@@ -3511,14 +3511,13 @@ int g(int x) { return f(x); }
         });
 
         // 2. ReadElsewhere (UnitAlreadyIndeterminate): a templated unit already
-        //    indeterminate via WP-041 (`spelling/using-enum`) accounts for its
-        //    dropped qualifier's expression.
+        //    indeterminate via WP-041 (`spelling/pseudo-destructor-qualifier`)
+        //    accounts for its dropped qualifier's expression.
         let indet_src = r"
 int f(int);
-template <unsigned long N> struct Bq { enum class E { a }; };
-template <class T> void h(T t) {
-    using enum Bq<sizeof(sizeof(f(t)))>::E;
-    (void)a;
+template <unsigned long N> struct Bq { using I = int; };
+template <class T> void h(T t, int *p) {
+    p->Bq<sizeof(sizeof(f(t)))>::I::~I();
 }
 ";
         parse_and_tables(indet_src, |input| {

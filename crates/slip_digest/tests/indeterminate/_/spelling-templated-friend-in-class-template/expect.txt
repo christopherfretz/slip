@@ -1,1 +1,2 @@
 indeterminate S::friend fr(S<type-parameter-0-0>)
+indeterminate S::friend fr(S<type-parameter-0-0>)::<operands>
