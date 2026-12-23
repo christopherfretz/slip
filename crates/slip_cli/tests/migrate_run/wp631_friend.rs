@@ -404,7 +404,7 @@ fn assert_judged(root: &Path, summary: &Value, readers: usize) {
         for file in shard.inputs.unwrap() {
             let bytes = fs::read(Path::new(std::str::from_utf8(&file.path).unwrap())).unwrap();
             let path = String::from_utf8_lossy(&file.path);
-            assert_eq!(file.content, slip_model::hash::content_digest(&bytes), "{path}");
+            assert_eq!(file.content, content_digest(&bytes), "{path}");
         }
     }
 }

@@ -418,8 +418,7 @@ fn the_exits_of_the_right_programs_with_clang() {
     exits("friend-exits-lost", &[lost().into()], None);
 }
 
-/// The first wrong program of each table, with both compilers: the price of
-/// the rule is paid for programs that are wrong.
+/// The first wrong program of each table, with both compilers.
 #[test]
 fn the_exits_of_a_wrong_program_of_each_table() {
     let gcc = oracle::find_subject(&["g++", "g++-14"]);
