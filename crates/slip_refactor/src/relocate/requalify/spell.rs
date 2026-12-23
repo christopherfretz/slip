@@ -1153,6 +1153,7 @@ fn defines_tag(ast: &Ast, id: WrittenRefId) -> bool {
     let name = refs.get(id).range.lo;
     refs.declared(id).is_some_and(|d| {
         matches!(ast.decls.get(d).kind(), DeclKind::CXXRecord | DeclKind::Enum)
+            // Each written redeclaration has its own declaration and row: a guard only.
             && ast.decl_extents.rows_of(d).any(|e| e.name.lo == name && e.body.is_valid())
     })
 }
