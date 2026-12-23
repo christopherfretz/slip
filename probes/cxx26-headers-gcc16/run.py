@@ -5,14 +5,16 @@ One unit per header: `#include <header>` and one small function. The unit is
 parsed and then compared with a copy of itself, so every finding is something
 that Slip cannot decide in the header and no difference.
 
-  run.py --slip SLIP --gcc-prefix PREFIX --work DIR [--gxx G++] [-j N]
-         [--findings N] [HEADER...]
+  run.py --slip SLIP (--gcc-prefix PREFIX | --gcc-install-dir INSTALL) --gxx G++
+         --work DIR [--flags=FLAGS] [-j N] [--findings N] [HEADER...]
 
-PREFIX is the installation of the GCC (what --gcc-toolchain takes). G++ also
-compiles each unit; it is PREFIX/bin/g++ if it is not given. DIR is emptied of
+PREFIX and INSTALL are what clang's --gcc-toolchain and --gcc-install-dir take.
+G++ is the same GCC and also compiles each unit. FLAGS name the standard; they
+are `-std=c++26 -freflection` if they are not given. DIR is emptied of
 the units that are run. The table goes to standard output. The row `(none)` is
 the same unit without an include. The causes are those of the findings that verify
-lists, so a small --findings hides some.
+lists, so a small --findings hides some. Standard error gets the counts, taken
+from the rows of the table.
 """
 import argparse
 import collections
@@ -25,7 +27,6 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-FLAGS = ["-std=c++26", "-freflection"]
 BODY = """namespace llvm::sys { inline int other() { return 7; } }
 int main() { return llvm::sys::other(); }
 """
@@ -33,14 +34,27 @@ NONE = "(none)"
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--slip", required=True, type=os.path.abspath)
-ap.add_argument("--gcc-prefix", required=True, type=os.path.abspath)
+where = ap.add_mutually_exclusive_group(required=True)
+where.add_argument("--gcc-prefix", type=os.path.abspath)
+where.add_argument("--gcc-install-dir", type=os.path.abspath)
+ap.add_argument("--gxx", required=True)
 ap.add_argument("--work", required=True, type=os.path.abspath)
-ap.add_argument("--gxx")
+ap.add_argument("--flags", default="-std=c++26 -freflection")
 ap.add_argument("-j", type=int, default=2)
 ap.add_argument("--findings", type=int, default=1_000_000, help="limit of the findings listed")
 ap.add_argument("headers", nargs="*")
 a = ap.parse_args()
-gxx = a.gxx or f"{a.gcc_prefix}/bin/g++"
+FLAGS = a.flags.split()
+if a.gcc_prefix:
+    SELECT = f"--gcc-toolchain={a.gcc_prefix}"
+    versions = [d for d in pathlib.Path(a.gcc_prefix, "include/c++").iterdir() if d.is_dir()]
+    if len(versions) != 1:
+        sys.exit(f"not one version below {a.gcc_prefix}/include/c++")
+    HEADERS = versions[0]
+else:
+    SELECT = f"--gcc-install-dir={a.gcc_install_dir}"
+    install = pathlib.Path(a.gcc_install_dir)
+    HEADERS = install.parents[3] / "include/c++" / install.name
 env = {k: v for k, v in os.environ.items() if not k.startswith("KILN_")}
 
 
@@ -49,10 +63,7 @@ def run(command, cwd):
 
 
 def names():
-    found = [d for d in pathlib.Path(a.gcc_prefix, "include/c++").iterdir() if d.is_dir()]
-    if len(found) != 1:
-        sys.exit(f"not one version below {a.gcc_prefix}/include/c++")
-    files = (p.name for p in found[0].iterdir() if p.is_file())
+    files = (p.name for p in HEADERS.iterdir() if p.is_file())
     return [NONE, *sorted(n for n in files if "." not in n or n.endswith(".h"))]
 
 
@@ -69,10 +80,10 @@ def one(header):
     main = root / "src/m.cpp"
     main.write_text(("" if header == NONE else f"#include <{header}>\n") + BODY)
     shutil.copytree(root / "src", root / "same")
-    line = ["clang++-19", f"--gcc-toolchain={a.gcc_prefix}", *FLAGS, "-w", "-c", str(main)]
+    line = ["clang++-19", SELECT, *FLAGS, "-w", "-c", str(main)]
     entry = {"directory": str(root / "src"), "file": str(main), "arguments": line}
     (root / "cdb.json").write_text(json.dumps([entry]))
-    accepted = run([gxx, *FLAGS, "-w", "-fsyntax-only", str(main)], root).returncode == 0
+    accepted = run([a.gxx, *FLAGS, "-w", "-fsyntax-only", str(main)], root).returncode == 0
     row = [header, "accepts" if accepted else "refuses"]
     parsed = run([a.slip, "parse", "-j", "1", "--db", "cdb.json", "--store", "store"], root)
     if parsed.returncode:
@@ -95,5 +106,17 @@ with ThreadPoolExecutor(a.j) as pool:
 print("header", "g++", "verdict", "causes", sep="\t")
 for row in rows:
     print(*row, sep="\t")
-for (verdict, causes), n in collections.Counter((r[2], r[3]) for r in rows).most_common():
-    print(n, verdict, causes, sep="\t", file=sys.stderr)
+
+
+def count(title, items):
+    print(title, file=sys.stderr)
+    for item, n in sorted(collections.Counter(items).items(), key=lambda x: (-x[1], x[0])):
+        print(f"  {n:3} {item}", file=sys.stderr)
+
+
+undecided = [r[3].split("; ") for r in rows if r[2] == "not_verified"]
+count("verdicts:", (r[2] for r in rows))
+count("g++:", (r[1] for r in rows))
+count("rows with the cause:", (c for causes in undecided for c in causes))
+count("rows with no other cause:", (causes[0] for causes in undecided if len(causes) == 1))
+count("rows with exactly these causes:", ("; ".join(causes) for causes in undecided))

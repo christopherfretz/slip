@@ -1,0 +1,128 @@
+header	g++	verdict	causes
+(none)	accepts	verified	
+algorithm	accepts	not_verified	unsupported TypeView/VariableArray
+any	accepts	verified	
+array	accepts	not_verified	unsupported TypeView/VariableArray
+atomic	accepts	not_verified	unaccounted substitution/unaccounted
+barrier	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+bit	accepts	verified	
+bitset	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray
+cassert	accepts	verified	
+ccomplex	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+cctype	accepts	verified	
+cerrno	accepts	verified	
+cfenv	accepts	verified	
+cfloat	accepts	verified	
+charconv	accepts	verified	
+chrono	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+cinttypes	accepts	verified	
+ciso646	accepts	verified	
+climits	accepts	verified	
+clocale	accepts	verified	
+cmath	accepts	not_verified	unsupported TypeView/VariableArray
+codecvt	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray
+compare	accepts	verified	
+complex	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+complex.h	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+concepts	accepts	verified	
+condition_variable	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+contracts	accepts	verified	
+coroutine	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+csetjmp	accepts	verified	
+csignal	accepts	verified	
+cstdalign	accepts	verified	
+cstdarg	accepts	verified	
+cstdbool	accepts	verified	
+cstddef	accepts	verified	
+cstdint	accepts	verified	
+cstdio	accepts	verified	
+cstdlib	accepts	verified	
+cstring	accepts	verified	
+ctgmath	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+ctime	accepts	verified	
+cuchar	accepts	verified	
+cwchar	accepts	verified	
+cwctype	accepts	verified	
+cxxabi.h	accepts	verified	
+debugging	accepts	verified	
+deque	accepts	not_verified	unsupported TypeView/VariableArray
+exception	accepts	verified	
+execution	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+expected	accepts	not_verified	unsupported TypeView/VariableArray
+fenv.h	accepts	verified	
+filesystem	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+flat_map	accepts	not_verified	unaccounted operands/unclaimed-name; unaccounted spelling/decltype; unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; undeclared_local; unsupported TypeView/VariableArray
+flat_set	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray
+format	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+forward_list	accepts	not_verified	unsupported TypeView/VariableArray
+fstream	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+functional	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray
+future	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+generator	accepts	not_verified	unaccounted operands/unclaimed-name; unaccounted spelling/decltype; unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; undeclared_local; unsupported TypeView/VariableArray
+initializer_list	accepts	verified	
+inplace_vector	accepts	verified	
+iomanip	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+ios	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+iosfwd	accepts	verified	
+iostream	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+istream	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+iterator	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+latch	accepts	not_verified	unaccounted substitution/unaccounted
+limits	accepts	verified	
+list	accepts	not_verified	unsupported TypeView/VariableArray
+locale	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+map	accepts	not_verified	unsupported TypeView/VariableArray
+math.h	accepts	not_verified	unsupported TypeView/VariableArray
+mdspan	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray; unsupported kiln/var-template-ctad-undeduced
+memory	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+memory_resource	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+meta	accepts	verified	
+mutex	accepts	not_verified	unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+new	accepts	verified	
+numbers	accepts	verified	
+numeric	accepts	not_verified	unsupported TypeView/VariableArray
+optional	accepts	not_verified	unsupported TypeView/VariableArray
+ostream	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+print	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+queue	accepts	not_verified	unaccounted operands/unclaimed-name; unaccounted spelling/decltype; unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; undeclared_local; unsupported TypeView/VariableArray
+random	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+ranges	accepts	not_verified	unaccounted operands/unclaimed-name; unaccounted spelling/decltype; unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; undeclared_local; unsupported TypeView/VariableArray
+ratio	accepts	verified	
+regex	accepts	not_verified	unaccounted operands/unclaimed-name; unaccounted spelling/decltype; unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; undeclared_local; unsupported TypeView/VariableArray
+scoped_allocator	accepts	not_verified	unsupported TypeView/VariableArray
+semaphore	accepts	not_verified	unaccounted substitution/unaccounted; unaccounted substitution/unkeyed
+set	accepts	not_verified	unsupported TypeView/VariableArray
+shared_mutex	accepts	not_verified	unaccounted substitution/unaccounted; unaccounted substitution/unkeyed
+simd	accepts	verified	
+source_location	accepts	verified	
+span	accepts	not_verified	unsupported TypeView/VariableArray
+spanstream	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+sstream	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+stack	accepts	not_verified	unaccounted operands/unclaimed-name; unaccounted spelling/decltype; unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; undeclared_local; unsupported TypeView/VariableArray
+stacktrace	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+stdatomic.h	accepts	not_verified	unaccounted substitution/unaccounted
+stdbit.h	accepts	verified	
+stdckdint.h	accepts	verified	
+stdexcept	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray
+stdfloat	accepts	verified	
+stdlib.h	accepts	verified	
+stop_token	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+streambuf	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+string	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray
+string_view	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray
+syncstream	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+system_error	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+text_encoding	accepts	verified	
+tgmath.h	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+thread	accepts	not_verified	unaccounted substitution/no-account; unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed; unsupported TypeView/VariableArray
+tuple	accepts	not_verified	unsupported TypeView/VariableArray
+type_traits	accepts	verified	
+typeindex	accepts	verified	
+typeinfo	accepts	verified	
+unordered_map	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray
+unordered_set	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray
+utility	accepts	verified	
+valarray	accepts	not_verified	unsupported TypeView/VariableArray
+variant	accepts	not_verified	unsupported TypeView/VariableArray
+vector	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unsupported TypeView/VariableArray
+version	accepts	verified	

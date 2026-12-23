@@ -1,0 +1,115 @@
+header	g++	verdict	causes
+(none)	accepts	verified	
+algorithm	accepts	verified	
+any	accepts	verified	
+array	accepts	verified	
+atomic	accepts	verified	
+barrier	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+bit	accepts	verified	
+bitset	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+cassert	accepts	verified	
+ccomplex	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+cctype	accepts	verified	
+cerrno	accepts	verified	
+cfenv	accepts	verified	
+cfloat	accepts	verified	
+charconv	accepts	verified	
+chrono	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed
+cinttypes	accepts	verified	
+ciso646	accepts	verified	
+climits	accepts	verified	
+clocale	accepts	verified	
+cmath	accepts	verified	
+codecvt	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+compare	accepts	verified	
+complex	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+complex.h	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+concepts	accepts	verified	
+condition_variable	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed
+coroutine	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+csetjmp	accepts	verified	
+csignal	accepts	verified	
+cstdalign	accepts	verified	
+cstdarg	accepts	verified	
+cstdbool	accepts	verified	
+cstddef	accepts	verified	
+cstdint	accepts	verified	
+cstdio	accepts	verified	
+cstdlib	accepts	verified	
+cstring	accepts	verified	
+ctgmath	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+ctime	accepts	verified	
+cuchar	accepts	verified	
+cwchar	accepts	verified	
+cwctype	accepts	verified	
+cxxabi.h	accepts	verified	
+deque	accepts	verified	
+exception	accepts	verified	
+execution	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+expected	accepts	verified	
+fenv.h	accepts	verified	
+filesystem	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed
+format	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed
+forward_list	accepts	verified	
+fstream	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+functional	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+future	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed
+initializer_list	accepts	verified	
+iomanip	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+ios	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+iosfwd	accepts	verified	
+iostream	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+istream	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+iterator	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+latch	accepts	verified	
+limits	accepts	verified	
+list	accepts	verified	
+locale	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+map	accepts	not_verified	unaccounted substitution/unaccounted
+math.h	accepts	verified	
+memory	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+memory_resource	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed
+mutex	accepts	not_verified	unaccounted substitution/unaccounted; unaccounted substitution/unkeyed
+new	accepts	verified	
+numbers	accepts	verified	
+numeric	accepts	verified	
+optional	accepts	verified	
+ostream	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+queue	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+random	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+ranges	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+ratio	accepts	verified	
+regex	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+scoped_allocator	accepts	verified	
+semaphore	accepts	not_verified	unaccounted substitution/unaccounted; unaccounted substitution/unkeyed
+set	accepts	not_verified	unaccounted substitution/unaccounted
+shared_mutex	accepts	not_verified	unaccounted substitution/unaccounted; unaccounted substitution/unkeyed
+source_location	accepts	verified	
+span	accepts	verified	
+spanstream	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+sstream	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+stack	accepts	verified	
+stacktrace	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+stdatomic.h	accepts	verified	
+stdexcept	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+stdfloat	accepts	verified	
+stdlib.h	accepts	verified	
+stop_token	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed
+streambuf	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+string	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+string_view	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+syncstream	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+system_error	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+tgmath.h	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+thread	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted; unaccounted substitution/unkeyed
+tuple	accepts	verified	
+type_traits	accepts	verified	
+typeindex	accepts	verified	
+typeinfo	accepts	verified	
+unordered_map	accepts	not_verified	unaccounted substitution/unaccounted
+unordered_set	accepts	not_verified	unaccounted substitution/unaccounted
+utility	accepts	verified	
+valarray	accepts	verified	
+variant	accepts	verified	
+vector	accepts	not_verified	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+version	accepts	verified	
