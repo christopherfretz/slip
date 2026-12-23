@@ -6295,3 +6295,6 @@ mod wp540;
 
 #[path = "verify_job/wp526.rs"]
 mod wp526;
+
+#[path = "verify_job/zz_wp526_unlisted.rs"]
+mod zz_wp526_unlisted;

@@ -3608,3 +3608,6 @@ fn wp496_patch_failure_preserves_the_last_round() {
 
 #[path = "migrate_run/wp526.rs"]
 mod wp526;
+
+#[path = "migrate_run/zz_wp526_witnessed.rs"]
+mod zz_wp526_witnessed;
