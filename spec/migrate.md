@@ -3046,6 +3046,42 @@ WP-252), since a new leading `::` can continue the nested-name of the type
 before it (`Expected<T> ::ns::f()`); the gate contains any other image that
 does not parse.
 
+### 8.4 Changed stringized arguments (WP-628)
+
+An edit inside a macro argument that the macro also stringizes changes the
+literal. Verify accepts it where the literal is used as a pointer
+(`verify.md` §4 step 2r), so a program that reads the text can give another
+value. The run publishes such an image and names the strings. It never holds
+or refuses an edit for this reason.
+
+- The end of the console output has the `note:` lines of `slip verify`
+  (`verify.md` §7.1), at most 100, then `<n> more`, once per run.
+- `summary.json` has `strings` in the shape of the verify report, always
+  present, with every entry in `listed`. A run that changed no string or
+  published nothing has `"changed": 0`.
+- The end line ends with `, strings changed <n>` when `<n>` is not 0.
+- The store has `strings.json`, `{ "overlay", "strings" }`: the published
+  image, `null` for none, and the same object. Every run that ends without
+  an error replaces it, so it speaks for that run alone.
+
+`changed` and `<n>` count declarations that have a changed literal, not
+literals: two literals in one function are one, and a function template and
+its instance are two. `markers` counts the literals.
+
+The strings are those of the published bytes. Each verify pass of a round, a
+judge pass, a ladder, a gate or a replay records its report's strings under
+the id of the overlay it read, and the run looks up the id it publishes. If
+no pass read that image, the run says so instead: `"unread": true`, a `note:`
+line and `, strings changed unknown`. No path of the driver does this.
+
+**Known limit.** When the declaration around the argument has an
+indeterminate digest, verify notes no string for it, and the run names none:
+
+    int main() { struct Q *p = nullptr; return EX(detail::f(S{})) - 1 + (p != nullptr); }
+
+The literal changes and the run says nothing about it. The same holds for an
+argument inside `decltype` in a declared type.
+
 ## 9. Map-phase block dispositions and renames (M1–M6)
 
 Under a folded `BasisRoot` (`§5`), `slip_refactor::relocate::blocks::plan_blocks`

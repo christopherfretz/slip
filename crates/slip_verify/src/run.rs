@@ -49,6 +49,7 @@ use crate::spelling::{Fold, Outcome};
 pub mod acceptance;
 mod created;
 pub mod migration;
+pub mod strings;
 
 /// The report's format name (§7.1).
 const REPORT: &str = "slip.verify.v1";
@@ -4313,26 +4314,7 @@ impl Report {
     /// (`changed`), total markers (`markers`), and the first [`TEXT_MAX`]
     /// entries in the report's order.
     fn strings_json(&self) -> Value {
-        let listed = self
-            .sorted_strings()
-            .into_iter()
-            .take(TEXT_MAX)
-            .map(|(k, g)| {
-                obj(vec![
-                    ("key", digest(k)),
-                    ("name", Value::Str(g.name.clone())),
-                    ("file", bytes(&g.file)),
-                    ("count", uv(g.count)),
-                    ("observers", uv(g.observers)),
-                    ("first", bytes(&g.first)),
-                ])
-            })
-            .collect();
-        obj(vec![
-            ("changed", uv(self.strings.len() as u64)),
-            ("markers", uv(self.string_markers())),
-            ("listed", Value::Array(listed)),
-        ])
+        self.string_notes().json_up_to(TEXT_MAX)
     }
 
     /// §9.4 `agreement`.
@@ -4950,23 +4932,7 @@ impl Report {
     /// WP-188), when the run has a string note: one per key, at most
     /// [`TEXT_MAX`], then how many more.
     fn strings_text(&self, out: &mut String) {
-        let strings = self.sorted_strings();
-        for (_, g) in strings.iter().take(TEXT_MAX) {
-            let _ = writeln!(
-                out,
-                "note: stringised argument changed {} {} ({})",
-                path(&g.file),
-                text(&g.name),
-                g.count,
-            );
-        }
-        if strings.len() > TEXT_MAX {
-            let _ = writeln!(
-                out,
-                "note: stringised argument changed: {} more",
-                strings.len() - TEXT_MAX
-            );
-        }
+        out.push_str(&self.string_notes().lines());
     }
 
     /// The lines of §9.4, when the run has rules.

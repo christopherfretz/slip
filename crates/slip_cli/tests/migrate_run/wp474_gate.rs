@@ -295,6 +295,9 @@ fn published_remainder(root: &Path, summary: &Value, expected: &str) {
     }
     let after = read(last);
     assert_eq!(count(&after, "verify.relaxed.strings"), 0);
+    // The run names the strings of the image it publishes, not of the
+    // images before the rollback (WP-628).
+    assert_eq!(summary.get("strings").and_then(|s| get_u64(s, "changed")), Some(0));
     assert_eq!(count(&after, "verify.outcome.refused.r2"), 0);
     assert!(after.by_outcome.unwrap().waived.iter().any(|row| {
         row.kind == "operands" && row.cause == "kiln/spec-row-miss" && row.keys == 1
