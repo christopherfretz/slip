@@ -2,7 +2,7 @@
 //! accepted whole, or none. It never pins.
 use super::wp438_judge::run_with_options;
 use super::wp463_ladders::{report, rows};
-use super::wp571_split::{OPEN, Run, USER, migrate, programs};
+use super::wp571_split::{LADDERS, OPEN, Run, USER, migrate, programs};
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control"];
@@ -279,7 +279,7 @@ fn stopped_by_verify_alone(run: &Run, name: &str) {
 /// `g` calls an operator through a directive, in the bound of a
 /// variable-length array. The digest does not support that type, so verify
 /// cannot decide `g`.
-fn bound(name: &str, hidden: &str) -> Run {
+fn bound(name: &str, hidden: &str, mode: &str) -> Run {
     let header = "enum U { u0, u1 };
 namespace legacy { namespace sys {
 inline int operator+(U, U) { return 7; }
@@ -294,7 +294,7 @@ int g() {{ using namespace sys; return sizeof(char[u0 + u0 + 1]) == 8 ? 7 : 50; 
 int main() {{ return legacy::w::g(); }}
 "
     );
-    let options = ["--judged-control", "--from", "legacy::sys", "--to", "legacy::msys"];
+    let options = [mode, "--from", "legacy::sys", "--to", "legacy::msys"];
     migrate(&format!("wp584-bound-{name}"), &main, &[("a.h", header)], "", &options, None)
 }
 
@@ -312,14 +312,16 @@ fn undecided(run: &Run, name: &str) {
 /// `w::msys`, so the operator is lost: 7 before the move and 50 after it.
 #[test]
 fn wp584_a_changed_answer_that_verify_cannot_decide_is_not_published() {
-    undecided(&bound("wrong", "namespace msys { }"), "wrong");
+    undecided(&bound("wrong", "namespace msys { }", JUDGED[0]), "wrong");
 }
 
 /// A STATED LIMIT, not wanted behaviour, and the price of the rule above.
 /// Without `w::msys` the image is right, and the reader is undecided too.
+/// The ladder loop has the same gate, and finds nothing else to repair.
 #[test]
 fn wp584_limit_a_right_image_that_verify_cannot_decide_is_not_published() {
-    undecided(&bound("right", ""), "right");
+    undecided(&bound("right", "", JUDGED[0]), "right");
+    bound("right-ladders", "", LADDERS[0]).withheld("right-ladders");
 }
 
 const UNRELATED: &str = "namespace legacy { int unrelated() { return 0; } }\n";

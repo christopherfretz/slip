@@ -4,7 +4,6 @@ use super::*;
 use crate::migrate_run::{UnitTrack, issues};
 use crate::verify_diagnostics::Evidence;
 use slip_model::Phase;
-use slip_verify::run::Report;
 use slip_verify::run::migration::{CandidateReading, MigrationVerdict};
 
 type Requests = BTreeMap<Site, BTreeMap<protocol::Digest, protocol::Readers>>;
@@ -26,19 +25,6 @@ pub(super) struct Measured {
     /// The readers of tier `unverified`, with their reasons, and whether
     /// verify accepts them all the same.
     unverified: Vec<(Digest, String, bool)>,
-}
-
-/// The readers of this comparison that verify accepts neither strictly nor
-/// by outcome. A reader that saw no changed file is none of them.
-///
-/// The ordinary gate rejects only what is certainly wrong, and counts the
-/// rest as `unverified`. The control has judged this very image, so there
-/// is no rest: both a reader's answer and the publication read this set.
-fn unproved(report: &Report, checked: &MigrationReport) -> BTreeSet<Digest> {
-    let proved: BTreeSet<_> =
-        report.accepting_observers().into_iter().chain(report.verified_by_outcome()).collect();
-    let changed = checked.observers.iter().filter(|o| o.tier != MigrationTier::Unchanged);
-    changed.map(|o| o.observer).filter(|id| !proved.contains(id)).collect()
 }
 
 fn reasons(o: &MigrationVerdict) -> String {
@@ -191,9 +177,9 @@ impl Engine<'_, '_> {
         };
         let mut judged = self.p.judge(&basis, self.context, &self.movers, &compared, verdict);
         let (mut requests, mut rows) = (Requests::new(), Rows::default());
-        let unproved = unproved(&report, &checked);
+        self.driver.record(overlay_id, judged.publishes());
         let mut readers = self.answers(&compared, &judged, &mut requests, &mut rows);
-        self.reject_unproved(&compared, &unproved, &mut readers, &mut rows)?;
+        self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
         // The search drops a reader that it did not ask for. The gate folds
         // every reader and holds back the image; say which one it was.
         let asked = |id: &Digest| selected.iter().any(|o| o.id == *id);
@@ -212,10 +198,12 @@ impl Engine<'_, '_> {
             self.p.blame.push(judged.blame.json(round, &overlay_id, &checked, &report));
             self.p.flush(self.basis, round, &self.counts, None)?;
         }
-        let publishes = only.is_none() && unproved.is_empty() && judged.publishes();
+        let publishes = only.is_none() && judged.publishes();
         let unverified = checked.observers.iter().filter(|o| o.tier == MigrationTier::Unverified);
-        let unverified =
-            unverified.map(|o| (o.observer, reasons(o), !unproved.contains(&o.observer))).collect();
+        let unaccepted = &judged.verdict.unaccepted;
+        let unverified = unverified
+            .map(|o| (o.observer, reasons(o), !unaccepted.contains(&o.observer)))
+            .collect();
         let evidence = Measured {
             frame: Frame::capture(self.p),
             failures: judged.blame.failures.into_keys().collect(),
@@ -353,15 +341,17 @@ impl Engine<'_, '_> {
     }
 
     /// Reject the readers that every rule above lets pass and verify does
-    /// not accept. No row of theirs has a site.
-    fn reject_unproved(
+    /// not accept: `Judged::publishes` says no because of them. The ordinary
+    /// gate counts them as `unverified`. No row of theirs has a site.
+    fn reject_unaccepted(
         &mut self,
         image: &gate::Compared<'_>,
-        unproved: &BTreeSet<Digest>,
+        verdict: &publication::Verdict,
         answers: &mut Answers,
         rows: &mut Rows,
     ) -> Result<()> {
-        for o in image.checked.observers.iter().filter(|o| unproved.contains(&o.observer)) {
+        let unaccepted = &verdict.unaccepted;
+        for o in image.checked.observers.iter().filter(|o| unaccepted.contains(&o.observer)) {
             let id = o.observer;
             let Some(reader) = answers.get_mut(&id.0).filter(|r| r.accepted) else { continue };
             reader.accepted = false;
