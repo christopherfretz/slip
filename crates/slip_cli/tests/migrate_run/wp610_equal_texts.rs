@@ -58,7 +58,7 @@ fn run(name: &str, standard: &str, header: &str, units: [&str; 3], engine: bool)
 }
 
 /// The names that stay because a judgment pinned them.
-fn pinned(run: &Run) -> Vec<&str> {
+pub(super) fn pinned(run: &Run) -> Vec<&str> {
     let census = run.summary.get("stayer_census").unwrap();
     let pins = rows(census, "rows").iter().filter(|row| get_str(row, "rule") == Some("S6:pin"));
     pins.map(|row| get_str(row, "name").unwrap()).collect()

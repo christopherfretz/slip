@@ -117,33 +117,72 @@ fn wp584_steps_that_fit_take_one_question() {
 fn with_engine<R>(
     tracks: &[UnitTrack],
     movers: &[Digest],
-    mut p: Projection,
+    p: Projection,
     test: impl FnOnce(&mut Engine<'_, '_>) -> R,
 ) -> R {
     let fold = fold_with_movers(movers);
     with_basis("wp584-engine", |basis| {
-        test(&mut Engine {
-            p: &mut p,
-            basis: &Basis { tracks, fold: &fold, ..*basis },
-            offers: &Offers::default(),
-            context: Context {
-                table: &Physical::default(),
-                rule: &MigrateRule::parse("legacy", "acme").unwrap(),
-            },
-            declare: &|_, _| panic!("no image is built"),
-            driver: &mut Driver::default(),
-            err: &mut Vec::new(),
-            movers: movers.iter().copied().collect(),
-            counts: Counts::default(),
-            judges: 0,
-            steps: BTreeMap::new(),
-            written: BTreeSet::new(),
-            inputs: BTreeMap::new(),
-            unavailable: BTreeMap::new(),
-            stopped: BTreeMap::new(),
-            outside: BTreeSet::new(),
-        })
+        let basis = Basis { tracks, fold: &fold, ..*basis };
+        with_engine_over(&basis, movers, p, &|_, _| panic!("no image is built"), test)
     })
+}
+
+fn with_engine_over<R>(
+    basis: &Basis<'_>,
+    movers: &[Digest],
+    mut p: Projection,
+    declare: &Declare<'_>,
+    test: impl FnOnce(&mut Engine<'_, '_>) -> R,
+) -> R {
+    test(&mut Engine {
+        p: &mut p,
+        basis,
+        offers: &Offers::default(),
+        context: Context {
+            table: &Physical::default(),
+            rule: &MigrateRule::parse("legacy", "acme").unwrap(),
+        },
+        declare,
+        driver: &mut Driver::default(),
+        err: &mut Vec::new(),
+        movers: movers.iter().copied().collect(),
+        counts: Counts::default(),
+        judges: 0,
+        budget: 0,
+        steps: BTreeMap::new(),
+        written: BTreeSet::new(),
+        inputs: BTreeMap::new(),
+        unavailable: BTreeMap::new(),
+        stopped: BTreeMap::new(),
+        outside: BTreeSet::new(),
+    })
+}
+
+/// WP-636. Two images with the same text are two images if other units stay
+/// in them, so an answer for one is none for the other.
+#[test]
+fn wp636_two_staying_sets_with_one_text_have_two_ids() {
+    let units = [Digest([1; 32]), Digest([2; 32])];
+    let empty = |basis: &Basis<'_>| EditSet { files: vec![], ..basis.ordinary.clone() };
+    let fold = fold_with_movers(&units);
+    let ids = with_basis("wp636-ids", |basis| {
+        let ordinary = empty(basis);
+        let basis = Basis { fold: &fold, ordinary: &ordinary, ..*basis };
+        units.map(|unit| {
+            let mut p = projection();
+            p.pins.insert(unit);
+            let kept = |applied: &BTreeSet<Digest>, _: &BTreeSet<Digest>| {
+                let kept = applied.iter().copied().collect();
+                Ok(Declared::none().with_kept(kept).unwrap())
+            };
+            with_engine_over(&basis, &units, p, &kept, |engine| {
+                engine.prepare(Some(ENTITY)).unwrap().map_err(|e| e.why).unwrap().id
+            })
+        })
+    });
+    assert_eq!((ids[0].plan, ids[0].overlay), (ids[1].plan, ids[1].overlay));
+    assert_ne!(ids[0].declared, ids[1].declared);
+    assert_ne!(ids[0], ids[1]);
 }
 
 fn paths(files: &[&str]) -> BTreeSet<Vec<u8>> {
@@ -316,6 +355,7 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
     Measured {
         frame: Frame::capture(p),
         failures: failures.iter().cloned().collect(),
+        units: BTreeMap::new(),
         requests: requests.iter().map(|at| (at.clone(), rows.clone())).collect(),
         rows: compare::Rows::default(),
         verdict: publication::Verdict::default(),

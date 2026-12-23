@@ -15,6 +15,8 @@ pub(super) type Answers = BTreeMap<protocol::Digest, protocol::Reader>;
 pub(super) struct Measured {
     pub frame: Frame,
     pub failures: BTreeSet<Site>,
+    /// The moving units that a rejection names without a site, and why.
+    pub units: BTreeMap<Digest, &'static str>,
     /// The rows of each rejected reader that name a site.
     pub requests: Requests,
     pub rows: Rows,
@@ -225,6 +227,7 @@ impl Engine<'_, '_> {
         let evidence = Measured {
             frame: Frame::capture(self.p),
             failures: judged.blame.failures.into_keys().collect(),
+            units: judged.blame.units,
             requests,
             rows,
             refutations: judged.blame.refutations,

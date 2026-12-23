@@ -3,7 +3,9 @@
 //! Nothing that a rejected trial selected reaches the next proposal.
 //!
 //! The run ends with an image that one comparison accepted whole, or with
-//! none. It never pins, and it never falls back to the ladder loop.
+//! none. A search never pins, and it never falls back to the ladder loop. If
+//! it ends in a rejection that names moving units, those stay, and the next
+//! search starts from a new plan (`stay`).
 use super::*;
 use crate::migrate_run::protocol;
 use protocol::{Delta, Unit};
@@ -14,6 +16,7 @@ mod compare;
 mod prepare;
 mod proposals;
 mod rows;
+mod stay;
 use compare::Measured;
 use image::{Declare, Refused};
 use prepare::Prepared;
@@ -122,6 +125,8 @@ struct Engine<'a, 'b> {
     movers: BTreeSet<Digest>,
     counts: Counts,
     judges: u64,
+    /// What the searches before this one left of `--judge-rounds`.
+    budget: u64,
     /// The site and rung of every step offered so far.
     steps: BTreeMap<Delta, (Site, Rung)>,
     /// Every file that some image changed.
@@ -191,7 +196,7 @@ impl protocol::Driver for Engine<'_, '_> {
 impl Engine<'_, '_> {
     fn search(&mut self, first: Prepared) -> Result<protocol::Outcome<Prepared, Measured>> {
         let readers = self.basis.selected.iter().map(|o| o.id.0).collect();
-        let result = protocol::run(self, first, readers, self.basis.args.judge_rounds)?;
+        let result = protocol::run(self, first, readers, self.budget)?;
         #[cfg(test)]
         result.control.iter().try_for_each(|c| self.audit(c))?;
         Ok(result)
@@ -199,24 +204,29 @@ impl Engine<'_, '_> {
 }
 
 // The caller plans again as often as it is asked to, and a search starts
-// afresh with each plan. The return type leaves no way to ask.
+// afresh with each plan. Each time more units stay, so that ends.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
     mut p: Projection,
     basis: &Basis<'_>,
-    first_id: Digest,
+    (first_id, basis_id): (Digest, Digest),
     offers: &Offers,
     plan: &FoldOutput,
     context: Context<'_>,
     declare: &Declare<'_>,
     driver: &mut Driver,
     err: &mut dyn Write,
-) -> Result<Box<ResultOfPass>> {
+) -> Result<Outcome> {
     let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
     let owned = movers.iter().chain(&plan.stayer_units).copied().collect();
     let complete = complete_map(basis, driver, err)?;
+    let mut counts = std::mem::take(&mut p.trace.counts);
+    counts.joined = p.ladders.sites.len() as u64;
+    let judged = p.trace.judges;
     let mut engine = Engine {
-        counts: Counts { joined: p.ladders.sites.len() as u64, ..Counts::default() },
+        counts,
+        judges: judged,
+        budget: basis.args.judge_rounds.saturating_sub(judged),
         p: &mut p,
         basis,
         offers,
@@ -225,7 +235,6 @@ pub(super) fn run(
         driver,
         err,
         movers,
-        judges: 0,
         steps: BTreeMap::new(),
         written: BTreeSet::new(),
         inputs: BTreeMap::new(),
@@ -242,7 +251,13 @@ pub(super) fn run(
         Ok(first) => Ok(engine.search(first)?),
         Err(why) => Err(why),
     };
-    let Engine { counts, judges, outside, unavailable, steps, stopped, .. } = engine;
+    let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;
+    if let Ok(result) = &searched
+        && judges < basis.args.judge_rounds
+        && let Some(round) = p.stay(result, &movers, context.table, basis.tracks)
+    {
+        return Ok(p.plan_again(basis.round, basis_id, round, counts, judges));
+    }
     let (mut winner, mut held, mut gate) = (None, BTreeMap::new(), None);
     let mut refutations = Vec::new();
     let mut trace;
@@ -302,13 +317,16 @@ pub(super) fn run(
             stop
         }
     };
+    if let Value::Object(fields) = &mut trace {
+        fields.push(("stays".into(), Value::Array(std::mem::take(&mut p.trace.stays))));
+    }
     let gate = (gate, refutations);
     let mut pass =
         p.finish(winner, stop, counts, None, gate, context.table, &owned, held, judges, 1);
     if let Value::Object(fields) = &mut pass.report {
         fields.push(("judged_control".into(), trace));
     }
-    Ok(Box::new(pass))
+    Ok(Outcome::Done(Box::new(pass)))
 }
 
 /// Name the readers that kept the image from being published.
@@ -322,6 +340,11 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value) {
     let _ = writeln!(out, "judged control: {}, {judgments} judgment(s)", field(control, "stop"));
     if control.get("why").is_some() {
         let _ = writeln!(out, "no image: {}", field(control, "why"));
+    }
+    for stay in rows(control, "stays") {
+        for unit in rows(&stay, "units") {
+            let _ = writeln!(out, "stays {}: {}", field(&unit, "name"), field(&unit, "reason"));
+        }
     }
     let Some(why) = control.get("unpublished") else { return };
     for reader in rows(why, "readers") {
