@@ -109,6 +109,8 @@ mod wp291;
 mod wp489;
 #[path = "verify_wrong_images/wp492.rs"]
 mod wp492;
+#[path = "verify_wrong_images/zz_block_scope_names.rs"]
+mod zz_block_scope_names;
 
 use std::fmt::Write as _;
 use std::io::Read;

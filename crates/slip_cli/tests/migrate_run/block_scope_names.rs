@@ -4,7 +4,7 @@
 use super::wp329_retained_spelling::verify;
 use super::*;
 
-const LL: [&str; 2] = ["llvm::sys", "llvm::msys"];
+pub(super) const LL: [&str; 2] = ["llvm::sys", "llvm::msys"];
 const MODES: [bool; 2] = [false, true];
 
 /// `f` moves from `llvm::sys`; `llvm::w` holds another `msys::f`.
@@ -16,7 +16,7 @@ fn beside_another(function: &str, call: &str) -> String {
     )
 }
 
-struct Ran {
+pub(super) struct Ran {
     root: case_scratch::Scratch,
     summary: Value,
 }
@@ -48,7 +48,7 @@ fn value(root: &Path, files: &[(&str, &str)], image: bool) -> i32 {
 }
 
 /// One migration of `files`. Its image, if there is one, returns 7 too.
-fn run(
+pub(super) fn run(
     tag: &str,
     names: [&str; 2],
     files: &[(&str, &str)],
@@ -100,6 +100,9 @@ fn run_to(
     ] {
         args.extend([OsString::from(flag), path.into()]);
     }
+    if files.iter().any(|f| f.0 == "dep.h" && f.1.contains("namespace llvm")) {
+        args.extend(["--readonly".into(), root.join("dep").into()]);
+    }
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag} {mode}: {out}\n{err}");
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
@@ -111,7 +114,7 @@ fn run_to(
 }
 
 impl Ran {
-    fn published(&self) -> bool {
+    pub(super) fn published(&self) -> bool {
         self.summary.get("overlay") != Some(&Value::Null)
     }
 
@@ -127,7 +130,7 @@ impl Ran {
     }
 
     /// `name`'s text in the run's image.
-    fn image(&self, name: &str) -> String {
+    pub(super) fn image(&self, name: &str) -> String {
         let store = Store::open(&self.root.join("store"), Access::Shared).unwrap();
         let overlay = Overlay::from_bytes(&self.overlay().1).unwrap();
         let path = place(&self.root, name);
@@ -165,7 +168,7 @@ impl Ran {
     }
 
     /// Nothing moved: there is no image, or it is the program as it was.
-    fn assert_unmoved(&self, files: &[(&str, &str)], tag: &str) {
+    pub(super) fn assert_unmoved(&self, files: &[(&str, &str)], tag: &str) {
         assert_eq!(self.movers().0, 0, "{tag}");
         if self.published() {
             for (name, text) in files {

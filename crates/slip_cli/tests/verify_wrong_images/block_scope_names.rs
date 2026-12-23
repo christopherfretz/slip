@@ -69,7 +69,7 @@ fn program(at: &str, spelled: &str) -> (Vec<String>, String) {
 }
 
 /// Both images compile, then `slip` judges the second.
-fn image(tag: &str, rule: &str, pre: &str, post: &str) -> (Run, Value) {
+pub(super) fn image(tag: &str, rule: &str, pre: &str, post: &str) -> (Run, Value) {
     let work = Scratch::from_root(common::work_root, &format!("block-scope-names-{tag}"))
         .unwrap()
         .canonicalized()
@@ -90,7 +90,7 @@ fn image(tag: &str, rule: &str, pre: &str, post: &str) -> (Run, Value) {
     (result, report)
 }
 
-fn accepted(tag: &str, rule: &str, pre: &str, post: &str) {
+pub(super) fn accepted(tag: &str, rule: &str, pre: &str, post: &str) {
     let (result, _) = image(tag, rule, pre, post);
     assert!(result.accepted() && result.findings.is_empty(), "{tag}: {result:?}");
 }
@@ -273,7 +273,7 @@ fn a_block_scope_directive_may_name_either_half_of_a_split_namespace() {
 }
 
 /// Clang's value of a program.
-fn value(tag: &str, text: &str) -> i32 {
+pub(super) fn value(tag: &str, text: &str) -> i32 {
     let dir = Scratch::from_root(common::work_root, &format!("block-scope-value-{tag}")).unwrap();
     let (file, program) = (dir.join("a.cpp"), dir.join("a"));
     fs::write(&file, text).unwrap();
