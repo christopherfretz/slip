@@ -63,13 +63,13 @@ namespace N { int value() { return legacy::N::f(); } }
 /// A program: its name, its own text, and what `STAYS` holds.
 type Program = (&'static str, String, &'static str);
 
-/// Migrates the programs, a file each, in one run. Gives the summary, the
+/// Migrates the programs, a file each, in one run with ladders, which keeps
+/// every program back for one reader that verify does not accept. Gives the summary, the
 /// patch, and what the programs print before and after.
 fn migrated(
     name: &str,
     programs: &[Program],
     standard: &str,
-    options: &[&str],
 ) -> (Value, String, Vec<String>, Vec<String>) {
     let mut main = "extern \"C\" int printf(const char *, ...);\n".to_owned();
     let mut calls = String::new();
@@ -84,7 +84,7 @@ fn migrated(
     write!(main, "int main() {{\n{calls}}}\n").unwrap();
     let files: Vec<_> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
     let root = test_root(&format!("attempt-holders-{name}-{standard}"));
-    let summary = run_with_standard(&root, "", &main, "", &files, options, standard);
+    let summary = run_with_standard(&root, "", &main, "", &files, &["--site-ladders"], standard);
     let printed = |image: &str, vfs: bool| -> Vec<String> {
         let program = root.join(image);
         let mut clang = oracle::oracle().link();
@@ -110,8 +110,6 @@ fn sevens(programs: &[Program]) -> Vec<String> {
     programs.iter().map(|(name, ..)| format!("{name} 7")).collect()
 }
 
-const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
-
 #[test]
 fn an_attempt_in_a_local_variable_or_a_lambda_keeps_no_program_back() {
     let programs = [
@@ -120,29 +118,25 @@ fn an_attempt_in_a_local_variable_or_a_lambda_keeps_no_program_back() {
         ("literal", format!("{STAYS}{CHECK}"), STREAM),
         ("unrelated", UNRELATED.to_owned(), ""),
     ];
-    for standard in STANDARDS {
-        for (name, options) in [("ordinary", &[][..]), ("ladders", &["--site-ladders"][..])] {
-            let (summary, patch, before, after) = migrated(name, &programs, standard, options);
-            let what = format!("{name}, {standard}: {summary:?}");
-            assert_eq!((before, after), (sevens(&programs), sevens(&programs)), "{what}");
-            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{what}");
-            for (program, ..) in &programs {
-                assert!(patch.contains(&format!("+++ {program}.cpp")), "{what}\n{patch}");
-            }
+    for standard in ["c++17", "c++20", "c++23"] {
+        let (summary, patch, before, after) = migrated("right", &programs, standard);
+        let what = format!("{standard}: {summary:?}");
+        assert_eq!((before, after), (sevens(&programs), sevens(&programs)), "{what}");
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{what}");
+        for (program, ..) in &programs {
+            assert!(patch.contains(&format!("+++ {program}.cpp")), "{what}\n{patch}");
         }
     }
 }
 
+/// `verify_job/attempt_holders.rs` has the forms and the other standards.
 #[test]
 fn known_loss_an_attempt_in_a_member_of_a_local_class_keeps_the_run_back() {
     let programs =
         [("member", format!("{STAYS}{MEMBER}"), MASK), ("unrelated", UNRELATED.to_owned(), "")];
-    for standard in STANDARDS {
-        let (summary, patch, before, after) =
-            migrated("member", &programs, standard, &["--site-ladders"]);
-        assert_eq!((before, after), (sevens(&programs), sevens(&programs)), "{standard}");
-        let reason = get_str(&summary, "stop_reason");
-        assert_eq!(reason, Some("reader_not_accepted"), "{standard}: {summary:?}");
-        assert_eq!(patch, "", "{standard}");
-    }
+    let (summary, patch, before, after) = migrated("member", &programs, "c++20");
+    assert_eq!((before, after), (sevens(&programs), sevens(&programs)));
+    let reason = get_str(&summary, "stop_reason");
+    assert_eq!(reason, Some("reader_not_accepted"), "{summary:?}");
+    assert_eq!(patch, "");
 }
