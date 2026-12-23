@@ -317,6 +317,7 @@ pub(super) fn judge(
     image: &Overlay,
     input: JudgeInput<'_>,
     no_pre_image: BTreeSet<Digest>,
+    plan: (&super::FoldOutput, &[UnitTrack]),
 ) -> Result<(MigrationReport, Verdict)> {
     let round = input.round;
     let groups = classify(store, lookup, report, image)?;
@@ -325,7 +326,8 @@ pub(super) fn judge(
         None => report.migration_verdicts(input),
     }
     .ok_or_else(|| Failure::Input("migration judge is missing its exact-image report".into()))?;
-    let mut verdict = super::publication::verdict_of(report, &checked, image, round, no_pre_image);
+    let mut verdict =
+        super::publication::verdict_of(report, &checked, image, round, no_pre_image, plan);
     if verdict.missing.is_empty()
         && let Some(g) = groups
     {
@@ -499,7 +501,7 @@ mod tests {
         let issue = row.issue(Digest([2; 32]), &overlay);
         assert!(matches!(issue.source, Source::Missing));
         assert_eq!(
-            super::super::issues::unplaced(issue.ownership(), false),
+            super::super::issues::unplaced(&BTreeSet::from([issue.class()])),
             Some("unattributed_ownership")
         );
         let verdict = Verdict { checked: true, issues: vec![issue], ..Verdict::default() };

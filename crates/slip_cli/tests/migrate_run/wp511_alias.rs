@@ -19,6 +19,21 @@ pub(super) fn run(
     files: &[(&str, &str)],
     off: bool,
 ) -> Value {
+    let result = run_until(root, definitions, generated, policy, files, off, "refusal_free");
+    let last = rows(report(&result), "blame").last().unwrap();
+    assert_eq!(result.get("overlay"), last.get("overlay"));
+    result
+}
+
+fn run_until(
+    root: &Path,
+    definitions: &str,
+    generated: &str,
+    policy: &str,
+    files: &[(&str, &str)],
+    off: bool,
+    stop: &str,
+) -> Value {
     let header = format!("{definitions}namespace legacy {{ inline int other(){{return 4;}} }}\n");
     let mut inputs = vec![("def.h", header.as_str()), ("gen.inc", generated)];
     inputs.extend_from_slice(files);
@@ -42,13 +57,12 @@ pub(super) fn run(
         &inputs,
         &options,
     );
-    assert_eq!(get_str(&result, "stop_reason"), Some("refusal_free"), "{result:?}");
+    assert_eq!(get_str(&result, "stop_reason"), Some(stop), "{result:?}");
     assert_eq!(result.get("old_spelling_aliases"), Some(&Value::Bool(!off)));
     let gate = rows(&result, "rounds")[0].get("publication").unwrap();
     let last = rows(report(&result), "blame").last().unwrap();
     assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
     assert_eq!(gate.get("verify_round"), last.get("verify_round"));
-    assert_eq!(result.get("overlay"), last.get("overlay"));
     for key in ["rejected", "missing", "no_pre_image"] {
         assert!(rows(gate, key).is_empty());
     }
@@ -307,6 +321,12 @@ fn wp511_relative_qualification_inside_the_old_root_cannot_request_an_import() {
 /// include whose macro stays as it was. c.cpp defers the same include on
 /// a macro whose definition names a moving function. The rewrite of that
 /// definition changes the deferred condition and has to be undone.
+///
+/// The image the judge ends with is right: it compiles and means the same.
+/// It is not published. The carried group leaves an indeterminate finding
+/// (`unsupported ownership/skipped-group-reads-owned-macro`, in a read-only
+/// header), verify does not accept a reader with one, and with ladders every
+/// reader has to be accepted (WP-571).
 #[test]
 fn wp511_alias_trials_are_judged_with_the_deferred_groups_of_their_readers() {
     for changed in [false, true] {
@@ -326,7 +346,7 @@ fn wp511_alias_trials_are_judged_with_the_deferred_groups_of_their_readers() {
                 "#include \"def.h\"\n#include \"hook.h\"\n#include \"dep/observe.h\"\nint use(){return OWN_FLAG;}\n",
             ));
         }
-        let result = run(&root, &definitions, CALL, "", &files, false);
+        let result = run_until(&root, &definitions, CALL, "", &files, false, "reader_not_accepted");
         let ladder = report(&result);
         let readers: &[&str] = if changed { &["/a.cpp", "/c.cpp"] } else { &["/a.cpp"] };
         let carried = rows(&result, "carried_pending");
@@ -335,7 +355,7 @@ fn wp511_alias_trials_are_judged_with_the_deferred_groups_of_their_readers() {
             let id = unit(&result, reader).get("observer");
             assert!(carried.iter().any(|row| row.get("observer") == id), "{reader}: {carried:?}");
         }
-        assert_eq!(get_u64(&result, "alias_count"), Some(1 + u64::from(changed)), "{ladder:?}");
+        assert_eq!(get_u64(&result, "alias_count"), Some(0), "{ladder:?}");
         assert!(rows(ladder, "pins").is_empty());
         let passes = rows(ladder, "blame");
         assert!(rows(passes.last().unwrap(), "refutations").is_empty());
@@ -354,19 +374,7 @@ fn wp511_alias_trials_are_judged_with_the_deferred_groups_of_their_readers() {
             assert_eq!(get_str(repair, "kind"), Some("old_spelling_alias"));
             assert_eq!(repair.get("lo"), site.get("lo"));
         }
-        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-        assert!(!patch.contains("+++ hook.h"), "{patch}");
-        assert!(patch.contains("+namespace acme { inline int target()"), "{patch}");
-        assert_eq!(patch.contains("using ::acme::target;"), changed, "{patch}");
-        let mut commands = vec!["m.cpp", "a.cpp"];
-        commands.extend(changed.then_some("c.cpp"));
-        wp343_compile_image(
-            "wp511-pending",
-            &root.join("src"),
-            &root.join("vfs.json"),
-            &commands,
-            &patch,
-        );
+        assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), "");
     }
 }
 

@@ -534,7 +534,9 @@ fn using_decl_ties(
 ///   populated later), the extract fails closed with `unit_unknown`.
 /// - **Entity-targeting forms (`Using`, `UsingEnum`):** target a keyed entity. When
 ///   unqualified (`using enum E;`) or relatively qualified (`relative_nns`), each holds at
-///   its span the namespace-scope unit of every target under `--from` (plus any qualifying
+///   its span the unit whose text holds every target under `--from`
+///   ([`holder::unit_or_closure`]: an enumeration local to a lambda is held by the
+///   declaration that holds the lambda, WP-569) (plus any qualifying
 ///   namespace alias or type under `--from`, and if the qualifying namespace under `--from`
 ///   holds no such target — e.g. re-exporting an external name — that namespace's prior
 ///   keyed units, refusing `unit_unknown` if it has none). A globally qualified
@@ -624,6 +626,7 @@ pub(super) fn macro_using_ties(
 
     let mut entity_deps: Vec<(DeclId, DeclId)> = Vec::new();
     let mut ns_deps: Vec<(DeclId, &'static str, DeclId)> = Vec::new();
+    let mut holders = HolderCache::default();
 
     for &d in &candidates {
         collect_macro_using_deps(
@@ -632,6 +635,7 @@ pub(super) fn macro_using_ties(
             ns_cache,
             &udir_refs,
             &alias_refs,
+            &mut holders,
             d,
             &mut entity_deps,
             &mut ns_deps,
@@ -803,6 +807,7 @@ fn collect_macro_using_deps(
     ns_cache: &mut NsCache<'_>,
     udir_refs: &HashMap<Loc, Vec<WrittenRefId>>,
     alias_refs: &HashMap<DeclId, Vec<WrittenRefId>>,
+    holders: &mut HolderCache,
     d: DeclId,
     entity_deps: &mut Vec<(DeclId, DeclId)>,
     ns_deps: &mut Vec<(DeclId, &'static str, DeclId)>,
@@ -909,7 +914,7 @@ fn collect_macro_using_deps(
             let qns = innermost_nns_namespace(ast, ns_cache, nns);
             let mut hit_qns = false;
             for n in ast.using_named(d) {
-                let tu = namespace_scope_unit(ast, keys, n.target);
+                let tu = holder::unit_or_closure(ast, keys, holders, n.target);
                 if ns_cache.under_from(ast, tu) {
                     entity_deps.push((uu, tu));
                     if qns.is_some_and(|q| in_namespace_subtree(ast, tu, q)) {
@@ -920,7 +925,7 @@ fn collect_macro_using_deps(
             if let Nns::Type { ty, .. } = ast.types.nns_view(nns)
                 && let Some(td) = qual_type_decl(ast, ty)
             {
-                let tu = namespace_scope_unit(ast, keys, td);
+                let tu = holder::unit_or_closure(ast, keys, holders, td);
                 if ns_cache.under_from(ast, tu) {
                     entity_deps.push((uu, tu));
                 }
@@ -946,7 +951,7 @@ fn collect_macro_using_deps(
                      enumeration in Kiln (`spec/migrate.md` §2.2, kind 3)"
                     .to_owned());
             };
-            let tu = namespace_scope_unit(ast, keys, e);
+            let tu = holder::unit_or_closure(ast, keys, holders, e);
             if ns_cache.under_from(ast, tu) {
                 entity_deps.push((uu, tu));
                 if qns.is_some_and(|q| in_namespace_subtree(ast, tu, q)) {
@@ -1505,6 +1510,7 @@ mod tests {
                 &mut ns_cache,
                 &udir_refs,
                 &alias_refs,
+                &mut HolderCache::default(),
                 decl,
                 &mut entity_deps,
                 &mut ns_deps,
@@ -1574,6 +1580,7 @@ mod tests {
                     &mut ns_cache,
                     &HashMap::new(),
                     &HashMap::new(),
+                    &mut HolderCache::default(),
                     udir,
                     &mut entity_deps,
                     &mut ns_deps,
@@ -1585,6 +1592,7 @@ mod tests {
                     &mut ns_cache,
                     &HashMap::new(),
                     &HashMap::new(),
+                    &mut HolderCache::default(),
                     alias,
                     &mut entity_deps,
                     &mut ns_deps,

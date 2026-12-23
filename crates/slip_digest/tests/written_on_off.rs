@@ -362,3 +362,19 @@ template<class T> void destroy(T t, X<8> *q) { q->~X<sizeof(sizeof(f(t)))>(); }
         on.names
     );
 }
+
+/// Without the table no `using enum` has a row, so the check for a splice does
+/// not apply: `<order>` alone refuses the unit.
+#[test]
+fn a_using_enum_is_not_called_a_splice_without_the_table() {
+    let root = case_scratch::Scratch::from_root(common::work_root, "using-enum-off").unwrap();
+    let dir = root.canonicalized().unwrap();
+    let main =
+        "enum class E { a };\ntemplate <class T> int g(T) { using enum E; return int(a); }\n";
+    std::fs::write(dir.join("main.cpp"), main).unwrap();
+    let cause = slip_digest::Cause::Unaccounted("spelling/using-enum");
+    for written in [false, true] {
+        let (_, (digest, _)) = run_once(&observer(&dir), written);
+        assert!(digest.causes.iter().all(|(_, c)| *c != cause), "{written}: {:?}", digest.causes);
+    }
+}
