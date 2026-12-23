@@ -6,8 +6,8 @@ Read at Kiln 93c1f65b6392. No standard library is needed: the programs use `decl
 
 The written-reference table has one row for each name written in the source: its place, what it names and, for a name
 found by lookup, the route. After `^^` this holds only when the operand is read as a type: a class, an alias, a member
-type, a template parameter, or a template-id of a class template. When the operand is one of these, there is no row for
-the name:
+type, a template parameter, or a template-id of a class template. For the following operands there is no row for the
+name:
 
 function, variable, enumerator (also `E::e1`), class template, function template, variable template, alias template,
 concept, namespace, namespace alias, data member, static data member, member function, and a member of a template
@@ -64,7 +64,7 @@ The splice position changes nothing. The row depends only on what is written aft
 | member | `int h1(S s) { return s.[: ^^S::a :]; }` | no | no | yes, `member` / no |
 | base | `struct D : [: ^^S :] { };` | yes, `type` | yes | yes, `base` / yes |
 
-`splice-of-variable.cpp` splices a named variable in the same six places. The name inside `[: :]` has its row and route
+`splice-of-variable.cpp` splices a named variable in each of these positions except the base clause. The name inside `[: :]` has its row and route
 in all of them.
 
 ## Why a tool needs the row
