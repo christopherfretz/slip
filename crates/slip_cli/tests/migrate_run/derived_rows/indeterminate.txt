@@ -417,35 +417,50 @@ template<class T> struct K { decltype([](int) { return sizeof(f(T{}, 0)) == 1 ? 
 int g() { return K<E>{}.x(0); }
 int main() { return g(); }
 //== open_alias_template_other_20 c++20 7 -
+//-- ../dep.h
 namespace llvm::msys { namespace open_alias_template_other_20 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
+//-- m.cpp
+#include "../open_alias_template_other_20_dep.h"
 namespace llvm::sys { namespace open_alias_template_other_20 { inline int other() { return 0; } } }
 constexpr int k(int) { return 7; }
 template<class T> using L = decltype([] { using namespace llvm::sys::open_alias_template_other_20; return k('a'); });
 int g() { return L<int>{}(); }
 int main() { return g(); }
 //== open_alias_template_other_23 c++23 7 -
+//-- ../dep.h
 namespace llvm::msys { namespace open_alias_template_other_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
+//-- m.cpp
+#include "../open_alias_template_other_23_dep.h"
 namespace llvm::sys { namespace open_alias_template_other_23 { inline int other() { return 0; } } }
 constexpr int k(int) { return 7; }
 template<class T> using L = decltype([] { using namespace llvm::sys::open_alias_template_other_23; return k('a'); });
 int g() { return L<int>{}(); }
 int main() { return g(); }
 //== open_base_other_20 c++20 7 -
+//-- ../dep.h
 namespace llvm::msys { namespace open_base_other_20 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
+//-- m.cpp
+#include "../open_base_other_20_dep.h"
 namespace llvm::sys { namespace open_base_other_20 { inline int other() { return 0; } } }
 constexpr int k(int) { return 7; }
 struct D : decltype([] { using namespace llvm::sys::open_base_other_20; return k('a'); }) { };
 int g() { return D{}(); }
 int main() { return g(); }
 //== open_base_other_23 c++23 7 -
+//-- ../dep.h
 namespace llvm::msys { namespace open_base_other_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
+//-- m.cpp
+#include "../open_base_other_23_dep.h"
 namespace llvm::sys { namespace open_base_other_23 { inline int other() { return 0; } } }
 constexpr int k(int) { return 7; }
 struct D : decltype([] { using namespace llvm::sys::open_base_other_23; return k('a'); }) { };
 int g() { return D{}(); }
 int main() { return g(); }
 //== open_constraint_other_20 c++20 7 -
+//-- ../dep.h
 namespace llvm::msys { namespace open_constraint_other_20 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
+//-- m.cpp
+#include "../open_constraint_other_20_dep.h"
 namespace llvm::sys { namespace open_constraint_other_20 { inline int other() { return 0; } } }
 constexpr int k(int) { return 7; }
 template<class T> requires (decltype([] { using namespace llvm::sys::open_constraint_other_20; return k('a'); }){}() == 7) int r(T) { return 7; }
@@ -453,7 +468,10 @@ template<class T> int r(T) { return 50; }
 int g() { return r(0); }
 int main() { return g(); }
 //== open_constraint_other_23 c++23 7 -
+//-- ../dep.h
 namespace llvm::msys { namespace open_constraint_other_23 { struct Dep { int v; }; constexpr int k(char) { return 50; } } }
+//-- m.cpp
+#include "../open_constraint_other_23_dep.h"
 namespace llvm::sys { namespace open_constraint_other_23 { inline int other() { return 0; } } }
 constexpr int k(int) { return 7; }
 template<class T> requires (decltype([] { using namespace llvm::sys::open_constraint_other_23; return k('a'); }){}() == 7) int r(T) { return 7; }

@@ -227,7 +227,10 @@ int g() { return K<E>{}.x(0); }
 int main() { return g(); }
 //== open_alias_template_same_20 c++20 7 -
 //cause undeclared_local
+//-- ../dep.h
 namespace llvm::msys { namespace open_alias_template_same_20 { struct Dep { int v; }; constexpr int z(char) { return 50; } } }
+//-- m.cpp
+#include "../open_alias_template_same_20_dep.h"
 namespace llvm::sys { namespace open_alias_template_same_20 { inline int other() { return 0; } } }
 constexpr int k(int) { return 7; }
 template<class T> using L = decltype([] { using namespace llvm::sys::open_alias_template_same_20; return k('a'); });
@@ -235,7 +238,10 @@ int g() { return L<int>{}(); }
 int main() { return g(); }
 //== open_alias_template_same_23 c++23 7 -
 //cause undeclared_local
+//-- ../dep.h
 namespace llvm::msys { namespace open_alias_template_same_23 { struct Dep { int v; }; constexpr int z(char) { return 50; } } }
+//-- m.cpp
+#include "../open_alias_template_same_23_dep.h"
 namespace llvm::sys { namespace open_alias_template_same_23 { inline int other() { return 0; } } }
 constexpr int k(int) { return 7; }
 template<class T> using L = decltype([] { using namespace llvm::sys::open_alias_template_same_23; return k('a'); });
@@ -243,7 +249,10 @@ int g() { return L<int>{}(); }
 int main() { return g(); }
 //== open_base_same_20 c++20 7 -
 //cause unsupported local/closure-owner
+//-- ../dep.h
 namespace llvm::msys { namespace open_base_same_20 { struct Dep { int v; }; constexpr int z(char) { return 50; } } }
+//-- m.cpp
+#include "../open_base_same_20_dep.h"
 namespace llvm::sys { namespace open_base_same_20 { inline int other() { return 0; } } }
 constexpr int k(int) { return 7; }
 struct D : decltype([] { using namespace llvm::sys::open_base_same_20; return k('a'); }) { };
@@ -251,7 +260,10 @@ int g() { return D{}(); }
 int main() { return g(); }
 //== open_base_same_23 c++23 7 -
 //cause unsupported local/closure-owner
+//-- ../dep.h
 namespace llvm::msys { namespace open_base_same_23 { struct Dep { int v; }; constexpr int z(char) { return 50; } } }
+//-- m.cpp
+#include "../open_base_same_23_dep.h"
 namespace llvm::sys { namespace open_base_same_23 { inline int other() { return 0; } } }
 constexpr int k(int) { return 7; }
 struct D : decltype([] { using namespace llvm::sys::open_base_same_23; return k('a'); }) { };
@@ -260,7 +272,10 @@ int main() { return g(); }
 //== open_constraint_same_20 c++20 7 -
 //cause unaccounted key/cycle
 //cause undeclared_local
+//-- ../dep.h
 namespace llvm::msys { namespace open_constraint_same_20 { struct Dep { int v; }; constexpr int z(char) { return 50; } } }
+//-- m.cpp
+#include "../open_constraint_same_20_dep.h"
 namespace llvm::sys { namespace open_constraint_same_20 { inline int other() { return 0; } } }
 constexpr int k(int) { return 7; }
 template<class T> requires (decltype([] { using namespace llvm::sys::open_constraint_same_20; return k('a'); }){}() == 7) int r(T) { return 7; }
@@ -270,7 +285,10 @@ int main() { return g(); }
 //== open_constraint_same_23 c++23 7 -
 //cause unaccounted key/cycle
 //cause undeclared_local
+//-- ../dep.h
 namespace llvm::msys { namespace open_constraint_same_23 { struct Dep { int v; }; constexpr int z(char) { return 50; } } }
+//-- m.cpp
+#include "../open_constraint_same_23_dep.h"
 namespace llvm::sys { namespace open_constraint_same_23 { inline int other() { return 0; } } }
 constexpr int k(int) { return 7; }
 template<class T> requires (decltype([] { using namespace llvm::sys::open_constraint_same_23; return k('a'); }){}() == 7) int r(T) { return 7; }
