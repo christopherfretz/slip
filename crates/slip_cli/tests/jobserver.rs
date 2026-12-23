@@ -109,13 +109,17 @@ impl Project {
         }
     }
 
-    /// The jobs of the one run in the store: the most at once, and how many
-    /// completed.
-    fn jobs(&self) -> (u64, usize) {
+    /// The record of the one run in the store.
+    fn record(&self) -> RunRecord {
         let runs = std::fs::read_dir(self.dir.join("store/runs")).unwrap();
         let plan = runs.flatten().next().expect("a run").path();
         let run = std::fs::read_dir(plan).unwrap().flatten().next().unwrap().path();
-        let record = RunRecord::from_bytes(&std::fs::read(run).unwrap()).unwrap();
+        RunRecord::from_bytes(&std::fs::read(run).unwrap()).unwrap()
+    }
+
+    /// The most jobs at once, and how many completed.
+    fn jobs(&self) -> (u64, usize) {
+        let record = self.record();
         let completed = record.jobs.iter().filter(|j| j.end == End::Completed).count();
         (record.run.workers_max, completed)
     }
@@ -151,7 +155,8 @@ impl Slip {
         (status.unwrap(), reader.join().unwrap())
     }
 
-    /// The pids of its workers, one for each job.
+    /// The pids of its workers: one for each job, and those that just ended
+    /// theirs.
     fn workers(&self) -> Vec<String> {
         let mut pids = Vec::new();
         for task in std::fs::read_dir(format!("/proc/{}/task", self.0.id())).unwrap().flatten() {
@@ -325,20 +330,16 @@ fn server_that_ends_during_a_run() {
     let used = cpu(&slip) - before;
     assert!(used <= 20, "{used} ticks of CPU in a second of waiting");
     assert_eq!(slip.workers().len(), 3, "a fourth job after the server ended");
-    let first = slip.workers();
-    for _ in 0..3 {
-        project.release();
-    }
-    wait_until("the first jobs to end", || first.iter().all(|worker| gone(worker)));
-    for _ in 0..3 {
-        wait_until("the next job alone", || slip.workers().len() == 1);
-        std::thread::sleep(Duration::from_millis(100));
-        assert_eq!(slip.workers().len(), 1, "one job at a time");
-        project.release();
-    }
+    project.release_all();
     let (status, stderr) = slip.end();
     assert!(status.success(), "{stderr}");
     assert_eq!(project.jobs(), (3, 6));
+    // The three that waited, one after another.
+    let mut jobs = project.record().jobs;
+    jobs.sort_by_key(|j| j.queued_ns);
+    for two in jobs[3..].windows(2) {
+        assert!(two[0].queued_ns + two[0].wall_ns <= two[1].queued_ns, "{jobs:?}");
+    }
     let warned = warnings(&stderr);
     assert_eq!(warned.len(), 1, "{stderr}");
     let want = format!("slip: warning: jobserver fifo:{ended}: the server has ended (");
