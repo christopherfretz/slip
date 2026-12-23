@@ -50,6 +50,26 @@ fn one_is_kept(run: &Run) {
     assert!(run.side("stayers").contains(&kept[0]) && !run.side("movers").contains(&kept[0]));
 }
 
+/// With the units `kept` staying, the image was still wrong: a reader refused
+/// it for a `reason`. Then every other mover of its file stays, `file`.
+fn is_refused(run: &Run, tag: &str, kept: &[&[&str]], reason: &str, file: &[&str]) {
+    let all = stays(&run.summary);
+    let Some(((units, "file", mains), first)) = all.split_last() else { panic!("{tag}: {all:?}") };
+    assert_eq!(first.iter().map(|s| &s.0[..]).collect::<Vec<_>>(), kept, "{tag}");
+    assert_eq!(BTreeSet::from_iter(units), BTreeSet::from_iter(file), "{tag}");
+    assert_eq!(*mains, ["m.cpp"], "{tag}");
+    let last = rows(control(&run.summary), "stays").last().unwrap();
+    let [whole] = rows(last, "files") else { panic!("{tag}: {last:?}") };
+    assert!(get_str(whole, "main").unwrap().ends_with("/m.cpp"), "{tag}: {whole:?}");
+    assert_eq!(get_u64(whole, "held"), Some(file.len() as u64), "{tag}: {whole:?}");
+    let [reader] = rows(last.get("unpublished").unwrap(), "readers") else {
+        panic!("{tag}: {last:?}")
+    };
+    let mut reasons = rows(reader, "rows").iter().map(|r| get_str(r, "reason").unwrap());
+    assert!(reasons.any(|r| r == reason), "{tag}: {reader:?}");
+    assert!(matches!(run.stop(), "base_verified" | "refusal_free"), "{tag}: {:?}", run.summary);
+}
+
 /// A read-only header whose macro names `B`, and a `B` of the destination.
 fn header(more: &str, macro_text: &str, size: u32) -> String {
     format!(
@@ -95,20 +115,21 @@ namespace legacy { int unrelated() { return 7; } }";
 
 /// The staying unit no longer sees its moved neighbours, and nothing can
 /// respell what the macro writes. With `f` staying, its call takes another
-/// function or none, so nothing is published. The program returns 5, and the
-/// wrong image of the first two returns 9.
+/// function or none: that image is refused, and then the whole file stays. The
+/// program returns 5, and the wrong image of the first two returns 9.
 #[test]
 fn wp636_a_stay_that_changes_what_a_macro_names_is_refused() {
     let use_f = "namespace legacy { int f() { return SIZE(); } }
 int main() { return legacy::f(); }
 ";
-    for (name, dep, text, main, reason) in [
+    for (name, dep, text, main, reason, file) in [
         (
             "overload",
             "inline int pick(long) { return 5; }",
             "(sizeof(B) + pick(0))",
             "#include \"dep/dep.h\"\nnamespace legacy { inline int pick(int) { return 1; } }\n",
             "finding",
+            &["legacy::pick(int)"][..],
         ),
         (
             "outer",
@@ -117,6 +138,7 @@ int main() { return legacy::f(); }
             "inline int k() { return 5; }\n#include \"dep/dep.h\"
 namespace legacy { inline int k() { return 1; } }\n",
             "finding",
+            &["legacy::k()"],
         ),
         (
             "adl",
@@ -125,25 +147,16 @@ namespace legacy { inline int k() { return 1; } }\n",
             "#include \"dep/dep.h\"
 namespace legacy { struct S { int v; }; inline int d(S, int) { return 1; } }\n",
             "diagnostic",
+            &["legacy::S", "legacy::d(legacy::S, int)"],
         ),
     ] {
         let dep = header(dep, text, 5);
         let main = format!("{main}{use_f}");
         for standard in STANDARDS {
             let run = run(&format!("twin-{name}"), standard, &main, &[("dep/dep.h", &dep)], "");
-            assert_eq!(run.stop(), "rejected", "{name}: {:?}", run.summary);
             assert_eq!(run.code, 5, "{name}");
+            is_refused(&run, name, &[&["legacy::f()"]], reason, file);
             assert!(run.patch.is_empty(), "{name}: {}", run.patch);
-            assert_eq!(
-                stays(&run.summary),
-                [(vec!["legacy::f()"], "finding", vec!["m.cpp"])],
-                "{name}"
-            );
-            let why = control(&run.summary).get("unpublished").unwrap();
-            let [reader] = rows(why, "readers") else { panic!("{name}: {why:?}") };
-            let reasons: Vec<_> =
-                rows(reader, "rows").iter().map(|r| get_str(r, "reason").unwrap()).collect();
-            assert!(reasons.contains(&reason), "{name}: {reasons:?}");
         }
     }
 }
@@ -337,14 +350,6 @@ BOTH(legacy)
     assert_eq!(get_u64(control(&run.summary), "judgments"), Some(1));
 }
 
-/// The run published nothing, and a unit stayed with each new plan.
-fn is_refused(run: &Run, tag: &str, kept: &[&[&str]]) {
-    assert_eq!(run.stop(), "rejected", "{tag}: {:?}", run.summary);
-    assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
-    let kept: Vec<_> = kept.iter().map(|units| units.to_vec()).collect();
-    assert_eq!(stays(&run.summary).into_iter().map(|s| s.0).collect::<Vec<_>>(), kept, "{tag}");
-}
-
 const EXT: &str = "#pragma once
 namespace legacy { inline int pick(long) { return 1; } }
 #define PICK() pick(0)
@@ -414,7 +419,8 @@ int main() { return legacy::g(); }\n";
             gcc_agrees(standard, &right);
             let wrong = run_of("PICK()", "around-twin");
             assert_eq!(wrong.code, value + 5, "{name}");
-            is_refused(&wrong, name, &[&kept[..]]);
+            let file = ["legacy::pick(int)", "legacy::unrelated()"];
+            is_refused(&wrong, name, &[&kept[..]], "finding", &file);
         }
     }
 }
@@ -452,7 +458,7 @@ int g() { return legacy::f(); }
         assert_eq!(get_u64(control(&right.summary), "judgments"), Some(1));
         let wrong = run("two-twin", standard, &main.replace("MORE", "PICK()"), &extra, "");
         assert_eq!(wrong.code, 7);
-        is_refused(&wrong, "two", &[&[f], &[go]]);
+        is_refused(&wrong, "two", &[&[f], &[go]], "finding", &["legacy::pick(int)"]);
     }
 }
 
