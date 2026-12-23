@@ -1004,3 +1004,6 @@ fn wp569_a_policy_entry_for_a_method_in_a_lambda_of_an_unlisted_header() {
         }
     }
 }
+
+#[path = "zz_lambda_positions_r2.rs"]
+mod zz_lambda_positions_r2;
