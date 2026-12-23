@@ -7,6 +7,7 @@ use crate::migrate_run::{UnitRound, UnitTrack, issues};
 use crate::verify_diagnostics::Evidence;
 use slip_model::migrate::MigrateRule;
 use slip_reduce::ladder::{Piece, Proposal};
+use slip_verify::run::IdenticalFold;
 use slip_verify::run::migration::{CandidateReading, CandidateSite, PhysicalSite};
 use std::collections::VecDeque;
 
@@ -323,6 +324,7 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
         evidence: Evidence::new(),
         publishes: false,
         unverified: vec![],
+        unchanged: IdenticalFold::default(),
     }
 }
 
