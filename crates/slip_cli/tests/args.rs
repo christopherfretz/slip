@@ -1200,3 +1200,19 @@ fn census_takes_a_database_and_a_directory() {
         assert!(run(wrong).is_err(), "{wrong:?}");
     }
 }
+
+/// The judged control implies the site ladders and has a budget of its own.
+#[test]
+fn wp584_the_judged_control_has_its_own_judge_budget() {
+    let args = |options: &str| {
+        let base = "migrate run --db c.json --owned /s --from legacy --to acme";
+        let line = format!("{base} {options}");
+        let words: Vec<_> = line.split_whitespace().collect();
+        let Invocation::MigrateRun(args) = parse(&words).unwrap() else { panic!("{options}") };
+        (args.judged_control, args.site_ladders, args.judge_rounds)
+    };
+    assert_eq!(args("--judged-control"), (true, true, 40));
+    assert_eq!(args("--judged-control --judge-rounds 7"), (true, true, 7));
+    assert_eq!(args("--site-ladders"), (false, true, 3));
+    assert_eq!(args("--site-ladders --judged-control"), (true, true, 40));
+}

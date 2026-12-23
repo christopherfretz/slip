@@ -98,16 +98,15 @@ mod tests {
 
     #[test]
     fn wp571_the_list_is_that_of_the_withheld_image() {
-        use super::super::{judge::Driver, publication::Verdict};
-        let verdict = |main: &[&str]| {
-            let readers = main.iter().map(|main| reader(0, main, 1, Tier::NotAccepted));
-            Verdict { unaccepted: list(readers.collect()), ..Verdict::default() }
+        use super::super::judge::Driver;
+        let readers = |main: &[&str]| {
+            list(main.iter().map(|main| reader(0, main, 1, Tier::NotAccepted)).collect())
         };
         let mut driver = Driver::new(true);
         let [one, two, accepted, unseen] = [1, 2, 3, 4].map(|n| Digest([n; 32]));
-        driver.observe(one, &verdict(&["/a.cpp"]));
-        driver.observe(two, &verdict(&["/b.cpp", "/c.cpp"]));
-        driver.observe(accepted, &Verdict { all_accepted: true, ..Verdict::default() });
+        driver.record(one, false, &readers(&["/a.cpp"]));
+        driver.record(two, false, &readers(&["/b.cpp", "/c.cpp"]));
+        driver.record(accepted, true, &readers(&[]));
         let line = |id| driver.holding(Some(id)).map(|readers| readers.line());
         assert_eq!(line(one).unwrap(), ", 1 reader(s) not accepted, first /a.cpp");
         assert_eq!(line(two).unwrap(), ", 2 reader(s) not accepted, first /b.cpp");
