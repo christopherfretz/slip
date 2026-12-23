@@ -8,6 +8,9 @@
 use super::wp438_judge::run_with_standard;
 use super::*;
 
+#[path = "wp631_friend_engine.rs"]
+mod engine;
+
 const DEP: &str = "struct Tag { friend constexpr int flag(Tag); };
 template <class T> struct Inj { friend constexpr int flag(Tag) { return 1; } };
 namespace legacy { }
