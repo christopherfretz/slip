@@ -36,6 +36,11 @@ struct Program<'a> {
     library: Option<&'a [&'a str]>,
     /// The library's own source is a reader of the run.
     listed: bool,
+    /// Flags that the owned sources get in another configuration of the
+    /// program, whose value is taken too; none when empty.
+    other: &'a [&'a str],
+    /// A second command of `code/m.cpp`, with those flags, is in the run.
+    other_listed: bool,
     rebuilt: &'a [&'a str],
     /// Every standard and mode.
     full: bool,
@@ -53,6 +58,8 @@ fn library(skipped: &str) -> Program<'static> {
         flags: [&[], &[]],
         library: Some(FLAG_ON),
         listed: false,
+        other: &[],
+        other_listed: false,
         rebuilt: &[],
         full: false,
     }
@@ -68,6 +75,9 @@ struct Did {
     before: Vec<i32>,
     /// The exit codes after it; `None` when nothing was published.
     after: Option<Vec<i32>>,
+    /// The same of the other configuration.
+    other_before: Vec<i32>,
+    other_after: Option<Vec<i32>>,
 }
 
 /// The program's exit code by clang, and by g++ where there is one.
@@ -153,10 +163,15 @@ impl Program<'_> {
         }
         let mut units = vec![("code/m.cpp", self.flags[0]), ("code/own/own.cpp", self.flags[1])];
         units.extend(self.library.map(|flags| ("dep/dep.cpp", flags)));
+        let other = [self.flags[0], self.other].concat();
+        let mut other_units = units.clone();
+        other_units[0].1 = &other;
+        let second = self.other_listed.then_some(other_units[0]);
         let word = |s: &str| format!("\"{s}\"");
         let entries: Vec<String> = units
             .iter()
             .filter(|(file, _)| self.listed || !file.starts_with("dep/"))
+            .chain(&second)
             .map(|(file, flags)| {
                 let at = src.to_str().unwrap();
                 let compiler = oracle::oracle().as_command_word().to_str().unwrap();
@@ -172,7 +187,12 @@ impl Program<'_> {
             .collect();
         let db = root.join("compile_commands.json");
         fs::write(&db, format!("[{}]", entries.join(",\n"))).unwrap();
-        let before = values(&root, &src, &units, std);
+        let both = |src: &Path| {
+            let other = !self.other.is_empty();
+            let other = other.then(|| values(&root, src, &other_units, std));
+            (values(&root, src, &units, std), other.unwrap_or_default())
+        };
+        let (before, other_before) = both(&src);
         let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
         args.extend(os(options));
         let [patch, vfs, summary] = ["patch", "vfs", "summary"].map(|f| root.join(f));
@@ -196,7 +216,7 @@ impl Program<'_> {
         assert!(code == 0 || code == 1, "{name} {std}: {code}\n{text}");
         let summary = json::parse(&fs::read(summary).unwrap()).unwrap();
         let patch = fs::read_to_string(patch).unwrap_or_default();
-        let after = (!patch.is_empty()).then(|| {
+        let published = (!patch.is_empty()).then(|| {
             let post = root.join("post");
             copy_tree(&src, &post);
             let vfs = json::parse(&fs::read(&vfs).unwrap()).unwrap();
@@ -207,9 +227,10 @@ impl Program<'_> {
                     fs::copy(get_str(file, "external-contents").unwrap(), to).unwrap();
                 }
             }
-            values(&root, &post, &units, std)
+            both(&post)
         });
-        Did { summary, text, patch, before, after }
+        let (after, other_after) = published.unzip();
+        Did { summary, text, patch, before, after, other_before, other_after }
     }
 
     fn full(mut self) -> Self {
@@ -309,7 +330,7 @@ fn header_only(dep_h: &str) -> Program<'static> {
     let main = "#include \"own/own.h\"\n#include \"dep/dep.h\"\n\
                 int main() { return dep::twice(legacy::size(1)); }\n";
     let files = vec![("code/m.cpp", main.to_owned()), ("dep/dep.h", dep_h.to_owned())];
-    Program { files, flags: [&[], &[]], library: None, listed: false, rebuilt: &[], full: false }
+    Program { files, library: None, ..library("") }
 }
 
 // A group that includes a system header says nothing of owned code, whether
@@ -379,10 +400,12 @@ fn known_cost_a_harmless_skipped_include_of_a_macro_stops_a_right_change() {
     }
 }
 
-// A closed world declared without the library's build is the user's word:
-// the change is published, wrong, and the summary names the include.
+// The value that changes, 7 to 44, belongs to a configuration that the run
+// does not contain and that the user declared absent. The summary lists the
+// include by file and line, with the macro's name for a macro operand, so that
+// the user can see what the declaration covered.
 #[test]
-fn a_closed_world_is_taken_at_its_word_and_the_include_is_named() {
+fn a_change_in_a_configuration_declared_absent_is_published_and_its_include_listed() {
     for (skipped, line, written, target) in
         [(NAMES_OWNED, 3, "\"own/own.h\"", "/code/own/own.h"), (MACRO_OPERAND, 4, "DEP_OWN", "")]
     {
@@ -393,6 +416,87 @@ fn a_closed_world_is_taken_at_its_word_and_the_include_is_named() {
             assert_eq!(get_u64(row, "observers"), Some(1));
             assert!(did.text.contains("closed world declared"), "{}", did.text);
             assert!(!did.text.contains("put it there first"), "{}", did.text);
+        });
+    }
+}
+
+/// A program of two configurations: `code/m.cpp` as it is, and with
+/// `-DDEP_USES_OWN=1`, where `dep/dep.h` takes its `skipped` lines.
+fn two_configurations(skipped: &str, dep_h: &str, main: &str) -> Program<'static> {
+    let dep_h = format!("#pragma once\n{skipped}{dep_h}");
+    Program { library: None, other: FLAG_ON, ..library("") }
+        .with("dep/dep.h", &dep_h)
+        .with("code/m.cpp", main)
+}
+
+// A configuration that the run holds, here a second command that sets the
+// macro, is judged as any other reader. The declared closed world lifts the
+// row of the reader that skips the include, not the judgement of the one
+// that enters it. Left out of the run, the first program is published with
+// that configuration changed from 4 to 41.
+#[test]
+fn a_configuration_in_the_run_is_judged_closed_world_or_not() {
+    let is = |all: &[i32], value: i32| !all.is_empty() && all.iter().all(|&v| v == value);
+    // The call takes the library's overload once the owned one has moved.
+    let calls = "namespace legacy { inline int size(long v) { return v + 40; } }\n\
+                 namespace dep { inline int call() { return legacy::size(1); } }\n";
+    let calling = "#include \"dep/dep.h\"\nint main() { return dep::call(); }\n";
+    // Once `legacy` is `acme`, `g(1)` takes the other `g`.
+    let hides = "#include \"dep/dep.h\"\n#if DEP_USES_OWN\n\
+                 namespace acme { inline int g(int) { return 50; } }\n\
+                 namespace legacy {\ninline int g(long) { return 7; }\n\
+                 template <class T> int h(T t) { return g(t); }\n}\n\
+                 int main() { return legacy::h(1); }\n\
+                 #else\nint main() { return 5; }\n#endif\n";
+    for skipped in [NAMES_OWNED, MACRO_OPERAND] {
+        for (dep_h, main, values) in [(calls, calling, (41, 4)), ("", hides, (5, 7))] {
+            let held = |name: &str, options: &[&str], full: bool| {
+                let program = two_configurations(skipped, dep_h, main);
+                let program = Program { other_listed: true, full, ..program };
+                program.every(name, options, |what, did| {
+                    assert!(is(&did.before, values.0), "{what}: {:?}", did.before);
+                    assert!(is(&did.other_before, values.1), "{what}: {:?}", did.other_before);
+                    assert!(did.after.is_none() && did.patch.is_empty(), "{what}: {}", did.patch);
+                });
+            };
+            held("held-open", &[], false);
+            held("held-closed", &["--closed-world"], dep_h.is_empty());
+        }
+        let left_out = two_configurations(skipped, calls, calling);
+        left_out.every("left-out", &["--closed-world"], |what, did| {
+            did.is_published(what, (41, 41));
+            assert!(is(&did.other_before, 4), "{what}: {:?}", did.other_before);
+            assert!(is(did.other_after.as_ref().unwrap(), 41), "{what}: {:?}", did.other_after);
+            assert_eq!(named(&did.summary).len(), 1, "{what}");
+        });
+    }
+}
+
+// The right twin: both configurations keep their values and both commands
+// are in the run. An older rule leaves the reader that takes the include of a
+// macro not verified (`spec/verify.md` §2.1 (g)); it is compared all the same.
+#[test]
+fn a_right_change_is_published_for_both_configurations_in_the_run() {
+    let main = "#include \"own/own.h\"\n#include \"dep/dep.h\"\n\
+                int main() { return legacy::size(DEP_USES_OWN); }\n";
+    let of_macro = "#if DEP_USES_OWN\n#define DEP_MORE \"more.h\"\n#include DEP_MORE\n#endif\n";
+    let more = "#if DEP_USES_OWN\n#include \"more.h\"\n#endif\n";
+    let runs: [(&str, &[&str], u64); 3] =
+        [(more, &[], 0), (more, &["--closed-world"], 0), (of_macro, &["--closed-world"], 1)];
+    for (skipped, options, unverified) in runs {
+        let program = Program {
+            library: None,
+            flags: [&["-DDEP_USES_OWN=0"], &[]],
+            other: &["-UDEP_USES_OWN", "-DDEP_USES_OWN=1"],
+            other_listed: true,
+            ..library(skipped)
+        };
+        let program = program.with("code/m.cpp", main).with("dep/more.h", "#pragma once\n");
+        program.every("held-right", options, |what, did| {
+            did.has_value(what, (3, 3));
+            assert_eq!(did.unverified(), Some(unverified), "{what}: {}", did.text);
+            assert!(did.other_before.iter().all(|&v| v == 4), "{what}");
+            assert_eq!(did.other_after.as_ref(), Some(&did.other_before), "{what}");
         });
     }
 }
