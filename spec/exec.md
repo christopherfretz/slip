@@ -1514,7 +1514,14 @@ instances of the rows above, and 2, 70 and a signal are as above.
   `slip: <container>: ownership: the <owned|readonly|rebuilt> entry <entry> is not spelled as on disk (<spelling>)`,
   or `... does not exist`, before the first job; `<container>` is the
   record's path in the store, the declaration file given, or
-  `the request` for `map` and `rename`.
+  `the request` for `map` and `rename`. Every command that parses
+  (`parse`, `verify`, `declare`, `units`, `toolchain`, `map`, `rename`,
+  `check`, `migrate survey`, `migrate run`) exits 3 before opening the
+  store, with empty standard output and
+  `slip: <var> is set: Slip does not parse under a Kiln check it does not model`,
+  whenever a Kiln check switch Slip does not model
+  (`KILN_VERIFY_SUBST_FAILED`, `KILN_FN_NAMES_VERIFY`,
+  `KILN_VERIFY_WRITTEN_REFS`) is active in the process environment.
 - **Status 70.** `run` (every command but `__worker`) installs, once per
   process, a panic hook that prints nothing and records the first panic's
   `<message> (<file>:<line>)`. `run` wraps the command in `catch_unwind`;

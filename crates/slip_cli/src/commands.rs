@@ -43,6 +43,30 @@ pub(crate) type Result<T> = std::result::Result<T, Failure>;
 
 /// Runs `invocation` (anything but the worker).
 pub fn dispatch(invocation: Invocation, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    let parses = match &invocation {
+        Invocation::Parse(_)
+        | Invocation::Verify(_)
+        | Invocation::Declare(_)
+        | Invocation::Units(_)
+        | Invocation::Toolchain { .. }
+        | Invocation::Map(_)
+        | Invocation::Rename(_)
+        | Invocation::Check(_)
+        | Invocation::MigrateSurvey(_)
+        | Invocation::MigrateRun(_) => true,
+        Invocation::Version
+        | Invocation::Help
+        | Invocation::Plan(_)
+        | Invocation::Dump { .. }
+        | Invocation::Resource { .. }
+        | Invocation::Reduce(_)
+        | Invocation::Apply(_)
+        | Invocation::Panic
+        | Invocation::Worker(_) => false,
+    };
+    if parses && let Err(e) = refuse_kiln_switch() {
+        return finish(Err(e), out, err);
+    }
     let result = match invocation {
         Invocation::Version => {
             let _ = writeln!(out, "{}", crate::version_line());
@@ -586,6 +610,15 @@ pub fn dispatch_with_worker_program(
     let prev = WORKER_PROGRAM_OVERRIDE.with(|slot| slot.borrow_mut().replace(worker_program));
     let _reset = Reset(prev);
     dispatch(invocation, out, err)
+}
+
+/// Refuses to parse while a Kiln check switch that Slip does not model is
+/// active in the process environment (`slip_kiln::kiln_switch_in_environment`).
+pub(crate) fn refuse_kiln_switch() -> Result<()> {
+    if let Some(var) = slip_kiln::kiln_switch_in_environment() {
+        return Err(Failure::Input(slip_kiln::switch_message(var)));
+    }
+    Ok(())
 }
 
 /// The worker command (§8.2): this executable, `__worker` with the same
