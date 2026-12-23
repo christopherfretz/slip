@@ -611,14 +611,22 @@ are initialized at start-up: static data members, variable templates, virtual fu
 | program | what differs | tier 1 log, by reading | g++ before → after | clang before → after | front end, level 22 | front end, level 19 | main (g++/clang) | namespaces |
 |---|---|---|---|---|---|---|---|---|
 | `spelling` | the name of the namespace | equal | 56 56 56 → 56 56 56 | 61 61 61 → 61 61 61 | 159 159 159 → 159 159 159 | 159 159 159 → 159 159 159 | published, 56/61 | yes / no |
+| `order_unchanged` | the same; two `static const` members and two variable templates named in the body of `rd` | equal | 78 78 78 → 78 78 78 | 27 27 27 → 27 27 27 | 39 39 39 → 39 39 39 | 39 39 39 → 39 39 39 | published, 78/27; as g++: the same | yes / no |
+| `order_unchanged_ctl` | control: the members are not `const` | equal | 78 78 78 → 78 78 78 | 78 78 78 → 78 78 78 | 78 78 78 → 78 78 78 | 78 78 78 → 78 78 78 | published, 78/78; as g++: the same | yes / no |
 
 The program was also run with 40 names of 1 to 59 characters, at C++17 and C++23, with `-O0` and `-O2`, printing the order: one
 order per compiler. The order does not follow the name here. Not tried: link-time optimization, an option or a linker
 script that sorts sections by name.
 
-The front end and clang have different orders here, in both images alike. Reduced: `template<class T> int rd(){ return vt<T>+X<T>::m; }` with a
-`static const int m`, used as `rd<char>()+rd<int>()`. clang takes the two variables of the first body, then those of the second; the
-front end takes both `m` first. Without `const` they agree. So the front end's own order is not that of clang, even with nothing renamed.
+The front end and clang have different orders in `spelling`, in both images alike. `order_unchanged` is that program reduced:
+`template<class T> int rd(){ return vt<T>+X<T>::m; }` with a `static const int m`, used as `rd<char>()+rd<int>()`. The rename changes
+nothing, and three compilers have three orders, at C++17, C++20 and C++23:
+
+- g++ (78): `vt<char>`, `X<char>::m`, `vt<int>`, `X<int>::m`.
+- clang (27): `X<char>::m`, `vt<char>`, `X<int>::m`, `vt<int>`. It takes the two variables of the first body, then those of the second.
+- The front end (39): `X<char>::m`, `X<int>::m`, `vt<char>`, `vt<int>`. It takes both `m` first.
+
+Without `const` (`order_unchanged_ctl`) all three have the order of g++. So the front end's own order is not that of clang, even with nothing renamed.
 
 ## `thread_local` and function-local static variables (A7)
 
