@@ -1,0 +1,298 @@
+A macro makes a string of its argument, and the move writes a longer name into
+it. `string_`: the string is in an unevaluated operand or in the type of a
+declaration. The exit value cannot show it. The changed `<operands>` row
+rejects. `constant_read_`: a constant's value is the address of the string, and
+the program reads it (1 for 0 before WP-609). `plain_`: the same place without
+the macro, and it moves.
+//== string_decltype_17 c++17 0 -
+//-- ../dep.h
+namespace llvm::sys { namespace string_decltype_17 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::string_decltype_17;
+using namespace detail;
+//-- m.cpp
+#include "../string_decltype_17_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace string_decltype_17 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+int main() { decltype(EX(detail::f(S{}))) z = 0; return z; }
+//== string_alias_17 c++17 0 -
+//-- ../dep.h
+namespace llvm::sys { namespace string_alias_17 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::string_alias_17;
+using namespace detail;
+//-- m.cpp
+#include "../string_alias_17_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace string_alias_17 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+using T = decltype(EX(detail::f(S{})));
+int main() { return T(0); }
+//== string_variable_17 c++17 0 -
+//-- ../dep.h
+namespace llvm::sys { namespace string_variable_17 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::string_variable_17;
+using namespace detail;
+//-- m.cpp
+#include "../string_variable_17_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace string_variable_17 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+decltype(EX(detail::f(S{}))) z = 0;
+int main() { return z; }
+//== string_trailing_17 c++17 0 -
+//-- ../dep.h
+namespace llvm::sys { namespace string_trailing_17 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::string_trailing_17;
+using namespace detail;
+//-- m.cpp
+#include "../string_trailing_17_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace string_trailing_17 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+auto tr() -> decltype(EX(detail::f(S{}))) { return 0; }
+int main() { return tr(); }
+//== string_decltype_20 c++20 0 -
+//-- ../dep.h
+namespace llvm::sys { namespace string_decltype_20 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::string_decltype_20;
+using namespace detail;
+//-- m.cpp
+#include "../string_decltype_20_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace string_decltype_20 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+int main() { decltype(EX(detail::f(S{}))) z = 0; return z; }
+//== string_alias_20 c++20 0 -
+//-- ../dep.h
+namespace llvm::sys { namespace string_alias_20 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::string_alias_20;
+using namespace detail;
+//-- m.cpp
+#include "../string_alias_20_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace string_alias_20 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+using T = decltype(EX(detail::f(S{})));
+int main() { return T(0); }
+//== string_variable_20 c++20 0 -
+//-- ../dep.h
+namespace llvm::sys { namespace string_variable_20 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::string_variable_20;
+using namespace detail;
+//-- m.cpp
+#include "../string_variable_20_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace string_variable_20 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+decltype(EX(detail::f(S{}))) z = 0;
+int main() { return z; }
+//== string_trailing_20 c++20 0 -
+//-- ../dep.h
+namespace llvm::sys { namespace string_trailing_20 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::string_trailing_20;
+using namespace detail;
+//-- m.cpp
+#include "../string_trailing_20_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace string_trailing_20 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+auto tr() -> decltype(EX(detail::f(S{}))) { return 0; }
+int main() { return tr(); }
+//== string_decltype_23 c++23 0 -
+//-- ../dep.h
+namespace llvm::sys { namespace string_decltype_23 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::string_decltype_23;
+using namespace detail;
+//-- m.cpp
+#include "../string_decltype_23_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace string_decltype_23 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+int main() { decltype(EX(detail::f(S{}))) z = 0; return z; }
+//== string_alias_23 c++23 0 -
+//-- ../dep.h
+namespace llvm::sys { namespace string_alias_23 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::string_alias_23;
+using namespace detail;
+//-- m.cpp
+#include "../string_alias_23_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace string_alias_23 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+using T = decltype(EX(detail::f(S{})));
+int main() { return T(0); }
+//== string_variable_23 c++23 0 -
+//-- ../dep.h
+namespace llvm::sys { namespace string_variable_23 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::string_variable_23;
+using namespace detail;
+//-- m.cpp
+#include "../string_variable_23_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace string_variable_23 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+decltype(EX(detail::f(S{}))) z = 0;
+int main() { return z; }
+//== string_trailing_23 c++23 0 -
+//-- ../dep.h
+namespace llvm::sys { namespace string_trailing_23 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::string_trailing_23;
+using namespace detail;
+//-- m.cpp
+#include "../string_trailing_23_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace string_trailing_23 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+auto tr() -> decltype(EX(detail::f(S{}))) { return 0; }
+int main() { return tr(); }
+//== plain_decltype_17 c++17 0 0
+//-- ../dep.h
+namespace llvm::sys { namespace plain_decltype_17 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::plain_decltype_17;
+using namespace detail;
+//-- m.cpp
+#include "../plain_decltype_17_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace plain_decltype_17 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+int main() { decltype(detail::f(S{})) z = 0; return z; }
+//== plain_alias_17 c++17 0 0
+//-- ../dep.h
+namespace llvm::sys { namespace plain_alias_17 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::plain_alias_17;
+using namespace detail;
+//-- m.cpp
+#include "../plain_alias_17_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace plain_alias_17 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+using T = decltype(detail::f(S{}));
+int main() { return T(0); }
+//== plain_variable_17 c++17 0 0
+//-- ../dep.h
+namespace llvm::sys { namespace plain_variable_17 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::plain_variable_17;
+using namespace detail;
+//-- m.cpp
+#include "../plain_variable_17_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace plain_variable_17 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+decltype(detail::f(S{})) z = 0;
+int main() { return z; }
+//== plain_trailing_17 c++17 0 0
+//-- ../dep.h
+namespace llvm::sys { namespace plain_trailing_17 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::plain_trailing_17;
+using namespace detail;
+//-- m.cpp
+#include "../plain_trailing_17_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace plain_trailing_17 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+auto tr() -> decltype(detail::f(S{})) { return 0; }
+int main() { return tr(); }
+//== plain_decltype_20 c++20 0 0
+//-- ../dep.h
+namespace llvm::sys { namespace plain_decltype_20 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::plain_decltype_20;
+using namespace detail;
+//-- m.cpp
+#include "../plain_decltype_20_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace plain_decltype_20 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+int main() { decltype(detail::f(S{})) z = 0; return z; }
+//== plain_alias_20 c++20 0 0
+//-- ../dep.h
+namespace llvm::sys { namespace plain_alias_20 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::plain_alias_20;
+using namespace detail;
+//-- m.cpp
+#include "../plain_alias_20_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace plain_alias_20 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+using T = decltype(detail::f(S{}));
+int main() { return T(0); }
+//== plain_variable_20 c++20 0 0
+//-- ../dep.h
+namespace llvm::sys { namespace plain_variable_20 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::plain_variable_20;
+using namespace detail;
+//-- m.cpp
+#include "../plain_variable_20_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace plain_variable_20 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+decltype(detail::f(S{})) z = 0;
+int main() { return z; }
+//== plain_trailing_20 c++20 0 0
+//-- ../dep.h
+namespace llvm::sys { namespace plain_trailing_20 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::plain_trailing_20;
+using namespace detail;
+//-- m.cpp
+#include "../plain_trailing_20_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace plain_trailing_20 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+auto tr() -> decltype(detail::f(S{})) { return 0; }
+int main() { return tr(); }
+//== plain_decltype_23 c++23 0 0
+//-- ../dep.h
+namespace llvm::sys { namespace plain_decltype_23 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::plain_decltype_23;
+using namespace detail;
+//-- m.cpp
+#include "../plain_decltype_23_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace plain_decltype_23 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+int main() { decltype(detail::f(S{})) z = 0; return z; }
+//== plain_alias_23 c++23 0 0
+//-- ../dep.h
+namespace llvm::sys { namespace plain_alias_23 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::plain_alias_23;
+using namespace detail;
+//-- m.cpp
+#include "../plain_alias_23_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace plain_alias_23 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+using T = decltype(detail::f(S{}));
+int main() { return T(0); }
+//== plain_variable_23 c++23 0 0
+//-- ../dep.h
+namespace llvm::sys { namespace plain_variable_23 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::plain_variable_23;
+using namespace detail;
+//-- m.cpp
+#include "../plain_variable_23_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace plain_variable_23 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+decltype(detail::f(S{})) z = 0;
+int main() { return z; }
+//== plain_trailing_23 c++23 0 0
+//-- ../dep.h
+namespace llvm::sys { namespace plain_trailing_23 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::plain_trailing_23;
+using namespace detail;
+//-- m.cpp
+#include "../plain_trailing_23_dep.h"
+#define EX(e) check((e), #e)
+namespace llvm::sys { namespace plain_trailing_23 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } constexpr int k = 1; } } }
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+auto tr() -> decltype(detail::f(S{})) { return 0; }
+int main() { return tr(); }
+//== constant_read_20 c++20 0 -
+#define CHECK(y) constexpr const char* label = #y; static_assert(((void)(y), true), "")
+namespace llvm::sys { namespace constant_read_20 { constexpr int g(int x) { return x; } } }
+CHECK(llvm::sys::constant_read_20::g(1));
+int main() { int n = 0; while (label[n]) ++n; return n - 33; }
+//== constant_read_23 c++23 0 -
+#define CHECK(y) constexpr const char* label = #y; static_assert(((void)(y), true), "")
+namespace llvm::sys { namespace constant_read_23 { constexpr int g(int x) { return x; } } }
+CHECK(llvm::sys::constant_read_23::g(1));
+int main() { int n = 0; while (label[n]) ++n; return n - 33; }

@@ -515,6 +515,11 @@ fn compare_live(
         let name = slip_verify::run::NOMINATIONS_COUNTER.to_owned();
         post.counters.push(Counter { name, value: nominated });
     }
+    // WP-609: read by the publication gate alone.
+    if comparison.recorded_part_differs > 0 {
+        let name = slip_verify::run::RECORDED_PART_COUNTER.to_owned();
+        post.counters.push(Counter { name, value: comparison.recorded_part_differs });
+    }
     // WP-255: Kiln's witnesses of each dropped nomination's directives.
     post.counters.extend(nomination_witness_counters(
         &outcome::dropped_directives(

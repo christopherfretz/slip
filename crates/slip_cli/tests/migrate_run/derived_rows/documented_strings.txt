@@ -1,0 +1,96 @@
+Published with another exit value, as before WP-609, which does not close this.
+A program that reads the text a macro makes of its argument sees the new name:
+the limit `spec/verify.md` §7.4 states ("Why a changed string is never
+strict"), and verify accepts the reader by outcome. In `documented_pointer_`
+and `documented_const_pointer_` the text initializes a pointer; as a
+`constexpr` one it is refused (`strings.txt`). In `documented_declared_class_`
+a class has a declaration of its own, so that the function is recorded
+completely. The `string_` programs of `recorded_part_differs.txt` are the same
+without that declaration. They are refused only until the class is recorded:
+then they are published like these and belong here.
+//== documented_string_17 c++17 0 5
+//-- ../dep.h
+namespace llvm::sys { namespace documented_string_17 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::documented_string_17;
+using namespace detail;
+//-- m.cpp
+#include "../documented_string_17_dep.h"
+namespace llvm::sys { namespace documented_string_17 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } } } }
+#define EX(e) check((e), #e)
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+int main() { return EX(detail::f(S{})) - 1; }
+//== documented_declared_class_17 c++17 0 5
+//-- ../dep.h
+namespace llvm::sys { namespace documented_declared_class_17 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::documented_declared_class_17;
+using namespace detail;
+//-- m.cpp
+#include "../documented_declared_class_17_dep.h"
+namespace llvm::sys { namespace documented_declared_class_17 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } } } }
+#define EX(e) check((e), #e)
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+int main() { struct Q; return EX(detail::f(S{})) - 1 + ((struct Q *)0 != 0); }
+//== documented_string_20 c++20 0 5
+//-- ../dep.h
+namespace llvm::sys { namespace documented_string_20 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::documented_string_20;
+using namespace detail;
+//-- m.cpp
+#include "../documented_string_20_dep.h"
+namespace llvm::sys { namespace documented_string_20 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } } } }
+#define EX(e) check((e), #e)
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+int main() { return EX(detail::f(S{})) - 1; }
+//== documented_declared_class_20 c++20 0 5
+//-- ../dep.h
+namespace llvm::sys { namespace documented_declared_class_20 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::documented_declared_class_20;
+using namespace detail;
+//-- m.cpp
+#include "../documented_declared_class_20_dep.h"
+namespace llvm::sys { namespace documented_declared_class_20 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } } } }
+#define EX(e) check((e), #e)
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+int main() { struct Q; return EX(detail::f(S{})) - 1 + ((struct Q *)0 != 0); }
+//== documented_string_23 c++23 0 5
+//-- ../dep.h
+namespace llvm::sys { namespace documented_string_23 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::documented_string_23;
+using namespace detail;
+//-- m.cpp
+#include "../documented_string_23_dep.h"
+namespace llvm::sys { namespace documented_string_23 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } } } }
+#define EX(e) check((e), #e)
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+int main() { return EX(detail::f(S{})) - 1; }
+//== documented_declared_class_23 c++23 0 5
+//-- ../dep.h
+namespace llvm::sys { namespace documented_declared_class_23 { namespace detail { inline int fixed() { return 0; } } } }
+using namespace llvm::sys::documented_declared_class_23;
+using namespace detail;
+//-- m.cpp
+#include "../documented_declared_class_23_dep.h"
+namespace llvm::sys { namespace documented_declared_class_23 { namespace detail { struct S { int v = 1; }; inline int f(S) { return 1; } } } }
+#define EX(e) check((e), #e)
+inline int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }
+int main() { struct Q; return EX(detail::f(S{})) - 1 + ((struct Q *)0 != 0); }
+//== documented_const_pointer_20 c++20 0 1
+#define CHECK(y) const char* const label = #y; static_assert(((void)(y), true), "")
+namespace llvm::sys { namespace documented_const_pointer_20 { constexpr int g(int x) { return x; } } }
+CHECK(llvm::sys::documented_const_pointer_20::g(1));
+int main() { int n = 0; while (label[n]) ++n; return n - 44; }
+//== documented_pointer_20 c++20 0 1
+#define CHECK(y) const char* label = #y; static_assert(((void)(y), true), "")
+namespace llvm::sys { namespace documented_pointer_20 { constexpr int g(int x) { return x; } } }
+CHECK(llvm::sys::documented_pointer_20::g(1));
+int main() { int n = 0; while (label[n]) ++n; return n - 38; }
+//== documented_const_pointer_23 c++23 0 1
+#define CHECK(y) const char* const label = #y; static_assert(((void)(y), true), "")
+namespace llvm::sys { namespace documented_const_pointer_23 { constexpr int g(int x) { return x; } } }
+CHECK(llvm::sys::documented_const_pointer_23::g(1));
+int main() { int n = 0; while (label[n]) ++n; return n - 44; }
+//== documented_pointer_23 c++23 0 1
+#define CHECK(y) const char* label = #y; static_assert(((void)(y), true), "")
+namespace llvm::sys { namespace documented_pointer_23 { constexpr int g(int x) { return x; } } }
+CHECK(llvm::sys::documented_pointer_23::g(1));
+int main() { int n = 0; while (label[n]) ++n; return n - 38; }

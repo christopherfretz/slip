@@ -1,0 +1,52 @@
+The program means the same, and the order unit, `<order>`, is `indeterminate`.
+`pragma_lib_`: the front end does not give the libraries a
+`#pragma comment(lib, ...)` names, `Ast/dependent_libraries`, in both images.
+`skipped_group_`: a read-only header skips a group with an inclusion because of
+a macro this program defines (`ownership/skipped-group-reads-owned-macro`).
+Only the walk of the new image asks that. A unit that is indeterminate in one
+image only does not reject.
+//== pragma_lib_17 c++17 7 7/held
+//cause unsupported Ast/dependent_libraries
+#pragma comment(lib, "c")
+namespace llvm::sys { namespace pragma_lib_17 { inline int f() { return 7; } } }
+int main() { return llvm::sys::pragma_lib_17::f(); }
+//== pragma_lib_20 c++20 7 7/held
+//cause unsupported Ast/dependent_libraries
+#pragma comment(lib, "c")
+namespace llvm::sys { namespace pragma_lib_20 { inline int f() { return 7; } } }
+int main() { return llvm::sys::pragma_lib_20::f(); }
+//== pragma_lib_23 c++23 7 7/held
+//cause unsupported Ast/dependent_libraries
+#pragma comment(lib, "c")
+namespace llvm::sys { namespace pragma_lib_23 { inline int f() { return 7; } } }
+int main() { return llvm::sys::pragma_lib_23::f(); }
+//== skipped_group_17 c++17 7 7/held
+//-- ../dep.h
+#ifndef OWN_skipped_group_17
+#include "missing.h"
+#endif
+//-- m.cpp
+#define OWN_skipped_group_17 1
+#include "../skipped_group_17_dep.h"
+namespace llvm::sys { namespace skipped_group_17 { inline int f() { return 7; } } }
+int main() { return llvm::sys::skipped_group_17::f(); }
+//== skipped_group_20 c++20 7 7/held
+//-- ../dep.h
+#ifndef OWN_skipped_group_20
+#include "missing.h"
+#endif
+//-- m.cpp
+#define OWN_skipped_group_20 1
+#include "../skipped_group_20_dep.h"
+namespace llvm::sys { namespace skipped_group_20 { inline int f() { return 7; } } }
+int main() { return llvm::sys::skipped_group_20::f(); }
+//== skipped_group_23 c++23 7 7/held
+//-- ../dep.h
+#ifndef OWN_skipped_group_23
+#include "missing.h"
+#endif
+//-- m.cpp
+#define OWN_skipped_group_23 1
+#include "../skipped_group_23_dep.h"
+namespace llvm::sys { namespace skipped_group_23 { inline int f() { return 7; } } }
+int main() { return llvm::sys::skipped_group_23::f(); }

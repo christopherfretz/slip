@@ -11,8 +11,9 @@ use super::*;
 const BOTH: &str = "#define BOTH(N) OPEN { void f(); } namespace N { void f() {} }\nBOTH(legacy)\n";
 
 /// The repair pins `hv`, and the next image moves its caller. There `look`
-/// finds the generic overload only. Every reader parses, but verify does not
-/// accept the one that instantiates `look`, so nothing is published.
+/// finds the generic overload only. Every reader parses, but the row that says
+/// so rejects the one that instantiates `look` (WP-609). The judge keeps `N`
+/// where `hv` is, or lets both spell the other side, and the image is right.
 #[test]
 fn wp571_a_pinned_split_must_not_change_an_instantiation() {
     let types = "namespace legacy { struct N { int n; }; template<class T> int hv(T) { return 9; } \
@@ -27,13 +28,18 @@ fn wp571_a_pinned_split_must_not_change_an_instantiation() {
                   int go() { return legacy::look(legacy::N{3}); }\n";
     let extra = [("b.cpp", caller), ("n.h", types)];
     let passes: &[&str] = &["--site-ladders", "--passes", "2"];
-    for (name, main, extra, options) in [
-        ("one", &main, &[][..], LADDERS),
-        ("passes", &main, &[][..], passes),
-        ("two", &other, &extra[..], LADDERS),
+    let kept = "acme::look(legacy::N{3})";
+    for (name, main, extra, options, call) in [
+        ("one", &main, &[][..], LADDERS, kept),
+        ("passes", &main, &[][..], passes, kept),
+        ("two", &other, &extra[..], LADDERS, "acme::look(acme::N{3})"),
     ] {
+        // `migrate` compares what the sources and the image return.
         let run = migrate(&format!("wp571-pinned-{name}"), main, extra, "", options, None);
-        run.withheld(name);
+        assert_eq!(run.stop(), "refusal_free", "{name}: {:?}", run.summary);
+        assert!(run.patch.contains(call), "{name}: {}", run.patch);
+        let import = run.patch.contains("namespace acme { using ::legacy::hv; }");
+        assert_eq!(import, name == "two", "{name}: {}", run.patch);
         let [(entity, Some(_))] = run.splits("direct")[..] else { panic!("{:?}", run.summary) };
         assert!(entity.starts_with("legacy::hv("), "{name}: {entity}");
     }
@@ -46,8 +52,9 @@ fn wp571_a_pinned_split_must_not_change_an_instantiation() {
 
 /// `hv(N)` stays in every program, `N` and `look` can move, and `look` would
 /// then call the generic overload: 9 instead of 3. What holds `hv` differs,
-/// and in most of them no image splits an entity. Verify never accepts the
-/// reader which instantiates `look`, and that alone holds the image back.
+/// and in most of them no image splits an entity. The changed row of the
+/// instantiation always rejects its reader (WP-609). Then `N` stays as well
+/// and the rest is published, or with C linkage nothing is.
 #[test]
 fn wp571_an_overload_that_stays_must_not_change_a_call() {
     let types = "namespace legacy { struct N { int n; }; template<class T> int hv(T) { return 9; } \
@@ -85,7 +92,7 @@ fn wp571_an_overload_that_stays_must_not_change_a_call() {
     let third = [("b.cpp", caller), ("c.cpp", define)];
     let third = third.map(|(path, text)| (path, format!("{include}{text}")));
     let third: Vec<_> = third.into_iter().chain([("n.h", declared)]).collect();
-    // The image has an import for the call in `USE`. The withheld run has not.
+    // The image has an import for the call in `USE`.
     let alias = "namespace legacy { inline int Name() { return 0; } }\n\
                  #define USE(acme) legacy::Name\nint item = USE(x)();\n";
     let programs = [
@@ -108,8 +115,14 @@ fn wp571_an_overload_that_stays_must_not_change_a_call() {
         for (mode, options) in [("one", LADDERS), ("two", &["--site-ladders", "--passes", "2"])] {
             let tag = format!("wp571-stays-{name}-{mode}");
             let run = migrate(&tag, &main, &extra, "", options, None);
-            run.withheld(&tag);
             assert_eq!(run.code, 3, "{tag}");
+            if name == "c-linkage" {
+                assert_eq!(run.stop(), "base_verified", "{tag}: {:?}", run.summary);
+                assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
+            } else {
+                assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+                assert!(run.patch.contains("acme::look(legacy::N{3})"), "{tag}: {}", run.patch);
+            }
             let issues = rows(&run.summary, "refutations");
             let found: Vec<_> = issues
                 .iter()
@@ -127,7 +140,8 @@ fn wp571_an_overload_that_stays_must_not_change_a_call() {
 
 /// A policy keeps `k`, and with it the linkage block it shares with an
 /// overload of `operator+`. The parameter type and the calling template can
-/// move, and `add` would then call the generic overload: 1 instead of 4.
+/// move, and `add` would then call the generic overload: 1 instead of 4. That
+/// changed row rejects the reader (WP-609), which stays, and `f` moves.
 /// Without the stay the whole program moves.
 #[test]
 fn wp571_an_overload_beside_a_policy_stay_must_not_change_a_call() {
@@ -146,16 +160,14 @@ fn wp571_an_overload_beside_a_policy_stay_must_not_change_a_call() {
     let stay = "stay legacy::k\n";
     for (name, extra) in [("file", &one[..]), ("header", &header[..])] {
         let extra: Vec<_> = extra.iter().map(|(path, text)| (*path, text.as_str())).collect();
-        for (mode, options) in [("one", LADDERS), ("two", &["--site-ladders", "--passes", "2"])] {
-            let tag = format!("wp571-policy-{name}-{mode}");
-            let run = migrate(&tag, main, &extra, stay, options, None);
-            run.withheld(&tag);
-            assert_eq!(run.code, 4, "{tag}");
-        }
         // `migrate` compares what the sources and the image return.
-        for (mode, policy, options) in
-            [("ordinary", stay, &[][..]), ("ordinary-free", "", &[]), ("free", "", LADDERS)]
-        {
+        for (mode, policy, options) in [
+            ("one", stay, LADDERS),
+            ("two", stay, &["--site-ladders", "--passes", "2"]),
+            ("ordinary", stay, &[]),
+            ("ordinary-free", "", &[]),
+            ("free", "", LADDERS),
+        ] {
             let tag = format!("wp571-policy-{name}-{mode}");
             let run = migrate(&tag, main, &extra, policy, options, None);
             assert_eq!((run.stop(), run.code), ("refusal_free", 4), "{tag}: {:?}", run.summary);

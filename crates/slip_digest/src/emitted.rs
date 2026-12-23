@@ -23,6 +23,11 @@
 //!   conditions, although its initialisation is lazy.
 //! - A function is marked when it has the attribute `constructor`,
 //!   `destructor` or `used` (`Ast::inherited_attr`).
+//! - A definition a program can miss although nothing names its key anew
+//!   is marked too (WP-609): one with an assembler label (another
+//!   declaration may have the same), and that of a function which only the
+//!   instantiation of a class defines, by a friend declaration, while a
+//!   declaration outside every such class names it ([`befriended`]).
 //!
 //! The mark is set on the resolved unit `definition` of an entity of the
 //! definition class (`digest-kinds.md` §11.9), which exists when Kiln
@@ -41,7 +46,7 @@ use slip_kiln::kiln::ast::types::TypeView;
 use slip_kiln::kiln::ast::{DeclId, ExprId, QualType};
 
 use crate::demand::Property;
-use crate::units::Written;
+use crate::units::{Written, instantiated_outside_class, outside_only};
 use crate::walk::Walk;
 
 /// Steps through arrays and references [`destructed`] takes at most.
@@ -99,7 +104,7 @@ fn emits(w: &mut Walk<'_>, e: DeclId, rep: DeclId, def: DeclId, var: bool) -> bo
     let ast = w.ast;
     let has =
         |k: AttrKind| ast.inherited_attr(rep, k).is_some() || ast.inherited_attr(def, k).is_some();
-    if has(AttrKind::USED) {
+    if has(AttrKind::USED) || has(AttrKind::ASM_LABEL) || (!var && befriended(w, e, def)) {
         return true;
     }
     // A function definition with `constructor`, `destructor` or `used`
@@ -121,6 +126,32 @@ fn emits(w: &mut Walk<'_>, e: DeclId, rep: DeclId, def: DeclId, var: bool) -> bo
         return true;
     }
     !constant_initialised(w, e, rep, ty)
+}
+
+/// Whether function `e`, defined by `def`, or the function template it is a
+/// specialisation of, is defined by a friend declaration that instantiating
+/// a class made, and is also declared outside every such class: a call that
+/// is the same in both images then has a definition in one only.
+///
+/// Kiln instantiates a specialisation of such a template from the friend as
+/// the class template writes it, so there the instantiated class is seen in
+/// the template's own declarations.
+fn befriended(w: &Walk<'_>, e: DeclId, def: DeclId) -> bool {
+    let ast = w.ast;
+    if instantiated_outside_class(w, def) {
+        return !outside_only(w, e);
+    }
+    let Some((_, spec)) = ast.spec_info(e) else { return false };
+    let from = ast.instantiated_from(w.representative(e)).and_then(|p| ast.definition(p));
+    let friend = from.is_some_and(|d| {
+        let lexical = ast.decls.lexical_ctx(d);
+        lexical != ast.decls.get(d).ctx()
+            && lexical.is_some_and(|class| ast.decls.record(class).is_some())
+    });
+    let template = w.entity(spec.template);
+    friend
+        && w.chain(template).iter().any(|&d| instantiated_outside_class(w, d))
+        && !outside_only(w, template)
 }
 
 /// Whether variable `e` is known to be constant-initialised
