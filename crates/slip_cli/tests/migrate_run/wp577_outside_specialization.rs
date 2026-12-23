@@ -86,7 +86,11 @@ impl Ran {
 }
 
 fn units(files: &[(String, String)]) -> Vec<String> {
-    files.iter().map(|(path, _)| path.clone()).filter(|p| p.ends_with(".cpp")).collect()
+    files
+        .iter()
+        .map(|(path, _)| path.clone())
+        .filter(|p| Path::new(p).extension().is_some_and(|e| e == "cpp"))
+        .collect()
 }
 
 /// Migrates `files` (those under `dep/` are read-only), written to `src` and `post` of
