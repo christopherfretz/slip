@@ -667,6 +667,40 @@ fn s4_3_emitted_one_sided_key_is_a_finding() {
     assert_eq!(plain(&[], &pre), only(vec![f(DerivedOnlyPost, 1, "/a.h", None, None)]));
 }
 
+// §4 step 3 (WP-609): a derived key with an indeterminate unit is one
+// `derived_indeterminate`, and it is counted in `recorded_part_differs` when
+// one image alone has a unit of it marked "emitted unreferenced".
+#[test]
+fn s4_3_an_emitted_unit_of_one_image_differs_in_its_recorded_part() {
+    let marked = |k: u8, d: u8| Unit { flags: Unit::INDETERMINATE | Unit::EMITTED, ..u(k, d) };
+    let count = |pre: &[Unit], post: &[Unit]| {
+        let of =
+            |units: &[Unit]| if units.is_empty() { vec![] } else { vec![deriv("/a.h", units)] };
+        let [there, back] = [(pre, post), (post, pre)].map(|(p, q)| plain(&of(p), &of(q)));
+        assert_eq!(there.recorded_part_differs, back.recorded_part_differs);
+        let kinds: Vec<_> = there.findings.iter().map(|f| f.kind).collect();
+        assert_eq!(kinds, [DerivedIndeterminate]);
+        there.recorded_part_differs
+    };
+    // In one image, with the mark and without it.
+    assert_eq!(count(&[], &[marked(1, 1)]), 1);
+    assert_eq!(count(&[], &[ui(1, 1)]), 0);
+    // Beside a unit that both images have: the marked one is the new one,
+    // complete or not, or it is the one that both have.
+    assert_eq!(count(&[u(1, 1)], &[u(1, 1), marked(1, 2)]), 1);
+    assert_eq!(count(&[ui(1, 1)], &[ui(1, 1), ue(1, 2)]), 1);
+    assert_eq!(count(&[marked(1, 1)], &[marked(1, 1), u(1, 2)]), 0);
+    // In both images: a gap in one of them only says nothing (§4 step 3).
+    assert_eq!(count(&[u(1, 1)], &[marked(1, 2)]), 0);
+    assert_eq!(count(&[marked(1, 1)], &[marked(1, 1)]), 0);
+    // The unit that both have is in a group that is the same: the group is
+    // not among those that are opened (§4.1), and the count is the same.
+    let same = deriv("/b.h", &[u(1, 1)]);
+    let post = [same.clone(), deriv("/a.h", &[marked(1, 2)])];
+    assert_eq!(plain(&[same], &post).recorded_part_differs, 1);
+    assert_eq!(plain(&[], &post[1..]).recorded_part_differs, 1);
+}
+
 // §4 step 3 (WP-156 fix round 5): an operand unit (flag bit 2) on one
 // side only is a finding `derived_changed`, counted in
 // `operands_one_sided`, unless its parent (the unit whose key it is
@@ -814,15 +848,17 @@ fn s4_3_the_mark_is_read_on_the_difference_only() {
 }
 
 // §4 step 3 (WP-155): an indeterminate one-sided key stays
-// `derived_indeterminate`, marked or not; no exemption applies to the new
-// findings; a marked declared unit is read as an unmarked one.
+// `derived_indeterminate`, marked or not (a marked one is counted in
+// `recorded_part_differs`, WP-609); no exemption applies to the new findings;
+// a marked declared unit is read as an unmarked one.
 #[test]
 fn s4_3_emitted_with_indeterminate_exemptions_and_declared_units() {
     let marked_indeterminate =
         Unit { key: key(3), digest: dg(3), flags: Unit::INDETERMINATE | Unit::EMITTED };
     let pre = [deriv("/a.h", &[marked_indeterminate])];
-    assert_eq!(plain(&pre, &[]), only(vec![f(DerivedIndeterminate, 3, "/a.h", Some(3), None)]));
-    assert_eq!(plain(&[], &pre), only(vec![f(DerivedIndeterminate, 3, "/a.h", None, Some(3))]));
+    let counted = |finding| Comparison { recorded_part_differs: 1, ..only(vec![finding]) };
+    assert_eq!(plain(&pre, &[]), counted(f(DerivedIndeterminate, 3, "/a.h", Some(3), None)));
+    assert_eq!(plain(&[], &pre), counted(f(DerivedIndeterminate, 3, "/a.h", None, Some(3))));
     // No exemption prevents derived_only_pre or derived_only_post.
     let pre = [deriv("/a.h", &[ue(1, 1)])];
     let post = [deriv("/a.h", &[ue(2, 2)])];

@@ -27,7 +27,8 @@
 //!   is marked too (WP-609): one with an assembler label (another
 //!   declaration may have the same), and that of a function which only the
 //!   instantiation of a class defines, by a friend declaration, while a
-//!   declaration outside every such class names it ([`befriended`]).
+//!   declaration outside every such class names it ([`befriended`]). So
+//!   is every unit of a collision (`units::collide`).
 //!
 //! The mark is set on the resolved unit `definition` of an entity of the
 //! definition class (`digest-kinds.md` §11.9), which exists when Kiln
@@ -107,9 +108,9 @@ fn emits(w: &mut Walk<'_>, e: DeclId, rep: DeclId, def: DeclId, var: bool) -> bo
     if has(AttrKind::USED) || has(AttrKind::ASM_LABEL) || (!var && befriended(w, e, def)) {
         return true;
     }
-    // A function definition with `constructor`, `destructor` or `used`
-    // in its body or initialiser, at any depth (a local class's member
-    // function, a lambda's call operator): emitted with it.
+    // A function definition that is [`attributed`] in its body or
+    // initialiser, at any depth (a local class's member function, a
+    // lambda's call operator): emitted with it.
     let hit: Vec<DeclId> = {
         let hosts = hosts(w);
         [e, rep, def].into_iter().filter(|d| hosts.contains(d)).collect()
@@ -348,18 +349,24 @@ fn designates(w: &Walk<'_>, mut e: ExprId) -> bool {
 
 /// Function `f` has the attribute `constructor`, `destructor` or `used`
 /// (`Ast::inherited_attr`).
-fn attributed(w: &Walk<'_>, f: DeclId) -> bool {
-    let ast = w.ast;
-    let attr = |k: AttrKind| ast.inherited_attr(f, k).is_some();
+fn runs_or_used(w: &Walk<'_>, f: DeclId) -> bool {
+    let attr = |k: AttrKind| w.ast.inherited_attr(f, k).is_some();
     attr(AttrKind::CONSTRUCTOR) || attr(AttrKind::DESTRUCTOR) || attr(AttrKind::USED)
+}
+
+/// Function `f` has one of those attributes, or an assembler label (WP-609:
+/// a declaration of another name may have the same). A label says something
+/// of `f` only where `f` has a definition: a block-scope declaration with one
+/// just names a function that is elsewhere.
+fn attributed(w: &Walk<'_>, f: DeclId) -> bool {
+    runs_or_used(w, f) || w.ast.inherited_attr(f, AttrKind::ASM_LABEL).is_some()
 }
 
 /// Rule 1 of the mark (`spec/digest.md` §11, "The mark"): the walk is
 /// about to write in place, into the stream of the unit being written,
 /// the definition of `f`, a member of a local type (a local class's
-/// member function at any depth, a closure's call operator). When `f` has
-/// `constructor`, `destructor` or `used`, it is recorded in the unit's
-/// state ([`crate::walk::UnitState::emits`]), which a key, a content
+/// member function at any depth, a closure's call operator). When `f` is
+/// [`attributed`], it is recorded in the unit's state ([`crate::walk::UnitState::emits`]), which a key, a content
 /// digest, a candidate stream and a nested unit put aside with the rest
 /// (`Walk::take_unit`). Nothing is recorded while numbering an owner,
 /// inside a key, a type digest or a profile, or in a stream whose local
@@ -389,8 +396,8 @@ pub(crate) fn written(w: &mut Walk<'_>, e: DeclId, emits: Vec<DeclId>) -> bool {
 }
 
 /// `digest.emitted.unplaced` (`spec/digest.md` §12): the local functions
-/// that are not templated, have a definition and have `constructor`,
-/// `destructor` or `used`, that neither way placed: rule 1 did not meet
+/// that are not templated, have a definition and are [`attributed`], that
+/// neither way placed: rule 1 did not meet
 /// them in a unit's own stream, and no declaration around them is one the
 /// second way marked an entity for. Zero over every fixture; a shape that
 /// makes it non-zero is a mark too few the walk can see.
@@ -439,7 +446,7 @@ fn climb(w: &Walk<'_>, d: DeclId, mut at: impl FnMut(DeclId) -> bool) {
 }
 
 /// The second way of the mark: the declarations around a local function
-/// with the attribute `constructor`, `destructor` or `used` ([`climb`]).
+/// that is [`attributed`] ([`climb`]).
 /// Built once per walk.
 fn hosts<'w>(w: &'w mut Walk<'_>) -> &'w HashSet<DeclId> {
     if w.emitted_hosts.is_none() {
@@ -447,6 +454,9 @@ fn hosts<'w>(w: &'w mut Walk<'_>) -> &'w HashSet<DeclId> {
         let mut set = HashSet::new();
         for d in ast.decls.ids() {
             if ast.decls.function(d).is_none() || !w.is_local(d) || !attributed(w, d) {
+                continue;
+            }
+            if !runs_or_used(w, d) && crate::units::defining_decl(w, d).is_none() {
                 continue;
             }
             // A declaration met again ends the climb: what is above it is

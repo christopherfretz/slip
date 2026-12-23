@@ -363,7 +363,8 @@ fn rowless(shard: &Shard, rule: u64) -> u64 {
 /// An indeterminate finding says that something was not recorded, which is
 /// evidence and no rejection: the image is published, and the summary names
 /// the reader as not verified. It is definite only where the part that was
-/// recorded differs ([`RECORDED_PART_COUNTER`]).
+/// recorded differs, or a definition that a program can miss is in one image
+/// only ([`RECORDED_PART_COUNTER`]).
 struct Definite<'a> {
     /// How many there are, listed or not.
     count: u64,
@@ -1085,7 +1086,8 @@ pub const SITES_ACCEPTED_COUNTER: &str = "verify.sites.accepted";
 pub const SITES_REFUSED_PREFIX: &str = "verify.sites.refused.";
 
 /// §7.2 (WP-609): of a shard's indeterminate findings, those whose recorded
-/// part differs between the images
+/// part differs between the images, or of which one image alone has an
+/// emitted definition
 /// ([`crate::compare::Comparison::recorded_part_differs`]), listed or not;
 /// written only when not 0.
 pub const RECORDED_PART_COUNTER: &str = "verify.findings.recorded_part_differs";
