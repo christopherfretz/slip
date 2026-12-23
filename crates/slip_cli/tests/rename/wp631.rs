@@ -212,8 +212,12 @@ fn wp631_right_renames_that_the_rule_costs() {
 }
 
 /// The exits before and after, compiled as `compiler` compiles and links.
-fn exits(compiler: impl Fn() -> std::process::Command, want: impl Fn(&Program) -> (i32, i32)) {
-    for p in wrong().iter().chain(&lost()) {
+fn exits(
+    programs: &[Program],
+    compiler: impl Fn() -> std::process::Command,
+    want: impl Fn(&Program) -> (i32, i32),
+) {
+    for p in programs {
         for std in ALL {
             let run = |after: bool| {
                 let tree = tree(p, std);
@@ -241,20 +245,38 @@ fn exits(compiler: impl Fn() -> std::process::Command, want: impl Fn(&Program) -
     }
 }
 
+fn all() -> Vec<Program> {
+    wrong().into_iter().chain(lost()).collect()
+}
+
+/// g++ finds the linker by PATH.
+fn linking(gcc: &oracle::Subject) -> std::process::Command {
+    let mut c = gcc.command();
+    c.env("PATH", std::env::var_os("PATH").unwrap());
+    c
+}
+
 #[test]
 fn wp631_the_values_with_clang() {
-    exits(|| oracle::oracle().link(), |p| p.clang);
+    exits(&all(), || oracle::oracle().link(), |p| p.clang);
+}
+
+/// The rename that only g++ builds to another value.
+#[test]
+fn wp631_the_value_that_only_gcc_changes() {
+    let Some(gcc) = oracle::find_subject(&["g++", "g++-14"]) else {
+        eprintln!("SKIP wp631_the_value_that_only_gcc_changes: no g++ on PATH");
+        return;
+    };
+    let mut programs = wrong();
+    programs.retain(|p| p.clang.0 == p.clang.1);
+    assert_eq!(programs.len(), 1);
+    exits(&programs, || linking(&gcc), |p| p.gcc);
 }
 
 #[test]
 #[ignore = "needs g++-14; run after a change of a program"]
 fn wp631_the_values_with_gcc() {
     let gcc = oracle::find_subject(&["g++-14"]).expect("g++-14 on PATH");
-    let command = || {
-        let mut c = gcc.command();
-        // g++ finds the linker by PATH.
-        c.env("PATH", std::env::var_os("PATH").unwrap());
-        c
-    };
-    exits(command, |p| p.gcc);
+    exits(&all(), || linking(&gcc), |p| p.gcc);
 }

@@ -22,8 +22,10 @@ use crate::stream::{Recording, Stream};
 use crate::units::Written;
 use crate::walk::Walk;
 
-/// Where in the translation unit the friend is defined is not in Kiln's
-/// tables: no two images with one are known to be the same.
+/// Kiln's tables say in which top-level declaration a class was completed,
+/// but not where inside it, nor its order against the initialization of
+/// variables, nor whether a compiler may instantiate it later. Images that
+/// agree there can still differ in value, so the friend's presence refuses.
 const DEFINED_BY_INSTANTIATION: Cause = Cause::Unaccounted("effects/injected-friend");
 
 /// The unit of each friend an instantiation defines (`spec/digest.md`
@@ -213,6 +215,11 @@ mod tests {
         // Deleted, which only an entity's first declaration can be.
         one("struct Tag {};\ntemplate <class T> struct Inj { friend int flag(Tag) = delete; };\n\
              int z = sizeof(Inj<int>);\nint flag(Tag);\n");
+        // Defaulted there: a definition before anything needs its body.
+        one("template <class T> struct Inj {\n\
+             friend constexpr bool operator==(const Inj &, const Inj &) noexcept = default; };\n\
+             int z = sizeof(Inj<int>);\n\
+             constexpr bool operator==(const Inj<int> &, const Inj<int> &) noexcept;\n");
     }
 
     #[test]

@@ -433,6 +433,15 @@ fn compare_live(
 
     // Step 5: the verdict from the comparison.
     let mut comparison = compared(comparison, observer)?;
+    // Step 1b is not for an observer whose image is its pre-image byte for
+    // byte (§5.5): nothing there can move an instantiation (WP-631). A base
+    // image is an edited one, so equal to it is not unchanged.
+    if through.is_some()
+        && pre.shard.base_image.is_none()
+        && pre.shard.inputs.as_deref() == Some(post_inputs)
+    {
+        comparison.findings.retain(|f| f.kind != FindingKind::SideEffectUnplaced);
+    }
     comparison.notes = notes;
     post.relaxed = std::mem::take(&mut comparison.accepted);
     post.relaxed_stats = comparison.relaxed_stats;

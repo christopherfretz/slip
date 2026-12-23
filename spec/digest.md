@@ -153,8 +153,11 @@ template <class T, class = decltype(flag(T{}))> /* ... */
 
 What a later `flag(Tag{})` means, or whether it can be evaluated, depends
 on which declarations came before it, and a candidate that overload
-resolution drops can be the one that instantiates `Inj<int>`. Kiln's
-tables do not say where in the translation unit the friend was defined.
+resolution drops can be the one that instantiates `Inj<int>`. Kiln's tables
+say in which top-level declaration a class was completed, but not where inside
+it, nor its order against the initialization of variables, nor whether a
+compiler may instantiate it later. Images that agree there can still differ in
+value, so the friend's presence refuses.
 
 So each such friend has one more unit (kind `injected_friend`, in the `tu`
 group). Its parent is the friend's own unit, so there is one unit for a

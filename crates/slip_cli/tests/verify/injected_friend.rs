@@ -1,13 +1,16 @@
 //! A friend function that an instantiated class defines, and that something
 //! outside the class declares too (WP-631): what the unit makes of the name
-//! depends on whether the class was instantiated yet, and nothing in the
-//! image says where that was. A unit with such a friend in either image is
-//! refused, right or wrong (`spec/verify.md` §4 step 1b).
+//! depends on whether the class was instantiated yet. Kiln's tables say in
+//! which top-level declaration a class was completed, but not where inside it,
+//! nor its order against the initialization of variables, nor whether a compiler
+//! may instantiate it later. Images that agree there can still differ in value,
+//! so the friend's presence in either image refuses, right or wrong
+//! (`spec/verify.md` §4 step 1b).
 //!
 //! Each program has the exit statuses of both images with clang and with
 //! g++, the same at each standard it is judged at. One of the two compilers
 //! is enough to make an image wrong. [`the_exits_are_those_of_the_table`]
-//! compiles them all.
+//! compiles them all, [`the_exits_of_a_wrong_program_of_each_table`] a few.
 
 use slip_model::json::Value;
 
@@ -388,11 +391,45 @@ fn the_summary_names_the_reader_and_the_friend() {
     }
 }
 
+/// The finding is reported where the class template defines the friend, not
+/// where the friend is first declared.
+#[test]
+fn the_finding_is_at_the_definition() {
+    let f = Fixture::new("friend-place");
+    f.write("dep/d.h", INJ);
+    let source = format!("#include \"d.h\"\n{E}int z = sizeof(Inj<int>);\n");
+    f.write("s/reader.cpp", &source);
+    f.write("post/reader.cpp", &source.replace("legacy", "acme"));
+    let (_, report) = report(&f, &[entry(&f, "reader.cpp", "c++17")], &[]);
+    assert_refused(&report, 1);
+    let group = &get(&report, "findings.groups").as_array().unwrap()[0];
+    let column = INJ.lines().nth(1).unwrap().find("flag").unwrap() as u64 + 1;
+    for side in ["pre", "post"] {
+        let at = get(group, &format!("where.{side}"));
+        assert!(at.get("file").and_then(Value::as_str).unwrap().ends_with("dep/d.h"), "{at:?}");
+        assert_eq!((u64_at(at, "line"), u64_at(at, "column")), (2, column), "{side}: {at:?}");
+    }
+}
+
 /// The known losses are right images with clang; the ignored test below has
 /// g++ too.
 #[test]
 fn the_exits_of_the_right_programs_with_clang() {
     exits("friend-exits-lost", &[lost().into()], None);
+}
+
+/// The first wrong program of each table, with both compilers: the price of
+/// the rule is paid for programs that are wrong.
+#[test]
+fn the_exits_of_a_wrong_program_of_each_table() {
+    let gcc = oracle::find_subject(&["g++", "g++-14"]);
+    if gcc.is_none() {
+        eprintln!("SKIP the_exits_of_a_wrong_program_of_each_table, g++ half: no g++ on PATH");
+    }
+    let tables =
+        [calls(), one_sided(), checks::programs(), initializers::programs(), shapes::refused()];
+    let first = |table: Vec<Program>| vec![table.into_iter().find(|p| !p.right()).unwrap()];
+    exits("friend-exits-wrong", &tables.map(first), gcc.as_ref());
 }
 
 /// The exits written here, with both compilers at every standard.

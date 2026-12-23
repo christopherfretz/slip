@@ -2083,8 +2083,11 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
 1b. **A friend that an instantiation defines** (WP-631; `digest.md`
    §2.1a). Every key that has a unit with flag bit 4 in `Dp` or in `Dq` is
    one finding `side_effect_unplaced`, also when both images have the same
-   unit: where the friend is defined is not known, and a later use can
-   have another meaning in the other image. This step comes before step 1,
+   unit. Kiln's tables say in which top-level declaration a class was
+   completed, but not where inside it, nor its order against the
+   initialization of variables, nor whether a compiler may instantiate it
+   later. Images that agree there can still differ in value, so the friend's
+   presence refuses. This step comes before step 1,
    so the key has no `indeterminate` finding. No exemption prevents the
    finding, step 2r does not see the key, and step 5 never accepts an
    observer that has one, whatever file declares the friend, a read-only
@@ -2096,10 +2099,22 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    A `changed` row of the friend's own unit is another fact (its text
    differs) and stays.
 
+   *Not for an unchanged observer* (§5.5). In the overlay form an observer
+   whose post-image has the `inputs` of its pre shard, byte for byte, and
+   whose pre shard is of no base image, is the program it was: this step
+   gives it no finding. The other steps are as for every observer.
+
+   *What the step does not look at.* An earlier instantiation can also change
+   the order in which instantiated variables are initialized; this step does
+   not look at that, and such an image can be accepted (WP-631).
+
    *Limit of `slip migrate run` and `slip rename`.* An observer that has a
    friend defined in a class template and declared outside it, with the
    class instantiated, is refused whatever the change is, a move or a
-   rename: nothing is published or written for it, right or wrong. A rename
+   rename. `slip rename` then writes nothing. `slip migrate run` publishes
+   no edit of a file that such an observer reads, for any reader of the
+   run, right or wrong; the edits of other files can still be published
+   (`wp631_a_refused_reader_takes_the_files_it_reads_with_it`). A rename
    moves nothing, but a new name can make another function a candidate of a
    call, and looking at that candidate can instantiate the class earlier
    (`wp631_a_rename_that_instantiates_the_class_earlier`: 7 becomes 50, in
@@ -5510,6 +5525,9 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   instantiated (WP-153 review, `zz153-q2`). The rule of §4 step 3 is as
   good as the match between the front end's compatibility level and the
   compiler of the compilation database.
+- **The order of start-up** (WP-631). An earlier instantiation can also change
+  the order in which instantiated variables are initialized; §4 step 1b does
+  not look at that, and such an image can be accepted (WP-631).
 - **Emitted, per translation unit** (WP-155). `derived_only_pre` says
   that this translation unit no longer instantiates an entity it emitted
   whether or not anything referred to it. Another translation unit of
