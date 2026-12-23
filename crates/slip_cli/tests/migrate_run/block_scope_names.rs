@@ -11,6 +11,7 @@ use closures::beside_another;
 
 const LL: [&str; 2] = ["llvm::sys", "llvm::msys"];
 const MODES: [bool; 2] = [false, true];
+const ENGINE: (&str, &[&str]) = ("engine", &["--judged-control", "--judge-rounds", "40"]);
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
 struct Ran {
@@ -56,17 +57,41 @@ fn run(
 }
 
 /// One migration of a program that returns 7. Its image, if there is one,
-/// returns `after`. A dependency that opens `llvm` is read-only.
+/// returns `after`.
 fn run_in(
     standard: &str,
     after: i32,
     tag: &str,
-    [from, to]: [&str; 2],
+    names: [&str; 2],
     files: &[(&str, &str)],
     policy: Option<&str>,
     ladders: bool,
 ) -> Ran {
-    let mode = if ladders { "ladders" } else { "ordinary" };
+    let mode: (&str, &[&str]) = if ladders {
+        ("ladders", &["--site-ladders", "--judge-rounds", "20"])
+    } else {
+        ("ordinary", &[])
+    };
+    let ran = run_mode(standard, tag, names, files, policy, mode);
+    let mode = mode.0;
+    assert_eq!(value(&ran.root, standard, files, false), 7, "{tag} {standard}");
+    if ran.published() {
+        let returned = value(&ran.root, standard, files, true);
+        assert_eq!(returned, after, "{tag} {standard} {mode}: the image's value");
+    }
+    ran
+}
+
+/// One migration in the mode with this name and these options. A dependency
+/// that opens `llvm` is read-only.
+fn run_mode(
+    standard: &str,
+    tag: &str,
+    [from, to]: [&str; 2],
+    files: &[(&str, &str)],
+    policy: Option<&str>,
+    (mode, options): (&str, &[&str]),
+) -> Ran {
     let root = test_root(&format!("block-names-{tag}-{mode}"));
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
@@ -78,11 +103,8 @@ fn run_in(
     let include = format!("\"-I{}\", \"-c\"", root.join("dep").display());
     let commands = fs::read_to_string(&cdb).unwrap().replace("\"-c\"", &include);
     fs::write(&cdb, commands).unwrap();
-    assert_eq!(value(&root, standard, files, false), 7, "{tag} {standard}");
     let mut args = os(&["migrate", "run", "--from", from, "--to", to, "-j", "1"]);
-    if ladders {
-        args.extend(os(&["--site-ladders", "--judge-rounds", "20"]));
-    }
+    args.extend(os(options));
     if let Some(policy) = policy {
         let path = root.join("policy");
         fs::write(&path, policy).unwrap();
@@ -104,12 +126,7 @@ fn run_in(
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag} {mode}: {out}\n{err}");
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
-    let ran = Ran { root, summary };
-    if ran.published() {
-        let returned = value(&ran.root, standard, files, true);
-        assert_eq!(returned, after, "{tag} {standard} {mode}: the image's value");
-    }
-    ran
+    Ran { root, summary }
 }
 
 impl Ran {
@@ -631,6 +648,65 @@ fn withheld(program: &closures::Program) {
         run_in(standard, 7, &program.tag, LL, &files, None, false)
             .assert_unmoved(&files, &program.tag);
     }
+}
+
+/// The programs of the tests above that verify does not tell from a right one.
+fn undecided() -> Vec<closures::Program> {
+    let mut programs = closures::of_a_type();
+    programs.push(closures::of_a_parameter());
+    programs.extend(closures::measured());
+    let [equal, other_lambda, _] = closures::assertions();
+    programs.extend([equal, other_lambda]);
+    assert_eq!(programs.len(), 18);
+    programs
+}
+
+/// The judged engine publishes no form of these programs, right or wrong. The
+/// tests above check that the programs return 7, but for the form that only
+/// the engine runs.
+fn rejected_by_the_engine(
+    form: &str,
+    names: [&str; 2],
+    text: impl Fn(&closures::Program) -> String,
+) {
+    for program in undecided() {
+        let text = text(&program);
+        let files = [("m.cpp", text.as_str())];
+        let tag = format!("{}-{form}", program.tag);
+        for standard in ["c++20", "c++23"] {
+            let ran = run_mode(standard, &tag, names, &files, None, ENGINE);
+            assert!(!ran.published(), "{tag} {standard}");
+            assert_eq!(ran.stop(), "rejected", "{tag} {standard}");
+            if form == "alone" {
+                assert_eq!(value(&ran.root, standard, &files, false), 7, "{tag} {standard}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_engine_withholds_an_undecided_directive_that_finds_another_namespace() {
+    rejected_by_the_engine("wrong", LL, |program| program.text.clone());
+}
+
+#[test]
+fn the_engine_withholds_an_undecided_directive_written_in_full() {
+    rejected_by_the_engine("rooted", LL, |program| program.directive("llvm::sys"));
+}
+
+#[test]
+fn the_engine_withholds_an_undecided_directive_with_no_other_namespace() {
+    rejected_by_the_engine("alone", LL, |program| {
+        let lines = program.text.lines().filter(|line| !line.starts_with("namespace msys {"));
+        let text = lines.collect::<Vec<_>>().join("\n");
+        assert!(text.len() < program.text.len(), "{}", program.tag);
+        text + "\n"
+    });
+}
+
+#[test]
+fn the_engine_withholds_an_undecided_closure_that_moves() {
+    rejected_by_the_engine("moved", ["legacy", "acme"], holder_moves);
 }
 
 /// A loss against the runs before WP-602 (`spec/verify.md` §8): the function
