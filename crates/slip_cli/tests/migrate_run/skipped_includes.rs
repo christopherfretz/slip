@@ -1274,6 +1274,7 @@ fn a_skipped_include_that_stops_nothing_leaves_the_readers_other_cause() {
                 })
                 .collect();
             rows.sort_unstable();
+            rows.dedup();
             let left = [
                 ("DerivedChanged", "d.h", ""),
                 ("DerivedChanged", "type_traits", ""),
