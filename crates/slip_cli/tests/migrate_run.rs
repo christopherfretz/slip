@@ -3418,6 +3418,9 @@ mod wp553_changed;
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 
+#[path = "migrate_run/zz_partial_move.rs"]
+mod zz_partial_move;
+
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
 
