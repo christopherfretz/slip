@@ -335,8 +335,9 @@ One class of bodies has no unit: what is inside a local type without a number
 (§4.3, "Numbering an owner"). It is not in `unheld`, whose 0 says nothing about
 it; `digest.bodies.unnumbered` counts it. There are two kinds of place:
 
-- The closure of a lambda in a concept, a template's signature, a default
-  template argument, an enumerator or an alignment. A unit that names such a
+- The closure of a lambda in a concept or a constraint, a template's signature
+  or default template argument, an alias or variable template, a type written in
+  a template, a base, an enumerator or an alignment. A unit that names such a
   type is indeterminate, so every unit that uses it is unequal to everything.
   This is a limit and not a rare shape: code in C++20 and later writes lambdas
   in these places.

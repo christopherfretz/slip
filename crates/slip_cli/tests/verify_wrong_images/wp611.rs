@@ -333,8 +333,7 @@ fn changed(r: &Run, name: &str) {
 
 /// The lambda holds another: the inner one in a type of the outer's body,
 /// in an expression of it, in a capture; a generic lambda; a local class
-/// and a static variable in the body; a member of a local class; a method;
-/// a template's own.
+/// and a static variable in the body; a member of a local class; a method.
 #[test]
 fn wp611_what_a_lambda_in_a_type_holds() {
     for (tag, uses, name) in [
@@ -380,23 +379,46 @@ fn wp611_what_a_lambda_in_a_type_holds() {
              int g() { return K{}.h(); }",
             "K::h()::local(0)",
         ),
-        (
-            "in-a-template",
-            "template<class T> int h() { return decltype([] { M m; return m.v; }){}(); }\n\
-             int g() { return h<int>(); }",
-            "h<int>()::local(0)",
-        ),
-        (
-            "of-a-template",
-            "template<class T> int h() { return decltype([] { T m; return m.v; }){}(); }\n\
-             int g() { return h<M>(); }",
-            "h<M>()::local(0)",
-        ),
     ] {
         let wrong = image(tag, MEMBER, false, uses);
         assert_eq!((wrong.verdict.as_str(), wrong.tier.0), ("not_verified", 0), "{tag}: {wrong:?}");
         changed(&wrong, name);
         accepted(tag, &image(tag, MEMBER, true, uses));
+    }
+}
+
+/// Known loss: in a type written in a template the closure of the pattern
+/// has no number. The instantiation's own lambda has its unit and its row,
+/// but the pattern is indeterminate, so the right twin is refused too, as it
+/// was before the lambda had a unit.
+#[test]
+fn wp611_known_loss_a_lambda_in_a_type_in_a_template() {
+    for (tag, local, user, name) in [
+        ("in-a-template", "M", "h<int>()", "h<int>()::local(0)"),
+        ("of-a-template", "T", "h<M>()", "h<M>()::local(0)"),
+    ] {
+        let uses = format!(
+            "template<class T> int h() {{ return decltype([] {{ {local} m; return m.v; }}){{}}(); }}\n\
+             int g() {{ return {user}; }}"
+        );
+        for standard in ["c++20", "c++23"] {
+            let wrong = image_at(standard, tag, MEMBER, false, &uses);
+            assert_eq!((wrong.verdict.as_str(), wrong.tier.0), ("not_verified", 0), "{wrong:?}");
+            changed(&wrong, name);
+            let right = image_at(standard, tag, MEMBER, true, &uses);
+            assert_eq!((right.verdict.as_str(), right.tier.0), ("not_verified", 0), "{right:?}");
+            assert!(
+                right
+                    .findings
+                    .contains(&("indeterminate".into(), "template <class> int h()".into())),
+                "{right:?}"
+            );
+            let kinds = ["indeterminate", "derived_indeterminate"];
+            assert!(
+                right.findings.iter().all(|(kind, _)| kinds.contains(&kind.as_str())),
+                "the twin has a row of a change: {right:?}"
+            );
+        }
     }
 }
 
@@ -732,7 +754,7 @@ fn wp611_known_loss_a_directive_in_a_lambda_without_a_number() {
             "constraint",
             "template<class T> requires (#() == 7) int r(T) { return 7; }\n\
              template<class T> int r(T) { return 50; }\nint g() { return r(0); }",
-            "r",
+            "int r(type-parameter-0-0)",
         ),
     ] {
         for standard in ["c++20", "c++23"] {
