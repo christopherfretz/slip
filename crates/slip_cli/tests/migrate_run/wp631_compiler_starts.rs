@@ -319,6 +319,8 @@ int k=",
 /// refused only because `m` is an ordinary start too. Where `h` returns `m+1`,
 /// Kiln is right, but not with `-w`, which is there for warnings alone. The
 /// count shows it: when Kiln says that `k` starts, each 1 becomes 2.
+/// When an ordinary variable has to be declared constant too, `v` and `k`
+/// count whatever Kiln says, and the count is 3 in all three rows.
 #[test]
 fn a_start_that_kiln_calls_constant_is_covered_by_another_start() {
     let sum = beside!(late!("m+1", "__builtin_constant_p(m)?6:run()"));
@@ -345,6 +347,8 @@ fn a_start_that_kiln_calls_constant_is_covered_by_another_start() {
 /// The controls keep their value (8 -> 8 with all three compilers). With
 /// `k = 7`, `m` is the only ordinary start, and the unit is refused. Without
 /// `m` nothing is beside `X<int>::m`, and the move is published.
+/// When an ordinary variable has to be declared constant too, `k` and `v`
+/// count: 3 with `m`, and without it the unit is refused, with 1.
 #[test]
 fn a_literal_beside_an_instantiated_start_is_no_start() {
     for standard in STANDARDS {
