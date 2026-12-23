@@ -101,11 +101,26 @@ fn judge(tag: &str, rule: &str, pre: (&str, i32), post: (&str, i32)) -> Run {
 /// compares them under `rule`.
 fn judge_at(standard: &str, tag: &str, rule: &str, pre: (&str, i32), post: (&str, i32)) -> Run {
     let tag = format!("{tag}-{}", &standard[3..]);
+    let work = written(&tag, pre.0, post.0);
+    for (side, value) in [("pre", pre.1), ("post", post.1)] {
+        let (source, exe) = (work.join(side).join("a.cpp"), work.join(format!("{side}.out")));
+        let mut clang = oracle::oracle().link();
+        clang.env("TMPDIR", &*work).arg(format!("-std={standard}")).arg("-o").arg(&exe);
+        let built = clang.arg(&source).output().unwrap();
+        assert!(built.status.success(), "{tag}: {}", String::from_utf8_lossy(&built.stderr));
+        let code = proc::built(&exe).status().unwrap().code();
+        assert_eq!(code, Some(value), "{tag}: the {side}-image");
+    }
+    compared(standard, &tag, rule, &work)
+}
+
+/// A directory with the two images in it.
+fn written(tag: &str, pre: &str, post: &str) -> Scratch {
     let work = Scratch::from_root(common::work_root, &format!("wp611-{tag}"))
         .unwrap()
         .canonicalized()
         .unwrap();
-    for (side, (text, value)) in [("pre", pre), ("post", post)] {
+    for (side, text) in [("pre", pre), ("post", post)] {
         let root = work.join(side);
         fs::create_dir_all(&root).unwrap();
         // What a program has before such a line is that file, read-only
@@ -119,17 +134,15 @@ fn judge_at(standard: &str, tag: &str, rule: &str, pre: (&str, i32), post: (&str
             }
         }
         fs::write(root.join("a.cpp"), text).unwrap();
-        let (source, exe) = (root.join("a.cpp"), work.join(format!("{side}.out")));
-        let mut clang = oracle::oracle().link();
-        clang.env("TMPDIR", &*work).arg(format!("-std={standard}")).arg("-o").arg(&exe);
-        let built = clang.arg(&source).output().unwrap();
-        assert!(built.status.success(), "{tag}: {}", String::from_utf8_lossy(&built.stderr));
-        let code = proc::built(&exe).status().unwrap().code();
-        assert_eq!(code, Some(value), "{tag}: the {side}-image");
     }
+    work
+}
+
+/// What verify says of the images in `work` under `rule`.
+fn compared(standard: &str, tag: &str, rule: &str, work: &Scratch) -> Run {
     fs::write(work.join("rule"), rule).unwrap();
     fs::write(work.join("std"), standard).unwrap();
-    let r = run(path_str(&work), &work.join("verify"));
+    let r = run(path_str(work), &work.join("verify"));
     assert!(r.refused.is_empty() && r.declare_error.is_none(), "{tag}: {r:?}");
     r
 }
@@ -570,7 +583,7 @@ fn wp611_an_initialiser_added_on_use() {
 /// One function with C linkage, and a default argument in each of two
 /// namespaces: the function has one unit, which writes one of them. The
 /// other is in no unit, so an image that changes it is refused, and so is the
-/// right twin.
+/// right twin (WP-622).
 #[test]
 fn wp611_known_loss_a_default_argument_in_a_second_namespace() {
     let uses = "namespace a { extern \"C\" int c(int = 5); }
@@ -585,6 +598,309 @@ int g() { return b::c(); }";
                 r.causes.iter().any(|(cause, _)| cause.contains("body-unheld")),
                 "{function}: {r:?}"
             );
+        }
+    }
+}
+
+/// A variable with its initialiser in source inside something Kiln
+/// instantiates: a member of a partial specialisation written for one implicit
+/// specialisation, by itself, in a nested class, or a variable template's
+/// partial specialisation; and what uses it. It has no pattern, and its
+/// `definition` has the initialiser. The values are clang++ 19's; g++ 14 takes
+/// the primary template in all four and gives 1 for each image.
+const SOURCE: [(&str, &str, &str); 4] = [
+    (
+        "constexpr",
+        "template<> template<class U> struct P<long>::B<U*, 3> { static constexpr int w = sizeof(U) - 1 + INIT; };",
+        "P<long>::B<char*, 3>::w",
+    ),
+    (
+        "nested",
+        "template<> template<class U> struct P<long>::B<U*, 3> { struct N { static constexpr int w = sizeof(U) - 1 + INIT; }; };",
+        "P<long>::B<char*, 3>::N::w",
+    ),
+    (
+        "inline",
+        "template<> template<class U> struct P<long>::B<U*, 3> { static inline int w = INIT; };",
+        "P<long>::B<char*, 3>::w",
+    ),
+    (
+        "variable",
+        "template<> template<class U> constexpr int P<long>::v<U*> = sizeof(U) * 0 + INIT;",
+        "P<long>::v<char*>",
+    ),
+];
+const PRIMARY: &str = "\
+template<class T> struct P {
+    template<class U, int n> struct B { static constexpr int w = 1; struct N { static constexpr int w = 1; }; };
+    template<class U> static constexpr int v = 1;
+};";
+const INIT: &str = "(sizeof(f(target::E{}, 0)) == 1 ? 7 : 50)";
+
+/// The images of `text` with [`INIT`], before the move of `function` and
+/// after it, where the initialiser is `after`.
+fn initialised(standard: &str, tag: &str, text: &str, function: &str, after: (&str, i32)) -> Run {
+    let [pre, post] = [("old", INIT), ("target", after.0)].map(|(name, init)| {
+        let head = MOVED.replace("NAME", name).replace("FUNCTION", function);
+        format!("{head}{}\nint main() {{ return g(); }}\n", text.replace("INIT", init))
+    });
+    judge_at(standard, tag, MOVED_RULE, (&pre, 7), (&post, after.1))
+}
+
+/// Used or not, the right program is verified, and one whose initialiser the
+/// move or an edit changes is refused, by the variable's own row. Without a
+/// use the edit had no row before this package, and the image was accepted.
+#[test]
+fn wp611_an_initialiser_in_source_without_a_pattern() {
+    let edited = "(sizeof(f(target::E{}, 0)) == 1 ? 7 : 9)";
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (name, declared, used) in SOURCE {
+            for (tag, value, after) in [("used", used, 50), ("unused", "7", 7)] {
+                let text = format!("{PRIMARY}\n{declared}\nint g() {{ return {value}; }}");
+                let tag = format!("source-{name}-{tag}");
+                let run = |of: &str, function, init: (&str, i32)| {
+                    initialised(standard, &format!("{tag}-{of}"), &text, function, init)
+                };
+                let right = run("right", "k", (INIT, 7));
+                assert_eq!(right.verdict, "verified", "{tag} {standard}: {right:?}");
+                for wrong in [run("moved", "f", (INIT, after)), run("edited", "k", (edited, 7))] {
+                    assert_eq!(wrong.verdict, "not_verified", "{tag} {standard}: {wrong:?}");
+                    assert_eq!(wrong.tier.0, 0, "{tag} {standard}: {wrong:?}");
+                    assert!(
+                        wrong.findings.iter().any(|(kind, name)| {
+                            kind == "derived_changed" && name.contains("type-parameter-0-0")
+                        }),
+                        "{tag} {standard}: no row of the declaration in source: {wrong:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The same of a member of a class specialised in its class, defined outside
+/// it (g++ 14 takes no specialisation there). Main verifies no program with
+/// one, for the arguments of the specialisation have no account
+/// (`spelling/specialisation-arguments`), and neither does this: the right
+/// program has that cause alone, and the changed ones have the variable's row.
+#[test]
+fn wp611_an_initialiser_of_a_member_specialised_in_its_class() {
+    let edited = "(sizeof(f(target::E{}, 0)) == 1 ? 7 : 9)";
+    let class = "template<class T> struct O { \
+                 template<class U> struct I; template<> struct I<int> { static int s; }; };\n\
+                 int O<char>::I<int>::s = INIT;";
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (tag, value, after) in [("used", "O<char>::I<int>::s", 50), ("unused", "7", 7)] {
+            let text = format!("{class}\nint g() {{ return {value}; }}");
+            let tag = format!("source-member-{tag}");
+            let run = |of: &str, function, init: (&str, i32)| {
+                initialised(standard, &format!("{tag}-{of}"), &text, function, init)
+            };
+            let right = run("right", "k", (INIT, 7));
+            assert_eq!((right.verdict.as_str(), right.tier.0), ("not_verified", 0), "{right:?}");
+            assert!(
+                right.causes.iter().all(|(c, _)| c.contains("spelling/specialisation-arguments")),
+                "{tag} {standard}: {right:?}"
+            );
+            let row = ("derived_changed".to_owned(), "O<char>::I<int>::s::<definition>".to_owned());
+            for wrong in [run("moved", "f", (INIT, after)), run("edited", "k", (edited, 7))] {
+                assert_eq!((wrong.verdict.as_str(), wrong.tier.0), ("not_verified", 0));
+                assert!(wrong.findings.contains(&row), "{tag} {standard}: {wrong:?}");
+            }
+        }
+    }
+}
+
+/// The images of `uses`, whose `f` (`k` in the right twin) moves next to
+/// `target::E`. No compiler here has expansion statements, so none is built.
+fn expanded(standard: &str, tag: &str, uses: &str, function: &str) -> Run {
+    let [pre, post] = ["old", "target"].map(|name| {
+        format!(
+            "namespace target {{ struct E {{ }}; \
+             template<class T> constexpr char f(const T&, ...) {{ return 0; }} }}\n\
+             namespace {name} {{ constexpr int {function}(const target::E&, int) {{ return 0; }} }}\n\
+             {}\n",
+            uses.replace('#', "sizeof(f(target::E{}, 0))")
+        )
+    });
+    let tag = format!("{tag}-{function}-{}", &standard[3..]);
+    compared(standard, &tag, MOVED_RULE, &written(&tag, &pre, &post))
+}
+
+/// An expansion statement over a range has two variables that no statement
+/// declares: `__end`, and where the elements are counted one by one the last
+/// `__iter`, made only to count. They are bodies in no unit, so the right
+/// program is refused too. Kiln WP-5619 has the cause; WP-617 has the
+/// evidence of an expansion statement.
+#[test]
+fn wp611_known_loss_an_expansion_statement_over_a_range() {
+    let range = "\
+struct A {
+    int v[4];
+    constexpr const int* begin() const { return v; }
+    constexpr const int* end() const { return v + #; }
+};
+constexpr A a{{7, 43, 0, 0}};
+int g() { int s = 0; template for (constexpr int x : a) s += x; return s; }";
+    for standard in ["c++23", "c++26"] {
+        let right = expanded(standard, "expansion-range", range, "k");
+        assert_eq!((right.verdict.as_str(), right.tier.0), ("not_verified", 0), "{right:?}");
+        assert!(
+            right.causes.iter().all(|(cause, _)| cause.contains("body-unheld")),
+            "{standard}: {right:?}"
+        );
+        let wrong = expanded(standard, "expansion-range", range, "f");
+        let row = ("changed".to_owned(), "g()".to_owned());
+        assert_eq!((wrong.verdict.as_str(), wrong.tier.0), ("not_verified", 0), "{wrong:?}");
+        assert!(wrong.findings.contains(&row), "{standard}: {wrong:?}");
+    }
+}
+
+/// A `std::meta` function that reads a range by iterating it (C++26): the front
+/// end builds a body for its own evaluation, which collects the elements into a
+/// `std::vector`, and no declaration has it. Its five variables are bodies in no
+/// unit. This costs no program that main accepts: `^^` in the type of
+/// `std::meta::info` is refused by itself, as the array shows, which is read by
+/// layout. Kiln WP-5619 has the body; WP-617 the evidence of reflection.
+#[test]
+fn wp611_known_loss_a_range_that_a_reflection_function_iterates() {
+    let library = "\
+namespace std {
+using size_t = decltype(sizeof 0);
+template<class T> struct vector {
+    T *b = nullptr, *e = nullptr;
+    constexpr vector() = default;
+    constexpr ~vector() { delete[] b; }
+    template<class U> constexpr T& emplace_back(U&& u) {
+        size_t n = e - b;
+        T* m = new T[n + 1];
+        for (size_t i = 0; i < n; ++i) m[i] = b[i];
+        m[n] = static_cast<U&&>(u);
+        delete[] b;
+        b = m;
+        e = m + n + 1;
+        return m[n];
+    }
+    constexpr T* begin() const { return b; }
+    constexpr T* end() const { return e; }
+    constexpr T* data() const { return b; }
+    constexpr size_t size() const { return e - b; }
+};
+template<class T> struct plain { using type = T; };
+template<class T> struct plain<T&> { using type = T; };
+template<class T> struct plain<T&&> { using type = T; };
+namespace ranges { template<class R> using range_value_t = typename plain<R>::type::value_type; }
+namespace meta {
+using info = decltype(^^int);
+template<class T> consteval T extract(info);
+template<class R> consteval info __kiln_reflect_constant_array(R&&);
+}
+}
+struct It {
+    int i;
+    constexpr int operator*() const { return i; }
+    constexpr It& operator++() { ++i; return *this; }
+    constexpr bool operator==(const It& o) const { return i == o.i; }
+};
+struct R {
+    using value_type = int;
+    constexpr It begin() const { return {# == 1 ? 7 : 50}; }
+    constexpr It end() const { return {# == 1 ? 9 : 52}; }
+};
+constexpr int v[]{7, 8};
+constexpr int first = std::meta::extract<const int*>(std::meta::__kiln_reflect_constant_array(ARG))[0];
+int g() { return first; }";
+    let run =
+        |tag: &str, arg, function| expanded("c++26", tag, &library.replace("ARG", arg), function);
+    let causes = |r: &Run| -> std::collections::BTreeSet<String> {
+        assert_eq!((r.verdict.as_str(), r.tier.0), ("not_verified", 0), "{r:?}");
+        r.causes.iter().map(|(cause, _)| cause.clone()).collect()
+    };
+    let layout = causes(&run("meta-layout", "v", "k"));
+    assert!(layout.iter().all(|c| c.contains("CXXReflectExpr")), "{layout:?}");
+    let iterated = causes(&run("meta-iterated", "R{}", "k"));
+    let more: Vec<&String> = iterated.difference(&layout).collect();
+    assert!(layout.is_subset(&iterated), "{iterated:?}");
+    assert!(more.len() == 1 && more[0].contains("body-unheld"), "{more:?}");
+    let wrong = run("meta-iterated", "R{}", "f");
+    causes(&wrong);
+    let row = ("derived_changed".to_owned(), "first::<value>".to_owned());
+    assert!(wrong.findings.contains(&row), "{wrong:?}");
+}
+
+/// `constexpr` elements of a local `constexpr` tuple-like object, C++26: the
+/// front end first binds them by a `static` reference, which such an object
+/// does not allow, and the `__u` variables of that attempt stay, declared by no
+/// statement (Kiln WP-5619, WP-617). Of an object at namespace scope the first
+/// attempt is the declaration.
+#[test]
+fn wp611_known_loss_an_expansion_statement_over_a_local_constexpr_tuple() {
+    let tuple = "\
+namespace std {
+using size_t = decltype(sizeof 0);
+template<class T> struct tuple_size;
+template<size_t I, class T> struct tuple_element;
+}
+struct P {
+    int a, b;
+    template<std::size_t I> constexpr const int& get() const { return I == 0 ? a : b; }
+};
+template<> struct std::tuple_size<const P> { static constexpr std::size_t value = 2; };
+template<std::size_t I> struct std::tuple_element<I, const P> { using type = const int; };
+";
+    let uses = "int s = 0; template for (constexpr auto x : p) s += # == 1 ? x : 25; return s; }";
+    let object = "constexpr P p{3, 4};";
+    let local = format!("{tuple}int g() {{ {object} {uses}");
+    let global = format!("{tuple}{object} int g() {{ {uses}");
+    let right = expanded("c++26", "expansion-local-tuple", &local, "k");
+    assert_eq!((right.verdict.as_str(), right.tier.0), ("not_verified", 0), "{right:?}");
+    assert!(right.causes.iter().all(|(cause, _)| cause.contains("body-unheld")), "{right:?}");
+    accepted("expansion-global-tuple", &expanded("c++26", "expansion-global-tuple", &global, "k"));
+    for (tag, uses) in [("expansion-local-tuple", &local), ("expansion-global-tuple", &global)] {
+        let wrong = expanded("c++26", tag, uses, "f");
+        let row = ("changed".to_owned(), "g()".to_owned());
+        assert_eq!((wrong.verdict.as_str(), wrong.tier.0), ("not_verified", 0), "{wrong:?}");
+        assert!(wrong.findings.contains(&row), "{tag}: {wrong:?}");
+    }
+}
+
+/// An expansion statement over a pack, or over a tuple-like object whose
+/// elements are not `constexpr`, has every variable in a statement: the right
+/// program is verified, the wrong one has its row.
+#[test]
+fn wp611_expansion_statements_over_a_pack_and_a_tuple() {
+    let pack = "\
+template<class... T> int h(T... t) {
+    int s = 0;
+    template for (auto x : {t...}) s += # == 1 ? x : 25;
+    return s;
+}
+int g() { return h(3, 4); }";
+    let tuple = "\
+namespace std {
+using size_t = decltype(sizeof 0);
+template<class T> struct tuple_size;
+template<size_t I, class T> struct tuple_element;
+}
+struct P { int a, b; template<std::size_t I> constexpr int get() const { return I == 0 ? a : b; } };
+template<> struct std::tuple_size<P> { static constexpr std::size_t value = 2; };
+template<std::size_t I> struct std::tuple_element<I, P> { using type = int; };
+int g() {
+    P p{3, 4};
+    int s = 0;
+    template for (auto x : p) s += # == 1 ? x : 25;
+    return s;
+}";
+    for standard in ["c++23", "c++26"] {
+        for (tag, uses, row) in [
+            ("expansion-pack", pack, ("derived_changed", "h<int, int>(int, int)::<definition>")),
+            ("expansion-tuple", tuple, ("changed", "g()")),
+        ] {
+            accepted(tag, &expanded(standard, tag, uses, "k"));
+            let wrong = expanded(standard, tag, uses, "f");
+            let row = (row.0.to_owned(), row.1.to_owned());
+            assert_eq!((wrong.verdict.as_str(), wrong.tier.0), ("not_verified", 0), "{wrong:?}");
+            assert!(wrong.findings.contains(&row), "{tag} {standard}: {wrong:?}");
         }
     }
 }

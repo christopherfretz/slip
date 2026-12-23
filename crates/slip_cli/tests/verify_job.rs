@@ -983,6 +983,38 @@ fn r2_digests_not_those_of_the_map_shard() {
     check_post_shard(&v);
 }
 
+// R2 of a store that an older binary wrote (WP-611): the initialiser of a
+// variable that is written in source and has no pattern came into its
+// `definition` under the same scheme and version, so R2 alone tells the two
+// stores apart. The digests here differ in that unit and in nothing else:
+// they are those of the same file with another initialiser.
+#[test]
+fn r2_digests_that_differ_in_a_definition() {
+    let file = |init| {
+        format!(
+            "template<class T> struct P {{ template<class U, int n> struct B {{ }}; }};\n\
+             template<> template<class U> struct P<long>::B<U*, 3> {{ \
+             static inline int w = {init}; }};\n"
+        )
+    };
+    let [tree, other] = ["7", "9"]
+        .map(|init| Tree::new(&format!("r2-definition-{init}"), &[("a.cpp", &file(init))]));
+    let [o, p] = [tree.observer(), other.observer()];
+    let (mut m, n) = (tree.map(&o), other.map(&p));
+    assert_eq!(kind(&tree.verify(&o)), VerdictKind::Verified);
+    let differ = |a: &Shard, b: &Shard| {
+        let [a, b] = [a, b].map(|m| m.digests.as_ref().unwrap().groups.clone());
+        assert_eq!(a.len(), b.len());
+        a.iter().zip(&b).filter(|(a, b)| a.digest != b.digest).count()
+    };
+    assert_eq!(differ(&m, &n), 1, "the group of the variable's definition");
+    m.digests = n.digests;
+    tree.put_map(&o, &m);
+    let v = tree.verify(&o);
+    assert_eq!(reason(&v), "pre-image: its digests are not those of the map shard");
+    check_post_shard(&v);
+}
+
 // §5.3 G3, from real parses: a header of the post tree replaced, again
 // and again, by a writer outside the job. Each attempt is a mismatch
 // (the same post-image at both checks) or G3 (another one at step 6);

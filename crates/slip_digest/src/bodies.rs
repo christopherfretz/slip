@@ -341,6 +341,33 @@ mod tests {
         }
     }
 
+    // An initialiser in source of a variable without a pattern, for the
+    // declaration is no instantiation and what is around it is one: the
+    // variable's `definition` writes it.
+    #[test]
+    fn an_initialiser_in_source_without_a_pattern_is_held() {
+        const HEAD: &str = "template<class T> struct P { template<class U, int n> struct B { }; \
+             template<class U> static constexpr int v = 1; };\n\
+             template<class T> struct O { template<class U> struct I; \
+             template<> struct I<int> { static int s; }; };\n";
+        for std in ["c++17", "c++20", "c++23"] {
+            for src in [
+                "template<> template<class U> struct P<long>::B<U*, 3> \
+                 { static constexpr int w = sizeof(U); };",
+                "template<> template<class U> struct P<long>::B<U*, 3> { static inline int w = 7; };",
+                "template<> template<class U> struct P<long>::B<U*, 3> { static int w; };\n\
+                 template<> template<class U> int P<long>::B<U*, 3>::w = 7;",
+                "template<> template<class U> struct P<long>::B<U*, 3> \
+                 { struct N { static constexpr int w = sizeof(U); }; };",
+                "template<> template<class U> constexpr int P<long>::v<U*> = sizeof(U);",
+                "int O<char>::I<int>::s = 7;",
+            ] {
+                let ((), out) = read(&format!("{HEAD}{src}"), std, |_| ());
+                assert_eq!(held(&out), Held::default(), "{std}: {src}");
+            }
+        }
+    }
+
     // In an unevaluated operand Kiln builds the body of a defaulted comparison
     // for its exception specification and drops it; the variables it declared
     // stay in the arena, also when the comparison is defined afterwards.

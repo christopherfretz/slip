@@ -661,15 +661,17 @@ pub(crate) fn var_definition(w: &mut Walk<'_>, s: &mut Stream, e: DeclId, def: D
         .decls
         .var(holder)
         .map_or((var.init, var.spec.init_style()), |h| (h.init, h.spec.init_style()));
-    // Without an initialiser in the pattern, what Kiln adds on use is
-    // default-initialisation (`kiln_sema/src/templ/var.rs:212-221`): not
-    // written (§11.9), and held here, for the variable's type and the units
-    // of its class decide it. An initialiser in source that no pattern has is
-    // not written either, and nothing else has it: the count must see it.
-    let written = crate::demand::pattern_has_init(w, e);
-    if let Some(x) = init
-        && (written || crate::templ::made_by_instantiation(w, holder))
-    {
+    // A declaration in source has its own initialiser and no pattern: a member
+    // of a partial specialisation of an implicit instantiation's member
+    // template, or of a class specialised in its class. It is in the definition
+    // class for the class around it. Of one that Kiln made the pattern
+    // decides: without an initialiser there, what Kiln adds on use is
+    // default-initialisation (`kiln_sema/src/templ/var.rs:212-221`), not
+    // written (§11.9) and held here, for the variable's type and the units of
+    // its class decide it.
+    let made = crate::templ::made_by_instantiation(w, holder);
+    let written = !made || crate::demand::pattern_has_init(w, e);
+    if let Some(x) = init {
         w.hold_expr(x);
     }
     let (init, style) = if written { (init, style) } else { (None, InitStyle::C) };
