@@ -453,10 +453,11 @@ using U=decltype(hit(legacy::E{},0));
 }
 
 /// KNOWN WRONG: published although g++ 6 -> 9 (clang 9 -> 9) with `u.cpp`
-/// linked first, at C++17, C++20 and C++23. As above, but the lookup is in a candidate that has failed
-/// already. g++ goes on and defines `X<int>::m` in `u.cpp`; Kiln, as clang,
-/// stops there, so the unit starts nothing in either image. The limit is a
-/// variable that only a compiler instantiates (`spec/landed/migrate/WP-631.md`).
+/// linked first, at C++17, C++20 and C++23. As above, but the lookup is in a
+/// candidate that has failed already. g++ goes on and defines `X<int>::m` in
+/// `u.cpp`; Kiln, as clang, stops there, so the unit starts nothing in either
+/// image. The limit is a variable that only a compiler instantiates
+/// (`spec/landed/migrate/WP-631.md`).
 #[test]
 fn units_begin_hidden() {
     const HIDDEN: Program = Program {
@@ -488,6 +489,45 @@ using U=decltype(probe(legacy::E{}));
         for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
             let ran = Ran::new(&format!("hidden{mode}"), HIDDEN, standard, options);
             ran.assert_published("none");
+        }
+    }
+}
+
+const CONSTRUCTORS: Program = Program {
+    header: "template <class T, class U> struct dep_s { using type = U; };
+template <class T, class U> using dep_t = typename dep_s<T, U>::type;
+inline int n = 7;
+template <class T> __attribute__((constructor)) void reg() { n = sizeof(T) == 4 ? 50 : 7; }
+template <class T> auto touch() { return &reg<T>; }
+template <class T> struct K { char c[sizeof(touch<dep_t<T, long>>())]; };
+struct B { };
+constexpr int hit(const B&) { return 1; }
+namespace legacy { }
+namespace acme { constexpr int hit(const K<int>&) { return 1; } }
+",
+    units: &[(
+        "m.cpp",
+        r#"#include "dep/d.h"
+namespace legacy { struct E : B { int v; }; }
+int x = hit(legacy::E{}) * 0;
+void (*pa)() = &reg<int>; void (*pb)() = &reg<long>; int zz = sizeof(K<int>);
+int main() { return n; }
+"#,
+    )],
+};
+
+/// KNOWN WRONG: published although g++ 7 -> 50 and clang 7 -> 50 at -O0, at
+/// C++17, C++20 and C++23. Two specializations of a function that runs before
+/// `main` are defined in another order after the move. The gate asks for
+/// variables, and a function is none. WP-668 is to count these functions too.
+/// This test then fails, and the program is to be refused.
+#[test]
+fn a_function_that_runs_at_start_up_or_exit_is_missed() {
+    for standard in STANDARDS {
+        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+            let ran = Ran::new(&format!("constructor{mode}"), CONSTRUCTORS, standard, options);
+            ran.assert_published("none");
+            assert_eq!(ran.findings(), [""; 0]);
         }
     }
 }
