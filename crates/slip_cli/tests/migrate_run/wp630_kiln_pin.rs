@@ -87,7 +87,7 @@ pub(super) fn refused(summary: &Value, reason: &str) -> Option<u64> {
 }
 
 /// The names of the stale rows of verify's report.
-fn stale(report: &Value) -> Vec<&str> {
+pub(super) fn stale(report: &Value) -> Vec<&str> {
     let rows = get_field(report, "agreement").and_then(|a| get_field(a, "stale"));
     rows.and_then(Value::as_array)
         .unwrap()

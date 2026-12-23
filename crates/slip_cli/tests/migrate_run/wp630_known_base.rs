@@ -1,7 +1,7 @@
 //! WP-630 (`docs/wp/WP-630.md`): a qualifier after `.` or `->` that a specialization can
 //! look up again, on an object whose class the definition knows.
 use super::wp584_compilers::{code_at, gcc, with_linker};
-use super::wp630_kiln_pin::{ENGINE, LADDERS, refused, run};
+use super::wp630_kiln_pin::{ENGINE, LADDERS, refused, run, stale};
 use super::*;
 use std::io::Write as _;
 
@@ -135,7 +135,7 @@ fn migrated(
 
 /// [`migrated`] with GCC as well. For the program and for its image one row each, the
 /// values of `others` in their order and Clang's last.
-fn migrated_with(
+pub(super) fn migrated_with(
     others: &[oracle::Subject],
     tag: &str,
     standard: &str,
@@ -254,6 +254,109 @@ fn wp630_a_dependent_base_that_can_hide_the_qualifier_is_not_published() {
                 assert_eq!((stop, patch.as_str()), (Some("rejected"), ""), "{tag}");
                 assert_eq!(values[0], if base == "Hides" { 50 } else { 4 }, "{tag}");
             }
+        }
+    }
+}
+
+/// GCC 13, if the host has it, and GCC 14.
+pub(super) fn both_gcc() -> Vec<oracle::Subject> {
+    let gcc13 = oracle::find_subject(&["g++-13"]);
+    if gcc13.is_none() {
+        // The test harness does not capture a direct write.
+        let said = "\nskipped: g++-13: not on PATH\n";
+        std::io::stderr().write_all(said.as_bytes()).unwrap();
+    }
+    gcc13.into_iter().chain(gcc()).collect()
+}
+
+/// The class behind the dependent base has a member class with the name of a namespace,
+/// and Clang looks the qualifier up in it at instantiation. GCC 13 and 14 stay with the
+/// namespace and return 1 for every spelling. Clang returns:
+///
+/// | the member is named | `l.legacy::Base` | `l.acme::Base` | `l.::acme::Base` |
+/// |---|---|---|---|
+/// | `acme`, the new name | 1 | 2 | 1 |
+/// | `legacy`, the old name | 2 | 1 | 1 |
+///
+/// So neither spelling is right for every type, and a global qualifier proves nothing
+/// either. `slip verify` says `verified` for both. The name gets no proposal, whether the
+/// dependent base stands first or last. The engine rejects each program. With `acme` the
+/// site ladders move the rest and keep `l.legacy::Base::m()`, which a using-declaration
+/// makes valid. With `legacy` they publish nothing.
+///
+/// These programs turned round with the pin move. At Kiln `93c1f65b6` both modes
+/// published `l.acme::Base::m()` and `p->acme::Base::m()`, so Clang's value changed in
+/// both rows of the table. That was a known wrong of WP-698's family.
+///
+/// The refusal is Slip's own today. The front end still reads 1 for `l.acme::Base::m()`
+/// (Kiln WP-5792) and does not record what a specialization finds (Kiln WP-5770). Its
+/// respelling query is to refuse such a qualifier itself, `DependentMemberQualifier`,
+/// with and without the global qualifier. These programs must stay refused then.
+#[test]
+fn wp630_a_qualifier_that_a_dependent_base_can_hide_is_not_respelled() {
+    let gcc = both_gcc();
+    let row = |clang| [vec![1; gcc.len()], vec![clang]].concat();
+    for (carrier, bases, object) in [
+        ("object", "T, legacy::B, legacy::OB", "return l."),
+        ("pointer", "legacy::B, legacy::OB, T", "L *p = &l;\nreturn p->"),
+    ] {
+        for (member, before) in [("acme", 1), ("legacy", 2)] {
+            let source = format!(
+                "namespace legacy {{\nstruct B {{ int m() {{ return 1; }} }};\n\
+                 struct OB {{ int m() {{ return 2; }} }};\ntypedef B Base;\n}}\n\
+                 struct Has {{ struct {member} {{ typedef ::legacy::OB Base; }}; }};\n\
+                 template <class T> int f(T) {{\n\
+                 struct L : {bases} {{}} l;\n{object}legacy::Base::m();\n}}\n\
+                 int main() {{ return f(Has{{}}); }}\n"
+            );
+            for standard in ["c++17", "c++20", "c++23"] {
+                for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
+                    let tag = format!("hidden-{member}-{carrier}-{mode}-{standard}");
+                    let (patch, report, summary, values) =
+                        migrated_with(&gcc, &tag, standard, options, &source, "");
+                    let stop = get_str(&summary, "stop_reason");
+                    assert_eq!(values[0], row(before), "{tag}");
+                    if mode == "engine" || member == "legacy" {
+                        let end = if mode == "engine" { "rejected" } else { "base_verified" };
+                        assert_eq!((stop, patch.as_str()), (Some(end), ""), "{tag}");
+                        continue;
+                    }
+                    assert_eq!(stop, Some("refusal_free"), "{tag}");
+                    // Verify finds nothing. It calls the using-declaration stale, twice,
+                    // as in `wp630_kiln_pin.rs`: the kept name has no lookup route.
+                    assert_eq!(stale(&report), ["legacy::Base"; 2], "{tag}: {report:?}");
+                    let found = get_field(&report, "findings").unwrap();
+                    assert_eq!(get_u64(found, "total"), Some(0), "{tag}: {report:?}");
+                    let moved = format!("+struct L : {}", bases.replace("legacy", "acme"));
+                    assert!(patch.contains(&moved), "{tag}: {patch}");
+                    assert!(!patch.contains("acme::Base::m()"), "{tag}: {patch}");
+                    assert_eq!(values[1], row(1), "{tag}");
+                }
+            }
+        }
+    }
+}
+
+/// A collision with the new name, without a template. The definition's lookup sees the member class
+/// `acme` of the base `HasAcme`, and both modes write `x.::acme::In::IB::m()`.
+#[test]
+fn wp630_a_known_base_that_hides_the_new_name_gets_a_global_qualifier() {
+    let gcc = both_gcc();
+    let source = "namespace legacy {\nstruct B { int m() { return 1; } };\n\
+                  struct OB { int m() { return 2; } };\nnamespace In { typedef B IB; }\n}\n\
+                  struct HasAcme { struct acme { struct In { typedef legacy::OB IB; }; }; };\n\
+                  struct X : legacy::In::IB, legacy::OB, HasAcme {};\n\
+                  int main() {\nX x;\nreturn x.legacy::In::IB::m();\n}\n";
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
+            let tag = format!("global-destination-{mode}-{standard}");
+            let (patch, report, summary, values) =
+                migrated_with(&gcc, &tag, standard, options, source, "");
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+            wp343_verified(&tag, &report, &patch);
+            assert!(patch.contains("+return x.::acme::In::IB::m();"), "{tag}: {patch}");
+            let row = vec![1; gcc.len() + 1];
+            assert_eq!(values, [row.clone(), row], "{tag}");
         }
     }
 }
@@ -420,13 +523,7 @@ fn wp630_a_template_with_a_qualified_argument_after_a_member_access_moves() {
 fn wp630_known_wrong_a_dependent_base_hides_an_alias_before_a_member() {
     let dependency = "namespace legacy {\nstruct B { int m() { return 4; } };\n\
                       struct OB { int m() { return 50; } };\ntypedef B AL;\n}\n";
-    let gcc13 = oracle::find_subject(&["g++-13"]);
-    if gcc13.is_none() {
-        // The test harness does not capture a direct write.
-        let said = "\nskipped: g++-13: not on PATH\n";
-        std::io::stderr().write_all(said.as_bytes()).unwrap();
-    }
-    let gcc: Vec<_> = gcc13.into_iter().chain(gcc()).collect();
+    let gcc = both_gcc();
     let local = "template <class T> int f(T) {\nstruct L : T, legacy::B {} l;\n\
                  return l.AL::m();\n}\n}\nint main() { return legacy::f(legacy::H{}); }\n";
     let member = "template <class T> struct O {\nstruct L : T, legacy::B {};\n\
