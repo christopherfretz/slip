@@ -1,0 +1,9 @@
+program    clang     gcc       verify main  migrate run main
+---------  --------  --------  -----------  ----------------
+cross_dep  45->45    30->45    accepted     -
+cross      45->45    30->45    accepted     -
+swap       18->33    18->33    accepted     publishes
+swap_dep   18->33    18->33    accepted     publishes
+sa_cross   193->193  115->130  accepted     -
+grain      193->193  115->193  accepted     -
+ctl        45->45    30->30    accepted     -
