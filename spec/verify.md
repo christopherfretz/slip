@@ -5376,10 +5376,17 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
     `known_wrong_a_moved_closure_a_type_measures_is_published_by_the_ordinary_mode`.)
     When instead the namespace that the directive names moves, the ordinary
     mode leaves the tests' programs as they are.
-  - *Site ladders* publish none of these wrong images, because a ladder run
-    publishes nothing when verify does not accept a reader (WP-571). That is not
-    a finding: the right images are withheld for the same reason, a known loss,
-    and nothing names the directive.
+  - *Site ladders* publish none of these wrong images. For a using-directive,
+    as in the tests' programs, a ladder run publishes nothing when verify does
+    not accept a reader (WP-571). That is not a finding: the right images are
+    withheld for the same reason, a known loss, and nothing names the
+    directive. For a `using enum`, and for some uses of an alias or a
+    using-declaration, the run rejects the step and the program stays as it is,
+    as before WP-571.
+  - *The judged engine* (`--judged-control`) publishes none of the tests'
+    programs, right or wrong, whichever namespace moves. It stops with
+    `rejected`, because it needs an accepted verdict for every reader too.
+    (`the_engine_withholds_an_undecided_*`.)
   (`a_directive_in_a_closure_of_a_type_is_withheld_right_or_wrong`,
   `a_directive_in_a_closure_measured_by_a_type_is_withheld_right_or_wrong`,
   `a_directive_in_a_repeated_assertion_is_withheld_right_or_wrong`.)
