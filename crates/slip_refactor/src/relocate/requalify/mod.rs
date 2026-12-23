@@ -416,7 +416,9 @@ pub(super) struct Movers {
 /// members fact records it as a unit, so the next fold would stop on its key
 /// (`unit_unknown`). One that moves is reported in [`Movers::set_aside`], and a
 /// unit the basis keeps in [`Movers::stayed`], so a site left with no pin names
-/// its cause.
+/// its cause. Nor is a closure type ever one (WP-569): the pin is the unit whose
+/// text holds the lambda ([`World::text_unit`]), and there is none when Slip knows
+/// no such unit.
 pub(super) fn movers<L: BasisPartLoader>(
     unit: &Unit<'_>,
     world: &mut World<'_>,
@@ -431,6 +433,7 @@ pub(super) fn movers<L: BasisPartLoader>(
     let mut set_aside = false;
     let mut stayed = false;
     for e in units {
+        let Some(e) = world.text_unit(keys, e) else { continue };
         if world.side(e) == Side::Out {
             continue;
         }
@@ -452,8 +455,9 @@ pub(super) fn movers<L: BasisPartLoader>(
 }
 
 /// The plan's bringer holders (WP-264, basis root extension 34) seen from
-/// `unit`: the holders (`enclosing`) of its written names whose namespace-scope
-/// unit's key is in the set. Empty when the basis has none.
+/// `unit`: the holders (`enclosing`) of its written names whose unit's key is in
+/// the set, the unit [`holder::writer_unit_of`] names (as for the units a survey
+/// offers, `brought`). Empty when the basis has none.
 ///
 /// # Errors
 ///
@@ -481,8 +485,9 @@ pub(super) fn bringer_holders<L: BasisPartLoader>(
         if seen.contains_key(&d) {
             continue;
         }
-        let u = namespace_scope_unit(ast, keys, d);
-        let held = unit_key(ast, unit.sm(), keys, file_cache, u).is_some_and(|k| set.contains(&k));
+        let held = holder::writer_unit_of(ast, keys, id, &mut holders)
+            .and_then(|u| unit_key(ast, unit.sm(), keys, file_cache, u))
+            .is_some_and(|k| set.contains(&k));
         seen.insert(d, held);
     }
     Ok(seen.into_iter().filter_map(|(d, held)| held.then_some(d)).collect())

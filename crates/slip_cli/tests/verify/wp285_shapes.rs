@@ -466,11 +466,11 @@ fn wp293_each_classification_entity_reports_exact_groups() {
 }
 
 macro_rules! owner_pins {
-    ($($test:ident: $owner:literal => $reason:literal),+ $(,)?) => {
+    ($($test:ident: $owner:literal $(=> $reason:literal)?),+ $(,)?) => {
         const OWNERS: &[&str] = &[$($owner),+];
         $(
             #[test]
-            #[ignore = $reason]
+            $(#[ignore = $reason])?
             fn $test() {
                 run_pin($owner);
             }
@@ -479,17 +479,17 @@ macro_rules! owner_pins {
 }
 
 owner_pins! {
-    wp285_availability_syntax: "WP-4306" => "Kiln WP-4306",
+    wp285_availability_syntax: "WP-4306",
     wp285_weak_imports: "WP-4306+AVAILABILITY" => "Kiln WP-4306, requires Slip classification of AVAILABILITY",
-    wp285_error_syntax: "WP-4308" => "Kiln WP-4308",
+    wp285_error_syntax: "WP-4308",
     wp285_error_calls: "WP-4308+ERROR" => "Kiln WP-4308, requires Slip classification of ERROR",
     wp285_function_specializations: "WP-4450" => "Kiln WP-4450",
     wp285_reinitializes: "WP-4370" => "Kiln WP-4370",
     wp285_availability_arity: "WP-4415" => "Kiln WP-4415",
-    wp285_attribute_subjects: "WP-4307" => "Kiln WP-4307",
+    wp285_attribute_subjects: "WP-4307",
     wp285_attribute_compatibility: "WP-284" => "design 257r limit 5 / WP-284",
-    wp285_attribute_argument_indices: "WP-4467" => "Kiln WP-4467",
-    wp285_out_of_line_member_availability: "WP-4468" => "Kiln WP-4468",
+    wp285_attribute_argument_indices: "WP-4467",
+    wp285_out_of_line_member_availability: "WP-4468",
 }
 
 /// Neighbours of the rejected template subjects, macro spellings and pragma

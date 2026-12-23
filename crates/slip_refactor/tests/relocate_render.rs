@@ -5575,8 +5575,9 @@ fn render_sfh2_linkage_block_around_include() {
 /// namespace-scope function: a lambda initialising a namespace-scope variable and one in
 /// a default argument (the closure's owner: the variable, the function), a member function
 /// (its class), an out-of-line definition at file scope, a local class's member function
-/// (the enclosing function). A lambda owned by no declaration (in a `static_assert`) fails
-/// the extract closed, named so. Each with `aa` defined in another TU.
+/// (the enclosing function). A lambda owned by no declaration (in a `static_assert`, and in
+/// a class head, for which Kiln names the namespace) fails the extract closed, named so.
+/// Each with `aa` defined in another TU.
 #[test]
 fn render_mfh1_writers() {
     let d = "#include \"x.h\"\nnamespace legacy {\nint aa = 1;\n}\n";
@@ -5636,23 +5637,26 @@ fn render_mfh1_writers() {
             link(&tag, &r, &["u.cpp", "m.cpp", "d.cpp"]);
         }
     }
-    let x = format!(
-        "{k}int u();\nstatic_assert([] {{ extern int aa; return sizeof(aa) == 4; }}());\n}}\n"
-    );
-    let (_tree, _scratch, e) = fold_error(
-        "mfh1_writer_static_assert",
-        &[
-            ("x.h", &x),
-            ("u.cpp", "#include \"x.h\"\nnamespace legacy {\nint u() { return 0; }\n}\n"),
-            ("d.cpp", d),
-        ],
-        &[("u.cpp", &[]), ("d.cpp", &[])],
-        "",
-    );
-    assert!(
-        e.starts_with("extract: unit_unknown: aa under --from is declared at block scope in a lambda owned by no declaration"),
-        "{e}"
-    );
+    // The class has a unit, but Kiln records the lambda in its head as the namespace's
+    // (`spec/landed/migrate/WP-569.md`, "Kiln names the namespace"). Once `closure_owner`
+    // names the class, this case belongs among those above.
+    let user = "#include \"x.h\"\nnamespace legacy {\nint u() { return 0; }\n}\n";
+    for (tag, holder) in [
+        ("static_assert", "static_assert([] { extern int aa; return sizeof(aa) == 4; }());"),
+        ("class_head", "struct alignas([] { extern int aa; return 8; }()) A { int v; };"),
+    ] {
+        let x = format!("{k}int u();\n{holder}\n}}\n");
+        let (_tree, _scratch, e) = fold_error(
+            &format!("mfh1_writer_{tag}"),
+            &[("x.h", &x), ("u.cpp", user), ("d.cpp", d)],
+            &[("u.cpp", &[]), ("d.cpp", &[])],
+            "",
+        );
+        assert!(
+            e.starts_with("extract: unit_unknown: aa under --from is declared at block scope in a lambda owned by no declaration"),
+            "{tag}: {e}"
+        );
+    }
 }
 
 // ===================================================================================

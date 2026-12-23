@@ -679,7 +679,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
     }
 
-    /// Namespace-scope unit of the canonical writer of written reference `id`.
+    /// The unit whose text writes reference `id` ([`holder::writer_unit_of`]).
     pub(super) fn writer_unit_of(
         &self,
         keys: &slip_digest::query::Keys<'_>,
@@ -1564,7 +1564,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// `int C<int>::f() {...}` at file scope). Lookup there continues in the
     /// semantic context's scopes, so the walk starts on θ of that declaration
     /// (the side its entity is found on), not on the lexical `Out` of the
-    /// translation unit (WP-305, conv-plan-2 F2).
+    /// translation unit (WP-305, conv-plan-2 F2). A lambda in such a declaration
+    /// is written in its text ([`World::text_ctx`]), whatever scope the closure
+    /// type belongs to (WP-569).
     fn holder_side(&self, h: DeclId, cx: &mut WalkCx<'_, '_, '_, '_>) -> Side {
         let side = cx.world.side(h);
         if side != Side::Out {
@@ -1573,7 +1575,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let ast = self.ast;
         let mut x = h;
         for _ in 0..MAX_CHAIN {
-            let mut l = ast.decls.lexical_ctx(x);
+            let mut l = cx.world.text_ctx(x);
             while let Some(c) = l.filter(|&c| ast.is_transparent(c)) {
                 l = ast.decls.lexical_ctx(c);
             }
