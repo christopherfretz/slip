@@ -179,6 +179,9 @@ fn it_counts_the_units_that_the_rule_would_refuse() {
         for limit in [
             "rule that Slip is to have",
             "g++ runs `double d = 1.0 / 0.0;`",
+            "floating arithmetic whose result is not finite, as `1.0 / 0.0`",
+            "NOT shown to be harmless",
+            "names a constant that the file defines only after",
             "Functions with the attribute `constructor` or `destructor` count, except",
         ] {
             assert!(summary.contains(limit), "{summary}");
@@ -206,15 +209,31 @@ fn a_function_that_runs_by_itself_and_an_undeclared_constant_count() {
     let class = |member: &str| {
         format!(
             "int f(); int a=f(); template<class T> struct C{{ {member} \
-             const int* p(){{ return &C<int>::m; }}\n"
+             const void* p(){{ return &C<int>::m; }}\n"
         )
     };
     let outside = class("static const int m; }; template<class T> const int C<T>::m=3;");
+    // These two stay refused, whatever becomes of the other constants: g++ 13
+    // and 14 run both at start-up, clang++ 19 the second one.
+    let infinite = class("static double m; }; template<class T> double C<T>::m=1.0/0.0;");
+    let later = class(
+        "static int m; }; extern const int k; template<class T> int C<T>::m=k; \
+         template struct C<int>; extern const int k=7;",
+    );
     let inside = class("static const int m=3; }; template<class T> const int C<T>::m;");
     for standard in ["c++20", "c++23"] {
-        for (text, refused) in [(&marked, 1), (&outside, 1), (&inside, 0)] {
+        let rows = [
+            (&marked, [1, 0]),
+            (&outside, [0, 1]),
+            (&infinite, [0, 1]),
+            (&later, [0, 1]),
+            (&inside, [0, 0]),
+        ];
+        for (text, by) in rows {
             let summary = Tree::new("rule", &[("g++", standard, text)]).count(&[]);
+            let refused = by[0] + by[1];
             assert_eq!(numbers(&summary), [1, refused, 1 - refused, 0], "{text}\n{summary}");
+            assert_eq!(refused_by(&summary), by, "{text}\n{summary}");
         }
     }
 }

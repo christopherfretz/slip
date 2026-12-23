@@ -590,10 +590,14 @@ fn what_counts(t: &mut String) {
          demands it: `constexpr`, `constinit`, or a `const` integral or enumeration member with\n\
          its value in the class.\n\n\
          An undeclared constant is a constant that a template makes and that the program does not\n\
-         demand to be one, as `int X<T>::m = 3;` outside the class. It counts as a start. g++ and\n\
-         clang ran nothing at start-up for those that we checked in LLVM. That is not shown in\n\
-         general: g++ runs `double X<T>::m = 1.0 / 0.0;`. Slip is to get a more exact fact for\n\
-         them, and the number of units refused only because of them is expected to fall.\n\n\
+         demand to be one, as `int X<T>::m = 3;` outside the class. It counts as a start. A\n\
+         unit refused only because of them is NOT shown to be harmless. g++ 13 and 14 run two\n\
+         kinds of them at start-up, and this report does not tell these from the others:\n\
+         - one whose value names a constant that the file defines only after the template is first\n\
+           used (clang 19 runs it too if the instantiation is an explicit one);\n\
+         - floating arithmetic whose result is not finite, as `1.0 / 0.0`.\n\
+         g++ and clang ran nothing at start-up for those that we checked in LLVM. Slip is to get a\n\
+         more exact fact for them, and the number of such units is expected to fall.\n\n\
          For other variables the front end's word is taken, and no compiler is asked. So a start\n\
          that only one compiler has can be missing: g++ runs `double d = 1.0 / 0.0;` and a\n\
          constexpr loop of more than 262144 turns, clang runs `double d = __builtin_sqrt(2.0);`.\n\
