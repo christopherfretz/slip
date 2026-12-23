@@ -1,6 +1,6 @@
 # WP-631 probes: which reference places an instantiated variable
 
-Written images, not made by a tool: beside the relocation of `legacy`, the image moves one
+The `da_*` and `dc_*` images are written, not made by a tool: beside the relocation of `legacy`, the image moves one
 declaration past another. Each instantiated variable's initializer has a side effect.
 
 - `da_<shape>_<kind>`: a declaration that names the variable moves across the ordinary variable
@@ -19,3 +19,12 @@ So two places matter for one variable: its first reference counting default argu
 member initializers as written (g++), and its first reference counting them where they are used
 (clang). `TABLE.txt`: the exit before and after, the same at C++17, C++20 and C++23; `slip verify`
 at e05a4ed578 accepts every program there with no finding.
+
+`TABLE2.txt`, the same way: `oocdef` (a member function defined out of its class moves across `a`),
+`nested_sa` (a `static_assert` moves across a nested class with an inline static member),
+`nested_body` (control: a member function's body is read after all members), `right_gap` (right:
+the first reference moves to another function, with no variable between), `expl_move_*` (an
+explicit instantiation moves across `a`), `expl_cand_*` (a candidate instantiates the variable
+earlier than the explicit instantiation does), `expl_extern`, `nonconst_cross`, and `chained*` (the
+candidate reaches the variable through a function it evaluates). Images of `oocdef`, `nested_*` and
+`expl_move_*` are written; the others only move `legacy` to `acme`.

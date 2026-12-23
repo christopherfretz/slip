@@ -1,0 +1,13 @@
+program             clang     gcc       wrong      verify main
+oocdef              45->45    45->30    g++        accepted
+nested_sa           193->193  130->115  g++        accepted
+nested_body         193->193  112->112  none       accepted
+right_gap           45->45    30->30    none       accepted
+expl_move_cls       45->45    45->30    g++        accepted
+expl_move_mem       45->45    45->30    g++        accepted
+expl_cand_cls       45->45    30->45    g++        accepted
+expl_cand_mem       45->45    30->45    g++        accepted
+expl_extern         45->45    27->27    none       accepted
+nonconst_cross      45->45    30->45    g++        accepted
+chained             45->45    30->45    g++        by outcome
+chained_nonconst    45->45    30->45    g++        by outcome
