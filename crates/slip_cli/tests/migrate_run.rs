@@ -2564,6 +2564,8 @@ mod wp471_repair;
 mod wp496_ladder;
 #[path = "migrate_run/wp512_created.rs"]
 mod wp512_created;
+#[path = "migrate_run/zz_wp585_positions.rs"]
+mod zz_wp585_positions;
 
 #[path = "migrate_run/wp495_census.rs"]
 mod wp495_census;
