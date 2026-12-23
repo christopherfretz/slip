@@ -183,8 +183,9 @@ int static_member() { return FF(detail::g(detail::G1{})); }
     ),
 ];
 
-/// In an ordinary run the front end proves the literal's length for these
-/// shapes; with ladders the image is judged, and each shape publishes.
+/// The shapes for which the front end proves, in an ordinary run, that no use
+/// sees the literal's array type. With ladders the image is judged, and each
+/// shape publishes.
 const ORDINARY: &[&str] = &["plain"];
 
 #[test]
@@ -549,28 +550,61 @@ namespace sub {{ namespace acme {{{shadow}}}
     assert_eq!(named(&summary), names(&[("text()", "m.cpp", 1)]));
 }
 
-/// Known limit (`spec/migrate.md` section 8.4), as on main: an indeterminate
-/// digest (here for the local `struct Q`) hides the string of its declaration.
-/// The run publishes the change and does not name it.
-///
-/// This flips when WP-609 lands: a file verify does not accept is then not
-/// published. Set `PUBLISHED` to false. The patch is then empty, in the
-/// ordinary run (`verify_rejected`) and with ladders (`base_verified`).
-#[test]
-fn wp628_known_limit_an_indeterminate_declaration_hides_its_string() {
-    const PUBLISHED: bool = true;
-    let body = format!("int main() {{ struct Q *p = nullptr; return {CALL} + (p != nullptr); }}\n");
+/// Runs a program with a string that verify does not note. The run publishes
+/// the change and lists only `listed` (`spec/migrate.md` section 8.4), as on
+/// main. `after` is the image's value, or `None` when nothing is published.
+fn assert_unnamed(
+    tag: &str,
+    body: &str,
+    files: &[(&str, &str)],
+    after: Option<i32>,
+    listed: &[(&str, &str, u64)],
+) {
     for standard in STANDARDS {
         for options in [&[][..], LADDERS] {
-            let root = test_root(&format!("wp628-limit-{standard}-{}", options.len()));
-            let summary = run(&root, &body, &[], options, standard);
+            let root = test_root(&format!("wp628-{tag}-{standard}-{}", options.len()));
+            let summary = run(&root, body, files, options, standard);
             let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-            assert_eq!(patch.contains("+int main()"), PUBLISHED, "{patch}");
-            let after = if PUBLISHED { 5 } else { 0 };
-            assert_eq!(results(&root, &["m.cpp"], standard), (0, after));
-            assert_eq!(named(&summary), names(&[]));
+            assert_eq!(!patch.is_empty(), after.is_some(), "{tag}: {patch}");
+            let result = results(&root, &["m.cpp"], standard);
+            assert_eq!(result, (0, after.unwrap_or(0)), "{tag} {standard}");
+            assert_eq!(named(&summary), names(listed), "{tag} {standard}");
         }
     }
+}
+
+/// Three wrong publications: the program's value changes and nothing says so.
+/// The class that only `struct Q *` declares is in no list of the front end,
+/// so its function is `indeterminate` (cause `undeclared_local`), and verify
+/// does not note the string in it.
+///
+/// WP-609 is to refuse them, since the two digests of that row differ: `after`
+/// is then `None` and nothing is listed. When the front end lists the class,
+/// the string is named instead.
+#[test]
+fn wp628_known_wrong_a_class_only_a_pointer_declares_hides_the_string() {
+    let function = |name: &str| {
+        format!("int {name}() {{ struct Q *p = nullptr; return {CALL} + (p != nullptr); }}\n")
+    };
+    assert_unnamed("wrong-function", &function("main"), &[], Some(5), &[]);
+
+    let header = format!("#pragma once\ninline {}", function("text"));
+    let body = "#include \"q.h\"\nint main() { return text(); }\n";
+    assert_unnamed("wrong-header", body, &[("q.h", &header)], Some(5), &[]);
+
+    let body = format!("{}int main() {{ return {CALL} + text(); }}\n", function("text"));
+    assert_unnamed("wrong-beside", &body, &[], Some(10), &[("main()", "m.cpp", 1)]);
+}
+
+/// The operand of `decltype` is not evaluated, so only the literal changes.
+/// Verify answers `derived_changed` for the operands of `main()`, a definite
+/// difference. WP-609 is to refuse it: `after` is then `None`.
+#[test]
+fn wp628_known_limit_a_string_in_a_decltype_operand_is_not_named() {
+    // Spelled in full: an ordinary run does not respell [`CALL`] here.
+    let call = "CHECK(legacy::detail::f(legacy::detail::S{}))";
+    let body = format!("int main() {{ decltype({call}) z = 0; return z; }}\n");
+    assert_unnamed("limit-decltype", &body, &[], Some(0), &[]);
 }
 
 /// The console stops at 100 lines and says how many more. The end line, the

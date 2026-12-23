@@ -3074,13 +3074,22 @@ the id of the overlay it read, and the run looks up the id it publishes. If
 no pass read that image, the run says so instead: `"unread": true`, a `note:`
 line and `, strings changed unknown`. No path of the driver does this.
 
-**Known limit.** When the declaration around the argument has an
-indeterminate digest, verify notes no string for it, and the run names none:
+**Known wrong.** The run publishes this program with a changed value (0
+before, 5 after, for a `check` that reads the text) and names nothing:
 
     int main() { struct Q *p = nullptr; return EX(detail::f(S{})) - 1 + (p != nullptr); }
 
-The literal changes and the run says nothing about it. The same holds for an
-argument inside `decltype` in a declared type.
+The class that only `struct Q *` declares is in no list of the front end. The
+function's digest is therefore `indeterminate`, and verify notes no string in
+it. The same happens in an inline function of a header, and beside a function
+whose string is named. It stays so until the front end lists the class.
+`(struct Q *)0`, `if (struct Q *p = ...)` and a parameter `struct P *` of a
+function declared in a block have the same cause and the same effect.
+
+**Known limit.** An argument in the operand of a `decltype` that a
+declaration's type is written with is published and not named. Verify answers
+`derived_changed` for the operands. Only the literal changes, since the
+operand is not evaluated.
 
 ## 9. Map-phase block dispositions and renames (M1–M6)
 
