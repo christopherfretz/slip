@@ -507,14 +507,17 @@ byte read after the scheduler stopped wanting it is written straight back.
 - **On a terminal, clients that wait in a blocking read go first.** Linux lets
   such a client hold the terminal's read lock while it waits, and refuses
   every read that does not block. `cargo` waits that way while it compiles
-  (not while it runs tests or a program). Slip waits in `poll`. Measured with
-  jobs of 5 ms: beside one blocking reader and 1 slot Slip got 0.01 to 0.24
-  of the jobs (0.50 with a blocking read), beside four and 2 slots 0.03 to
-  0.12 (0.2), with waits up to seconds. Beside GNU make it got 0.36 to 0.48,
-  and three Slip clients share evenly. On a fifo there is no such difference.
-  This holds between the clients of one server, so inside one build, whose
-  slots bound the total either way. Slip keeps its implicit token and goes on
-  one job at a time; no slot is lost and no job runs without one.
+  (not while it runs tests or a program). Slip waits in `poll`. So a
+  Slip started beside a compiling `cargo` in one build may run on its implicit
+  token alone until that `cargo` ends. Measured with jobs of 5 ms at a load of
+  70 to 120, 7 repetitions of 3 or 4 s (3 to 6 with a blocking read): beside
+  one blocking reader and 1 slot Slip got 0.01 to 0.24 of the jobs (0.50 with
+  a blocking read), beside four and 2 slots 0.03 to 0.12 (0.2), with waits up
+  to seconds. Beside GNU make it got 0.36 to 0.48, and three Slip clients
+  share evenly. On a fifo there is no such difference. This holds between the
+  clients of one server, so inside one build, whose slots bound the total
+  either way. Slip keeps its implicit token and goes on one job at a time; no
+  slot is lost and no job runs without one.
 - Unix only. Elsewhere every announced jobserver cannot be used. Tested on
   Linux; where the system's `poll` does not support a character device
   (macOS, for devices that are not terminals), that device counts as failed.
@@ -544,9 +547,10 @@ byte read after the scheduler stopped wanting it is written straight back.
   dropped, the helper is ended, and the drop waits until the helper holds no
   byte: neither one it has just read nor a token it is handing to a receiver
   that may be gone. A token already in a channel is not waited for; it is
-  released with the channel. The wait has a bound of 10 s, which gives a
-  warning; only a machine that does not run the thread, or a `deliver` that
-  blocks, can reach it.
+  released with the channel. The wait has a bound of 10 s. After it, one
+  warning names the jobserver and says that a slot the helper holds is lost,
+  and the drop returns. Only a machine that does not run the thread, or a
+  `deliver` that blocks, can reach the bound.
 - **A byte that cannot be written back** while the server is there is
   counted, and their number is one warning at the end of the pool. A write
   into a full pool waits at most 2 s for room. The exit status does not
