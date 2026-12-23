@@ -441,3 +441,6 @@ fn stringized_literal_runtime_and_variable_clauses() {
 fn stringized_literal_context_and_template_clauses() {
     run_program_rows("const-ctx-clauses", constant_context_and_template_clause_rows());
 }
+
+#[path = "zz_constant_clauses_r2.rs"]
+mod zz_constant_clauses_r2;
