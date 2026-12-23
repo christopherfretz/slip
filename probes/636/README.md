@@ -1,0 +1,35 @@
+# WP-636 probes: a unit that stays, and a rejection confined to one file
+
+Ten programs that move `legacy` to `acme`. Every source is right as it stands: `unit_stays`
+returns 4, `one_file_rejected` returns 7, with clang++-19 and g++-14 at C++20 and C++23.
+The judged engine (`--judged-control --judge-rounds 40`) publishes one of the ten; the other
+nine runs end `rejected` with no patch.
+
+## `unit_stays`
+
+`dep/dep.h` is read-only and opens `acme::ext`. After the move, `ext::a` inside `acme` finds
+`acme::ext`, which has no `a`. The image would be right if `legacy::u()` stayed. The name has
+no candidate of its own, and the engine has no step that proposes that a unit stays.
+`ext_enum` has nothing beside `u()`; in the other four `k()` shares nothing with it.
+
+## `one_file_rejected`
+
+A macro argument names a declarator at file scope beside an opening
+(`#define B(N) namespace legacy { } int N::f() { return 3; }`). C++23:
+
+| Program | Declarations | Ordinary mode moves | Ladders move | Engine moves |
+|---|---|---|---|---|
+| `same_named` | 2 | 1 | 1 | 1 |
+| `same_wide` | 2 | 1 | 0 | 0, `rejected` |
+| `header_wide` | 3 | 2 | 0 | 0, `rejected` |
+| `two_units` | 4 | 3 | 3 | 0, `rejected` |
+| `other_unit_apart` | 4 | 3 | 3 | 0, `rejected` |
+
+In `other_unit_apart` the macro's file shares nothing with the other unit, and that unit
+still does not move. The run reports one observer that no judged site accounts for
+(`judge_unattributed` 1). The first two columns were measured on WP-594's branch after its
+first round, with WP-571 merged. After its second round ordinary mode is the same, and the
+ladders move 0 in `same_named` and 2 in `two_units`. The engine build is WP-584's branch with
+WP-571 merged, without WP-594. `unit_stays` was run at C++20.
+
+Every image that was published returned the source's value.
