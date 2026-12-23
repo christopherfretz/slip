@@ -8,19 +8,20 @@ use super::wp571_split::{LADDERS, Run, migrate_flags};
 use super::*;
 
 pub(super) const STANDARDS: [&str; 2] = ["-std=c++20", "-std=c++23"];
+pub(super) const MODES: [(&str, &[&str]); 3] =
+    [("judged", &["--judged-control"]), ("ladders", LADDERS), ("ordinary", &[])];
 const PICK: &str = "template <class T, int V = legacy::look(T{3})> int pick(int) { return 1; }\n\
                     template <class T> int pick(...) { return 2; }\n";
 
-/// GCC 14, else GCC 13, and its version. The values below were taken with
-/// both, so another version is no substitute.
-fn gcc_tool() -> Option<&'static (oracle::Subject, String)> {
-    static TOOL: std::sync::OnceLock<Option<(oracle::Subject, String)>> =
-        std::sync::OnceLock::new();
+/// GCC 13 and GCC 14, those that are on PATH, and their versions. The values
+/// below were taken with both, so another version is no substitute.
+fn gcc_tools() -> &'static [(oracle::Subject, String)] {
+    static TOOLS: std::sync::OnceLock<Vec<(oracle::Subject, String)>> = std::sync::OnceLock::new();
     let version = |gcc: &oracle::Subject| {
         let out = gcc.command().arg("-dumpfullversion").output().unwrap();
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
     };
-    TOOL.get_or_init(|| {
+    TOOLS.get_or_init(|| {
         let found = |major: &str| {
             [format!("g++-{major}"), "g++".to_owned()].iter().find_map(|name| {
                 let gcc = oracle::find_subject(&[name])?;
@@ -28,40 +29,59 @@ fn gcc_tool() -> Option<&'static (oracle::Subject, String)> {
                 version.starts_with(&format!("{major}.")).then_some((gcc, version))
             })
         };
-        found("14").or_else(|| found("13"))
+        ["13", "14"].into_iter().filter_map(found).collect()
     })
-    .as_ref()
 }
 
 /// What GCC's programs of `sources` and of `run`'s image return at `-O2`.
 /// GCC is not optional where every tool is required.
 pub(super) fn gcc(run: &Run, tag: &str, standard: &str, units: &[&str]) -> Option<[i32; 2]> {
-    let Some((gcc, version)) = gcc_tool() else {
+    let built = |value: Option<i32>| value.unwrap_or_else(|| panic!("{tag}: {}", run.patch));
+    gcc_or_none(run, tag, standard, units).map(|values| values.map(built))
+}
+
+/// The same, with `None` for a program that GCC does not build.
+pub(super) fn gcc_or_none(
+    run: &Run,
+    tag: &str,
+    standard: &str,
+    units: &[&str],
+) -> Option<[Option<i32>; 2]> {
+    let tools = gcc_tools();
+    if tools.is_empty() {
         let required = std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1");
-        assert!(!required, "{tag}: neither GCC 14 nor GCC 13 on PATH (SLIP_REQUIRE_ALL=1)");
-        eprintln!("SKIP {tag}, GCC half: neither GCC 14 nor GCC 13 on PATH");
+        assert!(!required, "{tag}: neither GCC 13 nor GCC 14 on PATH (SLIP_REQUIRE_ALL=1)");
+        eprintln!("SKIP {tag}, GCC half: neither GCC 13 nor GCC 14 on PATH");
         return None;
-    };
-    eprintln!("{tag}: GCC {version}, -O2");
+    }
     let src = run.root.join("src");
-    let returned = |image: &str| {
+    let returned = |(gcc, version): &(oracle::Subject, String), image: &str| {
+        eprintln!("{tag} {image}: GCC {version}, -O2");
         let program = run.root.join("gcc-prog");
         let mut build = gcc.command();
         // The driver looks for the linker on PATH.
         build.env("PATH", std::env::var_os("PATH").unwrap()).env("TMPDIR", &*run.root);
-        build.args([standard, "-w", "-O2", "-o"]).arg(&program).args(units).current_dir(&src);
-        let out = build.output().unwrap();
-        let err = String::from_utf8_lossy(&out.stderr);
-        assert!(out.status.success(), "{tag} {image}: {err}\n{}", run.patch);
-        proc::program(program).status().unwrap().code().unwrap()
+        build.args([standard, "-w", "-O2", "-I.", "-o"]).arg(&program).args(units);
+        let out = build.current_dir(&src).output().unwrap();
+        if !out.status.success() {
+            eprintln!("{}", String::from_utf8_lossy(&out.stderr));
+            return None;
+        }
+        Some(proc::program(program).status().unwrap().code().unwrap())
     };
-    let before = returned("sources");
-    if !run.patch.is_empty() {
-        let mut patch = proc::tool("patch");
-        patch.args(["-s", "-p0", "-d"]).arg(&src).arg("-i").arg(run.root.join("final.patch"));
-        assert!(patch.status().unwrap().success(), "{tag}: {}", run.patch);
+    let all = |image: &str| {
+        let values: Vec<_> = tools.iter().map(|tool| returned(tool, image)).collect();
+        assert!(values.iter().all(|v| *v == values[0]), "{tag} {image}: {values:?}");
+        values[0]
+    };
+    let before = all("sources");
+    if run.patch.is_empty() {
+        return Some([before; 2]);
     }
-    Some([before, returned("image")])
+    let mut patch = proc::tool("patch");
+    patch.args(["-s", "-p0", "-d"]).arg(&src).arg("-i").arg(run.root.join("final.patch"));
+    assert!(patch.status().unwrap().success(), "{tag}: {}", run.patch);
+    Some([before, all("image")])
 }
 
 /// The programs in which GCC tells the two names of a split entity apart:
@@ -174,7 +194,7 @@ fn migrate(
 fn wp622_an_entity_a_dependency_declares_stays_whole() {
     for form in FORMS {
         for standard in STANDARDS {
-            for (mode, options) in [("ordinary", &[][..]), ("ladders", LADDERS)] {
+            for (mode, options) in MODES {
                 for (header, moves) in [("dep/d.h", false), ("d.h", true)] {
                     // Ordinary mode does not publish this one when the two
                     // directives name one namespace after it, whatever the
@@ -216,7 +236,7 @@ fn wp622_the_order_of_the_declarations_does_not_decide() {
     let dep = format!("#pragma once\n{declared}");
     let own = "#pragma once\nnamespace legacy { extern \"C\" constexpr int hv(int); }\n";
     for standard in STANDARDS {
-        for (mode, options) in [("ordinary", &[][..]), ("ladders", LADDERS)] {
+        for (mode, options) in MODES {
             let patches = [["own.h", "dep/d.h"], ["dep/d.h", "own.h"]].map(|order| {
                 let tag = format!("wp622-order-{}-{mode}-{}", &standard[5..], &order[0][..3]);
                 let main = format!(
@@ -287,7 +307,7 @@ fn wp622_a_declaration_at_block_scope_counts_for_its_namespace() {
             let mut units = vec!["m.cpp"];
             units.extend(far.map(|_| "b.cpp"));
             for standard in STANDARDS {
-                for (mode, options) in [("ordinary", &[][..]), ("ladders", LADDERS)] {
+                for (mode, options) in MODES {
                     let tag = format!("wp622-block-{name}-{order}-{}-{mode}", &standard[5..]);
                     let run = migrate_flags(&[standard], &tag, &main, &files, "", options);
                     assert_eq!(
@@ -320,7 +340,7 @@ fn wp622_a_declaration_at_block_scope_counts_for_its_namespace() {
 /// the constant and for the address. Ordinary mode leaves the definition and
 /// moves the rest. A function that is only called is left too, though its
 /// image would be the same program: a migration does not ask how the entity
-/// is used. With ladders nothing is published.
+/// is used. The judged control and the ladders publish nothing.
 #[test]
 fn wp622_a_definition_does_not_join_a_dependency_in_the_destination() {
     let programs = [
@@ -345,12 +365,12 @@ fn wp622_a_definition_does_not_join_a_dependency_in_the_destination() {
              int main() {{ return go() + legacy::moves(); }}\n"
         );
         for standard in STANDARDS {
-            for (mode, options) in [("ordinary", &[][..]), ("ladders", LADDERS)] {
+            for (mode, options) in MODES {
                 let tag = format!("wp622-join-{name}-{}-{mode}", &standard[5..]);
                 let run =
                     migrate_flags(&[standard], &tag, &main, &[("dep/d.h", &dep)], "", options);
                 assert_eq!(run.code, 1, "{tag}: {:?}", run.summary);
-                if mode == "ladders" {
+                if mode != "ordinary" {
                     assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
                 } else {
                     assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
@@ -396,7 +416,7 @@ fn wp622_default_arguments_of_two_namespaces() {
             use_[0], use_[0], use_[1]
         );
         for standard in STANDARDS {
-            for (mode, options) in [("ordinary", &[][..]), ("ladders", LADDERS)] {
+            for (mode, options) in MODES {
                 let tag = format!("wp622-default-{name}-{}-{mode}", &standard[5..]);
                 let run =
                     migrate_flags(&[standard], &tag, &main, &[("dep/d.h", &dep)], "", options);
@@ -418,9 +438,10 @@ fn wp622_default_arguments_of_two_namespaces() {
 
 /// An owned declaration was in the destination before the edit, and the
 /// definition stays. The namespaces are those of the pre-image, so the
-/// readers are verified. The ladders propose to move the definition too,
-/// which joins it to the namespace of the other declaration. That image is
-/// refused, and they have no smaller one: nothing is published.
+/// readers are verified. The judged control and the ladders propose to move
+/// the definition too, which joins it to the namespace of the other
+/// declaration. That image is refused, and they have no smaller one: nothing
+/// is published.
 #[test]
 fn wp622_an_owned_declaration_in_the_destination() {
     let main = "namespace acme { extern \"C\" int hv(int);\n\
@@ -440,8 +461,10 @@ fn wp622_an_owned_declaration_in_the_destination() {
         if let Some(codes) = gcc(&run, &tag, standard, &["m.cpp"]) {
             assert_eq!(codes, [1, 1], "{tag}: {}", run.patch);
         }
-        let run = migrate_flags(&[standard], &format!("{tag}-ladders"), main, &[], "", LADDERS);
-        assert!(run.patch.is_empty(), "{}", run.patch);
+        for (mode, options) in &MODES[..2] {
+            let run = migrate_flags(&[standard], &format!("{tag}-{mode}"), main, &[], "", options);
+            assert!(run.patch.is_empty(), "{mode}: {}", run.patch);
+        }
     }
 }
 
@@ -460,7 +483,7 @@ fn wp622_two_owned_declarations_in_one_macro() {
          BOTH(legacy)\n{PICK}int main() {{ return pick<legacy::N>(0); }}\n"
     );
     for standard in STANDARDS {
-        for (mode, options) in [("ordinary", &[][..]), ("ladders", LADDERS)] {
+        for (mode, options) in MODES {
             let tag = format!("wp622-macro-{}-{mode}", &standard[5..]);
             let run = migrate_flags(&[standard], &tag, &main, &[], "", options);
             assert_eq!(run.code, 1, "{tag}: {:?}", run.summary);

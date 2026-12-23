@@ -3,8 +3,10 @@
 //! take another one than before (`spec/landed/digest-kinds/WP-622.md`). A
 //! program returns the same before and after, with Clang and with GCC, and
 //! with equal defaults nothing is held back.
-use super::wp571_split::{LADDERS, migrate_flags};
-use super::wp622_c_linkage::{STANDARDS, gcc};
+use super::wp463_ladders::rows;
+use super::wp571_split::migrate_flags;
+use super::wp622_c_linkage::{MODES, STANDARDS, gcc};
+use super::*;
 
 /// Migrates each of `programs` (its name, `dep/d.h`, `m.cpp`, and whether
 /// the whole of `legacy` must have moved), each returning `code`.
@@ -12,7 +14,7 @@ fn right_or_nothing(programs: &[(&str, String, String, bool)], code: i32) {
     for (name, dep, main, moves) in programs {
         let main = format!("#include \"dep/d.h\"\n{main}");
         for standard in STANDARDS {
-            for (mode, options) in [("ordinary", &[][..]), ("ladders", LADDERS)] {
+            for (mode, options) in MODES {
                 let tag = format!("wp622-{name}-{}-{mode}", &standard[5..]);
                 let files = [("dep/d.h", dep.as_str())];
                 let run = migrate_flags(&[standard], &tag, &main, &files, "", options);
@@ -121,4 +123,37 @@ fn wp622_a_block_scope_default_argument() {
                  \x20 int c(int = a + int(sizeof(s)));\n  return c();\n}\n}\n\
                  int main() { return legacy::g(); }\n";
     right_or_nothing(&[("default-block-local", dep, local.to_owned(), true)], 11);
+}
+
+/// digest §4.3, "Numbering an owner": two namespaces, each with a closure as
+/// its default argument. The call that takes the second has the number of
+/// its closure, so its reader is decided. The other two modes find no place
+/// for a declarator with a closure in it, and publish nothing.
+#[test]
+fn wp622_closures_as_default_arguments_of_two_namespaces() {
+    let main = "namespace legacy { extern \"C\" int hv(int a = [] { return 5; }());\n\
+                int g() { return hv(); } }\n\
+                namespace other { extern \"C\" int hv(int a = [] { return 7; }());\n\
+                int h() { return hv(); } }\n\
+                namespace legacy { extern \"C\" int hv(int a) { return a; } }\n\
+                int main() { return legacy::g() * 10 + other::h(); }\n";
+    for standard in STANDARDS {
+        for (mode, options) in MODES {
+            let tag = format!("wp622-default-closures-{}-{mode}", &standard[5..]);
+            let run = migrate_flags(&[standard], &tag, main, &[], "", options);
+            assert_eq!(run.code, 57, "{tag}: {:?}", run.summary);
+            if mode == "ladders" {
+                assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+                assert!(run.patch.contains("+namespace acme"), "{tag}: {}", run.patch);
+                let last = rows(&run.summary, "rounds").last().unwrap();
+                let gate = get_field(last, "publication").unwrap();
+                assert_eq!(get_u64(gate, "unverified"), Some(0), "{tag}: {gate:?}");
+            } else {
+                assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
+            }
+            if let Some(codes) = gcc(&run, &tag, standard, &["m.cpp"]) {
+                assert_eq!(codes, [57; 2], "{tag}: {}", run.patch);
+            }
+        }
+    }
 }
