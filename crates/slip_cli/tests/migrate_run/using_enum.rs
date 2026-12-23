@@ -174,3 +174,24 @@ fn a_using_enum_through_a_moved_member_alias_stays_with_it() {
         &[true],
     );
 }
+
+#[test]
+fn a_using_enum_through_a_moved_alias_or_class_stays_with_it() {
+    let dep = "namespace acme { enum class E { a = 50 }; struct B { enum class E { a = 50 }; }; \
+               namespace q { enum class E { a = 50 }; } }\n";
+    let outside = "enum class E { a = 7 };\nstruct B { enum class E { a = 7 }; };\n\
+                   namespace q { enum class E { a = 7 }; }\n";
+    for (tag, stays, name) in [
+        ("type-alias", "using A = E;", "A"),
+        ("typedef", "typedef E A;", "A"),
+        ("alias-of-alias", "using A = E; using A2 = A;", "A2"),
+        ("derived-class", "struct W : B {};", "W::E"),
+        ("using-declaration", "using q::E;", "E"),
+    ] {
+        let user = format!(
+            "{outside}namespace legacy {{ {stays} \
+             template <class T> int k() {{ using enum {name}; return int(a); }} }}\n"
+        );
+        stays_with_its_alias(tag, dep, &user, &[false, true]);
+    }
+}
