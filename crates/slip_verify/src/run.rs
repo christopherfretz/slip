@@ -349,16 +349,20 @@ fn tier_refusal(shard: &Shard) -> Option<String> {
 /// or is emitted without a call starts or stops. No derived unit is left
 /// out: an operand or a substitution names what an answer was made of.
 ///
-/// An indeterminate finding says that something was not recorded, never
-/// that it changed. It is evidence: the image is published, and the summary
-/// names the reader as not verified.
+/// An indeterminate finding says that something was not recorded, which is
+/// evidence and no rejection: the image is published, and the summary names
+/// the reader as not verified. It is definite only where the part that was
+/// recorded differs ([`RECORDED_PART_COUNTER`]).
 struct Definite<'a> {
     /// How many there are, listed or not.
     count: u64,
     findings: &'a [Finding],
-    /// Whether the shard's own tier waived its derived findings (section
-    /// 49). The tier alone, not the run's: an unparsed reader elsewhere can
-    /// void the run's outcome, and says nothing about this shard.
+    /// Its indeterminate findings whose recorded part differs, listed or not.
+    recorded: u64,
+    /// Whether the shard's own tier waived its derived and indeterminate
+    /// findings (section 49). The tier alone, not the run's: an unparsed
+    /// reader elsewhere can void the run's outcome, and says nothing about
+    /// this shard.
     waived: bool,
 }
 
@@ -367,19 +371,29 @@ impl<'a> Definite<'a> {
         let mut definite = Self {
             count: 0,
             findings: &verdict.findings,
+            recorded: shard.and_then(|s| counter(s, RECORDED_PART_COUNTER)).unwrap_or(0),
             waived: shard.is_some_and(|s| s.by_outcome.is_some()),
         };
+        if definite.waived {
+            definite.recorded = 0;
+        }
         definite.count = BY_KIND
             .into_iter()
             .filter(|&(kind, _)| definite.holds(kind))
             .map(|(kind, _)| counts[kind_index(kind)])
-            .sum();
+            .sum::<u64>()
+            + definite.recorded;
         definite
     }
 
     /// The listed ones.
     fn listed(&self) -> impl Iterator<Item = &'a Finding> + '_ {
-        self.findings.iter().filter(|f| self.holds(f.kind))
+        let differs = |f: &&Finding| {
+            self.recorded > 0
+                && is_indeterminate(f.kind)
+                && f.pre.zip(f.post).is_some_and(|(pre, post)| pre != post)
+        };
+        self.findings.iter().filter(move |f| self.holds(f.kind) || differs(f))
     }
 
     fn holds(&self, kind: FindingKind) -> bool {
@@ -835,6 +849,8 @@ struct NotVerified {
     listed: u64,
     /// Of `findings`, the definite ones ([`Definite`]; WP-250, WP-609).
     definite: u64,
+    /// Its indeterminate findings whose recorded part differs.
+    recorded: u64,
     /// With D-1 verdicts, the listed indeterminate findings by cause.
     causes: BTreeMap<String, u64>,
     /// Of `definite`, the differences on a nomination: a key whose every
@@ -1030,6 +1046,12 @@ pub const SITES_ACCEPTED_COUNTER: &str = "verify.sites.accepted";
 /// hold a declared site and that Rule S did not accept, by reason
 /// (`verify.sites.refused.<reason>`); written only when not 0.
 pub const SITES_REFUSED_PREFIX: &str = "verify.sites.refused.";
+
+/// §7.2 (WP-609): of a shard's indeterminate findings, those whose recorded
+/// part differs between the images
+/// ([`crate::compare::Comparison::recorded_part_differs`]), listed or not;
+/// written only when not 0.
+pub const RECORDED_PART_COUNTER: &str = "verify.findings.recorded_part_differs";
 
 /// §7.2 (WP-255): of the nominations, the findings of dropped nominations
 /// (`outcome::dropped_directives`) whose post-image directives Kiln answers
@@ -1958,6 +1980,7 @@ impl Report {
                 indeterminate: 0,
                 listed: 0,
                 definite: 0,
+                recorded: 0,
                 causes: BTreeMap::new(),
                 nominations: 0,
                 nominations_clear: 0,
@@ -2635,7 +2658,7 @@ impl Report {
             self.fold_read_only_cuts_affected(cuts, pending.then_some(index));
         }
         let (mut findings, mut indeterminate, mut listed) = (0, 0, 0);
-        let mut definite = 0;
+        let (mut definite, mut recorded) = (0, 0);
         let mut by_cause = BTreeMap::<String, u64>::new();
         let (mut nominations, mut nominations_clear) = (0, 0);
         let (mut kinds, mut tier_refused) = ([0; 8], None);
@@ -2661,6 +2684,7 @@ impl Report {
                     + counts[kind_index(FindingKind::DerivedIndeterminate)];
                 listed = verdict.findings.len() as u64 + strict;
                 definite = Definite::of(ours, verdict, &counts).count;
+                recorded = ours.and_then(|s| counter(s, RECORDED_PART_COUNTER)).unwrap_or(0);
                 kinds = counts;
                 tier_refused = ours.and_then(tier_refusal);
                 nominations = ours.and_then(|s| counter(s, NOMINATIONS_COUNTER)).unwrap_or(0);
@@ -2754,6 +2778,7 @@ impl Report {
                 indeterminate,
                 listed,
                 definite,
+                recorded,
                 causes: by_cause,
                 nominations,
                 nominations_clear,
@@ -2826,6 +2851,7 @@ impl Report {
                 indeterminate: 0,
                 listed: 0,
                 definite: 0,
+                recorded: 0,
                 causes: BTreeMap::new(),
                 nominations: 0,
                 nominations_clear: 0,
@@ -6242,7 +6268,7 @@ mod tests {
                 finding(FindingKind::DerivedIndeterminate, Some(digest(8))),
             ];
             for waived in [false, true] {
-                let row = Definite { count: 0, findings: &findings, waived };
+                let row = Definite { count: 0, findings: &findings, recorded: 0, waived };
                 let keys: Vec<_> = row.listed().filter_map(|f| f.key).collect();
                 let named = !is_indeterminate(kind) && !(derived && waived);
                 assert_eq!(keys, if named { vec![digest(1)] } else { vec![] }, "{kind:?}");
