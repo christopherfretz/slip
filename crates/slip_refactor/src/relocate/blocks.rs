@@ -2213,13 +2213,13 @@ fn collect_block_movers<L: BasisPartLoader>(
             // Include every unit tied to `unit_ent` that moves: a friend-first entity (WB4 /
             // U4), a declaration only its body writes, a specialisation written outside
             // the namespace, and what is tied to those in turn.
-            let mut tied = vec![k];
-            while let Some(writer) = tied.pop() {
+            let mut pending = vec![k];
+            while let Some(writer) = pending.pop() {
                 for &tk in ties.by_class.get(&writer).into_iter().flatten() {
                     if !seen_units.insert(tk) {
                         continue;
                     }
-                    tied.push(tk);
+                    pending.push(tk);
                     if !basis.is_stay(&tk)? {
                         let disp = ties.entities.get(&tk).map_or_else(
                             || format!("{tk}"),
