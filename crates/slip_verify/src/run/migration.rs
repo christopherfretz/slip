@@ -415,8 +415,9 @@ impl MigrationReport {
 pub struct DefiniteRejections {
     /// Readers whose post-image did not parse, or with a definite finding
     /// (`super::Definite`, WP-609) other than a dropped nomination Kiln
-    /// clears. Indeterminate findings and changed lookup records are
-    /// evidence, not a rejection.
+    /// clears; or with an `indeterminate` unit that no tier waived, when
+    /// their image is not the pre-image. Derived indeterminate findings and
+    /// changed lookup records are evidence, not a rejection.
     pub rejected: BTreeSet<Digest>,
     /// Readers whose only definite findings are dropped nominations Kiln
     /// clears (WP-255): a directive whose post-image reading names a part of

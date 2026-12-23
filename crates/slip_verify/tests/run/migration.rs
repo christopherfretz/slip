@@ -15,9 +15,9 @@ use slip_verify::run::migration::{
 };
 
 use super::{
-    Declared, Digest, FindingKind, MAP_OK, Report, RunVerdict, Shard, Status, d, existing_declared,
-    existing_report, existing_shard, finding, header, key, mismatch, tier_shard, unparsed_shard,
-    verified,
+    Declared, Digest, FindingKind, MAP_OK, Report, RunVerdict, Shard, State, Status, d,
+    existing_declared, existing_report, existing_shard, finding, header, key, mismatch, state,
+    tier_shard, unparsed_shard, verified, wp486_tier,
 };
 
 const IMAGE: Digest = Digest([0xab; 32]);
@@ -344,8 +344,11 @@ fn the_gate_rejects_an_indeterminate_unit_that_no_tier_waived() {
     for closed in [false, true] {
         assert!(gate(row(FindingKind::Indeterminate), closed), "closed world: {closed}");
         assert!(!gate(row(FindingKind::DerivedIndeterminate), closed), "closed world: {closed}");
-        let mut waived = row(FindingKind::Indeterminate);
-        waived.by_outcome = tier_shard(1, 1, true).by_outcome;
+        // A shard whose section and counters disagree is `failed`, which the
+        // gate does not read: this one has to be a `mismatch`.
+        let waived = wp486_tier(1, 0, 0, 1);
+        assert_eq!(state(Some(&waived), MAP_OK), State::Mismatch);
+        assert_eq!(waived.verdict.as_ref().unwrap().findings[0].kind, FindingKind::Indeterminate);
         assert!(!gate(waived, closed), "closed world: {closed}");
     }
     // The same row in a reader whose image is its pre-image says nothing:
