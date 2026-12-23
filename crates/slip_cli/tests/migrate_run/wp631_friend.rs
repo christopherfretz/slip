@@ -159,16 +159,16 @@ fn readers() -> Vec<Reader> {
     all
 }
 
-/// Builds and runs `dir/main` with its headers there and in `dep/`.
-fn exit(root: &Path, dir: &str, main: &str, compiler: std::process::Command, std: &str) -> i32 {
+/// Builds and runs the program of `units` in `dir`.
+fn exit(root: &Path, dir: &str, units: &[&str], compiler: std::process::Command, std: &str) -> i32 {
     let program = root.join(format!("{dir}.out"));
     let mut c = compiler;
     c.env("TMPDIR", root).current_dir(root.join(dir));
     // The driver of g++ looks for the linker on PATH.
     c.env("PATH", std::env::var_os("PATH").unwrap());
-    c.args([&format!("-std={std}"), "-w", "-o"]).arg(&program).arg(main);
+    c.args([&format!("-std={std}"), "-w", "-o"]).arg(&program).args(units);
     let out = c.output().unwrap();
-    assert!(out.status.success(), "{main} {std}: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{units:?} {std}: {}", String::from_utf8_lossy(&out.stderr));
     proc::program(program).output().unwrap().status.code().unwrap()
 }
 
@@ -250,7 +250,7 @@ fn wp631_the_values_of_a_friend_that_a_builtin_sees_earlier() {
         let main = format!("{}.cpp", r.name);
         for std in ["c++17", "c++20", "c++23"] {
             let exits = |compiler: &dyn Fn() -> std::process::Command| {
-                let run = |dir| exit(&root, dir, &main, compiler(), std);
+                let run = |dir| exit(&root, dir, &[&main], compiler(), std);
                 (run("before"), run("after"))
             };
             assert_eq!(exits(&|| oracle::oracle().link()), r.clang, "{} {std}", r.name);
@@ -269,18 +269,21 @@ fn wp631_a_reader_that_does_not_change_is_not_refused() {
 template <class T> struct Inj { friend constexpr int flag(Tag) { return 1; } };
 ";
     let reader = "#include \"dep/inj.h\"\nint z = sizeof(Inj<int>);\n";
-    only_b_moves("unchanged", &[("dep/inj.h", dep), ("a.cpp", reader), ("b.cpp", MOVER)]);
+    let main = "int b(); int main() { return 6 + b(); }\n";
+    only_b_moves("unchanged", main, &[("dep/inj.h", dep), ("a.cpp", reader), ("b.cpp", MOVER)]);
 }
 
 /// The wrong program with its edit in a header. The header keeps its text, for
-/// its other reader too; what the refused reader does not read moves.
+/// its other reader too; what the refused reader does not read moves. The
+/// program with the refused reader linked in keeps its value.
 #[test]
 fn wp631_a_refused_reader_takes_the_files_it_reads_with_it() {
-    let source = SOURCE.replace(E, "#include \"e.h\"\n");
-    assert_ne!(source, SOURCE);
+    let source = SOURCE.replace(E, "#include \"e.h\"\n").replace("int main()", "int a()");
+    let main = "int a(); int b(); int o(); int main() { return a() + b() - o(); }\n";
     let other = "#include \"e.h\"\nint o() { return legacy::E{1}.v; }\n";
     only_b_moves(
         "withdrawn",
+        main,
         &[("dep/inj.h", DEP), ("e.h", E), ("a.cpp", &source), ("o.cpp", other), ("b.cpp", MOVER)],
     );
 }
@@ -288,15 +291,35 @@ fn wp631_a_refused_reader_takes_the_files_it_reads_with_it() {
 const MOVER: &str =
     "namespace legacy { struct B { int v; }; }\nint b() { return legacy::B{1}.v; }\n";
 
-fn only_b_moves(name: &str, files: &[(&str, &str)]) {
+/// Of `main` and `files` the run moves `b.cpp` alone, and the program that
+/// all of them make returns 7 before and after, with clang and with g++.
+fn only_b_moves(name: &str, main: &str, files: &[(&str, &str)]) {
+    let gcc = oracle::find_subject(&["g++", "g++-14"]);
+    if gcc.is_none() {
+        eprintln!("SKIP the g++ half of {name}: no g++ on PATH");
+    }
     for std in ["c++17", "c++20", "c++23"] {
         for (mode, options) in [("ordinary", &[][..]), ("ladders", &["--site-ladders"][..])] {
             let root = test_root(&format!("wp631-{name}-{mode}-{}", &std[3..]));
-            let summary = run_with_standard(&root, "", "", "", files, options, std);
+            let summary = run_with_standard(&root, "", main, "", files, options, std);
             let patch = fs::read_to_string(root.join("final.patch")).unwrap();
             assert!(patch.contains("+++ b.cpp"), "{mode} {std}: {summary:?}");
             assert_eq!(patch.matches("+++ ").count(), 1, "{mode} {std}\n{patch}");
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+            let mut units: Vec<_> = files.iter().map(|f| f.0).collect();
+            units.retain(|path| Path::new(path).extension().is_some_and(|e| e == "cpp"));
+            units.push("m.cpp");
+            let returned = || {
+                let clang = exit(&root, "src", &units, oracle::oracle().link(), std);
+                (clang, gcc.as_ref().map(|gcc| exit(&root, "src", &units, gcc.command(), std)))
+            };
+            let before = returned();
+            let mut apply = proc::tool("patch");
+            apply.args(["-s", "-p0", "-d"]).arg(root.join("src"));
+            let status = apply.arg("-i").arg(root.join("final.patch")).status().unwrap();
+            assert!(status.success(), "{mode} {std}\n{patch}");
+            let seven = (7, gcc.as_ref().map(|_| 7));
+            assert_eq!((before, returned()), (seven, seven), "{mode} {std}\n{patch}");
         }
     }
 }
