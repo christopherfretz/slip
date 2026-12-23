@@ -87,7 +87,10 @@ pub(crate) fn names(w: &Walk<'_>, written: &[Written]) -> Vec<(Digest, String)> 
                 Some(e) => {
                     // An operand unit is named as its parent, by the
                     // parent's kind.
-                    let kind = u.operands.unwrap_or(u.kind);
+                    let kind = u.operands.unwrap_or(match u.nominee() {
+                        Some(_) => w.key_kind_of(e).unwrap_or(u.kind),
+                        None => u.kind,
+                    });
                     let mut name = n.unit(u.read.unwrap_or(e), e, kind);
                     if let Some(i) = u.default_argument() {
                         name.push_str("::<default_argument ");
@@ -118,6 +121,19 @@ pub(crate) fn names(w: &Walk<'_>, written: &[Written]) -> Vec<(Digest, String)> 
                             name.push(' ');
                             name.push_str(&i.to_string());
                         }
+                        name.push('>');
+                    }
+                    if let Some((k, d)) = u.nominee() {
+                        let kind = match w.ast.decls.get(d).kind() {
+                            DeclKind::UsingDirective => KeyKind::UsingDirective,
+                            DeclKind::NamespaceAlias => KeyKind::NamespaceAlias,
+                            DeclKind::UsingEnum => KeyKind::UsingEnum,
+                            _ => KeyKind::UsingDeclaration,
+                        };
+                        name.push_str("::<");
+                        name.push_str(kind.name());
+                        name.push(' ');
+                        name.push_str(&k.to_string());
                         name.push('>');
                     }
                     if u.operands.is_some() {

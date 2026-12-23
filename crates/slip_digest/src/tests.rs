@@ -273,6 +273,7 @@ fn part(key: u8, digest: u8, owner: u8, e: u32) -> Written {
         resolved: None,
         default_argument: None,
         substitution: None,
+        nominee: None,
     }));
     u.entity = <slip_kiln::kiln::ast::DeclId as slip_kiln::kiln::ast::RawId>::from_raw(e);
     u

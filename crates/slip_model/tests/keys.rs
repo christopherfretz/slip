@@ -76,7 +76,7 @@ fn unnamed_by(depth: usize, inner: Name) -> Name {
 // round-trips; 24 (`explicit_instantiation`) reads although it is unused.
 #[test]
 fn every_key_kind_round_trips() {
-    assert_eq!(KeyKind::ALL.len(), 35);
+    assert_eq!(KeyKind::ALL.len(), 36);
     for (i, kind) in KeyKind::ALL.into_iter().enumerate() {
         let code = i as u64 + 1;
         assert_eq!(kind.code(), code);
@@ -90,10 +90,12 @@ fn every_key_kind_round_trips() {
     assert_eq!(KeyKind::UnresolvedIfExists.name(), "unresolved_if_exists");
     assert_eq!(KeyKind::Operands.code(), 35);
     assert_eq!(KeyKind::Operands.name(), "operands");
-    // 34 is `substitution` (WP-267); 36 is unlisted.
+    assert_eq!(KeyKind::Nominee.code(), 36);
+    assert_eq!(KeyKind::Nominee.name(), "nominee");
+    // 34 is `substitution` (WP-267); 37 is unlisted.
     assert_eq!(KeyKind::Substitution.code(), 34);
     assert_eq!(KeyKind::Substitution.name(), "substitution");
-    assert_eq!(Key::from_bytes(&[36]).map(|_| ()).unwrap_err().what, "unlisted KeyKind value");
+    assert_eq!(Key::from_bytes(&[37]).map(|_| ()).unwrap_err().what, "unlisted KeyKind value");
     assert_eq!(KeyKind::Namespace.name(), "namespace");
 }
 
@@ -288,7 +290,7 @@ fn keys_differing_in_one_field_differ() {
 // An unknown KeyKind number: Malformed at its first byte.
 #[test]
 fn rejects_unknown_key_kind() {
-    for kind in ["00", "24", "80 01"] {
+    for kind in ["00", "25", "80 01"] {
         let bytes = hex(&[kind, "00 03 00"]);
         assert_eq!(key_error(&bytes), (ErrorKind::Malformed, 0, "unlisted KeyKind value"));
     }

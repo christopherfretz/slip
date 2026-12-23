@@ -255,6 +255,7 @@ fn traces_into(
             // A substitution unit (`subst.rs`): its root walked again; a
             // sentinel has no trace.
             _ if u.kind == KeyKind::Substitution => crate::subst::again(w, u),
+            _ if let Some((_, d)) = u.nominee() => Some(crate::nominee::again(w, u, d)),
             (None, Some(_)) if u.operands.is_some() => Some(crate::operands::order_again(w)),
             (None, _) => Some(order(w)),
             (Some(e), Some(parent))
@@ -486,7 +487,7 @@ fn made(
     unit_keys: &HashSet<Digest>,
     buffers: &mut HashMap<FileId, Content>,
 ) -> Trace {
-    let loc = place(w, u);
+    let loc = u.nominee().map_or_else(|| place(w, u), |(_, d)| w.ast.decls.get(d).loc());
     let (file, line, column, mut source) = located(w, loc, buffers);
     if let Some(point) = &mut source
         && let Some(d) = u.entity

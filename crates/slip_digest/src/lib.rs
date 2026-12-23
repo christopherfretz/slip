@@ -240,6 +240,7 @@ mod local;
 mod macro_walk;
 pub mod map;
 mod names;
+mod nominee;
 mod ns_refs;
 mod operands;
 mod order;

@@ -127,6 +127,7 @@ impl Walk<'_> {
         // armed stream module records one stream at a time, `trace.rs`).
         let (h, causes) = s.finish_unit(UNIT_TAG);
         self.respell_unit(h.digest);
+        let nominees = std::mem::take(&mut self.unit.nominees);
         // Its operand unit (`operands.rs`), read when the unit is written.
         let operands = crate::operands::finish(self);
         let operand_hash = operands.as_ref().map(|(op, _)| *op);
@@ -139,6 +140,9 @@ impl Walk<'_> {
         let kept = !already_memoised && (self.aborts == aborts || h_mark.1 == 0);
         if kept {
             self.content_operands.insert(e, operands);
+            if !nominees.is_empty() {
+                self.content_nominees.insert(e, nominees);
+            }
         }
         self.keys_in_progress = keys;
         self.in_key = in_key;
@@ -368,27 +372,27 @@ impl Walk<'_> {
         p
     }
 
+    /// The namespace or enumeration using-directive, namespace alias or
+    /// `using enum` `d` names.
+    pub(crate) fn write_data_target(&mut self, s: &mut Stream, d: DeclId, kind: DeclKind) {
+        match self.ast.using_target(d) {
+            Some(t) if kind == DeclKind::UsingEnum => self.write_ref(s, t),
+            // R2 (WP-141, `ns_refs.rs`): the namespace named whole.
+            Some(t) => self.write_ns_whole(s, d, self.ast.resolve_alias(t)),
+            None => {
+                s.uv(crate::refs::REF_NONE)
+                    .indeterminate(Cause::Unaccounted("DeclNode/data-target"));
+            }
+        }
+    }
+
     /// The `data` row of `d`'s kind (§5.3).
     #[allow(clippy::match_same_arms, reason = "one arm per row of §5.3 `DeclNode` `<Kind>.data`")]
     pub(crate) fn decl_data(&mut self, s: &mut Stream, d: DeclId, kind: DeclKind) {
         let ast = self.ast;
         match kind {
             DeclKind::NamespaceAlias | DeclKind::UsingDirective | DeclKind::UsingEnum => {
-                match ast.using_target(d) {
-                    Some(t) => {
-                        if kind == DeclKind::UsingEnum {
-                            self.write_ref(s, t);
-                        } else {
-                            // R2 (WP-141, `ns_refs.rs`): the namespace named
-                            // whole.
-                            self.write_ns_whole(s, d, ast.resolve_alias(t));
-                        }
-                    }
-                    None => {
-                        s.uv(crate::refs::REF_NONE)
-                            .indeterminate(Cause::Unaccounted("DeclNode/data-target"));
-                    }
-                }
+                self.write_data_target(s, d, kind);
                 if kind == DeclKind::UsingEnum {
                     crate::own_spelling::using_enum(self, s, d);
                 }

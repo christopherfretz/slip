@@ -1050,7 +1050,8 @@ pub fn walk_units(
                 let part = u.resolved().is_some()
                     || u.default_argument().is_some()
                     || u.operands.is_some()
-                    || u.substitution().is_some();
+                    || u.substitution().is_some()
+                    || u.nominee().is_some();
                 let key_cause = match (part, w.key(entity)) {
                     (false, KeyRes::Key { cause, .. }) => cause,
                     _ => None,
