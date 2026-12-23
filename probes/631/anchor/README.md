@@ -28,3 +28,27 @@ explicit instantiation moves across `a`), `expl_cand_*` (a candidate instantiate
 earlier than the explicit instantiation does), `expl_extern`, `nonconst_cross`, and `chained*` (the
 candidate reaches the variable through a function it evaluates). Images of `oocdef`, `nested_*` and
 `expl_move_*` are written; the others only move `legacy` to `acme`.
+
+`TABLE3.txt`: a variable that is constant-initialized and has no destructor, first named in a
+default argument or default member initializer. Its own place cannot be observed; what its
+initializer instantiates can.
+
+- `iu_<kind>_<form>_<shape>`: the initializer completes `Inj<1>`, which defines the friend `flag`
+  that `Tag` declares, and the image moves the naming across a declaration that asks whether `flag`
+  is a constant expression. Kind `plain` is an `int`, `const` a `const int`; form `V` a variable
+  template, `N` an inline static member, `O` a static member defined out of its class. `lam`,
+  `local`, `nested`, `arg`: other places of the default argument or initializer; `call`, `member`,
+  `base`, `size`: other ways to complete the class. `iu_late_*`: the reader is a constant or
+  dynamic initializer. g++ instantiates the initializer where the variable is named, clang the
+  `int` one only for a use. Every wrong program has the friend as an entry in both images. So has
+  the right one `iu_right_gap`; `iu_right_hidden` has none.
+- `cc_<kind>_<shape>`: the initializer instantiates a SECOND variable, `N<1>::m`, which is
+  initialized dynamically: `vt` holds its address, `wt` gets it from a constexpr function, `ct` is
+  a const pointer, `zt` a lambda that reads it. `defarg` and `nsdmi`: `vt<1>` is named first in a
+  default argument that nothing uses and then in `h`; the image exchanges `h` and `f`, which names
+  `N<2>::m`. Wrong on clang only, with no friend. `none` has no default argument, `cross` moves it
+  across the variable `a`. So a mark "first needed in a default argument" on `vt<1>` alone is not
+  enough: once `vt<1>` is left out as constant, only the same mark on `N<1>::m` shows the program.
+
+The same exits at C++17, C++20 and C++23; "E1 entry": a friend defined by an instantiated class and
+declared elsewhere, in both images. "slip verify": at main (ed4c90c1aa).
