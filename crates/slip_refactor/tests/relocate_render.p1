@@ -9,6 +9,9 @@
 # rejected with exactly that signature (its case fails once verify accepts it: take
 # the line out); a case not listed fails on a rejection. A class `I` pin may hold only
 # indeterminate findings and keyless `left -` stale lines (`Pin::check_class`).
+# A class `I` case runs with `--compare-unchanged` (`spec/verify.md` §5.5): its pin is what
+# the comparison cannot decide, also for a unit that no edit reaches. So does a case that
+# `tests/every-cause.txt` of `slip_cli` names. No other case does.
 # `SLIP_P1_LIST=1` (with `--nocapture`) prints every rejection's signature instead of
 # failing, to regenerate this file; the regenerated diff is read by the reviewer.
 adl_hold_r2 I_std_substitution | finding derived_indeterminate 1 bindings in alias std::common_comparison_category_t<std::strong_ordering, std::partial_ordering> | finding derived_indeterminate 1 bindings in the satisfaction of std::__detail::__3way_builtin_ptr_cmp<void *, void *> | finding derived_indeterminate 1 bindings in the satisfaction of std::__detail::__compares_as<std::strong_ordering, std::partial_ordering> | finding derived_indeterminate 1 bindings in the satisfaction of std::three_way_comparable<void *, std::partial_ordering> | finding derived_indeterminate 1 bindings in the satisfaction of std::three_way_comparable<void *const &, std::partial_ordering> | finding derived_indeterminate 1 bindings in the satisfaction of std::three_way_comparable_with<void *, void *, std::partial_ordering> | finding derived_indeterminate 1 bindings in the satisfaction of template <class, class> requires three_way_comparable_with<_Tp, _Up> auto std::compare_three_way::operator()(type-parameter-0-0 &&, type-parameter-0-1 &&) const<void *, void *> | observers mismatch=1 indeterminate_only=1 | verdict not_verified

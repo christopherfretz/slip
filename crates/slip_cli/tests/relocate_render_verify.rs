@@ -795,6 +795,15 @@ fn signature_refuses_an_unknown_report_member() {
         assert!(e.contains(why), "{why}: {e}");
     };
     refused(report(r#","zz_new":{"n":1}"#, FINDINGS, AGREEMENT), "does not read: zz_new");
+    let identical = |differ: u64, more: &str| {
+        let text = format!(
+            r#","identical":{{"unchanged":1,"rule_matched":0,"overruled":[],"verify.unchanged.walks_differ":{differ},"walks_differ":[]{more}}}"#
+        );
+        report(&text, FINDINGS, AGREEMENT)
+    };
+    assert_eq!(verify_cli::signature(&identical(0, ""), "/r").unwrap(), ok);
+    refused(identical(0, r#","zz":1"#), "does not read: identical.zz");
+    refused(identical(1, ""), "the two walks of 1 unchanged observer(s) differ");
     refused(
         report("", FINDINGS, &AGREEMENT.replace(r#""unused":[]"#, r#""unused":[],"zz_new":[]"#)),
         "does not read: agreement.zz_new",

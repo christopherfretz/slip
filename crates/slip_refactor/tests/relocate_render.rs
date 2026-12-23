@@ -1793,7 +1793,8 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
             std: &fx.std,
         };
         let work = root.join("zz_everify");
-        let o = match verify_cli::try_verify(&verify_cli::slip_bin(), &work, &image) {
+        let bin = verify_cli::slip_bin();
+        let o = match verify_cli::try_verify_pinned(&bin, &work, &image, tag, known_p1()) {
             Ok(o) => o,
             Err(e) => verify_cli::Outcome::Failed(format!("the run failed: {e}")),
         };
