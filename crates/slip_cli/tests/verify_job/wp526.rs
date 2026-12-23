@@ -121,11 +121,10 @@ fn function(prelude: &str, body: &str, uses: &str) -> String {
 type Forms = [(&'static str, String)];
 
 fn side_by_side(prelude: &str, forms: &Forms) -> String {
-    let mut source = format!("{prelude}\n");
-    for (form, text) in forms {
-        source.push_str(&format!("namespace {} {{\n{text}\n}}\n", space(form)));
-    }
-    source
+    let forms = forms.iter().map(|(form, text)| (space(form), text));
+    let forms: Vec<_> =
+        forms.map(|(space, text)| format!("namespace {space} {{\n{text}\n}}\n")).collect();
+    format!("{prelude}\n{}", forms.concat())
 }
 
 fn space(form: &str) -> String {
@@ -428,17 +427,17 @@ fn wp526_other_patterns_and_a_condition() {
         format!("template<class T> struct P;\ntemplate<class T> struct P<T*> {{ {member} }};");
     let condition = function("", &format!("if ({EXPR}) return 1; return 0;"), "");
     let alone = [("class", class), ("partial", partial), ("condition", condition)];
-    let uses = [
+    let callers = [
         "int use() { return P<int>().run(); }",
         "int use() { return P<int*>().run(); }",
         INSTANTIATE,
     ];
-    let mut used = alone.clone();
-    for ((_, text), uses) in used.iter_mut().zip(uses) {
-        text.push_str(uses);
+    let mut called = alone.clone();
+    for ((_, text), caller) in called.iter_mut().zip(callers) {
+        text.push_str(caller);
     }
     let prelude = format!("{REP}\n{ONE}");
-    verified_forms("wp526-patterns", &prelude, &used);
+    verified_forms("wp526-patterns", &prelude, &called);
     let alone_source = side_by_side(&prelude, &alone);
     for flags in [&["-fclang-compat=19"][..], &["-fclang-compat=19", CXX23]] {
         all_unused("wp526-patterns-unused", &alone_source, alone.len(), flags);
