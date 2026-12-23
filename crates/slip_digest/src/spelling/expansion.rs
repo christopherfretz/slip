@@ -1,0 +1,393 @@
+//! WP-549. A function name in a replacement list can denote a different
+//! overload at every invocation. Keep the observer local to this comparison.
+//! No record index or encounter order is an identity between parses.
+
+use std::collections::{BTreeMap, HashMap};
+
+use slip_model::keys::{Key, Name, Parent};
+use slip_model::overlay::Overlay;
+
+use super::{
+    Check, DeclId, DeclKind, Digest, ExpIx, HeadObligation, Input, KeyKind, Loc, MarkableEdit,
+    ReadOnly, Role, RuleTable, Spelling, Unit, WalkInputs, body_ref, expected_expansions, ranges,
+    takes_part, text_is_bytes, whole_written_range, written,
+};
+use crate::relax_str::RelaxSide;
+
+/// One observer's answers, owned so that the two parses need not coexist.
+#[derive(Debug, Default)]
+pub struct ExpansionClaims(BTreeMap<u64, Result<Selections, Spelling>>);
+
+impl ExpansionClaims {
+    /// A replacement list without a recorded answering expression contributes
+    /// nothing. A recorded expression whose proof failed still participates.
+    pub fn has_expansions(&self) -> bool {
+        !self.0.is_empty()
+    }
+
+    /// Participating spelling indices in the overlay.
+    pub fn ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.0.keys().copied()
+    }
+}
+
+/// The unmapped, collision-checked origins of the original calls, indexed by
+/// *projected* invocation and definition anchors. Only exact replacement-list
+/// function expressions participate. All other claims keep their usual check.
+pub fn pre_expansion_claims(
+    unit: &Unit<'_>,
+    input: &Input<'_>,
+    overlay: &Overlay,
+    edits: &[MarkableEdit],
+) -> ExpansionClaims {
+    let walk = WalkInputs {
+        rules: &RuleTable::empty(),
+        read_only: ReadOnly::EVERY_FILE,
+        existing: &[],
+        existing_local: &[],
+        existing_openings: &[],
+    };
+    image(&mut Check::new(unit, input, &walk), edits, Some(overlay))
+}
+
+/// Collect selected post-image keys in the original key space, under the
+/// same declared rules and ownership as the verifier's walk.
+pub fn post_expansion_selections(
+    unit: &Unit<'_>,
+    input: &Input<'_>,
+    walk: &WalkInputs<'_>,
+    edits: &[MarkableEdit],
+) -> ExpansionClaims {
+    image(&mut Check::new(unit, input, walk), edits, None)
+}
+
+/// Join both sets of answers for one reader. Every returned entry replaces
+/// the spelling answer and gates both sides of the stringisation check.
+/// A post-only expansion must fail even if its key equals the site's witness.
+/// No expansion in either image gives no new evidence.
+pub fn compare_expansion_claims(
+    before: &ExpansionClaims,
+    after: &ExpansionClaims,
+) -> BTreeMap<u64, Spelling> {
+    let mut answers = BTreeMap::new();
+    for id in before.ids().chain(after.ids()) {
+        answers.entry(id).or_insert_with(|| match (before.0.get(&id), after.0.get(&id)) {
+            (Some(Err(e)), _) | (_, Some(Err(e))) => e.clone(),
+            (a, b) => compare(a.and_then(|r| r.as_ref().ok()), b.and_then(|r| r.as_ref().ok())),
+        });
+    }
+    answers
+}
+
+// Count multiple deliveries of an argument. If deliveries of one expansion
+// select distinct keys there is no unique selection to align, even if the
+// other side has the same multiset.
+type Selections = BTreeMap<Expansion, (Digest, usize)>;
+
+fn compare(before: Option<&Selections>, after: Option<&Selections>) -> Spelling {
+    let empty = Selections::new();
+    let before = before.unwrap_or(&empty);
+    let after = after.unwrap_or(&empty);
+    for (exp, want) in before {
+        let Some(got) = after.get(exp) else {
+            return exp.failure("missing after edit", None);
+        };
+        if got != want {
+            let why = if got.0 == want.0 { "different count" } else { "different selected entity" };
+            return exp.failure(why, Some(got.0));
+        }
+    }
+    if let Some(exp) = after.keys().find(|exp| !before.contains_key(exp)) {
+        return exp.failure("missing before edit", None);
+    }
+    if before.is_empty() { Spelling::NotSeen } else { Spelling::Holds }
+}
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Anchor {
+    path: Vec<u8>,
+    lo: u64,
+    hi: u64,
+}
+
+// Inner to outer. Each frame records the invocation and definition token,
+// each with its own include chain, so a second read of an .inc file and
+// repeated uses of a wrapper in one definition remain distinguishable.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Expansion(Vec<(Vec<Anchor>, Vec<Anchor>)>);
+
+impl Expansion {
+    fn failure(&self, why: &str, found: Option<Digest>) -> Spelling {
+        let at = self
+            .0
+            .iter()
+            .map(|(name, _)| {
+                name.iter()
+                    .map(|a| format!("{}:{}", String::from_utf8_lossy(&a.path), a.lo))
+                    .collect::<Vec<_>>()
+                    .join(" included from ")
+            })
+            .collect::<Vec<_>>()
+            .join(" via ");
+        Spelling::Fails { found, found_name: format!("expansion at {at}: {why}") }
+    }
+}
+
+fn anchors(
+    unit: &Unit<'_>,
+    input: &Input<'_>,
+    overlay: Option<&Overlay>,
+    mut at: Loc,
+) -> Option<Vec<Anchor>> {
+    let sm = unit.sm();
+    let mut chain = Vec::new();
+    for _ in 0..super::MAX_BODY_HOPS {
+        let spelling = sm.spelling_loc(at);
+        let (file, start) = sm.offset_of(spelling)?;
+        let (end_file, end) = sm.offset_of(unit.token_end(spelling)?)?;
+        let path = (input.subject_path)(file);
+        if end_file != file
+            || start >= end
+            || !text_is_bytes(sm, file)
+            || sm.is_written_in_scratch_space(spelling)
+            || path.is_empty()
+        {
+            return None;
+        }
+        let (mut lo, mut hi) = (u64::from(start), u64::from(end));
+        if let Some(overlay) = overlay
+            && let Some(i) = overlay.find(&path)
+        {
+            let f = &overlay.files[i];
+            if f.spans.is_empty() && f.pre != f.post {
+                return None;
+            }
+            (lo, hi) = f.kept_post_range(lo, hi)?;
+        }
+        chain.push(Anchor { path, lo, hi });
+        at = sm.include_loc(spelling);
+        if !at.is_valid() {
+            return Some(chain);
+        }
+    }
+    None
+}
+
+fn identity(check: &Check<'_, '_>, overlay: Option<&Overlay>, mut exp: ExpIx) -> Option<Expansion> {
+    let unit = check.unit;
+    let pp = unit.pp_record()?;
+    let mut chain = Vec::new();
+    for _ in 0..super::MAX_BODY_HOPS {
+        let e = pp.exp(exp);
+        chain.push((
+            anchors(unit, check.input, overlay, e.name)?,
+            anchors(unit, check.input, overlay, pp.def(e.def).hash)?,
+        ));
+        let Some(parent) = pp.parent(exp) else { return Some(Expansion(chain)) };
+        exp = parent;
+    }
+    None
+}
+
+#[derive(Default)]
+struct Answers {
+    participates: bool,
+    invalid: bool,
+    rows: HashMap<ExpIx, Vec<DeclId>>,
+}
+
+fn image(
+    check: &mut Check<'_, '_>,
+    edits: &[MarkableEdit],
+    overlay: Option<&Overlay>,
+) -> ExpansionClaims {
+    let unit = check.unit;
+    let input = check.input;
+    if edits.is_empty()
+        || !written::recorded(unit)
+        || !std::ptr::eq(unit.ast(), input.ast)
+        || !std::ptr::eq(unit.sm(), input.sm)
+    {
+        return ExpansionClaims::default();
+    }
+    let side = if overlay.is_some() { RelaxSide::Pre } else { RelaxSide::Post };
+    let mut by_end = HashMap::<_, Vec<_>>::new();
+    for m in edits {
+        let (lo, hi) = m.range(side);
+        if !m.file.is_empty() && lo < hi {
+            by_end.entry((m.file.as_slice(), hi)).or_default().push((lo, m));
+        }
+    }
+    let mut paths = HashMap::new();
+    let mut answers = HashMap::new();
+    let mut observe = |span, role, reference: Option<&written::WrittenRef>| {
+        if !takes_part(role) {
+            return;
+        }
+        let Ok(fr) = ranges::file_range_or_why_in(&unit.tokens(), span) else { return };
+        let path = paths.entry(fr.file).or_insert_with(|| (input.subject_path)(fr.file));
+        let Some(matches) = by_end.get(&(path.as_slice(), u64::from(fr.hi))) else { return };
+        for &(lo, m) in matches {
+            if u64::from(fr.lo) < lo {
+                continue;
+            }
+            let answer: &mut Answers = answers.entry(m.claim_id).or_default();
+            let Some(r) = reference else {
+                answer.invalid = true;
+                answer.participates |= role == Role::Expr && fr.tier == ranges::Tier::MacroBody;
+                continue;
+            };
+            let origin = written::origin(unit, r.referent);
+            if role != Role::Expr
+                || !matches!(
+                    input.ast.decls.get(origin).kind(),
+                    DeclKind::Function | DeclKind::FunctionTemplate
+                )
+                || !whole_written_range(unit, r, false).is_some_and(|whole| {
+                    whole.tier == ranges::Tier::MacroBody
+                        && whole.file == fr.file
+                        && u64::from(whole.lo) == lo
+                        && whole.hi == fr.hi
+                })
+            {
+                answer.invalid = true;
+                continue;
+            }
+            answer.participates = true;
+            if let Some(exp) = body_ref(unit, r, false).and_then(|b| b.exp)
+                && text_is_bytes(input.sm, fr.file)
+            {
+                answer.rows.entry(exp).or_default().push(origin);
+            } else {
+                answer.invalid = true;
+            }
+        }
+    };
+    for r in written::written_refs(unit) {
+        observe(r.name, r.role, Some(&r));
+    }
+    for d in written::dependent_names(unit) {
+        observe(d.name, d.role, None);
+    }
+    let active: Vec<_> = edits
+        .iter()
+        .filter_map(|m| {
+            let a = answers.remove(&m.claim_id)?;
+            a.participates.then_some((m, a))
+        })
+        .collect();
+    if active.is_empty() {
+        return ExpansionClaims::default();
+    }
+    let heads: Vec<_> = active
+        .iter()
+        .map(|(m, _)| HeadObligation {
+            file: m.file.clone(),
+            hi: u32::try_from(m.range(side).1).unwrap_or_default(),
+            members: vec![],
+        })
+        .collect();
+    let expected = expected_expansions(unit, input, &heads);
+    ExpansionClaims(
+        active
+            .into_iter()
+            .zip(expected)
+            .map(|((m, a), exps)| (m.claim_id, selections(check, m, a, exps, overlay)))
+            .collect(),
+    )
+}
+
+// A reader may call only a sibling overload of the sampled witness. Prove
+// that witness is a real declaration of the same name and owner in this
+// parse. Never infer membership from a spelling or the selected key alone.
+fn function(key: &Key) -> bool {
+    matches!(key.kind, KeyKind::Function | KeyKind::FunctionTemplate)
+        && matches!(key.name, Name::Identifier(_))
+        && matches!(key.parent, Parent::Root | Parent::Unit(_))
+}
+
+fn witness(check: &mut Check<'_, '_>, origin: DeclId, family: &Key, want: Digest) -> bool {
+    let decls = &check.input.ast.decls;
+    let name = decls.get(origin).name();
+    decls.ids().any(|d| {
+        let decl = decls.get(d);
+        matches!(decl.kind(), DeclKind::Function | DeclKind::FunctionTemplate)
+            && decl.name() == name
+            && check
+                .keys
+                .key(d)
+                .is_ok_and(|k| function(&k) && k.parent == family.parent && k.name == family.name)
+            && check.key(d) == Some(want)
+    })
+}
+
+fn selections(
+    check: &mut Check<'_, '_>,
+    m: &MarkableEdit,
+    mut answers: Answers,
+    expected: Option<Vec<ExpIx>>,
+    overlay: Option<&Overlay>,
+) -> Result<Selections, Spelling> {
+    let failure = |why: &str| Spelling::Fails {
+        found: None,
+        found_name: format!(
+            "expansion of {}:{}: {why}",
+            String::from_utf8_lossy(&m.file),
+            if overlay.is_some() { m.pre_lo } else { m.post_lo }
+        ),
+    };
+    let expected = expected.ok_or_else(|| failure("incomplete preprocessing record"))?;
+    let mut out = Selections::new();
+    let mut family: Option<(Key, DeclId)> = None;
+    let mut sampled = false;
+    for exp in expected {
+        let at = identity(check, overlay, exp).ok_or_else(|| {
+            let pp = check.unit.pp_record().expect("recorded expansion");
+            let loc = check.input.sm.expansion_loc(pp.exp(exp).name);
+            let Some((file, pos)) = check.input.sm.offset_of(loc) else {
+                return failure("unaligned invocation");
+            };
+            let path = (check.input.subject_path)(file);
+            failure(&format!("unaligned invocation at {}:{pos}", String::from_utf8_lossy(&path)))
+        })?;
+        let Some(rows) = answers.rows.remove(&exp) else {
+            return Err(at.failure("missing or unresolved selection", None));
+        };
+        let mut selected = None;
+        for &origin in &rows {
+            let key = check.key(origin).ok_or_else(|| at.failure("indeterminate key", None))?;
+            if selected.replace(key).is_some_and(|prev| prev != key) {
+                return Err(at.failure("ambiguous deliveries", Some(key)));
+            }
+            if overlay.is_some() {
+                let k = check.keys.key(origin).map_err(|_| at.failure("unknown family", None))?;
+                if !function(&k)
+                    || family
+                        .as_ref()
+                        .is_some_and(|(f, _)| k.parent != f.parent || k.name != f.name)
+                {
+                    let name = check.name(Some(&key), origin);
+                    return Err(
+                        at.failure(&format!("different overload family: {name}"), Some(key))
+                    );
+                }
+                family.get_or_insert((k, origin));
+                sampled |= key == m.key;
+            }
+        }
+        if out.contains_key(&at) {
+            return Err(at.failure("ambiguous anchor", None));
+        }
+        out.insert(at, (selected.ok_or_else(|| failure("no selection"))?, rows.len()));
+    }
+    if answers.invalid || !answers.rows.is_empty() || out.is_empty() {
+        return Err(failure("incomplete or unresolved answers"));
+    }
+    if let Some((family, origin)) = family
+        && !sampled
+        && !witness(check, origin, &family, m.key)
+    {
+        return Err(failure("witness outside overload family"));
+    }
+    Ok(out)
+}

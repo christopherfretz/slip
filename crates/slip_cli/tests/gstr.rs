@@ -7,6 +7,8 @@
 //! real verify task (`verify_job::verify`), and real `slip_verify::run::Report`.
 
 mod common;
+#[path = "gstr/wp549.rs"]
+mod wp549;
 
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};

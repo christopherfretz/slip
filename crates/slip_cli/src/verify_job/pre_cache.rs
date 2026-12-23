@@ -306,6 +306,7 @@ mod tests {
                         compare_groups(&[], &[], &Exemptions::from_declared(&self.params.declared));
                     Some(Ok((
                         super::super::PreImage {
+                            body_answers: Default::default(),
                             digests: self.pre.shard.digests.clone().unwrap(),
                             directives: super::super::Directives::new(),
                             keys: Vec::new(),
