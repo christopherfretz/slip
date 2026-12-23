@@ -344,6 +344,67 @@ fn wp585_length_of_the_literal_keeps_the_argument_in_every_shape() {
     }
 }
 
+/// Kiln WP-5520 also proves the calls in the other init-statements and in the
+/// conditions of control statements, so the ordinary run respells them as well.
+/// Each program reads the text at run time and changes its value.
+#[test]
+fn wp585_stringized_argument_in_a_control_statement_is_respelled() {
+    for (name, statement) in [
+        ("if_init_expression", "int g = 0; if (g = @; g) return g; return 0;"),
+        ("if_condition_declaration", "if (int r = @) return r; return 0;"),
+        ("switch_init", "switch (int r = @; r) { default: return r; }"),
+        ("switch_condition", "switch (@) { case 1: return 1; default: return 6; }"),
+        ("switch_condition_declaration", "switch (int r = @) { default: return r; }"),
+        ("for_init", "for (int r = @; ;) return r;"),
+        ("for_condition_declaration", "for (; int r = @;) return r; return 0;"),
+        ("while_condition_declaration", "while (int r = @) return r; return 0;"),
+    ] {
+        let callee = "int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }";
+        wp585_one_use(name, callee, statement, (1, 6));
+    }
+}
+
+/// The front end's proof is about the literal's array type. A callee that
+/// measures the text still sees its new length.
+#[test]
+fn wp585_callee_that_measures_the_text_sees_its_new_length() {
+    let callee = "int check(int v, const char *s) { return v + int(__builtin_strlen(s)) - 14; }";
+    // `::acme::detail::f(::acme::detail::S{})` has 24 characters more.
+    wp585_one_use("strlen", callee, "int r = @; return r;", (1, 25));
+}
+
+/// One use `@` of the literal in `statement`: the ordinary run respells the
+/// argument, verify lists it and the program returns `before`, then `after`.
+fn wp585_one_use(name: &str, callee: &str, statement: &str, (before, after): (i32, i32)) {
+    let tag = format!("wp585-one-{name}");
+    let statement = statement.replace('@', "E(detail::f(S{}))");
+    let source = format!(
+        "{MOVE}{callee}\n#define E(e) check((e), #e)\nint use() {{ {statement} }}\n\
+         int main() {{ return use() + marker_8; }}\nnamespace legacy {{ int apart() {{ return 0; }} }}\n"
+    );
+    let (patch, report, _) = wp343_run_in(
+        &test_root(&tag),
+        &tag,
+        &[("m.cpp", &source), ("dep/lookup.h", LOOKUP)],
+        &["m.cpp"],
+        true,
+        None,
+        &[],
+        "c++20",
+        &|src, vfs| {
+            let overlay = fs::read_to_string(vfs).unwrap();
+            let image = overlay.split("\"external-contents\": \"").nth(1).expect("one file");
+            let image = fs::read_to_string(image.split('"').next().unwrap()).unwrap();
+            assert_eq!(wp585_result(src, &source), before, "{tag}: before");
+            assert_eq!(wp585_result(src, &image), after, "{tag}: after\n{image}");
+        },
+    );
+    assert!(patch.contains("E(::acme::detail::f(::acme::detail::S{}))"), "{tag}: {patch}");
+    wp343_verified(&tag, &report, &patch);
+    let strings = get_field(&report, "strings").unwrap();
+    assert_eq!(get_u64(strings, "changed"), Some(1), "{tag}: {strings:?}");
+}
+
 const WP585_LENGTH: [&str; 4] = ["beside", "inside", "array", "deduced"];
 
 /// The uses of the test above with the site ladders, which withdraw a whole
