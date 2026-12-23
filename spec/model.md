@@ -1636,19 +1636,23 @@ Accepted    := class:   GroupClass  0 declared, 1 derived, 2 tu
                relaxed: digest      equal relaxed(U) of both sides
                pattern: digest      H("slip.relaxed.pattern.v1", uv(class), key, frame,
                                       count(set_payloads), (pre_payload, post_payload)*)
-               changed: list<ChangedSite>   set sites whose payloads differ, strictly ascending by index
-               strings: uv          count of string sites whose payloads differ
+               changed: list<ChangedSite>   set sites whose payloads differ, and changed string sites a
+                                    pattern defers (WP-526), strictly ascending by index
+               strings: uv          count of string sites whose payloads differ, those in changed included
                file:    bytes       as a finding's file (verify.md §6.1)
                name:    str         as a finding's name, at most 4096 bytes
 ChangedSite := index: uv, rows: uv, flags: uv
-                                    rows is the post-image's selection row count (kind 1 or 2);
+                                    rows is the post-image's selection row count (kind 1 or 2); at a
+                                    string site 1 if an instantiation in this command decays the
+                                    literal, else 0;
                                     flags bit 0 exposed (always set since Kiln pin fba458ceb retired
                                     WP-189's non_overloadable and constraint_spine sites; a reader
                                     honours a record without it),
                                     bit 1 main_file (a lost non-moving member passed by the main-file
                                     exemption, verify.md §4 step 2r),
                                     bit 2 owned (the template is defined in owned text in both images
-                                    and the closed-world premise applies); no other bit
+                                    and the closed-world premise applies),
+                                    bit 3 string (a string site, never with bit 0 or 1); no other bit
 ```
 
 Invariants checked after section 37 (`watched_rows`), in order:
@@ -1662,7 +1666,9 @@ Invariants checked after section 37 (`watched_rows`), in order:
 | strictly ascending by `(class, key)` | first byte of entry `i` | `sections.relaxed[i]` |
 | `changed` non-empty or `strings > 0` | first byte of entry `i` | `sections.relaxed[i]` |
 | `changed` strictly ascending by `index` | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
-| `changed[j].flags` has no bit above 2: "a changed set site has an unknown flag" | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
+| `changed[j].flags` has no bit above 3: "a changed set site has an unknown flag" | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
+| a string site in `changed` has neither bit 0 nor bit 1 | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
+| `changed` has at most `strings` string sites | first byte of entry `i` | `sections.relaxed[i]` |
 | `name` at most 4096 bytes | first byte of `name` | `sections.relaxed[i].name` |
 
 JSON: member `"relaxed"` holding an array of objects with members `"class"`,
