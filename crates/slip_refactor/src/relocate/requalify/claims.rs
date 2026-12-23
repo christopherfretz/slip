@@ -707,11 +707,20 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             }
             if holder::using_directive_of(ast, row.terminal)
                 .and_then(|d| after_image.get(&d))
-                .is_some_and(|applied| {
-                    matches!(applied.edit, udir::UdirEdit::Retarget { pair: Some(_), .. })
+                .is_some_and(|applied| match &applied.edit {
+                    udir::UdirEdit::Retarget { pair, .. } => {
+                        pair.is_some() || matches!(row.proposal, Proposal::Keep | Proposal::None)
+                    }
+                    _ => false,
                 })
             {
-                // A retarget owns its entire nomination in this observer.
+                // A retarget owns its entire nomination in this observer. WP-589:
+                // a `Keep` or `None` here is no evidence against it. Both only say
+                // that P0 has no edit of its own for a target found through another
+                // directive (a target found lexically is `Prefix`, no claim), and
+                // both read the target before U1's edit. A row that proposes an edit
+                // or a refusal still makes its claim, which the retarget then meets
+                // in [`write_directive_edits`].
                 continue;
             }
             let r = ast.written_refs.get(row.id);
@@ -1962,20 +1971,24 @@ pub fn write_claims_declining<L: BasisPartLoader>(
 
 /// U1's directive edits (WP-305, [`udir`]), in declaration order: a `retarget` is a
 /// `replace` of the target's root components; a `pair` is an insertion after the
-/// directive's `;`, bound to it, rank 2 (design 09 §7). A `retarget` whose range the
-/// plan already claims fails closed. A pair `withheld` (WP-351: unpaired for a
-/// declarator Kiln does not certify through it; WP-361: in the plan's directive
-/// fallback set) is a `keep` claim at its insertion site, so an observer of the
-/// same directive that writes the pair contests it and the plan settles one image
-/// for the directive's file. So is a pair the walks `demoted` (WP-361): its
-/// directive is kept as written here, and another includer's pair would change
-/// what it nominates. Its claim carries the fallback note ([`fallback_note`]), so
-/// that contest adds the directive to the fallback set rather than pinning. So
-/// does the insertion of a pair a kept directive's target written from the global
-/// namespace was found through (`rooted_via`): this observer keeps that pair only
-/// because it writes the target so. A pair withheld for the fallback set whose
-/// nominee has no stayers' opening in this unit's image (`fallen_unseen`) is
-/// refused ([`write_kept_pairs`]).
+/// directive's `;`, bound to it, rank 2 (design 09 §7). A `retarget` that overlaps a
+/// claim of the plan is written only when each such claim is the same edit (same
+/// range, same pieces): the two are then one claim with both derivations
+/// (`spec/edits.md` §4.3). Otherwise the claim stands and the retarget is not
+/// written: it is noted at the target ([`RETARGET_UNAVAILABLE_NOTE`]) and counted in
+/// `m4.rq.udir.unwritable`, and verify judges the image without it (WP-589). A pair
+/// `withheld` (WP-351: unpaired for a declarator Kiln does not certify through it;
+/// WP-361: in the plan's directive fallback set) is a `keep` claim at its insertion
+/// site, so an observer of the same directive that writes the pair contests it and
+/// the plan settles one image for the directive's file. So is a pair the walks
+/// `demoted` (WP-361): its directive is kept as written here, and another
+/// includer's pair would change what it nominates. Its claim carries the fallback
+/// note ([`fallback_note`]), so that contest adds the directive to the fallback set
+/// rather than pinning. So does the insertion of a pair a kept directive's target
+/// written from the global namespace was found through (`rooted_via`): this
+/// observer keeps that pair only because it writes the target so. A pair withheld
+/// for the fallback set whose nominee has no stayers' opening in this unit's image
+/// (`fallen_unseen`) is refused ([`write_kept_pairs`]).
 fn write_directive_edits(
     (after_image, withheld, demoted, sites): (
         &udir::AfterImage,
@@ -1993,11 +2006,13 @@ fn write_directive_edits(
     for (d, applied) in edits {
         match &applied.edit {
             udir::UdirEdit::Retarget { file, lo, hi, pieces, pair } => {
-                if !builder.stances_at(*file, *lo, *hi).is_empty() {
-                    return Err(format!(
-                        "requalify: a directive retarget at {file:?}+{lo}..{hi} meets a claim \
-                         of the plan (fail closed)"
-                    ));
+                if !builder.admits_replace(*file, *lo, *hi, pieces) {
+                    if let Some((_, off)) = sites.get(d) {
+                        let note = format!("{RETARGET_UNAVAILABLE_NOTE}{off}").into_bytes();
+                        builder.push_note(*file, *lo, *hi, note);
+                    }
+                    *counters.entry("m4.rq.udir.unwritable".to_owned()).or_default() += 1;
+                    continue;
                 }
                 let subjects = pair.as_ref().map_or(&[][..], |p| p.subjects.as_slice());
                 for (key, name) in subjects {
@@ -2217,6 +2232,10 @@ pub(in crate::relocate) fn fallback_note(offset: u64) -> Vec<u8> {
 
 /// The prefix of a guarded insertion’s original directive offset.
 pub(in crate::relocate) const GUARDED_PAIR_NOTE: &str = "guarded_directive_pair: ";
+
+/// The prefix of the note at a directive's target whose retarget meets another claim
+/// of the plan and is not written (WP-589). The directive's file offset follows.
+const RETARGET_UNAVAILABLE_NOTE: &str = "directive_retarget_unavailable: ";
 
 /// The prefix of [`fallback_note`]'s message.
 pub(in crate::relocate) const FALLBACK_NOTE: &str = "directive_fallback: ";
@@ -4008,6 +4027,98 @@ using namespace legacy::fs;
         );
     }
 
+    /// WP-589: a retarget that overlaps another claim of the plan. The same edit joins
+    /// the claim; anything else, a claim over more of the name than the root included,
+    /// stands alone, and the retarget is noted and counted. Neither stops the unit.
+    #[test]
+    fn wp589_a_retarget_that_overlaps_a_claim_is_written_once_or_not_at_all() {
+        let text = |t: &[u8]| vec![Piece::Literal(t.to_vec())];
+        // `using namespace sys::fs;`: the root component is `sys`.
+        let (lo, hi) = (16, 19);
+        let run_in = |elsewhere: bool, claim: Option<(u64, u64, Option<&[u8]>)>| {
+            let mut out = None;
+            with_two_files(|file, second| {
+                let source =
+                    FileRef { path: b"a.cpp".to_vec(), size: 24, content: pin_key("a.cpp").0 };
+                let other = FileRef { path: b"b.h".to_vec(), ..source.clone() };
+                let files = |id| Some(if id == file { source.clone() } else { other.clone() });
+                let at = if elsewhere { second } else { file };
+                let mut builder = MigrateClaimBuilder::new();
+                match claim {
+                    Some((l, h, Some(t))) => builder
+                        .push_replace(at, l, h, text(t), vec![], tiers::T1, None, &files)
+                        .unwrap(),
+                    Some((l, h, None)) => {
+                        builder.push_keep(at, l, h, tiers::T0, None, &files).unwrap();
+                    }
+                    None => {}
+                }
+                let d = DeclId::new(1);
+                let edit =
+                    udir::UdirEdit::Retarget { file, lo, hi, pieces: text(b"msys"), pair: None };
+                let image =
+                    HashMap::from([(d, udir::Applied { after: DirectiveAfter::Retarget, edit })]);
+                let sites = HashMap::from([(d, (b"a.cpp".to_vec(), 7))]);
+                let mut counters = BTreeMap::new();
+                write_directive_edits(
+                    (&image, &HashMap::new(), &HashMap::new(), &sites),
+                    (&HashSet::new(), &HashMap::new()),
+                    &mut builder,
+                    &files,
+                    &mut counters,
+                )
+                .unwrap();
+                let (edits, _, _) = builder.finish(pin_key("t").0);
+                let claims: Vec<_> = edits
+                    .claims
+                    .iter()
+                    .map(|c| (c.lo, c.hi, c.stance, c.pieces.clone(), c.votes, c.tiers))
+                    .collect();
+                let notes: Vec<_> = edits
+                    .reports
+                    .iter()
+                    .map(|r| {
+                        let at = r.place.expect("a place");
+                        (at.lo, at.hi, String::from_utf8(r.message.clone()).unwrap())
+                    })
+                    .collect();
+                out = Some((claims, notes, counters));
+            });
+            out.unwrap()
+        };
+        let run = |claim| run_in(false, claim);
+        let count = |name: &str| BTreeMap::from([(name.to_owned(), 1)]);
+        let replace = slip_model::edits::Stance::Replace;
+        let keep = slip_model::edits::Stance::Keep;
+        let written = |claims| (claims, vec![], count("m4.rq.udir.edits.retarget"));
+        let note = (lo, hi, "directive_retarget_unavailable: 7".to_owned());
+        let stands = |claims| (claims, vec![note.clone()], count("m4.rq.udir.unwritable"));
+        let retarget = (lo, hi, replace, text(b"msys"), 1, tiers::T0);
+
+        assert_eq!(run(None), written(vec![retarget.clone()]));
+        // Claims that only touch the range do not overlap it.
+        for (l, h) in [(10, lo), (hi, 24)] {
+            let mut claims = vec![(l, h, keep, vec![], 1, tiers::T0), retarget.clone()];
+            claims.sort_unstable_by_key(|c| c.0);
+            assert_eq!(run(Some((l, h, None))), written(claims));
+        }
+        // The same range of another file is no overlap either.
+        let kept = (lo, hi, keep, vec![], 1, tiers::T0);
+        assert_eq!(run_in(true, Some((lo, hi, None))), written(vec![retarget.clone(), kept]));
+        // The same edit: one claim, both derivations.
+        let both = (lo, hi, replace, text(b"msys"), 2, tiers::T0 | tiers::T1);
+        assert_eq!(run(Some((lo, hi, Some(b"msys")))), written(vec![both]));
+        // Another edit or a keep of the same range, and a keep or an edit of `sys::fs`,
+        // of a part of `sys`, and of a range that starts before it.
+        for (l, h) in [(lo, hi), (lo, 23), (lo, 18), (17, hi), (17, 18), (10, 17)] {
+            let kept = (l, h, keep, vec![], 1, tiers::T0);
+            assert_eq!(run(Some((l, h, None))), stands(vec![kept]), "keep {l}..{h}");
+            let other: &[u8] = if (l, h) == (lo, hi) { b"other" } else { b"msys" };
+            let edit = (l, h, replace, text(other), 1, tiers::T1);
+            assert_eq!(run(Some((l, h, Some(other)))), stands(vec![edit]), "edit {l}..{h}");
+        }
+    }
+
     #[test]
     fn wp448_checks_the_actual_rooted_nomination_claim() {
         with_anchor(|id, file| {
@@ -4225,6 +4336,17 @@ using namespace legacy::fs;
         parse_with_tables(&snippet, &Extra::default(), |parsed| {
             let (anchor, _) = parsed.ast.written_refs.iter().next().expect("a written ref");
             f(anchor, parsed.main_file);
+        })
+        .expect("parses");
+    }
+
+    /// Two files of one source manager.
+    fn with_two_files(f: impl FnOnce(FileId, FileId)) {
+        use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+        let snippet =
+            Snippet { files: &[("m.cpp", "int v;\n")], main: "m.cpp", include: &[], std: "c++17" };
+        parse_with_tables(&snippet, &Extra::default(), |parsed| {
+            f(parsed.main_file, parsed.sm.add_virtual("b.h", String::new()).expect("a file"));
         })
         .expect("parses");
     }

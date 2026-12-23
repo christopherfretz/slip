@@ -3351,6 +3351,9 @@ mod wp532;
 #[path = "migrate_run/wp557_using_shadow.rs"]
 mod wp557_using_shadow;
 
+#[path = "migrate_run/wp589_directive_retarget.rs"]
+mod wp589_directive_retarget;
+
 #[path = "migrate_run/wp474_rollback.rs"]
 mod wp474_rollback;
 

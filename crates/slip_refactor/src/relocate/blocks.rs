@@ -453,6 +453,15 @@ impl MigrateClaimBuilder {
             .collect()
     }
 
+    /// Whether a replacement of `[lo, hi)` by `pieces` agrees with the plan's claims:
+    /// each recorded claim that overlaps the range is that same replacement (WP-589).
+    pub(super) fn admits_replace(&self, file: FileId, lo: u64, hi: u64, pieces: &[Piece]) -> bool {
+        self.claims
+            .iter()
+            .filter(|c| c.file == file && c.lo < hi && lo < c.hi)
+            .all(|c| (c.lo, c.hi, c.stance) == (lo, hi, Stance::Replace) && c.pieces == pieces)
+    }
+
     /// The sites `(file, lo, hi)` of every `replace` claim recorded so far, in the
     /// order they were recorded (WP-248: the requalification world checks that each
     /// one renames a root opening it can place, `spec/migrate.md` §11.2).
