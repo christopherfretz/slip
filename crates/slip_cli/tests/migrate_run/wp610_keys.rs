@@ -307,6 +307,36 @@ fn wp610_a_static_function_of_a_later_pass_is_a_mover() {
     }
 }
 
+/// The call of `pick` in its own body finds no spelling, so each pass keeps
+/// `pick` with a wrap that a judgment tries out. No plan holds that pin. `Par`
+/// moves in the first pass and is in the key of `pick`, which the second pass
+/// declares.
+#[test]
+fn wp610_a_function_that_a_later_pass_wraps_is_declared_by_its_original_key() {
+    let pick = "namespace missing {}
+namespace legacy {
+template<class T> int pick(T t, ::legacy::Par* a = nullptr) {
+#define acme missing
+return t ? legacy::pick(t-1) : 0;
+#undef acme
+}
+}
+int other(); int main(){ return sub::use() * 10 + 1 + other() + legacy::pick(2); }\n";
+    let defs = format!("{F}namespace legacy {{ struct Par {{ int v; }}; }}\n");
+    let program = Program { defs, main: reader(FIRST, pick), ..two() };
+    for standard in STANDARDS {
+        let (summary, patch) = run_passes("wrapped", standard, &program, 57, &["2"]);
+        let states: Vec<_> =
+            rows(&summary, "passes").iter().filter_map(|p| get_str(p, "state")).collect();
+        assert_eq!(states, ["banked", "banked"], "{standard}");
+        assert!(patch.contains("+#define FUN ::acme::f\n"), "{patch}");
+        let (movers, stayers) = sides(&summary);
+        assert_eq!(movers.len(), 5, "{standard} {movers:?}");
+        let names: Vec<_> = stayers.into_values().collect();
+        assert_eq!(names, [("legacy::pick", "S6:pin")], "{standard}");
+    }
+}
+
 /// `loc` stays, and the first pass changes its key. The declaration names it
 /// by the original one, or the second pass is abandoned and `f` stays too.
 #[test]
