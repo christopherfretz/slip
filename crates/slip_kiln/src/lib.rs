@@ -129,7 +129,7 @@ pub mod written;
 mod written_assoc;
 mod written_ops;
 
-pub use check::KilnCheck;
+pub use check::{KilnCheck, clang_level};
 pub use lookups::Lookups;
 pub use parse::{
     EffectiveRecording, ParseOptions, Tokens, Unit, observer_frontend_runs, parse_observer,

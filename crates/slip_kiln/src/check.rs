@@ -156,6 +156,14 @@ fn refusing_argument(program: &str, rest: &[String]) -> String {
     "an option the front-end library entry refuses".to_owned()
 }
 
+/// The clang version that the front end follows for `command`
+/// (`-fclang-compat`, or the program's name, else Kiln's default). `None`:
+/// the command is not UTF-8.
+pub fn clang_level(command: &Command) -> Option<u32> {
+    let (argv0, rest) = utf8_command(command).ok()?;
+    Some(Args::parse_as(&program(&argv0), &front_end_line(&rest)).predef.clang_compat.major())
+}
+
 /// The front-end check of the linked Kiln (`spec/cdb.md` §6).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct KilnCheck;

@@ -1682,6 +1682,8 @@ blobs its observer reads (`Loaded`) and parses the post-image with them
 (`spec/verify.md` §5.1); `Image::parse` with `Side::Post` of an overlay
 image is `Err` (`spec/landed/exec/WP-074.md` §2).
 
+`slip census start-up` is in `spec/landed/exec/WP-651.md`.
+
 ### 8.7 `verify`
 
 Runs the verify phase (`spec/verify.md` §5) for one round over the

@@ -1,0 +1,490 @@
+//! `slip census start-up` (`spec/landed/exec/WP-651.md`): how many units of a
+//! compilation database the start-up gate of `slip migrate run` refuses when
+//! a move reaches them (`spec/landed/migrate/WP-631.md`).
+//!
+//! It has no rule of its own. A worker reads a unit's start-up with the
+//! gate's `start_up`, and a unit is gated when the gate's `why` has a finding
+//! for the unit against itself. Each parse goes through the worker pool, with
+//! its time limit, memory guard and job server.
+//!
+//! Every unit that was read, or that the front end refused, has a file in
+//! `<out>/units`, and a later run does not read it again. A unit without an
+//! answer is failed, never "not gated".
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Write as _;
+use std::fs;
+use std::io::{IsTerminal, Write};
+use std::path::Path;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::time::{Duration, Instant};
+
+use slip_digest::map::with_input;
+use slip_digest::start_up::{StartUp, start_up, why};
+use slip_exec::pool::{self, PoolError};
+use slip_exec::process::ProcSampler;
+use slip_exec::signals;
+use slip_exec::store::Access;
+use slip_kiln::{ParseOptions, clang_level, parse_observer_with};
+use slip_model::json::{Value, write_compact};
+use slip_model::keys::RuleTable;
+use slip_model::wire::{Decoder, Encoder};
+use slip_model::{Digest, End, Observer, Phase, Plan, Reason, RunRecord, Shard, Status};
+
+use crate::args::{CensusArgs, Db};
+use crate::commands::{self, Failure, Result};
+use crate::migrate_run::placement::publish_file;
+use crate::status;
+
+/// Above this share of units that were not read, the count says little.
+const RELIABLE_PER_CENT: u64 = 3;
+
+// ---------------------------------------------------------------------------
+// The worker
+
+/// What a parse says of a unit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Answer {
+    Read(StartUp),
+    /// The front end ended with an error, or refused the command.
+    Unread {
+        rejected: bool,
+        message: String,
+    },
+}
+
+impl Answer {
+    fn encode(&self) -> Vec<u8> {
+        let mut e = Encoder::new();
+        match self {
+            Answer::Read(starts) => {
+                e.u8(0);
+                starts.encode(&mut e);
+            }
+            Answer::Unread { rejected, message } => {
+                e.u8(1).bool(*rejected).str(message);
+            }
+        }
+        e.into_bytes()
+    }
+
+    /// `None`: the bytes are damaged, so there is no answer.
+    fn decode(bytes: &[u8]) -> Option<Answer> {
+        let mut d = Decoder::new(bytes);
+        let answer = match d.u8().ok()? {
+            0 => Answer::Read(StartUp::decode(&mut d).ok()?),
+            1 => Answer::Unread { rejected: d.bool().ok()?, message: d.str().ok()?.to_owned() },
+            _ => return None,
+        };
+        d.finish().ok()?;
+        Some(answer)
+    }
+}
+
+/// Writes what `observer` starts to `dir`.
+pub(crate) fn job(
+    dir: &Path,
+    observer: &Observer,
+    round: u64,
+) -> std::result::Result<Shard, String> {
+    let rules = RuleTable::new(Vec::new()).map_err(|e| format!("rule table: {e}"))?;
+    let mut options = ParseOptions::default();
+    options.start_up = true;
+    let (mut shard, read) = parse_observer_with(observer, Phase::Map, round, options, |unit| {
+        with_input(unit, &<[u8]>::to_vec, |input| start_up(input, &rules))
+    })?;
+    let answer = match (shard.outcome.status, read) {
+        (Status::Ok, Some(read)) => Answer::Read(read??),
+        (Status::Diagnosed | Status::Rejected, _) => Answer::Unread {
+            rejected: shard.outcome.status == Status::Rejected,
+            message: shard.outcome.message.clone(),
+        },
+        _ => return Err("the parse gave no answer".to_owned()),
+    };
+    publish_file(dir, &observer.id.to_string(), answer.encode())?;
+    // The files of every unit would be most of the output.
+    shard.inputs = None;
+    Ok(shard)
+}
+
+// ---------------------------------------------------------------------------
+// The command
+
+fn io_failure(path: &Path, e: &std::io::Error) -> Failure {
+    Failure::Input(format!("{}: {e}", path.display()))
+}
+
+pub(crate) fn main(a: &CensusArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> {
+    let root = std::path::absolute(&a.out).map_err(|e| io_failure(&a.out, &e))?;
+    let units = root.join("units");
+    fs::create_dir_all(&units).map_err(|e| io_failure(&units, &e))?;
+    let store = commands::open_store(&root.join("store"), Access::Exclusive)?;
+    signals::install(Box::new(pool::cleanup_on_signal(&store)));
+    same_build(&root)?;
+
+    let (plan, id, _) = commands::build_and_publish(&a.dbs, false, a.run.jobs, &store, out)?;
+    let selected = commands::select_for_phase(&plan, &a.run, err);
+    let answer = |o: &Observer| {
+        fs::read(units.join(o.id.to_string())).ok().and_then(|bytes| Answer::decode(&bytes))
+    };
+    let open: Vec<Observer> = selected.iter().filter(|o| answer(o).is_none()).cloned().collect();
+    let done = selected.len() - open.len();
+    if done > 0 {
+        let _ = writeln!(err, "slip: census: {done} unit(s) are counted already");
+    }
+
+    let tokens = commands::token_pool(a.run.jobs);
+    let options = commands::pool_options(&a.run, tokens.jobs(), err);
+    let mut worker = commands::worker_command(&a.run)?;
+    worker.args.push("--start-up-census".into());
+    worker.args.push(units.as_os_str().to_owned());
+    let run = std::thread::scope(|scope| {
+        let (stop, stopped) = channel::<()>();
+        let all = selected.len();
+        let units = &units;
+        scope.spawn(move || progress(&stopped, units, done, all));
+        let run =
+            pool::run(&store, &id, &open, Phase::Map, 0, &worker, &options, &tokens, &ProcSampler);
+        drop(stop);
+        run
+    });
+    let summary = run.map_err(|e| match e {
+        PoolError::Cancelled => Failure::Interrupted,
+        PoolError::Store(e) => commands::store_failure(store.root(), &e),
+        PoolError::Io(e) => Failure::Input(format!("census: {e}")),
+        PoolError::Refused(what) => Failure::Input(format!("census: {what}")),
+    })?;
+
+    let messages: HashMap<Digest, &str> =
+        summary.outcomes.iter().map(|x| (x.observer, x.message.as_str())).collect();
+    // The last attempt at a unit counts.
+    let ends: HashMap<Digest, End> = summary.run.jobs.iter().map(|j| (j.observer, j.end)).collect();
+    let mut count = Count::default();
+    for o in &selected {
+        let message = messages.get(&o.id).copied().unwrap_or_default();
+        count.add(o, answer(o), message, ends.get(&o.id).copied());
+    }
+    let left_out = left_out(&a.dbs, &plan);
+    let text = count.text(&plan, &left_out, &summary.run);
+    write(&root.join("units.jsonl"), &count.gated)?;
+    write(&root.join("failed.jsonl"), &count.failed)?;
+    fs::write(root.join("summary.txt"), &text)
+        .map_err(|e| io_failure(&root.join("summary.txt"), &e))?;
+    let _ = write!(out, "\n{text}\n{}\n", root.join("summary.txt").display());
+    Ok(status::OK)
+}
+
+/// Refuses a directory that another build of Slip has counted in.
+fn same_build(root: &Path) -> Result<()> {
+    let path = root.join("tool");
+    let image = crate::survey_key::running_image().map(|d| d.to_string()).unwrap_or_default();
+    let tool = format!("{}\n{image}\n", crate::version_line());
+    match fs::read_to_string(&path) {
+        Ok(text) if text == tool => Ok(()),
+        Ok(_) => Err(Failure::Input(format!(
+            "{}: another build of slip has counted here; give a new directory to --out",
+            root.display()
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            fs::write(&path, tool).map_err(|e| io_failure(&path, &e))
+        }
+        Err(e) => Err(io_failure(&path, &e)),
+    }
+}
+
+/// Says how far the run is until `stopped` ends: on one line of a terminal,
+/// else once a minute.
+fn progress(stopped: &Receiver<()>, units: &Path, done: usize, all: usize) {
+    let files = || fs::read_dir(units).map_or(0, Iterator::count);
+    let (before, t0) = (files(), Instant::now());
+    let terminal = std::io::stderr().is_terminal();
+    let step = Duration::from_secs(if terminal { 5 } else { 60 });
+    while stopped.recv_timeout(step) == Err(RecvTimeoutError::Timeout) {
+        let now = files().saturating_sub(before);
+        let minutes = t0.elapsed().as_secs() / 60;
+        let line = format!("slip: census: {} of {all} unit(s), {minutes} min", done + now);
+        let mut err = std::io::stderr();
+        let _ = if terminal { write!(err, "\r{line}  ") } else { writeln!(err, "{line}") };
+    }
+    if terminal {
+        let _ = writeln!(std::io::stderr());
+    }
+}
+
+fn write(path: &Path, rows: &[Value]) -> Result<()> {
+    let mut text = String::new();
+    for row in rows {
+        text += &write_compact(row).map_err(|e| Failure::Input(format!("census: {e}")))?;
+        text.push('\n');
+    }
+    fs::write(path, text).map_err(|e| io_failure(path, &e))
+}
+
+fn object(fields: Vec<(&str, Value)>) -> Value {
+    Value::Object(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+}
+
+/// How many entries became no unit, by the reason, the first word of the
+/// command and the flag that is not known.
+type LeftOut = BTreeMap<(&'static str, String), u64>;
+
+fn left_out(dbs: &[Db], plan: &Plan) -> LeftOut {
+    let mut out = LeftOut::new();
+    for (i, db) in dbs.iter().enumerate() {
+        let entries = fs::read(&db.path)
+            .ok()
+            .and_then(|bytes| slip_cdb::database::read_json(&bytes).ok())
+            .unwrap_or_default();
+        for x in plan.excluded.iter().filter(|x| x.configuration == i as u64) {
+            let entry = usize::try_from(x.entry).ok().and_then(|n| entries.get(n));
+            let mut program = match entry {
+                Some(Ok(e)) => e.arguments.first().cloned().unwrap_or_default(),
+                _ => "(no command)".to_owned(),
+            };
+            if x.reason == Reason::UnsupportedFlag {
+                let _ = write!(program, " {}", x.detail);
+            }
+            *out.entry((x.reason.name(), program)).or_default() += 1;
+        }
+    }
+    out
+}
+
+/// The counts of a run. Every unit is in exactly one of `gated`, `not_gated`
+/// and `failed`.
+#[derive(Default)]
+struct Count {
+    gated: Vec<Value>,
+    not_gated: u64,
+    failed: Vec<Value>,
+    /// How many failed for each kind of reason.
+    classes: BTreeMap<String, u64>,
+    /// Read units in which an instantiated variable starts, also alone.
+    instantiated: u64,
+    /// Read units in which any variable starts.
+    any: u64,
+    levels: BTreeMap<Option<u32>, u64>,
+}
+
+impl Count {
+    fn add(&mut self, o: &Observer, answer: Option<Answer>, message: &str, end: Option<End>) {
+        let file = ("file", Value::Str(String::from_utf8_lossy(&o.main.path).into_owned()));
+        let level = clang_level(&o.command);
+        *self.levels.entry(level).or_default() += 1;
+        let (class, message) = match answer {
+            Some(Answer::Read(starts)) => {
+                let names: BTreeSet<&str> = starts.instantiated().collect();
+                self.instantiated += u64::from(!names.is_empty());
+                self.any += u64::from(!names.is_empty() || starts.ordinary() > 0);
+                // The gate for a post-image that starts the same.
+                if why(&starts, &starts).is_some() {
+                    let names = names.iter().map(|n| Value::Str((*n).to_owned())).collect();
+                    self.gated.push(object(vec![
+                        file,
+                        ("variables", Value::Array(names)),
+                        ("ordinary", Value::Int(starts.ordinary().into())),
+                        ("clang_level", level.map_or(Value::Null, |l| Value::Int(l.into()))),
+                    ]));
+                } else {
+                    self.not_gated += 1;
+                }
+                return;
+            }
+            Some(Answer::Unread { rejected: true, message }) => {
+                (format!("command refused: {}", class(&message)), message)
+            }
+            Some(Answer::Unread { message, .. }) => (class(&message), message),
+            None => {
+                let class = match end {
+                    Some(End::KilledMemory) => "killed: the memory limit",
+                    Some(End::KilledTime) => "killed: the time limit",
+                    _ => "the parser ended without an answer",
+                };
+                (class.to_owned(), message.to_owned())
+            }
+        };
+        self.failed.push(object(vec![
+            file,
+            ("class", Value::Str(class.clone())),
+            ("message", Value::Str(message)),
+        ]));
+        *self.classes.entry(class).or_default() += 1;
+    }
+
+    fn text(&self, plan: &Plan, left_out: &LeftOut, run: &RunRecord) -> String {
+        let (gated, failed) = (self.gated.len() as u64, self.failed.len() as u64);
+        let parsed = gated + self.not_gated;
+        let units = parsed + failed;
+        let lost = plan.excluded.iter().filter(|x| x.reason != Reason::NotACompile).count() as u64;
+        let share = |n: u64, of: u64| {
+            if of == 0 {
+                return "no share".to_owned();
+            }
+            let tenths = (n * 1000 + of / 2) / of;
+            format!("{}.{} %", tenths / 10, tenths % 10)
+        };
+        let mut t = String::new();
+        let foreign = plan.excluded.iter().filter(|x| x.reason == Reason::UnsupportedCompiler);
+        let foreign = foreign.count();
+        if foreign > 0 {
+            let _ = writeln!(
+                t,
+                "WARNING: {foreign} entries were left out because of their compiler. The table of\n\
+                 entries below names the programs. If one is a GCC or clang under another name, or a\n\
+                 wrapper, put the name of the compiler in its place in a copy of the database.\n"
+            );
+        }
+        if parsed == 0 {
+            let _ = writeln!(t, "WARNING: no unit was read. This census says nothing.\n");
+        } else if (lost + failed) * 100 > (lost + units) * RELIABLE_PER_CENT {
+            let _ = writeln!(
+                t,
+                "WARNING: the share is NOT RELIABLE. {} of {} units were not read: {lost} were left\n\
+                 out and {failed} failed. Nothing is known of these.\n",
+                lost + failed,
+                lost + units
+            );
+        }
+        if self.levels.len() > 1 {
+            let _ = writeln!(t, "WARNING: the units ran at different clang levels, see below.\n");
+        }
+        let _ = writeln!(t, "Census of the start-up rule, {}\n", crate::version_line());
+        let _ = writeln!(t, "{units:>9}  units (gated + not gated + FAILED)");
+        let _ = writeln!(
+            t,
+            "{gated:>9}  gated: {} of the {parsed} units that were read. The gate refuses such a\n\
+             {:>9}  unit IF a move reaches it. For one move this is neither an upper nor a\n\
+             {:>9}  lower bound.",
+            share(gated, parsed),
+            "",
+            ""
+        );
+        let _ = writeln!(t, "{:>9}  not gated", self.not_gated);
+        let _ = writeln!(t, "{failed:>9}  FAILED to parse: nothing is known of them");
+        let _ = writeln!(t, "{lost:>9}  entries LEFT OUT of the units: nothing is known of them");
+        let _ = writeln!(t, "\nWider readings, of the {parsed} units that were read:");
+        let _ = writeln!(
+            t,
+            "{:>9}  an instantiated variable starts, also if it is the only one: {}",
+            self.instantiated,
+            share(self.instantiated, parsed)
+        );
+        let _ = writeln!(t, "{:>9}  any variable starts: {}", self.any, share(self.any, parsed));
+
+        let _ = writeln!(t, "\nClang level of the units:");
+        for (level, n) in &self.levels {
+            let level = level.map_or_else(|| "unknown".to_owned(), |l| l.to_string());
+            let _ = writeln!(t, "{n:>9}  {level}");
+        }
+        if !self.classes.is_empty() {
+            let _ = writeln!(t, "\nFAILED units by their first error (the units: failed.jsonl):");
+            table(&mut t, self.classes.iter().map(|(class, n)| (class.clone(), *n)));
+        }
+        if !left_out.is_empty() {
+            let _ = writeln!(t, "\nEntries of the database that are no unit, by the first word:");
+            table(&mut t, left_out.iter().map(|((why, what), n)| (format!("{why}: {what}"), *n)));
+        }
+        let peaks: Vec<u64> = run.jobs.iter().map(|j| j.peak_rss).filter(|p| *p > 0).collect();
+        let mib = |bytes: u64| bytes >> 20;
+        let cpu: u64 = run.jobs.iter().map(|j| j.cpu_ns).sum();
+        let _ = writeln!(
+            t,
+            "\nThis run read {} unit(s) in {} s, at most {} at once: {} s of CPU, memory of\n\
+             a parser {} MiB on average and {} MiB at most.",
+            run.jobs.len(),
+            run.run.wall_ns / 1_000_000_000,
+            run.run.workers_max,
+            cpu / 1_000_000_000,
+            mib(peaks.iter().sum::<u64>() / (peaks.len() as u64).max(1)),
+            mib(peaks.iter().copied().max().unwrap_or(0))
+        );
+        t
+    }
+}
+
+/// A line for each of the 20 most frequent `rows`, and one for the rest.
+fn table(t: &mut String, rows: impl Iterator<Item = (String, u64)>) {
+    let mut rows: Vec<_> = rows.collect();
+    rows.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    for (what, n) in rows.iter().take(20) {
+        let _ = writeln!(t, "{n:>9}  {what}");
+    }
+    let rest = rows.get(20..).unwrap_or_default();
+    if !rest.is_empty() {
+        let n: u64 = rest.iter().map(|(_, n)| n).sum();
+        let _ = writeln!(t, "{n:>9}  {} other kinds", rest.len());
+    }
+}
+
+/// The kind of an error: its text without the place, the quoted names and
+/// the numbers.
+fn class(message: &str) -> String {
+    let line = message.lines().next().unwrap_or_default();
+    let text = unplaced(line);
+    let text = text.split_once("error: ").map_or(text, |(_, text)| text);
+    let mut out = String::new();
+    let mut quote = None;
+    for c in text.chars() {
+        match quote {
+            Some(end) if c == end => {
+                quote = None;
+                out.push_str("...");
+                out.push(c);
+            }
+            Some(_) => {}
+            None => {
+                if c == '\'' || c == '"' || c == '`' {
+                    quote = Some(c);
+                }
+                if !c.is_ascii_digit() {
+                    out.push(c);
+                } else if !out.ends_with('N') {
+                    out.push('N');
+                }
+            }
+        }
+    }
+    out.chars().take(100).collect()
+}
+
+/// `line` without the `<file>:<line>:<column>: ` before it.
+fn unplaced(line: &str) -> &str {
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    for (at, _) in line.match_indices(": ") {
+        let mut place = line[..at].rsplitn(3, ':');
+        if place.next().is_some_and(number) && place.next().is_some_and(number) {
+            return &line[at + 2..];
+        }
+    }
+    line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_class_has_no_name_and_no_number() {
+        for (message, expected) in [
+            ("/a/b.cpp:3:10: fatal error: 'c/d.h' file not found", "'...' file not found"),
+            ("b.cpp:3:10: error: expected 12 arguments, have 3", "expected N arguments, have N"),
+            ("/a: b/c.cpp:3:10: use of 'x' in 'y'", "use of '...' in '...'"),
+            ("no place: at all", "no place: at all"),
+            ("", ""),
+        ] {
+            assert_eq!(class(message), expected);
+        }
+    }
+
+    #[test]
+    fn a_damaged_answer_is_none() {
+        let answer = Answer::Unread { rejected: false, message: "m".to_owned() };
+        let bytes = answer.encode();
+        assert_eq!(Answer::decode(&bytes), Some(answer));
+        assert_eq!(Answer::decode(&bytes[..bytes.len() - 1]), None);
+        assert_eq!(Answer::decode(&[]), None);
+        assert_eq!(Answer::decode(&[7]), None);
+        let read = Answer::Read(StartUp::default());
+        assert_eq!(Answer::decode(&read.encode()), Some(read));
+    }
+}
