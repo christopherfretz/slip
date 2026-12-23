@@ -1,0 +1,505 @@
+//! `slip census start-up` (`spec/landed/exec/WP-651.md`), with the real
+//! `slip` executable.
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const HEADER: &str = "int f(); template<class T> struct X{ static int m; };
+template<class T> int X<T>::m=f();
+";
+/// `X<int>::m` starts with `a`: only the compiler knows the order.
+const REFUSED: &str = "#include \"d.h\"\nint a=f(); int u(){ return X<int>::m; }\n";
+/// `X<int>::m` starts alone.
+const ALONE: &str = "#include \"d.h\"\nint u(){ return X<int>::m; }\n";
+/// Two variables start, in the order of the source.
+const ORDINARY: &str = "#include \"d.h\"\nint a=f(); int b=f();\n";
+const NOTHING: &str = "#include \"d.h\"\nint a=1; int u(){ static int s=f(); return s; }\n";
+const WRONG: &str = "#include \"missing.h\"\n";
+
+struct Tree {
+    root: case_scratch::Scratch,
+}
+
+/// The numbers of a summary: its first word, by the rest of the line.
+type Lines = BTreeMap<String, u64>;
+
+impl Tree {
+    /// A source directory with `d.h`, the `units`, and a database with one
+    /// entry per unit: its program, its standard and its text.
+    fn new(name: &str, units: &[(&str, &str, &str)]) -> Tree {
+        let root = case_scratch::Scratch::in_test_root_or_temp(&format!("slip-census-{name}"))
+            .unwrap()
+            .canonicalized()
+            .unwrap();
+        let src = root.join("src");
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("d.h"), HEADER).unwrap();
+        let mut entries = Vec::new();
+        for (i, (program, standard, text)) in units.iter().enumerate() {
+            let main = src.join(format!("u{i}.cpp"));
+            fs::write(&main, text).unwrap();
+            let words: Vec<String> = program
+                .split(' ')
+                .chain([format!("-std={standard}").as_str(), "-c", main.to_str().unwrap()])
+                .map(|w| format!("\"{w}\""))
+                .collect();
+            entries.push(format!(
+                "{{\"directory\": \"{}\", \"file\": \"{}\", \"arguments\": [{}]}}",
+                src.display(),
+                main.display(),
+                words.join(", ")
+            ));
+        }
+        fs::write(root.join("db.json"), format!("[{}]", entries.join(",\n"))).unwrap();
+        Tree { root }
+    }
+
+    /// `n` units of the text and of one command.
+    fn of_one(name: &str, n: usize, text: &str) -> Tree {
+        Tree::new(name, &vec![("g++", "c++20", text); n])
+    }
+
+    fn out(&self) -> PathBuf {
+        self.root.join("out")
+    }
+
+    /// The exit status, and both output streams.
+    fn run(&self, options: &[&str]) -> (i32, String) {
+        self.run_under(&[], options)
+    }
+
+    /// [`Tree::run`] with `variables` set.
+    fn run_under(&self, variables: &[(&str, &str)], options: &[&str]) -> (i32, String) {
+        let mut cmd = proc::program(PathBuf::from(env!("CARGO_BIN_EXE_slip")));
+        cmd.envs(variables.iter().copied());
+        cmd.args(["census", "start-up", "--db"]).arg(self.root.join("db.json"));
+        if !options.contains(&"-j") {
+            cmd.args(["-j", "2"]);
+        }
+        cmd.arg("--out").arg(self.out()).args(options);
+        let out = cmd.output().unwrap();
+        let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let _ = write!(text, "{}", String::from_utf8_lossy(&out.stderr));
+        (out.status.code().unwrap_or(-1), text)
+    }
+
+    /// Runs, and gives the summary.
+    #[track_caller]
+    fn count(&self, options: &[&str]) -> String {
+        self.count_under(&[], options)
+    }
+
+    #[track_caller]
+    fn count_under(&self, variables: &[(&str, &str)], options: &[&str]) -> String {
+        let (status, text) = self.run_under(variables, options);
+        assert_eq!(status, 0, "{text}");
+        let summary = fs::read_to_string(self.out().join("summary.txt")).unwrap();
+        assert!(text.contains(&summary), "{text}");
+        summary
+    }
+
+    fn rows(&self, name: &str) -> Vec<String> {
+        fs::read_to_string(self.out().join(name)).unwrap().lines().map(str::to_owned).collect()
+    }
+}
+
+fn lines(summary: &str) -> Lines {
+    summary
+        .lines()
+        .filter_map(|l| {
+            let (n, rest) = l.trim_start().split_once(' ')?;
+            Some((rest.trim_start().to_owned(), n.parse().ok()?))
+        })
+        .collect()
+}
+
+/// The units, those that would be refused, those that would not, and `FAILED`,
+/// which add up.
+#[track_caller]
+fn numbers(summary: &str) -> [u64; 4] {
+    let lines = lines(summary);
+    let one = |start: &str| {
+        *lines.iter().find(|(l, _)| l.starts_with(start)).unwrap_or_else(|| panic!("{summary}")).1
+    };
+    let all = [one("units"), one("would be refused"), one("would not be refused"), one("FAILED")];
+    assert_eq!(all[0], all[1] + all[2] + all[3], "{summary}");
+    all
+}
+
+fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .map(|p| (p.clone(), fs::read(p).unwrap()))
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn it_counts_the_units_that_the_rule_would_refuse() {
+    for standard in ["c++17", "c++20", "c++23"] {
+        let of = |text| ("g++", standard, text);
+        let tree = Tree::new("counts", &[of(REFUSED), of(ALONE), of(ORDINARY), of(NOTHING)]);
+        let before = files(&tree.root.join("src"));
+        let summary = tree.count(&[]);
+        assert_eq!(numbers(&summary), [4, 1, 3, 0], "{summary}");
+        assert!(
+            summary.contains("would be refused: 25.0 % of the 4 units that were read, IF"),
+            "{summary}"
+        );
+        assert!(
+            summary.contains("2  an instantiated variable starts, also if it is the only one"),
+            "{summary}"
+        );
+        assert!(summary.contains("3  any variable starts"), "{summary}");
+        assert!(summary.contains("Not counted: functions that run at start-up or exit"));
+        assert!(summary.contains("4  22\n"), "the default level: {summary}");
+        // Where the newest GCC is not that of `g++`, the headers are doubted.
+        let others = summary.replace("WARNING: the compiler of 4 units may", "");
+        assert!(!others.contains("WARNING"), "{summary}");
+        assert!(summary.contains("The database has 4 entries: 4 units, 0 more"), "{summary}");
+        let rows = tree.rows("units.jsonl");
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].contains("u0.cpp") && rows[0].contains("[\"X<int>::m\"]"), "{rows:?}");
+        assert_eq!(files(&tree.root.join("src")), before, "nothing is written in the source");
+    }
+}
+
+#[test]
+fn a_unit_that_gives_no_answer_is_failed_and_not_counted_as_accepted() {
+    let of = |text| ("g++", "c++23", text);
+    let tree = Tree::new("failed", &[of(REFUSED), of(WRONG), of("int x=y;\n"), of(ORDINARY)]);
+    let summary = tree.count(&[]);
+    assert_eq!(numbers(&summary), [4, 1, 1, 2], "{summary}");
+    assert!(summary.contains("1  '...' file not found"), "{summary}");
+    assert!(
+        summary.contains("would be refused: 50.0 % of the 2 units that were read"),
+        "{summary}"
+    );
+    assert!(summary.contains("NOT RELIABLE. 2 of 4 units were not read"), "{summary}");
+    assert_eq!(tree.rows("failed.jsonl").len(), 2);
+
+    // Killed for its time: more than 100 s of constant evaluation (measured),
+    // and one second for it.
+    let slow = format!(
+        "{REFUSED}template<int N> constexpr int g(){{ int s=0; for(int i=0;i<900000;++i) s^=i; \
+         return s+N; }}\n{}",
+        (0..3000).fold(String::new(), |s, i| s + &format!("constexpr int c{i}=g<{i}>();\n"))
+    );
+    let tree = Tree::new("killed", &[of(&slow)]);
+    let summary = tree.count(&["--observer-timeout", "1"]);
+    assert_eq!(numbers(&summary), [1, 0, 0, 1], "{summary}");
+    assert!(summary.contains("1  killed: the time limit"), "{summary}");
+    assert!(summary.contains("no unit was read. This census says nothing"), "{summary}");
+}
+
+/// A unit whose worker ended without an answer is FAILED, and the next run
+/// parses it.
+#[test]
+fn a_unit_without_an_answer_is_read_by_the_next_run() {
+    let of = |text| ("g++", "c++23", text);
+    let tree = Tree::new("crashed", &[of(REFUSED), of(ORDINARY)]);
+    // 2^62 bytes: no address space has room for this stack, so on no machine
+    // does a parse begin.
+    let summary = tree.count(&["--worker-stack", "4294967296G"]);
+    assert_eq!(numbers(&summary), [2, 0, 0, 2], "{summary}");
+    assert!(summary.contains("2  the parser ended without an answer"), "{summary}");
+    // A crash is tried once more, which is one unit.
+    assert!(summary.contains("This run tried 2 unit(s), with 4 process(es)"), "{summary}");
+    assert_eq!(numbers(&tree.count(&[])), [2, 1, 1, 0]);
+}
+
+#[test]
+fn a_second_run_reads_only_what_is_not_counted() {
+    let of = |text| ("g++", "c++23", text);
+    let tree = Tree::new("resume", &[of(REFUSED), of(WRONG), of(ORDINARY), of(NOTHING)]);
+    let first = tree.count(&["--limit", "2"]);
+    assert_eq!(numbers(&first)[0], 2, "{first}");
+    assert!(first.contains("This run tried 2 unit(s)"), "{first}");
+    let all = tree.count(&[]);
+    assert_eq!(numbers(&all), [4, 1, 2, 1], "{all}");
+    assert!(all.contains("This run tried 2 unit(s)"), "{all}");
+    let rows = tree.rows("units.jsonl");
+    // Only the unit that failed is left, and nothing is counted twice.
+    let again = tree.count(&[]);
+    assert_eq!(numbers(&again), [4, 1, 2, 1], "{again}");
+    assert!(again.contains("This run tried 1 unit(s)"), "{again}");
+    assert_eq!(tree.rows("units.jsonl"), rows);
+    // The missing header is there. The change of a unit that was read is not seen.
+    fs::write(tree.root.join("src/missing.h"), REFUSED).unwrap();
+    fs::write(tree.root.join("src/u3.cpp"), REFUSED).unwrap();
+    let repaired = tree.count(&[]);
+    assert_eq!(numbers(&repaired), [4, 2, 2, 0], "{repaired}");
+    assert!(repaired.contains("This run tried 1 unit(s)"), "{repaired}");
+    let again = tree.count(&[]);
+    assert_eq!(numbers(&again), [4, 2, 2, 0], "{again}");
+    assert!(again.contains("This run tried 0 unit(s)"), "{again}");
+    // A damaged or missing answer is none.
+    let units: Vec<PathBuf> = files(&tree.out().join("units")).into_iter().map(|f| f.0).collect();
+    assert_eq!(units.len(), 4);
+    for unit in &units[1..] {
+        fs::write(unit, "x").unwrap();
+    }
+    fs::remove_file(&units[0]).unwrap();
+    let last = tree.count(&[]);
+    assert_eq!(numbers(&last), [4, 3, 1, 0], "{last}");
+    assert!(last.contains("This run tried 4 unit(s)"), "{last}");
+}
+
+#[test]
+fn an_unknown_driver_is_read_and_a_command_that_is_none_is_named() {
+    let tree = Tree::new(
+        "drivers",
+        &[
+            ("/opt/x/bin/our-driver", "c++23", REFUSED),
+            ("clang++-19", "c++23", ORDINARY),
+            ("wrapper g++", "c++23", REFUSED),
+            ("cl", "c++23", REFUSED),
+            ("g++ -no-such-flag", "c++23", REFUSED),
+        ],
+    );
+    let summary = tree.count(&[]);
+    // The driver of another name follows the default level.
+    assert_eq!(numbers(&summary), [2, 1, 1, 0], "{summary}");
+    assert!(summary.starts_with("WARNING: 1 entries were left out because of"), "{summary}");
+    assert!(summary.contains("NOT RELIABLE. 3 of 5 units"), "{summary}");
+    assert!(summary.contains("different clang levels"), "{summary}");
+    assert!(summary.contains("1  19\n") && summary.contains("1  22\n"), "{summary}");
+    assert!(summary.contains("1  unsupported_compiler: cl"), "{summary}");
+    assert!(summary.contains("1  malformed_entry: wrapper"), "{summary}");
+    assert!(summary.contains("1  unsupported_flag: g++ -no-such-flag"), "{summary}");
+    assert!(summary.contains("3  entries LEFT OUT"), "{summary}");
+}
+
+#[test]
+fn what_it_cannot_do_is_an_error_of_the_tool() {
+    let tree = Tree::new("errors", &[("g++", "c++23", REFUSED)]);
+    let (status, text) = tree.run(&["--store", "s"]);
+    assert_eq!(status, 2, "{text}");
+    tree.count(&[]);
+    fs::write(tree.out().join("tool"), "another build").unwrap();
+    let (status, text) = tree.run(&[]);
+    assert_eq!(status, 3, "{text}");
+    assert!(text.contains("another build of slip has counted here"), "{text}");
+    fs::write(tree.root.join("db.json"), "{}").unwrap();
+    fs::remove_file(tree.out().join("tool")).unwrap();
+    assert_eq!(tree.run(&[]).0, 3);
+}
+
+#[test]
+fn an_entry_whose_file_is_missing_is_counted_and_named() {
+    let tree = Tree::of_one("missing", 2, "int x;\n");
+    fs::remove_file(tree.root.join("src/u1.cpp")).unwrap();
+    let summary = tree.count(&[]);
+    assert_eq!(numbers(&summary), [1, 0, 1, 0], "{summary}");
+    assert!(summary.contains("1  entries LEFT OUT"), "{summary}");
+    assert!(summary.contains("1  missing_file: g++"), "{summary}");
+}
+
+#[test]
+fn one_unit_of_twenty_that_was_not_read_is_warned_about() {
+    let tree = Tree::of_one("share", 20, "int x;\n");
+    fs::remove_file(tree.root.join("src/u0.cpp")).unwrap();
+    let summary = tree.count(&["-j", "4"]);
+    assert!(summary.contains("NOT RELIABLE. 1 of 20 units"), "{summary}");
+}
+
+#[test]
+fn a_unit_over_the_memory_limit_is_named_so() {
+    // Long enough for its memory to be looked at.
+    let slow = "template<int N> constexpr int g(){ int s=0;
+for(int i=0;i<900000;++i) s^=i; return s+N; }
+template<int N> struct S{ static constexpr int v=g<N>()+S<N-1>::v; };
+template<> struct S<0>{ static constexpr int v=0; }; int x=S<500>::v;
+";
+    let tree = Tree::of_one("memory", 1, slow);
+    let summary = tree.count(&["-j", "1", "--observer-memory", "1M"]);
+    assert_eq!(numbers(&summary), [1, 0, 0, 1], "{summary}");
+    assert!(summary.contains("1  killed: the memory limit"), "{summary}");
+}
+
+#[test]
+fn it_reads_as_many_units_at_once_as_the_options_and_the_job_server_allow() {
+    let tree = Tree::of_one("jobs", 24, "int x;\n");
+    let fifo = tree.root.join("fifo");
+    assert!(proc::tool("mkfifo").arg(&fifo).status().unwrap().success());
+    // No token in the pipe: only the one that every process has.
+    let server = format!("-j --jobserver-auth=fifo:{}", fifo.display());
+    for (flags, at_once, warned) in
+        [("", 3, false), (server.as_str(), 1, false), ("-j --jobserver-auth=3,4", 3, true)]
+    {
+        let (status, text) = tree.run_under(&[("MAKEFLAGS", flags)], &["-j", "3"]);
+        assert_eq!(status, 0, "{text}");
+        assert!(text.contains(&format!("at most {at_once} at once")), "{flags}: {text}");
+        assert_eq!(text.contains("not `--jobserver-auth=3,4`"), warned, "{flags}: {text}");
+        fs::remove_dir_all(tree.out()).unwrap();
+    }
+}
+
+#[test]
+fn the_kinds_after_the_twentieth_are_counted_in_one_line() {
+    let programs: Vec<String> = (0..22).map(|i| format!("g++ -no-such-flag{i}")).collect();
+    let mut units: Vec<_> = programs.iter().map(|p| (p.as_str(), "c++20", "int x;\n")).collect();
+    units.push(("g++", "c++20", "int x;\n"));
+    let summary = Tree::new("rest", &units).count(&[]);
+    assert!(summary.contains("2  2 other kinds"), "{summary}");
+}
+
+/// The numbers add up to the entries of the database, and a selection is said.
+#[test]
+fn merged_entries_and_a_selection_are_said() {
+    let tree = Tree::new(
+        "entries",
+        &[
+            ("g++", "c++20", REFUSED),
+            ("g++", "c++20", ORDINARY),
+            ("g++ -no-such-flag", "c++20", REFUSED),
+            ("g++ -E", "c++20", REFUSED),
+        ],
+    );
+    let db = fs::read_to_string(tree.root.join("db.json")).unwrap();
+    let entries = db.trim_start_matches('[').trim_end_matches(']');
+    let other: Vec<String> =
+        entries.lines().map(|l| l.replace("\"-c\"", "\"-o\", \"other.o\", \"-c\"")).collect();
+    let both = format!("[{entries},\n{}]", other[0].trim_end_matches(','));
+    fs::write(tree.root.join("db.json"), both).unwrap();
+
+    let line = "The database has 5 entries: 2 units, 1 more that differ from one of these only\n\
+                in the output, 1 that are no compilation and 1 LEFT OUT.";
+    let selected = tree.count(&["--limit", "1"]);
+    assert_eq!(numbers(&selected)[0], 1, "{selected}");
+    assert!(selected.contains("WARNING: only 1 of the 2 units"), "{selected}");
+    assert!(selected.contains(line), "{selected}");
+    let all = tree.count(&[]);
+    assert_eq!(numbers(&all), [2, 1, 1, 0], "{all}");
+    assert!(all.contains(line) && !all.contains("were selected"), "{all}");
+    // Only a release build names its commit.
+    assert!(all.contains("\nSlip commit not recorded\n") == cfg!(debug_assertions), "{all}");
+}
+
+/// A GCC installation below `prefix`, as far as the front end asks: its one
+/// header `<starts>` begins a variable.
+fn fake_gcc(prefix: &Path, version: &str) {
+    let triple = format!("{}-linux-gnu", std::env::consts::ARCH);
+    let install = prefix.join("lib/gcc").join(triple).join(version);
+    fs::create_dir_all(&install).unwrap();
+    fs::write(install.join("crtbegin.o"), "").unwrap();
+    let headers = prefix.join("include/c++").join(version);
+    fs::create_dir_all(&headers).unwrap();
+    fs::write(headers.join("starts"), "int f(); static int in_library=f();\n").unwrap();
+}
+
+/// The headers are those of the GCC that the front end selects for a command.
+/// They are named for each group of units, with a warning when the command's
+/// own compiler may take others.
+#[test]
+fn the_headers_are_named_and_a_compiler_that_may_take_others_is_warned_about() {
+    let gcc = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("g++"))
+        .find(|p| p.is_file())
+        .and_then(|p| fs::canonicalize(p).ok())
+        .unwrap();
+    let name = gcc.file_name().unwrap().to_str().unwrap();
+    let version = name.rsplit('-').next().unwrap();
+    assert!(version.parse::<u32>().is_ok(), "a GCC whose name has its version: {name}");
+    let root = case_scratch::Scratch::in_test_root_or_temp("slip-census-gcc")
+        .unwrap()
+        .canonicalized()
+        .unwrap();
+    // Two prefixes `<root>/<n>/usr`, each with the compiler. The second has a
+    // newer installation beside that of the compiler.
+    let mut programs = Vec::new();
+    for (i, versions) in [vec![version], vec![version, "99"]].into_iter().enumerate() {
+        let prefix = root.join(i.to_string()).join("usr");
+        for version in versions {
+            fake_gcc(&prefix, version);
+        }
+        fs::create_dir(prefix.join("bin")).unwrap();
+        let program = prefix.join("bin").join(name);
+        fs::copy(&gcc, &program).unwrap();
+        programs.push(program.display().to_string());
+    }
+    let script = root.join("g++");
+    fs::write(&script, "#!/bin/sh\nexec g++ \"$@\"\n").unwrap();
+    let mode = fs::metadata(&gcc).unwrap().permissions();
+    fs::set_permissions(&script, mode).unwrap();
+
+    let triple = format!("{}-linux-gnu", std::env::consts::ARCH);
+    let sysroot = |i: usize| format!("--sysroot={}", root.join(i.to_string()).display());
+    let toolchain =
+        |i: usize| format!("--gcc-toolchain={}", root.join(i.to_string()).join("usr").display());
+    let install = |i: usize, version: &str| {
+        let dir = root.join(i.to_string()).join("usr/lib/gcc").join(&triple).join(version);
+        format!("--gcc-install-dir={}", dir.display())
+    };
+    let headers = |i: usize, version: &str| {
+        root.join(i.to_string()).join("usr/include/c++").join(version).display().to_string()
+    };
+    let (first, second) = (&programs[0], &programs[1]);
+    let starts = "#include <starts>\n#include \"d.h\"\nint u(){ return X<int>::m; }\n";
+    let script = script.display();
+    let other = Some("takes another GCC");
+    for standard in ["c++20", "c++23"] {
+        for (program, read, why) in [
+            // What the front end finds: the installation of the program, a
+            // newer one of the same prefix, and one of another prefix.
+            (format!("{first} {}", sysroot(0)), headers(0, version), None),
+            (format!("{second} {}", sysroot(1)), headers(1, "99"), other),
+            (format!("{second} {}", sysroot(0)), headers(0, version), other),
+            (format!("{script} {}", sysroot(0)), headers(0, version), Some("not known as a GCC")),
+            (format!("/no/g++ {}", sysroot(0)), headers(0, version), Some("no such program")),
+            // A clang takes the GCC that the front end takes.
+            (format!("clang++-19 {}", sysroot(1)), headers(1, "99"), None),
+            // What the command names. `--gcc-toolchain` takes the newest one.
+            (format!("{first} {}", toolchain(0)), headers(0, version), None),
+            (format!("{second} {}", toolchain(1)), headers(1, "99"), other),
+            (format!("{second} {}", install(1, version)), headers(1, version), None),
+            (format!("{script} {}", install(1, version)), headers(1, version), None),
+            (format!("/no/g++ {}", install(1, version)), headers(1, version), None),
+            (format!("clang++-19 {}", install(0, version)), headers(0, version), None),
+        ] {
+            let tree = Tree::new("headers", &[(&program, standard, starts)]);
+            let summary = tree.count(&[]);
+            assert_eq!(numbers(&summary), [1, 1, 0, 0], "{program}: {summary}");
+            assert!(summary.contains(&format!("        1  {read}\n")), "{program}: {summary}");
+            let warned = summary.contains("WARNING: the compiler of 1 units may");
+            assert_eq!(warned, why.is_some(), "{program}: {summary}");
+            if let Some(why) = why {
+                let row = format!("        1  {}: {why}", program.split(' ').next().unwrap());
+                assert!(summary.contains(&row), "{program}: {summary}");
+                assert!(summary.contains(&format!("; read: {read}\n")), "{summary}");
+            }
+        }
+    }
+
+    // Two GCCs in one database, and a unit that wants no library.
+    let tree = Tree::new(
+        "two-gccs",
+        &[
+            (&format!("{first} {}", install(0, version)), "c++23", starts),
+            (&format!("{second} {}", install(1, version)), "c++23", starts),
+            (&format!("{script} {}", install(1, version)), "c++26", starts),
+            (&format!("{script} -nostdinc++"), "c++23", REFUSED),
+        ],
+    );
+    let summary = tree.count(&[]);
+    assert_eq!(numbers(&summary), [4, 4, 0, 0], "{summary}");
+    for row in [
+        format!("1  {}\n", headers(0, version)),
+        format!("2  {}\n", headers(1, version)),
+        "1  none found, or none wanted\n".to_owned(),
+    ] {
+        assert!(summary.contains(&row), "{row}: {summary}");
+    }
+    assert!(!summary.contains("the compiler of"), "{summary}");
+}

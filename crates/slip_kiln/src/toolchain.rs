@@ -10,9 +10,12 @@ use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use kiln_driver::args::DEFAULT_CLANG_COMPAT;
+use kiln_driver::args::{Args, DEFAULT_CLANG_COMPAT, Lang};
+use kiln_driver::compiler_identity::{CompilerFamily, identify_compiler};
 use kiln_driver::env::Environment;
-use kiln_driver::toolchain::{StdLib, Target, Tool, Toolchain};
+use kiln_driver::toolchain::{DEFAULT_GCC, StdLib, Target, Tool, Toolchain, gcc_major};
+use kiln_pp::SearchDirOrigin;
+use kiln_source::WorkDir;
 use slip_model::hash::content_digest;
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase};
 
@@ -191,6 +194,93 @@ pub fn host_toolchain() -> Result<HostToolchain, String> {
         &Toolchain::new_in(Target::host(), None, None, None, &Environment::process()),
         search,
     ))
+}
+
+/// Whose C++ library headers the front end reads for one command
+/// (`spec/landed/exec/WP-651.md` §6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CxxLibrary {
+    /// Its first header directory (`<prefix>/include/c++/<version>`). `None`:
+    /// the front end found none, or the command wants none.
+    pub headers: Option<String>,
+    /// Why the command's own compiler may read other headers.
+    pub doubt: Option<CompilerDoubt>,
+}
+
+/// What the front end's identification of a command's program leaves open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompilerDoubt {
+    /// It takes another GCC installation than the one that was read: a GCC of
+    /// another prefix or major version, or a clang when the
+    /// `KILN_DEFAULT_GCC` was read.
+    OtherGcc,
+    /// It is not known to be a GCC or a clang (a script, for example).
+    NotRecognized,
+    /// There is no such program on this machine.
+    NotFound,
+}
+
+/// The C++ library of `command`, from the search list and the compiler
+/// identity that Kiln's driver gives for it. No program runs but the
+/// `KILN_DEFAULT_GCC` that Kiln was built with. A clang gives no doubt when Kiln
+/// selected the GCC by clang's rule. Nor does a program that is not recognized
+/// when its command names the GCC with `--gcc-toolchain` or `--gcc-install-dir`.
+/// A GCC is compared in that case too: `--gcc-toolchain` takes the newest one
+/// below the prefix.
+///
+/// `None`: the command is not UTF-8, or its directory cannot be entered.
+pub fn cxx_library(command: &Command) -> Option<CxxLibrary> {
+    /// How Kiln writes a directory of a GCC installation's prefix.
+    const TO_PREFIX: &str = "/../../../..";
+    let (argv0, rest) = crate::check::utf8_command(command).ok()?;
+    let directory = WorkDir::at(Path::new(std::str::from_utf8(&command.directory).ok()?)).ok()?;
+    let mut args =
+        Args::parse_as(&crate::check::program(&argv0), &crate::check::front_end_line(&rest));
+    args.resolve_work_dir(&directory);
+    let list = kiln_driver::search_list(&args);
+    let first = list.dirs().iter().find(|d| d.origin == SearchDirOrigin::CxxStdlib);
+    let first = first.map(|d| d.path.as_str());
+    let gcc = first.and_then(|d| d.split_once(&format!("{TO_PREFIX}/"))).map(|(gcc, _)| gcc);
+    let headers = first.map(normalize_dir);
+
+    let is_cxx = args.inputs.first().is_some_and(|i| args.input_lang(i) == Lang::Cxx);
+    let unwanted = !is_cxx || args.nostdinc || args.nostdincxx || args.nostdlibinc;
+    let named = args.gcc_toolchain.is_some() || args.gcc_install_dir.is_some();
+    // A libc++ belongs to no GCC.
+    if unwanted || (first.is_some() && gcc.is_none()) {
+        return Some(CxxLibrary { headers, doubt: None });
+    }
+    let identity = args.compiler_identity(&directory, None);
+    let doubt = match (identity.driver_real.value(), identity.family.value()) {
+        (None, _) => (!named).then_some(CompilerDoubt::NotFound),
+        // The `KILN_DEFAULT_GCC` takes the place of clang's rule.
+        (_, Some(CompilerFamily::Clang)) if named => None,
+        (_, Some(CompilerFamily::Clang)) => {
+            gcc.and_then(default_gcc).map(|_| CompilerDoubt::OtherGcc)
+        }
+        (Some(real), _) if gcc.and_then(default_gcc).as_ref() == Some(real) => None,
+        (Some(real), Some(CompilerFamily::Gcc)) => {
+            let same = gcc.is_some_and(|gcc| {
+                let prefix = PathBuf::from(normalize_dir(&format!("{gcc}{TO_PREFIX}")));
+                let version = gcc.rsplit('/').next().map_or(0, gcc_major);
+                real.parent().and_then(Path::parent) == Some(&prefix)
+                    && identity.major.value().is_none_or(|major| *major == version)
+            });
+            (!same).then_some(CompilerDoubt::OtherGcc)
+        }
+        (Some(_), _) => (!named).then_some(CompilerDoubt::NotRecognized),
+    };
+    Some(CxxLibrary { headers, doubt })
+}
+
+/// The `KILN_DEFAULT_GCC` that Kiln was built with, when `installation` is
+/// the one that this program gave.
+fn default_gcc(installation: &str) -> Option<PathBuf> {
+    let env = Environment::process();
+    let program = identify_compiler(DEFAULT_GCC?, &WorkDir::process(), &env, None).driver_real;
+    let tc = Toolchain::new_in(Target::host(), None, None, None, &env);
+    let gave = tc.gcc_from_driver && tc.gcc.is_some_and(|gcc| gcc.path == installation);
+    program.value().filter(|_| gave).cloned()
 }
 
 fn normalize_dir(path: &str) -> String {
