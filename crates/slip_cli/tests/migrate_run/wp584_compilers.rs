@@ -8,6 +8,7 @@
 use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
+use super::wp584_operators::judged_image;
 use super::*;
 use std::process::Command;
 
@@ -143,12 +144,12 @@ fn wp584_limit_two_compilers_that_disagree_on_a_deduction() {
     limit("decltype", DECLTYPE);
 }
 
-/// WP-622: the image is published, and with GCC the program then gives
-/// another value. The declaration of `hv` moves and its definition stays.
+/// The first image moves the declaration of `hv` and leaves its definition.
 /// With C linkage they are still one function, but GCC finds no body for it
-/// in a constant expression and drops the overload.
+/// in a constant expression, drops the overload and gives another value. The
+/// unit of `hv` holds its namespaces (WP-622), so the judge refuses the image.
 #[test]
-fn wp584_limit_a_split_constexpr_c_function_gives_another_value_with_gcc() {
+fn wp584_a_split_constexpr_c_function_is_not_published() {
     let main = "#define OPEN namespace legacy
 namespace legacy {
 struct N { int n; };
@@ -162,14 +163,27 @@ template <class T, int V = legacy::look(T{3})> int pick(int) { return 1; }
 template <class T> int pick(...) { return 2; }
 int main() { return pick<legacy::N>(0); }
 ";
-    let root = test_root("wp584-compilers-constexpr");
-    let summary = run_with_standard(&root, "40", main, "", &[], &["--judged-control"], STANDARD);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-    let programs = [root.join("src/m.cpp"), published(&root)];
-    let clang = programs.each_ref().map(|main| code(&root, oracle::oracle().link(), main));
-    assert_eq!(clang, [Some(1), Some(1)]);
-    if let Some(gcc) = gcc("a split function with C linkage") {
-        let gcc = programs.each_ref().map(|main| code(&root, with_linker(&gcc), main));
-        assert_eq!(gcc, [Some(1), Some(2)]);
+    let gcc = gcc("a split function with C linkage");
+    for standard in ["c++20", "c++23"] {
+        let root = test_root(&format!("wp584-compilers-constexpr-{standard}"));
+        let options = &["--judged-control"];
+        let summary = run_with_standard(&root, "40", main, "", &[], options, standard);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("rejected"), "{standard}");
+        assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap_or_default(), "");
+        let control = report(&summary).get("judged_control").unwrap();
+        let [reader] = rows(control.get("unpublished").unwrap(), "readers") else {
+            panic!("{standard}: {control:?}")
+        };
+        let reasons: Vec<_> = rows(reader, "rows").iter().map(|r| get_str(r, "reason")).collect();
+        assert_eq!(reasons, [Some("finding"), Some("split")], "{standard}");
+
+        let programs = [root.join("src/m.cpp"), judged_image(&root, &summary).join("m.cpp")];
+        let values = |compiler: &dyn Fn() -> Command| {
+            programs.each_ref().map(|main| code_at(standard, &root, compiler(), main))
+        };
+        assert_eq!(values(&|| oracle::oracle().link()), [Some(1), Some(1)], "{standard}");
+        if let Some(gcc) = &gcc {
+            assert_eq!(values(&|| with_linker(gcc)), [Some(1), Some(2)], "{standard}");
+        }
     }
 }
