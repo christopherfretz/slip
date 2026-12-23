@@ -229,7 +229,7 @@ fn a_start_from_a_default_member_initializer_that_nothing_uses_is_missed() {
 fn a_member_that_a_default_member_initializer_names_is_a_start() {
     published("initializer-none", beside!(""));
     for standard in STANDARDS {
-        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+        for (mode, options) in [("-engine", ENGINE), ("", &[][..]), ("-ladders", LADDERS)] {
             let program = beside!("struct S{ int* p=&X<int>::m; };\n");
             let ran = Ran::new(&format!("initializer-named{mode}"), program, standard, options);
             ran.assert_refused(ORDER);
