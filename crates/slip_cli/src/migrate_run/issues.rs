@@ -443,6 +443,23 @@ pub(super) mod tests {
         assert!(matches!(rows[1].source, Source::Missing));
     }
 
+    /// A reader that its plan covers and that read `files` before the edits.
+    pub(in super::super) fn track(observer: Digest, files: &[&str]) -> super::super::UnitTrack {
+        super::super::UnitTrack {
+            observer,
+            main_path: files[0].as_bytes().to_vec(),
+            pending_sites: None,
+            round0_status: slip_model::Status::Ok,
+            inputs: files.iter().map(|f| f.as_bytes().to_vec()).collect(),
+            refusal_reasons: BTreeSet::new(),
+            proposed_edits_last_round: false,
+            survey_indeterminate: BTreeMap::new(),
+            paired_routes: 0,
+            udir_witness: BTreeMap::new(),
+            rounds: vec![],
+        }
+    }
+
     // Only the mover and member tables are used by attribution. Start
     // with an empty real fold so the other tables cannot supply an owner.
     pub(in super::super) fn fold_with_movers(movers: &[Digest]) -> FoldOutput {
@@ -620,6 +637,22 @@ pub(super) mod tests {
         both.sort_unstable();
         assert_eq!(pins(&[row(How::Direct, LOCAL)], 0), Some(both.to_vec()));
         assert_eq!(pins(&[row(How::KeptVia, LOCAL)], 0), Some(vec![]));
+    }
+
+    /// A key local to a file stands for a mover of each file that declares
+    /// it. A reader is charged with those of the files it read.
+    #[test]
+    fn wp584_a_reader_is_charged_with_a_split_of_a_file_it_read() {
+        let reader = Digest([9; 32]);
+        let (report, ..) = super::super::judge_sites::tests::stale_reader(reader, LOCAL);
+        let files = ["/src/m.cpp", "/src/other.cpp"].map(|f| f.as_bytes().to_vec());
+        let [own, other] = files.each_ref().map(|f| local_unit_key(&LOCAL, f));
+        let mut fold = fold_with_movers(&[own, other]);
+        fold.local_movers = files.iter().map(|f| (LOCAL, f.clone())).collect();
+        let charged = split_movers(&report, &fold, &[track(reader, &["/src/m.cpp"])]);
+        assert_eq!(charged, BTreeMap::from([(reader, BTreeSet::from([own]))]));
+        let both = split_movers(&report, &fold, &[]);
+        assert_eq!(both[&reader], BTreeSet::from([own, other]), "its files are not known");
     }
 
     #[test]

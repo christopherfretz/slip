@@ -1,7 +1,7 @@
 //! WP-584. Programs whose wrong images build, or fail only at the link. The
 //! judged control publishes an image that keeps the program's value, or none.
 use super::wp463_ladders::{report, rows};
-use super::wp571_split::migrate;
+use super::wp584_control::migrate;
 use super::*;
 
 /// How the run ends. `migrate` links and runs the program before the run and

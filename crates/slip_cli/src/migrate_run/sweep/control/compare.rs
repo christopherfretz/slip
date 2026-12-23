@@ -4,14 +4,13 @@ use super::*;
 use crate::migrate_run::{UnitTrack, issues};
 use crate::verify_diagnostics::Evidence;
 use slip_model::Phase;
-use slip_verify::run::Report;
 use slip_verify::run::migration::{CandidateReading, MigrationVerdict};
 
-type Requests = BTreeMap<Site, BTreeMap<protocol::Digest, protocol::Readers>>;
+pub(super) type Requests = BTreeMap<Site, BTreeMap<protocol::Digest, protocol::Readers>>;
 /// Readers that only verify's own acceptance rejected, with its reasons and
 /// rows.
 pub(super) type Stopped = BTreeMap<Digest, (String, Vec<Value>)>;
-type Answers = BTreeMap<protocol::Digest, protocol::Reader>;
+pub(super) type Answers = BTreeMap<protocol::Digest, protocol::Reader>;
 
 pub(super) struct Measured {
     pub frame: Frame,
@@ -25,20 +24,7 @@ pub(super) struct Measured {
     pub publishes: bool,
     /// The readers of tier `unverified`, with their reasons, and whether
     /// verify accepts them all the same.
-    unverified: Vec<(Digest, String, bool)>,
-}
-
-/// The readers of this comparison that verify accepts neither strictly nor
-/// by outcome. A reader that saw no changed file is none of them.
-///
-/// The ordinary gate rejects only what is certainly wrong, and counts the
-/// rest as `unverified`. The control has judged this very image, so there
-/// is no rest: both a reader's answer and the publication read this set.
-fn unproved(report: &Report, checked: &MigrationReport) -> BTreeSet<Digest> {
-    let proved: BTreeSet<_> =
-        report.accepting_observers().into_iter().chain(report.verified_by_outcome()).collect();
-    let changed = checked.observers.iter().filter(|o| o.tier != MigrationTier::Unchanged);
-    changed.map(|o| o.observer).filter(|id| !proved.contains(id)).collect()
+    pub unverified: Vec<(Digest, String, bool)>,
 }
 
 fn reasons(o: &MigrationVerdict) -> String {
@@ -48,6 +34,14 @@ fn reasons(o: &MigrationVerdict) -> String {
 /// The rejection rows, by reader and row identity.
 #[derive(Default)]
 pub(super) struct Rows(BTreeMap<(protocol::Digest, protocol::Digest), (&'static str, Value)>);
+
+#[cfg(test)]
+impl Rows {
+    /// Each row's identity and reason, for the only reader.
+    pub fn reasons(self) -> Vec<(protocol::Digest, &'static str)> {
+        self.0.into_iter().map(|((_, row), (reason, _))| (row, reason)).collect()
+    }
+}
 
 pub(super) fn main_of(tracks: &[UnitTrack], id: Digest) -> Value {
     let track = tracks.iter().find(|t| t.observer == id);
@@ -69,6 +63,13 @@ impl Basis<'_> {
 }
 
 impl Measured {
+    /// One step for the readers that asked for another spelling of its site.
+    pub(super) fn unit(&self, delta: Delta, at: &Site) -> Unit {
+        let mut unit = Unit::one(delta);
+        unit.requesters = self.requests.get(at).cloned().unwrap_or_default();
+        unit
+    }
+
     /// What verify's own acceptance decided. `unverified` has every reader
     /// that it left so, accepted all the same or not: none is only counted.
     pub(super) fn acceptance(
@@ -191,9 +192,12 @@ impl Engine<'_, '_> {
         };
         let mut judged = self.p.judge(&basis, self.context, &self.movers, &compared, verdict);
         let (mut requests, mut rows) = (Requests::new(), Rows::default());
-        let unproved = unproved(&report, &checked);
+        let held_back_by = &judged.verdict.held_back_by;
+        self.driver.record(overlay_id, judged.publishes(), held_back_by);
         let mut readers = self.answers(&compared, &judged, &mut requests, &mut rows);
-        self.reject_unproved(&compared, &unproved, &mut readers, &mut rows)?;
+        self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
+        #[cfg(test)]
+        self.fault(only.is_some(), &mut readers);
         // The search drops a reader that it did not ask for. The gate folds
         // every reader and holds back the image; say which one it was.
         let asked = |id: &Digest| selected.iter().any(|o| o.id == *id);
@@ -212,10 +216,12 @@ impl Engine<'_, '_> {
             self.p.blame.push(judged.blame.json(round, &overlay_id, &checked, &report));
             self.p.flush(self.basis, round, &self.counts, None)?;
         }
-        let publishes = only.is_none() && unproved.is_empty() && judged.publishes();
+        let publishes = only.is_none() && judged.publishes();
         let unverified = checked.observers.iter().filter(|o| o.tier == MigrationTier::Unverified);
-        let unverified =
-            unverified.map(|o| (o.observer, reasons(o), !unproved.contains(&o.observer))).collect();
+        let unaccepted = &judged.verdict.unaccepted;
+        let unverified = unverified
+            .map(|o| (o.observer, reasons(o), !unaccepted.contains(&o.observer)))
+            .collect();
         let evidence = Measured {
             frame: Frame::capture(self.p),
             failures: judged.blame.failures.into_keys().collect(),
@@ -233,7 +239,11 @@ impl Engine<'_, '_> {
 
     /// The files the reader opened. When that is not known, every file it
     /// read before and every file that an image has changed.
-    fn reads(&mut self, id: Digest, opened: Option<&BTreeSet<Vec<u8>>>) -> Rc<BTreeSet<Vec<u8>>> {
+    pub(super) fn reads(
+        &mut self,
+        id: Digest,
+        opened: Option<&BTreeSet<Vec<u8>>>,
+    ) -> Rc<BTreeSet<Vec<u8>>> {
         let Some(opened) = opened else {
             let before = self.basis.tracks.iter().find(|t| t.observer == id);
             let before = before.into_iter().flat_map(|t| &t.inputs);
@@ -249,7 +259,7 @@ impl Engine<'_, '_> {
     // A site's answer and the ownership fold stand for all readers of a
     // file. They hold back the image, but reject no reader. What a reader
     // itself found at a slot, or left split, does.
-    fn answers(
+    pub(super) fn answers(
         &mut self,
         image: &gate::Compared<'_>,
         judged: &gate::Judged,
@@ -281,6 +291,9 @@ impl Engine<'_, '_> {
             // other readers go on, but no image can satisfy this one.
             let track = self.basis.tracks.iter().find(|t| t.observer == id);
             let unplanned = track.and_then(UnitTrack::final_map_failure);
+            // Three conditions are a second line: `missing`, `no_verdict` and
+            // the parse of a changed reader. The gate asks each of them, and
+            // verify accepts no such reader, which `reject_unaccepted` says.
             let mut reader = protocol::Reader {
                 accepted: opened.is_some()
                     && unplanned.is_none()
@@ -353,15 +366,17 @@ impl Engine<'_, '_> {
     }
 
     /// Reject the readers that every rule above lets pass and verify does
-    /// not accept. No row of theirs has a site.
-    fn reject_unproved(
+    /// not accept: `Judged::publishes` says no because of them. The ordinary
+    /// gate counts them as `unverified`. No row of theirs has a site.
+    fn reject_unaccepted(
         &mut self,
         image: &gate::Compared<'_>,
-        unproved: &BTreeSet<Digest>,
+        verdict: &publication::Verdict,
         answers: &mut Answers,
         rows: &mut Rows,
     ) -> Result<()> {
-        for o in image.checked.observers.iter().filter(|o| unproved.contains(&o.observer)) {
+        let unaccepted = &verdict.unaccepted;
+        for o in image.checked.observers.iter().filter(|o| unaccepted.contains(&o.observer)) {
             let id = o.observer;
             let Some(reader) = answers.get_mut(&id.0).filter(|r| r.accepted) else { continue };
             reader.accepted = false;

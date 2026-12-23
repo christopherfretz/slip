@@ -335,7 +335,7 @@ fn copy(name: &str, fallback: Fallback) -> Program {
     Program { row, ..program(name, STREAM, fallback, PRINT, COPY) }
 }
 
-/// The 73 programs that C++17 can say.
+/// The 73 programs that C++17 can say, and the seven that C++20 adds.
 fn all() -> Vec<Program> {
     let mut all = Vec::new();
     for &fallback in EQUAL_FALLBACKS {
@@ -377,16 +377,9 @@ inline std::ostream &operator<<(std::ostream &o, const B &) { return o; } }";
     all.push(kept(generic, KEEP_HASH));
     all.push(kept(copy("print-conversion", int), KEEP_PRINT));
     all.extend(members());
-    all
-}
 
-/// What C++20 adds, and the programs without a standard header.
-fn newer() -> Vec<Program> {
-    let mut all = Vec::new();
     all.extend(EQUAL_USES[..2].iter().map(|&u| equal(SPACESHIP, u)));
     all.extend(LESS_USES[..2].iter().map(|&u| less(SPACESHIP, u)));
-    // `==` has reversed candidates since C++20.
-    all.push(equal(EQUAL_FALLBACKS[0], EQUAL_USES[0]));
     let ranges: &[&str] = &["ranges", "utility"];
     let swap = "[&] { std::ranges::swap(a, b); return swaps@ == 1; }()";
     all.push(Program {
@@ -401,8 +394,6 @@ inline int *begin(B &) { return zz; } inline int *end(B &) { return zz + 1; } }"
         row: Diagnostic,
         ..program("begin-none", ranges, with("", "", ""), BEGIN, distance)
     });
-    all.extend(hashes());
-    all.extend(members());
     all
 }
 
@@ -566,20 +557,15 @@ fn refused(standard: &str, programs: &[Program]) {
 }
 
 #[test]
-fn wp584_a_class_split_from_its_functions_is_refused_in_cxx17() {
+fn wp584_a_class_split_from_its_functions_is_refused() {
     let programs = all();
-    assert_eq!(programs.len(), 73);
-    refused("c++17", &programs);
-}
-
-#[test]
-fn wp584_a_class_split_from_its_functions_is_refused_in_cxx20() {
-    refused("c++20", &newer());
-}
-
-#[test]
-fn wp584_a_class_split_from_its_functions_is_refused_in_cxx23() {
-    refused("c++23", &newer());
+    assert_eq!(programs.len(), 80);
+    refused("c++23", &programs);
+    // C++20 has the same results. One program keeps watch: `<utility>` is the
+    // cheapest of the standard headers here.
+    let watch: Vec<_> = programs.into_iter().filter(|p| p.name == "equal-base-pair").collect();
+    assert_eq!(watch.len(), 1);
+    refused("c++20", &watch);
 }
 
 /// The same programs without the member that holds the class back.
@@ -600,32 +586,41 @@ fn moves_together(standard: &str, names: &[&str]) {
 
 #[test]
 fn wp584_a_class_that_moves_with_its_functions_is_published() {
-    let plain = ["hash-generic", "member-operator-base", "member-call-generic"];
-    let standard = [
+    let names = [
+        "hash-generic",
+        "member-operator-base",
+        "member-call-generic",
         "equal-base-equal",
         "equal-base-tuple",
         "less-conversion-set",
         "swap-generic",
-        "print-conversion",
     ];
-    moves_together("c++17", &[&standard[..], &plain].concat());
-    moves_together("c++20", &plain);
-    moves_together("c++23", &plain);
+    moves_together("c++23", &names);
+    // Since C++20 this one meets the limit below.
+    moves_together("c++17", &["print-conversion"]);
 }
 
-/// A STATED LIMIT, not wanted behaviour. Since C++20 most standard headers
-/// include `<compare>`, and verify cannot decide the functions in it that
-/// have a `using enum`. No other row stands in the way of this image.
+/// A STATED LIMIT, not wanted behaviour. Since C++20 the range forms of
+/// `<algorithm>` and `<iterator>` have substitutions that verify cannot
+/// account for. Every row is one of these, equal before and after. No other
+/// row stands in the way of this image (WP-619).
 #[test]
-fn wp584_limit_a_using_enum_in_the_standard_library_is_undecided() {
-    for standard in ["c++20", "c++23"] {
-        let program = equal(EQUAL_FALLBACKS[0], EQUAL_USES[0]);
-        let ran = run("compare", standard, &[program], false);
-        let rejected = ran.rejected();
-        assert_eq!(rejected.keys().collect::<Vec<_>>(), ["u00.cpp"]);
-        for (reason, kind, file) in &rejected["u00.cpp"] {
-            assert_eq!((*reason, *kind), ("unverified", "Indeterminate"), "{rejected:?}");
-            assert!(file.ends_with("/compare"), "{rejected:?}");
-        }
+fn wp584_limit_a_substitution_in_the_standard_library_is_undecided() {
+    let mut programs = all();
+    programs.retain(|p| p.name == "print-conversion");
+    let ran = run("substitution", "c++23", &programs, false);
+    let rejected = ran.rejected();
+    assert_eq!(rejected.keys().collect::<Vec<_>>(), ["u00.cpp"]);
+    for (reason, kind, file) in &rejected["u00.cpp"] {
+        assert_eq!((*reason, *kind), ("unverified", "DerivedIndeterminate"), "{rejected:?}");
+        assert!(!file.ends_with("u00.cpp"), "{rejected:?}");
     }
+    let whats: BTreeSet<_> =
+        rows(&rows(ran.control().get("unpublished").unwrap(), "readers")[0], "rows")
+            .iter()
+            .filter_map(|r| get_field(r, "evidence")?.get("pre")?.get("what")?.as_str())
+            .flat_map(|what| what.split("; "))
+            .collect();
+    assert!(whats.contains("unaccounted substitution/unaccounted"), "{whats:?}");
+    assert!(whats.iter().all(|w| w.starts_with("unaccounted substitution/")), "{whats:?}");
 }

@@ -1,23 +1,42 @@
+use super::super::publication_tests;
 use super::*;
+use crate::migrate_run::issues::tests::{fold_with_movers, track};
+use crate::migrate_run::judge::tests::with_basis;
+use crate::migrate_run::judge_sites::tests::stale_reader;
+use crate::migrate_run::{UnitRound, UnitTrack, issues};
+use crate::verify_diagnostics::Evidence;
+use slip_model::migrate::MigrateRule;
 use slip_reduce::ladder::{Piece, Proposal};
+use slip_verify::run::migration::{CandidateReading, CandidateSite, PhysicalSite};
 use std::collections::VecDeque;
 
 const ENTITY: Digest = Digest([1; 32]);
+/// The one reader of `publication_tests::checked`.
+const READER: Digest = Digest([1; 32]);
 
 fn at(lo: u64) -> Site {
     site(b"/src/n.cpp", lo, lo + 6)
 }
 
-fn projection() -> Projection {
+fn write(text: &[u8]) -> Rung {
+    Rung::replace(vec![Piece::Literal(text.to_vec())])
+}
+
+/// The site at 10 has two spellings beside its own one. `unit` is the rest
+/// of its atomic group.
+fn projection_in(unit: Vec<Site>) -> Projection {
     let mut pass = Sweep::default();
-    let write = |text: &[u8]| Rung::replace(vec![Piece::Literal(text.to_vec())]);
     pass.proposals.add(Proposal {
         site: at(10),
         rungs: vec![(0, write(b"acme")), (1, write(b"::acme"))],
         subjects: vec![ENTITY],
-        unit: vec![],
+        unit,
     });
     pass.finish(&Offers::default(), &ContestTally::default())
+}
+
+fn projection() -> Projection {
+    projection_in(vec![])
 }
 
 /// A rejected trial leaves nothing of its choices to the next one.
@@ -25,6 +44,8 @@ fn projection() -> Projection {
 fn wp584_restoring_a_frame_undoes_the_trial() {
     let mut p = projection();
     p.checked_slots.insert(at(10), SiteAnswer::Confirmed);
+    p.trials.hard.insert(at(10));
+    p.held.insert(ENTITY, Hold::shared(&at(10), READER));
     let frame = Frame::capture(&p);
     let first = p.ladders.clone();
     assert!(p.ladders.advance(&at(10)));
@@ -35,12 +56,19 @@ fn wp584_restoring_a_frame_undoes_the_trial() {
     p.withdrawal.entities.insert(ENTITY);
     p.pins.insert(ENTITY);
     p.checked_slots.insert(at(10), SiteAnswer::Refuted);
+    p.trials.hard.clear();
+    p.trials.exhausted.insert(at(10));
+    p.held = BTreeMap::from([(Digest([2; 32]), Hold::shared(&at(20), READER))]);
     p.last_round = 7;
     frame.restore(&mut p);
     assert_eq!(p.ladders, first);
     assert_eq!(p.checked_slots, BTreeMap::from([(at(10), SiteAnswer::Confirmed)]));
     assert!(p.paired.is_empty() && p.guards.is_empty() && p.splits.is_empty());
     assert!(p.nominations.is_empty() && p.withdrawal.entities.is_empty() && p.pins.is_empty());
+    assert_eq!(p.trials.hard, BTreeSet::from([at(10)]));
+    assert!(p.trials.exhausted.is_empty());
+    assert_eq!(p.held.keys().collect::<Vec<_>>(), [&ENTITY]);
+    assert_eq!(p.held[&ENTITY].site, at(10));
     assert_eq!(p.last_round, 7, "no trial owns the record of the run");
 }
 
@@ -83,4 +111,297 @@ fn wp584_steps_that_fit_take_one_question() {
     });
     let (taken, left) = fits.unwrap();
     assert_eq!((taken, left.len(), asked), (vec![10, 20], 0, 1));
+}
+
+/// The engine over a basis without commands. It can judge nothing.
+fn with_engine<R>(
+    tracks: &[UnitTrack],
+    movers: &[Digest],
+    mut p: Projection,
+    test: impl FnOnce(&mut Engine<'_, '_>) -> R,
+) -> R {
+    let fold = fold_with_movers(movers);
+    with_basis("wp584-engine", |basis| {
+        test(&mut Engine {
+            p: &mut p,
+            basis: &Basis { tracks, fold: &fold, ..*basis },
+            offers: &Offers::default(),
+            context: Context {
+                table: &Physical::default(),
+                rule: &MigrateRule::parse("legacy", "acme").unwrap(),
+            },
+            declare: &|_, _| panic!("no image is built"),
+            driver: &mut Driver::default(),
+            err: &mut Vec::new(),
+            movers: movers.iter().copied().collect(),
+            counts: Counts::default(),
+            judges: 0,
+            steps: BTreeMap::new(),
+            written: BTreeSet::new(),
+            inputs: BTreeMap::new(),
+            unavailable: BTreeMap::new(),
+            stopped: BTreeMap::new(),
+            outside: BTreeSet::new(),
+        })
+    })
+}
+
+fn paths(files: &[&str]) -> BTreeSet<Vec<u8>> {
+    files.iter().map(|f| f.as_bytes().to_vec()).collect()
+}
+
+/// A reader without a list of its files may read every file that it read
+/// before, and every file that an image has changed. So no step passes for
+/// one that cannot reach it.
+#[test]
+fn wp584_a_reader_whose_files_are_not_known_may_read_any_changed_file() {
+    let tracks = [track(READER, &["/src/a.h"]), track(Digest([2; 32]), &["/src/other.h"])];
+    with_engine(&tracks, &[], projection(), |engine| {
+        engine.written = paths(&["/src/b.h"]);
+        assert_eq!(*engine.reads(READER, None), paths(&["/src/a.h", "/src/b.h"]));
+        assert_eq!(*engine.reads(READER, Some(&paths(&["/src/c.h"]))), paths(&["/src/c.h"]));
+        assert_eq!(*engine.reads(READER, None), paths(&["/src/a.h", "/src/b.h"]));
+    });
+}
+
+/// What one comparison says of its one reader. Nothing is against it.
+struct Case {
+    track: UnitTrack,
+    movers: Vec<Digest>,
+    projection: Projection,
+    report: slip_verify::run::Report,
+    checked: MigrationReport,
+    evidence: Evidence,
+    judged: gate::Judged,
+    reading: CandidateReading,
+}
+
+/// The rows of a reader: the reason, and the sites it names.
+type Named = Vec<(&'static str, Vec<Site>)>;
+
+fn answer(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named) {
+    let mut judged = gate::Judged::default();
+    judged.verdict.checked = true;
+    let mut case = Case {
+        track: track(READER, &["/src/n.cpp"]),
+        movers: vec![],
+        projection: projection(),
+        report: publication_tests::report(),
+        checked: publication_tests::checked(),
+        evidence: Evidence {
+            inputs: Some(BTreeMap::from([(READER, paths(&["/src/n.cpp"]))])),
+            ..Evidence::new()
+        },
+        judged,
+        reading: CandidateReading::Answer(SiteAnswer::Confirmed),
+    };
+    change(&mut case);
+    let Case { track, movers, projection, report, checked, evidence, judged, reading } = case;
+    let location =
+        PhysicalSite { path: b"/src/n.cpp".to_vec(), pre_content: ENTITY, lo: 10, hi: 16 };
+    let readers = Some(BTreeMap::from([(READER, reading)]));
+    let overlay = Overlay {
+        edits: ENTITY,
+        files: vec![],
+        spellings: vec![],
+        heads: vec![],
+        spelling_roles: vec![],
+        residue: vec![],
+    };
+    let image = gate::Compared {
+        round: 1,
+        overlay: &overlay,
+        report: &report,
+        checked: &checked,
+        evidence: &evidence,
+        slots: &[at(10)],
+        sites: &[CandidateSite { location, ordinary: None, readers }],
+    };
+    let (mut requests, mut rows) = (compare::Requests::new(), compare::Rows::default());
+    let mut answers = with_engine(&[track], &movers, projection, |engine| {
+        engine.answers(&image, &judged, &mut requests, &mut rows)
+    });
+    let reader = answers.remove(&READER.0).unwrap();
+    let named = rows.reasons().into_iter().map(|(row, reason)| {
+        let asked = requests.iter().filter(|(_, by)| by[&READER.0].contains(&row));
+        let sites: Vec<_> = asked.map(|(at, _)| at.clone()).collect();
+        assert_eq!(sites.is_empty(), reader.untargeted.contains(&row), "{reason}");
+        assert!(reader.rows.contains(&row), "{reason}");
+        (reason, sites)
+    });
+    let named = named.collect();
+    (reader, named)
+}
+
+type Change = fn(&mut Case);
+
+/// One fact at a time, with every other in the reader's favour.
+#[test]
+fn wp584_each_fact_against_a_reader_rejects_it() {
+    let (reader, rows) = answer(|_| ());
+    assert!(reader.accepted && rows.is_empty(), "{rows:?}");
+    assert_eq!(*reader.inputs, paths(&["/src/n.cpp"]));
+    let cases: [(&str, Change, &str, bool); 8] = [
+        (
+            "its files are not known",
+            |c| c.evidence.inputs = Some(BTreeMap::new()),
+            "no_verdict",
+            false,
+        ),
+        (
+            "it has no plan",
+            |c| {
+                let map_failure = Some("no map".into());
+                c.track.rounds.push(UnitRound { map_failure, ..UnitRound::default() });
+            },
+            "map_failed",
+            false,
+        ),
+        ("no answer", |c| _ = c.judged.verdict.missing.insert(READER), "no_verdict", false),
+        ("no pre-image", |c| _ = c.judged.verdict.no_pre_image.insert(READER), "no_verdict", false),
+        ("cut short", |c| _ = c.judged.blame.no_verdict.insert(READER), "no_verdict", false),
+        (
+            "another declaration at a slot",
+            |c| _ = c.judged.bindings.insert(at(10), BTreeSet::from([READER])),
+            "binding",
+            true,
+        ),
+        (
+            "a refuted reading",
+            |c| c.reading = CandidateReading::Answer(SiteAnswer::Refuted),
+            "binding",
+            true,
+        ),
+        ("not parsed", |c| c.checked.parsed_readers.clear(), "no_verdict", false),
+    ];
+    for (name, change, reason, targeted) in cases {
+        let (reader, rows) = answer(change);
+        assert!(!reader.accepted, "{name}");
+        let sites = if targeted { vec![at(10)] } else { vec![] };
+        assert_eq!(rows, [(reason, sites)], "{name}");
+    }
+    // A reader that no edit reached needs no parse.
+    let (reader, rows) = answer(|c| {
+        c.checked.parsed_readers.clear();
+        c.checked.observers[0].tier = MigrationTier::Unchanged;
+    });
+    assert!(reader.accepted && rows.is_empty(), "{rows:?}");
+}
+
+/// A reader that is left with both names of an entity is rejected, also if
+/// no site has another spelling to offer it.
+#[test]
+fn wp584_a_split_without_a_site_to_step_rejects_its_reader() {
+    let split = |p: Projection| {
+        answer(|c| {
+            c.movers = vec![ENTITY];
+            c.projection = p;
+            (c.report, c.checked, _) = stale_reader(READER, ENTITY);
+        })
+    };
+    let mut single = Sweep::default();
+    single.proposals.observe(at(10), &[ENTITY], Reason::MacroBody);
+    let single = single.finish(&Offers::default(), &ContestTally::default());
+    assert_eq!(single.ladders.sites[&at(10)].rungs().len(), 1);
+    let none = Sweep::default().finish(&Offers::default(), &ContestTally::default());
+    for (p, sites) in [(projection(), vec![at(10)]), (single, vec![]), (none, vec![])] {
+        let (reader, rows) = split(p);
+        assert!(!reader.accepted, "{rows:?}");
+        assert_eq!(rows, [(issues::SPLIT, sites)]);
+    }
+}
+
+fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
+    let rows = BTreeMap::from([(READER.0, protocol::Readers::from([ENTITY.0]))]);
+    Measured {
+        frame: Frame::capture(p),
+        failures: failures.iter().cloned().collect(),
+        requests: requests.iter().map(|at| (at.clone(), rows.clone())).collect(),
+        rows: compare::Rows::default(),
+        verdict: publication::Verdict::default(),
+        refutations: vec![],
+        evidence: Evidence::new(),
+        publishes: false,
+        unverified: vec![],
+    }
+}
+
+/// The spellings that `wanted` offers, by site.
+fn offered(engine: &mut Engine<'_, '_>, m: &Measured, ledger: &protocol::Ledger) -> Vec<Vec<Rung>> {
+    let wanted = engine.wanted(m, ledger);
+    assert!(wanted.iter().flatten().all(|(delta, ..)| engine.steps.contains_key(delta)));
+    wanted.into_iter().map(|steps| steps.into_iter().map(|(.., rung)| rung).collect()).collect()
+}
+
+/// A site steps to the spellings after the control's one, whether the image
+/// or a single reader refuted it. The original is among them only without a
+/// moving subject. A refuted or declined step is passed over.
+#[test]
+fn wp584_a_refuted_site_is_offered_the_spellings_that_are_left() {
+    let ledger = protocol::Ledger::default();
+    for movers in [&[ENTITY][..], &[]] {
+        let p = projection();
+        let by_image = measured(&p, &[at(10)], &[]);
+        let by_reader = measured(&p, &[], &[at(10)]);
+        with_engine(&[], movers, p, |engine| {
+            let mut left = vec![write(b"::acme")];
+            left.extend(movers.is_empty().then_some(Rung::Base));
+            for m in [&by_image, &by_reader] {
+                // What a trial left behind says nothing of the control.
+                assert!(engine.p.ladders.advance(&at(10)));
+                assert_eq!(offered(engine, m, &ledger), std::slice::from_ref(&left));
+            }
+            let refused = Unit::one(engine.wanted(&by_reader, &ledger)[0][0].0.clone());
+            let mut ledger = protocol::Ledger::default();
+            ledger.decline(&[refused], "tried");
+            assert_eq!(offered(engine, &by_reader, &ledger), [&left[1..]]);
+        });
+    }
+}
+
+/// STATED LIMIT: a refuted site of an atomic group is offered nothing, nor
+/// is one whose range crosses another write.
+#[test]
+fn wp584_limit_a_site_of_a_group_or_a_dropped_site_is_offered_no_step() {
+    let group = projection_in(vec![at(30)]);
+    assert!(group.ladders.sites[&at(10)].unit.is_some());
+    let mut dropped = projection();
+    dropped.ladders.dropped.insert(at(10), at(12));
+    for p in [group, dropped] {
+        let m = measured(&p, &[at(10)], &[at(10)]);
+        with_engine(&[], &[ENTITY], p, |engine| {
+            assert!(engine.wanted(&m, &protocol::Ledger::default()).is_empty());
+            assert!(engine.steps.is_empty());
+        });
+    }
+}
+
+/// A trial is the control and its own steps. A step whose name is not what
+/// it writes is no step.
+#[test]
+fn wp584_a_trial_is_the_control_and_its_own_steps() {
+    let p = projection();
+    let m = measured(&p, &[at(10)], &[]);
+    let control = p.ladders.clone();
+    with_engine(&[], &[ENTITY], p, |engine| {
+        let step = engine.wanted(&m, &protocol::Ledger::default())[0][0].0.clone();
+        assert!(engine.apply(&m.frame, std::iter::once(&step)));
+        assert_eq!(engine.p.ladders.sites[&at(10)].chosen(), &write(b"::acme"));
+        assert!(engine.apply(&m.frame, std::iter::empty()));
+        assert_eq!(engine.p.ladders, control);
+        let Delta::Step { site, .. } = step else { panic!("{step:?}") };
+        let wrong = Delta::Step { site, write: ENTITY.0 };
+        assert!(!engine.apply(&m.frame, std::iter::once(&wrong)), "never offered");
+        engine.steps.insert(wrong.clone(), (at(10), write(b"::acme")));
+        assert!(!engine.apply(&m.frame, std::iter::once(&wrong)), "another content");
+    });
+}
+
+/// The unit of a step names the readers that asked for it, and their rows.
+#[test]
+fn wp584_a_step_names_the_readers_that_asked_for_it() {
+    let m = measured(&projection(), &[], &[at(10)]);
+    let delta = Delta::Step { site: ENTITY.0, write: ENTITY.0 };
+    assert_eq!(m.unit(delta.clone(), &at(10)).requesters, m.requests[&at(10)]);
+    assert!(m.unit(delta, &at(20)).requesters.is_empty());
 }

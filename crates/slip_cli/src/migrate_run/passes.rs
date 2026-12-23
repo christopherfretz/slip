@@ -561,13 +561,14 @@ pub fn gate(
     let mut placement = crate::verify_diagnostics::Evidence::new();
     // This image is flat. Its pre-image is T(0), including on replay.
     let (report, checked, verdict, _) = basis.compare(
-        (driver, round),
+        (&mut *driver, round),
         (id, &crate::image::Image::overlay(id, Arc::clone(overlay))),
         (declared, decl),
         (&sites, super::pending::survey(basis.tracks)),
         Some(&mut placement),
         err,
     )?;
+    driver.record(id, verdict.unaccepted.is_empty(), &verdict.held_back_by);
     let clean = sweep::publishable(&checked, &verdict, sites.len(), basis.plan.observers.len());
     let mut points = Vec::new();
     for (&observer, rejection) in &verdict.rejected {
@@ -603,6 +604,9 @@ pub fn gate(
 pub(super) struct Gate {
     pub placement: crate::verify_diagnostics::Evidence,
     pub id: Digest,
+    /// Nothing refutes the image. NOT a leave to publish: this gate gives the
+    /// acceptance of every reader to `Driver::record`, and the run asks
+    /// `Driver::withholds` before it publishes.
     pub clean: bool,
     pub verdict: super::publication::Verdict,
     points: Vec<(usize, u64, bool)>,

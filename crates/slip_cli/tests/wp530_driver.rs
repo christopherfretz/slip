@@ -28,7 +28,7 @@ use slip_model::{
     json::{self, Value},
 };
 
-const CASES: [(&str, &str); 11] = [
+const CASES: [(&str, &str); 14] = [
     ("wp530_unreconciled_pass_publishes_the_first_bank", "abandon"),
     ("wp530_second_frame_rebuild_carries_or_refuses_the_forwarder", "rebuild"),
     ("wp530_replay_drops_the_first_pass_forwarder", "drop"),
@@ -40,11 +40,14 @@ const CASES: [(&str, &str); 11] = [
     ("wp571_a_replay_declares_what_it_left_behind", "declared"),
     ("wp571_an_unedited_replay_keeps_every_mover", "unedited"),
     ("wp610_the_last_gate_knows_a_mover_whose_key_changed", "key"),
+    ("wp584_the_accepted_steps_are_those_of_the_control", "audit"),
+    ("wp584_a_reader_that_answers_twice_in_two_ways_ends_the_run", "disagree"),
+    ("wp584_a_reader_that_rejects_what_it_cannot_see_ends_the_run", "no_difference"),
 ];
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    if env::var_os("WP530_CASE").or(env::var_os("WP571_LOSE")).is_some() {
+    if ["WP530_CASE", "WP571_LOSE", "WP584_AUDIT"].iter().any(|v| env::var_os(v).is_some()) {
         let code = run(&args, &mut std::io::stdout().lock(), &mut std::io::stderr());
         return slip_exec::signals::finish(code);
     }
@@ -67,6 +70,9 @@ fn main() -> ExitCode {
                 "declared" => check_declared(),
                 "unedited" => check_unedited(),
                 "key" => check_key(),
+                "audit" => check_audit(),
+                "disagree" => check_fault("1", "reader_retry_disagreed"),
+                "no_difference" => check_fault("2", "regression_without_difference"),
                 _ => check(case),
             }
             println!("test {name} ... ok");
@@ -170,8 +176,8 @@ fn check_declared() {
     let second = format!("#include \"one.h\"\n{body}");
     let one = "namespace legacy { inline int one() { return 1; } }\n";
     let files = [("m.cpp", WRAP), ("b.cpp", &second), ("one.h", one)];
-    let root =
-        run_files("drop", ("WP530_CASE", "drop"), &files, "stay legacy::T\n", "c++20", &LADDERS);
+    let case = [("WP530_CASE", "drop")];
+    let (root, _) = run_files("drop", &case, &files, "stay legacy::T\n", "c++20", &LADDERS);
     let summary = summary(&root);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     let written = "+namespace legacy { int operator+(T,T) { return ::acme::one() + 2; } }";
@@ -284,7 +290,8 @@ namespace legacy { template<class T> int f(T*, Arg*); }\n";
     let from = main.rfind("namespace").unwrap().to_string();
     let options = ["--site-ladders", "--judge-rounds", "10", "--passes", "2"];
     for standard in ["c++17", "c++20", "c++23"] {
-        let root = run_files("key", ("WP571_LOSE", &from), &files, "", standard, &options);
+        let lose = [("WP571_LOSE", &*from)];
+        let (root, _) = run_files("key", &lose, &files, "", standard, &options);
         let summary = summary(&root);
         assert_eq!(field(&summary, "stop_reason"), "refusal_free", "{standard}");
         let states: Vec<_> = rows(&summary, "passes").iter().map(|p| field(p, "state")).collect();
@@ -299,6 +306,69 @@ namespace legacy { template<class T> int f(T*, Arg*); }\n";
     }
 }
 
+/// `acme::` is ambiguous at both names. The step of the header's name cures
+/// a.cpp and b.cpp, but c.cpp cannot read it: after its `C`, `::acme::S` is
+/// one name. So that trial is refused, and the step of the other name is
+/// tried alone.
+fn check_audit() {
+    let types = "#pragma once
+namespace legacy { struct S { int v; }; inline int f() { return 1; } }
+struct C { int x; };
+";
+    let shared = "#include \"s.h\"\ninline int READ(TYPE legacy::S::*) { return 3; }\n";
+    let ambiguous = "#include \"s.h\"
+namespace other { namespace acme { int k(); } }
+using namespace other;
+";
+    let define = "#define TYPE int\n#define READ read\n#include \"u.h\"\n";
+    let reader = format!("{ambiguous}{define}");
+    let main = format!("{ambiguous}int main() {{ return legacy::f(); }}\n");
+    let third = define.replace("TYPE int", "TYPE C");
+    let files = [
+        ("m.cpp", &*main),
+        ("a.cpp", &*reader),
+        ("b.cpp", &*reader),
+        ("c.cpp", &*third),
+        ("s.h", types),
+        ("u.h", shared),
+    ];
+    let options = ["--judged-control", "--judge-rounds", "40"];
+    let (root, stderr) = run_files("audit", &[("WP584_AUDIT", "1")], &files, "", "c++20", &options);
+    let summary = summary(&root);
+    let control = judged(&summary);
+    assert_eq!(field(control, "stop"), "rejected");
+    let mut states: Vec<_> = rows(control, "units").iter().map(|u| field(u, "state")).collect();
+    states.sort_unstable();
+    assert_eq!(states, ["accepted", "accepted", "refuted", "withdrawn"], "{control:?}");
+    let audits: Vec<_> = stderr.lines().filter(|l| l.starts_with("audited")).collect();
+    let after = |steps, judged| format!("audited {steps} step(s) after {judged} judgment(s)");
+    assert_eq!(audits, [after(0, 1), after(2, 2), after(2, 4), after(2, 4)], "{stderr}");
+}
+
+fn judged(summary: &Value) -> &Value {
+    rows(summary, "rounds")[0].get("site_ladders").unwrap().get("judged_control").unwrap()
+}
+
+/// b.cpp has nothing of the step in m.cpp, and still rejects the image with
+/// that step. It is asked once more, alone. Whatever it says then, one of
+/// its answers is wrong. The run ends there and publishes nothing.
+fn check_fault(times: &str, stop: &str) {
+    let main = "namespace legacy { int k(){return 7;} }
+namespace other { namespace acme { int k(); } }
+using namespace other;
+int g(){return legacy::k();}
+";
+    let files = [("m.cpp", main), ("b.cpp", "int main() {}\n")];
+    let faults = [("WP584_AUDIT", "1"), ("WP584_FAULT", times)];
+    let (root, _) = run_files(stop, &faults, &files, "", "c++20", &["--judged-control"]);
+    let summary = summary(&root);
+    let control = judged(&summary);
+    assert_eq!((field(&summary, "stop_reason"), field(control, "stop")), (stop, stop));
+    assert_eq!(control.get("reader_retries").unwrap().as_u64(), Some(1));
+    assert_eq!(summary.get("overlay"), Some(&Value::Null));
+    assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), "");
+}
+
 fn run_with(
     case: &str,
     variable: (&str, &str),
@@ -306,17 +376,18 @@ fn run_with(
     options: &[&str],
 ) -> case_scratch::Scratch {
     let files = [("m.cpp", main), ("b.cpp", ADL)];
-    run_files(case, variable, &files, "stay legacy::T\n", "c++20", options)
+    run_files(case, &[variable], &files, "stay legacy::T\n", "c++20", options).0
 }
 
+/// The directory of the run, and what it wrote to standard error.
 fn run_files(
     case: &str,
-    (variable, value): (&str, &str),
+    variables: &[(&str, &str)],
     files: &[(&str, &str)],
     policy: &str,
     standard: &str,
     options: &[&str],
-) -> case_scratch::Scratch {
+) -> (case_scratch::Scratch, String) {
     let root = case_scratch::Scratch::in_test_root_or_temp(&format!("wp530-{case}"))
         .unwrap()
         .canonicalized()
@@ -329,13 +400,14 @@ fn run_files(
     fs::write(root.join("policy"), policy).unwrap();
     let cc = oracle::oracle().as_command_word().display();
     let dir = src.display();
-    let db = ["m.cpp", "b.cpp"].map(|file| format!(
+    let units = files.iter().filter(|(name, _)| name.contains(".cpp"));
+    let db: Vec<_> = units.map(|(file, _)| format!(
         r#"{{"directory":"{dir}","file":"{dir}/{file}","arguments":["{cc}","-std={standard}","-c","{dir}/{file}"]}}"#
-    ));
+    )).collect();
     fs::write(root.join("compile_commands.json"), format!("[{}]", db.join(","))).unwrap();
     let output = proc::program(env::current_exe().unwrap())
         .env("SLIP_HARNESS", "1")
-        .env(variable, value)
+        .envs(variables.iter().copied())
         .envs((case == "unplaced").then_some(("WP571_UNPLACED", "1")))
         .args(["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"])
         .args(options)
@@ -364,7 +436,7 @@ fn run_files(
     if case == "rebuild" {
         assert!(stderr.contains("checked second-frame rebuilds"), "{stderr}");
     }
-    root
+    (root, stderr)
 }
 
 fn check(mode: &str) {

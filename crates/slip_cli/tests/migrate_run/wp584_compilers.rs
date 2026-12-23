@@ -1,7 +1,7 @@
-//! WP-584. A STATED LIMIT, not wanted behaviour: where two compilers give
+//! WP-584. STATED LIMITS, not wanted behaviour: where two compilers give
 //! one program two meanings, Slip judges by the front end's reading.
 //!
-//! A braced list meets two overloads, and the parameter class of one has only
+//! In the first two tests a braced list meets two overloads, and the parameter class of one has only
 //! an explicit constructor for it. By [over.match.list]/1 and CWG 2856 both
 //! count, so the call is ambiguous. GCC 14 does that. Clang 19, and with it
 //! the front end, drops the explicit one and selects the other.
@@ -11,11 +11,14 @@ use super::wp463_ladders::{report, rows};
 use super::*;
 use std::process::Command;
 
+/// Each mode ends in the same way at every standard that has the program.
+const STANDARD: &str = "c++23";
+
 /// The members of `X`, the members of `Y`, and the list that is passed.
 const LISTS: [(&str, &str, &str); 2] =
     [("explicit constexpr X() {}", "", "{}"), ("explicit constexpr X(int) {}", "int a;", "{1}")];
 
-/// A constraint: C++20 and later.
+/// A constraint.
 const REQUIRES: &str = "#include \"dep/dep.h\"
 namespace legacy { inline int f() { return 0; } }
 constexpr int k(Y, int) { return 7; }
@@ -28,7 +31,7 @@ int g() {
 }
 int main() { return g() + legacy::f(); }
 ";
-/// The same question as a deduction failure, for C++17 too.
+/// The same question as a deduction failure. C++17 can say it too.
 const DECLTYPE: &str = "#include \"dep/dep.h\"
 namespace legacy { inline int f() { return 0; } }
 constexpr int k(Y, int) { return 7; }
@@ -48,7 +51,16 @@ int main() { return g() + legacy::f(); }
 ";
 
 /// Builds `main` with one compiler and gives the exit code of the program.
-fn code(root: &Path, mut compiler: Command, standard: &str, main: &Path) -> Option<i32> {
+fn code(root: &Path, compiler: Command, main: &Path) -> Option<i32> {
+    code_at(STANDARD, root, compiler, main)
+}
+
+pub(super) fn code_at(
+    standard: &str,
+    root: &Path,
+    mut compiler: Command,
+    main: &Path,
+) -> Option<i32> {
     compiler.arg(format!("-std={standard}")).arg("-w").arg("-I").arg(root.join("src"));
     let out = compiler.arg(main).arg("-o").arg(root.join("prog")).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -57,7 +69,7 @@ fn code(root: &Path, mut compiler: Command, standard: &str, main: &Path) -> Opti
 
 /// The read-only `acme` has a function that is named `k` or not. With `k`
 /// the two compilers disagree on the image, else they agree.
-fn limit(tag: &str, standard: &str, main: &str) {
+fn limit(tag: &str, main: &str) {
     let gcc = gcc("the two-compiler limit");
     for (i, (x, y, list)) in LISTS.iter().enumerate() {
         let main = &main.replace("LIST", list);
@@ -67,30 +79,32 @@ fn limit(tag: &str, standard: &str, main: &str) {
                  namespace acme {{ constexpr int {name}(X, int) {{ return 9; }} }}\n"
             )
         };
-        disagree(&format!("{tag}-{i}-k"), standard, main, &dep("k"), gcc.as_ref(), 50);
-        disagree(&format!("{tag}-{i}-other"), standard, main, &dep("other"), gcc.as_ref(), 7);
+        disagree(&format!("{tag}-{i}-k"), main, &dep("k"), gcc.as_ref(), 50);
+        disagree(&format!("{tag}-{i}-other"), main, &dep("other"), gcc.as_ref(), 7);
     }
 }
 
-fn disagree(
-    tag: &str,
-    standard: &str,
-    main: &str,
-    dep: &str,
-    gcc: Option<&oracle::Subject>,
-    by_gcc: i32,
-) {
+/// The published `m.cpp`, the only file that these runs change.
+pub(super) fn published(root: &Path) -> PathBuf {
+    let image = root.join("image.cpp");
+    let vfs = fs::read_to_string(root.join("vfs.json")).unwrap();
+    let vfs = vfs.split("\"external-contents\": \"").nth(1).unwrap();
+    fs::copy(vfs.split('"').next().unwrap(), &image).unwrap();
+    image
+}
+
+fn disagree(tag: &str, main: &str, dep: &str, gcc: Option<&oracle::Subject>, by_gcc: i32) {
     for mode in [&[][..], &["--site-ladders"], &["--judged-control"]] {
-        let at = format!("wp584-compilers-{tag}-{standard}{}", mode.concat());
+        let at = format!("wp584-compilers-{tag}{}", mode.concat());
         let root = test_root(&at);
         let extra = [("dep/dep.h", dep)];
-        let summary = run_with_standard(&root, "40", main, "", &extra, mode, standard);
+        let summary = run_with_standard(&root, "40", main, "", &extra, mode, STANDARD);
         let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
         let source = root.join("src/m.cpp");
         let clang = || oracle::oracle().link();
-        assert_eq!(code(&root, clang(), standard, &source), Some(7), "{at}");
+        assert_eq!(code(&root, clang(), &source), Some(7), "{at}");
         if let Some(gcc) = gcc {
-            assert_eq!(code(&root, with_linker(gcc), standard, &source), Some(7), "{at}");
+            assert_eq!(code(&root, with_linker(gcc), &source), Some(7), "{at}");
         }
         if !mode.is_empty() {
             // Not a detection: verify has no answer for the reader, and none
@@ -110,28 +124,52 @@ fn disagree(
             continue;
         }
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}");
-        let image = root.join("image.cpp");
-        let mut vfs = fs::read_to_string(root.join("vfs.json")).unwrap();
-        vfs = vfs.split("\"external-contents\": \"").nth(1).unwrap().to_owned();
-        fs::copy(vfs.split('"').next().unwrap(), &image).unwrap();
+        let image = published(&root);
         assert!(fs::read_to_string(&image).unwrap().contains("using namespace acme"), "{at}");
-        assert_eq!(code(&root, clang(), standard, &image), Some(7), "{at}");
+        assert_eq!(code(&root, clang(), &image), Some(7), "{at}");
         if let Some(gcc) = gcc {
-            assert_eq!(code(&root, with_linker(gcc), standard, &image), Some(by_gcc), "{at}");
+            assert_eq!(code(&root, with_linker(gcc), &image), Some(by_gcc), "{at}");
         }
     }
 }
 
 #[test]
 fn wp584_limit_two_compilers_that_disagree_on_a_constraint() {
-    for standard in ["c++20", "c++23"] {
-        limit("requires", standard, REQUIRES);
-    }
+    limit("requires", REQUIRES);
 }
 
 #[test]
 fn wp584_limit_two_compilers_that_disagree_on_a_deduction() {
-    for standard in ["c++17", "c++20", "c++23"] {
-        limit("decltype", standard, DECLTYPE);
+    limit("decltype", DECLTYPE);
+}
+
+/// WP-622: the image is published, and with GCC the program then gives
+/// another value. The declaration of `hv` moves and its definition stays.
+/// With C linkage they are still one function, but GCC finds no body for it
+/// in a constant expression and drops the overload.
+#[test]
+fn wp584_limit_a_split_constexpr_c_function_gives_another_value_with_gcc() {
+    let main = "#define OPEN namespace legacy
+namespace legacy {
+struct N { int n; };
+template <class T> constexpr int hv(T) { return 9; }
+template <class T> constexpr int look(T t) { return hv(t); }
+}
+#define BOTH(M) OPEN { extern \"C\" constexpr int hv(N); } \\
+  namespace M { extern \"C\" constexpr int hv(N a) { return a.n; } }
+BOTH(legacy)
+template <class T, int V = legacy::look(T{3})> int pick(int) { return 1; }
+template <class T> int pick(...) { return 2; }
+int main() { return pick<legacy::N>(0); }
+";
+    let root = test_root("wp584-compilers-constexpr");
+    let summary = run_with_standard(&root, "40", main, "", &[], &["--judged-control"], STANDARD);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    let programs = [root.join("src/m.cpp"), published(&root)];
+    let clang = programs.each_ref().map(|main| code(&root, oracle::oracle().link(), main));
+    assert_eq!(clang, [Some(1), Some(1)]);
+    if let Some(gcc) = gcc("a split function with C linkage") {
+        let gcc = programs.each_ref().map(|main| code(&root, with_linker(&gcc), main));
+        assert_eq!(gcc, [Some(1), Some(2)]);
     }
 }
