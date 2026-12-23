@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use slip_kiln::ParseOptions;
 use slip_kiln::Unit;
@@ -10,7 +10,8 @@ use slip_kiln::kiln::ast::written_refs::{
 use slip_kiln::kiln::source::ExpansionKind;
 use slip_model::Digest;
 use slip_model::migrate::{
-    FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP, OwnedRefsFact, OwnershipFact, local_unit_key,
+    FACT_KIND_MEMBERS, FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, MembersFact,
+    OwnedRefsFact, OwnershipFact, PrimariesFact, local_unit_key,
 };
 
 use super::SurveyFixture;
@@ -747,5 +748,81 @@ fn wp580_owned_refs_of_a_using_enum_is_the_enumeration() {
             OwnedRefsFact { incomplete: false, units: vec![enumeration] },
             "{file}"
         );
+    }
+}
+
+/// The units that the owned `file` writes in its openings of the root.
+fn written(survey: &SurveyFixture, file: &str) -> Vec<Digest> {
+    let payload = survey.row_payload(0, file, FACT_KIND_MEMBERS).unwrap();
+    let openings = MembersFact::from_bytes(&payload).unwrap().openings;
+    openings.iter().flat_map(|opening| opening.members.iter().map(|m| m.key)).collect()
+}
+
+const FORMS: &str = "#pragma once\n\
+    namespace third {\n\
+    inline int k(int) { return 7; }\n\
+    struct T { int v; };\n\
+    template <int N> struct V { int v = N; };\n\
+    enum class E { a = 7 };\n\
+    }\n\
+    namespace legacy {\n\
+    using third::k; using third::T; using third::V; using enum third::E;\n\
+    namespace al = third;\n\
+    extern \"C\" inline int ck(int) { return 7; }\n\
+    inline int own(int) { return 7; }\n\
+    }\n";
+
+/// WP-625 (`spec/migrate.md` section 2.2, kind 29; C++20): a unit that only
+/// read-only files declare is no unit the file asks to keep. Each of these had
+/// no other row, and the fold took it for an owned unit nothing accounts for.
+#[test]
+fn wp625_owned_refs_lists_no_unit_that_only_a_read_only_file_writes() {
+    let uses = [
+        ("function.h", "inline int u0() { return legacy::k(7); }\n"),
+        ("type.h", "inline int u1() { return legacy::T{7}.v; }\n"),
+        ("template.h", "inline int u2() { return legacy::V<7>{}.v; }\n"),
+        ("enumerator.h", "inline int u3() { return static_cast<int>(legacy::a); }\n"),
+        ("alias.h", "inline int u4() { return legacy::al::k(7); }\n"),
+        ("c_linkage.h", "inline int u5() { return legacy::ck(7); }\n"),
+        ("own.h", "inline int u6() { return legacy::own(7); }\n"),
+        ("several.h", "inline int u7() { using namespace legacy; return k(T{7}.v); }\n"),
+    ];
+    let main: String = uses.iter().map(|(file, _)| format!("#include \"{file}\"\n")).collect();
+    let main = format!("#include \"dep/api.h\"\n{main}");
+    let mut files = vec![("dep/api.h", FORMS), ("main.cpp", main.as_str())];
+    files.extend(uses);
+    let survey = SurveyFixture::build("owned-refs-read-only", &files, &[("main.cpp", &[])], false);
+    for (file, _) in uses {
+        assert_eq!(survey.row_payload(0, file, FACT_KIND_OWNED_REFS), None, "{file}");
+    }
+}
+
+/// WP-625 (`spec/migrate.md` section 2.2, kind 29; C++20): a unit that an owned
+/// file writes too is listed, whichever file comes first.
+#[test]
+fn wp625_owned_refs_lists_a_unit_that_an_owned_file_writes_too() {
+    for (tag, declaration, name) in [
+        ("using", "using third::k;", "k(7)"),
+        ("alias", "namespace al = third;", "al::k(7)"),
+        ("c-linkage", "extern \"C\" int ck(int);", "ck(7)"),
+        ("function", "int own(int);", "own(7)"),
+    ] {
+        let both =
+            format!("#pragma once\n#include \"dep/api.h\"\nnamespace legacy {{ {declaration} }}\n");
+        let user = format!("inline int u() {{ return legacy::{name}; }}\n");
+        let survey = SurveyFixture::build(
+            &format!("owned-refs-both-{tag}"),
+            &[
+                ("dep/api.h", FORMS),
+                ("both.h", &both),
+                ("use.h", &user),
+                ("main.cpp", "#include \"both.h\"\n#include \"use.h\"\n"),
+            ],
+            &[("main.cpp", &[])],
+            false,
+        );
+        let listed = owned_refs(&survey, 0, "use.h");
+        assert_eq!((listed.incomplete, listed.units.len()), (false, 1), "{tag}");
+        assert!(written(&survey, "both.h").contains(&listed.units[0]), "{tag}");
     }
 }

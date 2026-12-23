@@ -37,7 +37,7 @@ pub use blocks::{
     MigrateClaimBuilder, MigratePlan, RootSegment, RootSegments, plan_blocks, plan_unit,
 };
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use slip_digest::query::{Keys, NoKey, NoUnitId};
 use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
@@ -293,7 +293,10 @@ pub fn extract_with_declarations(
             rows.push(odr_uses.into_row());
         }
     }
+    let mut written_units = HashSet::new();
     for (file, fact) in mem_rows {
+        let members = fact.openings.iter().flat_map(|op| op.members.iter().map(|m| m.key));
+        written_units.extend(members.chain(fact.outside.iter().copied()));
         by_file.entry(file).or_default().push(fact.into_row());
     }
     for (file, fact) in pri_rows {
@@ -339,8 +342,9 @@ pub fn extract_with_declarations(
         &mut by_file,
     )?;
     let mut owned_refs_bytes = 0u64;
-    for (file, fact) in survey_owned_refs::collect(unit, &mut keys, &mut ns_cache, &mut file_cache)
-    {
+    let owned_refs =
+        survey_owned_refs::collect(unit, &mut keys, &mut ns_cache, &mut file_cache, &written_units);
+    for (file, fact) in owned_refs {
         let row = fact.into_row();
         owned_refs_bytes = owned_refs_bytes.saturating_add(row.payload.len() as u64);
         by_file.entry(file).or_default().push(row);
