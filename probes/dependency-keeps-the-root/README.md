@@ -63,3 +63,13 @@ function, so there is not even a substitution key. A comparison of the start-up 
 The directive is refused when the dependency opens a namespace below the nominated one anywhere in the program AND more
 than eight members are declared after the directive in the unit: the sample of later members is then cut, and
 `decide` in `crates/slip_reduce/src/directives.rs` takes a cut sample for a possible later stayer.
+
+## Not about dependencies: a standard header at C++20 and C++23
+
+| program | value | right image | published |
+|---|---|---|---|
+| `chrono-only` | 3 | plain | C++17: yes. C++20 and C++23: **nothing** |
+
+One struct moves and `own/a.cpp` includes `<chrono>`. `slip verify` refuses only `r3 unaccounted substitution/no-account
+satisfaction` and `r3 unaccounted substitution/row-unresolved satisfaction`. The cause is not reduced.
+`trait-not-viable-duration` has the same entries at C++23, on top of its own.
