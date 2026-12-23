@@ -1118,9 +1118,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let through = drain_sorted(&mut cx.through, mark_through);
         let route_decls = drain_sorted(&mut cx.route_decls, mark_route);
         let bringers = drain_sorted(&mut cx.bringers, mark_bringers);
-        let definition_only = (outcome.unseen == Some(Cause::RouteMissing) && anchor.is_some())
-            .then(|| self.definition_only(&chain[..=last], start, cx))
-            .flatten();
+        let definition_only = self.definition_only(chain, anchor, outcome.unseen, start, cx);
         Ok(Named {
             classes,
             last,
@@ -1144,16 +1142,20 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// context, of every component up to the anchor. They prove nothing about a
     /// specialization, so the answer is a proposal ([`Row::definition_only`]).
     ///
-    /// `None` when a component has no such record, or one that gives no proposal
+    /// `None` when the name was not refused for a missing route (`unseen`) or has no
+    /// anchor, when a component has no such record, or one that gives no proposal
     /// ([`definition_routes`]), and when the walk ends in no edit.
     fn definition_only(
         &self,
         chain: &[WrittenRefId],
+        anchor: Option<usize>,
+        unseen: Option<Cause>,
         start: Start,
         cx: &mut WalkCx<'_, '_, '_, '_>,
     ) -> Option<Proposal> {
+        let last = anchor.filter(|_| unseen == Some(Cause::RouteMissing))?;
+        let chain = &chain[..=last];
         let marks = (cx.through.len(), cx.route_decls.len(), cx.bringers.len(), cx.applied.len());
-        let last = chain.len() - 1;
         let mut components = Vec::with_capacity(chain.len());
         let mut found_set = None;
         for (i, &id) in chain.iter().enumerate() {
