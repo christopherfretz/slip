@@ -106,6 +106,7 @@ fn verify_shard(verdict: Option<Verdict>, relaxed: Option<Vec<Accepted>>) -> Sha
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        start_up: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,

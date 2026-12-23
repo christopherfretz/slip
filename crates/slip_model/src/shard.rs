@@ -11,6 +11,7 @@ use crate::names::Names;
 use crate::owned_lists::OwnedLists;
 use crate::relaxed::Accepted;
 use crate::spellings::Spellings;
+use crate::start_up::StartUp;
 use crate::token_homes::TokenHomes;
 use crate::token_use::TokenUse;
 use crate::verdict::Verdict;
@@ -170,6 +171,11 @@ pub struct Shard {
     /// Section 52 (critical): content id of all pending ownership opener
     /// evidence for this observer. Only for successful map or verify jobs.
     pub pending_sites: Option<Digest>,
+    /// Section 53 (critical): the variables that this image of the unit
+    /// starts, and in a verify shard what is unproven about them
+    /// (`spec/landed/model/WP-674.md`). Only for status `Ok`. Absent: the
+    /// build that wrote the shard did not record it, so nothing is known.
+    pub start_up: Option<StartUp>,
     /// Section 46: pin sets for each `refuse` claim of `edits`, sorted strictly
     /// ascending by site key (`spec/migrate.md` §8, work package WP-193); only
     /// for phase `Map`, status `Ok`, with `edits` present (`failure` absent),
@@ -219,6 +225,13 @@ pub struct Shard {
     /// by a pass `k > 1` map job (`spec/edits.md` §8, M4; WP-464). Only for
     /// phase `Map`; absent for base `T(0)` map jobs and verify shards.
     pub base_image: Option<Digest>,
+}
+
+impl Shard {
+    /// How many findings of the verdict are of kind `start_up` (section 53).
+    pub fn start_up_findings(&self) -> u64 {
+        self.start_up.as_ref().map_or(0, StartUp::findings)
+    }
 }
 
 /// Section 65 (`made_by`) of a map shard: the producer's half of the round-0 reuse key

@@ -309,6 +309,7 @@ fn map_shard(
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        start_up: None,
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,

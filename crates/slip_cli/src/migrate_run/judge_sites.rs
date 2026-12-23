@@ -1091,6 +1091,7 @@ mod tests {
                 "verify.findings.derived_only_pre",
                 "verify.findings.indeterminate",
                 "verify.findings.removed",
+                "verify.findings.start_up",
             ]
             .into_iter()
             .map(|name| Counter { name: name.into(), value: 0 })
@@ -1140,6 +1141,7 @@ mod tests {
             owned_lists: None,
             ownership_pending: None,
             pending_sites: None,
+            start_up: None,
             pins: None,
             cmdline_skipped: None,
             token_homes: None,

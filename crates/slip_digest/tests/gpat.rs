@@ -657,6 +657,7 @@ fn fold_results(
             "verify.findings.derived_indeterminate",
             "verify.findings.derived_only_pre",
             "verify.findings.derived_only_post",
+            "verify.findings.start_up",
         ]
         .iter()
         .map(|&name| Counter { name: name.to_owned(), value: 0 })
@@ -716,6 +717,7 @@ fn fold_results(
             owned_lists: None,
             ownership_pending: None,
             pending_sites: None,
+            start_up: None,
             pins: None,
             cmdline_skipped: None,
             read_only_cuts: None,

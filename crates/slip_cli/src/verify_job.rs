@@ -594,7 +594,7 @@ fn compare_live(
             (post.unstable, post.panicked) = locate::unplaced(pre_side.as_ref(), &post_side);
             sides = (pre_side, Some(post_side));
         } else {
-            post.by_kind = [0; 8];
+            post.by_kind = [0; 9];
             post.outcome = None;
             post.not_waived.clear();
             post.finding_causes.clear();
@@ -1640,7 +1640,7 @@ struct Post {
     /// `verify.reparsed`.
     reparsed: u64,
     /// The findings of each kind, by [`kind_index`].
-    by_kind: [u64; 8],
+    by_kind: [u64; 9],
     /// `verify.derived.operands_one_sided` (§4 step 3, WP-156 fix round
     /// 5), present only when not 0.
     operands_one_sided: u64,
@@ -1878,7 +1878,7 @@ fn verdict_counters(
     v: &Verdict,
     differing: u64,
     reparsed: u64,
-    by_kind: &[u64; 8],
+    by_kind: &[u64; 9],
 ) -> Vec<Counter> {
     let by_name = [
         ("verify.groups.differing", differing),
@@ -1929,7 +1929,7 @@ impl Post {
             digests: output.digests,
             differing: 0,
             reparsed: 0,
-            by_kind: [0; 8],
+            by_kind: [0; 9],
             operands_one_sided: 0,
             names: Names {
                 units: output
@@ -2094,7 +2094,7 @@ impl Post {
     }
 }
 
-fn extend_finding_counters(counters: &mut Vec<Counter>, by_kind: [u64; 8]) {
+fn extend_finding_counters(counters: &mut Vec<Counter>, by_kind: [u64; 9]) {
     counters.extend(
         KINDS
             .iter()
@@ -2724,8 +2724,8 @@ fn guard_rb(image: &Image, declares: &[slip_digest::Declares]) -> Option<String>
     })
 }
 
-/// The eight kinds, in the order of `by_kind`, with their counter word.
-const KINDS: [(FindingKind, &str); 8] = [
+/// Every kind, in the order of `by_kind`, with their counter word.
+const KINDS: [(FindingKind, &str); 9] = [
     (FindingKind::Changed, "changed"),
     (FindingKind::Removed, "removed"),
     (FindingKind::Added, "added"),
@@ -2734,6 +2734,7 @@ const KINDS: [(FindingKind, &str); 8] = [
     (FindingKind::DerivedIndeterminate, "derived_indeterminate"),
     (FindingKind::DerivedOnlyPre, "derived_only_pre"),
     (FindingKind::DerivedOnlyPost, "derived_only_post"),
+    (FindingKind::StartUp, "start_up"),
 ];
 
 fn kind_index(kind: FindingKind) -> usize {

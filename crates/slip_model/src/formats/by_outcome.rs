@@ -2,7 +2,8 @@
 //! `spec/verify.md` §4 step 5, §7.1; work package WP-342).
 //!
 //! ```text
-//! ByOutcome := keys:           uv               the waived keys, the verdict's total; not 0
+//! ByOutcome := keys:           uv               the waived keys: the verdict's total less its
+//!                                               start_up findings (section 53); not 0
 //!              waived:         list<Waived>     not empty, strictly ascending by (cause, kind)
 //!              templates:      list<Template>   0 to 16, by keys descending then name; names unique
 //!              templates_more: uv               0 unless templates has 16
@@ -58,7 +59,8 @@ impl Loc {
 }
 
 /// The first violation, in order: phase `verify`; status `ok`; a verdict
-/// `mismatch` whose `total` is `keys`; `keys` not 0; `waived` not empty,
+/// `mismatch` whose `total` is `keys` and the `start_up` findings (section
+/// 53), which nothing waives; `keys` not 0; `waived` not empty,
 /// each string 1 to 4096 bytes, `keys` 1 to the section's, strictly
 /// ascending by `(cause, kind)`; `templates` 0 to 16 (empty only when
 /// all keys are cleared nominations), each name at most
@@ -69,6 +71,7 @@ pub(super) fn violation(
     phase: Phase,
     status: Status,
     verdict: Option<&Verdict>,
+    start_up: u64,
 ) -> Option<(Loc, &'static str)> {
     if phase != Phase::Verify {
         return Some((Loc::Section, "a by_outcome section in a shard whose phase is not verify"));
@@ -78,8 +81,11 @@ pub(super) fn violation(
     }
     match verdict {
         Some(v) if v.kind == VerdictKind::Mismatch => {
-            if v.total != b.keys {
-                return Some((Loc::Keys, "keys is not the verdict's total"));
+            if b.keys.checked_add(start_up) != Some(v.total) {
+                return Some((
+                    Loc::Keys,
+                    "keys is not the verdict's total less its start_up findings",
+                ));
             }
         }
         _ => return Some((Loc::Section, "a by_outcome section without a mismatch verdict")),

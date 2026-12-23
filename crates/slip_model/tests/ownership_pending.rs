@@ -41,6 +41,7 @@ fn verify_shard(ownership_pending: Option<Pending>) -> Shard {
         owned_lists: None,
         ownership_pending,
         pending_sites: None,
+        start_up: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,

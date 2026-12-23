@@ -35,13 +35,18 @@ pub enum FindingKind {
     DerivedOnlyPre = 6,
     /// A derived unit marked emitted unreferenced in the post-image only.
     DerivedOnlyPost = 7,
+    /// A variable whose start-up is not proven the same
+    /// (`spec/landed/verify/WP-674.md`; section 53 has the reason). No unit
+    /// differs.
+    StartUp = 8,
 }
 
 impl FindingKind {
     /// The place of the kind in the order of findings (`spec/verify.md` §6):
     /// `changed` 0, `removed` 1, `added` 2, `derived_changed` 3,
-    /// `derived_only_pre` 4, `derived_only_post` 5, `indeterminate` 6,
-    /// `derived_indeterminate` 7. Not the kind's number in the format.
+    /// `derived_only_pre` 4, `derived_only_post` 5, `start_up` 6,
+    /// `indeterminate` 7, `derived_indeterminate` 8. Not
+    /// the kind's number in the format.
     pub fn rank(self) -> u8 {
         match self {
             FindingKind::Changed => 0,
@@ -50,8 +55,9 @@ impl FindingKind {
             FindingKind::DerivedChanged => 3,
             FindingKind::DerivedOnlyPre => 4,
             FindingKind::DerivedOnlyPost => 5,
-            FindingKind::Indeterminate => 6,
-            FindingKind::DerivedIndeterminate => 7,
+            FindingKind::StartUp => 6,
+            FindingKind::Indeterminate => 7,
+            FindingKind::DerivedIndeterminate => 8,
         }
     }
 }
@@ -137,7 +143,8 @@ pub struct Verdict {
 /// `verified`, never part of it: the verdict stays `mismatch`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ByOutcome {
-    /// The waived keys: every finding of the verdict, so `Verdict::total`.
+    /// The waived keys: every finding of the verdict but the `start_up` ones,
+    /// which nothing waives here (section 53 counts them).
     pub keys: u64,
     /// The waived keys by cause and Kiln key kind: a key counts once
     /// under each of its causes. Strictly ascending by `(cause, kind)`.

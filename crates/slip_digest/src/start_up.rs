@@ -18,13 +18,14 @@ use slip_kiln::kiln::ast::static_init::{StaticDestruction, StaticInit};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::{Ast, DeclId};
 use slip_kiln::start_list::{StartList, VariableStart};
-use slip_model::Digest;
 use slip_model::hash::tagged_digest;
 use slip_model::keys::RuleTable;
+use slip_model::start_up::{StartInit, StartVar, Starts};
 use slip_model::wire::{Decoder, Encoder, Error, ErrorKind};
+use slip_model::{Digest, Phase};
 
 use crate::query::Keys;
-use crate::{Input, ReadOnly, display_name};
+use crate::{Input, ReadOnly, WalkInputs, display_name};
 
 /// How a variable gets its value. In the order of how much runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -92,6 +93,30 @@ impl StartUp {
 
     fn order_sensitive(&self) -> bool {
         self.starts_instantiated() && self.starts.len() >= 2
+    }
+
+    /// The rows of section 53 of a shard of `phase`
+    /// (`spec/landed/model/WP-674.md`). A map shard has no key under a rule.
+    pub fn section(self, phase: Phase) -> Starts {
+        let rows = |list: Vec<Variable>| {
+            let mut out: Vec<StartVar> = list
+                .into_iter()
+                .map(|v| StartVar {
+                    key: v.keys.map(|k| k[0]),
+                    mapped: v.keys.map(|k| k[1]).filter(|_| phase == Phase::Verify),
+                    name: v.name,
+                    instantiated: v.instantiated,
+                    init: match v.init {
+                        Init::Constant => StartInit::Constant,
+                        Init::Early => StartInit::Early,
+                        Init::Runs => StartInit::Runs,
+                    },
+                })
+                .collect();
+            out.sort_unstable();
+            out
+        };
+        Starts { starts: rows(self.starts), locals: rows(self.locals), why: None }
     }
 
     pub fn encode(&self, e: &mut Encoder) {
@@ -202,7 +227,14 @@ fn matched<'a>(
 /// (`slip_kiln::ParseOptions::start_up`): there is no answer.
 pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> {
     let list = StartList::recorded(input.ast).map_err(|e| e.to_string())?;
-    Table::of(input, rule).join(&list)
+    let rules = WalkInputs {
+        rules: rule,
+        read_only: ReadOnly::NO_FILE,
+        existing: &[],
+        existing_local: &[],
+        existing_openings: &[],
+    };
+    Table::of(input, Some(&rules)).join(&list)
 }
 
 /// Every variable of a unit, with all that the tree says of it and the list
@@ -236,11 +268,16 @@ enum Holds {
 }
 
 impl Table {
-    /// Reads the variables of `input`. `rule` is the run's rename.
-    pub fn of(input: &Input<'_>, rule: &RuleTable) -> Table {
+    /// Reads the variables of `input`. `rules` are what the walk of the unit
+    /// computes its keys under; without them the second key of a variable is
+    /// its first.
+    pub fn of(input: &Input<'_>, rules: Option<&WalkInputs<'_>>) -> Table {
         let ast = input.ast;
         let mut raw = Keys::new(input);
-        let mut mapped = Keys::with_rules(input, rule, ReadOnly::NO_FILE, &[], &[], &[]);
+        let mut mapped = rules.map(|r| {
+            let (local, openings) = (r.existing_local, r.existing_openings);
+            Keys::with_rules(input, r.rules, r.read_only, r.existing, local, openings)
+        });
         let mut out = Table::default();
         let mut entity_of: HashMap<DeclId, usize> = HashMap::new();
         let mut nth: HashMap<(DeclId, String), u64> = HashMap::new();
@@ -271,7 +308,8 @@ impl Table {
                 Entity {
                     name: format!("{}::{short}", display_name(ast, holder)),
                     instantiated: origin(ast, d) != Origin::Ordinary,
-                    keys: key(&mut raw).and_then(|a| Some([a, key(&mut mapped)?])),
+                    keys: key(&mut raw)
+                        .and_then(|a| Some([a, mapped.as_mut().map_or(Some(a), key)?])),
                     holds: Holds::Function,
                 }
             } else {
@@ -288,7 +326,10 @@ impl Table {
                 Entity {
                     name: display_name(ast, d),
                     instantiated,
-                    keys: raw.key_id(d).and_then(|a| Ok([a, mapped.key_id(d)?])).ok(),
+                    keys: raw.key_id(d).ok().and_then(|a| {
+                        let mapped = mapped.as_mut().map(|m| m.key_id(d));
+                        Some([a, mapped.unwrap_or(Ok(a)).ok()?])
+                    }),
                     holds: Holds::Unit { defined, counts },
                 }
             };

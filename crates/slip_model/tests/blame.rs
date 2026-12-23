@@ -97,6 +97,7 @@ fn verify_shard(blame: Option<Blame>) -> Shard {
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        start_up: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,

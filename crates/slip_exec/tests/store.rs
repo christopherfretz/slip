@@ -96,6 +96,7 @@ fn shard(observer: Digest, phase: Phase, round: u64) -> Shard {
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        start_up: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,

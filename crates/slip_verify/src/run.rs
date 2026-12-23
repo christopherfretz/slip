@@ -160,7 +160,7 @@ impl State {
 }
 
 /// The counters of §7.2 by kind, in the order of `FindingKind`'s numbers.
-const BY_KIND: [(FindingKind, &str); 8] = [
+const BY_KIND: [(FindingKind, &str); 9] = [
     (FindingKind::Changed, "verify.findings.changed"),
     (FindingKind::Removed, "verify.findings.removed"),
     (FindingKind::Added, "verify.findings.added"),
@@ -169,6 +169,7 @@ const BY_KIND: [(FindingKind, &str); 8] = [
     (FindingKind::DerivedIndeterminate, "verify.findings.derived_indeterminate"),
     (FindingKind::DerivedOnlyPre, "verify.findings.derived_only_pre"),
     (FindingKind::DerivedOnlyPost, "verify.findings.derived_only_post"),
+    (FindingKind::StartUp, "verify.findings.start_up"),
 ];
 
 /// The number of a finding kind in the format, as an index of [`BY_KIND`].
@@ -182,6 +183,7 @@ fn kind_index(kind: FindingKind) -> usize {
         FindingKind::DerivedIndeterminate => 5,
         FindingKind::DerivedOnlyPre => 6,
         FindingKind::DerivedOnlyPost => 7,
+        FindingKind::StartUp => 8,
     }
 }
 
@@ -196,6 +198,7 @@ pub(crate) fn kind_name(kind: FindingKind) -> &'static str {
         FindingKind::DerivedIndeterminate => "derived_indeterminate",
         FindingKind::DerivedOnlyPre => "derived_only_pre",
         FindingKind::DerivedOnlyPost => "derived_only_post",
+        FindingKind::StartUp => "start_up",
     }
 }
 
@@ -285,12 +288,12 @@ fn counter(shard: &Shard, name: &str) -> Option<u64> {
 }
 
 /// The counts of the verdict's findings by kind (§7.2), checked against the
-/// verdict: `Err` (the reason, WP-114) if one of the eight is missing, if
+/// verdict: `Err` (the reason, WP-114) if one of the nine is missing, if
 /// they do not add up to `total`, if `verify.findings` is missing or is
 /// not `total` (the job writes it with every verdict, §7.2), or if the
 /// verdict lists more findings of a kind than its counter says.
-fn counts_by_kind(shard: &Shard, verdict: &Verdict) -> Result<[u64; 8], String> {
-    let mut counts = [0u64; 8];
+fn counts_by_kind(shard: &Shard, verdict: &Verdict) -> Result<[u64; 9], String> {
+    let mut counts = [0u64; 9];
     for (i, (_, name)) in BY_KIND.iter().enumerate() {
         counts[i] =
             counter(shard, name).ok_or_else(|| format!("the shard has no counter {name}"))?;
@@ -312,11 +315,11 @@ fn counts_by_kind(shard: &Shard, verdict: &Verdict) -> Result<[u64; 8], String> 
             verdict.total
         ));
     }
-    let mut listed = [0u64; 8];
+    let mut listed = [0u64; 9];
     for f in &verdict.findings {
         listed[kind_index(f.kind)] += 1;
     }
-    if let Some(i) = (0..8).find(|&i| listed[i] > counts[i]) {
+    if let Some(i) = (0..9).find(|&i| listed[i] > counts[i]) {
         return Err(format!(
             "the shard's verdict lists {} findings of kind {}, its counter {}",
             listed[i],
@@ -345,7 +348,7 @@ fn rowless(shard: &Shard, rule: u64) -> u64 {
 /// The `changed`, `removed` and `added` findings of a verdict: units of
 /// the program itself, not derived and not indeterminate (WP-250's
 /// publication gate).
-fn direct_findings(counts: &[u64; 8]) -> u64 {
+fn direct_findings(counts: &[u64; 9]) -> u64 {
     [FindingKind::Changed, FindingKind::Removed, FindingKind::Added]
         .into_iter()
         .map(|kind| counts[kind_index(kind)])
@@ -374,7 +377,7 @@ fn direct_kind(kind: FindingKind) -> bool {
 /// let a surplus of one source hide a finding that no rule covers. Only
 /// the uncapped counters cover findings beyond the verdict's limit.
 fn waiver_counts_agree(
-    counts: &[u64; 8],
+    counts: &[u64; 9],
     defaults: u64,
     sites: u64,
     pairs: u64,
@@ -401,7 +404,7 @@ fn waived_total(indeterminate: u64, sites: u64, pairs: u64) -> Option<u64> {
 /// count. Without the section there is no waived count, though Rule S may
 /// still have accepted sites. The decoder checks section 49 against the
 /// mismatch verdict and its total.
-fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Result<(), String> {
+fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 9]) -> Result<(), String> {
     let waived = counter(shard, "verify.outcome.waived");
     let Some(b) = &shard.by_outcome else {
         return match waived {
@@ -418,7 +421,11 @@ fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Res
         .find(|w| w.cause == crate::outcome::DEFAULT_PENDING && w.kind == "default_argument")
         .map_or(0, |w| w.keys);
     let sites = counter(shard, SITES_ACCEPTED_COUNTER).unwrap_or(0);
-    if !waiver_counts_agree(counts, defaults, sites, pairs, verdict.total) {
+    // The tier waives keys whose causes are known. A start-up finding is
+    // none of them (`spec/landed/verify/WP-674.md`), and `counts_by_kind`
+    // made sure that the total has it.
+    let compared = verdict.total - counts[kind_index(FindingKind::StartUp)];
+    if !waiver_counts_agree(counts, defaults, sites, pairs, compared) {
         return Err("the shard's by_outcome section disagrees with its findings by kind".into());
     }
     if pairs > 0 {
@@ -482,7 +489,7 @@ struct Judged<'s> {
     state: State,
     /// For `Verified`, `Mismatch` and `Unverifiable`: the verdict and its
     /// counts by kind.
-    verdict: Option<(&'s Verdict, [u64; 8])>,
+    verdict: Option<(&'s Verdict, [u64; 9])>,
     /// For a `Failed` shard the table refused (not one of status `failed`,
     /// whose own message stands): why (§7.1, WP-114).
     reason: Option<String>,
@@ -829,7 +836,7 @@ struct NotVerified {
     independent: Option<(State, String)>,
     /// A `mismatch`'s findings by kind, in the order of [`BY_KIND`]
     /// (`spec/verify.md` §7.4, WP-284).
-    kinds: [u64; 8],
+    kinds: [u64; 9],
     /// A `mismatch`'s strict findings from notes (`--strict-names`,
     /// `--strict-strings`).
     notes: u64,
@@ -1956,7 +1963,7 @@ impl Report {
                 classes: Vec::new(),
                 overlay_read: None,
                 independent: None,
-                kinds: [0; 8],
+                kinds: [0; 9],
                 notes: 0,
                 tier_refused: None,
             },
@@ -2626,7 +2633,7 @@ impl Report {
         }
         let (mut findings, mut indeterminate, mut listed) = (0, 0, 0);
         let (mut direct, mut nominations, mut nominations_clear) = (0, 0, 0);
-        let (mut kinds, mut tier_refused) = ([0; 8], None);
+        let (mut kinds, mut tier_refused) = ([0; 9], None);
         let (mut consequence, mut consequence_only) = (0, false);
         let mut not_waived = Vec::new();
         let mut classes = Vec::new();
@@ -2816,7 +2823,7 @@ impl Report {
                 classes: Vec::new(),
                 overlay_read,
                 independent: None,
-                kinds: [0; 8],
+                kinds: [0; 9],
                 notes: 0,
                 tier_refused: None,
             },
@@ -6127,7 +6134,7 @@ mod tests {
 
     // Counts by kind already rejects an impossible sum over all eight
     // kinds. Exercise each independent tier check directly as well.
-    fn waiver_counts(defaults: u64, sites: u64, derived: u64) -> [u64; 8] {
+    fn waiver_counts(defaults: u64, sites: u64, derived: u64) -> [u64; 9] {
         [0, 0, 0, defaults, sites, derived, 0, 0]
     }
 

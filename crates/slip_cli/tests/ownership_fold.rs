@@ -856,6 +856,7 @@ fn synthetic_shard_with(
         "verify.findings.derived_only_pre",
         "verify.findings.indeterminate",
         "verify.findings.removed",
+        "verify.findings.start_up",
     ]
     .into_iter()
     .map(|name| Counter { name: name.to_owned(), value: 0 })
@@ -916,6 +917,7 @@ fn synthetic_shard_with(
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        start_up: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,

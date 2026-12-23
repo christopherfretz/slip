@@ -7649,6 +7649,7 @@ fn wp480_empty_shard(observer: Digest, phase: Phase, round: u64) -> slip_model::
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        start_up: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -7758,6 +7759,7 @@ fn install_tool_judge_verify_artifacts(
             ("verify.findings.derived_only_pre", 0),
             ("verify.findings.indeterminate", 0),
             ("verify.findings.removed", 0),
+            ("verify.findings.start_up", 0),
         ]
         .into_iter()
         .map(|(name, value)| slip_model::Counter { name: name.to_owned(), value })

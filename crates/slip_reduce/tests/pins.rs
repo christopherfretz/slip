@@ -122,6 +122,7 @@ fn make_shard(
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        start_up: None,
         pins,
         cmdline_skipped: None,
         read_only_cuts: None,

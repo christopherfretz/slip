@@ -40,11 +40,12 @@ impl Enumeration for FindingKind {
         (FindingKind::DerivedIndeterminate, 5, "derived_indeterminate"),
         (FindingKind::DerivedOnlyPre, 6, "derived_only_pre"),
         (FindingKind::DerivedOnlyPost, 7, "derived_only_post"),
+        (FindingKind::StartUp, 8, "start_up"),
     ];
     const UNLISTED: &'static str = "unlisted FindingKind value";
     const EXPECTED: &'static str = "expected one of \"changed\", \"removed\", \"added\", \
          \"indeterminate\", \"derived_changed\", \"derived_indeterminate\", \
-         \"derived_only_pre\", \"derived_only_post\"";
+         \"derived_only_pre\", \"derived_only_post\", \"start_up\"";
 }
 
 // ---------------------------------------------------------------------------
@@ -236,6 +237,9 @@ pub(super) fn violation(v: &Verdict, cx: Context) -> Option<(Loc, &'static str)>
         }
         if f.kind == FindingKind::Removed && f.post.is_some() {
             return Some((Loc::FindingPost(i), "a removed finding has a post digest"));
+        }
+        if f.kind == FindingKind::StartUp && (f.pre.is_some() || f.post.is_some()) {
+            return Some((Loc::Finding(i), "a start_up finding has a unit's digest"));
         }
         if f.kind == FindingKind::DerivedOnlyPost && f.pre.is_some() {
             return Some((Loc::FindingPre(i), "a derived_only_post finding has a pre digest"));

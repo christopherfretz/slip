@@ -35,6 +35,7 @@ pub mod result;
 mod run;
 mod shard;
 pub mod spellings;
+pub mod start_up;
 pub mod text_escape;
 pub mod token_homes;
 pub mod token_use;
@@ -64,6 +65,7 @@ pub use shard::{
     Shard, Status,
 };
 pub use spellings::Spellings;
+pub use start_up::StartUp;
 pub use token_homes::{EntryHomes, TokenHomes};
 pub use token_use::TokenUse;
 pub use transform::Transform;

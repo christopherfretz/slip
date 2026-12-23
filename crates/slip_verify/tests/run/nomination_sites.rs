@@ -224,7 +224,7 @@ fn get(shard: &Shard, name: &str) -> u64 {
 /// count of each kind can tell. The two kinds Rule S admits share a source.
 #[test]
 fn wp492_joint_sources_never_lend_a_finding_to_each_other() {
-    const KINDS: [&str; 8] = [
+    const KINDS: [&str; 9] = [
         "changed",
         "removed",
         "added",
@@ -233,6 +233,7 @@ fn wp492_joint_sources_never_lend_a_finding_to_each_other() {
         "derived_indeterminate",
         "derived_only_pre",
         "derived_only_post",
+        "start_up",
     ];
     let mut shard = joint(&JOINT);
     assert_eq!(state(Some(&shard), MAP_OK), State::Mismatch);
@@ -256,7 +257,7 @@ fn wp492_joint_sources_never_lend_a_finding_to_each_other() {
             }
         }
     }
-    assert_eq!(refused, 6 * 7 - 2);
+    assert_eq!(refused, 6 * 8 - 2);
 }
 
 /// The same from the other side: the counts of findings stay, and one

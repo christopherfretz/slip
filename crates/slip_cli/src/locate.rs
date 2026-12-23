@@ -502,6 +502,7 @@ fn place(f: &Finding, key: &Digest, pre: Option<&Side>, post: &Side) -> Option<W
             };
             Some(Where { pre: side(pre)?, post: side(Some(post))? })
         }
+        FindingKind::StartUp => None,
     }
 }
 

@@ -51,16 +51,16 @@ pub const fn map_of(status: Status) -> MapShard {
 pub const MAP_OK: Option<MapShard> = Some(map_of(Status::Ok));
 
 /// The six counters of `spec/verify.md` §7.2 by kind before WP-155,
-/// the two it added zero, and `verify.findings`, sorted.
+/// the later ones zero, and `verify.findings`, sorted.
 pub fn counters(by_kind: [u64; 6]) -> Vec<Counter> {
-    let mut all = [0; 8];
+    let mut all = [0; 9];
     all[..6].copy_from_slice(&by_kind);
     counters_all(all)
 }
 
-/// The eight counters of §7.2 by kind (WP-155 added `derived_only_pre`
-/// and `derived_only_post`, last), and `verify.findings`, sorted.
-pub fn counters_all(by_kind: [u64; 8]) -> Vec<Counter> {
+/// The nine counters of §7.2 by kind (WP-155 added `derived_only_pre` and
+/// `derived_only_post`, WP-674 `start_up`), and `verify.findings`, sorted.
+pub fn counters_all(by_kind: [u64; 9]) -> Vec<Counter> {
     let names = [
         "verify.findings.changed",
         "verify.findings.removed",
@@ -70,6 +70,7 @@ pub fn counters_all(by_kind: [u64; 8]) -> Vec<Counter> {
         "verify.findings.derived_indeterminate",
         "verify.findings.derived_only_pre",
         "verify.findings.derived_only_post",
+        "verify.findings.start_up",
     ];
     let mut v: Vec<Counter> = names
         .iter()
@@ -266,6 +267,7 @@ impl Run {
             owned_lists: None,
             ownership_pending: None,
             pending_sites: None,
+            start_up: None,
             pins: None,
             cmdline_skipped: None,
             read_only_cuts: None,

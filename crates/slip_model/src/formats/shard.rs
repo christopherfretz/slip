@@ -18,7 +18,7 @@ use super::{
     cmdline_skipped, consulted, digests, edits, existing_use, facts, found, insertions, made_by,
     names, negatives, one_sided_derived, open, owned_lists, ownership, ownership_pending, pins,
     read_container, read_only_cuts, rebuilt_use, relaxed, render_container, seal, spellings,
-    token_homes, token_use, verdict, watched,
+    start_up, token_homes, token_use, verdict, watched,
 };
 
 const HEADER: u64 = 1;
@@ -62,6 +62,7 @@ const INCOMPLETE: u64 = spellings::INCOMPLETE_ID;
 const BASE_IMAGE: u64 = 51;
 /// Content id of the observer's pending ownership evidence (WP-477).
 const PENDING_SITES: u64 = 52;
+const START_UP: u64 = start_up::ID;
 
 use super::MESSAGE_MAX;
 
@@ -97,6 +98,7 @@ enum Loc {
     Relaxed(relaxed::Loc),
     OwnedLists(owned_lists::Loc),
     PendingSites,
+    StartUp(start_up::Loc),
     OwnershipPending(ownership_pending::Loc),
     Pins(pins::Loc),
     /// A migration shard (`consulted` present) with a `refuse` claim in `edits`
@@ -141,6 +143,7 @@ impl Loc {
             Loc::Relaxed(l) => l.path(),
             Loc::OwnedLists(l) => l.path(),
             Loc::PendingSites => "sections.pending_sites".to_owned(),
+            Loc::StartUp(l) => l.path(),
             Loc::OwnershipPending(l) => l.path(),
             Loc::Pins(l) => l.path(),
             Loc::NoPins => "sections.pins".to_owned(),
@@ -332,7 +335,8 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     }
     // `by_outcome`, id 49 (WP-342).
     if let Some(b) = &s.by_outcome
-        && let Some((l, what)) = by_outcome::violation(b, phase, status, s.verdict.as_ref())
+        && let Some((l, what)) =
+            by_outcome::violation(b, phase, status, s.verdict.as_ref(), s.start_up_findings())
     {
         return Some((Loc::ByOutcome(l), what));
     }
@@ -377,6 +381,18 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
         return Some((
             Loc::PendingSites,
             "a pending_sites section in a shard whose status is not ok",
+        ));
+    }
+    // `start_up`, id 53 (critical; WP-674).
+    if let Some(x) = &s.start_up
+        && let Some((l, what)) = start_up::violation(x, phase, status, s.verdict.as_ref())
+    {
+        return Some((Loc::StartUp(l), what));
+    }
+    if let Some(i) = start_up::unexplained(s.start_up.as_ref(), s.verdict.as_ref()) {
+        return Some((
+            Loc::Verdict(verdict::Loc::Finding(i)),
+            "a start_up finding and no reason in a start_up section",
         ));
     }
     // `read_only_cuts`, id 64 (ignorable): last.
@@ -505,6 +521,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
                 e.digest(d);
             }),
         ),
+        (START_UP, section(s.start_up.as_ref(), start_up::encode)),
         (READ_ONLY_CUTS, section(s.read_only_cuts.as_ref(), read_only_cuts::encode)),
         (MADE_BY, section(s.made_by.as_ref(), made_by::encode)),
         (CAUSES, section(s.causes.as_ref(), causes::encode)),
@@ -572,6 +589,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             INCOMPLETE,
             BASE_IMAGE,
             PENDING_SITES,
+            START_UP,
             READ_ONLY_CUTS,
             MADE_BY,
             CAUSES,
@@ -617,6 +635,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         incomplete_sec,
         base_image_sec,
         pending_sites_sec,
+        start_up_sec,
         read_only_cuts,
         made_by,
         causes_sec,
@@ -860,6 +879,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(id), at)
         }
     };
+    let (start_up, start_up_at) = match start_up_sec {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = start_up::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
     let (ownership_pending, ownership_pending_at) = match ownership_pending {
         None => (None, None),
         Some(mut d) => {
@@ -982,6 +1009,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         owned_lists,
         ownership_pending,
         pending_sites,
+        start_up,
         pins,
         cmdline_skipped,
         read_only_cuts,
@@ -1078,6 +1106,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 |o| o.of(l),
             ),
             Loc::PendingSites => pending_sites_at,
+            Loc::StartUp(l) => start_up_at
+                .as_ref()
+                .map_or_else(|| unreachable!("a start_up violation without start_up"), |o| o.of(l)),
             Loc::OwnershipPending(l) => ownership_pending_at.as_ref().map_or_else(
                 || unreachable!("an ownership_pending violation without ownership_pending"),
                 |o| o.of(l),
@@ -1124,7 +1155,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 38] = [
+const SECTION_NAMES: [SectionName; 39] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -1157,6 +1188,7 @@ const SECTION_NAMES: [SectionName; 38] = [
     SectionName { id: INCOMPLETE, name: "incomplete", required: false },
     SectionName { id: BASE_IMAGE, name: "base_image", required: false },
     SectionName { id: PENDING_SITES, name: "pending_sites", required: false },
+    SectionName { id: START_UP, name: "start_up", required: false },
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
     SectionName { id: MADE_BY, name: "made_by", required: false },
     SectionName { id: CAUSES, name: "causes", required: false },
@@ -1284,6 +1316,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(id) = &s.pending_sites {
         sections.push(("pending_sites", json_digest(id)));
     }
+    if let Some(x) = &s.start_up {
+        sections.push(("start_up", start_up::render(x)));
+    }
     if let Some(x) = &s.read_only_cuts {
         sections.push(("read_only_cuts", read_only_cuts::render(x)));
     }
@@ -1345,6 +1380,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         incomplete_sec,
         base_image_sec,
         pending_sites_sec,
+        start_up_sec,
         read_only_cuts,
         made_by,
         causes_sec,
@@ -1443,6 +1479,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         owned_lists.map(|v| owned_lists::read(v, &sections.key("owned_lists"))).transpose()?;
     let pending_sites =
         pending_sites_sec.map(|v| read_digest(v, &sections.key("pending_sites"))).transpose()?;
+    let start_up =
+        start_up_sec.map(|v| start_up::read(v, &sections.key("start_up"))).transpose()?;
     let ownership_pending = ownership_pending
         .map(|v| ownership_pending::read(v, &sections.key("ownership_pending")))
         .transpose()?;
@@ -1503,6 +1541,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         owned_lists,
         ownership_pending,
         pending_sites,
+        start_up,
         pins,
         cmdline_skipped,
         read_only_cuts,

@@ -57,7 +57,7 @@ const BOUND: Duration = Duration::from_mins(3);
 const INDETERMINATE: [&str; 2] = ["indeterminate", "derived_indeterminate"];
 
 /// The kinds a `mismatch <kind> <entity>` line may name.
-const KINDS: [&str; 8] = [
+const KINDS: [&str; 9] = [
     "changed",
     "removed",
     "added",
@@ -66,6 +66,7 @@ const KINDS: [&str; 8] = [
     "derived_indeterminate",
     "derived_only_pre",
     "derived_only_post",
+    "start_up",
 ];
 
 /// How a line with ` @ <file>:<line>` is met (`spec/pitfalls.md` §1 "Places").
