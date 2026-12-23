@@ -95,6 +95,303 @@ fn wp218_certifies_a_stringized_argument_in_the_exact_split() {
     );
 }
 
+/// How each shape of WP-585 calls the function that takes the literal.
+const WP585_SHAPES: [&str; 6] =
+    ["plain", "local", "if_init", "call_operator", "template_operator", "static_member"];
+
+/// A use of the literal: its number, its call shape and what it reads.
+type Wp585Use<'a> = (usize, &'a str, &'a str);
+
+/// Every call shape with each of `kinds`.
+fn wp585_uses<'a>(kinds: &[&'a str]) -> Vec<Wp585Use<'a>> {
+    let pairs = WP585_SHAPES.iter().flat_map(|shape| kinds.iter().map(move |kind| (*shape, *kind)));
+    pairs.enumerate().map(|(n, (shape, kind))| (n, shape, kind)).collect()
+}
+
+/// One function per use, named `<shape>_<kind>`. Each calls a function that
+/// takes `#e`, with names of its own to move, and returns 0 for the source as
+/// it stands. `entry` returns their sum. The second text is the source with
+/// every argument respelled by hand.
+fn wp585_program(cases: &[Wp585Use<'_>], entry: &str) -> (String, String) {
+    let (mut types, mut calls, mut body, mut uses) =
+        (String::new(), String::new(), String::new(), Vec::new());
+    for &(n, shape, kind) in cases {
+        // One letter each, so every literal has the length `sizeof` 15.
+        let lower = char::from(b'a' + u8::try_from(n).unwrap());
+        let upper = lower.to_ascii_uppercase();
+        write!(types, "struct {upper} {{}}; ").unwrap();
+        write!(calls, "int {lower}({upper}) {{ return 1; }} ").unwrap();
+        let class = !matches!(shape, "plain" | "local" | "if_init");
+        let (value, more) = if matches!(shape, "template_operator" | "static_member") {
+            ("T", "class T")
+        } else {
+            ("int", "")
+        };
+        // `more`: the bound that the function deduces; `rank`: a last parameter.
+        let function = |literal: &str, rank: &str, result: &str, bound: &str| {
+            let list: Vec<_> = [more, bound].into_iter().filter(|p| !p.is_empty()).collect();
+            let template = if list.is_empty() {
+                String::new()
+            } else {
+                format!("template <{}> ", list.join(", "))
+            };
+            let declarator = match shape {
+                "call_operator" | "template_operator" => {
+                    format!("int operator()({value} v, {literal}{rank}) const")
+                }
+                "static_member" => format!("static int F({value} v, {literal}{rank})"),
+                _ => format!("int check{n}({value} v, {literal}{rank})"),
+            };
+            format!("{template}{declarator} {{ return {result}; }}\n")
+        };
+        let callee = match shape {
+            "call_operator" | "template_operator" => format!("R{n}()"),
+            "static_member" => format!("R{n}::F"),
+            _ => format!("check{n}"),
+        };
+        let pointer = function("const char *", "", "v", "");
+        let ranked = function("const char *", ", long", "v + 7", "");
+        let (functions, value) = match kind {
+            "unread" => (pointer, format!("{callee}((e), #e)")),
+            "text" => (
+                function("const char *s", "", "s[0] == 'd' ? v : v + 5", ""),
+                format!("{callee}((e), #e)"),
+            ),
+            "beside" => (pointer, format!("({callee}((e), #e) + int(sizeof(#e)) - 15)")),
+            "inside" => (pointer, format!("{callee}((e) + int(sizeof(#e)) - 15, #e)")),
+            "array" => (
+                ranked + &function("const char (&)[15]", ", int", "v", ""),
+                format!("{callee}((e), #e, 0)"),
+            ),
+            "deduced" => (
+                ranked
+                    + &function("const char (&)[N]", ", int", "v + int(N) - 15", "unsigned long N"),
+                format!("{callee}((e), #e, 0)"),
+            ),
+            _ => unreachable!("{kind}"),
+        };
+        let (open, close) =
+            if class { (format!("struct R{n} {{\n"), "};\n") } else { Default::default() };
+        write!(body, "{open}{functions}{close}").unwrap();
+        let argument = format!("E{n}(detail::{lower}({upper}{{}}))");
+        let statement = match shape {
+            "local" => format!("int r = {argument}; return r != 1;"),
+            "if_init" => format!("if (int r = {argument}; r != 1) return 1; return 0;"),
+            _ => format!("return {argument} != 1;"),
+        };
+        writeln!(body, "#define E{n}(e) {value}\nint {shape}_{kind}() {{ {statement} }}").unwrap();
+        uses.push(format!("{shape}_{kind}()"));
+    }
+    let head = MOVE.replace("struct S {};", types.trim_end());
+    let head = head.replace("int f(S) { return 1; }", calls.trim_end());
+    // The last line moves whatever the calls do, so there is an image to judge.
+    let source = format!(
+        "{head}{body}int {entry}() {{ return {} + marker_8; }}\n\
+         namespace legacy {{ int apart_{entry}() {{ return 0; }} }}\n",
+        uses.join(" + ")
+    );
+    let mut respelled = source.clone();
+    for (n, ..) in cases {
+        let lower = char::from(b'a' + u8::try_from(*n).unwrap());
+        let upper = lower.to_ascii_uppercase();
+        respelled = respelled.replace(
+            &format!("(detail::{lower}({upper}{{}}))"),
+            &format!("(::legacy::detail::{lower}(::legacy::detail::{upper}{{}}))"),
+        );
+    }
+    (source, respelled)
+}
+
+/// The exit code of `text` beside the fixture's headers, the same with Clang
+/// and GCC in C++20 and C++23.
+fn wp585_result(src: &Path, text: &str) -> i32 {
+    let dir = src.join("built");
+    fs::create_dir_all(&dir).unwrap();
+    let (main, program) = (dir.join("m.cpp"), dir.join("program"));
+    fs::write(&main, text).unwrap();
+    let mut results = BTreeSet::new();
+    for standard in ["-std=c++20", "-std=c++23"] {
+        for mut compiler in [oracle::oracle().link(), proc::program("g++")] {
+            let output = compiler
+                .args([standard, "-w"])
+                .arg(format!("-I{}", src.display()))
+                .arg(&main)
+                .arg("-o")
+                .arg(&program)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            results.insert(proc::program(&program).status().unwrap().code().unwrap());
+        }
+    }
+    assert_eq!(results.len(), 1, "{results:?}\n{text}");
+    results.pop_first().unwrap()
+}
+
+/// The modes and standards of a run.
+const WP585_RUNS: [(&str, &[&str], &str); 4] = [
+    ("ordinary-20", &[], "c++20"),
+    ("ordinary-23", &[], "c++23"),
+    ("ladders-20", &["--site-ladders"], "c++20"),
+    ("ladders-23", &["--site-ladders"], "c++23"),
+];
+
+/// Migrates [`wp585_program`] of `kinds`. The source returns 0, the source with
+/// every argument respelled `by_hand`, the image `after`. Gives the image's
+/// changed lines, verify's report and the summary; `root` keeps the files.
+fn wp585_run(
+    root: &Path,
+    tag: &str,
+    kinds: &[&str],
+    (by_hand, after): (i32, i32),
+    (options, standard): (&[&str], &str),
+) -> (Vec<String>, Value, Value) {
+    let (source, respelled) = wp585_program(&wp585_uses(kinds), "main");
+    let (patch, report, summary) = wp343_run_in(
+        root,
+        tag,
+        &[("m.cpp", &source), ("dep/lookup.h", LOOKUP)],
+        &["m.cpp"],
+        true,
+        None,
+        options,
+        standard,
+        &|src, vfs| {
+            let overlay = fs::read_to_string(vfs).unwrap();
+            let image = overlay.split("\"external-contents\": \"").nth(1).expect("one file");
+            let image = fs::read_to_string(image.split('"').next().unwrap()).unwrap();
+            assert_eq!(wp585_result(src, &source), 0, "{tag}: before");
+            assert_eq!(wp585_result(src, &respelled), by_hand, "{tag}: by hand");
+            assert_eq!(wp585_result(src, &image), after, "{tag}: after\n{image}");
+        },
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
+    wp343_verified(tag, &report, &patch);
+    assert!(patch.contains("+namespace acme { int apart_main()"), "{tag}: {patch}");
+    let lines = patch.lines().filter(|l| l.starts_with('+')).map(str::to_owned).collect();
+    (lines, report, summary)
+}
+
+/// WP-585 (C++20 and C++23): an argument that is also stringized is respelled
+/// when the front end proves that the call uses the literal as a plain
+/// `const char *`.
+/// The plain call had that proof before the pin `93c1f65b6`; Kiln WP-5520 adds
+/// the local initializer, the init-statement and a sole (member template) call
+/// operator, Kiln WP-5543 the static member function.
+///
+/// Known limit (`spec/verify.md` section 7.4, WP-285): the proof is about the
+/// literal's length. A program that reads its text at run time gives another
+/// value after the move, here in every shape. Verify accepts the image and
+/// names each function with a changed literal.
+#[test]
+fn wp585_stringized_argument_is_respelled_and_a_program_that_reads_its_text_changes() {
+    let kinds = ["unread", "text"];
+    for (mode, options, standard) in WP585_RUNS {
+        let tag = format!("wp585-text-{mode}");
+        let root = test_root(&tag);
+        // Six shapes read the text, and each counts one.
+        let (lines, report, _) = wp585_run(&root, &tag, &kinds, (6, 6), (options, standard));
+        let strings = get_field(&report, "strings").unwrap();
+        assert_eq!(get_u64(strings, "changed"), Some(12), "{tag}: {strings:?}");
+        let Some(Value::Array(listed)) = get_field(strings, "listed") else { panic!("{tag}") };
+        let listed: BTreeSet<_> = listed
+            .iter()
+            .map(|entry| {
+                assert!(get_str(entry, "file").unwrap().ends_with("/src/m.cpp"), "{entry:?}");
+                (get_str(entry, "name").unwrap(), get_u64(entry, "count").unwrap())
+            })
+            .collect();
+        let names: Vec<_> = WP585_SHAPES
+            .iter()
+            .flat_map(|shape| kinds.iter().map(move |kind| format!("{shape}_{kind}()")))
+            .collect();
+        let expected: BTreeSet<_> = names.iter().map(|name| (name.as_str(), 1)).collect();
+        assert_eq!(listed, expected, "{tag}");
+        let output = fs::read_to_string(root.join("verify-output.txt")).unwrap();
+        let file = root.join("src/m.cpp");
+        for name in &names {
+            let note = format!("note: stringised argument changed {} {name} (1)", file.display());
+            assert!(output.lines().any(|line| line == note), "{tag}: {note}\n{output}");
+            assert!(
+                lines.iter().any(|l| l.contains(name.as_str())
+                    && l.contains("(::acme::detail::")
+                    && !l.contains("(detail::")),
+                "{tag}: {name}: {lines:#?}"
+            );
+        }
+    }
+}
+
+/// WP-585 (C++20 and C++23): in the same shapes the argument stays where the
+/// literal's length reaches the value: `sizeof` beside the call and inside its
+/// argument, an overload that takes the array by reference and one that deduces
+/// its bound. Respelled by hand, each of the 24 functions returns 1 for its 0.
+#[test]
+fn wp585_length_of_the_literal_keeps_the_argument_in_every_shape() {
+    for standard in ["c++20", "c++23"] {
+        let tag = format!("wp585-length-{standard}");
+        let (lines, report, summary) =
+            wp585_run(&test_root(&tag), &tag, &WP585_LENGTH, (24, 0), (&[], standard));
+        assert!(!lines.iter().any(|l| l.contains("(e)") || l.contains(" E")), "{tag}: {lines:#?}");
+        assert!(get_field(&report, "strings").is_none(), "{tag}: {report:?}");
+        // Two names in each of 24 arguments.
+        let sites = get_field(&rounds_of(&summary)[0], "sites_by_reason").unwrap();
+        assert_eq!(
+            get_u64(sites, "spell_rejected:admit_image_lookup_failed"),
+            Some(48),
+            "{tag}: {sites:?}"
+        );
+    }
+}
+
+const WP585_LENGTH: [&str; 4] = ["beside", "inside", "array", "deduced"];
+
+/// The uses of the test above with the site ladders, which withdraw a whole
+/// translation unit: each use has one of its own, beside one that reads
+/// nothing and is migrated.
+#[test]
+fn wp585_ladders_withdraw_each_unit_where_the_length_of_the_literal_is_read() {
+    let mut cases = wp585_uses(&WP585_LENGTH);
+    cases.push((cases.len(), "local", "unread"));
+    let mut files = vec![("dep/lookup.h".to_owned(), LOOKUP.to_owned())];
+    for case in &cases {
+        let (n, shape, kind) = case;
+        let (source, _) = wp585_program(&[*case], &format!("entry{n}"));
+        files.push((format!("{shape}_{kind}.cpp"), source));
+    }
+    let files: Vec<_> = files.iter().map(|(name, text)| (name.as_str(), text.as_str())).collect();
+    let units: Vec<_> = files[1..].iter().map(|(name, _)| *name).collect();
+    for standard in ["c++20", "c++23"] {
+        let tag = format!("wp585-units-{standard}");
+        let (patch, report, _) = wp343_run_in(
+            &test_root(&tag),
+            &tag,
+            &files,
+            &units,
+            false,
+            None,
+            &["--site-ladders"],
+            standard,
+            &|_, _| (),
+        );
+        let changed: Vec<_> = patch.lines().filter(|l| l.starts_with("+++ ")).collect();
+        assert!(matches!(changed[..], [f] if f.ends_with("local_unread.cpp")), "{tag}: {patch}");
+        assert!(patch.contains("E24(::acme::detail::y(::acme::detail::Y{}))"), "{tag}: {patch}");
+        // The report covers the edited unit alone, so the names the other
+        // units keep (five in each) are obligations no observer of it saw.
+        let observers = get_field(&report, "observers").unwrap();
+        assert_eq!(get_u64(observers, "selected"), Some(1), "{tag}: {report:?}");
+        assert_eq!(get_u64(observers, "verified"), Some(1), "{tag}: {report:?}");
+        let spellings = get_field(&report, "spellings").unwrap();
+        let Some(Value::Array(failed)) = get_field(spellings, "failed") else { panic!("{tag}") };
+        assert_eq!(failed.len(), 24 * 5, "{tag}: {failed:?}");
+        for name in failed {
+            assert_eq!(get_str(name, "why"), Some("unseen"), "{tag}: {name:?}");
+            assert!(!get_str(name, "file").unwrap().ends_with("local_unread.cpp"), "{name:?}");
+        }
+    }
+}
+
 #[test]
 fn wp218_sizeof_stringized_argument_keeps_its_original_length() {
     assert_length_sensitive_argument(
