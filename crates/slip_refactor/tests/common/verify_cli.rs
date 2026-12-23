@@ -741,13 +741,18 @@ pub fn try_verify_pinned(
     try_verify_with_rebuilt(bin, work, img, conventional_rebuilt(img), undecided)
 }
 
+/// [`try_verify`] with `--compare-unchanged` (`spec/verify.md` §5.5).
+pub fn try_verify_compared(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, String> {
+    try_verify_with_rebuilt(bin, work, img, conventional_rebuilt(img), true)
+}
+
 #[allow(clippy::too_many_lines, reason = "the five commands of one image, in order")]
 fn try_verify_with_rebuilt(
     bin: &Path,
     work: &Path,
     img: &Image<'_>,
     rebuilt: &[&str],
-    undecided: bool,
+    compare_unchanged: bool,
 ) -> Result<Outcome, String> {
     let (pre, post, plan) = parse_pre(bin, work, img, rebuilt)?;
     let (pre_s, post_s) = (utf8(&pre)?, utf8(&post)?);
@@ -852,7 +857,7 @@ fn try_verify_with_rebuilt(
     // A case that pins what the comparison cannot decide needs it of a unit
     // that no edit reaches too (`spec/verify.md` §5.5). No other case does.
     let case = every_cause::case_of(work);
-    if undecided || !every_cause::pinned("relocate", |c| c == case).is_empty() {
+    if compare_unchanged || !every_cause::pinned("relocate", |c| c == case).is_empty() {
         args.push("--compare-unchanged");
     }
     let out = run(bin, work, &args)?;
