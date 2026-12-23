@@ -696,6 +696,38 @@ fn wp577_a_name_that_cannot_be_written_pins_the_specialization() {
     }
 }
 
+/// A lambda in a specialization written outside: the unit that holds its text is the
+/// specialization (WP-569), and the side of that unit is its template's. A name in the
+/// lambda that cannot be written after the move pins the two and nothing else; with a name
+/// that can be written, all move. The closure of a variable's initializer belongs to the
+/// namespace, that of a member function's body to the class.
+#[test]
+fn wp577_a_lambda_in_a_specialization_outside_is_held_by_it() {
+    let dep = "#pragma once\nnamespace legacy { struct B { static constexpr int k() { return 4; } }; struct S : B {}; }\n#define DEPK() B::k()\n";
+    let program = |plain: &str, generic: &str| {
+        format!(
+            "#include \"dep/dep.h\"\n\
+             namespace legacy {{ template <class T> inline int v = 1; template <class T> struct V {{ static int k() {{ return 1; }} }}; }}\n\
+             template <> inline int legacy::v<int> = [] {{ return {plain}; }}();\n\
+             template <class T> inline int legacy::v<T *> = [] {{ return {plain}; }}();\n\
+             template <> struct legacy::V<int> {{ static int k() {{ return [](auto *p) {{ return {generic}; }}(static_cast<S *>(nullptr)); }} }};\n\
+             template <class T> struct legacy::V<T *> {{ static int k() {{ return [](auto *p) {{ return {generic}; }}(static_cast<S *>(nullptr)); }} }};\n\
+             namespace legacy {{ int free() {{ return 4; }} }}\n\
+             int main() {{ return legacy::v<int> + legacy::v<int *> + legacy::v<long> + legacy::V<int>::k() + legacy::V<int *>::k() + legacy::V<long>::k() + legacy::free(); }}\n"
+        )
+    };
+    let files = |source| [("dep/dep.h", dep), ("m.cpp", source)];
+    let pinned = program("DEPK()", "p->B::k()");
+    let image = pinned
+        .replace("namespace legacy { int free", "namespace acme { int free")
+        .replace("legacy::free", "acme::free");
+    held("lambda-pin", &files(&pinned), "", 22, &image, (1, 6));
+    let free = program("S::k()", "p->k()");
+    let image = free.replace("legacy", "acme").replace("S::k()", "::legacy::S::k()");
+    let image = image.replace("<S *>", "<::legacy::S *>");
+    held("lambda", &files(&free), "", 22, &image, (7, 0));
+}
+
 /// An explicit instantiation written outside is no unit of its own, and what it holds is
 /// read from file scope, as before this change: the parameter's name is written in full.
 #[test]
