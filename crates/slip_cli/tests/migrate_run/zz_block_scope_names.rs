@@ -130,7 +130,7 @@ fn zz_a_directive_in_a_closure_of_a_type_is_not_published() {
 }
 
 /// The same directive where no value depends on it: it still names another
-/// namespace, which the brief says is not published.
+/// namespace, and the image must not be published.
 #[test]
 fn zz_a_directive_in_a_closure_measured_by_a_type_is_not_published() {
     let mut wrong = Vec::new();
