@@ -21,6 +21,8 @@ type Moved<'a> = (&'a str, usize, usize, &'a str);
 
 /// The standards of the programs that do not run at C++20.
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
+/// Verify rejected a reader of the unit.
+const REJECTED: &str = "S8:verify_rejected";
 const MODES: [(&str, &[&str]); 2] = [("plain", &[]), ("ladders", LADDERS)];
 
 fn counts(run: &Run) -> (usize, usize) {
@@ -44,6 +46,17 @@ fn ends(name: &str, run: &Run, (stop, movers, stayers, line): Moved<'_>) {
 /// The refused sites of the first round for `reason`.
 fn sites(run: &Run, reason: &str) -> Option<u64> {
     get_u64(get_field(&rows(&run.summary, "rounds")[0], "sites_by_reason").unwrap(), reason)
+}
+
+/// The units that stay, each with the rule that keeps it.
+fn kept(run: &Run) -> Vec<(&str, &str)> {
+    let census = get_field(&run.summary, "stayer_census").unwrap();
+    let mut kept: Vec<_> = rows(census, "rows")
+        .iter()
+        .map(|row| (get_str(row, "name").unwrap(), get_str(row, "rule").unwrap()))
+        .collect();
+    kept.sort_unstable();
+    kept
 }
 
 /// Without ladders the invocation is one refused site and every unit in it
@@ -427,26 +440,160 @@ fn wp594_text_beside_an_opening_in_an_included_file() {
     }
 }
 
-/// A limit. The declarator at file scope is spelled by a macro argument, which
-/// no ladder edits. It crosses the argument, so with ladders nothing of the
-/// program moves, as it is without the empty opening.
+/// A limit, with ladders only. The declarator at file scope is spelled by a
+/// macro argument, which no ladder edits, so verify rejects the unit that reads
+/// it and nothing of that unit's own files moves. An opening beside it, however
+/// it is spelled, changes nothing: `alone` has the same result. The last program
+/// ended with `fold_error` while the specialisation was taken for a member of
+/// the opening. Without ladders only what the declarator names stays, and what
+/// the macro body declares.
 #[test]
 fn wp594_an_argument_that_names_a_declarator_at_file_scope() {
     let header = [("h.h", DECLARED)];
+    let f = "int N::f() { return 3; }";
+    let instantiation = "namespace legacy { int g(); } template int N::t<int>(int);";
+    let specialisation =
+        "namespace legacy { int g(); } template <> int N::t<char>(char) { return 7; }";
+    let without_f = "+namespace acme { struct A { int x; }; }";
+    let without_t = "+namespace acme { struct A { int x; }; int f(); }";
     for standard in STANDARDS {
-        for (name, opening) in [("beside", "namespace N { } "), ("alone", "")] {
+        for (name, body, value, stayers, site, line) in [
+            ("beside", format!("namespace N {{ }} {f}"), "f() - 3", 1, "crossing", without_f),
+            ("spelled", format!("namespace legacy {{ }} {f}"), "f() - 3", 1, "crossing", without_f),
+            ("alone", f.into(), "f() - 3", 1, "crossing", without_f),
+            ("instantiation", instantiation.into(), "t(1L) - 2", 2, "macro_body", without_t),
+            ("specialisation", specialisation.into(), "t('c') - 7", 3, "macro_body", without_t),
+        ] {
             let main = format!(
-                "#include \"h.h\"\n#define B(N) {opening}int N::f() {{ return 3; }}\nB(legacy)\n\
-                 int main() {{ return legacy::f() - 3; }}\n"
+                "#include \"h.h\"\n#define B(N) {body}\nB(legacy)\n\
+                 int main() {{ return legacy::{value}; }}\n"
             );
             let tag = format!("wp594-argument-{name}-{standard}-plain");
             let run = migrate_at(standard, &tag, &main, &header, "", &[], None);
-            let line = "+namespace acme { struct A { int x; }; }";
-            ends(&tag, &run, ("refusal_free", 2, 1, line));
-            assert_eq!(sites(&run, "crossing"), Some(1), "{tag}: {:?}", run.summary);
+            ends(&tag, &run, ("refusal_free", 2, stayers, line));
+            assert_eq!(sites(&run, site), Some(1), "{tag}: {:?}", run.summary);
             let tag = format!("wp594-argument-{name}-{standard}-ladders");
             let run = migrate_at(standard, &tag, &main, &header, "", LADDERS, None);
-            ends(&tag, &run, ("base_verified", 0, 3, ""));
+            ends(&tag, &run, ("base_verified", 0, 2 + stayers, ""));
+            let kept = kept(&run);
+            assert!(kept.iter().all(|&(_, rule)| rule == REJECTED), "{tag}: {kept:?}");
+        }
+    }
+}
+
+/// How far that limit reaches. Verify rejects `m.cpp`. The files only it reads
+/// keep their text, and where that is not enough, because `S` is declared in a
+/// header `b.cpp` reads too, so do all the files it reads. `b.cpp` is withdrawn
+/// when a declaration of the namespace in it uses what stays. The files it reads
+/// stay then, which `m.cpp` need not read. Without ladders none of this happens.
+#[test]
+fn wp594_the_reach_of_an_argument_that_names_a_declarator() {
+    const CASCADE: &str = "S8:withdrawal_cascade";
+    let k = ("k.h", "#pragma once\nnamespace legacy { inline int k() { return 4; } }\n");
+    let class = ("s.h", "#pragma once\nnamespace legacy { struct S { int v; int m(); }; }\n");
+    let of_f = "namespace legacy { int f(); }\n#define B(N) namespace legacy { } int N::f() { return 3; }\nB(legacy)\n";
+    let of_m = "#include \"s.h\"\n#define B(N) namespace legacy { } int N::S::m() { return v; }\nB(legacy)\n";
+    let (f_and_k, m_and_k) =
+        (format!("#include \"k.h\"\n{of_f}"), format!("#include \"k.h\"\n{of_m}"));
+    let user = |between: &str| {
+        format!(
+            "#include \"k.h\"\nnamespace legacy {{ int f(); {between}int z() {{ return 0; }} }}\n\
+             int main() {{ return legacy::f() + legacy::k() + legacy::z() - 7; }}\n"
+        )
+    };
+    let own = user("} namespace legacy { ");
+    let of_class = |z: &str, value: &str| {
+        format!(
+            "#include \"s.h\"\n#include \"k.h\"\nnamespace legacy {{ {z} }}\n\
+             int main() {{ return {value} + legacy::k() - 7; }}\n"
+        )
+    };
+    let uses = of_class("int z(S s) { return s.m(); }", "legacy::z(legacy::S{3})");
+    let reads = of_class("int z() { return 3; }", "legacy::z()");
+    let (f, z, k_stays) = (("legacy::f()", REJECTED), "legacy::z()", ("legacy::k()", REJECTED));
+    let s = ("legacy::S", REJECTED);
+    for standard in STANDARDS {
+        for (name, main, extra, plain, stays) in [
+            ("own-opening", of_f, vec![k, ("b.cpp", &own)], 1, vec![f]),
+            // `z` shares the opening that declares `f`.
+            ("shared-opening", of_f, vec![k, ("b.cpp", &user(""))], 1, vec![f, (z, REJECTED)]),
+            ("header-of-both", &f_and_k, vec![k, ("b.cpp", &own)], 1, vec![f]),
+            ("declared-in-one", &m_and_k, vec![class, k, ("b.cpp", &reads)], 1, vec![s, k_stays]),
+            ("reads", of_m, vec![class, k, ("b.cpp", &reads)], 1, vec![s]),
+            (
+                "uses",
+                of_m,
+                vec![class, k, ("b.cpp", &uses)],
+                2,
+                vec![s, ("legacy::k()", CASCADE), ("legacy::z(legacy::S)", CASCADE)],
+            ),
+        ] {
+            let tag = format!("wp594-reach-{name}-{standard}-plain");
+            let run = migrate_at(standard, &tag, main, &extra, "", &[], None);
+            let line = "+namespace acme { inline int k() { return 4; } }";
+            ends(&tag, &run, ("refusal_free", 3 - plain, plain, line));
+            let tag = format!("wp594-reach-{name}-{standard}-ladders");
+            let run = migrate_at(standard, &tag, main, &extra, "", LADDERS, None);
+            assert_eq!(kept(&run), stays, "{tag}: {:?}", run.summary);
+            let movers = 3 - stays.len();
+            let (stop, line) = match (movers, name) {
+                (0, _) => ("base_verified", ""),
+                (_, "declared-in-one") => {
+                    ("refusal_free", "namespace acme { int z() { return 3; } }")
+                }
+                _ => ("refusal_free", line),
+            };
+            ends(&tag, &run, (stop, movers, stays.len(), line));
+        }
+    }
+}
+
+/// The limit goes on through a connected program. `n.cpp` uses `k`, which stays
+/// because `b.cpp` uses `S`, so `n.cpp` is withdrawn too and `p`, which only it
+/// reads, stays: nothing is published. 7 of the 8 units moved while `m` was
+/// taken for a member of the opening. When `n.cpp` only reads the header of `k`
+/// its own units move.
+#[test]
+fn wp594_the_reach_goes_on_through_a_third_unit() {
+    let main = "#include \"s.h\"\n#define B(N) namespace legacy { } int N::S::m() { return v; }\nB(legacy)\n\
+         namespace legacy { int w() { return 0; } }\n";
+    let user = "#include \"s.h\"\n#include \"k.h\"\nnamespace legacy { int z(S s) { return s.m(); } }\n\
+         int main() { return legacy::z(legacy::S{3}) + legacy::k() - 7; }\n";
+    for standard in STANDARDS {
+        for (name, value, stop, movers, line) in [
+            ("uses", "p() + k()", "base_verified", 0, ""),
+            ("reads", "p()", "refusal_free", 2, "+namespace acme { inline int p() { return 4; } }"),
+        ] {
+            let third = format!(
+                "#include \"k.h\"\n#include \"p.h\"\nnamespace legacy {{ int y() {{ return {value}; }} }}\n"
+            );
+            let extra = [
+                (
+                    "s.h",
+                    "#pragma once\nnamespace legacy { struct S { int v; int m(); }; struct Q { int q; }; }\n",
+                ),
+                (
+                    "k.h",
+                    "#pragma once\nnamespace legacy { inline int k() { return 4; } struct T { int v = 0; }; }\n",
+                ),
+                ("p.h", "#pragma once\nnamespace legacy { inline int p() { return 4; } }\n"),
+                ("b.cpp", user),
+                ("n.cpp", third.as_str()),
+            ];
+            let tag = format!("wp594-third-{name}-{standard}-plain");
+            let run = migrate_at(standard, &tag, main, &extra, "", &[], None);
+            let plain = "+namespace acme { inline int p() { return 4; } }";
+            ends(&tag, &run, ("refusal_free", 6, 2, plain));
+            let tag = format!("wp594-third-{name}-{standard}-ladders");
+            let run = migrate_at(standard, &tag, main, &extra, "", LADDERS, None);
+            ends(&tag, &run, (stop, movers, 8 - movers, line));
+            let rejected: Vec<_> = kept(&run).into_iter().filter(|&(_, r)| r == REJECTED).collect();
+            assert_eq!(
+                rejected,
+                ["legacy::Q", "legacy::S", "legacy::w()"].map(|n| (n, REJECTED)),
+                "{tag}: {:?}",
+                kept(&run)
+            );
         }
     }
 }
