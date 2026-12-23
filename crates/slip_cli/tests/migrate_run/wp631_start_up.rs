@@ -8,6 +8,8 @@
 
 use super::*;
 
+#[path = "wp631_candidates.rs"]
+mod candidates;
 #[path = "wp631_compiler_starts.rs"]
 mod compiler_starts;
 #[path = "wp631_constants.rs"]
@@ -832,7 +834,7 @@ template <class T> __attribute__((constructor)) void R<T>::reg() { n = sizeof(T)
         "R<long>::reg"
     );
     for standard in STANDARDS {
-        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+        for (mode, options) in [("-engine", engine::ENGINE), ("", &[]), ("-ladders", LADDERS)] {
             let ran = Ran::new(&format!("member{mode}"), program, standard, options);
             ran.assert_published("none");
             assert_eq!(ran.findings(), [""; 0]);
