@@ -15,12 +15,24 @@ use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Outcome, 
 
 /// Parses `text` at one standard: how that ended, and its start-up.
 fn parse(text: &str, standard: &str, facts: bool) -> (Outcome, Option<Result<StartUp, String>>) {
+    parse_with(text, "m.cpp", &[&format!("-std={standard}")], facts)
+}
+
+fn parse_with(
+    text: &str,
+    file: &str,
+    given: &[&str],
+    facts: bool,
+) -> (Outcome, Option<Result<StartUp, String>>) {
     let dir = case_scratch::Scratch::in_test_root_or_temp("slip-digest-start-up")
         .unwrap()
         .canonicalized()
         .unwrap();
-    std::fs::write(dir.join("m.cpp"), text).unwrap();
-    let argv = ["clang++", &format!("-std={standard}"), "-c", "m.cpp"];
+    std::fs::write(dir.join(file), text).unwrap();
+    let in_c = file.ends_with(".c");
+    let mut argv = vec![if in_c { "clang" } else { "clang++" }];
+    argv.extend(given);
+    argv.extend(["-c", file]);
     let observer = Observer {
         id: Digest([5; 32]),
         command: Command {
@@ -28,7 +40,7 @@ fn parse(text: &str, standard: &str, facts: bool) -> (Outcome, Option<Result<Sta
             argv: argv.iter().map(|a| a.as_bytes().to_vec()).collect(),
             env: Vec::new(),
         },
-        language: Language::Cxx,
+        language: if in_c { Language::C } else { Language::Cxx },
         main: FileRef { path: Vec::new(), size: 0, content: Digest([0; 32]) },
         cost_hint: 1,
         origins: vec![Origin { configuration: 0, entry: 0 }],
@@ -105,6 +117,21 @@ fn an_instantiated_definition_that_runs_something_starts() {
         &["X<int>::m"],
         0,
     );
+}
+
+/// C has no dynamic initialization, and the front end records no facts there.
+#[test]
+fn a_c_unit_starts_nothing() {
+    let text = "int a=3; int b; static int c=1; int *p=&a; int f(void){ static int d=2; return a+b+c+d+*p; }";
+    for standard in ["c11", "c17", "c23"] {
+        let (outcome, read) = parse_with(text, "m.c", &[&format!("-std={standard}")], true);
+        assert_eq!(outcome.status, Status::Ok, "{standard}: {}", outcome.message);
+        assert_eq!(read.unwrap().unwrap(), StartUp::default(), "{standard}");
+        let (_, read) = parse_with(text, "m.c", &[&format!("-std={standard}")], false);
+        assert_eq!(read.unwrap().unwrap_err(), "the parse recorded no start-up facts");
+    }
+    // The same lines in C++.
+    starts("int f(); int a=f();", &[], 1);
 }
 
 /// An explicit specialization is written by a person, and a declaration of an

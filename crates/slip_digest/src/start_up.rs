@@ -243,6 +243,11 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
     if !ast.static_init_facts {
         return Err("the parse recorded no start-up facts".to_owned());
     }
+    if ast.lang_c {
+        // C has no dynamic initialization (C23 6.7.11), and Kiln records no
+        // facts there.
+        return Ok(StartUp::default());
+    }
     let mut raw = Keys::new(input);
     let mut mapped = Keys::with_rules(input, rule, ReadOnly::NO_FILE, &[], &[], &[]);
     let mut out = StartUp::default();
