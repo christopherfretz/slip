@@ -210,7 +210,11 @@
     "stayers_len": 0
   },
   "startup_order": {
+    "accepted_by_constant": 0,
+    "accepted_by_path": 0,
+    "accepted_constants": [],
     "allowed": [],
+    "constants": [],
     "parsed": 1,
     "state": "none",
     "units": [],
