@@ -136,6 +136,7 @@ impl Tree {
         let declared_id = content_id(&declared.to_bytes()).unwrap();
         Params {
             closed_world: false,
+            skipped_includes: slip_cli::skipped_includes::SkippedIncludes::default(),
             pre: 0,
             declared,
             declared_id,
@@ -1821,7 +1822,8 @@ const U2_U1: &[(&str, &[&str])] = &[("u2.cpp", &[]), ("u1.cpp", &[])];
 #[test]
 fn wp180_fr3_shared_header_refuses_only_the_matching_tu() {
     let u1 = "u1.cpp: Mismatch [Indeterminate <order>] use 0 via 1 direct 0 kept_via 0\n";
-    let u2 = "u2.cpp: Verified [pending unsupported ownership/skipped-group-reads-owned-macro \
+    let u2 = "u2.cpp: Verified [pending unsupported ownership/skipped-group-reads-owned-macro,\
+              unsupported ownership/skipped-include-of-owned-file \
               dep/dep.h:4:1]\n";
     let run = "run: NotVerified stale 0 unused 0\n";
     pin(wp180_fr3_shared_header(U1_U2), &format!("{u1}{u2}{run}"));
@@ -1880,7 +1882,8 @@ const X1C_DEP: &str = "#ifndef DEP_NO_Y\n#include \"../own/user_types.h\"\n\
 const X1_U2: &str = "#define DEP_NO_Y 1\n#include \"dep/dep.h\"\nint user2() { return 2; }\n";
 const X1C_U2: &str =
     "#define DEP_NO_Y 1\n#include \"dep/dep.h\"\nint user2() { depns::other(1); return 2; }\n";
-const PENDING: &str = "unsupported ownership/skipped-group-reads-owned-macro";
+const PENDING: &str = "unsupported ownership/skipped-group-reads-owned-macro,\
+                       unsupported ownership/skipped-include-of-owned-file";
 
 /// The run of `shape`, which must be not verified with exactly the pending
 /// observers `mains`, each located at `at`, in the summary, the text and
@@ -1893,7 +1896,7 @@ fn wp180_fr4_pending(shape: Shape<'_>, want: &str, mains: &[&str], at: &str) {
         ran.text.lines().filter(|l| l.starts_with("ownership pending ")).collect();
     assert_eq!(lines.len(), mains.len(), "{}", ran.text);
     for (l, m) in lines.iter().zip(mains) {
-        assert!(l.contains(PENDING) && l.contains(at) && l.contains(m), "{l}");
+        assert!(l.contains(&PENDING.replace(',', ", ")) && l.contains(at) && l.contains(m), "{l}");
     }
     let pending = ran.json.get("agreement").and_then(|a| a.get("ownership_pending"));
     let Some(Value::Array(entries)) = pending else {
@@ -2133,7 +2136,10 @@ impl Fr4Variant {
             let text: Vec<&str> =
                 ran.text.lines().filter(|l| l.starts_with("ownership pending ")).collect();
             assert_eq!(text.len(), pending, "{}:\n{}", self.name, ran.text);
-            assert!(text.iter().all(|l| l.contains(PENDING) && l.contains(at)), "{text:?}");
+            assert!(
+                text.iter().all(|l| l.contains(&PENDING.replace(',', ", ")) && l.contains(at)),
+                "{text:?}"
+            );
         }
     }
 }
@@ -2254,10 +2260,9 @@ fn wp180_fr4_variant_where_the_macro_is_defined() {
     ];
     let at = "dep/dep.h:1:1";
     let v = Fr4Variant { name: "fr4_cmdline", ro: RO_FILES, owned: BARE, observers: D };
-    // `-D` is not an owned definition: named limit (iii) of §2.1
-    // (`wp180_fr3_command_line_macros_are_a_named_limit`), not this class.
-    // Since WP-216 (D2) it is indeterminate: the pending cause
-    // `kiln/skipped-include-rows` makes the run not verified, and counter
+    // `-D` is not an owned definition: limit (iii) of §2.1, not this class.
+    // The group's `#include` names an owned file, so the unit is
+    // indeterminate (`spec/landed/verify/WP-242.md`), and counter
     // `verify.ownership.cmdline_skipped_groups` + per-site note are emitted.
     for reversed in [false, true] {
         let ran = run(v.shape(reversed));
@@ -2433,9 +2438,10 @@ fn wp180_sf_e2_tainted_skipped_group_dropped_and_carried() {
     }
 }
 
-/// u2's summary line when limit (iii) makes it indeterminate (WP-216, D2).
+/// u2's summary line when `dep.h`'s skipped `#include` names an owned file
+/// (`spec/landed/verify/WP-242.md`): held at the `#include`.
 const LIMIT_III_U2: &str =
-    "u2.cpp: Verified [pending unsupported kiln/skipped-include-rows dep/dep.h:1:1]";
+    "u2.cpp: Verified [pending unsupported ownership/skipped-include-of-owned-file dep/dep.h:2:1]";
 
 /// WP-180 limit (iii) option (c), indeterminate since WP-216 (D2):
 /// `x1c_D` (`-DDEP_NO_Y=1`, `-DDEP_NO_Y`,
@@ -2455,9 +2461,9 @@ fn wp180_limit_iii_x1c_d_counts_and_notes_without_refusal() {
                              namespace depns { void other(int); }\n";
 
     // 1. x1c_D with `-DDEP_NO_Y=1`, `-DDEP_NO_Y`, `-DDEP_WANT_Y=1 -UDEP_WANT_Y`
-    // (both orders): pending `kiln/skipped-include-rows` (not verified, WP-216)
+    // (both orders): pending, the skipped include's cause (not verified)
     // + counter 1 + note. Plain `-UDEP_WANT_Y` (never defined, N-F1 / f11)
-    // produces 0 groups and no section 47 (case 7).
+    // produces 0 groups and no section 47 (case 7), with the same cause.
     for (tag, dep, flags, macro_name) in [
         ("D_eq1", X1C_DEP, &["-DDEP_NO_Y=1"][..], "DEP_NO_Y"),
         ("D_empty", X1C_DEP, &["-DDEP_NO_Y"][..], "DEP_NO_Y"),
@@ -2630,7 +2636,8 @@ fn wp180_limit_iii_x1c_d_counts_and_notes_without_refusal() {
             .is_none()
     );
 
-    // 7. Plain `-UDEP_WANT_Y` (never defined, N-F1 / f11): Verified, 0 groups, no section 47.
+    // 7. Plain `-UDEP_WANT_Y` (never defined, N-F1 / f11): 0 groups, no section 47. The
+    // include's cause does not ask what decided the group (WP-242).
     let shape_plain_u = wp180_fr4_witness(
         "iii_plain_u",
         DEP_IFDEF,
@@ -2638,7 +2645,8 @@ fn wp180_limit_iii_x1c_d_counts_and_notes_without_refusal() {
         &[("u0.cpp", &[]), ("u2.cpp", &["-UDEP_WANT_Y"])],
     );
     let ran_plain_u = run(shape_plain_u);
-    assert_eq!(ran_plain_u.verdict, RunVerdict::Verified);
+    assert_eq!(ran_plain_u.verdict, RunVerdict::NotVerified);
+    assert!(ran_plain_u.summary.lines().any(|l| l == LIMIT_III_U2), "{}", ran_plain_u.summary);
     assert!(!ran_plain_u.text.contains("cmdline"), "{}", ran_plain_u.text);
     assert!(ran_plain_u.json.get("agreement").and_then(|a| a.get("cmdline_skipped")).is_none());
 }
@@ -2685,8 +2693,9 @@ fn wp180_limit_iii_fu_f01_f01b_f13_and_fm6_end_to_end() {
         let ran = run(shape);
         assert_eq!(ran.verdict, RunVerdict::NotVerified, "{tag}:\n{}", ran.summary);
         assert!(
-            ran.summary.lines().any(|l| l
-                == "u2.cpp: Verified [pending unsupported kiln/skipped-include-rows dep/dep.h:2:1]"),
+            ran.summary.contains(
+                "[pending unsupported ownership/skipped-include-of-owned-file dep/dep.h:3:1]"
+            ),
             "{tag}:\n{}",
             ran.summary
         );
@@ -2847,16 +2856,12 @@ fn wp247_r1_cmdline_once_skip_counted_not_pending() {
     assert!(!ran.text.contains(COUNTER), "{}", ran.text);
 }
 
-/// WP-216 round 4 (operator option B; ledger row 86; `spec/verify.md`
-/// §2.1 (iii)): a read-only group skipped by a compiler predefine alone
-/// (`__cplusplus < 201103L`) that holds an `#include` of owned code is
-/// counted in `verify.ownership.predefine_skipped_includes`, a lower bound
-/// until Kiln WP-3865, and is NOT a section 44 cause: the run is verified
-/// in either order with no `agreement.ownership_pending`. The control
-/// (the same group also reading a command-line `-D`) stays pending
-/// `kiln/skipped-include-rows` and carries no predefine counter.
+/// `spec/landed/verify/WP-242.md`: a read-only group that holds an
+/// `#include` of an owned file is a section 44 cause whatever skipped it: a
+/// compiler predefine alone (`__cplusplus < 201103L`) or with a command-line
+/// `-D`, in either order of the observers. The report names the include.
 #[test]
-fn wp216_r4_predefine_skipped_include_counted_not_pending() {
+fn a_skipped_include_of_an_owned_file_is_pending_under_any_condition() {
     const BARE: &str = "#include \"dep/dep.h\"\nint user2() { depns::other(1); return 2; }\n";
     const PREDEF_DEP: &str = "#if __cplusplus < 201103L\n#include \"../own/user_types.h\"\n\
                               namespace depns { void consume(old::UserData*); }\n#endif\n\
@@ -2865,48 +2870,29 @@ fn wp216_r4_predefine_skipped_include_counted_not_pending() {
                              #include \"../own/user_types.h\"\n\
                              namespace depns { void consume(old::UserData*); }\n#endif\n\
                              namespace depns { void other(int); }\n";
-    const COUNTER: &str = "verify.ownership.predefine_skipped_includes";
-    let counter = |ran: &Ran| {
-        ran.json
-            .get("ownership")
-            .and_then(|o| o.get("counters"))
-            .and_then(|c| c.get(COUNTER))
-            .and_then(Value::as_u64)
-    };
-    let pending =
-        |ran: &Ran| ran.json.get("agreement").and_then(|a| a.get("ownership_pending")).is_some();
-    for obs in [U0_U2, U2_U0] {
-        let ran = run(wp180_fr4_witness("wp216_r4_predef", PREDEF_DEP, BARE, obs));
-        assert_eq!(ran.verdict, RunVerdict::Verified, "\n{}", ran.summary);
-        assert!(!ran.summary.contains("[pending"), "\n{}", ran.summary);
-        assert!(!pending(&ran), "{:?}", ran.json);
-        assert_eq!(counter(&ran), Some(1), "{:?}", ran.json);
+    const FLAG: &[(&str, &[&str])] = &[("u0.cpp", &[]), ("u2.cpp", &["-DDEP_NEW"])];
+    const FLAG_REV: &[(&str, &[&str])] = &[("u2.cpp", &["-DDEP_NEW"]), ("u0.cpp", &[])];
+    for (dep, observers) in
+        [(PREDEF_DEP, U0_U2), (PREDEF_DEP, U2_U0), (MIXED_DEP, FLAG), (MIXED_DEP, FLAG_REV)]
+    {
+        let ran = run(wp180_fr4_witness("skipped_include_any_condition", dep, BARE, observers));
+        assert_eq!(ran.verdict, RunVerdict::NotVerified, "\n{}", ran.summary);
+        assert!(ran.summary.lines().any(|l| l == LIMIT_III_U2), "\n{}", ran.summary);
+        let line = ran.text.lines().find(|l| l.starts_with("skipped include \"")).unwrap();
         assert!(
-            ran.text.lines().any(|l| l.starts_with(&format!("note: {COUNTER} 1 (predefine "))),
-            "{}",
-            ran.text
+            line.contains("\"../own/user_types.h\" at ")
+                && line.contains("/dep/dep.h:2:1 names owned ")
+                && line.contains("/own/user_types.h in 1 observer(s) (first ")
+                && line.ends_with("/u2.cpp): refused"),
+            "{line}"
         );
-        assert!(!ran.text.contains("cmdline_skipped_groups"), "{}", ran.text);
-    }
-    for rev in [false, true] {
-        let flags: &'static [&'static str] = &["-DDEP_NEW"];
-        let obs: Vec<(&str, &[&str])> = if rev {
-            vec![("u2.cpp", flags), ("u0.cpp", &[])]
-        } else {
-            vec![("u0.cpp", &[]), ("u2.cpp", flags)]
-        };
-        let shape = wp180_fr4_witness(
-            "wp216_r4_predef_d",
-            MIXED_DEP,
-            BARE,
-            Box::leak(obs.into_boxed_slice()),
-        );
-        let ran = run(shape);
-        assert_eq!(ran.verdict, RunVerdict::NotVerified, "rev={rev}:\n{}", ran.summary);
-        assert!(ran.summary.lines().any(|l| l == LIMIT_III_U2), "rev={rev}:\n{}", ran.summary);
-        assert!(pending(&ran), "rev={rev}: {:?}", ran.json);
-        assert_eq!(counter(&ran), None, "rev={rev}: {:?}", ran.json);
-        assert!(!ran.text.contains(COUNTER), "rev={rev}: {}", ran.text);
+        let named = ran
+            .json
+            .get("agreement")
+            .and_then(|a| a.get("skipped_includes"))
+            .and_then(|s| s.get("named"))
+            .unwrap();
+        assert_eq!(named.as_array().map(<[Value]>::len), Some(1), "{named:?}");
     }
 }
 
@@ -2918,22 +2904,14 @@ mod case_scratch;
 /// `#ifdef DEP_WITH_OUR_API`, which the dependency's own build enters;
 /// renaming `owned::f` breaks that build, and no observer parses the group.
 /// u2 includes `dep.h` and matches no rule key. Where u2's command line
-/// decides the group (`-D` then `-U` of the macro: `kiln/skipped-include-rows`)
+/// decides the group (`-D` then `-U` of the macro)
 /// the walk holds a cause: under the rename rule the run is verified and the
-/// report names the opener `dep/dep.h:1:1` (the limit `open_configuration`),
+/// report names the include `dep/dep.h:2:1` (the limit `open_configuration`),
 /// and under a namespace rule the same shape still bars the run.
 ///
-/// The plain arm (no configuration input reads the macro: none defines,
-/// undefines or ends it) is the limit of §2.1 (iii), not this package's
-/// limit, and the arm pins its silence: no section 44, no limit line and
-/// no bar under either rule, as before WP-290. Kiln records the plain
-/// group as it records the command-line one (the skipped conditional,
-/// with its skipped inclusion, unresolved in verify); the walk holds a
-/// cause only for a condition that read a command-line `-D`/`-U`
-/// (`kiln/skipped-include-rows`), so the plain group gets none. When the
-/// walk holds a cause for every such group, the plain arm under the rename
-/// rule prints one `limit open_configuration at .../dep/dep.h:1:1` line,
-/// and this arm changes with it.
+/// The plain arm (no configuration input reads the macro) gives the same
+/// answers: the cause is the include of owned `api.h`, not what skipped it
+/// (`spec/landed/verify/WP-242.md`).
 #[test]
 fn wp290_dep_with_our_api_on_the_command_line_is_a_limit() {
     const API_PRE: &str = "namespace owned { void f(); }\n";
@@ -2944,7 +2922,7 @@ fn wp290_dep_with_our_api_on_the_command_line_is_a_limit() {
                        namespace depns { void consume(int); }\n";
     const U2: &str = "#include \"dep/dep.h\"\nint user2() { return 2; }\n";
     const CMDLINE: &[&str] = &["-DDEP_WITH_OUR_API", "-UDEP_WITH_OUR_API"];
-    const ROWS: &str = "unsupported kiln/skipped-include-rows";
+    const ROWS: &str = "unsupported ownership/skipped-include-of-owned-file";
     let rename = declared_text("relocate owned::f() => owned :: h\n", API_PRE, API_POST);
     let namespace = declared_text("relocate owned => :: fresh\n", API_PRE, API_NS);
     let shape = |name: &'static str, ns: bool, flags: &'static [&'static str]| {
@@ -2966,32 +2944,23 @@ fn wp290_dep_with_our_api_on_the_command_line_is_a_limit() {
         let declared = Some(if ns { namespace.clone() } else { rename.clone() });
         Shape { name, pre, post, declared, readonly: RO, observers }
     };
-    // The command line decides the group: a limit under the rename rule.
     let u1 = "u1.cpp: Verified use 0 via 1 direct 0 kept_via 0\n";
-    let u2 = format!("u2.cpp: Verified [pending {ROWS} dep/dep.h:1:1]\n");
+    let u2 = format!("u2.cpp: Verified [pending {ROWS} dep/dep.h:2:1]\n");
     let run_line = "run: Verified stale 0 unused 0\n";
     let want = format!("{u1}{u2}{run_line}");
-    let at = "dep/dep.h:1:1";
-    wp290_open_configuration(shape("wp290_dep_cmd", false, CMDLINE), &want, &["u2.cpp"], at, ROWS);
-    let ran = run(shape("wp290_dep_cmd_text", false, CMDLINE));
-    let line = ran.text.lines().find(|l| l.starts_with("limit open_configuration at ")).unwrap();
-    assert!(
-        line.contains("/dep/dep.h:1:1 in ") && line.contains(&format!("/u2.cpp: {ROWS} (")),
-        "{line}"
-    );
-    // The same shape under a namespace rule: barred, as before WP-290.
-    let ran = run(shape("wp290_dep_cmd_ns", true, CMDLINE));
-    assert_eq!(ran.verdict, RunVerdict::NotVerified, "\n{}", ran.summary);
-    assert!(ran.summary.contains(&format!("u2.cpp: Verified [pending {ROWS} dep/dep.h:1:1]")));
-    assert_eq!(ran.text.lines().filter(|l| l.starts_with("ownership pending ")).count(), 1);
-    assert!(!ran.text.contains("limit open_configuration"), "{}", ran.text);
-    // The plain arm, the limit of §2.1 (iii): no configuration input reads
-    // the macro, so no cause, no section 44, no limit, under either rule.
-    for ns in [false, true] {
-        let ran = run(shape(if ns { "wp290_dep_plain_ns" } else { "wp290_dep_plain" }, ns, &[]));
-        assert_eq!(ran.verdict, RunVerdict::Verified, "\n{}", ran.summary);
-        assert!(ran.summary.contains("u2.cpp: Verified\n"), "{}", ran.summary);
-        assert!(!ran.text.contains("ownership pending"), "{}", ran.text);
+    let at = "dep/dep.h:2:1";
+    let arms: [(&str, &str, &[&str]); 2] = [
+        ("wp290_dep_cmd", "wp290_dep_cmd_ns", CMDLINE),
+        ("wp290_dep_plain", "wp290_dep_plain_ns", &[]),
+    ];
+    for (name, ns_name, flags) in arms {
+        // A limit under the rename rule.
+        wp290_open_configuration(shape(name, false, flags), &want, &["u2.cpp"], at, ROWS);
+        // The same shape under a namespace rule: barred, as before WP-290.
+        let ran = run(shape(ns_name, true, flags));
+        assert_eq!(ran.verdict, RunVerdict::NotVerified, "\n{}", ran.summary);
+        assert!(ran.summary.contains(&format!("u2.cpp: Verified [pending {ROWS} {at}]")));
+        assert_eq!(ran.text.lines().filter(|l| l.starts_with("ownership pending ")).count(), 1);
         assert!(!ran.text.contains("limit open_configuration"), "{}", ran.text);
     }
 }

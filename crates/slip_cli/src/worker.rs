@@ -2653,7 +2653,7 @@ int use() { return hdr_a() + hdr_b(); }
         assert_eq!(
             crate::verify_job::overlay_walk_parse_options(&ns_decl, &loaded_plain, &[])
                 .effective_recording(),
-            rec(true, true, false, true, false, false, true)
+            rec(true, true, false, true, true, false, true)
         );
         let obligated_overlay = Overlay {
             edits: Digest([0; 32]),
