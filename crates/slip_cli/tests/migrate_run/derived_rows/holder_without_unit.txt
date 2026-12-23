@@ -54,7 +54,7 @@ template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<
 int t() { int r = 0; CHECK(llvm::sys::plain_23::open(1)) return r; }
 }
 int main() { return plain_23::t(); }
-//== right_lambda_17 c++17 7 -
+//== right_lambda_17 c++17 7 - derived_changed bindings in deduction of template <class, class> typename en<!lvalue<S>::value, type-parameter-0-0 &&>::type right_lambda_17::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<right_lambda_17::os &, char[44]>
 #define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
 namespace llvm::sys { namespace right_lambda_17 { inline int open(int x) { return x; } } }
 namespace right_lambda_17 {
@@ -68,7 +68,7 @@ template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<
 int t() { int r = 0; auto l = [&] { CHECK(llvm::sys::right_lambda_17::open(1)) }; l(); return r; }
 }
 int main() { return right_lambda_17::t(); }
-//== right_lambda_20 c++20 7 -
+//== right_lambda_20 c++20 7 - derived_changed bindings in deduction of template <class, class> typename en<!lvalue<S>::value, type-parameter-0-0 &&>::type right_lambda_20::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<right_lambda_20::os &, char[44]>
 #define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
 namespace llvm::sys { namespace right_lambda_20 { inline int open(int x) { return x; } } }
 namespace right_lambda_20 {
@@ -82,7 +82,7 @@ template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<
 int t() { int r = 0; auto l = [&] { CHECK(llvm::sys::right_lambda_20::open(1)) }; l(); return r; }
 }
 int main() { return right_lambda_20::t(); }
-//== right_lambda_23 c++23 7 -
+//== right_lambda_23 c++23 7 - derived_changed bindings in deduction of template <class, class> typename en<!lvalue<S>::value, type-parameter-0-0 &&>::type right_lambda_23::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<right_lambda_23::os &, char[44]>
 #define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
 namespace llvm::sys { namespace right_lambda_23 { inline int open(int x) { return x; } } }
 namespace right_lambda_23 {
@@ -96,7 +96,7 @@ template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<
 int t() { int r = 0; auto l = [&] { CHECK(llvm::sys::right_lambda_23::open(1)) }; l(); return r; }
 }
 int main() { return right_lambda_23::t(); }
-//== right_member_17 c++17 7 -
+//== right_member_17 c++17 7 - derived_changed bindings in deduction of template <class, class> typename en<!lvalue<S>::value, type-parameter-0-0 &&>::type right_member_17::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<right_member_17::os &, char[44]>
 #define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
 namespace llvm::sys { namespace right_member_17 { inline int open(int x) { return x; } } }
 namespace right_member_17 {
@@ -110,7 +110,7 @@ template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<
 int t() { struct G { int f() { int r = 0; CHECK(llvm::sys::right_member_17::open(1)) return r; } }; return G().f(); }
 }
 int main() { return right_member_17::t(); }
-//== right_member_20 c++20 7 -
+//== right_member_20 c++20 7 - derived_changed bindings in deduction of template <class, class> typename en<!lvalue<S>::value, type-parameter-0-0 &&>::type right_member_20::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<right_member_20::os &, char[44]>
 #define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
 namespace llvm::sys { namespace right_member_20 { inline int open(int x) { return x; } } }
 namespace right_member_20 {
@@ -124,7 +124,7 @@ template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<
 int t() { struct G { int f() { int r = 0; CHECK(llvm::sys::right_member_20::open(1)) return r; } }; return G().f(); }
 }
 int main() { return right_member_20::t(); }
-//== right_member_23 c++23 7 -
+//== right_member_23 c++23 7 - derived_changed bindings in deduction of template <class, class> typename en<!lvalue<S>::value, type-parameter-0-0 &&>::type right_member_23::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<right_member_23::os &, char[44]>
 #define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
 namespace llvm::sys { namespace right_member_23 { inline int open(int x) { return x; } } }
 namespace right_member_23 {
@@ -138,7 +138,7 @@ template <class S, class T> typename en<!lvalue<S>::value, S &&>::type operator<
 int t() { struct G { int f() { int r = 0; CHECK(llvm::sys::right_member_23::open(1)) return r; } }; return G().f(); }
 }
 int main() { return right_member_23::t(); }
-//== wrong_lambda_17 c++17 50 -
+//== wrong_lambda_17 c++17 50 - changed wrong_lambda_17::t()
 #define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
 namespace llvm::sys { namespace wrong_lambda_17 { inline int open(int x) { return x; } } }
 namespace wrong_lambda_17 {
@@ -153,7 +153,7 @@ template <unsigned long N, class = typename en<N == 44>::type> os &operator<<(os
 int t() { int r = 0; auto l = [&] { CHECK(llvm::sys::wrong_lambda_17::open(1)) }; l(); return r; }
 }
 int main() { return wrong_lambda_17::t(); }
-//== wrong_lambda_20 c++20 50 -
+//== wrong_lambda_20 c++20 50 - changed wrong_lambda_20::t()
 #define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
 namespace llvm::sys { namespace wrong_lambda_20 { inline int open(int x) { return x; } } }
 namespace wrong_lambda_20 {
@@ -168,7 +168,7 @@ template <unsigned long N, class = typename en<N == 44>::type> os &operator<<(os
 int t() { int r = 0; auto l = [&] { CHECK(llvm::sys::wrong_lambda_20::open(1)) }; l(); return r; }
 }
 int main() { return wrong_lambda_20::t(); }
-//== wrong_lambda_23 c++23 50 -
+//== wrong_lambda_23 c++23 50 - changed wrong_lambda_23::t()
 #define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
 namespace llvm::sys { namespace wrong_lambda_23 { inline int open(int x) { return x; } } }
 namespace wrong_lambda_23 {
@@ -183,7 +183,7 @@ template <unsigned long N, class = typename en<N == 44>::type> os &operator<<(os
 int t() { int r = 0; auto l = [&] { CHECK(llvm::sys::wrong_lambda_23::open(1)) }; l(); return r; }
 }
 int main() { return wrong_lambda_23::t(); }
-//== wrong_member_17 c++17 50 -
+//== wrong_member_17 c++17 50 - changed wrong_member_17::t()
 #define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
 namespace llvm::sys { namespace wrong_member_17 { inline int open(int x) { return x; } } }
 namespace wrong_member_17 {
@@ -198,7 +198,7 @@ template <unsigned long N, class = typename en<N == 44>::type> os &operator<<(os
 int t() { struct G { int f() { int r = 0; CHECK(llvm::sys::wrong_member_17::open(1)) return r; } }; return G().f(); }
 }
 int main() { return wrong_member_17::t(); }
-//== wrong_member_20 c++20 50 -
+//== wrong_member_20 c++20 50 - changed wrong_member_20::t()
 #define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
 namespace llvm::sys { namespace wrong_member_20 { inline int open(int x) { return x; } } }
 namespace wrong_member_20 {
@@ -213,7 +213,7 @@ template <unsigned long N, class = typename en<N == 44>::type> os &operator<<(os
 int t() { struct G { int f() { int r = 0; CHECK(llvm::sys::wrong_member_20::open(1)) return r; } }; return G().f(); }
 }
 int main() { return wrong_member_20::t(); }
-//== wrong_member_23 c++23 50 -
+//== wrong_member_23 c++23 50 - changed wrong_member_23::t()
 #define CHECK(x) if (x) { os o; o << #x ": failed"; r = o.n; }
 namespace llvm::sys { namespace wrong_member_23 { inline int open(int x) { return x; } } }
 namespace wrong_member_23 {

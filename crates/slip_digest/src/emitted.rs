@@ -366,8 +366,9 @@ fn attributed(w: &Walk<'_>, f: DeclId) -> bool {
 /// about to write in place, into the stream of the unit being written,
 /// the definition of `f`, a member of a local type (a local class's
 /// member function at any depth, a closure's call operator). When `f` is
-/// [`attributed`], it is recorded in the unit's state ([`crate::walk::UnitState::emits`]), which a key, a content
-/// digest, a candidate stream and a nested unit put aside with the rest
+/// [`attributed`], it is recorded in the unit's state
+/// ([`crate::walk::UnitState::emits`]), which a key, a content digest, a
+/// candidate stream and a nested unit put aside with the rest
 /// (`Walk::take_unit`). Nothing is recorded while numbering an owner,
 /// inside a key, a type digest or a profile, or in a stream whose local
 /// state is put aside (`local::detached`): these are no unit's own
@@ -397,10 +398,10 @@ pub(crate) fn written(w: &mut Walk<'_>, e: DeclId, emits: Vec<DeclId>) -> bool {
 
 /// `digest.emitted.unplaced` (`spec/digest.md` §12): the local functions
 /// that are not templated, have a definition and are [`attributed`], that
-/// neither way placed: rule 1 did not meet
-/// them in a unit's own stream, and no declaration around them is one the
-/// second way marked an entity for. Zero over every fixture; a shape that
-/// makes it non-zero is a mark too few the walk can see.
+/// neither way placed: rule 1 did not meet them in a unit's own stream, and
+/// no declaration around them is one the second way marked an entity for.
+/// Zero over every fixture; a shape that makes it non-zero is a mark too few
+/// the walk can see.
 pub(crate) fn unplaced(w: &mut Walk<'_>) -> u64 {
     let ast = w.ast;
     let mut n = 0;

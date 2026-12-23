@@ -13,7 +13,11 @@
 //! for each mode where the two differ. With site ladders it can be `held`:
 //! the gate does not reject the program, and it is not published because
 //! verify does not accept it, which stops the whole run
-//! (`spec/landed/migrate/WP-477.md`). `//stay` lines are its lines of the policy,
+//! (`spec/landed/migrate/WP-477.md`). The rest of the line is why the program
+//! is kept, see [`Run::why`]: the first image of it that verify rejected, by
+//! the kind of the row and its unit, `<ordinary> || <ladders>` where the two
+//! modes differ. A program that something else refuses is so not taken for a
+//! proof of the gate. `//stay` lines are its lines of the policy,
 //! `//cause` lines say why the digest does not cover it, and `//-- <file>`
 //! begins each file of a program that has several. A file `../<name>` is
 //! outside the owned tree: the migration reads it and may not edit it.
@@ -26,6 +30,10 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
+
+use slip_model::Shard;
+use slip_model::verdict::FindingKind;
+use slip_verify::run::RECORDED_PART_COUNTER;
 
 use super::*;
 
@@ -48,6 +56,8 @@ struct Program<'a> {
     before: Exit,
     /// In the ordinary mode and with site ladders.
     after: [After; 2],
+    /// Why it is kept, in each mode; empty where it is not.
+    why: [&'a str; 2],
     stay: Vec<&'a str>,
     /// The causes of its `indeterminate` rows, sorted.
     causes: Vec<&'a str>,
@@ -70,8 +80,9 @@ fn programs(fixture: &str) -> Vec<Program<'_>> {
     let mut out: Vec<Program<'_>> = Vec::new();
     for line in fixture.lines() {
         if let Some(head) = line.strip_prefix("//== ") {
-            let [name, standard, before, after] =
-                head.split(' ').collect::<Vec<_>>().try_into().expect(head);
+            let mut fields = head.splitn(5, ' ');
+            let [name, standard, before, after] = [(); 4].map(|()| fields.next().expect(head));
+            let why = fields.next().unwrap_or("");
             out.push(Program {
                 name,
                 standard,
@@ -84,6 +95,9 @@ fn programs(fixture: &str) -> Vec<Program<'_>> {
                         "held" => After::Held,
                         code => After::Published(exit(code)),
                     }),
+                why: why
+                    .split_once(" || ")
+                    .map_or([why; 2], |(ordinary, ladders)| [ordinary, ladders]),
                 stay: Vec::new(),
                 causes: Vec::new(),
                 files: Vec::new(),
@@ -241,6 +255,36 @@ impl Run {
         })
     }
 
+    /// What refused a program: of each of its readers that the run gave up,
+    /// the first row of the first image that verify rejected, by kind and
+    /// unit. A recorded part that differs is no row; the unit is then the
+    /// first that is not recorded completely. A reader of a program with
+    /// several is named before its row.
+    fn why(&self, p: &Program<'_>) -> String {
+        let store = Store::open(&self.root.join("store"), Access::Shared).unwrap();
+        let plan = Digest::from_hex(get_str(&self.summary, "plan").unwrap()).unwrap();
+        let frozen = get_field(&self.summary, "frozen_observers").unwrap().as_array().unwrap();
+        let mut all = Vec::new();
+        for reader in frozen.iter().filter(|reader| p.has(reader, "main_path")) {
+            let cause = get_str(reader, "cause").unwrap();
+            let observer = Digest::from_hex(get_str(reader, "observer").unwrap()).unwrap();
+            let shards = (0..100u64).filter_map(|n| {
+                let bytes = store.read_shard(&plan, Phase::Verify, (1 << 63) + n, &observer);
+                Some(Shard::from_bytes(&bytes.unwrap()?).unwrap())
+            });
+            let row = match cause {
+                "verify_rejected" => shards.filter_map(|shard| rejecting(&shard)).next(),
+                _ => None,
+            };
+            let row = row.unwrap_or_else(|| format!("({cause})"));
+            let main = get_str(reader, "main_path").unwrap().rsplit('/').next().unwrap();
+            let several = p.files.iter().filter(|(file, _)| is_source(file)).count() > 1;
+            all.push(if several { format!("{main}: {row}") } else { row });
+        }
+        all.sort();
+        if all.is_empty() { "(no reader)".to_owned() } else { all.join(" + ") }
+    }
+
     /// The readers because of which the run publishes nothing. A long list is
     /// cut.
     fn unaccepted(&self) -> Option<&[Value]> {
@@ -271,6 +315,37 @@ impl Run {
     }
 }
 
+/// The first row of a verdict that says that something changed.
+fn rejecting(shard: &Shard) -> Option<String> {
+    let verdict = shard.verdict.as_ref()?;
+    assert_eq!(verdict.findings.len() as u64, verdict.total, "the shard has not every row");
+    let first = |wanted: fn(FindingKind) -> bool| {
+        let rows = verdict.findings.iter().filter(|f| wanted(f.kind));
+        rows.map(|f| (f.kind.rank(), f.kind, &f.name)).min_by_key(|&(rank, _, name)| (rank, name))
+    };
+    let incomplete = |kind: FindingKind| {
+        matches!(kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate)
+    };
+    if shard.by_outcome.is_some() {
+        return None;
+    }
+    let kind = |kind| match kind {
+        FindingKind::Changed => "changed",
+        FindingKind::Removed => "removed",
+        FindingKind::Added => "added",
+        FindingKind::DerivedChanged => "derived_changed",
+        FindingKind::DerivedOnlyPre => "derived_only_pre",
+        FindingKind::DerivedOnlyPost => "derived_only_post",
+        FindingKind::Indeterminate | FindingKind::DerivedIndeterminate => "recorded_part_differs",
+    };
+    let definite = first(|kind| {
+        !matches!(kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate)
+    });
+    let differs = shard.counters.iter().any(|c| c.name == RECORDED_PART_COUNTER && c.value > 0);
+    let row = definite.or_else(|| differs.then(|| first(incomplete)).flatten());
+    row.map(|(_, k, name)| format!("{} {name}", kind(k)))
+}
+
 /// Runs the programs of `fixture` as one migration in the ordinary mode and
 /// one with site ladders, and compares each program's own result with what
 /// its first line says, which must be `right` for this fixture. Where readers
@@ -287,11 +362,12 @@ fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
     }
     let root = test_root(&format!("wp609-{tag}"));
     let mut wrong = Vec::new();
-    let mut compare = |mode: usize, results: Vec<(&Program<'_>, After)>| {
+    let mut compare = |mode: usize, run: &Run, results: Vec<(&Program<'_>, After)>| {
         for (p, after) in results {
-            if after != p.after[mode] {
+            let why = if after == After::Kept { run.why(p) } else { String::new() };
+            if after != p.after[mode] || (after == After::Kept && why != p.why[mode]) {
                 let mode = ["ordinary", "ladders"][mode];
-                wrong.push(format!("{}, {mode}: {after:?}", p.name));
+                wrong.push(format!("{}, {mode}: {after:?} {why}", p.name));
             }
         }
     };
@@ -301,21 +377,21 @@ fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
     for (p, exit) in programs.iter().zip(exits(&run.root, &all, None, |_| true)) {
         assert_eq!(exit, Some(p.before), "{tag}: {} before the move", p.name);
     }
-    compare(0, all.iter().copied().zip(run.published(&all)).collect());
+    compare(0, &run, all.iter().copied().zip(run.published(&all)).collect());
 
     let mut left = all;
     for again in 0.. {
         let flags = ["--site-ladders", "--judge-rounds", "20"];
         let run = Run::new(root.join(format!("ladders-{again}")), &left, &flags);
         let Some(unaccepted) = run.unaccepted() else {
-            compare(1, left.iter().copied().zip(run.published(&left)).collect());
+            compare(1, &run, left.iter().copied().zip(run.published(&left)).collect());
             break;
         };
         let (stopped, rest): (Vec<_>, Vec<_>) =
             left.into_iter().partition(|p| unaccepted.iter().any(|reader| p.has(reader, "main")));
         assert!(!stopped.is_empty(), "{tag}: {unaccepted:?}");
         let result = |p| if run.rejected(p) { After::Kept } else { After::Held };
-        compare(1, stopped.into_iter().map(|p| (p, result(p))).collect());
+        compare(1, &run, stopped.into_iter().map(|p| (p, result(p))).collect());
         left = rest;
         if left.is_empty() {
             break;

@@ -3,6 +3,7 @@
 //! of a reader that is published and not verified. At C++17, C++20 and C++23,
 //! in the ordinary mode and with the site ladders.
 
+use super::wp571_split::{LADDERS, migrate_at};
 use super::*;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -632,13 +633,14 @@ fn a_definition_of_one_image_that_is_not_recorded_is_refused() {
     }
 }
 
+const STAYING_CALL: &str = "#include \"dep/d.h\"\n\
+    namespace legacy { struct S {}; inline int f(S, int) { return 7; } }\n\
+    template <class T> int h(T t) { return f(t, 0); }\n";
+
 /// The definition that only the image before the move has, 7 for 50: the
 /// template stays, and the call that moves finds it no more.
 #[test]
 fn a_definition_that_goes_and_is_not_recorded_is_refused() {
-    let main = "#include \"dep/d.h\"\n\
-        namespace legacy { struct S {}; inline int f(S, int) { return 7; } }\n\
-        template <class T> int h(T t) { return f(t, 0); }\n";
     let of = |name: &str| NOT_RECORDED_ENTITIES.iter().find(|e| e.0 == name).unwrap();
     for (name, vla) in [("constructor", VLA), ("label", VLA), ("local-label", "")] {
         let (entity, user, body) = if name == "local-label" {
@@ -649,7 +651,7 @@ fn a_definition_that_goes_and_is_not_recorded_is_refused() {
         };
         let dep = CANDIDATE.replace("namespace acme", "namespace legacy");
         let dep = dep.replace("@ENTITY@", entity).replace("@USE@", user).replace("@VLA@", vla);
-        let main = format!("{main}int main() {{ int x = h(legacy::S()); {body} }}\n");
+        let main = format!("{STAYING_CALL}int main() {{ int x = h(legacy::S()); {body} }}\n");
         for standard in STANDARDS {
             for (mode, options) in MODES {
                 let end = migrate(&format!("goes-{name}-{mode}"), standard, options, &dep, &main);
@@ -761,6 +763,20 @@ fn a_definition_of_one_image_is_refused_also_where_the_program_is_right() {
         ("same-block-scope", &seven, body.to_owned()),
     ] {
         one_image(name, entity, user, &body, "recorded_part_differs");
+    }
+    // The function that the program names is in another file, not weak.
+    let dep = CANDIDATE.replace("@ENTITY@", entity).replace("@USE@", user);
+    let main = format!(
+        "{CHOSEN}int main() {{ if (legacy::h(legacy::S()) == 7) return 7;\n\
+         extern int hook(int); return hook(0); }}\n"
+    );
+    let extra = [("dep/d.h", &dep[..]), ("b.cpp", "int hook(int) { return 7; }\n")];
+    for standard in STANDARDS {
+        for (mode, options) in [("ordinary", &[][..]), ("ladders", LADDERS)] {
+            let tag = format!("wp609-other-file-{mode}-{standard}");
+            let run = migrate_at(standard, &tag, &main, &extra, "", options, None);
+            assert_eq!((run.code, &run.patch[..]), (7, ""), "{tag}");
+        }
     }
 }
 

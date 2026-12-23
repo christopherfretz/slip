@@ -4,7 +4,7 @@ and the body of the lambda calls that one. The only row is `derived_changed`
 on the `<operands>` unit of the entity. Published with another exit value in
 the ordinary mode before WP-609, now not published. Each `_same_` twin, whose
 header has another name in place of `k`, moves.
-//== decl_moved_other_20 c++20 7 -
+//== decl_moved_other_20 c++20 7 - derived_changed L::<operands> || (no reader)
 //-- ../dep.h
 namespace llvm::msys { namespace decl_moved_other_20 { struct Dep { int v; }; inline int k(char) { return 50; } } }
 //-- m.cpp
@@ -22,7 +22,7 @@ namespace llvm::sys { namespace decl_moved_same_20 { inline int k(int) { return 
 using L = decltype([] { using namespace llvm::sys::decl_moved_same_20; return k('a'); });
 int g() { return L{}(); }
 int main() { return g(); }
-//== decl_moved_other_23 c++23 7 -
+//== decl_moved_other_23 c++23 7 - derived_changed L::<operands> || (no reader)
 //-- ../dep.h
 namespace llvm::msys { namespace decl_moved_other_23 { struct Dep { int v; }; inline int k(char) { return 50; } } }
 //-- m.cpp
@@ -40,7 +40,7 @@ namespace llvm::sys { namespace decl_moved_same_23 { inline int k(int) { return 
 using L = decltype([] { using namespace llvm::sys::decl_moved_same_23; return k('a'); });
 int g() { return L{}(); }
 int main() { return g(); }
-//== decl_global_other_20 c++20 7 -
+//== decl_global_other_20 c++20 7 - derived_changed L::<operands>
 //-- ../dep.h
 namespace llvm::msys { namespace decl_global_other_20 { struct Dep { int v; }; inline int k(char) { return 50; } } }
 //-- m.cpp
@@ -60,7 +60,7 @@ inline int k(int) { return 7; }
 using L = decltype([] { using namespace llvm::sys::decl_global_same_20; return k('a'); });
 int g() { return L{}(); }
 int main() { return g() + llvm::sys::decl_global_same_20::f(); }
-//== decl_global_other_23 c++23 7 -
+//== decl_global_other_23 c++23 7 - derived_changed L::<operands>
 //-- ../dep.h
 namespace llvm::msys { namespace decl_global_other_23 { struct Dep { int v; }; inline int k(char) { return 50; } } }
 //-- m.cpp
@@ -80,7 +80,7 @@ inline int k(int) { return 7; }
 using L = decltype([] { using namespace llvm::sys::decl_global_same_23; return k('a'); });
 int g() { return L{}(); }
 int main() { return g() + llvm::sys::decl_global_same_23::f(); }
-//== decl_member_other_20 c++20 7 -
+//== decl_member_other_20 c++20 7 - derived_changed S::m::<operands>
 //-- ../dep.h
 namespace llvm::msys { namespace decl_member_other_20 { struct Dep { int v; }; inline int k(char) { return 50; } } }
 //-- m.cpp
@@ -100,7 +100,7 @@ inline int k(int) { return 7; }
 struct S { decltype([] { using namespace llvm::sys::decl_member_same_20; return k('a'); }) m; };
 int g() { return S().m(); }
 int main() { return g() + llvm::sys::decl_member_same_20::f(); }
-//== decl_member_other_23 c++23 7 -
+//== decl_member_other_23 c++23 7 - derived_changed S::m::<operands>
 //-- ../dep.h
 namespace llvm::msys { namespace decl_member_other_23 { struct Dep { int v; }; inline int k(char) { return 50; } } }
 //-- m.cpp
