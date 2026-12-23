@@ -103,7 +103,9 @@ impl Exemptions {
             | FindingKind::DerivedChanged
             | FindingKind::DerivedOnlyPre
             | FindingKind::DerivedOnlyPost
-            | FindingKind::DerivedIndeterminate => None,
+            | FindingKind::DerivedIndeterminate
+            | FindingKind::SideEffectMoved
+            | FindingKind::SideEffectUnplaced => None,
         }
     }
 }
@@ -1282,6 +1284,7 @@ pub fn compare_groups_full(
     // ascending: step 3 does not count them.
     let mut step4: Vec<Digest> = Vec::new();
 
+    let effects = Key::effects().id();
     // §4 steps 1, 2, 2r and 4, over D.
     runs(
         &before.declared,
@@ -1289,6 +1292,17 @@ pub fn compare_groups_full(
         |o| o.key,
         |key, pk, qk| {
             if step2r_err.is_some() {
+                return;
+            }
+            // The effects unit: a difference of any kind, and an entry whose
+            // place or verdict is not known, are findings of their own. No
+            // exemption, no step 2r and no tier admits them.
+            if key == effects {
+                if pk.iter().chain(qk).any(|o| o.indeterminate) {
+                    findings.push(indeterminate(FindingKind::SideEffectUnplaced, key, pk, qk));
+                } else if differences(pk, qk) != (Vec::new(), Vec::new()) {
+                    findings.push(difference(FindingKind::SideEffectMoved, key, pk, qk));
+                }
                 return;
             }
             // Step 1: an indeterminate unit on either side; no exemption applies.

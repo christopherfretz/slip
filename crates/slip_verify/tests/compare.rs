@@ -21,7 +21,7 @@ use slip_verify::{
 
 use FindingKind::{
     Added, Changed, DerivedChanged, DerivedIndeterminate, DerivedOnlyPost, DerivedOnlyPre,
-    Indeterminate, Removed,
+    Indeterminate, Removed, SideEffectMoved, SideEffectUnplaced,
 };
 use GroupClass::{Declared, Derived, Tu};
 
@@ -225,6 +225,7 @@ fn check_valid(v: &Verdict) {
         match x.kind {
             Indeterminate => {}
             Changed | DerivedChanged | DerivedIndeterminate => assert!(x.key.is_some()),
+            SideEffectMoved | SideEffectUnplaced => assert_eq!(x.key, Some(Key::effects().id())),
             Removed | DerivedOnlyPre => assert!(x.key.is_some() && x.post.is_none()),
             Added | DerivedOnlyPost => assert!(x.key.is_some() && x.pre.is_none()),
         }
@@ -813,6 +814,36 @@ fn s4_3_emitted_with_indeterminate_exemptions_and_declared_units() {
     let pre = [decl("/a.h", &[u(1, 1)])];
     let post = [deriv("/b.h", &[ue(1, 2)])];
     assert_eq!(plain(&pre, &post), only(vec![f(Changed, 1, "/a.h", Some(1), None)]));
+}
+
+// §4 step 2 (WP-631): the effects unit has findings of its own, which no
+// exemption prevents: `side_effect_moved` for any difference, also a unit
+// in one image only, and `side_effect_unplaced` for an indeterminate unit
+// in either image, equal or not.
+#[test]
+fn s4_1b_the_effects_unit() {
+    let id = Key::effects().id();
+    let unit = |d: u8, flags| vec![tu(&[u(9, 9), Unit { key: id, digest: dg(d), flags }])];
+    let (a, b) = (unit(1, 0), unit(2, 0));
+    let unknown = unit(1, Unit::INDETERMINATE);
+    let without = vec![tu(&[u(9, 9)])];
+    let of = |kind, pre, post| Finding { key: Some(id), ..f(kind, 0, "", pre, post) };
+    let all = Exemptions::new(vec![id], vec![id], vec![id]).unwrap();
+    for ex in [Exemptions::none(), all] {
+        let found = |p: &[Group], q: &[Group]| run(p, q, &ex);
+        assert_eq!(found(&a, &a), none());
+        assert_eq!(found(&a, &b), only(vec![of(SideEffectMoved, Some(1), Some(2))]));
+        assert_eq!(found(&a, &without), only(vec![of(SideEffectMoved, Some(1), None)]));
+        assert_eq!(found(&without, &b), only(vec![of(SideEffectMoved, None, Some(2))]));
+        let both = only(vec![of(SideEffectUnplaced, Some(1), Some(1))]);
+        assert_eq!(found(&unknown, &unknown), both);
+        let first = only(vec![of(SideEffectUnplaced, Some(1), None)]);
+        assert_eq!(found(&unknown, &a), first);
+        assert_eq!(found(&unknown, &without), first);
+        let second = only(vec![of(SideEffectUnplaced, None, Some(1))]);
+        assert_eq!(found(&b, &unknown), second);
+        assert_eq!(found(&without, &unknown), second);
+    }
 }
 
 // digest.md §11 (WP-155): the mark is part of no group digest, so a group

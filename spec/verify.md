@@ -2080,6 +2080,21 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    a `b` in another file), never removes `a` when `a ∈ Pg` (preserving
    C6), and adds `b` even when `a ∈ Pg` (matching C7). Steps 2 and 4 run
    on `Dp` and this `Dq`.
+1b. **The effects unit** (WP-631). The key of the effects unit
+   (`digest.md` §2.1a) takes part in this step only.
+   - If either image has an indeterminate unit of the key: finding
+     `side_effect_unplaced`. The place of an instantiation is not known,
+     so nothing is said about its order.
+   - Otherwise, on any difference, a unit on one side only included:
+     finding `side_effect_moved`. An instantiated variable is initialised
+     or destroyed at another place among the unit's variables with at
+     least one compiler, or may be.
+
+   No exemption prevents either finding, step 2r does not see them, and
+   step 5 never accepts an observer that has one. What the step promises
+   depends on the unit, so while no image has an effects unit
+   (`digest.md` §2.1a "Not available yet") it finds nothing, and an image
+   that only changes this order is accepted.
 2. **By key.** For each other key `k`, let `P(k)` and `Q(k)` be the
    multisets of digests of that key in `Dp` and `Dq`, and let
    `R(k) = P(k) − Q(k)` and `A(k) = Q(k) − P(k)` be their differences as
@@ -2417,8 +2432,8 @@ The observer is **verified** when there is no finding.
    signature exponential in the source. The census depends only on the
    findings, the walks, the groups and the number of step 2r pairs.
 
-   **Causes** (WP-279). Every `indeterminate` and `derived_indeterminate`
-   finding whose key a walk has indeterminate names its *cause*: the
+   **Causes** (WP-279). Every `indeterminate`, `derived_indeterminate` and
+   `side_effect_unplaced` finding whose key a walk has indeterminate names its *cause*: the
    first cause the post-image's walk records for the key (`digest.md`
    §2.5, §10 "Every cause is kept": the one the walk met first) when that
    walk has the key indeterminate, else the pre-image's. The causes form
@@ -4297,6 +4312,7 @@ Finding := kind:  FindingKind
 FindingKind := changed = 0 | removed = 1 | added = 2 | indeterminate = 3
              | derived_changed = 4 | derived_indeterminate = 5
              | derived_only_pre = 6 | derived_only_post = 7          (WP-155)
+             | side_effect_moved = 8 | side_effect_unplaced = 9      (WP-631)
 ```
 
 Findings are ordered by `(rank, file, key)`: `file` and `key` by their
@@ -4310,8 +4326,10 @@ bytes, and `rank` from the kind:
 | `derived_changed` | 4 | 3 |
 | `derived_only_pre` | 6 | 4 |
 | `derived_only_post` | 7 | 5 |
-| `indeterminate` | 3 | 6 |
-| `derived_indeterminate` | 5 | 7 |
+| `side_effect_moved` | 8 | 6 |
+| `side_effect_unplaced` | 9 | 7 |
+| `indeterminate` | 3 | 8 |
+| `derived_indeterminate` | 5 | 9 |
 
 - The findings that say a unit differs come before those that say a unit
   is unknown: a `derived_changed` finding is within the first `limit`
@@ -4335,8 +4353,8 @@ bytes, and `rank` from the kind:
 `pre`, `post` and `file` are defined on what §4 looked at, so that they too
 are the same whether or not the comparison was restricted to `G`:
 
-- For `changed`, `removed`, `added`, `derived_changed`, `derived_only_pre`
-  and `derived_only_post`: `pre` is the
+- For `changed`, `removed`, `added`, `derived_changed`, `derived_only_pre`,
+  `derived_only_post` and `side_effect_moved`: `pre` is the
   digest in `R(k)` when `R(k)` has exactly one element (counting
   multiplicity), else absent; `post` likewise from `A(k)`. `file` is the
   file of the first group, in the order of `(class, file)`, among the
@@ -4354,7 +4372,7 @@ are the same whether or not the comparison was restricted to `G`:
   (which no group sum holds, step 1), is not the same. Groups are paired across the images by `(class, file)`; so given
   only the groups of `G` the comparison decides the same as given all
   groups, since a group outside `G` has the same units in both.
-- For `indeterminate` and `derived_indeterminate`: `pre` is the digest of
+- For `indeterminate`, `derived_indeterminate` and `side_effect_unplaced`: `pre` is the digest of
   the key's indeterminate unit in the pre-image when there is exactly one
   such unit (counting multiplicity: one unit in two groups is two), else
   absent; `post` likewise. `file` is the file of the first
@@ -4560,7 +4578,8 @@ say without recording where each node ends ("Open questions").
 | `derived_only_post` | as `added` |
 | `changed` of §4 step 4 (declared in one image, derived in the other) | the first mark of the declared unit in its image, and in the other image the first mark of the derived unit (where the template's pattern is); `what` empty |
 | `added` | `post`: the unit's first mark, with `what` carrying any `Output::namespace_openings` (WP-143 F3: `add an owned opening \`namespace <name> {}\` before the directives`) or `Output::namespace_parts` (WP-141: `does not name …`) note for the unit, cut to 4096 bytes; `pre`: the empty site |
-| `indeterminate`, `derived_indeterminate` | in each image that has an indeterminate unit of the key: the unit's first mark, with `what` every cause of the key as the walk prints it (`unsupported ExprKind/CXXReflectExpr`, `collision`, `pending stmt`), first cause first, joined by `; ` (`Output::all_causes`, `digest.md` §10, WP-341), cut to 4096 bytes; the empty site in the other |
+| `side_effect_moved` | with a unit in both images, both sites from the first difference of the two streams; with one, the unit's first mark in that image and the empty site in the other |
+| `indeterminate`, `derived_indeterminate`, `side_effect_unplaced` | in each image that has an indeterminate unit of the key: the unit's first mark, with `what` every cause of the key as the walk prints it (`unsupported ExprKind/CXXReflectExpr`, `collision`, `pending stmt`), first cause first, joined by `; ` (`Output::all_causes`, `digest.md` §10, WP-341), cut to 4096 bytes; the empty site in the other |
 
 For `changed` findings on a unit with an `Output::namespace_openings` or `Output::namespace_parts` note (such as a namespace alias in A4), `where.post.what` carries that note as well (appended after `; ` if `what` is already non-empty, cut to 4096 bytes).
 
@@ -4757,7 +4776,7 @@ FindingGroup := { "kind": <FindingKind by name>, "key": <id>, "name": <str>,
                   "observers": <n>, "first": <main file of the first of them in plan order>,
                   "file": <path>, "pre": <id or null>, "post": <id or null>,
                   "where": <Where of spec/model.md §10, or null>,
-                  "cause": <str or null> /* indeterminate and derived_indeterminate only; WP-279 */,
+                  "cause": <str or null> /* indeterminate, derived_indeterminate and side_effect_unplaced only; WP-279 */,
                   "field": <str> /* only when its shard names one; WP-287 */,
                   "reason": <str> /* only when its shard names one; WP-287 */ }
 
@@ -4961,7 +4980,7 @@ Counters of a verify shard, added to those of the parse and of
 |---|---|
 | `verify.groups.differing` | groups of `G` (§4.1); 0 when the sums were equal |
 | `verify.findings` | findings (`total`) |
-| `verify.findings.changed`, `.removed`, `.added`, `.indeterminate`, `.derived_changed`, `.derived_indeterminate`, `.derived_only_pre`, `.derived_only_post` | findings of each kind, all eight always present when there is a verdict (the last two since WP-155) |
+| `verify.findings.changed`, `.removed`, `.added`, `.indeterminate`, `.derived_changed`, `.derived_indeterminate`, `.derived_only_pre`, `.derived_only_post`, `.side_effect_moved`, `.side_effect_unplaced` | findings of each kind, all ten always present when there is a verdict |
 | `verify.derived.only_pre`, `verify.derived.only_post` | derived keys counted by §4 step 3: one-sided and not marked |
 | `verify.derived.only_pre.emitted`, `verify.derived.only_post.emitted` | one-sided derived keys that step 3 found marked (WP-155): the findings `derived_only_pre` and `derived_only_post`, as the two counters by kind; present with every verdict |
 | `verify.exemptions.used` | exemptions that prevented a finding |

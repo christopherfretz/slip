@@ -86,9 +86,7 @@ pub(super) fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
             return Some((Loc::Name(i), "names are not strictly ascending"));
         }
     }
-    let determinate = |k: FindingKind| {
-        !matches!(k, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate)
-    };
+    let determinate = |k: FindingKind| !k.has_cause();
     if let Some((i, what)) = named_violation(&b.fields, b.names.len(), v, determinate) {
         return Some((Loc::Field(i), what));
     }

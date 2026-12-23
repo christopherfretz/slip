@@ -134,8 +134,99 @@ storage duration that are defined at namespace or class scope, in the order
 of their definitions, and then the module units the translation unit
 imports, in order. Initialisation order is program behaviour that no
 other unit holds. An instantiated variable is not listed: its dynamic
-initialisation is unordered ([basic.start.dynamic]), and where the front
-end happens to emit it depends on where it was first used.
+initialisation is unordered ([basic.start.dynamic]). It is in the effects
+unit (§2.1a).
+
+### 2.1a The effects unit
+
+A translation unit whose instantiated variables do something at start-up
+or at exit has one more unit, the **effects unit** (kind `effects`, parent
+`root`, in the `tu` group). The standard leaves the initialisation of such
+a variable unordered. Compilers do order it, by what the unit instantiates
+and where:
+
+- clang initialises these variables in the order of their instantiations,
+  before the ordinary ones that are not inline;
+- g++ initialises each where the unit first needs its definition, between
+  the ordinary variables defined before and after that point.
+
+So a function that overload resolution drops can change what a program
+prints: naming `X<int>::m` in its signature is a need. No other unit holds
+this: what was chosen is the same, and what is instantiated is the same.
+
+**Entries.** Kiln records every instantiated variable definition of the
+unit, in instantiation order, each with the point of its first need. A
+variable is an entry if it has dynamic initialisation or a registered
+destructor, or if Kiln has no verdict on either. One that has neither is
+no entry, wherever it is needed: its order cannot be observed, and what
+its initialiser instantiates is recorded by itself. Without an entry there
+is no unit.
+
+**Stream.** The number of entries, then for each, in order:
+
+| Part | What |
+|---|---|
+| variable | its key |
+| place | 0: before the first variable that counts; 1 and a key: after that variable and before the next that counts; 2: not known |
+| marks | six booleans: defined with what the unit left pending at its end; needed inside another instantiation; needed by an imported unit; defined by an explicit instantiation; first needed in a default argument or default member initialiser; named, itself or its class, by an explicit instantiation declaration (`extern template`) anywhere in the unit |
+
+The **place** is a gap between ordinary variables, not the declaration
+that has the need: another function in the same gap changes nothing in
+either compiler. The variables that count are those the order unit lists
+which have dynamic initialisation or a registered destructor, or no
+verdict. A `constexpr` or constant-initialised variable without a
+registered destructor does not count, because crossing it changes no
+order. One with a registered destructor counts: g++ registers it in the
+same sequence, and the destructors run in the reverse order. Variables
+with thread storage duration have gaps of their own. In a class the gaps
+are those between its static data members, nested classes included, and
+what is parsed at the closing brace of the outermost class (bodies,
+default arguments) comes after them all.
+
+**First need wins.** An entry has one place. A later need, an explicit
+instantiation definition included, changes neither the place nor the
+marks, except that an explicit instantiation, a definition or a
+declaration, adds its own mark.
+
+**Indeterminate.** The unit is indeterminate, with the cause
+
+- `effects/if-used`, if an entry was first needed in a default argument or
+  default member initialiser, at any depth of instantiation. The place is
+  g++'s. Clang's is the first use of that argument or initialiser, which
+  is not recorded;
+- `effects/extern-template`, if an `extern template` names an entry or its
+  class. Without a definition in the unit neither compiler defines the
+  variable there. With one, g++ places it neither at the first need nor
+  always at the definition, and that place is not recorded;
+- `effects/start-up-verdict`, if Kiln has no verdict on an entry;
+- `effects/place`, if the recorded point is not a member that the order
+  unit's walk meets, or there is none: something evaluated after the end
+  of the unit needed the variable.
+
+**Limits.**
+
+- The marks refuse right programs too: one whose first need moves within a
+  gap between a default argument and ordinary code, and any with an
+  `extern template` of such a variable.
+- A variable needed directly in one image and inside another
+  instantiation in the other, in the same gap, is a difference, whether or
+  not a compiler changes the order.
+- Which other variables a unit instantiates is no difference if they are
+  no entries; a new entry is one, even where it is last.
+- A friend that an instantiated class defines is not in this unit. A later
+  declaration that finds the definition can have another value, and that is
+  not found.
+- g++ makes the body of an instantiated function at the end of the unit
+  unless its value or type is needed at once, and initialises what only
+  such a body needs after the ordinary variables. The record has no mark
+  for that yet, and two images that differ in it alone have equal entries.
+
+**Not available yet.** The pinned Kiln does not record these definitions:
+its two tables leave out a variable that is instantiated inside another
+instantiation, and give no place to those defined at the end of the unit.
+Until it does, no image has an effects unit. That is not the promise that
+the images agree on it: images that differ only in this order are accepted
+(`verify.md` §4 step 1b).
 
 ### 2.2 Declared and derived units
 
@@ -5036,9 +5127,9 @@ input therefore cannot overflow the call stack, and an honest tree of
   and expression, so that the stream does not depend on which maps Kiln
   filled. If `digest.bytes` shows this to matter, the rows can be limited
   to the kinds that can have an entry; that changes `scheme`.
-- The order unit lists no instantiated variable (§2.1). Kiln emits them
-  at a fixed place, and a program that relies on unordered
-  initialisation can observe it.
+- The effects unit (§2.1a) waits for Kiln's record of instantiated
+  variable definitions, and has no entry for a friend that an instantiated
+  class defines.
 - An entity's attributes are an ordered list over its declarations, so
   moving a pure flag (`cold`, `noinline`) from one declaration to
   another, or repeating it, is reported as a difference. Removing that

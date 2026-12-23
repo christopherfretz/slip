@@ -79,6 +79,14 @@ verified
         "value": 0
       },
       {
+        "name": "verify.findings.side_effect_moved",
+        "value": 0
+      },
+      {
+        "name": "verify.findings.side_effect_unplaced",
+        "value": 0
+      },
+      {
         "name": "verify.groups.differing",
         "value": 0
       },
@@ -184,6 +192,14 @@ mismatch
       },
       {
         "name": "verify.findings.removed",
+        "value": 0
+      },
+      {
+        "name": "verify.findings.side_effect_moved",
+        "value": 0
+      },
+      {
+        "name": "verify.findings.side_effect_unplaced",
         "value": 0
       },
       {
@@ -383,6 +399,14 @@ unverifiable
       },
       {
         "name": "verify.findings.removed",
+        "value": 0
+      },
+      {
+        "name": "verify.findings.side_effect_moved",
+        "value": 0
+      },
+      {
+        "name": "verify.findings.side_effect_unplaced",
         "value": 0
       },
       {

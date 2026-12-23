@@ -16,6 +16,10 @@
 mod common;
 #[path = "common/every_cause.rs"]
 mod every_cause;
+#[path = "verify/instantiated_variables.rs"]
+mod instantiated_variables;
+#[path = "verify/instantiation_effects.rs"]
+mod instantiation_effects;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]

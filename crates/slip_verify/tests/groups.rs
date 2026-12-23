@@ -19,6 +19,7 @@ use slip_model::digests::{
     AltDigests, AltGroupSum, Alternate, Digests, Group, GroupClass, SCHEME, Unit, alt_group_units,
     group_digest, tu_alt_digest, tu_digest,
 };
+use slip_model::keys::Key;
 use slip_model::verdict::{Finding, FindingKind};
 use slip_model::{Digest, Outcome, Phase, Shard, Status};
 use slip_verify::{
@@ -92,6 +93,12 @@ fn marked(class: GroupClass, k: u64) -> u64 {
     if class == GroupClass::Derived && k.is_multiple_of(3) { Unit::EMITTED } else { 0 }
 }
 
+/// The key numbered `k` of a unit of `class`: every third of the `tu` group
+/// is the effects unit's, which has findings of its own (WP-631).
+fn key_in(class: GroupClass, k: u64) -> Digest {
+    if class == GroupClass::Tu && k.is_multiple_of(3) { Key::effects().id() } else { key(k) }
+}
+
 fn base(rng: &mut Rng) -> Image {
     let mut img = Image::new();
     let n = rng.below(20);
@@ -100,7 +107,7 @@ fn base(rng: &mut Rng) -> Image {
         let file = file_for(rng, class);
         let flags = if rng.chance(1) { Unit::INDETERMINATE } else { 0 };
         let flags = flags | marked(class, k);
-        let unit = Unit { key: key(k), digest: dg(rng.below(3)), flags };
+        let unit = Unit { key: key_in(class, k), digest: dg(rng.below(3)), flags };
         img.push((class, file, unit));
         // A content-keyed unit written in another file.
         if class == GroupClass::Declared && rng.chance(8) {
@@ -129,7 +136,7 @@ struct Coverage {
     straddling: u64,
     /// A group with an indeterminate unit and the same sum in both images.
     indeterminate_unchanged: u64,
-    findings: [u64; 8],
+    findings: [u64; FindingKind::COUNT],
     used: u64,
     only_pre: u64,
     only_post: u64,
@@ -177,7 +184,7 @@ fn edit(rng: &mut Rng, img: &mut Image, next_key: &mut u64, cov: &mut Coverage) 
                 (img[at].2.key, 0) // a second unit of an existing key
             } else {
                 *next_key += 1;
-                (key(*next_key), marked(class, *next_key))
+                (key_in(class, *next_key), marked(class, *next_key))
             };
             img.push((class, file, Unit { key: k, digest: dg(rng.below(3)), flags }));
         }
@@ -273,6 +280,8 @@ fn kind_index(kind: FindingKind) -> usize {
         FindingKind::DerivedIndeterminate => 5,
         FindingKind::DerivedOnlyPre => 6,
         FindingKind::DerivedOnlyPost => 7,
+        FindingKind::SideEffectMoved => 8,
+        FindingKind::SideEffectUnplaced => 9,
     }
 }
 

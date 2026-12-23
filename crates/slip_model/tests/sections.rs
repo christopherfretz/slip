@@ -1583,7 +1583,7 @@ fn verdict_4b_order_by_rank() {
 }
 
 // spec/verify.md §6: `FindingKind::rank` is the table of §6, a bijection
-// onto 0..=7 (the last two kinds since WP-155), and every kind's number in the format is what it was (the
+// onto 0..=9, and every kind's number in the format is what it was (the
 // kind byte of a finding in binary, its name in JSON).
 #[test]
 fn finding_kind_rank_and_number() {
@@ -1592,15 +1592,17 @@ fn finding_kind_rank_and_number() {
         (Changed, 0u8, 0u8, "changed"),
         (Removed, 1, 1, "removed"),
         (Added, 2, 2, "added"),
-        (Indeterminate, 3, 6, "indeterminate"),
+        (Indeterminate, 3, 8, "indeterminate"),
         (DerivedChanged, 4, 3, "derived_changed"),
-        (DerivedIndeterminate, 5, 7, "derived_indeterminate"),
+        (DerivedIndeterminate, 5, 9, "derived_indeterminate"),
         (DerivedOnlyPre, 6, 4, "derived_only_pre"),
         (DerivedOnlyPost, 7, 5, "derived_only_post"),
+        (SideEffectMoved, 8, 6, "side_effect_moved"),
+        (SideEffectUnplaced, 9, 7, "side_effect_unplaced"),
     ];
     let mut ranks: Vec<u8> = table.iter().map(|&(k, _, _, _)| k.rank()).collect();
     ranks.sort_unstable();
-    assert_eq!(ranks, [0, 1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(ranks, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
     for (kind, number, rank, name) in table {
         assert_eq!(kind.rank(), rank, "{kind:?}");
         let mut s = verify_shard();
@@ -1627,6 +1629,8 @@ fn verdict_5_finding_fields() {
         FindingKind::DerivedIndeterminate,
         FindingKind::DerivedOnlyPre,
         FindingKind::DerivedOnlyPost,
+        FindingKind::SideEffectMoved,
+        FindingKind::SideEffectUnplaced,
     ] {
         let mut s = verify_shard();
         let f = &mut verdict(&mut s).findings[1];
@@ -1718,7 +1722,7 @@ fn unlisted_values_and_opt_tags() {
     let verify = verify_shard_bytes();
     for (at, from, to) in [
         (64, 1, 3),
-        (167, 0, 8),
+        (167, 0, 10),
         (297, 1, 0x40),
         (168, 1, 2),
         (237, 1, 2),

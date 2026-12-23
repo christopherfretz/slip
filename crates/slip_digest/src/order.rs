@@ -54,7 +54,11 @@ pub(crate) fn write(w: &mut Walk<'_>, s: &mut Stream) {
 fn collect(w: &Walk<'_>, s: &mut Stream, ctx: DeclId, depth: u32, out: &mut Vec<DeclId>) {
     // The holding variables of tuple-like bindings, once.
     let holding: HashSet<DeclId> = w.ast.decls.cold.binding_var.iter().map(|(_, &h)| h).collect();
-    members(w, s, &holding, ctx, depth, out);
+    members(w, s, &holding, ctx, depth, &mut |step| {
+        if let Step::Variable(d) = step {
+            out.push(d);
+        }
+    });
 }
 
 /// What the walk does with a member.
@@ -68,14 +72,33 @@ enum Visit {
     Skip,
 }
 
-/// `collect` over the members of `ctx`.
+/// What the walk meets, in order.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Step {
+    /// A member that is no listed variable. A scope is left again
+    /// ([`Step::Leave`]), any other member is not.
+    Enter(DeclId),
+    /// A listed variable.
+    Variable(DeclId),
+    /// The end of a scope.
+    Leave(DeclId),
+}
+
+/// Every member the walk of the order unit meets, with the variables it
+/// lists.
+pub(crate) fn steps(w: &Walk<'_>, s: &mut Stream, out: &mut Vec<Step>) {
+    let holding: HashSet<DeclId> = w.ast.decls.cold.binding_var.iter().map(|(_, &h)| h).collect();
+    members(w, s, &holding, w.ast.tu, 0, &mut |step| out.push(step));
+}
+
+/// The walk over the members of `ctx`.
 fn members(
     w: &Walk<'_>,
     s: &mut Stream,
     holding: &HashSet<DeclId>,
     ctx: DeclId,
     depth: u32,
-    out: &mut Vec<DeclId>,
+    met: &mut dyn FnMut(Step),
 ) {
     if depth > DEPTH_LIMIT {
         s.indeterminate(TOO_DEEP);
@@ -85,13 +108,13 @@ fn members(
     for m in ast.decls.members(ctx) {
         w.bump_order_steps(1);
         match visit(s, ast.decls.get(m).kind()) {
-            Visit::Enter => members(w, s, holding, m, depth + 1, out),
-            Visit::Var => {
-                if listed(w, holding, m) {
-                    out.push(m);
-                }
+            Visit::Enter => {
+                met(Step::Enter(m));
+                members(w, s, holding, m, depth + 1, met);
+                met(Step::Leave(m));
             }
-            Visit::Skip => {}
+            Visit::Var if listed(w, holding, m) => met(Step::Variable(m)),
+            Visit::Var | Visit::Skip => met(Step::Enter(m)),
         }
     }
 }

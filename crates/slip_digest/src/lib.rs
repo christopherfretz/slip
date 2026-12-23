@@ -223,6 +223,7 @@ mod decl_class;
 mod decl_func;
 mod decl_scope;
 mod demand;
+mod effects;
 mod emitted;
 mod enclosing;
 mod expr;

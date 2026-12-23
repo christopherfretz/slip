@@ -1279,6 +1279,9 @@ fn resolve_existing(
             Parent::Root | Parent::CLinkage | Parent::Builtin => {
                 let why = match k.parent {
                     Parent::Root if k.kind == KeyKind::Order => "is the order unit, not an entity",
+                    Parent::Root if k.kind == KeyKind::Effects => {
+                        "is the effects unit, not an entity"
+                    }
                     Parent::Root => "is at global scope (not in a namespace)",
                     Parent::CLinkage => {
                         "has C language linkage (its key's parent is C linkage, not a namespace)"
@@ -1384,6 +1387,9 @@ fn resolve_unlisted(
             Parent::Root | Parent::CLinkage | Parent::Builtin => {
                 let why = match k.parent {
                     Parent::Root if k.kind == KeyKind::Order => "is the order unit, not an entity",
+                    Parent::Root if k.kind == KeyKind::Effects => {
+                        "is the effects unit, not an entity"
+                    }
                     Parent::Root => "is at global scope (not in a namespace)",
                     Parent::CLinkage => {
                         "has C language linkage (its key's parent is C linkage, not a namespace)"

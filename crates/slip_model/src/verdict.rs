@@ -35,13 +35,23 @@ pub enum FindingKind {
     DerivedOnlyPre = 6,
     /// A derived unit marked emitted unreferenced in the post-image only.
     DerivedOnlyPost = 7,
+    /// The effects units of the two images differ, or one image has none
+    /// (`spec/verify.md` §4 step 1b; WP-631).
+    SideEffectMoved = 8,
+    /// An instantiation has a side effect whose place in the translation
+    /// unit is not known, in either image.
+    SideEffectUnplaced = 9,
 }
 
 impl FindingKind {
+    /// How many kinds there are.
+    pub const COUNT: usize = 10;
+
     /// The place of the kind in the order of findings (`spec/verify.md` §6):
     /// `changed` 0, `removed` 1, `added` 2, `derived_changed` 3,
-    /// `derived_only_pre` 4, `derived_only_post` 5, `indeterminate` 6,
-    /// `derived_indeterminate` 7. Not the kind's number in the format.
+    /// `derived_only_pre` 4, `derived_only_post` 5, `side_effect_moved` 6,
+    /// `side_effect_unplaced` 7, `indeterminate` 8,
+    /// `derived_indeterminate` 9. Not the kind's number in the format.
     pub fn rank(self) -> u8 {
         match self {
             FindingKind::Changed => 0,
@@ -50,9 +60,22 @@ impl FindingKind {
             FindingKind::DerivedChanged => 3,
             FindingKind::DerivedOnlyPre => 4,
             FindingKind::DerivedOnlyPost => 5,
-            FindingKind::Indeterminate => 6,
-            FindingKind::DerivedIndeterminate => 7,
+            FindingKind::SideEffectMoved => 6,
+            FindingKind::SideEffectUnplaced => 7,
+            FindingKind::Indeterminate => 8,
+            FindingKind::DerivedIndeterminate => 9,
         }
+    }
+
+    /// Whether a finding of the kind has a cause (`spec/verify.md` §4
+    /// step 5 "Causes"). Every other kind is determinate.
+    pub fn has_cause(self) -> bool {
+        matches!(
+            self,
+            FindingKind::Indeterminate
+                | FindingKind::DerivedIndeterminate
+                | FindingKind::SideEffectUnplaced
+        )
     }
 }
 

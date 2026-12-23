@@ -127,6 +127,7 @@ pub(crate) fn names(w: &Walk<'_>, written: &[Written]) -> Vec<(Digest, String)> 
                 }
                 // `<order>`'s operand unit (WP-156 fix round 3, L0, L5, L6).
                 None if u.operands.is_some() => "<order>::<operands>".to_owned(),
+                None if u.kind == KeyKind::Effects => "<effects>".to_owned(),
                 None => "<order>".to_owned(),
             };
             (u.key, name)

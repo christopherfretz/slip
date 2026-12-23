@@ -479,7 +479,22 @@ fn place(f: &Finding, key: &Digest, pre: Option<&Side>, post: &Side) -> Option<W
             }
             Some(Where { pre: Site::default(), post: post_site })
         }
-        FindingKind::Indeterminate | FindingKind::DerivedIndeterminate => {
+        FindingKind::SideEffectMoved => {
+            if let (Some(a), Some(b)) = (f.pre, f.post) {
+                let pre = pre?;
+                let (ta, tb) = (pre.trace_of(key, &a)?, post.trace_of(key, &b)?);
+                let d = first_difference(&ta.stream, &tb.stream);
+                return Some(Where { pre: site(ta, d, pre), post: site(tb, d, post) });
+            }
+            let side = |digest: Option<Digest>, s: Option<&Side>| match digest {
+                Some(_) => first_of_least(s?, key, |_| true),
+                None => Some(Site::default()),
+            };
+            Some(Where { pre: side(f.pre, pre)?, post: side(f.post, Some(post))? })
+        }
+        FindingKind::Indeterminate
+        | FindingKind::DerivedIndeterminate
+        | FindingKind::SideEffectUnplaced => {
             let side = |s: Option<&Side>| -> Option<Site> {
                 let Some(s) = s else { return Some(Site::default()) };
                 if !s.units_of(key).iter().any(|u| u.indeterminate) {

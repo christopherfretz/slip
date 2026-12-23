@@ -19,7 +19,7 @@
 //! reader skips it.
 
 use crate::json::Value;
-use crate::verdict::{Causes, FindingCause, FindingKind, NotWaived, Verdict, VerdictKind};
+use crate::verdict::{Causes, FindingCause, NotWaived, Verdict, VerdictKind};
 use crate::wire::{Decoder, Encoder};
 use crate::{Phase, Shard, Status};
 
@@ -127,9 +127,7 @@ fn findings_violation(c: &Causes, v: &Verdict) -> Option<(Loc, &'static str)> {
         let Some(listed) = usize::try_from(f.finding).ok().and_then(|at| v.findings.get(at)) else {
             return Some((Loc::Finding(i), "not a finding of the verdict"));
         };
-        let indeterminate =
-            matches!(listed.kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate);
-        if !indeterminate || listed.key.is_none() {
+        if !listed.kind.has_cause() || listed.key.is_none() {
             return Some((Loc::Finding(i), "not an indeterminate finding with a key"));
         }
         if usize::try_from(f.cause).ok().is_none_or(|at| at >= c.names.len()) {
