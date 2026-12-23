@@ -5,7 +5,8 @@ use super::wp571_split::{LADDERS, Run, migrate_at};
 use super::*;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
-const MODES: [&[&str]; 2] = [&[], LADDERS];
+const JUDGED: &[&str] = &["--judged-control"];
+const MODES: [&[&str]; 3] = [&[], LADDERS, JUDGED];
 
 /// A read-only header which brings the names of `legacy` to file scope, and
 /// one with other names for `legacy` and its inner namespaces.
@@ -242,10 +243,12 @@ namespace legacy { using z::acme; }"
         for standard in if *tag == "namespace" { &STANDARDS[..] } else { &["c++23"] } {
             let run = migrate(standard, tag, dep, main, &[], true);
             assert_eq!(run.patch, "", "{tag} {standard}");
-            let run = migrate(standard, tag, dep, main, LADDERS, true);
-            if !run.patch.is_empty() {
-                let image = fs::read_to_string(published(&run)).unwrap();
-                assert!(image.contains(head), "{tag} {standard}: {}", run.patch);
+            for options in [LADDERS, JUDGED] {
+                let run = migrate(standard, tag, dep, main, options, true);
+                if !run.patch.is_empty() {
+                    let image = fs::read_to_string(published(&run)).unwrap();
+                    assert!(image.contains(head), "{tag} {standard}: {}", run.patch);
+                }
             }
         }
     }
@@ -274,5 +277,62 @@ int main() { return legacy::X::A{}.value & legacy::X::B{}.value; }
         }
         let run = migrate(standard, "written-captured", OTHER, main, &[], false);
         assert_eq!(run.patch, "", "{standard}");
+    }
+}
+
+/// Heads that were right before this package: the path is written, or the
+/// file has a directive of its own.
+#[test]
+fn zz_heads_that_were_right_before_are_unchanged() {
+    let declared = "namespace legacy { struct X { struct A; enum class E : int; void f(); static int s; }; }\n";
+    let main = "int main() { legacy::X::A a; legacy::X{}.f(); \
+                return a.value & int(legacy::X::E::seven) & legacy::X::s; }\n";
+    let written = format!(
+        "{declared}struct legacy::X::A {{ int value = 7; }};\nenum class legacy::X::E : int {{ seven = 7 }};\n\
+         void legacy::X::f() {{ }}\nint legacy::X::s = 7;\n{main}"
+    );
+    let own = format!(
+        "{declared}using namespace legacy;\nstruct X::A {{ int value = 7; }};\nenum class X::E : int {{ seven = 7 }};\n\
+         void X::f() {{ }}\nint X::s = 7;\n{main}"
+    );
+    for standard in STANDARDS {
+        for options in MODES {
+            let run = migrate(standard, "zz-written", "", &written, options, true);
+            let lines = [
+                "struct acme::X::A { int value = 7; };",
+                "enum class acme::X::E : int { seven = 7 };",
+                "void acme::X::f() { }",
+                "int acme::X::s = 7;",
+            ];
+            assert_writes(&run, standard, &lines);
+            let run = migrate(standard, "zz-own", "", &own, options, true);
+            assert_writes(&run, standard, &["using namespace acme;"]);
+            let image = fs::read_to_string(published(&run)).unwrap();
+            for line in [
+                "\nstruct X::A {",
+                "\nenum class X::E : int {",
+                "\nvoid X::f() {",
+                "\nint X::s = 7;",
+            ] {
+                assert!(image.contains(line), "{standard} {line}: {}", run.patch);
+            }
+        }
+    }
+}
+
+/// The spec says each candidate loses a `::` that the author wrote, and that
+/// macro text has the same records. With site ladders the root is renamed in
+/// the replacement list and the `::` stays.
+#[test]
+fn zz_a_written_leading_global_qualifier_in_a_macro_body_is_dropped() {
+    let main = "\
+namespace legacy { struct X { struct A; }; }
+#define DEF struct ::legacy::X::A { int value = 7; };
+DEF
+int main() { return legacy::X::A{}.value; }
+";
+    for options in [LADDERS, JUDGED] {
+        let run = migrate("c++20", "zz-body", "", main, options, false);
+        assert!(!run.patch.contains("+#define DEF struct ::"), "{options:?}: {}", run.patch);
     }
 }
