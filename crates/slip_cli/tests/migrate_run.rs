@@ -2595,6 +2595,8 @@ mod wp513;
 mod wp571_judge;
 #[path = "migrate_run/wp571_split.rs"]
 mod wp571_split;
+#[path = "migrate_run/wp631_start_up.rs"]
+mod wp631_start_up;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;

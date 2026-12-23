@@ -1687,6 +1687,9 @@ image is `Err` (`spec/landed/exec/WP-074.md` §2).
 Runs the verify phase (`spec/verify.md` §5) for one round over the
 observers of a plan, and prints the run's report (`spec/verify.md` §7).
 
+A verdict says nothing about the start-up order of instantiated variables
+(`spec/landed/verify/WP-631.md`).
+
 - `--plan` as for `parse` (§8.2). There is no `--db`: the plan is the one
   the map phase ran over.
 - `--round <n>` (default 0) names the round. The pre shards are always

@@ -411,6 +411,7 @@ mod tests {
             main_path: file.clone(),
             round0_status: Status::Ok,
             inputs: BTreeSet::from([file]),
+            inputs_known: true,
             refusal_reasons: BTreeSet::new(),
             proposed_edits_last_round: false,
             survey_indeterminate: BTreeMap::new(),

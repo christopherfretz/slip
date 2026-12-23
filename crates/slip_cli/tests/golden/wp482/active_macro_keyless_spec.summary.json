@@ -99,6 +99,11 @@
       "wall_ns": "<normalized>"
     },
     "plan": "<normalized>",
+    "startup_order": {
+      "peak_rss_max": "<normalized>",
+      "peak_rss_sum": "<normalized>",
+      "wall_ns": "<normalized>"
+    },
     "survey": {
       "peak_rss_max": "<normalized>",
       "peak_rss_sum": "<normalized>",
@@ -279,6 +284,13 @@
   "sides": {
     "movers_len": 0,
     "stayers_len": 5
+  },
+  "startup_order": {
+    "allowed": [],
+    "parsed": 0,
+    "state": "not_run",
+    "units": [],
+    "unused": []
   },
   "stayer_census": {
     "by_rule": {

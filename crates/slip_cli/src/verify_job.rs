@@ -16,7 +16,7 @@
 //! in an `unverifiable` verdict, a shard without a verdict (the
 //! post-image does not parse), or the job's `Err`.
 
-mod pre_cache;
+pub(crate) mod pre_cache;
 
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
