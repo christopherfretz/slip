@@ -45,8 +45,12 @@ impl Ran {
         options: &[&str],
     ) -> Ran {
         let src = root.join("src");
-        let names: Vec<&str> =
-            program.units.iter().map(|(name, _)| *name).filter(|n| n.ends_with(".cpp")).collect();
+        let names: Vec<&str> = program
+            .units
+            .iter()
+            .map(|(name, _)| *name)
+            .filter(|n| Path::new(n).extension().is_some_and(|e| e == "cpp"))
+            .collect();
         let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &names, standard);
         let mut args = os(&["migrate", "run", "-j", "1", "--from", "legacy", "--to", "acme"]);
         for (flag, path) in [
