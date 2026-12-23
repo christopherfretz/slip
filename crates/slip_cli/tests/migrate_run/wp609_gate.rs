@@ -16,8 +16,12 @@ struct End {
     gate: Value,
     /// The findings of each reader that a gate rejected, in every round.
     rejected: Vec<Counts>,
+    /// The causes of their indeterminate findings, in the same order.
+    causes: Vec<Counts>,
     /// Why each reader that the run gave up was given up.
     frozen: Vec<String>,
+    /// How many names were pinned by each class.
+    pinned: Counts,
     out: String,
     patch: String,
 }
@@ -47,6 +51,20 @@ fn migrate_by_policy(
     dep: &str,
     main: &str,
 ) -> End {
+    let run = |root: &Path, image: Option<&Path>| exit(root, standard, image);
+    migrate_and(tag, standard, options, policy, dep, main, run)
+}
+
+/// `exit` runs the program, as it was or as the image of `vfs.json` has it.
+fn migrate_and(
+    tag: &str,
+    standard: &str,
+    options: &[&str],
+    policy: &str,
+    dep: &str,
+    main: &str,
+    exit: impl Fn(&Path, Option<&Path>) -> i32,
+) -> End {
     let root = test_root(&format!("wp609-{tag}-{standard}"));
     let src = root.join("src");
     fs::create_dir_all(src.join("dep")).unwrap();
@@ -73,18 +91,18 @@ fn migrate_by_policy(
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag}: {out}\n{err}");
     let patch = fs::read_to_string(root.join("patch")).unwrap_or_default();
-    let after =
-        (!patch.trim().is_empty()).then(|| exit(&root, standard, Some(&root.join("vfs.json"))));
+    let after = (!patch.trim().is_empty()).then(|| exit(&root, Some(&root.join("vfs.json"))));
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     let rounds = summary.get("rounds").unwrap().as_array().unwrap();
     let gate = rounds.iter().rev().find_map(|r| r.get("publication")).expect("a gate").clone();
     let rejected = (rounds.iter().filter_map(|r| r.get("publication")))
         .flat_map(|gate| gate.get("rejected").unwrap().as_array().unwrap())
-        .map(|row| members(row, "findings"))
-        .collect();
+        .map(|row| (members(row, "findings"), members(row, "causes")));
+    let (rejected, causes) = rejected.unzip();
     let frozen = summary.get("frozen_observers").unwrap().as_array().unwrap();
     let frozen = frozen.iter().map(|row| get_str(row, "cause").unwrap().to_owned()).collect();
-    End { exits: (exit(&root, standard, None), after), gate, rejected, frozen, out, patch }
+    let pinned = members(summary.get("stayer_census").unwrap(), "pinned_by_class");
+    End { exits: (exit(&root, None), after), gate, rejected, causes, frozen, pinned, out, patch }
 }
 
 type Counts = Vec<(String, u64)>;
@@ -224,6 +242,213 @@ fn a_reader_is_named_only_when_its_image_is_published() {
             assert_eq!(end.out.contains("published, not verified:"), published, "{at}");
             // The count beside the rows is of every reader, as before.
             assert_eq!(get_u64(&end.gate, "unverified"), Some(1), "{at}");
+        }
+    }
+}
+
+/// A read-only `Dep` outside every namespace, and one in the destination that
+/// a function finds after the move, 50 for 7.
+const DEP: &str = "struct Dep { int k() const { return 7; } };\n";
+const DEP_OF_ACME: &str = "namespace acme { struct Dep { int k() const { return 50; } }; }\n";
+/// Functions that hold one part the digest does not record, beside the call
+/// that changes: the function, the call, the findings, the causes.
+type Counted = &'static [(&'static str, u64)];
+const NOT_RECORDED: [(&str, &str, &str, Counted, Counted); 2] = [
+    (
+        "array",
+        "int h(int n) { int a[n]; a[0] = 0; return Dep().k() + a[0]; }",
+        "h(3)",
+        &[("derived_indeterminate", 1), ("indeterminate", 1)],
+        &[("unsupported TypeView/VariableArray", 2)],
+    ),
+    (
+        "undeclared-class",
+        "int h() { struct Nowhere *p = nullptr; return Dep().k() + (p != nullptr); }",
+        "h()",
+        &[("indeterminate", 1)],
+        &[("undeclared_local", 1)],
+    ),
+];
+
+/// The exit value with a GNU compiler, `None` where it is not installed.
+fn gnu_exit(compiler: &str, root: &Path, options: &[&str], dep: &str, main: &str) -> Option<i32> {
+    if !proc::tool(compiler).arg("--version").output().is_ok_and(|o| o.status.success()) {
+        eprintln!("no {compiler}: its half is SKIPPED");
+        return None;
+    }
+    let src = root.join("gnu");
+    fs::create_dir_all(src.join("dep")).unwrap();
+    fs::write(src.join("dep/d.h"), dep).unwrap();
+    fs::write(src.join("m.cpp"), main).unwrap();
+    let executable = root.join("gnu-program");
+    let mut gcc = proc::tool(compiler);
+    gcc.args(options).arg("-w").arg(src.join("m.cpp"));
+    let output = gcc.arg("-o").arg(&executable).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    Some(proc::program(&executable).status().unwrap().code().expect("the program crashed"))
+}
+
+/// One part of a function that is recorded in neither image does not hide the
+/// rest of it.
+/// Without the changed call the same function is published and named. Before
+/// WP-609 the ordinary mode published both, the first one as 50 for 7.
+#[test]
+fn a_part_that_is_not_recorded_hides_no_change_beside_it() {
+    for standard in STANDARDS {
+        for (name, function, call, rows, causes) in NOT_RECORDED {
+            let main = format!(
+                "#include \"dep/d.h\"\nnamespace legacy {{ {function} }}\n\
+                 int main() {{ return legacy::{call}; }}\n"
+            );
+            let moved = main.replace("legacy", "acme");
+            let root = test_root(&format!("wp609-by-hand-{name}-{standard}"));
+            for (dep, value) in [(format!("{DEP_OF_ACME}{DEP}"), 50), (DEP.to_owned(), 7)] {
+                for (main, value) in [(&main, 7), (&moved, value)] {
+                    let std = format!("-std={standard}");
+                    let exit = gnu_exit("g++-14", &root, &[&std], &dep, main);
+                    assert!([None, Some(value)].contains(&exit), "{main}: {exit:?}");
+                }
+                for (mode, options) in MODES {
+                    let tag = format!("beside-{name}-{value}-{mode}");
+                    let end = migrate(&tag, standard, options, &dep, &main);
+                    let at = format!("{tag} {standard}: {}\n{}", end.out, end.patch);
+                    if value == 7 {
+                        assert_eq!(end.exits, (7, Some(7)), "{at}");
+                        assert!(end.patch.contains("namespace acme"), "{at}");
+                        let named = named(&end.gate, "published_not_verified");
+                        assert_eq!(named, (counts(rows), counts(causes)), "{at}");
+                        continue;
+                    }
+                    assert_eq!(end.exits, (7, None), "{at}");
+                    if options.is_empty() {
+                        let differs = [rows, &[("recorded_part_differs", 1)]].concat();
+                        assert_eq!(end.rejected, [counts(&differs)], "{at}");
+                        assert_eq!(end.causes, [counts(causes)], "{at}");
+                    } else {
+                        // The judge refutes what `Dep` names, and `h` stays.
+                        assert_eq!(end.pinned, counts(&[("judge", 1)]), "{at}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Functions that change, where the gate has no recorded part to compare: the
+/// gap is in one image only, or the changed name is inside the gap.
+const HIDDEN: [(&str, &str, &str, Counted, Counted); 2] = [
+    (
+        "one-image",
+        "namespace acme { struct Nowhere; struct Dep { int k() const { return 50; } }; }\n\
+         struct Dep { int k() const { return 7; } };\n",
+        "int h() { struct Nowhere *p = 0; int z = p != 0; return z + Dep().k(); }",
+        &[("indeterminate", 1)],
+        &[("undeclared_local", 1)],
+    ),
+    (
+        "inside",
+        "namespace acme { struct Dep { char c[9]; }; }\n\
+         struct Dep { char c; };\n",
+        "int h() { int n = 1; Dep (*a)[n] = 0; return sizeof *a == 1 ? 7 : 50; }",
+        &[("derived_indeterminate", 1), ("indeterminate", 1)],
+        &[("unsupported TypeView/VariableArray", 2)],
+    ),
+];
+
+/// Known wrong, a stated limit (`spec/migrate.md` §8): the ordinary mode
+/// publishes both, 50 for 7, and names the reader. Site ladders publish
+/// nothing.
+#[test]
+fn known_wrong_a_gap_in_one_image_or_around_the_changed_name_is_published() {
+    for standard in STANDARDS {
+        for (name, dep, function, rows, causes) in HIDDEN {
+            let main = format!(
+                "#include \"dep/d.h\"\nnamespace legacy {{ {function} }}\n\
+                 int main() {{ return legacy::h(); }}\n"
+            );
+            let root = test_root(&format!("wp609-hidden-{name}-{standard}"));
+            for (main, value) in [(&main, 7), (&main.replace("legacy", "acme"), 50)] {
+                let exit = gnu_exit("g++-14", &root, &[&format!("-std={standard}")], dep, main);
+                assert!([None, Some(value)].contains(&exit), "{main}: {exit:?}");
+            }
+            for (mode, options) in MODES {
+                let end = migrate(&format!("hidden-{name}-{mode}"), standard, options, dep, &main);
+                let at = format!("{name} {mode} {standard}: {}\n{}", end.out, end.patch);
+                if options.is_empty() {
+                    assert_eq!(end.exits, (7, Some(50)), "{at}");
+                    let named = named(&end.gate, "published_not_verified");
+                    assert_eq!(named, (counts(rows), counts(causes)), "{at}");
+                } else {
+                    assert_eq!(end.exits, (7, None), "{at}");
+                    assert_eq!(end.frozen, ["verify_rejected"], "{at}");
+                }
+            }
+        }
+    }
+}
+
+/// The one name of `<meta>` that the programs need, without the header.
+const INFO: &str = "#include \"dep/d.h\"\n\
+    namespace std { namespace meta { using info = decltype(^^int); } }\n";
+/// Programs in which a reflection is only a template argument, and which ask
+/// what specialisation it makes: by its static, or by its address. The
+/// destination has an entity of the same name. Published, by mode.
+const REFLECTED: [(&str, &str, &str, [bool; 2]); 2] = [
+    (
+        "static",
+        "void on_open();",
+        "template <std::meta::info E> int hits = 0;\n\
+         inline int read_open() { return hits<^^on_open> == 1 ? 7 : 50; }\n\
+         namespace legacy { int h() { hits<^^on_open>++; return ::read_open(); } }\n",
+        [true, true],
+    ),
+    (
+        "address",
+        "struct Dep {};",
+        "template <std::meta::info E> int id = 0;\n\
+         int *outer() { return &id<^^Dep>; }\n\
+         namespace legacy { int h() { return &id<^^Dep> == ::outer() ? 7 : 50; } }\n",
+        [true, false],
+    ),
+];
+
+/// Known wrong, a stated limit (`spec/migrate.md` §8): the digest has a
+/// reflection neither by entity nor by name, so nothing that is recorded
+/// differs. The images return 50 for 7. Only GCC 16 can run them.
+#[test]
+fn known_wrong_a_reflection_that_is_only_a_template_argument_is_published() {
+    const NOT_RUN: i32 = -1;
+    for (name, declared, program, published) in REFLECTED {
+        let dep = format!("namespace acme {{ {declared} }}\n{declared}\n");
+        let main = format!("{INFO}{program}int main() {{ return legacy::h(); }}\n");
+        let moved = main.replace("legacy", "acme");
+        let run = |root: &Path, image: Option<&Path>| {
+            let main = if image.is_some() { &moved } else { &main };
+            gnu_exit("g++-16", root, &["-std=c++26", "-freflection"], &dep, main).unwrap_or(NOT_RUN)
+        };
+        for ((mode, options), published) in MODES.into_iter().zip(published) {
+            let tag = format!("reflected-{name}-{mode}");
+            let end = migrate_and(&tag, "c++26", options, "", &dep, &main, run);
+            let at = format!("{tag}: {}\n{}", end.out, end.patch);
+            let exits = |after: Option<i32>| [(7, after), (NOT_RUN, after.map(|_| NOT_RUN))];
+            if !published {
+                assert!(exits(None).contains(&end.exits), "{at}");
+                assert_eq!(end.frozen, ["verify_rejected"], "{at}");
+                continue;
+            }
+            assert!(exits(Some(50)).contains(&end.exits), "{at}");
+            // The image is `moved`, whose value this is.
+            let added = end.patch.lines().filter_map(|l| l.strip_prefix('+'));
+            let added: Vec<_> = added.filter(|l| !l.starts_with("++")).collect();
+            let expected: Vec<_> = moved.lines().filter(|l| l.contains("acme")).collect();
+            assert_eq!(added, expected, "{at}");
+            let (findings, causes) = named(&end.gate, "published_not_verified");
+            assert_eq!(findings, counts(&[("derived_indeterminate", 5), ("indeterminate", 2)]));
+            let reflection = [
+                ("unsupported ExprKind/CXXReflectExpr", 1),
+                ("unsupported ValueKind/Reflection", 6),
+            ];
+            assert_eq!(causes, counts(&reflection), "{at}");
         }
     }
 }

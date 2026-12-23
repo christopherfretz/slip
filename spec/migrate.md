@@ -2990,6 +2990,23 @@ nothing else speaks for the reader.
 Any other `indeterminate` or `derived_indeterminate` finding, and residue, say
 only that something was not recorded. They are report evidence and do not
 reject: the image is published, and the reader is *published, not verified*.
+So a reader whose findings are all indeterminate, and that verify does not accept
+by outcome, is published only when no unit that is indeterminate in both images
+has a recorded part that differs: in a unit indeterminate in both images, a part
+that is not recorded does not hide the rest
+(`wp609_gate::a_part_that_is_not_recorded_hides_no_change_beside_it`).
+**Limit: what the recorded parts cannot show.** The image is published although
+the program means something else in three cases, each pinned in `wp609_gate` as
+known wrong:
+
+- a unit is indeterminate in one image only. The other image has no recorded
+  part to compare with, so the whole unit can have changed;
+- the changed name is inside the part that is not recorded, as the element type
+  of an array of variable length;
+- a reflection (`^^e`) is used only as a template argument. It is recorded
+  neither by entity nor by name, and the program can depend on which
+  specialisation it makes (its static, its address, its type).
+
 The summary never leaves such a reader out. `publication.unverified` counts them,
 also in a round whose image is not published. In the last round
 `publication.published_not_verified` has one row for each whose image the run
