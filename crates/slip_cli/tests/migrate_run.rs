@@ -118,7 +118,7 @@ fn clang_runs_standard(standard: &str, main: &Path, program: &Path, vfs: Option<
     }
     let output = clang.arg(main).arg("-o").arg(program).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    proc::program(program).status().unwrap().code().unwrap()
+    proc::built(program).status().unwrap().code().unwrap()
 }
 
 /// Both entry points use the actual final fold's stayers. In particular,
@@ -743,7 +743,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
 
     // Judge edited units with real `clang++ -fsyntax-only -ivfsoverlay`.
     let clang_check = |tu: &Path, post: bool| {
-        let mut cmd = clangxx.compile();
+        let mut cmd = clangxx.build();
         cmd.args(["-std=c++20", "-fsyntax-only"]).arg(format!("-I{}", src.display()));
         if post {
             cmd.arg("-ivfsoverlay").arg(&vfs_path);
@@ -1540,12 +1540,8 @@ struct Value {
     fs::create_dir(&src).unwrap();
     let file = src.join("value.cpp");
     fs::write(&file, SOURCE).unwrap();
-    let clang = oracle::oracle()
-        .compile()
-        .args(["-std=c++20", "-fsyntax-only"])
-        .arg(&file)
-        .output()
-        .unwrap();
+    let clang =
+        oracle::oracle().build().args(["-std=c++20", "-fsyntax-only"]).arg(&file).output().unwrap();
     assert!(clang.status.success(), "{}", String::from_utf8_lossy(&clang.stderr));
 
     let summary = run_migrate(&root, &src, &["value.cpp"], Some("stay legacy::StringRef\n"), None);
@@ -1560,7 +1556,7 @@ struct Value {
     assert_eq!(get_field(mapped, "edited"), Some(&Value::Bool(true)));
     assert_eq!(strs(&summary, "changed_files"), [file.to_str().unwrap()]);
     let clang = oracle::oracle()
-        .compile()
+        .build()
         .args(["-std=c++20", "-fsyntax-only", "-ivfsoverlay"])
         .arg(root.join("vfs.json"))
         .arg(&file)
@@ -1575,12 +1571,8 @@ fn wp336_destructor_alias_case(name: &str, source: &str, policy: &str, expect_pi
     fs::create_dir(&src).unwrap();
     let file = src.join("value.cpp");
     fs::write(&file, source).unwrap();
-    let pre = oracle::oracle()
-        .compile()
-        .args(["-std=c++20", "-fsyntax-only"])
-        .arg(&file)
-        .output()
-        .unwrap();
+    let pre =
+        oracle::oracle().build().args(["-std=c++20", "-fsyntax-only"]).arg(&file).output().unwrap();
     assert!(pre.status.success(), "pre: {}", String::from_utf8_lossy(&pre.stderr));
     let summary = run_migrate(&root, &src, &["value.cpp"], Some(policy), None);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
@@ -1629,7 +1621,7 @@ fn wp336_destructor_alias_case(name: &str, source: &str, policy: &str, expect_pi
         assert!(get_u64(pinned, "spell_rejected:destructor_conflict").is_some(), "{census:?}");
     }
     let vfs = root.join("vfs.json");
-    let mut clang = oracle::oracle().compile();
+    let mut clang = oracle::oracle().build();
     clang.args(["-std=c++20", "-fsyntax-only"]);
     if vfs.exists() {
         clang.arg("-ivfsoverlay").arg(&vfs);
@@ -2661,7 +2653,7 @@ fn wp343_compile_image_standard(
 ) {
     for tu in tus {
         let output = oracle::oracle()
-            .compile()
+            .build()
             .args([&format!("-std={standard}"), "-fsyntax-only"])
             .arg(format!("-I{}", src.display()))
             .arg("-ivfsoverlay")

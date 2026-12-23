@@ -347,6 +347,7 @@ impl FakeHost {
         .canonicalize()
         .unwrap();
         stub("fake_bin/clang-19", "Debian clang version 19.1.7 (fake clang-19)");
+        stub("fake_bin/g++-14", "g++-14 (Debian 14.2.0-19) 14.2.0");
         stub("fake_bin/patch", "GNU patch 2.7.6");
         stub("fake_bin/df", "df (GNU coreutils) 9.4");
         stub("fake_bin/git", "git version 2.47.0");

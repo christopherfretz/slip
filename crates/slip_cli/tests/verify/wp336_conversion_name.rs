@@ -1,4 +1,4 @@
-use super::{Fixture, assert_verdict, groups, image, oracle, proc, run_bounded, states};
+use super::{Fixture, assert_verdict, groups, image, oracle, outcome, proc, states};
 
 #[test]
 fn wp336_written_conversion_selects_a_different_overload() {
@@ -17,9 +17,9 @@ fn wp336_written_conversion_selects_a_different_overload() {
         let binary = fixture.path(dir).join("program");
         let mut clang = oracle::oracle().link();
         clang.current_dir(fixture.path(dir)).args(["-std=c++17", "main.cpp", "-o"]).arg(&binary);
-        let built = run_bounded(clang);
+        let built = outcome(clang.output());
         assert_eq!(built.code(), Some(0), "{dir}: {built:?}");
-        let ran = run_bounded(proc::built(&binary));
+        let ran = outcome(proc::built(&binary).output());
         assert_eq!(ran.code(), Some(expected), "{dir}: {ran:?}");
     }
 

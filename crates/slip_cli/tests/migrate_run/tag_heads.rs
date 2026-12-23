@@ -1,6 +1,6 @@
 //! The name in the head of a class or enum definition gets no leading `::`.
-//! GCC rejects such a head and Clang accepts it, so each image is built and
-//! run with both.
+//! GCC rejects such a head and Clang accepts it.
+use super::oracle::image::{GCCS, differs};
 use super::wp571_split::{LADDERS, Run, migrate_at};
 use super::*;
 
@@ -19,49 +19,22 @@ namespace D = legacy::d;
 const OTHER: &str = "namespace other { namespace acme { int q(); } }\nusing namespace other;\n";
 
 /// Migrates `main` beside the read-only `dep/dep.h`. The sources and the image
-/// both return 7 with Clang. Unless only Clang builds the sources, each GCC of
-/// the host agrees.
-fn migrate(standard: &str, tag: &str, dep: &str, main: &str, options: &[&str], gcc: bool) -> Run {
+/// both return 7.
+fn migrate(standard: &str, tag: &str, dep: &str, main: &str, options: &[&str]) -> Run {
     let tag = format!("tag-heads-{tag}-{standard}{}", options.concat());
     let main = format!("#include \"dep/dep.h\"\n{main}");
     let run = migrate_at(standard, &tag, &main, &[("dep/dep.h", dep)], "", options, None);
     assert_eq!(run.code, 7, "{tag}: {}", run.patch);
-    if gcc {
-        built_by_gcc(&run, standard, &run.root.join("src/m.cpp"), &tag);
-    }
-    if !run.patch.is_empty() {
-        built_by_gcc(&run, standard, &published(&run), &tag);
-    }
     run
 }
 
-/// The one changed file of the image, as a file beside the sources.
-fn published(run: &Run) -> PathBuf {
-    let image = run.root.join("image.cpp");
+/// The one changed file of the image.
+fn published(run: &Run) -> String {
     let vfs = fs::read_to_string(run.root.join("vfs.json")).unwrap();
     let [_, contents] = vfs.split("\"external-contents\": \"").collect::<Vec<_>>()[..] else {
         panic!("not one changed file: {vfs}")
     };
-    fs::copy(contents.split('"').next().unwrap(), &image).unwrap();
-    image
-}
-
-/// `main` returns 7 with `g++`, and with GCC 13 where the host has it too.
-fn built_by_gcc(run: &Run, standard: &str, main: &Path, tag: &str) {
-    let thirteen = oracle::find_subject(&["g++-13"]).map(|gcc| {
-        let mut gcc = gcc.command();
-        gcc.env("PATH", std::env::var_os("PATH").unwrap());
-        gcc
-    });
-    for mut gcc in std::iter::once(proc::program("g++")).chain(thirteen) {
-        let program = run.root.join("by-gcc");
-        gcc.arg(format!("-std={standard}")).arg("-w").arg("-I").arg(run.root.join("src"));
-        let out = gcc.arg(main).arg("-o").arg(&program).output().unwrap();
-        let said = String::from_utf8_lossy(&out.stderr);
-        assert!(out.status.success(), "{tag} {}: {said}", main.display());
-        let code = proc::program(&program).status().unwrap().code();
-        assert_eq!(code, Some(7), "{tag} {}", main.display());
-    }
+    fs::read_to_string(contents.split('"').next().unwrap()).unwrap()
 }
 
 fn assert_writes(run: &Run, tag: &str, lines: &[&str]) {
@@ -106,7 +79,7 @@ int main() {
 ";
     for standard in STANDARDS {
         for options in MODES {
-            let run = migrate(standard, "directive", DIRECTIVE, main, options, true);
+            let run = migrate(standard, "directive", DIRECTIVE, main, options);
             let lines = [
                 "struct acme::X::A { int value = 7; };",
                 "union acme::X::B { int value; };",
@@ -150,7 +123,7 @@ int main() {
 ";
     for standard in STANDARDS {
         for options in MODES {
-            let run = migrate(standard, "alias", ALIASES, main, options, true);
+            let run = migrate(standard, "alias", ALIASES, main, options);
             let lines = [
                 "struct acme::X::A { int value = 7; };",
                 "enum class acme::X::E : int { seven = 7 };",
@@ -182,7 +155,7 @@ int main() { return one.value & two.value & d::V<int>{}.value; }
 ";
     for standard in STANDARDS {
         for options in MODES {
-            let run = migrate(standard, "others", DIRECTIVE, main, options, true);
+            let run = migrate(standard, "others", DIRECTIVE, main, options);
             let lines = [
                 "struct acme::X::A { int value = 7; };",
                 "struct ::acme::X::A one;",
@@ -240,11 +213,11 @@ namespace legacy { using z::acme; }"
     ));
     for (tag, dep, main, head) in &programs {
         for standard in if *tag == "namespace" { &STANDARDS[..] } else { &["c++23"] } {
-            let run = migrate(standard, tag, dep, main, &[], true);
+            let run = migrate(standard, tag, dep, main, &[]);
             assert_eq!(run.patch, "", "{tag} {standard}");
-            let run = migrate(standard, tag, dep, main, LADDERS, true);
+            let run = migrate(standard, tag, dep, main, LADDERS);
             if !run.patch.is_empty() {
-                let image = fs::read_to_string(published(&run)).unwrap();
+                let image = published(&run);
                 assert!(image.contains(head), "{tag} {standard}: {}", run.patch);
             }
         }
@@ -265,14 +238,15 @@ struct ::legacy::X::A { int value = 7; };
 struct::legacy::X::B { int value = 7; };
 int main() { return legacy::X::A{}.value & legacy::X::B{}.value; }
 ";
+    let _source = differs(&GCCS, "global qualification of class name");
     for standard in STANDARDS {
         for options in MODES {
-            let run = migrate(standard, "written", "", main, options, false);
+            let run = migrate(standard, "written", "", main, options);
             let lines =
                 ["struct acme::X::A { int value = 7; };", "struct acme::X::B { int value = 7; };"];
             assert_writes(&run, standard, &lines);
         }
-        let run = migrate(standard, "written-captured", OTHER, main, &[], false);
+        let run = migrate(standard, "written-captured", OTHER, main, &[]);
         assert_eq!(run.patch, "", "{standard}");
     }
 }

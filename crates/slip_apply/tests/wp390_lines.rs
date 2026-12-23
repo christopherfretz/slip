@@ -135,7 +135,7 @@ fn run(name: &str, src: &str) -> i32 {
         "{name}: clang refuses {src:?}:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    proc::program(&program).status().unwrap().code().unwrap()
+    proc::built(&program).status().unwrap().code().unwrap()
 }
 
 /// A line that ends in a `//` comment: the insertion written at its bound

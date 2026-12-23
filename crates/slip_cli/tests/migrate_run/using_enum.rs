@@ -63,7 +63,7 @@ fn value(root: &Path, standard: &str, name: &str, vfs: bool) -> i32 {
     }
     let out = clang.arg(src.join("m.cpp")).arg("-o").arg(&program).output().unwrap();
     assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
-    proc::program(program).status().unwrap().code().unwrap()
+    proc::built(&program).status().unwrap().code().unwrap()
 }
 
 /// Whether the run under `policy` publishes an edit; the program returns 7

@@ -36,7 +36,7 @@ const PROBE_B_CPP: &str = "#include \"t.h\"\n";
 
 fn clang_syntax(dir: &std::path::Path, file: &str, expect_ok: bool) -> String {
     let out = oracle::oracle()
-        .compile()
+        .build()
         .args(["-std=c++20", "-fsyntax-only"])
         .arg(format!("-I{}", dir.display()))
         .arg(dir.join(file))

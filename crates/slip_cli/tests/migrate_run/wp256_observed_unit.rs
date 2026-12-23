@@ -93,7 +93,7 @@ fn run(label: &str, header: &str, units: &[(&str, String, &str)], stays: &str) -
     let patch = fs::read_to_string(&patch).unwrap_or_default();
     // Whatever moved, every configuration of the database still compiles.
     for (file, flag) in &commands {
-        let mut cmd = oracle::oracle().compile();
+        let mut cmd = oracle::oracle().build();
         cmd.args(["-std=c++17", "-fsyntax-only"]);
         if !flag.is_empty() {
             cmd.arg(flag);

@@ -3,7 +3,7 @@
 //! `NttpType` key for that substitution (Kiln spec/ast.md §18.14.1) and the
 //! digest compares it as a unit (spec/digest.md §2.5).
 
-use super::{Fixture, assert_verdict, groups, oracle, proc, run_bounded, states, wp261_run};
+use super::{Fixture, assert_verdict, groups, oracle, outcome, proc, states, wp261_run};
 
 const WRONG_PRE: &str =
     include_str!("../../../slip_digest/tests/subst_additional_kinds/nttp_type_pre.cpp");
@@ -25,9 +25,9 @@ fn clang_result(fixture: &Fixture, label: &str, src: &str) -> i32 {
     let exe = fixture.path(label);
     let mut clang = oracle::oracle().link();
     clang.args(["-std=c++20", "-o"]).arg(&exe).arg(input);
-    let compiled = run_bounded(clang);
+    let compiled = outcome(clang.output());
     assert_eq!(compiled.code(), Some(0), "{label}: {compiled:?}");
-    run_bounded(proc::built(&exe)).code().expect("Clang proof exited")
+    outcome(proc::built(&exe).output()).code().expect("Clang proof exited")
 }
 
 fn check_verify(name: &str, pre: &str, post: &str, rule: &str, findings: &[(&str, &str)]) {

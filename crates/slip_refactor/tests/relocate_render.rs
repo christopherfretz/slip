@@ -415,7 +415,7 @@ impl Done {
 
 fn clang(cc: &oracle::Oracle, dir: &Path, main: &str, args: &[&str]) -> (bool, String) {
     let o = cc
-        .compile()
+        .build()
         .args(["-std=c++20", "-fsyntax-only", "-Wno-everything"])
         .args(args)
         .arg(format!("-I{}", dir.display()))
@@ -464,7 +464,7 @@ fn compile_object(
 ) -> (bool, String) {
     std::fs::create_dir_all(obj.parent().unwrap()).unwrap();
     let o = cc
-        .compile()
+        .build()
         .args(OBJECT_FLAGS)
         .args(args)
         .arg(format!("-I{}", dir.display()))
@@ -864,6 +864,7 @@ impl<'a> PreImage<'a> {
                 .clone()
         };
         let mut b = entry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        oracle::image::reused(&b.objs);
         f(&mut b, self.dir)
     }
 }

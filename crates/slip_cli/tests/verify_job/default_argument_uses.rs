@@ -119,7 +119,7 @@ fn wp486_noexcept_between_redeclarations_with_adl_change() {
 fn wp508_clang_selects_the_template_with_the_materialised_default() {
     let source = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/common/wp508_enable_if.cpp");
     let result = super::oracle::oracle()
-        .compile()
+        .build()
         .args(["-std=c++20", "-fsyntax-only"])
         .arg(source)
         .output()

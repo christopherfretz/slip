@@ -257,7 +257,7 @@ fn printed(root: &Path, standard: &str, name: &str, vfs: bool) -> Vec<String> {
     }
     let out = clang.arg("-o").arg(&program).output().unwrap();
     assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
-    let out = proc::program(program).output().unwrap();
+    let out = proc::built(&program).output().unwrap();
     String::from_utf8(out.stdout).unwrap().lines().map(str::to_owned).collect()
 }
 

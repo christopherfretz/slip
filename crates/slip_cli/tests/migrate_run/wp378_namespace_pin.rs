@@ -96,7 +96,7 @@ fn wp389_judge(tag: &str, root: &Path) -> String {
     assert!(!patch.is_empty(), "{tag}: no edit at {}", root.display());
     let vfs = root.join("vfs.json");
     let output = oracle::oracle()
-        .compile()
+        .build()
         .args(["-std=c++20", "-fsyntax-only"])
         .arg(format!("-I{}", src.display()))
         .arg("-ivfsoverlay")

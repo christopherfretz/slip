@@ -1192,6 +1192,11 @@ fn wp240_preflight_fails_for_each_missing_prerequisite() {
             &["libstdc++", "build-essential", "scripts/provision.sh --full"],
         ),
         (
+            "no-g++-14",
+            DropItem::File("fake_bin/g++-14"),
+            &["`g++-14`", "scripts/provision.sh --full"],
+        ),
+        (
             "no-patch",
             DropItem::File("fake_bin/patch"),
             &["`patch`", "patch", "scripts/provision.sh --full"],
@@ -1486,6 +1491,8 @@ s2_1_unlistable: skipped: uid can list chmod 0311
 
 ---- skip_shm stdout ----
 skipped: /dev/shm is missing or not a file system whose lookups are trusted
+skipped: g++-13: not on PATH
+skipped: g++-13: not on PATH
 
 successes:
     non_skip_with_skipped_in_name
@@ -1529,9 +1536,12 @@ echo "other_test: skipped: uid can list chmod 0311" >&2
         !stdout.contains("verbose passing debug noise"),
         "verbose passing output leaked into CI log:\n{stdout}"
     );
-    // Final `skips:` summary counts every distinct reason accurately (5 total).
+    // A line that repeats is printed once, with its count (WP-648).
+    assert!(stdout.contains("\n  2x skipped: g++-13: not on PATH\n"), "{stdout}");
+    // Final `skips:` summary counts every distinct reason accurately (7 total).
     let want_summary = concat!(
-        "skips: 5 total\n",
+        "skips: 7 total\n",
+        "  2x g++-13: not on PATH\n",
         "  2x uid can list chmod 0311\n",
         "  1x /dev/shm is missing or not a file system whose lookups are trusted\n",
         "  1x `cmake` is not on PATH\n",
@@ -2583,7 +2593,7 @@ fn wp246_only_the_gate_environment_reaches_children() {
         "fake_bin/git",
         &format!("dump_env={}/probe-git.env\nexec={}\n", dumps.display(), git_sh.display()),
     );
-    for tool in ["patch", "df", "cmake", "make"] {
+    for tool in ["g++-14", "patch", "df", "cmake", "make"] {
         let _ = write_script(&env.f, &format!("fake_bin/{tool}"), "exit 0\n");
     }
     let python = xtask::corpus::find_tool("python3", std::env::var_os("PATH").as_deref()).unwrap();

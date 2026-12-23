@@ -199,7 +199,7 @@ fn wp539_probe_537_migrate_run_with_ladders_never_publishes_invalid_definition()
     // Both TUs in the published image must compile cleanly with Clang 19.
     for tu in ["b.cpp", "m.cpp"] {
         let out = oracle::oracle()
-            .compile()
+            .build()
             .args(["-std=c++20", "-fsyntax-only", "-ivfsoverlay"])
             .arg(&vfs_path)
             .arg(format!("-I{}", src.display()))

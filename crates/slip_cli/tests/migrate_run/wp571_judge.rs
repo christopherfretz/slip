@@ -436,10 +436,6 @@ fn wp571_a_constexpr_c_linkage_split_must_not_change_an_overload() {
          template<class T> int pick(...) {{ return 2; }}\n\
          int main() {{ return pick<legacy::N>(0); }}\n"
     );
-    let gcc = oracle::find_subject(&["g++", "g++-14"]);
-    if gcc.is_none() {
-        eprintln!("SKIP wp571_a_constexpr_c_linkage_split GCC half: no g++ on PATH");
-    }
     for standard in ["c++17", "c++20", "c++23"] {
         for (mode, options, stop) in
             [("ordinary", &[][..], "refusal_free"), ("ladders", LADDERS, "base_verified")]
@@ -449,26 +445,6 @@ fn wp571_a_constexpr_c_linkage_split_must_not_change_an_overload() {
             let run = migrate_at(standard, &tag, &main, &[], "", options, None);
             assert_eq!((run.stop(), run.code), (stop, 1), "{tag}: {:?}", run.summary);
             assert_eq!(run.patch.is_empty(), mode == "ladders", "{tag}: {}", run.patch);
-            let Some(gcc) = &gcc else { continue };
-            let returned = || {
-                let program = run.root.join("gcc-prog");
-                let mut build = gcc.command();
-                // The driver looks for the linker on PATH.
-                build.env("PATH", std::env::var_os("PATH").unwrap()).env("TMPDIR", &*run.root);
-                build.arg(format!("-std={standard}")).arg("-w");
-                build.arg(run.root.join("src/m.cpp")).arg("-o").arg(&program);
-                let out = build.output().unwrap();
-                assert!(out.status.success(), "{tag}: {}", String::from_utf8_lossy(&out.stderr));
-                proc::program(program).status().unwrap().code().unwrap()
-            };
-            let before = returned();
-            if !run.patch.is_empty() {
-                let mut patch = proc::tool("patch");
-                patch.args(["-s", "-p0", "-d"]).arg(run.root.join("src"));
-                let status = patch.arg("-i").arg(run.root.join("final.patch")).status();
-                assert!(status.unwrap().success(), "{tag}: {}", run.patch);
-            }
-            assert_eq!((before, returned()), (1, 1), "{tag}: {}", run.patch);
         }
     }
 }

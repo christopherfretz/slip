@@ -3,7 +3,7 @@
 //! unsatisfied check with an unresolved row still fails closed.
 
 use super::{
-    Fixture, assert_verdict, get, groups, oracle, run_bounded, states, str_at, u64_at, wp261_run,
+    Fixture, assert_verdict, get, groups, oracle, outcome, states, str_at, u64_at, wp261_run,
 };
 
 const SUBJECT: &str = "namespace n { struct S { struct X {}; }; }\n";
@@ -33,9 +33,9 @@ fn check(name: &str, subject: &str, body: &str, witnesses: [&str; 2], expected: 
     ] {
         let path = proof.join(format!("{side}.cpp"));
         std::fs::write(&path, format!("{source}static_assert({witness});\n")).unwrap();
-        let mut clang = oracle::oracle().compile();
+        let mut clang = oracle::oracle().build();
         clang.env("TMPDIR", proof.path()).args(["-std=c++20", "-fsyntax-only"]).arg(path);
-        let out = run_bounded(clang);
+        let out = outcome(clang.output());
         assert_eq!(out.code(), Some(0), "{name}, {side}: {out:?}");
     }
 

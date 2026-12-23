@@ -1,8 +1,7 @@
 //! WP-327 prototype text owners and namespace operand keys.
 
 use super::{
-    Fixture, Value, assert_verdict, declare, groups, image, oracle, proc, run_bounded, states,
-    u64_at,
+    Fixture, Value, assert_verdict, declare, groups, image, oracle, outcome, proc, states, u64_at,
 };
 
 fn verify_pair(name: &str, dep: &str, pre: &str, post: &str) -> (super::Out, Value) {
@@ -27,9 +26,9 @@ pub(super) fn verify_files(
         let binary = fixture.path(dir).join("program");
         let mut clang = oracle::oracle().link();
         clang.current_dir(fixture.path(dir)).args(["-std=c++17", "main.cpp", "-o"]).arg(&binary);
-        let built = run_bounded(clang);
+        let built = outcome(clang.output());
         assert_eq!(built.code(), Some(0), "{dir}: {built:?}");
-        let ran = run_bounded(proc::built(&binary));
+        let ran = outcome(proc::built(&binary).output());
         assert_eq!(ran.code(), Some(0), "{dir}: {ran:?}");
     }
 

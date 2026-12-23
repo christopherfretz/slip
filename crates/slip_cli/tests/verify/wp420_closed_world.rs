@@ -3,7 +3,7 @@
 
 use slip_model::json::Value;
 
-use super::{Fixture, assert_verdict, declare, get, image, oracle, proc, run_bounded, u64_at};
+use super::{Fixture, assert_verdict, declare, get, image, oracle, outcome, proc, u64_at};
 
 const PRE: &str = r#"
 #include "dep.h"
@@ -53,9 +53,9 @@ fn outside_client(f: &Fixture, tree: &str, namespace: &str) -> i32 {
     let exe = f.path(&format!("{tree}-outside"));
     let mut command = oracle::oracle().link();
     command.args(["-std=c++20", "-o"]).arg(&exe).arg(src);
-    let output = run_bounded(command);
+    let output = outcome(command.output());
     assert_eq!(output.code(), Some(0), "{output:?}");
-    run_bounded(proc::built(&exe)).code().unwrap()
+    outcome(proc::built(&exe).output()).code().unwrap()
 }
 
 #[test]

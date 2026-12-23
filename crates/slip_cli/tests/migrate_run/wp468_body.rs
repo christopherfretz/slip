@@ -303,7 +303,7 @@ fn wp468_distinct_arms_and_flags() {
     assert_eq!(rows(&defs[0], "invocations").len(), 2);
     for (tu, flag) in [("m.cpp", "-DALT"), ("b.cpp", "-UALT")] {
         let out = oracle::oracle()
-            .compile()
+            .build()
             .args(["-std=c++20", "-fsyntax-only", flag, "-ivfsoverlay"])
             .arg(root.join("vfs.json"))
             .arg(root.join("src").join(tu))

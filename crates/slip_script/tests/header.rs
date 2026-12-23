@@ -503,9 +503,9 @@ fn wp283_oracle_processes_have_their_exact_shape() {
         expected.push(0);
         for (mut command, program, args) in [
             (driver.compile(), install.join("clang++-19"), compiler_args.as_slice()),
-            (driver.link(), install.join("clang++-19"), LINK_ARGS),
+            (driver.link().into_clang(), install.join("clang++-19"), LINK_ARGS),
             (driver.tool(oracle::LlvmTool::Nm), install.join("llvm-nm"), &[]),
-            (proc::built(&exe), exe.clone(), &[]),
+            (proc::built(&exe).into_clang(), exe.clone(), &[]),
             (subject.command(), exe, &[]),
         ] {
             assert_eq!(Path::new(command.get_program()), program);
@@ -531,7 +531,7 @@ fn wp283_oracle_processes_have_their_exact_shape() {
     )
     .unwrap();
     let exe = scratch.0.join("wp283-print-env");
-    let mut link = oracle::oracle().link();
+    let mut link = oracle::oracle().link().into_clang();
     assert_eq!(link.get_args().collect::<Vec<_>>(), LINK_ARGS);
     let output = link.arg(&source).arg("-o").arg(&exe).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -561,6 +561,7 @@ fn wp283_link_oracle_ignores_path_ld() {
         assert!(proc::tool("ld").status().unwrap().success(), "the first ld on PATH is silent");
         let output = oracle::oracle()
             .link()
+            .into_clang()
             .arg(root.join("undefined.cpp"))
             .arg("-o")
             .arg(root.join("must-not-link"))
@@ -579,8 +580,14 @@ fn wp283_link_oracle_ignores_path_ld() {
     let scratch = Scratch::new("oracle-ld");
     let silent = scratch.0.join("silent.cpp");
     std::fs::write(&silent, "int main() {}\n").unwrap();
-    let output =
-        oracle::oracle().link().arg(&silent).arg("-o").arg(scratch.0.join("ld")).output().unwrap();
+    let output = oracle::oracle()
+        .link()
+        .into_clang()
+        .arg(&silent)
+        .arg("-o")
+        .arg(scratch.0.join("ld"))
+        .output();
+    let output = output.unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     std::fs::write(
         scratch.0.join("undefined.cpp"),

@@ -211,18 +211,11 @@ fn wp585_result(src: &Path, text: &str) -> i32 {
     fs::write(&main, text).unwrap();
     let mut results = BTreeSet::new();
     for standard in ["-std=c++20", "-std=c++23"] {
-        for mut compiler in [oracle::oracle().link(), proc::program("g++")] {
-            let output = compiler
-                .args([standard, "-w"])
-                .arg(format!("-I{}", src.display()))
-                .arg(&main)
-                .arg("-o")
-                .arg(&program)
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-            results.insert(proc::program(&program).status().unwrap().code().unwrap());
-        }
+        let mut build = oracle::oracle().link();
+        build.args([standard, "-w"]).arg(format!("-I{}", src.display()));
+        let output = build.arg(&main).arg("-o").arg(&program).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        results.insert(proc::built(&program).status().unwrap().code().unwrap());
     }
     assert_eq!(results.len(), 1, "{results:?}\n{text}");
     results.pop_first().unwrap()

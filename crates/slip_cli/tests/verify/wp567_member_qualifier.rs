@@ -27,9 +27,9 @@ fn wp567_template_before_a_rooted_member_qualifier_is_accepted_today() {
     fixture.write("post/main.cpp", &post);
     fixture.db(&["main.cpp"]);
     for (dir, accepted) in [("s", true), ("post", false)] {
-        let mut clang = oracle::oracle().compile();
+        let mut clang = oracle::oracle().build();
         clang.current_dir(fixture.path(dir)).args(["-std=c++17", "-fsyntax-only", "main.cpp"]);
-        let built = run_bounded(clang);
+        let built = outcome(clang.output());
         assert_eq!(built.code() == Some(0), accepted, "{dir}: {built:?}");
     }
     let plan = fixture.parse();

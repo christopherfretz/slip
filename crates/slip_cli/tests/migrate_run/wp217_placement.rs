@@ -271,7 +271,7 @@ fn assert_a6_arm_closure(
     assert_eq!(patch.matches("acme::move()").count(), if moves { 2 } else { 0 }, "{patch}");
     for (file, flag) in configurations {
         let out = oracle::oracle()
-            .compile()
+            .build()
             .args(["-std=c++17", "-fsyntax-only", flag, "-ivfsoverlay"])
             .arg(&vfs)
             .arg(file)
@@ -433,7 +433,7 @@ fn check_rediscovered_arm(active: bool) {
     assert!(patch.contains("acme::move() + legacy::stay()"), "{patch}");
     assert_eq!(super::clang_runs_fixture(&edit, &root.join("post"), Some(&vfs)), 0);
     let result = oracle::oracle()
-        .compile()
+        .build()
         .args(["-std=c++17", "-fsyntax-only", flag, "-ivfsoverlay"])
         .arg(&vfs)
         .arg(&other)
@@ -769,7 +769,7 @@ fn wp481_placement_assumptions_never_dropped_silently() {
     };
     let check_post = |unit: &Path, vfs: &Path| {
         let out = oracle::oracle()
-            .compile()
+            .build()
             .args(["-std=c++20", "-fsyntax-only", "-UA6_SCOPE", "-ivfsoverlay"])
             .arg(vfs)
             .arg(unit)
