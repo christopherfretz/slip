@@ -264,3 +264,23 @@ void use() { CALL(1); CALL(1L); }
         ),
     );
 }
+
+// One expansion gives the argument to two scopes. The first call gets a
+// better match in the image and the second does not.
+#[test]
+fn zz_two_deliveries_of_one_expansion_that_select_two_functions_have_no_answer() {
+    let pre = calls("void use() { CALL(x); }").replace(
+        "#define CHECK(v) check(#v, v)",
+        "«»#define CHECK(v) { short x = 1; check(#v, v); } { long x = 1; check(#v, v); }",
+    );
+    let post = moved(&pre).replace("«»", "«namespace moved { int f(short); }\n»");
+    failure(run(&pre, &post, "n::f(long)"), "ambiguous deliveries");
+}
+
+#[test]
+fn zz_an_expansion_without_an_answer_on_the_new_side_only_fails() {
+    let pre = calls("#if «0»\ntemplate <class T> void use(T t) { CALL(t); }\n#endif");
+    let post = moved(&pre).replace("«0»", "«1»");
+    let answer = run(&pre, &post, INT);
+    assert!(matches!(answer, Some(Spelling::Fails { .. })), "{answer:?}");
+}

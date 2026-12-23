@@ -183,4 +183,16 @@ mod tests {
         assert_eq!(with_post_binding(keyed(2), &keyed(1)), keyed(2));
         assert_eq!(with_post_binding(Spelling::Holds, &keyed(1)), Spelling::Holds);
     }
+
+    // The string rule reads this for every claim in a literal's range. A
+    // claim that is held on both sides does not outvote the expansions.
+    #[test]
+    fn zz_a_failed_expansion_answer_does_not_hold_the_literal() {
+        let held = HashSet::from([7]);
+        let fails = Spelling::Fails { found: None, found_name: "x".into() };
+        for (answer, want) in [(Some(Spelling::Holds), true), (Some(fails), false), (None, true)] {
+            let answers: Answers = answer.into_iter().map(|a| (7, a)).collect();
+            assert_eq!(holds(&answers, &held, &held, 7), want);
+        }
+    }
 }
