@@ -7,9 +7,9 @@ mod build_fixture;
 mod common;
 
 use common::Fixture;
+use common::slot_server::{FORMS, SlotServer};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use xtask::corpus::build_env::{BuildEnv, Jobserver};
@@ -124,18 +124,15 @@ fn wp283_real_make_and_cmake_under_a_hostile_caller() {
         child("proj-bad", &BTreeMap::from([(key.clone(), value.clone())]));
     }
     child("proj-ok", &hostile);
-    std::fs::remove_file(f.path("proj-ok/fx")).unwrap();
-    let fifo = f.path("jobserver");
-    success(Command::new("mkfifo").arg(&fifo));
-    let mut hold = std::fs::OpenOptions::new().read(true).write(true).open(&fifo).unwrap();
-    hold.write_all(b"+").unwrap();
-    let mut vars = hostile;
-    vars.insert(
-        "MAKEFLAGS".into(),
-        format!("ni -j2 --jobserver-auth=fifo:{} -- CXX_FLAGS=-DINJECTED", fifo.display()).into(),
-    );
-    child("proj-ok", &vars);
-    assert_eq!(slip_exec::jobserver::status(&fifo).unwrap(), 1, "make returned the FIFO token");
+    for form in FORMS {
+        std::fs::remove_file(f.path("proj-ok/fx")).unwrap();
+        let mut server = SlotServer::start(form, 1, f.root());
+        let mut vars = hostile.clone();
+        let flags = format!("ni{} -- CXX_FLAGS=-DINJECTED", server.makeflags());
+        vars.insert("MAKEFLAGS".into(), flags.into());
+        child("proj-ok", &vars);
+        assert_eq!(server.count().held, 0, "make returned the {} slot", form.name());
+    }
 }
 
 #[test]
