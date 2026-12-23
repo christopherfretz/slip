@@ -110,6 +110,11 @@ fn cases(text: &'static str) {
     for case in text.split("=== ").skip(1) {
         let mut parts = case.split("--- ");
         let (name, want) = parts.next().unwrap().trim().split_once("\nwant ").unwrap();
+        let written = match want.strip_prefix("changed ") {
+            Some(entity) => entity.contains(char::is_alphabetic),
+            None => ["verified", "refused"].contains(&want),
+        };
+        assert!(written, "{name}: `want {want}` is no answer");
         let mut files: HashMap<&str, &str> = parts.map(|p| p.split_once('\n').unwrap()).collect();
         let f =
             Fixture::new(&format!("wp622-{}", name.replace(|c: char| !c.is_alphanumeric(), "-")));
