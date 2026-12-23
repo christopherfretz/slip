@@ -213,7 +213,8 @@ const IMAGE: &str = "#define MADE 2\n// one\n#define VALUE 2\n// two\n#define FI
 #[test]
 fn the_migrated_build_reads_the_frozen_files_at_their_own_paths() {
     let m = Migrated::new();
-    // GNU patch warns about a read-only file; the corpus may have them.
+    // The corpus may have read-only files, and patch says more about one, unless
+    // root runs it.
     for name in [GENERATED, SOURCE] {
         seal(&m.shared.dir.join(name)).unwrap();
     }
@@ -223,6 +224,12 @@ fn the_migrated_build_reads_the_frozen_files_at_their_own_paths() {
     let _reaper = m.reaper(&run);
     let mut out = Vec::new();
     let side = m.prepare(&run).unwrap();
+    let sealed = |file: PathBuf| fs::metadata(file).unwrap().permissions().readonly();
+    // A companion patch may change the source.
+    assert!(!sealed(m.side.file(SOURCE)));
+    for name in [MADE, GENERATED, UNCHANGED] {
+        assert!(sealed(stage(&m.side).join(name)), "{name}");
+    }
     let time = |name: &str| Stamp::of(&m.side.file(name)).unwrap().mtime;
     side.build(&mut out, |builds, _, _| {
         let built = builds.build("tiny", &BTreeSet::new())?;
