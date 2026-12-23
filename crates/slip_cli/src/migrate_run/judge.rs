@@ -851,7 +851,7 @@ fn usable_pre_image(pre: Option<&Shard>, basis: Option<&Shard>) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -1108,8 +1108,8 @@ mod tests {
         assert!(!rechecked);
     }
 
-    #[test]
-    fn wp438_pending_pair_checks_the_ordinary_image_without_spelling_offers() {
+    /// A basis without readers, over the golden plan. No command can run.
+    pub(in super::super) fn with_basis<R>(tag: &str, test: impl FnOnce(&Basis<'_>) -> R) -> R {
         use crate::args::{Invocation, parse};
         use slip_exec::store::Access;
         use slip_model::json;
@@ -1145,10 +1145,9 @@ mod tests {
         let Invocation::MigrateRun(args) = parse(&command_line).unwrap() else {
             panic!("migrate run")
         };
-        let scratch =
-            crate::case_scratch::Scratch::in_test_root_or_temp("wp438-no-offers").unwrap();
+        let scratch = crate::case_scratch::Scratch::in_test_root_or_temp(tag).unwrap();
         let store = Store::open(scratch.as_ref(), Access::Exclusive).unwrap();
-        let basis = Basis {
+        test(&Basis {
             pass: None,
             store: &store,
             plan: &plan,
@@ -1166,26 +1165,33 @@ mod tests {
             fold: &super::super::issues::tests::fold_with_movers(&[]),
             retained: &RetainedSpellings::new(),
             heads: &HeadObligations::new(),
-        };
-        let path = b"/s/a.cc".to_vec();
-        let mut driver = Driver::default();
-        let run = |driver: &mut Driver| {
-            let (winner, counts) = basis
-                .run(
-                    &Offers::default(),
-                    &BTreeSet::new(),
-                    &BTreeSet::from([(path.clone(), 10, 12)]),
-                    || panic!("preflight must stop before building the declared image"),
-                    driver,
-                    &mut Vec::new(),
-                )
-                .unwrap();
-            assert!(winner.is_none());
-            counts.pre_pin
-        };
-        assert!(run(&mut driver).is_empty());
-        driver.pending_pairs.insert((path.clone(), 5), BTreeSet::from([ordinary.basis]));
-        assert_eq!(run(&mut driver).get("rq_unemitted"), Some(&1));
+        })
+    }
+
+    #[test]
+    fn wp438_pending_pair_checks_the_ordinary_image_without_spelling_offers() {
+        with_basis("wp438-no-offers", |basis| {
+            let path = b"/s/a.cc".to_vec();
+            let mut driver = Driver::default();
+            let run = |driver: &mut Driver| {
+                let (winner, counts) = basis
+                    .run(
+                        &Offers::default(),
+                        &BTreeSet::new(),
+                        &BTreeSet::from([(path.clone(), 10, 12)]),
+                        || panic!("preflight must stop before building the declared image"),
+                        driver,
+                        &mut Vec::new(),
+                    )
+                    .unwrap();
+                assert!(winner.is_none());
+                counts.pre_pin
+            };
+            assert!(run(&mut driver).is_empty());
+            let subject = BTreeSet::from([basis.ordinary.basis]);
+            driver.pending_pairs.insert((path.clone(), 5), subject);
+            assert_eq!(run(&mut driver).get("rq_unemitted"), Some(&1));
+        });
     }
 
     #[test]

@@ -370,9 +370,19 @@ int main() {{ return call(legacy::h, 1L); }}
 {UNRELATED}"
     );
     let run = migrate("wp584-part-stays", &main, &[("dep/dep.h", dep)], "", JUDGED, None);
-    let left = unpublished(&run.summary, &run.patch, "/m.cpp");
-    assert_eq!(left.iter().filter(|(why, _)| *why == "finding").count(), 1, "{left:?}");
+    // The reader itself found another function at the call.
+    let mut left = unpublished(&run.summary, &run.patch, "/m.cpp");
+    left.sort_unstable();
+    assert_eq!(left, [("binding", true), ("finding", true)]);
     assert!(rows(control(&run.summary), "stopped_by_verify_alone").is_empty());
+    let text = fs::read_to_string(run.root.join("stdout")).unwrap();
+    let (file, lo) = (run.root.join("src/m.cpp"), main.find("call(legacy::h").unwrap());
+    let file = file.display();
+    let first = format!("judged control: rejected, 1 judgment(s)\nrejected {file} rows=2\n");
+    assert!(text.contains(&first), "{text}");
+    for why in ["binding", "finding"] {
+        assert!(text.contains(&format!("\n  {why} at {file}:{lo}\n")), "{text}");
+    }
 }
 
 const TYPE: &str = "namespace legacy { struct A {}; }\n";

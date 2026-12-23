@@ -428,3 +428,38 @@ fn wp513_joined_refusal_preserves_the_stringized_argument_record() {
     assert!(choose(ClaimVal { tiers: tiers::T2, ..claim.clone() }).is_err());
     assert!(choose(ClaimVal { notes: vec![], ..claim }).is_err());
 }
+
+/// A write proposed before may be taken again at a site of its own. A member
+/// of an atomic group and a dropped site stay where they are.
+#[test]
+fn wp584_retry_moves_no_member_of_a_group_and_no_dropped_site() {
+    let mut p = Proposals::default();
+    let mut grouped = offer(&site(1, 4), 2, b"a", 1);
+    grouped.unit.push(site(9, 12));
+    p.add(grouped);
+    for (lo, hi, rank) in [(9, 12, 2), (10, 14, 1), (20, 21, 1)] {
+        p.add(offer(&site(lo, hi), rank, b"y", 1));
+    }
+    p.add(offer(&site(20, 21), 2, b"z", 1));
+    p.tie([&site(10, 14), &site(30, 31)]);
+    p.add(offer(&site(30, 31), 1, b"y", 1));
+    let mut ls = p.reduce(terminal);
+    let dropped = site(9, 12);
+    assert!(ls.dropped.contains_key(&dropped));
+
+    let alone = site(20, 21);
+    assert!(ls.retry(&alone, &write(b"z")));
+    assert_eq!(*ls.sites[&alone].chosen(), write(b"z"));
+    assert!(ls.retry(&alone, &write(b"y")));
+    assert_eq!(*ls.sites[&alone].chosen(), write(b"y"));
+    assert!(!ls.retry(&alone, &write(b"not offered")));
+
+    for at in [site(10, 14), dropped] {
+        let chosen = ls.sites[&at].chosen().clone();
+        let other = ls.sites[&at].rungs().iter().map(|(_, r)| r).find(|r| **r != chosen);
+        let other = other.expect("a second spelling").clone();
+        assert!(ls.retry(&at, &chosen));
+        assert!(!ls.retry(&at, &other));
+        assert_eq!(*ls.sites[&at].chosen(), chosen);
+    }
+}

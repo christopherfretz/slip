@@ -2595,6 +2595,8 @@ mod wp571_split;
 mod wp584_compilers;
 #[path = "migrate_run/wp584_control.rs"]
 mod wp584_control;
+#[path = "migrate_run/wp584_engine.rs"]
+mod wp584_engine;
 #[path = "migrate_run/wp584_operators.rs"]
 mod wp584_operators;
 #[path = "migrate_run/wp584_programs.rs"]

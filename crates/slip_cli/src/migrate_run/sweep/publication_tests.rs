@@ -41,6 +41,19 @@ fn wp471_unchecked_or_missing_verdict_vetoes_confirmed_slots() {
     assert!(!publishable(&result, &verdict, 1, 1));
 }
 
+/// A slot or a reader without an answer is no answer, however good the
+/// others are.
+#[test]
+fn wp584_every_slot_and_every_reader_must_have_an_answer() {
+    let result = checked();
+    let verdict = publication::Verdict { checked: true, ..publication::Verdict::default() };
+    assert!(publishable(&result, &verdict, 1, 1));
+    assert!(!publishable(&result, &verdict, 2, 1), "a slot is missing");
+    assert!(!publishable(&result, &verdict, 1, 2), "a reader is missing");
+    let none = MigrationReport { sites: vec![], observers: vec![], ..checked() };
+    assert!(publishable(&none, &verdict, 0, 0));
+}
+
 #[test]
 fn wp463_kept_spelling_vetoes_confirmed_slots_and_names_the_cause() {
     let mut result = checked();
@@ -97,7 +110,7 @@ fn wp471_ownership_blocks_publication_even_when_every_slot_is_confirmed() {
     assert!(!allowed(&result));
 }
 
-fn report() -> Report {
+pub(super) fn report() -> Report {
     Report::new(
         Header {
             plan: Digest([2; 32]),
