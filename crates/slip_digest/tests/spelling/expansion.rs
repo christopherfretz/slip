@@ -364,3 +364,83 @@ template <class T> auto use() { return CONVERT(T); }
     let post = pre.replace("«n»", "«moved»").replace("«n::S»", "«::moved::S»");
     assert_eq!(run_site(pre, &post, "n::S", "n::S"), None);
 }
+
+// Probes. The first two show which key `found` has, the others each fail
+// when one condition of the comparison is taken out.
+fn zz_keys(pre: &str, names: &[&str]) -> Vec<Digest> {
+    let (a, _) = unmark(pre);
+    let files = [("main.cpp", a.as_str()), ("calls.inc", "CALL(ARG);\n")];
+    pre_keys(&files, "c++20", names, &[("n", "moved")]).0
+}
+
+fn zz_found(answer: &Option<Spelling>) -> Option<Digest> {
+    let Some(Spelling::Fails { found, .. }) = answer else { panic!("{answer:?}") };
+    *found
+}
+
+#[test]
+fn zz_found_after_a_family_failure_is_not_what_the_image_selects() {
+    let pre = format!(
+        "namespace o {{ int f(short); }}\n{}",
+        calls("void use() { CALL(1); CALL(«(short)1»); }")
+            .replace("int g(int);", "int g(int); using o::f;")
+    );
+    let post = moved(&pre).replace("«(short)1»", "«1»");
+    let got = run(&pre, &post, INT);
+    let keys = zz_keys(&pre, &["o::f(short)", INT]);
+    failure(got.clone(), "different overload family");
+    assert_eq!(zz_found(&got), Some(keys[0]), "the key the ORIGINAL selected");
+}
+
+#[test]
+fn zz_found_after_ambiguous_deliveries_before_is_not_what_the_image_selects() {
+    let pre = calls("void use() { CALL(x); }").replace(
+        "#define CHECK(v) check(#v, v)",
+        "#define CHECK(v) { int x = 1; check(#v, v); } { «long» x = 1; check(#v, v); }",
+    );
+    let post = moved(&pre).replace("«long»", "«int»");
+    let got = run(&pre, &post, INT);
+    let keys = zz_keys(&pre, &["n::f(long)", INT]);
+    failure(got.clone(), "ambiguous deliveries");
+    assert_eq!(zz_found(&got), Some(keys[0]), "the key the ORIGINAL selected");
+}
+
+#[test]
+fn zz_k_other_name_beside_the_call_in_one_expansion() {
+    let pre = "namespace «n» { int f(int); int f(long); }
+#define BOTH(N, v) { using N; (void)N(v); }
+#define M(v) BOTH(«n::f», v)
+void use() { M(1); M(1L); }
+";
+    let got = run(pre, &moved(pre), INT);
+    failure(got, "incomplete or unresolved answers");
+}
+
+#[test]
+fn zz_k_ref_role_a_using_declaration_alone() {
+    let pre = "namespace «n» { int f(int); }\n#define NAME «n::f»\nnamespace z { using NAME; }\n";
+    assert_eq!(run(pre, &moved(pre), INT), None);
+}
+
+#[test]
+fn zz_k_ref_kind_a_variable_is_no_call() {
+    let pre =
+        "namespace «n» { int f(int); int v; }\n#define NAME «n::v»\nvoid use() { (void)NAME; }\n";
+    let post = pre.replace("«n»", "«moved»").replace("«n::v»", "«::moved::v»");
+    assert_eq!(run_site(pre, &post, "n::v", "n::v"), None);
+}
+
+#[test]
+fn zz_k_none_role_a_dependent_type_is_no_call() {
+    let pre = "namespace «n» { int f(int); template <class T> struct X { typedef T type; }; }
+#define NAME(T) «typename n::X<T>::type»
+template <class T> void use() { NAME(T) v; (void)v; }\n";
+    let post = pre.replace("«n»", "«moved»").replace("«typename n", "«typename ::moved");
+    assert_eq!(run_site(pre, &post, INT, "typename n::X<T>::type"), None);
+}
+
+#[test]
+fn zz_k_paste_has_no_place() {
+    let pre = calls("#define PASTE(a, b, v) a##b(v)\nvoid use() { PASTE(CA, LL, 1); }");
+    failure(run(&pre, &moved(&pre), INT), "unaligned invocation");
+}
