@@ -1,0 +1,2 @@
+stay legacy::Arg
+stay legacy::take(legacy::Arg)
