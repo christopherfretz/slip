@@ -1,9 +1,10 @@
 //! Derived and indeterminate rows at the publication gate
-//! (`docs/wp/WP-609.md`, `spec/migrate.md` §8).
+//! (`docs/wp/WP-609.md`, `spec/migrate.md` §8, `spec/verify.md` §4 step 3).
 //!
 //! A row that says that something changed rejects its reader, on whatever unit
-//! it is. The proof is the program: each one is compiled and run before the
-//! move and, when the run publishes a change of it, after.
+//! it is, and so does a recorded part that differs. The proof is the program:
+//! each one is compiled and run before the move and, when the run publishes a
+//! change of it, after.
 //!
 //! The programs are the text files in `derived_rows/`. A program begins with
 //! `//== <name> <standard> <before> <after>`: its exit value before the move
@@ -317,6 +318,13 @@ fn a_changed_row_of_an_operand_or_a_substitution_rejects() {
     check("strings", fixture, twins(|name| name.starts_with("plain_")));
 }
 
+#[test]
+fn a_recorded_part_that_differs_rejects() {
+    check("recorded", include_str!("derived_rows/recorded_part_differs.txt"), |p| {
+        if p.name.starts_with("plain_") { moved(p) } else { kept(p) }
+    });
+}
+
 /// Published wrong by the site ladders only, before WP-609.
 #[test]
 fn programs_of_the_standard_library_keep_their_meaning_and_move() {
@@ -362,6 +370,14 @@ fn a_call_that_resolves_to_another_function_rejects() {
 fn known_lost_moves() {
     check("lost-lookup", include_str!("derived_rows/lost_lookup_records.txt"), lost);
     check("lost-string", include_str!("derived_rows/lost_string_constant.txt"), lost);
+    check("lost-recorded", include_str!("derived_rows/lost_recorded_part.txt"), lost);
+}
+
+/// A template that stays, and whose call finds a function that the destination
+/// already had: refused whether an instantiation chooses that function or not.
+#[test]
+fn a_template_outside_that_finds_more_is_refused() {
+    check("outside", include_str!("derived_rows/outside_same_name.txt"), kept);
 }
 
 /// Images that no row stops. WP-611 is to stop the bodies of local classes;

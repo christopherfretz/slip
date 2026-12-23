@@ -2978,10 +2978,19 @@ compares an entity by what it names, so a changed callee inside `sizeof`
 rejects although the size is the same. The tier is the reader's own (section
 49), also when another reader's failure voids it for the run.
 
-An `indeterminate` or `derived_indeterminate` finding and residue say that
-something was not recorded. They are report evidence and do not reject: the
-image is published, and the reader is *published, not verified*. The summary
-never leaves such a reader out. `publication.unverified` counts them,
+An `indeterminate` or `derived_indeterminate` finding also rejects when both
+images have the unit indeterminate and its *recorded part differs*
+(`verify.md` §4 step 3, WP-609): what was not recorded is the same constant in
+both, so something that was recorded is not the same. The row names it
+`recorded_part_differs`, apart from the changed kinds, because what changed is
+not known by name. The relaxed comparison of step 2r is no way out of it: it
+accepts a changed string (`strings_changed`), and beside an unrecorded part
+nothing else speaks for the reader.
+
+Any other `indeterminate` or `derived_indeterminate` finding, and residue, say
+only that something was not recorded. They are report evidence and do not
+reject: the image is published, and the reader is *published, not verified*.
+The summary never leaves such a reader out. `publication.unverified` counts them,
 `publication.published_not_verified` has one row for each, and the run's last
 lines name them. A row has the reader (`observer`, `main`), the `reasons` it
 is not accepted by itself (`verify.md` §7.1), its `findings` by kind, listed

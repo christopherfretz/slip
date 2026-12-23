@@ -322,6 +322,46 @@ fn wp609_the_gate_rejects_every_changed_row_and_names_the_others() {
     }
 }
 
+/// WP-609: an indeterminate row rejects if verify counted its recorded part
+/// as different, and the report names that apart from the changed rows. The
+/// count decides, not the digests of the row: a row of one image has two
+/// different ones as well. A shard whose own tier waived the row has none.
+#[test]
+fn wp609_the_gate_rejects_a_recorded_part_that_differs() {
+    use slip_model::Counter;
+    use slip_verify::run::RECORDED_PART_COUNTER;
+    for kind in INDETERMINATE {
+        for (differs, waived, rejects) in
+            [(0, false, false), (1, false, true), (1, true, false), (0, true, false)]
+        {
+            // This tier waives a derived row only.
+            if waived && kind == FindingKind::Indeterminate {
+                continue;
+            }
+            let mut shard = mismatch(1, vec![finding(kind, 3, "/s/shared.h", "f<int>")]);
+            if waived {
+                shard.by_outcome = tier_shard(1, 1, true).by_outcome;
+                shard.counters.push(Counter { name: "verify.outcome.waived".into(), value: 1 });
+            }
+            if differs > 0 {
+                let name = RECORDED_PART_COUNTER.to_owned();
+                shard.counters.push(Counter { name, value: differs });
+                shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+            }
+            // Waived in a run without an outcome: the tier is the reader's own.
+            let mut report = report(waived, false);
+            add_parse(&mut report, 0, shard);
+            assert_compared(&report);
+            let case = format!("{kind:?}, {differs} differ, waived {waived}");
+            let rejected = report.migration_definite_rejections().rejected.contains(&d(1));
+            assert_eq!(rejected, rejects, "{case}");
+            let found = report.migration_reader_findings().remove(&d(1));
+            let named = found.is_some_and(|f| f.kinds.contains_key("recorded_part_differs"));
+            assert_eq!(named, rejects, "{case}");
+        }
+    }
+}
+
 #[test]
 fn migration_file_readers_preserve_indeterminate_outcomes() {
     let mut report = report(false, false);

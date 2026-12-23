@@ -138,6 +138,7 @@ fn none() -> Comparison {
         relaxed_stats: slip_verify::RelaxedStats::default(),
         unproven: Vec::new(),
         indeterminate_attempts: Vec::new(),
+        recorded_part_differs: 0,
     }
 }
 
@@ -341,7 +342,8 @@ fn s4_1_indeterminate_on_either_side_is_never_exempt() {
     for (n, (p, q, file, dp, dq)) in cases.into_iter().enumerate() {
         let pre = [decl("/p.h", &p), decl("/x.h", &[u(7, 7)])];
         let post = [decl("/q.h", &q), decl("/x.h", &[u(7, 7)])];
-        let found = only(vec![f(Indeterminate, 1, file, dp, dq)]);
+        let mut found = only(vec![f(Indeterminate, 1, file, dp, dq)]);
+        found.recorded_part_differs = u64::from(n == 3);
         assert_eq!(plain(&pre, &post), found, "case {n}");
         assert_eq!(run(&pre, &post, &all), found, "case {n} with every exemption");
     }
@@ -356,6 +358,36 @@ fn s4_1_one_indeterminate_finding_per_key() {
     let c = plain(&pre, &post);
     // §6: three indeterminate occurrences before, none after: no digest.
     assert_eq!(c.findings, vec![f(Indeterminate, 1, "/a.h", None, None)]);
+}
+
+/// WP-609: the recorded parts of a key differ if each image has an
+/// indeterminate unit of it that the other has not. A key with such a unit in
+/// one image only does not count, also when its digest differs from that of
+/// the complete unit beside it: the constant for what was not recorded is a
+/// difference by itself.
+#[test]
+fn wp609_recorded_parts_differ_only_between_two_indeterminate_units() {
+    let cases = [
+        (vec![ui(1, 1)], vec![ui(1, 2)], 1),
+        (vec![ui(1, 1)], vec![ui(1, 1)], 0),
+        (vec![ui(1, 1)], vec![u(1, 2)], 0),
+        (vec![u(1, 1)], vec![ui(1, 2)], 0),
+        (vec![ui(1, 1)], vec![], 0),
+        (vec![], vec![ui(1, 1)], 0),
+        // Another copy is in one image only; another digest in each is not.
+        (vec![ui(1, 1)], vec![ui(1, 1), ui(1, 2)], 0),
+        (vec![ui(1, 1), ui(1, 2)], vec![ui(1, 1), ui(1, 3)], 1),
+        // A complete unit beside them says nothing of the indeterminate ones.
+        (vec![ui(1, 1), u(1, 5)], vec![ui(1, 1), u(1, 6)], 0),
+        // One count for each key.
+        (vec![ui(1, 1), ui(2, 1)], vec![ui(1, 2), ui(2, 2)], 2),
+    ];
+    for (n, (p, q, count)) in cases.into_iter().enumerate() {
+        for place in [decl, deriv] {
+            let c = plain(&[place("/a.h", &p)], &[place("/a.h", &q)]);
+            assert_eq!(c.recorded_part_differs, count, "case {n}");
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -588,6 +620,7 @@ fn s4_3_derived_indeterminate_on_one_side_only_is_a_finding_not_counted() {
             relaxed_stats: slip_verify::RelaxedStats::default(),
             unproven: Vec::new(),
             indeterminate_attempts: Vec::new(),
+            recorded_part_differs: 0,
         }
     );
     // No exemption prevents it.
@@ -624,6 +657,7 @@ fn s4_3_emitted_one_sided_key_is_a_finding() {
             relaxed_stats: slip_verify::RelaxedStats::default(),
             unproven: Vec::new(),
             indeterminate_attempts: Vec::new(),
+            recorded_part_differs: 0,
         }
     );
     // Once per key, whatever its multiplicity; `pre` absent with two.
@@ -855,6 +889,7 @@ fn counts(findings: Vec<Finding>, only_pre: u64, only_post: u64, used: &[u8]) ->
         relaxed_stats: slip_verify::RelaxedStats::default(),
         unproven: Vec::new(),
         indeterminate_attempts: Vec::new(),
+        recorded_part_differs: 0,
     }
 }
 
@@ -1189,7 +1224,9 @@ fn s6_file_of_an_indeterminate_key() {
     // Pre-image first, even when the post-image's group comes first.
     let pre = [a.clone(), decl("/c.h", &[ui(1, 3)])];
     let post = [decl("/a.h", &[ui(1, 1)])];
-    assert_eq!(plain(&pre, &post), only(vec![f(Indeterminate, 1, "/c.h", Some(3), Some(1))]));
+    let mut found = only(vec![f(Indeterminate, 1, "/c.h", Some(3), Some(1))]);
+    found.recorded_part_differs = 1;
+    assert_eq!(plain(&pre, &post), found);
     // Derived.
     let pre = [deriv("/a.h", &[u(1, 1)]), deriv("/b.h", &[ui(1, 2)])];
     assert_eq!(plain(&pre, &pre), only(vec![f(DerivedIndeterminate, 1, "/b.h", Some(2), Some(2))]));

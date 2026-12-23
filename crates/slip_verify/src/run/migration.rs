@@ -415,7 +415,8 @@ impl MigrationReport {
 pub struct DefiniteRejections {
     /// Readers whose post-image did not parse, or with a definite finding
     /// (`super::Definite`, WP-609) other than a dropped nomination Kiln
-    /// clears. An indeterminate finding is evidence, not a rejection.
+    /// clears. An indeterminate finding is evidence, not a rejection, unless
+    /// its recorded part differs.
     pub rejected: BTreeSet<Digest>,
     /// Readers whose only definite findings are dropped nominations Kiln
     /// clears (WP-255): a directive whose post-image reading names a part of
@@ -432,10 +433,15 @@ pub struct DefiniteRejections {
 /// The cause of an indeterminate finding whose shard names none.
 pub(super) const NO_CAUSE: &str = "not recorded";
 
+/// The name of an indeterminate finding whose recorded part differs. It is
+/// not a `changed` one: what changed is not named.
+pub const RECORDED_PART_DIFFERS: &str = "recorded_part_differs";
+
 /// What a report says of a reader that verify did not accept (WP-609).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReaderFindings {
-    /// Its findings by kind, listed or not; no kind without one.
+    /// Its findings by kind, listed or not, and of the indeterminate ones
+    /// those under [`RECORDED_PART_DIFFERS`]; no name without one.
     pub kinds: BTreeMap<&'static str, u64>,
     /// Its listed indeterminate findings by cause.
     pub causes: BTreeMap<String, u64>,
@@ -450,6 +456,7 @@ impl Report {
                 let kinds = super::BY_KIND
                     .iter()
                     .map(|&(kind, _)| (kind_name(kind), entry.kinds[kind_index(kind)]))
+                    .chain([(RECORDED_PART_DIFFERS, entry.recorded)])
                     .filter(|&(_, n)| n > 0)
                     .collect();
                 (entry.observer, ReaderFindings { kinds, causes: entry.causes.clone() })
