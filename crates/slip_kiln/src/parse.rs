@@ -1667,6 +1667,8 @@ fn fe_options(
     fe.working_directory = Some(working_directory);
     fe.overlay = overlay;
     fe.own_thread = !options.on_calling_thread;
+    // Measurement build only.
+    fe.static_init_facts = std::env::var_os("SLIP_MEASURE_START_UP").is_some();
     fe
 }
 
