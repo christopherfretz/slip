@@ -337,12 +337,101 @@ fn a_body_of_a_local_type_that_keeps_its_meaning_moves() {
     check("local-right", include_str!("derived_rows/local_bodies_right.txt"), moved);
 }
 
+/// The same in a function template.
+#[test]
+fn a_body_of_a_local_type_in_a_template_rejects() {
+    let fixture = include_str!("derived_rows/local_bodies_in_templates.txt");
+    check(
+        "local-templates",
+        fixture,
+        |p| {
+            if p.name.contains("_same_") { moved(p) } else { kept(p) }
+        },
+    );
+}
+
+/// The programs `form` of `front_end_errors.txt`: the compiler builds them, the
+/// front end reports `error`, and nothing is published.
+fn front_end_error(form: &str, error: &str) {
+    let programs = programs(include_str!("derived_rows/front_end_errors.txt"));
+    let programs: Vec<_> = programs
+        .iter()
+        .filter(|p| p.name.rsplit_once('_').is_some_and(|(name, _)| name == form))
+        .collect();
+    assert_eq!(programs.len(), 2, "C++20 and C++23");
+    for p in programs {
+        let root = test_root(&format!("wp611-front-end-{}", p.name));
+        let src = root.join("src");
+        fs::create_dir(&src).unwrap();
+        let (file, text) = &p.files[0];
+        fs::write(src.join(file), text).unwrap();
+        assert_eq!(exit(&root, p, None), p.before, "{}", p.name);
+        let db = write_cdb_standard(&src, oracle::oracle().as_command_word(), &[file], p.standard);
+        let patch = root.join("patch");
+        let mut args = os(&["migrate", "run", "--from", "llvm::sys", "--to", "llvm::msys"]);
+        for (flag, path) in [
+            ("--db", &db),
+            ("--owned", &src),
+            ("--store", &root.join("store")),
+            ("--patch", &patch),
+            ("--declared", &root.join("declared")),
+            ("--summary", &root.join("summary.json")),
+        ] {
+            args.extend([flag.into(), path.into()]);
+        }
+        let (code, out, err) = run_slip_env(&args, Some("1"));
+        assert_eq!(code, 1, "{}: {out}\n{err}", p.name);
+        assert!(err.contains(error), "{}: {err}", p.name);
+        let text = fs::read_to_string(&patch).unwrap_or_default();
+        assert!(text.is_empty(), "{}: {text}", p.name);
+    }
+}
+
+#[test]
+fn known_front_end_error_of_a_comparison_in_a_template_by_a_directive() {
+    front_end_error("gain_local", "invalid operands to binary expression");
+}
+
+#[test]
+fn known_front_end_error_of_a_comparison_in_a_template_by_its_namespace() {
+    front_end_error("gain_lex_local", "invalid operands to binary expression");
+}
+
+#[test]
+fn known_front_end_error_of_a_lambda_in_the_signature_of_a_member_template() {
+    front_end_error("member_lambda", "no viable overloaded operator[]");
+}
+
+#[test]
+fn known_front_end_error_of_a_three_way_comparison_in_a_template() {
+    front_end_error("gain3_local", "invalid operands to binary expression");
+}
+
 /// The same unit when the lambda finds the destination by a directive or a
 /// using-declaration.
 #[test]
 fn a_directive_in_a_lambda_in_a_type_rejects() {
     let fixture = include_str!("derived_rows/lambda_directives.txt");
     check("directives", fixture, |p| if p.name.contains("_same_") { moved(p) } else { kept(p) });
+}
+
+/// `digest/body-unheld` alone does not reject (`spec/digest.md` §2.2). The body
+/// of a failed attempt is in no unit; other rows stop what it changes.
+#[test]
+fn a_lambda_that_decides_whether_a_substitution_fails_rejects() {
+    let twins = |p: &Program<'_>| if p.name.contains("_same_") { moved(p) } else { kept(p) };
+    check("failed", include_str!("derived_rows/failed_substitutions.txt"), twins);
+    let fixture = include_str!("derived_rows/failed_substitutions_unnamed.txt");
+    check("failed-unnamed", fixture, twins);
+    let fixture = include_str!("derived_rows/failed_substitutions_in_templates.txt");
+    check("failed-templates", fixture, twins);
+}
+
+/// The digest goes over declarations and expressions, not over extents.
+#[test]
+fn an_expression_without_an_extent_in_a_signature_rejects() {
+    let fixture = include_str!("derived_rows/signature_extents.txt");
+    check("extents", fixture, |p| if p.name.contains("_same_") { moved(p) } else { kept(p) });
 }
 
 /// What such a lambda declares: a comparison that is defaulted has a unit, which

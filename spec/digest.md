@@ -279,8 +279,8 @@ definition Kiln never made: see the limit of §2.3 "a friend definition
 not instantiated".
 
 **Every body is in at least one unit** (WP-611). Every body the front end holds
-belongs to at least one compared unit, with the one class of bodies named
-below as the only exception. A *body* is what it holds for a declaration
+belongs to at least one compared unit. The exceptions are named below: one
+class is counted apart, and the others count as in no unit. A *body* is what it holds for a declaration
 beside the declaration itself: a function's body, a constructor's
 initialisers, a parameter's default argument, a default member initialiser, a
 variable's initialiser, an enumerator's value, a lambda's capture
@@ -322,9 +322,15 @@ text does not change and a constant expression.
 The rule is checked from the front end's side. `digest.bodies.unheld` (§12)
 goes over every declaration of Kiln's arena, not over the units or over
 what the walk visited, and counts each body that no kept stream wrote
-("Wrote is exact" above). It is 0 over every fixture. Where it is not 0,
-`<order>` is indeterminate for `digest/body-unheld`, and no tier accepts
-that cause: a body without a unit fails closed in production. A count of 0 says
+("Wrote is exact" above). The fixtures where it is not 0 are named with their numbers
+(§13), and each is a shape this section or §10 names. Where it is not 0,
+`<order>` is indeterminate for `digest/body-unheld`, so `slip verify` does not
+call such a reader verified. The cause alone does not stop `migrate run`: like
+any other `indeterminate` finding whose recorded part is the same in both
+images, it is published and named as not verified (`migrate.md` §8). In the
+programs we have, other rows stop each image that changes such a body so that the
+program does something else; that is no proof for other programs. A rule of the
+gate for `unaccounted` causes is a later unit. A count of 0 says
 that every body is compared, not that the front end selected in it what the
 compilers select: a selection that is wrong in both images is no difference.
 
@@ -334,7 +340,8 @@ whose bodies are written more than once.
 - Everything with a body in an expansion statement (`template for`) of a function
   template, or of a member or a generic lambda, that is instantiated: the
   statement's own variable, the variables, lambdas and members of local
-  classes in it, as the template's pattern has them.
+  classes in it, as the template's pattern has them. In no template, an expansion
+  statement inside another one: the inner statement's own variable.
 - A lambda in a constraint of a class template's member function (before its declarator
   or after it), or of a hidden friend's template head, when the class is instantiated.
 - A lambda in a default member initialiser or a default argument of a local class: its
@@ -349,11 +356,26 @@ second copy is in another moving unit and nothing is edited at the difference; n
 with that was found. `digest.bodies.twice` counts the bodies written more often than there are
 declarations that hold them (Kiln gives an instantiation its pattern's
 expression where nothing in it depends on the arguments, so one expression
-can be the body of several declarations). It is no cause of anything: it is 0 over every
-fixture, and pinned for one program of each shape, so a new one shows as a number
+can be the body of several declarations). It is no cause of anything: it is
+pinned for every fixture and for programs of each shape, so a new one shows as a number
 that moves (§13).
 
-One class of bodies has no unit: what is inside a local type without a number
+In no unit, and counted in `unheld`:
+
+- A lambda or a local type in a signature whose substitution failed. The front end
+  keeps what it built for the attempt, and the attempt is no entity. The body never
+  runs, but the type it returns can decide that the attempt fails, and with it which
+  candidate is called. A change of that kind is a row on the candidate, on its operand
+  unit or on the satisfaction of its constraint, whose recorded part differs, and
+  often on the caller.
+- What stands past the walk's depth limit (§12.1). The unit around it is
+  indeterminate too, for `walk/depth`.
+- Three variables of an expansion statement that no statement declares, a range that a
+  `std::meta` function iterates, the default argument of a function with C linkage
+  that two namespaces declare with different ones, and what a statement expression in
+  a type declares.
+
+One class of bodies has no unit and is counted apart: what is inside a local type without a number
 (§4.3, "Numbering an owner"). It is not in `unheld`, whose 0 says nothing about
 it; `digest.bodies.unnumbered` counts it. There are two kinds of place:
 
@@ -3454,7 +3476,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  4; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  8; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -3936,6 +3958,18 @@ WP-475 changes the discriminator of a content-keyed unit with operands
 (§3.3). A class that writes the key of such a member also changes its
 digest. No baseline of scheme 4 is recorded, so WP-475 retains scheme 4.
 
+WP-611 moves `scheme` to **8** (5 to 7 are taken by changes made beside it, so
+that no two of them share a number). A body in no unit makes `<order>`
+indeterminate (§2.2), the operand units that hold a lambda have its body, and
+`definition` writes the initialiser of a variable that is written in source and
+has no pattern (`spec/digest-kinds.md` §11.9). The number changes although no
+baseline is recorded, because a store of an older scheme does not say that a
+body of its image is in no unit. Where that body is in the image before only,
+the digests of such a store are those of the image after under this scheme, and
+verify accepted a changed value over them. It parses the image before again
+only where the digests differ, so guard R2 ([verify](verify.md) §5.3) did not
+see it (`slip_cli` `verify::wp611_an_older_store_is_refused`).
+
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
 
@@ -4134,9 +4168,9 @@ comparison of unit sets (`verify.md`).
 | `digest.units.derived.emitted` | derived units marked emitted unreferenced (§11, WP-155) |
 | `digest.emitted.unplaced` | local functions with `constructor`, `destructor` or `used` that neither way of the mark placed (§11, "What neither way placed"); always present, 0 over every fixture |
 | `digest.instantiated.unheld` | function bodies, default arguments and default member initialisers Kiln instantiated that no unit's stream holds (§2.2 "Every instantiation has a unit", WP-158); always present, 0 over every fixture |
-| `digest.bodies.unheld` | bodies the front end holds that no unit's stream wrote (§2.2 "Every body is in at least one unit", WP-611), but for the next row's; always present, 0 over every fixture |
+| `digest.bodies.unheld` | bodies the front end holds that no unit's stream wrote (§2.2 "Every body is in at least one unit", WP-611), but for the next row's; always present, pinned for every fixture (`tests/common`, `BODIES`) |
 | `digest.bodies.unnumbered` | those inside a local type that has no number (§2.2, §4.3); always present |
-| `digest.bodies.twice` | bodies written more often than declarations hold them (§2.2 names the shapes); always present, 0 over every fixture |
+| `digest.bodies.twice` | bodies written more often than declarations hold them (§2.2 names the shapes); always present, pinned for every fixture (`tests/common`, `BODIES`) |
 | `digest.invalid.unmarked` | declarations carrying `DeclFlags::INVALID` without Kiln's `subst_failed` mark (§8, §10, WP-136); always present, 0 in every observer with no error diagnostic (a non-zero count on either the post-image or the pre-image of an accepted `ok` observer — via `digest.invalid.unmarked`, `verify.invalid.unmarked.pre`, or an `unchanged` map shard — is reported as a defect line in the run's report, `verify.md` §7.1, without panicking) |
 | `digest.groups` | groups |
 | `digest.indeterminate` | indeterminate units |

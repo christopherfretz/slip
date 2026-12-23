@@ -6,3 +6,5 @@ indeterminate template <class> decltype(...() , t.size()) a::f(type-parameter-0-
 indeterminate template <class> decltype(...() , t.size()) a::f(type-parameter-0-0)::<operands> (undeclared_local)
 # Kiln WP-4530 records lookup reached during the discarded deduction.
 derived-changed template <class> decltype(...() , t.size()) a::f(type-parameter-0-0)::<operands>
+# WP-611: the lambda's body on side A is in no unit, for the attempt is no entity.
+indeterminate-a <order> (unaccounted digest/body-unheld)

@@ -579,7 +579,10 @@ fn wp611_an_initialiser_added_on_use() {
 /// One function with C linkage, and a default argument in each of two
 /// namespaces: the function has one unit, which writes one of them. The
 /// other is in no unit, so an image that changes it is refused, and so is the
-/// right twin (WP-622).
+/// right twin, for `unaccounted digest/body-unheld`. The declarations stay in
+/// their namespaces, so the rule of WP-622 for that says nothing here. No
+/// package has the cure: every declaration's default argument in the
+/// function's unit, and in a call the declaration whose argument it uses.
 #[test]
 fn wp611_known_loss_a_default_argument_in_a_second_namespace() {
     let uses = "namespace a { extern \"C\" int c(int = 5); }
@@ -593,6 +596,46 @@ int g() { return b::c(); }";
             assert!(
                 r.causes.iter().any(|(cause, _)| cause.contains("body-unheld")),
                 "{function}: {r:?}"
+            );
+        }
+    }
+}
+
+/// A statement expression in a `decltype`, which declares an initialised
+/// variable or a local type: what it declares is in an operand unit or in
+/// none, so no image is accepted, a right one neither, for
+/// `unaccounted digest/body-unheld`. The wrong image has its row besides. No
+/// package has the cure. In `sizeof`, and without a declaration, the program is
+/// accepted. g++ 14 does not build the one with a type.
+#[test]
+fn wp611_known_loss_a_statement_expression_in_a_type() {
+    let asks = "sizeof(f(target::E{}, 0)) == 1 ? 7 : 50";
+    let forms = [
+        ("variable", format!("decltype(({{ int k = 3; k; }})) n = {asks}; return n;")),
+        ("type", format!("decltype(({{ struct L {{ int v = 7; }}; 7; }})) n = {asks}; return n;")),
+        ("sizeof", format!("return sizeof(({{ int k = 3; k; }})) * 0 + ({asks});")),
+        ("plain", format!("decltype(({{ 3; }})) n = {asks}; return n;")),
+    ];
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (i, (tag, body)) in forms.iter().enumerate() {
+            let tag = format!("statement-{tag}");
+            let uses = format!("int g() {{ {body} }}");
+            let right = moved(standard, &tag, &uses, "k", (7, 7));
+            if i < 2 {
+                assert_eq!(
+                    (right.verdict.as_str(), right.tier.0),
+                    ("not_verified", 0),
+                    "{right:?}"
+                );
+                let only = right.causes.iter().all(|(cause, _)| cause.contains("body-unheld"));
+                assert!(only && !right.causes.is_empty(), "{right:?}");
+            } else {
+                accepted(&tag, &right);
+            }
+            let wrong = moved(standard, &tag, &uses, "f", (7, 50));
+            assert!(
+                wrong.findings.contains(&("changed".to_owned(), "g()".to_owned())),
+                "{wrong:?}"
             );
         }
     }
@@ -708,7 +751,8 @@ fn wp611_an_initialiser_of_a_member_specialised_in_its_class() {
 }
 
 /// The images of `uses`, whose `f` (`k` in the right twin) moves next to
-/// `target::E`. No compiler here has expansion statements, so none is built.
+/// `target::E`. The compilers of these tests have no expansion statements, so none
+/// is built here; g++ 16.1 has them.
 fn expanded(standard: &str, tag: &str, uses: &str, function: &str) -> Run {
     let [pre, post] = ["old", "target"].map(|name| {
         format!(
@@ -848,6 +892,9 @@ template<std::size_t I> struct std::tuple_element<I, const P> { using type = con
     let object = "constexpr P p{3, 4};";
     let local = format!("{tuple}int g() {{ {object} {uses}");
     let global = format!("{tuple}{object} int g() {{ {uses}");
+    // g++ 16.1 wants `static` here, and then the program is accepted.
+    let fixed = local.replace("constexpr P p{3", "static constexpr P p{3");
+    accepted("expansion-static-tuple", &expanded("c++26", "expansion-static-tuple", &fixed, "k"));
     let right = expanded("c++26", "expansion-local-tuple", &local, "k");
     assert_eq!((right.verdict.as_str(), right.tier.0), ("not_verified", 0), "{right:?}");
     assert!(right.causes.iter().all(|(cause, _)| cause.contains("body-unheld")), "{right:?}");

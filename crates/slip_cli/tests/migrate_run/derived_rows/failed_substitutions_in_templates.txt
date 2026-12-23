@@ -1,0 +1,1188 @@
+As `failed_substitutions.txt`, in templates. `_caller_`: the call is in a function
+template. `_member_`: the candidates are member templates of a class template;
+only generic lambdas, for the front end rejects the programs with the others
+(Kiln WP-5673; `front_end_errors.txt`).
+//== caller_plain_a_return_type_other_23 c++23 7 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_a_return_type_other_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_a_return_type_other_23 { No hit(const msys::caller_plain_a_return_type_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_a_return_type_other_23::E;
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(E{}, 0); }())]) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_a_return_type_same_23 c++23 7 7
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_a_return_type_same_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_a_return_type_same_23 { No hit2(const msys::caller_plain_a_return_type_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_a_return_type_same_23::E;
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(E{}, 0); }())]) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_a_parameter_other_23 c++23 7 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_a_parameter_other_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_a_parameter_other_23 { No hit(const msys::caller_plain_a_parameter_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_a_parameter_other_23::E;
+int f(...);
+template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(E{}, 0); }())]) = 0) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_a_parameter_same_23 c++23 7 7
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_a_parameter_same_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_a_parameter_same_23 { No hit2(const msys::caller_plain_a_parameter_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_a_parameter_same_23::E;
+int f(...);
+template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(E{}, 0); }())]) = 0) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_a_template_argument_other_23 c++23 7 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_a_template_argument_other_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_a_template_argument_other_23 { No hit(const msys::caller_plain_a_template_argument_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_a_template_argument_other_23::E;
+int f(...);
+template<class T, class U = decltype(Ar{}[([] { return hit(E{}, 0); }())])> int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_a_template_argument_same_23 c++23 7 7
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_a_template_argument_same_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_a_template_argument_same_23 { No hit2(const msys::caller_plain_a_template_argument_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_a_template_argument_same_23::E;
+int f(...);
+template<class T, class U = decltype(Ar{}[([] { return hit(E{}, 0); }())])> int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_a_requires_other_23 c++23 7 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_a_requires_other_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_a_requires_other_23 { No hit(const msys::caller_plain_a_requires_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_a_requires_other_23::E;
+int f(...);
+template<class T> requires (sizeof(Ar{}[([] { return hit(E{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_a_requires_same_23 c++23 7 7
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_a_requires_same_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_a_requires_same_23 { No hit2(const msys::caller_plain_a_requires_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_a_requires_same_23::E;
+int f(...);
+template<class T> requires (sizeof(Ar{}[([] { return hit(E{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_b_return_type_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_b_return_type_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_b_return_type_other_23 { Ok hit(const msys::caller_plain_b_return_type_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_b_return_type_other_23::E;
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(E{}, 0); }())]) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_b_return_type_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_b_return_type_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_b_return_type_same_23 { Ok hit2(const msys::caller_plain_b_return_type_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_b_return_type_same_23::E;
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(E{}, 0); }())]) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_b_parameter_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_b_parameter_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_b_parameter_other_23 { Ok hit(const msys::caller_plain_b_parameter_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_b_parameter_other_23::E;
+int f(...);
+template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(E{}, 0); }())]) = 0) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_b_parameter_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_b_parameter_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_b_parameter_same_23 { Ok hit2(const msys::caller_plain_b_parameter_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_b_parameter_same_23::E;
+int f(...);
+template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(E{}, 0); }())]) = 0) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_b_template_argument_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_b_template_argument_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_b_template_argument_other_23 { Ok hit(const msys::caller_plain_b_template_argument_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_b_template_argument_other_23::E;
+int f(...);
+template<class T, class U = decltype(Ar{}[([] { return hit(E{}, 0); }())])> int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_b_template_argument_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_b_template_argument_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_b_template_argument_same_23 { Ok hit2(const msys::caller_plain_b_template_argument_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_b_template_argument_same_23::E;
+int f(...);
+template<class T, class U = decltype(Ar{}[([] { return hit(E{}, 0); }())])> int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_b_requires_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_b_requires_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_b_requires_other_23 { Ok hit(const msys::caller_plain_b_requires_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_b_requires_other_23::E;
+int f(...);
+template<class T> requires (sizeof(Ar{}[([] { return hit(E{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_b_requires_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_b_requires_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_b_requires_same_23 { Ok hit2(const msys::caller_plain_b_requires_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_b_requires_same_23::E;
+int f(...);
+template<class T> requires (sizeof(Ar{}[([] { return hit(E{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_c_return_type_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_c_return_type_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_c_return_type_other_23 { No2 hit(const msys::caller_plain_c_return_type_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_c_return_type_other_23::E;
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(E{}, 0); }())]) { return 7; }
+template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_c_return_type_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_c_return_type_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_c_return_type_same_23 { No2 hit2(const msys::caller_plain_c_return_type_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_c_return_type_same_23::E;
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(E{}, 0); }())]) { return 7; }
+template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_c_parameter_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_c_parameter_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_c_parameter_other_23 { No2 hit(const msys::caller_plain_c_parameter_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_c_parameter_other_23::E;
+int f(...);
+template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(E{}, 0); }())]) = 0) { return 7; }
+template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_c_parameter_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_c_parameter_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_c_parameter_same_23 { No2 hit2(const msys::caller_plain_c_parameter_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_c_parameter_same_23::E;
+int f(...);
+template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(E{}, 0); }())]) = 0) { return 7; }
+template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_c_template_argument_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_c_template_argument_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_c_template_argument_other_23 { No2 hit(const msys::caller_plain_c_template_argument_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_c_template_argument_other_23::E;
+int f(...);
+template<class T, class U = decltype(Ar{}[([] { return hit(E{}, 0); }())])> int f(T, Ar) { return 7; }
+template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_c_template_argument_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_c_template_argument_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_c_template_argument_same_23 { No2 hit2(const msys::caller_plain_c_template_argument_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_c_template_argument_same_23::E;
+int f(...);
+template<class T, class U = decltype(Ar{}[([] { return hit(E{}, 0); }())])> int f(T, Ar) { return 7; }
+template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_c_requires_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_c_requires_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_c_requires_other_23 { No2 hit(const msys::caller_plain_c_requires_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_c_requires_other_23::E;
+int f(...);
+template<class T> requires (sizeof(Ar{}[([] { return hit(E{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
+template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_plain_c_requires_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_plain_c_requires_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_plain_c_requires_same_23 { No2 hit2(const msys::caller_plain_c_requires_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_plain_c_requires_same_23::E;
+int f(...);
+template<class T> requires (sizeof(Ar{}[([] { return hit(E{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
+template<class T, class U = decltype(Br{}[([] { return hit(E{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_a_return_type_other_23 c++23 7 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_a_return_type_other_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_a_return_type_other_23 { No hit(const msys::caller_dependent_a_return_type_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_a_return_type_other_23::E;
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(T{}, 0); }())]) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_a_return_type_same_23 c++23 7 7
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_a_return_type_same_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_a_return_type_same_23 { No hit2(const msys::caller_dependent_a_return_type_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_a_return_type_same_23::E;
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(T{}, 0); }())]) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_a_parameter_other_23 c++23 7 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_a_parameter_other_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_a_parameter_other_23 { No hit(const msys::caller_dependent_a_parameter_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_a_parameter_other_23::E;
+int f(...);
+template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(T{}, 0); }())]) = 0) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_a_parameter_same_23 c++23 7 7
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_a_parameter_same_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_a_parameter_same_23 { No hit2(const msys::caller_dependent_a_parameter_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_a_parameter_same_23::E;
+int f(...);
+template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(T{}, 0); }())]) = 0) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_a_template_argument_other_23 c++23 7 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_a_template_argument_other_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_a_template_argument_other_23 { No hit(const msys::caller_dependent_a_template_argument_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_a_template_argument_other_23::E;
+int f(...);
+template<class T, class U = decltype(Ar{}[([] { return hit(T{}, 0); }())])> int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_a_template_argument_same_23 c++23 7 7
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_a_template_argument_same_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_a_template_argument_same_23 { No hit2(const msys::caller_dependent_a_template_argument_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_a_template_argument_same_23::E;
+int f(...);
+template<class T, class U = decltype(Ar{}[([] { return hit(T{}, 0); }())])> int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_a_requires_other_23 c++23 7 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_a_requires_other_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_a_requires_other_23 { No hit(const msys::caller_dependent_a_requires_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_a_requires_other_23::E;
+int f(...);
+template<class T> requires (sizeof(Ar{}[([] { return hit(T{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_a_requires_same_23 c++23 7 7
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_a_requires_same_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_a_requires_same_23 { No hit2(const msys::caller_dependent_a_requires_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_a_requires_same_23::E;
+int f(...);
+template<class T> requires (sizeof(Ar{}[([] { return hit(T{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_b_return_type_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_b_return_type_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_b_return_type_other_23 { Ok hit(const msys::caller_dependent_b_return_type_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_b_return_type_other_23::E;
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(T{}, 0); }())]) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_b_return_type_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_b_return_type_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_b_return_type_same_23 { Ok hit2(const msys::caller_dependent_b_return_type_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_b_return_type_same_23::E;
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(T{}, 0); }())]) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_b_parameter_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_b_parameter_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_b_parameter_other_23 { Ok hit(const msys::caller_dependent_b_parameter_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_b_parameter_other_23::E;
+int f(...);
+template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(T{}, 0); }())]) = 0) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_b_parameter_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_b_parameter_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_b_parameter_same_23 { Ok hit2(const msys::caller_dependent_b_parameter_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_b_parameter_same_23::E;
+int f(...);
+template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(T{}, 0); }())]) = 0) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_b_template_argument_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_b_template_argument_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_b_template_argument_other_23 { Ok hit(const msys::caller_dependent_b_template_argument_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_b_template_argument_other_23::E;
+int f(...);
+template<class T, class U = decltype(Ar{}[([] { return hit(T{}, 0); }())])> int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_b_template_argument_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_b_template_argument_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_b_template_argument_same_23 { Ok hit2(const msys::caller_dependent_b_template_argument_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_b_template_argument_same_23::E;
+int f(...);
+template<class T, class U = decltype(Ar{}[([] { return hit(T{}, 0); }())])> int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_b_requires_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_b_requires_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_b_requires_other_23 { Ok hit(const msys::caller_dependent_b_requires_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_b_requires_other_23::E;
+int f(...);
+template<class T> requires (sizeof(Ar{}[([] { return hit(T{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_b_requires_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_b_requires_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_b_requires_same_23 { Ok hit2(const msys::caller_dependent_b_requires_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_b_requires_same_23::E;
+int f(...);
+template<class T> requires (sizeof(Ar{}[([] { return hit(T{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_c_return_type_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_c_return_type_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_c_return_type_other_23 { No2 hit(const msys::caller_dependent_c_return_type_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_c_return_type_other_23::E;
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(T{}, 0); }())]) { return 7; }
+template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_c_return_type_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_c_return_type_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_c_return_type_same_23 { No2 hit2(const msys::caller_dependent_c_return_type_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_c_return_type_same_23::E;
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([] { return hit(T{}, 0); }())]) { return 7; }
+template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_c_parameter_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_c_parameter_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_c_parameter_other_23 { No2 hit(const msys::caller_dependent_c_parameter_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_c_parameter_other_23::E;
+int f(...);
+template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(T{}, 0); }())]) = 0) { return 7; }
+template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_c_parameter_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_c_parameter_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_c_parameter_same_23 { No2 hit2(const msys::caller_dependent_c_parameter_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_c_parameter_same_23::E;
+int f(...);
+template<class T> int f(T, Ar, decltype(Ar{}[([] { return hit(T{}, 0); }())]) = 0) { return 7; }
+template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_c_template_argument_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_c_template_argument_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_c_template_argument_other_23 { No2 hit(const msys::caller_dependent_c_template_argument_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_c_template_argument_other_23::E;
+int f(...);
+template<class T, class U = decltype(Ar{}[([] { return hit(T{}, 0); }())])> int f(T, Ar) { return 7; }
+template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_c_template_argument_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_c_template_argument_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_c_template_argument_same_23 { No2 hit2(const msys::caller_dependent_c_template_argument_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_c_template_argument_same_23::E;
+int f(...);
+template<class T, class U = decltype(Ar{}[([] { return hit(T{}, 0); }())])> int f(T, Ar) { return 7; }
+template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_c_requires_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_c_requires_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_c_requires_other_23 { No2 hit(const msys::caller_dependent_c_requires_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_c_requires_other_23::E;
+int f(...);
+template<class T> requires (sizeof(Ar{}[([] { return hit(T{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
+template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== caller_dependent_c_requires_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_dependent_c_requires_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_dependent_c_requires_same_23 { No2 hit2(const msys::caller_dependent_c_requires_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_dependent_c_requires_same_23::E;
+int f(...);
+template<class T> requires (sizeof(Ar{}[([] { return hit(T{}, 0); }())]) > 0) int f(T, Ar) { return 7; }
+template<class T, class U = decltype(Br{}[([] { return hit(T{}, 0); }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_a_return_type_other_20 c++20 7 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_a_return_type_other_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_a_return_type_other_20 { No hit(const msys::member_generic_a_return_type_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_a_return_type_other_20::E;
+template<class X> struct Q {
+ template<class T> static auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_a_return_type_other_23 c++23 7 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_a_return_type_other_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_a_return_type_other_23 { No hit(const msys::caller_generic_a_return_type_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_a_return_type_other_23::E;
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_a_return_type_same_20 c++20 7 7
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_a_return_type_same_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_a_return_type_same_20 { No hit2(const msys::member_generic_a_return_type_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_a_return_type_same_20::E;
+template<class X> struct Q {
+ template<class T> static auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_a_return_type_same_23 c++23 7 7
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_a_return_type_same_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_a_return_type_same_23 { No hit2(const msys::caller_generic_a_return_type_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_a_return_type_same_23::E;
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_a_parameter_other_20 c++20 7 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_a_parameter_other_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_a_parameter_other_20 { No hit(const msys::member_generic_a_parameter_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_a_parameter_other_20::E;
+template<class X> struct Q {
+ template<class T> static int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_a_parameter_other_23 c++23 7 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_a_parameter_other_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_a_parameter_other_23 { No hit(const msys::caller_generic_a_parameter_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_a_parameter_other_23::E;
+int f(...);
+template<class T> int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_a_parameter_same_20 c++20 7 7
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_a_parameter_same_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_a_parameter_same_20 { No hit2(const msys::member_generic_a_parameter_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_a_parameter_same_20::E;
+template<class X> struct Q {
+ template<class T> static int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_a_parameter_same_23 c++23 7 7
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_a_parameter_same_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_a_parameter_same_23 { No hit2(const msys::caller_generic_a_parameter_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_a_parameter_same_23::E;
+int f(...);
+template<class T> int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_a_template_argument_other_20 c++20 7 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_a_template_argument_other_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_a_template_argument_other_20 { No hit(const msys::member_generic_a_template_argument_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_a_template_argument_other_20::E;
+template<class X> struct Q {
+ template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> static int f(T, Ar) { return 7; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_a_template_argument_other_23 c++23 7 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_a_template_argument_other_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_a_template_argument_other_23 { No hit(const msys::caller_generic_a_template_argument_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_a_template_argument_other_23::E;
+int f(...);
+template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_a_template_argument_same_20 c++20 7 7
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_a_template_argument_same_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_a_template_argument_same_20 { No hit2(const msys::member_generic_a_template_argument_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_a_template_argument_same_20::E;
+template<class X> struct Q {
+ template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> static int f(T, Ar) { return 7; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_a_template_argument_same_23 c++23 7 7
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_a_template_argument_same_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_a_template_argument_same_23 { No hit2(const msys::caller_generic_a_template_argument_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_a_template_argument_same_23::E;
+int f(...);
+template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_a_requires_other_20 c++20 7 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_a_requires_other_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_a_requires_other_20 { No hit(const msys::member_generic_a_requires_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_a_requires_other_20::E;
+template<class X> struct Q {
+ template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) static int f(T, Ar) { return 7; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_a_requires_other_23 c++23 7 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_a_requires_other_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_a_requires_other_23 { No hit(const msys::caller_generic_a_requires_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_a_requires_other_23::E;
+int f(...);
+template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_a_requires_same_20 c++20 7 7
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_a_requires_same_20 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_a_requires_same_20 { No hit2(const msys::member_generic_a_requires_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_a_requires_same_20::E;
+template<class X> struct Q {
+ template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) static int f(T, Ar) { return 7; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_a_requires_same_23 c++23 7 7
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_a_requires_same_23 { struct E { }; template<class T> Ok hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_a_requires_same_23 { No hit2(const msys::caller_generic_a_requires_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_a_requires_same_23::E;
+int f(...);
+template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_b_return_type_other_20 c++20 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_b_return_type_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_b_return_type_other_20 { Ok hit(const msys::member_generic_b_return_type_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_b_return_type_other_20::E;
+template<class X> struct Q {
+ template<class T> static auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_b_return_type_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_b_return_type_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_b_return_type_other_23 { Ok hit(const msys::caller_generic_b_return_type_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_b_return_type_other_23::E;
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_b_return_type_same_20 c++20 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_b_return_type_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_b_return_type_same_20 { Ok hit2(const msys::member_generic_b_return_type_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_b_return_type_same_20::E;
+template<class X> struct Q {
+ template<class T> static auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_b_return_type_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_b_return_type_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_b_return_type_same_23 { Ok hit2(const msys::caller_generic_b_return_type_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_b_return_type_same_23::E;
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_b_parameter_other_20 c++20 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_b_parameter_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_b_parameter_other_20 { Ok hit(const msys::member_generic_b_parameter_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_b_parameter_other_20::E;
+template<class X> struct Q {
+ template<class T> static int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_b_parameter_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_b_parameter_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_b_parameter_other_23 { Ok hit(const msys::caller_generic_b_parameter_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_b_parameter_other_23::E;
+int f(...);
+template<class T> int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_b_parameter_same_20 c++20 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_b_parameter_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_b_parameter_same_20 { Ok hit2(const msys::member_generic_b_parameter_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_b_parameter_same_20::E;
+template<class X> struct Q {
+ template<class T> static int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_b_parameter_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_b_parameter_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_b_parameter_same_23 { Ok hit2(const msys::caller_generic_b_parameter_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_b_parameter_same_23::E;
+int f(...);
+template<class T> int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_b_template_argument_other_20 c++20 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_b_template_argument_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_b_template_argument_other_20 { Ok hit(const msys::member_generic_b_template_argument_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_b_template_argument_other_20::E;
+template<class X> struct Q {
+ template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> static int f(T, Ar) { return 7; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_b_template_argument_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_b_template_argument_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_b_template_argument_other_23 { Ok hit(const msys::caller_generic_b_template_argument_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_b_template_argument_other_23::E;
+int f(...);
+template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_b_template_argument_same_20 c++20 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_b_template_argument_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_b_template_argument_same_20 { Ok hit2(const msys::member_generic_b_template_argument_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_b_template_argument_same_20::E;
+template<class X> struct Q {
+ template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> static int f(T, Ar) { return 7; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_b_template_argument_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_b_template_argument_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_b_template_argument_same_23 { Ok hit2(const msys::caller_generic_b_template_argument_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_b_template_argument_same_23::E;
+int f(...);
+template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_b_requires_other_20 c++20 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_b_requires_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_b_requires_other_20 { Ok hit(const msys::member_generic_b_requires_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_b_requires_other_20::E;
+template<class X> struct Q {
+ template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) static int f(T, Ar) { return 7; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_b_requires_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_b_requires_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_b_requires_other_23 { Ok hit(const msys::caller_generic_b_requires_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_b_requires_other_23::E;
+int f(...);
+template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_b_requires_same_20 c++20 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_b_requires_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_b_requires_same_20 { Ok hit2(const msys::member_generic_b_requires_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_b_requires_same_20::E;
+template<class X> struct Q {
+ template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) static int f(T, Ar) { return 7; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_b_requires_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_b_requires_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_b_requires_same_23 { Ok hit2(const msys::caller_generic_b_requires_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_b_requires_same_23::E;
+int f(...);
+template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) int f(T, Ar) { return 7; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_c_return_type_other_20 c++20 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_c_return_type_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_c_return_type_other_20 { No2 hit(const msys::member_generic_c_return_type_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_c_return_type_other_20::E;
+template<class X> struct Q {
+ template<class T> static auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
+ template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> static int f(T, Ar, int = 0, int = 0) { return 9; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_c_return_type_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_c_return_type_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_c_return_type_other_23 { No2 hit(const msys::caller_generic_c_return_type_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_c_return_type_other_23::E;
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
+template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_c_return_type_same_20 c++20 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_c_return_type_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_c_return_type_same_20 { No2 hit2(const msys::member_generic_c_return_type_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_c_return_type_same_20::E;
+template<class X> struct Q {
+ template<class T> static auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
+ template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> static int f(T, Ar, int = 0, int = 0) { return 9; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_c_return_type_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_c_return_type_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_c_return_type_same_23 { No2 hit2(const msys::caller_generic_c_return_type_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_c_return_type_same_23::E;
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { return hit(e, 0); }(T{}))]) { return 7; }
+template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_c_parameter_other_20 c++20 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_c_parameter_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_c_parameter_other_20 { No2 hit(const msys::member_generic_c_parameter_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_c_parameter_other_20::E;
+template<class X> struct Q {
+ template<class T> static int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
+ template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> static int f(T, Ar, int = 0, int = 0) { return 9; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_c_parameter_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_c_parameter_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_c_parameter_other_23 { No2 hit(const msys::caller_generic_c_parameter_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_c_parameter_other_23::E;
+int f(...);
+template<class T> int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
+template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_c_parameter_same_20 c++20 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_c_parameter_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_c_parameter_same_20 { No2 hit2(const msys::member_generic_c_parameter_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_c_parameter_same_20::E;
+template<class X> struct Q {
+ template<class T> static int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
+ template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> static int f(T, Ar, int = 0, int = 0) { return 9; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_c_parameter_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_c_parameter_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_c_parameter_same_23 { No2 hit2(const msys::caller_generic_c_parameter_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_c_parameter_same_23::E;
+int f(...);
+template<class T> int f(T, Ar, decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) = 0) { return 7; }
+template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_c_template_argument_other_20 c++20 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_c_template_argument_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_c_template_argument_other_20 { No2 hit(const msys::member_generic_c_template_argument_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_c_template_argument_other_20::E;
+template<class X> struct Q {
+ template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> static int f(T, Ar) { return 7; }
+ template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> static int f(T, Ar, int = 0, int = 0) { return 9; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_c_template_argument_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_c_template_argument_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_c_template_argument_other_23 { No2 hit(const msys::caller_generic_c_template_argument_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_c_template_argument_other_23::E;
+int f(...);
+template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar) { return 7; }
+template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_c_template_argument_same_20 c++20 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_c_template_argument_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_c_template_argument_same_20 { No2 hit2(const msys::member_generic_c_template_argument_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_c_template_argument_same_20::E;
+template<class X> struct Q {
+ template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> static int f(T, Ar) { return 7; }
+ template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> static int f(T, Ar, int = 0, int = 0) { return 9; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_c_template_argument_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_c_template_argument_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_c_template_argument_same_23 { No2 hit2(const msys::caller_generic_c_template_argument_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_c_template_argument_same_23::E;
+int f(...);
+template<class T, class U = decltype(Ar{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar) { return 7; }
+template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_c_requires_other_20 c++20 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_c_requires_other_20 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_c_requires_other_20 { No2 hit(const msys::member_generic_c_requires_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_c_requires_other_20::E;
+template<class X> struct Q {
+ template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) static int f(T, Ar) { return 7; }
+ template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> static int f(T, Ar, int = 0, int = 0) { return 9; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_c_requires_other_23 c++23 50 -
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_c_requires_other_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_c_requires_other_23 { No2 hit(const msys::caller_generic_c_requires_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_c_requires_other_23::E;
+int f(...);
+template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) int f(T, Ar) { return 7; }
+template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }
+//== member_generic_c_requires_same_20 c++20 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace member_generic_c_requires_same_20 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace member_generic_c_requires_same_20 { No2 hit2(const msys::member_generic_c_requires_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::member_generic_c_requires_same_20::E;
+template<class X> struct Q {
+ template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) static int f(T, Ar) { return 7; }
+ template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> static int f(T, Ar, int = 0, int = 0) { return 9; }
+static int f(...) { return 50; }
+};
+int main() { return Q<int>::f(E{}, Ar{}); }
+//== caller_generic_c_requires_same_23 c++23 50 50
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+namespace llvm::msys { namespace caller_generic_c_requires_same_23 { struct E { }; template<class T> No hit(const T&, ...); } }
+namespace llvm::sys { namespace caller_generic_c_requires_same_23 { No2 hit2(const msys::caller_generic_c_requires_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::caller_generic_c_requires_same_23::E;
+int f(...);
+template<class T> requires (sizeof(Ar{}[([](auto e) { return hit(e, 0); }(T{}))]) > 0) int f(T, Ar) { return 7; }
+template<class T, class U = decltype(Br{}[([](auto e) { return hit(e, 0); }(T{}))])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+template<class X> int g() { return f(X{}, Ar{}); }
+int main() { return g<E>(); }

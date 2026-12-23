@@ -985,9 +985,9 @@ fn r2_digests_not_those_of_the_map_shard() {
 
 // R2 of a store that an older binary wrote (WP-611): the initialiser of a
 // variable that is written in source and has no pattern came into its
-// `definition` under the same scheme and version, so R2 alone tells the two
-// stores apart. The digests here differ in that unit and in nothing else:
-// they are those of the same file with another initialiser.
+// `definition`. The scheme tells such a store apart; under one scheme R2 does,
+// as here. The digests differ in that unit and in nothing else: they are those
+// of the same file with another initialiser.
 #[test]
 fn r2_digests_that_differ_in_a_definition() {
     let file = |init| {

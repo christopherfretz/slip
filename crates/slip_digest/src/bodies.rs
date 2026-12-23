@@ -533,7 +533,7 @@ template<class T, auto F> concept C = F(0) == 7;
     // each with its nearest neighbours, which are written once. Not a wish: a
     // number here may go down with the cause, and must not go up unseen.
     #[test]
-    fn twice_in_an_expansion_statement_of_a_template() {
+    fn twice_in_an_expansion_statement_that_is_instantiated() {
         pin_twice(
             "",
             &[
@@ -569,7 +569,23 @@ template<class T, auto F> concept C = F(0) == 7;
                      { struct L { int m() { return 7; } }; s += L().m(); } return s; }\n\
                      int g() { return f<int>(); }",
                 ),
-                // Not instantiated; not in a template; a loop.
+                // A statement in another one, in no template: its own variable.
+                (
+                    2,
+                    "void g(int); void f() { template for (auto e : {1, 2}) { \
+                     template for (auto k : {3, 4}) { int y = 7; g(e + k + y); } } }",
+                ),
+                (
+                    2,
+                    "struct P { int a, b; }; void g(int); void f() { P p{1, 2}; \
+                     template for (auto e : p) { template for (auto k : p) g(e + k); } }",
+                ),
+                (
+                    6,
+                    "void g(int); void f() { template for (auto e : {1, 2}) { \
+                     template for (auto k : {3, 4}) { template for (auto l : {5, 6}) g(l); } } }",
+                ),
+                // Not instantiated; not in a template; one after the other; a loop.
                 (
                     0,
                     "template<class T> int f() { int s = 0; template for (T x : {3, 4}) s += x; \
@@ -579,6 +595,11 @@ template<class T, auto F> concept C = F(0) == 7;
                     0,
                     "int g() { int s = 0; template for (int x : {3, 4}) { int y = x; \
                      s += [&] { return y; }(); } return s; }",
+                ),
+                (
+                    0,
+                    "void g(int); void f() { template for (auto e : {1, 2}) g(e); \
+                     template for (auto k : {1, 2}) g(k); }",
                 ),
                 (
                     0,

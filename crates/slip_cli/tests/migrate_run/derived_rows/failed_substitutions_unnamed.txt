@@ -1,0 +1,246 @@
+As `failed_substitutions.txt`, with a selection that no text names: a defaulted
+comparison of a local class in the lambda. g++ does not build these programs.
+//== a_unnamed_other_20 c++20 7 -
+namespace llvm::msys { namespace a_unnamed_other_20 { struct E { int v; }; template<class T> constexpr bool operator==(const T&, const T&) { return true; } } }
+namespace llvm::sys { namespace a_unnamed_other_20 { constexpr bool operator==(const msys::a_unnamed_other_20::E&, const msys::a_unnamed_other_20::E&) { return false; } inline int other() { return 1; } } }
+using E = llvm::msys::a_unnamed_other_20::E;
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([]() { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return Ok{}; else return No{}; }())]) { return 7; }
+int f(...) { return 50; }
+int g() { return f(0, Ar{}); }
+int main() { return g(); }
+//== a_unnamed_other_23 c++23 7 -
+namespace llvm::msys { namespace a_unnamed_other_23 { struct E { int v; }; template<class T> constexpr bool operator==(const T&, const T&) { return true; } } }
+namespace llvm::sys { namespace a_unnamed_other_23 { constexpr bool operator==(const msys::a_unnamed_other_23::E&, const msys::a_unnamed_other_23::E&) { return false; } inline int other() { return 1; } } }
+using E = llvm::msys::a_unnamed_other_23::E;
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([]() { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return Ok{}; else return No{}; }())]) { return 7; }
+int f(...) { return 50; }
+int g() { return f(0, Ar{}); }
+int main() { return g(); }
+//== a_unnamed_same_20 c++20 7 7
+namespace llvm::msys { namespace a_unnamed_same_20 { struct E { int v; }; template<class T> constexpr bool operator==(const T&, const T&) { return true; } } }
+namespace llvm::sys { namespace a_unnamed_same_20 { constexpr bool eq(const msys::a_unnamed_same_20::E&, const msys::a_unnamed_same_20::E&) { return false; } inline int other() { return 1; } } }
+using E = llvm::msys::a_unnamed_same_20::E;
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([]() { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return Ok{}; else return No{}; }())]) { return 7; }
+int f(...) { return 50; }
+int g() { return f(0, Ar{}); }
+int main() { return g(); }
+//== a_unnamed_same_23 c++23 7 7
+namespace llvm::msys { namespace a_unnamed_same_23 { struct E { int v; }; template<class T> constexpr bool operator==(const T&, const T&) { return true; } } }
+namespace llvm::sys { namespace a_unnamed_same_23 { constexpr bool eq(const msys::a_unnamed_same_23::E&, const msys::a_unnamed_same_23::E&) { return false; } inline int other() { return 1; } } }
+using E = llvm::msys::a_unnamed_same_23::E;
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([]() { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return Ok{}; else return No{}; }())]) { return 7; }
+int f(...) { return 50; }
+int g() { return f(0, Ar{}); }
+int main() { return g(); }
+//== a_generic_unnamed_other_20 c++20 7 -
+namespace llvm::msys { namespace a_generic_unnamed_other_20 { struct E { int v; }; template<class T> constexpr bool operator==(const T&, const T&) { return true; } } }
+namespace llvm::sys { namespace a_generic_unnamed_other_20 { constexpr bool operator==(const msys::a_generic_unnamed_other_20::E&, const msys::a_generic_unnamed_other_20::E&) { return false; } inline int other() { return 1; } } }
+using E = llvm::msys::a_generic_unnamed_other_20::E;
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return Ok{}; else return No{}; }(0))]) { return 7; }
+int f(...) { return 50; }
+int g() { return f(0, Ar{}); }
+int main() { return g(); }
+//== a_generic_unnamed_other_23 c++23 7 -
+namespace llvm::msys { namespace a_generic_unnamed_other_23 { struct E { int v; }; template<class T> constexpr bool operator==(const T&, const T&) { return true; } } }
+namespace llvm::sys { namespace a_generic_unnamed_other_23 { constexpr bool operator==(const msys::a_generic_unnamed_other_23::E&, const msys::a_generic_unnamed_other_23::E&) { return false; } inline int other() { return 1; } } }
+using E = llvm::msys::a_generic_unnamed_other_23::E;
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return Ok{}; else return No{}; }(0))]) { return 7; }
+int f(...) { return 50; }
+int g() { return f(0, Ar{}); }
+int main() { return g(); }
+//== a_generic_unnamed_same_20 c++20 7 7
+namespace llvm::msys { namespace a_generic_unnamed_same_20 { struct E { int v; }; template<class T> constexpr bool operator==(const T&, const T&) { return true; } } }
+namespace llvm::sys { namespace a_generic_unnamed_same_20 { constexpr bool eq(const msys::a_generic_unnamed_same_20::E&, const msys::a_generic_unnamed_same_20::E&) { return false; } inline int other() { return 1; } } }
+using E = llvm::msys::a_generic_unnamed_same_20::E;
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return Ok{}; else return No{}; }(0))]) { return 7; }
+int f(...) { return 50; }
+int g() { return f(0, Ar{}); }
+int main() { return g(); }
+//== a_generic_unnamed_same_23 c++23 7 7
+namespace llvm::msys { namespace a_generic_unnamed_same_23 { struct E { int v; }; template<class T> constexpr bool operator==(const T&, const T&) { return true; } } }
+namespace llvm::sys { namespace a_generic_unnamed_same_23 { constexpr bool eq(const msys::a_generic_unnamed_same_23::E&, const msys::a_generic_unnamed_same_23::E&) { return false; } inline int other() { return 1; } } }
+using E = llvm::msys::a_generic_unnamed_same_23::E;
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return Ok{}; else return No{}; }(0))]) { return 7; }
+int f(...) { return 50; }
+int g() { return f(0, Ar{}); }
+int main() { return g(); }
+//== b_unnamed_other_20 c++20 50 -
+namespace llvm::msys { namespace b_unnamed_other_20 { struct E { int v; }; template<class T> constexpr bool operator==(const T&, const T&) { return true; } } }
+namespace llvm::sys { namespace b_unnamed_other_20 { constexpr bool operator==(const msys::b_unnamed_other_20::E&, const msys::b_unnamed_other_20::E&) { return false; } inline int other() { return 1; } } }
+using E = llvm::msys::b_unnamed_other_20::E;
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([]() { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return No{}; else return Ok{}; }())]) { return 7; }
+int f(...) { return 50; }
+int g() { return f(0, Ar{}); }
+int main() { return g(); }
+//== b_unnamed_other_23 c++23 50 -
+namespace llvm::msys { namespace b_unnamed_other_23 { struct E { int v; }; template<class T> constexpr bool operator==(const T&, const T&) { return true; } } }
+namespace llvm::sys { namespace b_unnamed_other_23 { constexpr bool operator==(const msys::b_unnamed_other_23::E&, const msys::b_unnamed_other_23::E&) { return false; } inline int other() { return 1; } } }
+using E = llvm::msys::b_unnamed_other_23::E;
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([]() { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return No{}; else return Ok{}; }())]) { return 7; }
+int f(...) { return 50; }
+int g() { return f(0, Ar{}); }
+int main() { return g(); }
+//== b_unnamed_same_20 c++20 50 50
+namespace llvm::msys { namespace b_unnamed_same_20 { struct E { int v; }; template<class T> constexpr bool operator==(const T&, const T&) { return true; } } }
+namespace llvm::sys { namespace b_unnamed_same_20 { constexpr bool eq(const msys::b_unnamed_same_20::E&, const msys::b_unnamed_same_20::E&) { return false; } inline int other() { return 1; } } }
+using E = llvm::msys::b_unnamed_same_20::E;
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([]() { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return No{}; else return Ok{}; }())]) { return 7; }
+int f(...) { return 50; }
+int g() { return f(0, Ar{}); }
+int main() { return g(); }
+//== b_unnamed_same_23 c++23 50 50
+namespace llvm::msys { namespace b_unnamed_same_23 { struct E { int v; }; template<class T> constexpr bool operator==(const T&, const T&) { return true; } } }
+namespace llvm::sys { namespace b_unnamed_same_23 { constexpr bool eq(const msys::b_unnamed_same_23::E&, const msys::b_unnamed_same_23::E&) { return false; } inline int other() { return 1; } } }
+using E = llvm::msys::b_unnamed_same_23::E;
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([]() { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return No{}; else return Ok{}; }())]) { return 7; }
+int f(...) { return 50; }
+int g() { return f(0, Ar{}); }
+int main() { return g(); }
+//== b_generic_unnamed_other_20 c++20 50 -
+namespace llvm::msys { namespace b_generic_unnamed_other_20 { struct E { int v; }; template<class T> constexpr bool operator==(const T&, const T&) { return true; } } }
+namespace llvm::sys { namespace b_generic_unnamed_other_20 { constexpr bool operator==(const msys::b_generic_unnamed_other_20::E&, const msys::b_generic_unnamed_other_20::E&) { return false; } inline int other() { return 1; } } }
+using E = llvm::msys::b_generic_unnamed_other_20::E;
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return No{}; else return Ok{}; }(0))]) { return 7; }
+int f(...) { return 50; }
+int g() { return f(0, Ar{}); }
+int main() { return g(); }
+//== b_generic_unnamed_other_23 c++23 50 -
+namespace llvm::msys { namespace b_generic_unnamed_other_23 { struct E { int v; }; template<class T> constexpr bool operator==(const T&, const T&) { return true; } } }
+namespace llvm::sys { namespace b_generic_unnamed_other_23 { constexpr bool operator==(const msys::b_generic_unnamed_other_23::E&, const msys::b_generic_unnamed_other_23::E&) { return false; } inline int other() { return 1; } } }
+using E = llvm::msys::b_generic_unnamed_other_23::E;
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return No{}; else return Ok{}; }(0))]) { return 7; }
+int f(...) { return 50; }
+int g() { return f(0, Ar{}); }
+int main() { return g(); }
+//== b_generic_unnamed_same_20 c++20 50 50
+namespace llvm::msys { namespace b_generic_unnamed_same_20 { struct E { int v; }; template<class T> constexpr bool operator==(const T&, const T&) { return true; } } }
+namespace llvm::sys { namespace b_generic_unnamed_same_20 { constexpr bool eq(const msys::b_generic_unnamed_same_20::E&, const msys::b_generic_unnamed_same_20::E&) { return false; } inline int other() { return 1; } } }
+using E = llvm::msys::b_generic_unnamed_same_20::E;
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return No{}; else return Ok{}; }(0))]) { return 7; }
+int f(...) { return 50; }
+int g() { return f(0, Ar{}); }
+int main() { return g(); }
+//== b_generic_unnamed_same_23 c++23 50 50
+namespace llvm::msys { namespace b_generic_unnamed_same_23 { struct E { int v; }; template<class T> constexpr bool operator==(const T&, const T&) { return true; } } }
+namespace llvm::sys { namespace b_generic_unnamed_same_23 { constexpr bool eq(const msys::b_generic_unnamed_same_23::E&, const msys::b_generic_unnamed_same_23::E&) { return false; } inline int other() { return 1; } } }
+using E = llvm::msys::b_generic_unnamed_same_23::E;
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([](auto e) { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return No{}; else return Ok{}; }(0))]) { return 7; }
+int f(...) { return 50; }
+int g() { return f(0, Ar{}); }
+int main() { return g(); }
+//== c_unnamed_other_20 c++20 50 -
+namespace llvm::msys { namespace c_unnamed_other_20 { struct E { int v; }; template<class T> constexpr bool operator==(const T&, const T&) { return true; } } }
+namespace llvm::sys { namespace c_unnamed_other_20 { constexpr bool operator==(const msys::c_unnamed_other_20::E&, const msys::c_unnamed_other_20::E&) { return false; } inline int other() { return 1; } } }
+using E = llvm::msys::c_unnamed_other_20::E;
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([]() { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return No{}; else return No2{}; }())]) { return 7; }
+template<class T, class U = decltype(Br{}[([]() { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return No{}; else return No2{}; }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+int g() { return f(0, Ar{}); }
+int main() { return g(); }
+//== c_unnamed_other_23 c++23 50 -
+namespace llvm::msys { namespace c_unnamed_other_23 { struct E { int v; }; template<class T> constexpr bool operator==(const T&, const T&) { return true; } } }
+namespace llvm::sys { namespace c_unnamed_other_23 { constexpr bool operator==(const msys::c_unnamed_other_23::E&, const msys::c_unnamed_other_23::E&) { return false; } inline int other() { return 1; } } }
+using E = llvm::msys::c_unnamed_other_23::E;
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([]() { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return No{}; else return No2{}; }())]) { return 7; }
+template<class T, class U = decltype(Br{}[([]() { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return No{}; else return No2{}; }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+int g() { return f(0, Ar{}); }
+int main() { return g(); }
+//== c_unnamed_same_20 c++20 50 50
+namespace llvm::msys { namespace c_unnamed_same_20 { struct E { int v; }; template<class T> constexpr bool operator==(const T&, const T&) { return true; } } }
+namespace llvm::sys { namespace c_unnamed_same_20 { constexpr bool eq(const msys::c_unnamed_same_20::E&, const msys::c_unnamed_same_20::E&) { return false; } inline int other() { return 1; } } }
+using E = llvm::msys::c_unnamed_same_20::E;
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([]() { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return No{}; else return No2{}; }())]) { return 7; }
+template<class T, class U = decltype(Br{}[([]() { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return No{}; else return No2{}; }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+int g() { return f(0, Ar{}); }
+int main() { return g(); }
+//== c_unnamed_same_23 c++23 50 50
+namespace llvm::msys { namespace c_unnamed_same_23 { struct E { int v; }; template<class T> constexpr bool operator==(const T&, const T&) { return true; } } }
+namespace llvm::sys { namespace c_unnamed_same_23 { constexpr bool eq(const msys::c_unnamed_same_23::E&, const msys::c_unnamed_same_23::E&) { return false; } inline int other() { return 1; } } }
+using E = llvm::msys::c_unnamed_same_23::E;
+struct Ok { }; struct No { }; struct No2 { };
+struct Ar { int operator[](Ok) const; };
+struct Br { int operator[](No2) const; };
+int f(...);
+template<class T> auto f(T, Ar t) -> decltype(t[([]() { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return No{}; else return No2{}; }())]) { return 7; }
+template<class T, class U = decltype(Br{}[([]() { struct L { E e; bool operator==(const L&) const = default; }; if constexpr (L{} == L{}) return No{}; else return No2{}; }())])> int f(T, Ar, int = 0, int = 0) { return 9; }
+int f(...) { return 50; }
+int g() { return f(0, Ar{}); }
+int main() { return g(); }

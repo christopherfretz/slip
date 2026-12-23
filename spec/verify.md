@@ -2148,7 +2148,8 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    front end supplies in it. The user's `<operands>` row beside it, when there
    is one, is a finding of its own. A body
    in no unit makes `<order>`
-   indeterminate (`digest/body-unheld`), a cause no tier accepts.
+   indeterminate (`digest/body-unheld`), and the reader is not verified.
+   That cause alone does not reject at the publication gate (`migrate.md` §8).
    The mark is read on derived units only: a declared unit that carries
    it (the walk marks declared and derived units alike) changes nothing
    in steps 1, 2 and 4.
