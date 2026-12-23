@@ -29,7 +29,7 @@ fn parse_with(
         .canonicalized()
         .unwrap();
     std::fs::write(dir.join(file), text).unwrap();
-    let in_c = file.ends_with(".c");
+    let in_c = file == "m.c";
     let mut argv = vec![if in_c { "clang" } else { "clang++" }];
     argv.extend(given);
     argv.extend(["-c", file]);
@@ -401,6 +401,148 @@ fn an_undeclared_constant_that_gains_a_destructor_is_a_finding() {
         )
     };
     compare(&text(""), Some(&text("~R(){}")), Some(&Why::OneImageOnly));
+}
+
+/// A function that runs at start-up or exit counts where the unit defines it,
+/// used or not. One declaration can lack the attribute.
+#[test]
+fn a_function_that_runs_by_itself_starts() {
+    let c = "__attribute__((constructor))";
+    for attribute in [c, "__attribute__((destructor))", "[[gnu::constructor(200)]]"] {
+        starts(&format!("{attribute} void c(){{}}"), &[], 1);
+        starts(
+            &format!("template<class T> {attribute} void c(){{}} void u(){{ c<int>(); }}"),
+            &["c<int>()"],
+            0,
+        );
+    }
+    for ordinary in [
+        format!("{c} void c(); void c(){{}}"),
+        format!("{c} static void c(){{}}"),
+        format!("{c} inline void c(){{}}"),
+        format!("struct S{{ {c} static void c(){{}} }};"),
+        format!("struct S{{ {c} static void c(); }}; void S::c(){{}}"),
+        format!("void u(){{ struct S{{ {c} static void c(){{}} }}; }}"),
+        format!("template<class T> {c} void c(); template<> {c} void c<int>(){{}}"),
+        // An explicit specialization takes the attribute of the template.
+        format!("template<class T> {c} void c(){{}} template<> void c<int>(){{}}"),
+        format!(
+            "template<class T> struct M{{ {c} static void c(){{}} }}; template<> void M<int>::c(){{}}"
+        ),
+        // clang runs these two, g++ does not.
+        format!(
+            "template<class T> void c(); template<class T> {c} void c(){{}} \
+             template<> void c<int>(){{}}"
+        ),
+        format!(
+            "template<class T> struct M{{ static void c(); }}; \
+             template<class T> {c} void M<T>::c(){{}} template<> void M<int>::c(){{}}"
+        ),
+    ] {
+        starts(&ordinary, &[], 1);
+    }
+    for (instantiated, name) in [
+        (
+            format!(
+                "template<class T> {c} void c(); template<class T> void c(){{}} void u(){{ c<int>(); }}"
+            ),
+            "c<int>()",
+        ),
+        (
+            format!(
+                "template<class T> void c(); template<class T> {c} void c(){{}} void u(){{ c<int>(); }}"
+            ),
+            "c<int>()",
+        ),
+        (format!("template<class T> {c} void c(){{}} auto p=&c<int>;"), "c<int>()"),
+        (format!("template<class T> {c} void c(){{}} template void c<int>();"), "c<int>()"),
+        (
+            format!(
+                "template<class T> {c} void c(){{}} extern template void c<int>(); template void c<int>();"
+            ),
+            "c<int>()",
+        ),
+        (
+            format!("template<class T> {c} auto c(){{ return 1; }} using U=decltype(c<int>());"),
+            "c<int>()",
+        ),
+        (
+            format!(
+                "template<class T> struct M{{ {c} static void c(){{}} }}; void u(){{ M<int>::c(); }}"
+            ),
+            "M<int>::c()",
+        ),
+        (
+            format!(
+                "template<class T> struct M{{ {c} static void c(); }}; template<class T> void M<T>::c(){{}} void u(){{ M<int>::c(); }}"
+            ),
+            "M<int>::c()",
+        ),
+        (
+            format!(
+                "template<class T> struct M{{ static void c(); }}; template<class T> {c} void M<T>::c(){{}} void u(){{ M<int>::c(); }}"
+            ),
+            "M<int>::c()",
+        ),
+        (
+            format!(
+                "template<class T> struct M{{ {c} friend void c(M){{}} }}; void u(){{ c(M<int>()); }}"
+            ),
+            "c(M<int>)",
+        ),
+    ] {
+        starts(&instantiated, &[name], 0);
+    }
+    // Not defined here, or nothing asks for it.
+    for nothing in [
+        format!("{c} void c(); void u(){{ c(); }}"),
+        format!("template<class T> {c} void c(); void u(){{ c<int>(); }}"),
+        format!("template<class T> {c} void c(){{}}"),
+        format!("template<class T> {c} void c(){{}} using U=decltype(c<int>());"),
+        format!(
+            "template<class T> {c} void c(){{}} extern template void c<int>(); void u(){{ c<int>(); }}"
+        ),
+        format!(
+            "template<class T> {c} inline void c(){{}} extern template void c<int>(); void u(){{ c<int>(); }}"
+        ),
+        "void c(){}".to_owned(),
+    ] {
+        starts(&nothing, &[], 0);
+    }
+}
+
+/// It counts as a variable does, in the order and by itself.
+#[test]
+fn a_function_that_runs_by_itself_makes_a_finding() {
+    let c = "template<class T> __attribute__((constructor)) void c(){} ";
+    let use_c = |more: &str| format!("int f(); {c}{more} void u(){{ c<int>(); }}");
+    let order = Some(&Why::OrderSensitive);
+    compare(&use_c(""), None, None);
+    compare(&use_c("int a=f();"), None, order);
+    compare(&use_c("__attribute__((destructor)) void d(){}"), None, order);
+    compare(&use_c("void v(){ c<long>(); }"), None, order);
+    // An ordinary one is another start beside a variable.
+    let x = format!("{X}f(); __attribute__((constructor)) void c(){{}}");
+    compare(&format!("{x} int u(){{ return X<int>::m; }}"), None, order);
+    compare(&x, None, None);
+    compare(&format!("int f(); {c}"), Some(&use_c("")), Some(&Why::OneImageOnly));
+    compare(&use_c(""), Some(&format!("int f(); {c}")), Some(&Why::OneImageOnly));
+    // It runs, so a constant that nothing demands is no counterpart.
+    let constant = format!("{X}3; int u(){{ return X<int>::m; }}");
+    compare(&constant, Some(&use_c("")), Some(&Why::OneImageOnly));
+    // It keeps its counterpart when its name moves, and a new one has none.
+    let moved = "namespace legacy{ __attribute__((constructor)) void c(){} }";
+    compare(moved, None, None);
+    compare("", Some(moved), Some(&changed(&["legacy::c()"])));
+
+    let read = |text: &str| read_with(text, "c++20", true).unwrap();
+    let decided = |text: &str, by: By| decides(&read(text), &read(text), by);
+    let beside = use_c("int a=f();");
+    assert!(decided(&beside, By::Function) && !decided(&beside, By::Undeclared));
+    let undeclared = format!("{X}3; {c}int u(){{ c<int>(); return X<int>::m; }}");
+    assert!(decided(&undeclared, By::Function) && decided(&undeclared, By::Undeclared));
+    let without = format!("{X}f(); int a=f(); {c}int u(){{ c<int>(); return X<int>::m; }}");
+    assert!(!decided(&without, By::Function));
 }
 
 /// A name of the moved namespace is the same variable, also as a template

@@ -1,7 +1,7 @@
 //! What a unit starts before `main`, as far as the publication gate asks
 //! (`spec/landed/migrate/WP-631.md`).
 //!
-//! The order in which a compiler defines instantiated variables is its own,
+//! The order in which a compiler defines instantiated entities is its own,
 //! and Slip proves nothing about it. [`start_up`] answers for one image of a
 //! unit, and [`why`] says from the answers for both what is unproven. They
 //! are the one place that knows where the answers come from.
@@ -22,6 +22,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use slip_kiln::kiln::ast::AttrId;
+use slip_kiln::kiln::ast::attr::AttrKind;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, TemplLinkKind};
 use slip_kiln::kiln::ast::static_init::{StaticDestruction, StaticInit};
 use slip_kiln::kiln::ast::templates::SpecKind;
@@ -45,16 +47,19 @@ pub enum Init {
     Runs,
 }
 
-/// Why a variable counts as one that starts.
+/// Why a variable or a function counts as one that starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum By {
     /// Something runs for it, or Kiln could not decide.
     Runs,
     /// Kiln finds that nothing runs, and the program does not demand it.
     Undeclared,
+    /// A function that the program marks to run at start-up or at exit.
+    Function,
 }
 
-/// A variable of static or thread storage duration.
+/// A variable of static or thread storage duration, or a function that runs
+/// without a written call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Variable {
     /// For a person only, except where there is no key.
@@ -71,7 +76,8 @@ pub struct Variable {
 /// What one image of a unit starts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StartUp {
-    /// The variables outside a function that count as started, by name.
+    /// The variables outside a function that count as started, and the
+    /// functions that run at start-up or at exit, by name.
     pub starts: Vec<Variable>,
     /// The variables of functions, by name. Each gets its value at the first
     /// call, under a guard of its own, so none has a place in the order.
@@ -82,10 +88,10 @@ pub struct StartUp {
 /// Why a unit's start-up is unproven.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Why {
-    /// An instantiated variable and another one start in one of the images,
-    /// and only the compiler knows in which order.
+    /// An instantiated variable or function starts in one of the images, and
+    /// so does another one. Only the compiler knows in which order.
     OrderSensitive,
-    /// An instantiated variable starts in one image, and none in the other.
+    /// An instantiated one starts in one image, and none in the other.
     OneImageOnly,
     /// These are no longer constant. One that is outside a function may also
     /// have been absent from the pre-image.
@@ -93,7 +99,7 @@ pub enum Why {
 }
 
 impl StartUp {
-    /// The instantiated variables, by name.
+    /// What is instantiated, by name.
     pub fn instantiated(&self) -> impl Iterator<Item = &str> {
         self.starts.iter().filter(|v| v.instantiated).map(|v| v.name.as_str())
     }
@@ -108,7 +114,7 @@ impl StartUp {
     }
 
     fn runs_instantiated(&self) -> bool {
-        self.starts.iter().any(|v| v.instantiated && v.by == By::Runs)
+        self.starts.iter().any(|v| v.instantiated && v.by != By::Undeclared)
     }
 
     fn order_sensitive(&self) -> bool {
@@ -153,6 +159,7 @@ impl StartUp {
                     by: match d.u8()? {
                         0 => By::Runs,
                         1 => By::Undeclared,
+                        2 => By::Function,
                         _ => {
                             return Err(Error::new(
                                 ErrorKind::Malformed,
@@ -201,7 +208,7 @@ fn no_longer_constant(pre: &StartUp, post: &StartUp) -> Vec<String> {
     let mut changed: Vec<String> = matched(&pre.starts, &post.starts)
         .into_iter()
         .filter(|(before, after)| {
-            let runs = |v: &&Variable| v.by == By::Runs;
+            let runs = |v: &&Variable| v.by != By::Undeclared;
             runs(after) && before.filter(runs).is_none_or(|b| b.init < after.init)
         })
         .chain(matched(&pre.locals, &post.locals).into_iter().filter(|(before, after)| {
@@ -242,6 +249,9 @@ fn matched<'a>(
 
 /// The start-up of the unit `input`. `rule` is the run's rename.
 ///
+/// A function with GNU `constructor` or `destructor` starts when the unit
+/// defines it: a compiler keeps such a definition although nothing uses it.
+///
 /// # Errors
 ///
 /// The parse did not record how its variables start
@@ -262,10 +272,23 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
     let mut seen: HashSet<DeclId> = HashSet::new();
     let mut nth: HashMap<(DeclId, String), u64> = HashMap::new();
     for d in ast.decls.ids() {
-        if !matches!(ast.decls.get(d).kind(), DeclKind::Var | DeclKind::VarTemplateSpecialization) {
+        let kind = ast.decls.get(d).kind();
+        let is_function = kind.is_function();
+        if !is_function && !matches!(kind, DeclKind::Var | DeclKind::VarTemplateSpecialization)
+            || in_template(ast, d)
+        {
             continue;
         }
-        if in_template(ast, d) {
+        if is_function {
+            let (instantiated, elsewhere) = match origin(ast, d) {
+                Origin::Instantiated { declared_elsewhere } => (true, declared_elsewhere),
+                Origin::Ordinary => (false, false),
+            };
+            if !elsewhere && runs_by_itself(ast, d) && seen.insert(ast.first(d)) {
+                let keys = keys_of(&mut raw, &mut mapped, d);
+                let (name, init, by) = (display_name(ast, d), Init::Runs, By::Function);
+                out.starts.push(Variable { name, instantiated, init, by, keys });
+            }
             continue;
         }
         let holder = function_of(ast, d);
@@ -318,12 +341,33 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
             // An ordinary variable is taken at Kiln's word.
             continue;
         };
-        let keys = raw.key_id(d).and_then(|a| Ok([a, mapped.key_id(d)?])).ok();
+        let keys = keys_of(&mut raw, &mut mapped, d);
         out.starts.push(Variable { name: display_name(ast, d), instantiated, init, by, keys });
     }
     out.starts.sort_by(|a, b| a.name.cmp(&b.name));
     out.locals.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)
+}
+
+/// The key of `d` as it is, and with the rule applied.
+fn keys_of(raw: &mut Keys<'_>, mapped: &mut Keys<'_>, d: DeclId) -> Option<[Digest; 2]> {
+    raw.key_id(d).and_then(|a| Ok([a, mapped.key_id(d)?])).ok()
+}
+
+/// Whether the unit defines the function `d` and marks it to run at start-up
+/// or at exit, on any of its declarations or of its pattern's. Kiln does not
+/// copy the attribute from every one of those, and clang runs the function,
+/// also when it is an explicit specialization.
+fn runs_by_itself(ast: &Ast, d: DeclId) -> bool {
+    let pattern = ast.instantiated_from(d);
+    let marked = |r: DeclId| {
+        ast.lists
+            .iter::<AttrId>(ast.attrs.of_decl(r))
+            .any(|a| matches!(ast.attrs.get(a).kind, AttrKind::CONSTRUCTOR | AttrKind::DESTRUCTOR))
+    };
+    let defined = |r: DeclId| ast.decls.function(r).is_some_and(|f| f.body.is_some());
+    ast.redecls_of(d).any(defined)
+        && [Some(d), pattern].into_iter().flatten().flat_map(|x| ast.redecls_of(x)).any(marked)
 }
 
 /// How the definition of `d` gets its value. No fact, or one that Kiln could

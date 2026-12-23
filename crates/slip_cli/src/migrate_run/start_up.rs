@@ -191,6 +191,8 @@ struct Row {
     /// It has the finding only for variables that the front end finds
     /// constant and that are not declared so.
     undeclared: bool,
+    /// It has the finding only for functions that run at start-up or exit.
+    functions: bool,
     /// The acceptance that covers it.
     accepted_by: Option<Vec<u8>>,
 }
@@ -230,6 +232,9 @@ impl Row {
         if self.undeclared {
             text.push_str("; the front end finds a constant where none is declared `constexpr` or `constinit`");
         }
+        if self.functions {
+            text.push_str("; a function is declared `constructor` or `destructor`");
+        }
         text
     }
 
@@ -244,6 +249,7 @@ impl Row {
             ("variables", list(&mut self.variables.iter())),
             ("ordinary", json_u64(self.ordinary)),
             ("only_undeclared", Value::Bool(self.undeclared)),
+            ("only_functions", Value::Bool(self.functions)),
         ];
         match &self.cause {
             Cause::Unproven(Why::NoLongerConstant(names)) => {
@@ -461,19 +467,28 @@ fn row(
     timed_out: bool,
     allowed: &[Vec<u8>],
 ) -> Option<Row> {
-    let (cause, variables, ordinary, undeclared) = match answer {
+    let (cause, variables, ordinary, [undeclared, functions]) = match answer {
         Ok((pre, post)) => {
             let why = why(&pre, &post)?;
             let names = pre.instantiated().chain(post.instantiated()).map(str::to_owned);
             let ordinary = pre.ordinary().max(post.ordinary());
-            let undeclared = decides(&pre, &post, By::Undeclared);
-            (Cause::Unproven(why), names.collect(), ordinary, undeclared)
+            let only = [By::Undeclared, By::Function].map(|by| decides(&pre, &post, by));
+            (Cause::Unproven(why), names.collect(), ordinary, only)
         }
-        Err(message) => (Cause::Undecided { timed_out, message }, BTreeSet::new(), 0, false),
+        Err(message) => (Cause::Undecided { timed_out, message }, BTreeSet::new(), 0, [false; 2]),
     };
     let main = observer.main.path.clone();
     let accepted_by = allowed.iter().find(|p| path_covered_by(&main, p)).cloned();
-    Some(Row { observer: observer.id, main, cause, variables, ordinary, undeclared, accepted_by })
+    Some(Row {
+        observer: observer.id,
+        main,
+        cause,
+        variables,
+        ordinary,
+        undeclared,
+        functions,
+        accepted_by,
+    })
 }
 
 fn answer(dir: &Path, observer: &Digest) -> Result<(StartUp, StartUp), String> {
