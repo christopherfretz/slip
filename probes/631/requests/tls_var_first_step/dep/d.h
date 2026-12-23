@@ -1,0 +1,6 @@
+inline int n=0; inline int next(){return ++n;}
+template<class T> struct X{ static thread_local int m; }; template<class T> thread_local int X<T>::m=next();
+template<class T> auto af(){ return X<T>::m; }
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+template<class T> char f(T,int=af<T>());
+namespace legacy{ } namespace acme{ template<class T> decltype(f(T())) hit(const B&,T); }
