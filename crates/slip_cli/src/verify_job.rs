@@ -322,6 +322,10 @@ fn compare_live(
     let mut post = Post::new(output, rules_id, !rules.is_empty());
     post.rebuilt_use = rebuilt_section(&walked_rebuilt, files, &observer.command.directory);
     post.read_only_cuts = read_only_cuts_section(&walked_rebuilt.cut_details);
+    if through.is_none() {
+        let directory = params.image.command(&observer.command).directory;
+        post.looked = looked(&directory, post_inputs, lookups);
+    }
     post.spellings = through.as_mut().and_then(|t| t.spellings.take());
     let unverifiable_now =
         |post: Post, reason: &str| Ok((post, unverifiable(reason, pre_id, rules_id)));
@@ -1266,6 +1270,18 @@ fn step_2_guards(
     }
 }
 
+/// Where the parse run from `directory` looked for files (`spec/verify.md`
+/// §5.5): what it missed, and where the others led. `None` when a place no
+/// longer leads to an input: the report then knows nothing of it.
+fn looked(
+    directory: &[u8],
+    inputs: &[FileRef],
+    lookups: &Lookups,
+) -> Option<(Vec<Vec<u8>>, slip_model::Found)> {
+    let found = negatives::record(negatives::found_places(directory, lookups), inputs).ok()?;
+    Some((negatives::places(directory, lookups), found))
+}
+
 /// Step 6's G3. A live input proves which bytes the trace uses, but does
 /// not by itself detect a concurrent edit. Keep the command and the
 /// successful lookup bindings, including hard-link classes, and recheck
@@ -1711,6 +1727,8 @@ struct Post {
     spellings: Option<(Spellings, Vec<Counter>)>,
     /// Section 33 (WP-118), when it is not empty.
     rebuilt_use: Option<RebuiltUse>,
+    /// Sections 28 and 31 of this parse, for an image without an overlay.
+    looked: Option<(Vec<Vec<u8>>, slip_model::Found)>,
     /// Section 23 (WP-143 Item 5), when it is not empty.
     surplus: Option<Vec<Surplus>>,
     /// Section 34 (WP-144), when it is not empty.
@@ -1995,6 +2013,7 @@ impl Post {
             pre_unmarked: 0,
             spellings: None,
             rebuilt_use: None,
+            looked: None,
             surplus,
             existing_use,
             token_homes,
@@ -2059,6 +2078,7 @@ impl Post {
             pre_unmarked,
             spellings,
             rebuilt_use,
+            looked,
             surplus,
             existing_use,
             token_homes,
@@ -2128,6 +2148,7 @@ impl Post {
         out.rule_use = rule_use;
         out.spellings = spellings;
         out.rebuilt_use = rebuilt_use;
+        (out.negatives, out.found) = looked.unzip();
         out.surplus = surplus;
         out.existing_use = existing_use;
         out.token_homes = token_homes;

@@ -109,7 +109,7 @@ impl Measured {
     /// did not verify all the same.
     pub(super) fn unchanged(&self, basis: &Basis<'_>) -> Result<[(String, Value); 2]> {
         let mut readers = Vec::new();
-        for id in &self.unchanged.overruled {
+        for (id, _) in self.unchanged.overruled.values() {
             let rows = basis.findings(self.verdict.verify_round, *id)?;
             let listed = rows.iter().take(LISTED).map(blame::finding_detail).collect();
             readers.push(json_obj(vec![

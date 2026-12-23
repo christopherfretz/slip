@@ -616,6 +616,7 @@ fn s8_7_verify_options() {
         "--report",
         "r.json",
         "--strict-names",
+        "--compare-unchanged",
         "--strict-strings",
         "--store=s",
         "-j3",
@@ -645,6 +646,7 @@ fn s8_7_verify_options() {
             strict_names: true,
             strict_strings: true,
             strict_patterns: false,
+            compare_unchanged: true,
             harness_selection: None,
             run: RunArgs {
                 store: "s".into(),
@@ -675,6 +677,7 @@ fn s8_7_verify_options() {
             strict_names: false,
             strict_strings: false,
             strict_patterns: false,
+            compare_unchanged: false,
             harness_selection: None,
             run: default_run(),
         }

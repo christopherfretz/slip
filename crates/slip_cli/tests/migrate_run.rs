@@ -3422,6 +3422,9 @@ mod wp610_keys;
 #[path = "migrate_run/wp610_equal_texts.rs"]
 mod wp610_equal_texts;
 
+#[path = "migrate_run/wp623_unedited.rs"]
+mod wp623_unedited;
+
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 

@@ -6235,6 +6235,75 @@ fn target_tests_a_failed_build_differs_and_a_read_only_edit_fails() {
     assert_reaped(&fx);
 }
 
+/// WP-623 (§6.6): a verify report that calls a unit `unchanged` although it
+/// reads a changed file is an error of the run, naming the unit, and costs
+/// nothing else: the totals, the patch, the builds, the links, the tests and
+/// the kept directories are those of the run with the honest report.
+#[test]
+fn wp623_an_unchanged_unit_with_an_edit_is_an_error_that_costs_no_result() {
+    let fx = target_fixture();
+    set_fixture_moved_above_90(&fx);
+    let patch =
+        "--- tests_T1.txt\n+++ tests_T1.txt\n@@ -1,2 +1,2 @@\n a passed\n-b passed\n+b passed\n";
+    let env = tests_fixture(&fx, patch, "");
+    let opts = RunOptions { keep: true, ..target_options(&fx, "mini-tests") };
+    let run = |passes: bool| {
+        let (r, transcript) = tests_run(&fx, &env, &opts);
+        assert!(matches!(r, Ok(ok) if ok == passes), "{r:?}\n{transcript}");
+        // The work directory of the migration and the one of the tests.
+        let kept: std::collections::BTreeSet<_> =
+            transcript.lines().filter_map(|l| l.strip_prefix("kept ")).map(Path::new).collect();
+        assert!(kept.len() == 2 && kept.iter().all(|dir| dir.is_dir()), "{transcript}");
+        let patches: Vec<_> = kept
+            .iter()
+            .filter_map(|dir| fs::read_to_string(dir.join("final.patch")).ok())
+            .collect();
+        assert_eq!(patches, [patch], "{transcript}");
+        let migration = read_json(&targets::result_path(&fx.repo, "mini-tests"));
+        (migration, tests_doc(&fx), transcript)
+    };
+    let (before, tests_before, _) = run(true);
+    assert_eq!(get_field(&before, "status").and_then(Value::as_str), Some("ok"));
+    assert_eq!(get_field(&before, "unchanged_with_an_edit"), None);
+
+    let staged = fx.stage.join("verify-report.json");
+    let mut report = read_json(&staged);
+    let ids = get_field(&report, "accepting_observers").unwrap().clone();
+    assert_eq!(ids.as_array().unwrap().len(), 1, "{ids:?}");
+    let counts = edit_field(&mut report, "observers");
+    *edit_field(counts, "verified") = Value::Int(0);
+    *edit_field(counts, "unchanged") = Value::Int(1);
+    let unnamed = report.clone();
+    *edit_field(&mut report, "unchanged_observers") = ids;
+
+    let ok_tu = row_named(&before, "main", "ok_tu.cpp");
+    let ok_tu = get_field(ok_tu, "main").and_then(Value::as_str).unwrap();
+    for (report, unit) in [(report, ok_tu), (unnamed, "1 counted, 0 named")] {
+        write_json(&staged, &report);
+        let (after, tests_after, transcript) = run(false);
+        assert!(transcript.contains(&format!("INCONSISTENT {unit}: ")), "{transcript}");
+        assert_eq!(get_field(&after, "status").and_then(Value::as_str), Some("error"));
+        assert_eq!(
+            get_field(&after, "unchanged_with_an_edit"),
+            Some(&Value::Array(vec![Value::Str(unit.to_owned())]))
+        );
+        for part in ["totals", "units", "plan_state"] {
+            assert_eq!(get_field(&after, part), get_field(&before, part), "{part}");
+        }
+        let judge = get_field(&after, "judge").unwrap();
+        for part in ["build", "link"] {
+            assert_eq!(get_field(judge, part).and_then(Value::as_str), Some("ok"), "{part}");
+        }
+        for name in ["T1", "T2"] {
+            let status = |doc| get_field(binary_doc(doc, name), "status").cloned();
+            assert_eq!(status(&tests_after), status(&tests_before), "{name}");
+            assert_eq!(status(&tests_after), Some(Value::Str("same".to_owned())), "{name}");
+        }
+    }
+    let history = fs::read_to_string(fx.repo.join("curves/mini-tests.jsonl")).unwrap();
+    assert_eq!(history.lines().count(), 3, "one history line per run");
+}
+
 /// H-2, review attack: a run that ends in an error (a companion patch that
 /// does not apply) reaps both sides and still appends its history line,
 /// with the error.

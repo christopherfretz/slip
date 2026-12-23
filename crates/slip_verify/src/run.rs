@@ -944,8 +944,9 @@ pub struct IdenticalFold {
     pub unchanged: u64,
     /// The `unchanged` ones whose comparison was `mismatch`: what the
     /// digests cannot decide, or a name that differs only through the
-    /// rules, has rows in the same bytes too. Their rows are in the shard.
-    pub overruled: BTreeSet<Digest>,
+    /// rules, has rows in the same bytes too. By plan position, with their
+    /// main file; their rows are in the shard.
+    pub overruled: BTreeMap<u64, (Digest, Vec<u8>)>,
     /// A rule matched a key of theirs (some `Use` with `via` not 0): the
     /// comparison's verdict stands.
     pub rule_matched: u64,
@@ -1142,6 +1143,71 @@ struct Identities {
     edited: BTreeSet<FileId>,
     /// The first overlay file with no identity in `ids`.
     unknown: Option<Vec<u8>>,
+}
+
+/// Why the parse of the shard `post`, whose files are those of `image` (a
+/// subject root and its post root each), may differ from that of `pre`;
+/// `None` when it cannot (`spec/verify.md` §5.5). A front end that got the
+/// same answer to each question it asked asked the same questions: equal
+/// are the files read, by path and bytes, the places where it found none,
+/// the file each other place led to, and which files were one file. A file
+/// that the image adds is seen by the place it answers. A shard without a
+/// record of its lookups is not known to be the same.
+fn same_parse(pre: &Shard, post: &Shard, image: &[(Vec<u8>, Vec<u8>)]) -> Option<String> {
+    let subject = |path: &[u8]| -> Vec<u8> {
+        let under = |root: &Vec<u8>| {
+            path.strip_prefix(&root[..]).filter(|rest| rest.is_empty() || rest.starts_with(b"/"))
+        };
+        let mapped = image.iter().find_map(|(s, p)| Some([&s[..], under(p)?].concat()));
+        mapped.unwrap_or_else(|| path.to_vec())
+    };
+    let shown = |path: &[u8]| String::from_utf8_lossy(path).into_owned();
+    let (Some(pre_inputs), Some(post_inputs)) = (&pre.inputs, &post.inputs) else {
+        return Some("a shard has no inputs".to_owned());
+    };
+    let before: BTreeMap<_, _> =
+        pre_inputs.iter().map(|i| (i.path.clone(), (i.size, i.content))).collect();
+    let after: BTreeMap<_, _> =
+        post_inputs.iter().map(|i| (subject(&i.path), (i.size, i.content))).collect();
+    if let Some(path) = differs(&before, &after) {
+        return Some(format!("the image has another {}", shown(path)));
+    }
+    let (Some(pre_missed), Some(post_missed), Some(pre_found), Some(post_found)) =
+        (&pre.negatives, &post.negatives, &pre.found, &post.found)
+    else {
+        return Some("a shard does not say where its parse looked for files".to_owned());
+    };
+    let before: BTreeSet<_> = pre_missed.iter().cloned().collect();
+    let after: BTreeSet<_> = post_missed.iter().map(|p| subject(p)).collect();
+    if let Some(path) = before.symmetric_difference(&after).next() {
+        return Some(format!("only one parse missed {}", shown(path)));
+    }
+    let input = |inputs: &[slip_model::FileRef], at: u64| {
+        usize::try_from(at).ok().and_then(|i| inputs.get(i)).map(|i| i.path.clone())
+    };
+    let post_input = |at| input(post_inputs, at).map(|p| subject(&p));
+    let before: BTreeMap<_, _> =
+        pre_found.places.iter().map(|p| (p.path.clone(), input(pre_inputs, p.input))).collect();
+    let after: BTreeMap<_, _> =
+        post_found.places.iter().map(|p| (subject(&p.path), post_input(p.input))).collect();
+    if let Some(path) = differs(&before, &after) {
+        return Some(format!("{} leads to another file", shown(path)));
+    }
+    let before: BTreeSet<BTreeSet<_>> = (pre_found.classes.iter())
+        .map(|c| c.iter().map(|&i| input(pre_inputs, i)).collect())
+        .collect();
+    let after: BTreeSet<BTreeSet<_>> =
+        post_found.classes.iter().map(|c| c.iter().map(|&i| post_input(i)).collect()).collect();
+    (before != after).then(|| "other paths are one file in the image".to_owned())
+}
+
+/// The first key that `a` and `b` do not both have with the same value.
+fn differs<'a, K: Ord, V: PartialEq>(
+    a: &'a BTreeMap<K, V>,
+    b: &'a BTreeMap<K, V>,
+) -> Option<&'a K> {
+    let missing = |(k, _): &(&K, &V)| a.get(*k) != b.get(*k);
+    a.iter().chain(b).filter(missing).map(|(k, _)| k).min()
 }
 
 /// Fold check configuration for section 45 (`relaxed`, `spec/verify.md` §9.3,
@@ -1871,6 +1937,17 @@ impl Report {
             }
         }
         self.identities = Some(Identities { ids, overlaid, edited, unknown });
+    }
+
+    /// Adds the identities of more files, such as the inputs of the
+    /// observer to come, to those given to [`Report::identities`].
+    ///
+    /// # Panics
+    ///
+    /// If [`Report::identities`] was not called.
+    pub fn more_identities(&mut self, ids: impl IntoIterator<Item = (Vec<u8>, FileId)>) {
+        let known = self.identities.as_mut().expect("Report::identities was called");
+        known.ids.extend(ids);
     }
 
     /// Whether the run has rules (`Declared.rules` not empty).
@@ -2895,7 +2972,7 @@ impl Report {
         if self.has_rules() {
             return Some("the observer got no verify job in a run with rules".to_owned());
         }
-        self.not_identical(observer, map)
+        self.not_identical(observer, map, None)
             .map(|why| format!("the observer got no verify job and {why}"))
     }
 
@@ -2903,11 +2980,16 @@ impl Report {
     /// observer's map shard of the pre round: why the observer may have
     /// read a file the overlay edits, or `None` when it read none. Fails closed: a
     /// run with no overlay, an input or an overlay file with no identity,
-    /// or no identities given, is a reason.
-    fn not_identical(&self, observer: &Digest, map: &Shard) -> Option<String> {
-        let Some(o) = &self.overlay else {
-            return Some("the run has no overlay".to_owned());
-        };
+    /// or no identities given, is a reason. Without an overlay the image is a
+    /// tree, or the identity, and `post`, the observer's verify shard, says
+    /// what its parse read: both parses must have read the same
+    /// ([`same_parse`]).
+    fn not_identical(
+        &self,
+        observer: &Digest,
+        map: &Shard,
+        post: Option<&Shard>,
+    ) -> Option<String> {
         if map.observer != *observer || map.phase != Phase::Map || map.round != self.pre {
             return Some(format!(
                 "its map shard is not its shard of phase map, round {}",
@@ -2919,6 +3001,12 @@ impl Report {
         }
         let Some(inputs) = &map.inputs else {
             return Some("its map shard has no inputs".to_owned());
+        };
+        let Some(o) = &self.overlay else {
+            let Some(post) = post else {
+                return Some("no parse of the image is given".to_owned());
+            };
+            return same_parse(map, post, &self.header.image);
         };
         // An entry of the overlay whose bytes are the original's, which is
         // there for a kept spelling, is no edit (§5.5). An input that had
@@ -2983,7 +3071,7 @@ impl Report {
         pre: &Shard,
         post: &Shard,
     ) -> bool {
-        if self.not_identical(observer, pre).is_some() {
+        if self.not_identical(observer, pre, Some(post)).is_some() {
             return false;
         }
         if post.rule_use.as_ref().is_some_and(|u| u.uses.iter().any(|x| x.via != 0)) {
@@ -2992,7 +3080,7 @@ impl Report {
         }
         self.identical.unchanged += 1;
         if post.verdict.as_ref().is_some_and(|v| v.kind == VerdictKind::Mismatch) {
-            self.identical.overruled.insert(*observer);
+            self.identical.overruled.insert(index, (*observer, main.to_vec()));
         }
         if !equal_group_sums(pre, post) {
             self.identical.walks_differ.insert(index, main.to_vec());
@@ -3494,6 +3582,13 @@ impl Report {
         self.observers.iter().filter(|id| !rejected.contains(*id)).copied().collect()
     }
 
+    /// The IDs of the `unchanged` ones of [`Report::accepting_observers`].
+    pub fn unchanged_observers(&self) -> BTreeSet<Digest> {
+        let unchanged =
+            |(id, _, state): &(Digest, _, State)| (*state == State::Unchanged).then_some(*id);
+        self.accepted.values().filter_map(unchanged).collect()
+    }
+
     /// Whether this run proves where a kept key is (§9.2, WP-220 fix
     /// round 2): every observer of the plan selected, and each one's
     /// `rule_use` folded (`verified` or `mismatch`). Under `--only`, or
@@ -3886,15 +3981,22 @@ impl Report {
         Some(obj(vec![
             ("unchanged", uv(f.unchanged)),
             ("rule_matched", uv(f.rule_matched)),
+            ("overruled", Value::Array(f.overruled.values().map(|(_, m)| bytes(m)).collect())),
             (WALKS_DIFFER_COUNTER, uv(f.walks_differ.len() as u64)),
             ("walks_differ", Value::Array(f.walks_differ.values().map(|m| bytes(m)).collect())),
         ]))
     }
 
+    fn overruled_lines(&self) -> String {
+        let of = |(_, m): &(Digest, Vec<u8>)| format!("overruled {}\n", escape(m));
+        self.identical.overruled.values().map(of).collect()
+    }
+
     /// Rule U's line (§5.5, `spec/edits.md` §10.5), when [`Report::identical`]
     /// has an observer: `identical: unchanged <n>, rule matched <n>,
-    /// walks differ <n>`, and one `walks differ <main>` line per observer
-    /// of the counter.
+    /// walks differ <n>`, then one `walks differ <main>` line per observer
+    /// of the counter and one `overruled <main>` line per observer of
+    /// [`IdenticalFold::overruled`].
     pub fn identical_lines(&self) -> String {
         let f = &self.identical;
         if f.unchanged == 0 && f.rule_matched == 0 {
@@ -3909,6 +4011,7 @@ impl Report {
         for m in f.walks_differ.values() {
             let _ = writeln!(s, "walks differ {}", escape(m));
         }
+        s.push_str(&self.overruled_lines());
         s
     }
 
@@ -4816,6 +4919,7 @@ impl Report {
         let _ = writeln!(out, "mismatch indeterminate_only {}", self.indeterminate_only);
         let outcome = self.outcome_observers();
         let _ = writeln!(out, "mismatch verified_by_outcome {}", outcome.len());
+        out.push_str(&self.overruled_lines());
         if self.pattern_premise.declared || !self.entities_by_outcome.is_empty() {
             let _ = writeln!(out, "outcome_verdict {}", self.outcome_verdict());
         }

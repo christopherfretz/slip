@@ -103,7 +103,12 @@ fn verify(shape: &Shape, which: &str, pre: &str, post: &str) -> (super::Out, Val
     let plan = f.parse();
     let root = Fixture::text(&f.path("s"));
     let image = Fixture::text(&f.path("post"));
-    f.verify_report(&plan, &["--root", &root, "--post", &image])
+    let images = ["--root", root.as_str(), "--post", &image];
+    // An undecided twin is `unchanged` by default (`spec/verify.md` §5.5).
+    if pre == post && matches!(shape.twin, Twin::Indeterminate) {
+        return f.compare_report(&plan, &images);
+    }
+    f.verify_report(&plan, &images)
 }
 
 /// `cdb.json`: `s/a.cpp` compiled at standard `std`.

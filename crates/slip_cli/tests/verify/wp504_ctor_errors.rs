@@ -29,7 +29,7 @@ fn check(c: &Case) {
         f.write("post/r.cpp", post);
         f.db(&["r.cpp"]);
         let plan = f.parse();
-        let (out, report) = f.verify_report(
+        let (out, report) = f.compare_report(
             &plan,
             &["--root", &Fixture::text(&f.path("s")), "--post", &Fixture::text(&f.path("post"))],
         );

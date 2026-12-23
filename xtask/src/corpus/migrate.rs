@@ -1555,6 +1555,7 @@ fn execute_run(
     // ----- Step 2b: verify judge (`slip verify` on pre-image vs overlay) -----
     let verify_start = Instant::now();
     let mut verify_verdicts: BTreeMap<String, VerifyVerdict> = BTreeMap::new();
+    let mut unchanged_edited: Vec<String> = Vec::new();
     let mut verify_rss = RssPeaks::default();
     let mut kept: Option<KeptCounts> = None;
     let mut verify_cause_totals: Option<VerifyCauses> = None;
@@ -1591,6 +1592,7 @@ fn execute_run(
             .map_err(ExecuteFailure::UnlistedFiles)?;
             let verdicts = parse_verify_verdicts(&report, &all_units, plan_id, verify_round, ov_id)
                 .map_err(ExecuteFailure::UnlistedFiles)?;
+            unchanged_edited = unchanged_with_an_edit(&report, &all_units);
             verify_verdicts = verdicts;
             let judged: BTreeSet<_> = judged_units.iter().map(|u| u.observer.as_str()).collect();
             verify_verdicts
@@ -1775,6 +1777,7 @@ fn execute_run(
             if verify_status(&report) != v_out.status.code() {
                 return Err("slip verify report disagrees with process status".to_owned().into());
             }
+            unchanged_edited = unchanged_with_an_edit(&report, &verify_units);
             verify_verdicts = verdicts;
             if verify_round == 1
                 && has_judge_sites
@@ -1905,6 +1908,10 @@ fn execute_run(
             None => say(out, &format!("  WRONG {}: {detail}", u.main)),
         }
     }
+    for unit in &mut unchanged_edited {
+        *unit = strip_prefixes(unit, &prefixes);
+        say(out, &format!("INCONSISTENT {unit}: `unchanged`, but it reads a changed file"));
+    }
     let wrong_by_outcome = wrong_by_outcome(&unit_results);
     say(out, &format!("BROKEN: {} unit(s)", totals.broken));
     for u in unit_results.iter().filter(|u| u.outcome == UnitOutcome::Broken).take(20) {
@@ -2029,7 +2036,8 @@ fn execute_run(
     // a result (WP-295, conv-plan-2 §2).
     let broken_plan = sound_plan && totals.broken > 0;
     let vacuous = witnesses.as_ref().is_some_and(|w| w.iter().any(|r| !r.ok()));
-    let status = if fold_failed || totals.wrong > 0 || broken_plan {
+    let inconsistent = !unchanged_edited.is_empty();
+    let status = if fold_failed || totals.wrong > 0 || broken_plan || inconsistent {
         "error"
     } else if vacuous {
         // A witness did not end on its side: the run proved less than the target
@@ -2190,6 +2198,10 @@ fn execute_run(
         fields.extend(t.result_fields.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
     }
     if let Value::Object(fields) = &mut result_doc {
+        if inconsistent {
+            let units = unchanged_edited.into_iter().map(Value::Str).collect();
+            fields.push(("unchanged_with_an_edit".to_owned(), Value::Array(units)));
+        }
         if let Some(written) = summary.pins.stayer_census.get("written_declarations") {
             fields.push(("written_declarations".to_owned(), written.clone()));
         }
@@ -2296,6 +2308,8 @@ fn execute_run(
         say(out, &format!("corpus migrate: FAILED (wrong={}){iter_suffix}", totals.wrong));
     } else if broken_plan {
         say(out, &format!("corpus migrate: FAILED (broken={}){iter_suffix}", totals.broken));
+    } else if inconsistent {
+        say(out, &format!("corpus migrate: FAILED (inconsistent verify report){iter_suffix}"));
     } else if vacuous {
         say(
             out,
@@ -3047,6 +3061,26 @@ pub fn parse_verify_verdicts(
     }
     parse_report_outcomes(report, edited_units)
         .ok_or_else(|| "slip verify report has inconsistent observer outcomes".to_owned())
+}
+
+/// The units of `judged` that read a changed file and that `report` calls
+/// `unchanged` all the same. Rule U (`spec/verify.md` §5.5) holds of none, so
+/// no `verified` of the totals may come from it. An observer that the report
+/// counts and does not name is one too.
+fn unchanged_with_an_edit(report: &Value, judged: &[&SummaryUnit]) -> Vec<String> {
+    let named: BTreeSet<_> = get_field(report, "unchanged_observers")
+        .and_then(members)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let counted = get_field(report, "observers").and_then(|n| get_u64(n, "unchanged")).unwrap_or(0);
+    let edited = judged.iter().filter(|u| u.edited && named.contains(u.observer.as_str()));
+    let mut units: Vec<_> = edited.map(|u| u.main_path.clone()).collect();
+    if counted != named.len() as u64 {
+        units.push(format!("{counted} counted, {} named", named.len()));
+    }
+    units
 }
 
 fn check_report_field(field: &str, actual: Option<&Value>, expected: &Value) -> Result<(), String> {

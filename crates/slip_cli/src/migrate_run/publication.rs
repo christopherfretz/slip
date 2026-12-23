@@ -211,6 +211,7 @@ impl Basis<'_> {
             strict_names: false,
             strict_strings: false,
             strict_patterns: true,
+            compare_unchanged: !self.args.judged_control,
             harness_selection: None,
             run: self.args.run.clone(),
         };
@@ -225,7 +226,6 @@ impl Basis<'_> {
             true,
             None,
             None,
-            self.identities(Some(&overlay)),
             err,
         )?;
         let (_, verdict) = super::pending::judge(

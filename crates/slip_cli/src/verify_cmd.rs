@@ -7,7 +7,7 @@
 //! shard is this run's (§7 "This run's shard") and prints what the report
 //! says, nothing more.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -24,7 +24,7 @@ use slip_model::owned_lists::ExistingRecord;
 use slip_model::result::RunVerdict;
 use slip_model::text_escape::escape;
 use slip_model::{Digest, End, Observer, Phase, RunRecord, Shard, Status, json};
-use slip_verify::run::{FileId, Header, MapShard, Report};
+use slip_verify::run::{Header, MapShard, Report};
 
 use crate::args::{self, VerifyArgs};
 use crate::commands::{self, Failure, Result};
@@ -167,7 +167,6 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         migration,
         None,
         None,
-        None,
         err,
     )?;
 
@@ -187,6 +186,13 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
                 "accepting_observers".to_owned(),
                 json::Value::Array(
                     accepted.iter().map(|id| json::Value::Str(id.to_string())).collect(),
+                ),
+            ));
+            let unchanged = report.unchanged_observers();
+            fields.push((
+                "unchanged_observers".to_owned(),
+                json::Value::Array(
+                    unchanged.iter().map(|id| json::Value::Str(id.to_string())).collect(),
                 ),
             ));
             fields.push((
@@ -243,7 +249,7 @@ fn observation_args(
 
 /// Runs the verifier on an already-bound plan and image. The caller owns the
 /// store and has checked map provenance and that this round can store verify
-/// shards. With `identities`, those of the readers' files, a reader of no
+/// shards. Unless `a` has `--compare-unchanged`, a reader that read no
 /// edited file is `unchanged` (Rule U, `spec/verify.md` §5.5).
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_lines, reason = "one verify pool run and its report and evidence join")]
@@ -258,7 +264,6 @@ pub(crate) fn verify_pass(
     migration: bool,
     mut evidence: Option<&mut crate::verify_diagnostics::Evidence>,
     observe: Option<&slip_model::migrate::MigrateRule>,
-    identities: Option<BTreeMap<Vec<u8>, FileId>>,
     err: &mut dyn Write,
 ) -> Result<(pool::Summary, Report)> {
     let closed_world = plan.closed_world
@@ -324,9 +329,11 @@ pub(crate) fn verify_pass(
     } else if migration {
         report.enable_migration_verdicts();
     }
-    let rule_u = identities.is_some();
-    if let Some(identities) = identities {
-        report.identities(identities);
+    let rule_u = !a.compare_unchanged;
+    let mut files = crate::transform::check::Identities::default();
+    let overlay = image.overlay_of().map(|(_, overlay)| overlay).filter(|_| rule_u);
+    if let Some(overlay) = overlay {
+        report.identities(files.of_each(overlay.files.iter().map(|f| &f.path)).collect());
     }
     let positions: HashMap<Digest, u64> =
         plan.observers.iter().enumerate().map(|(i, o)| (o.id, i as u64)).collect();
@@ -353,6 +360,9 @@ pub(crate) fn verify_pass(
         };
         let position = positions[&o.id];
         let pre = pre.as_deref().filter(|_| rule_u);
+        if let (Some(_), Some(inputs)) = (overlay, pre.and_then(|s| s.inputs.as_ref())) {
+            report.more_identities(files.of_each(inputs.iter().map(|i| &i.path)));
+        }
         let main = &o.main.path;
         ownership_fold
             .add_observer_with_pre(&mut report, position, &o.id, main, verify.as_ref(), map, pre)
@@ -992,7 +1002,10 @@ mod tests {
         let id = content_id(&diagnosed.to_bytes()).unwrap();
         let first = Site { kind: Kind::Frame, file, lo: 4, hi: 8 };
         let mut unit = UnitEvidence {
-            openings: BTreeMap::from([("legacy".into(), (b"/s/a.cpp".to_vec(), 2))]),
+            openings: std::collections::BTreeMap::from([(
+                "legacy".into(),
+                (b"/s/a.cpp".to_vec(), 2),
+            )]),
             cut_short: false,
             diagnostics: vec![
                 Diagnostic { message: "first error".into(), sites: vec![first] },

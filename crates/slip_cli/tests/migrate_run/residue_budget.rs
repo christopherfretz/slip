@@ -100,7 +100,7 @@ fn residue_budget_zero_preserves_refusal_and_one_site_has_a_verify_veto() {
     assert_eq!(get_str(unit, "message"), Some("residue"), "{report:?}");
     assert_eq!(
         get_field(unit, "independent").and_then(|evidence| get_str(evidence, "state")),
-        Some("verified"),
+        Some("unchanged"),
         "{report:?}"
     );
     let counts = get_field(&report, "observers").unwrap();

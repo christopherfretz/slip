@@ -180,18 +180,13 @@ fn payload(paths: &[Vec<u8>]) -> Vec<u8> {
     e.into_bytes()
 }
 
-// N-1: only in a map shard.
+// A verify shard has one too, when the image is a tree or the identity.
 #[test]
-fn negatives_n1_phase_map() {
+fn negatives_in_a_verify_shard() {
     let mut s = map_shard(Some(paths()));
     s.phase = Phase::Verify;
-    refused(
-        &s,
-        &payload(&paths()),
-        "sections.negatives",
-        "a negatives section in a shard whose phase is not map",
-        0,
-    );
+    let read = Shard::from_bytes(&s.to_bytes()).unwrap();
+    assert_eq!(read.negatives, Some(paths()));
 }
 
 // N-2: only with `inputs` (a `failed` shard has none).

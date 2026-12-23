@@ -1080,7 +1080,7 @@ fn s10_3_partial_table() {
     let verify = |c: &str, k: u64, extra: &str| {
         format!(
             "verify --plan {p} --store {store} --round {k} {}{extra} --findings 100000 --locate 1024 \
-             --report {} --only /lib/ -j 3\n",
+             --report {} --compare-unchanged --only /lib/ -j 3\n",
             image(c),
             report(c)
         )

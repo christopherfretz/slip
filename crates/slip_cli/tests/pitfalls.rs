@@ -920,6 +920,10 @@ enum Compiler {
 struct Env {
     cc: Option<Compiler>,
     require_all: bool,
+    /// `slip verify --compare-unchanged`, for the runner's own cases: their
+    /// `good` is a copy of `pre`, which Rule U would answer for the
+    /// comparison (`spec/verify.md` §5.5). The catalogue runs without it.
+    compare_unchanged: bool,
 }
 
 impl Env {
@@ -927,7 +931,12 @@ impl Env {
         Env {
             cc: oracle::try_oracle().map(Compiler::Identified),
             require_all: std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1"),
+            compare_unchanged: false,
         }
+    }
+
+    fn comparing(cc: Option<Compiler>) -> Env {
+        Env { cc, require_all: false, compare_unchanged: true }
     }
 }
 
@@ -1384,6 +1393,9 @@ fn evaluate(
     args.extend(image(p, &real_s));
     let report_s = report.to_str().unwrap_or("").to_owned();
     args.extend(["--findings", "100000", "--locate", "100000", "--report", &report_s]);
+    if env.compare_unchanged {
+        args.push("--compare-unchanged");
+    }
     let out = slip(&p.work, &args)?;
     if !matches!(out.code(), Some(0 | 1 | 4)) {
         return Err(format!("slip verify: {}", out.brief()));
@@ -1681,7 +1693,7 @@ fn bad_tree_that_verifies_fails_even_with_xfail() {
             ("expect.txt", "good: verified\nbad: mismatch\nxfail bad: hidden\n"),
         ],
     );
-    let env = Env { cc: None, require_all: false };
+    let env = Env::comparing(None);
     let r = run_row(&dir, &root.join("work"), &env, Places::Mandatory);
     let o: Vec<(&str, Outcome)> = r.iter().map(|r| (r.tree.as_str(), r.outcome)).collect();
     assert_eq!(o, [("good", Outcome::Pass), ("bad", Outcome::Fail)], "{r:#?}");
@@ -1725,7 +1737,7 @@ fn outcomes_end_to_end_and_pre_2() {
             ),
         ],
     );
-    let env = Env { cc: None, require_all: false };
+    let env = Env::comparing(None);
     let r = run_row(&dir, &root.join("work"), &env, Places::Mandatory);
     let o: BTreeMap<&str, Outcome> = r.iter().map(|r| (r.tree.as_str(), r.outcome)).collect();
     let want = BTreeMap::from([
@@ -1740,7 +1752,7 @@ fn outcomes_end_to_end_and_pre_2() {
     assert_eq!(o, want, "{r:#?}");
     assert!(r.iter().all(|r| r.t2_skipped));
     // Under SLIP_REQUIRE_ALL=1 a missing compiler is an ERROR.
-    let strict = Env { cc: None, require_all: true };
+    let strict = Env { cc: None, require_all: true, compare_unchanged: false };
     let r = run_row(&dir, &root.join("work-strict"), &strict, Places::Mandatory);
     assert!(r.iter().all(|r| r.outcome == Outcome::Error), "{r:#?}");
     let _ = std::fs::remove_dir_all(&root);
@@ -1817,7 +1829,7 @@ fn compiler_disagreement_is_an_error() {
             ("expect.txt", "good: verified\nbad: not_parsed\n"),
         ],
     );
-    let env = Env { cc: Some(cc), require_all: false };
+    let env = Env::comparing(Some(cc));
     let r = run_row(&dir, &root.join("work"), &env, Places::Mandatory);
     let o: Vec<(&str, Outcome)> = r.iter().map(|r| (r.tree.as_str(), r.outcome)).collect();
     assert_eq!(o, [("good", Outcome::Pass), ("bad", Outcome::Error)], "{r:#?}");
@@ -1961,7 +1973,7 @@ fn created_line_unresolved_in_a_bad_tree_is_left_out() {
             ),
         ],
     );
-    let env = Env { cc: None, require_all: false };
+    let env = Env { cc: None, require_all: false, compare_unchanged: false };
     let r = run_row(&dir, &root.join("work"), &env, Places::Mandatory);
     let o: Vec<(&str, Outcome)> = r.iter().map(|r| (r.tree.as_str(), r.outcome)).collect();
     assert_eq!(
@@ -1994,7 +2006,7 @@ fn dep_changed() {
             ("expect.txt", "good: verified\nbad: mismatch\nbad-2: mismatch\n"),
         ],
     );
-    let env = Env { cc: None, require_all: false };
+    let env = Env::comparing(None);
     let r = run_row(&dir, &root.join("work"), &env, Places::Mandatory);
     let o: Vec<(&str, Outcome)> = r.iter().map(|r| (r.tree.as_str(), r.outcome)).collect();
     assert_eq!(
@@ -2147,7 +2159,7 @@ fn malformed_layout() {
             "a bad tree that verifies",
         ),
     ];
-    let env = Env { cc: None, require_all: false };
+    let env = Env { cc: None, require_all: false, compare_unchanged: false };
     for (name, files, msg) in layouts {
         let dir = write_row(&root, name, files);
         let r = run_row(&dir, &root.join("work"), &env, Places::Mandatory);
@@ -2196,7 +2208,7 @@ fn xfail_covers_a_declare_refusal_only_when_it_quotes_it() {
 
     let root = work_dir("refusal");
     let m = "int f() { return 1; }\n";
-    let env = Env { cc: None, require_all: false };
+    let env = Env { cc: None, require_all: false, compare_unchanged: false };
     for (name, reason, want) in [
         ("z01-quoted", "WP-111: `frobnicate`", Outcome::Xfail),
         ("z02-unrelated", "WP-111: something else", Outcome::Error),
@@ -2253,7 +2265,8 @@ fn wp167_compile_isolates_tmp_and_disables_crash_diagnostics() {
          : > \"$TMPDIR/main-abcdef.cpp\"\n\
          exit 0\n",
     );
-    let env = Env { cc: Some(Compiler::StandIn(fake_cc)), require_all: false };
+    let env =
+        Env { cc: Some(Compiler::StandIn(fake_cc)), require_all: false, compare_unchanged: false };
     let res = compile(&env, &tree, "c++20", &tmp).unwrap();
     assert_eq!(res, Some((true, String::new())));
     assert!(tmp.join("main-abcdef.cpp").is_file(), "marker was not written into isolated TMPDIR");
@@ -2296,7 +2309,7 @@ fn wp171_compiler_crash_fails_the_run() {
 
     // Control: clean exit 1 without crash text agrees with `not_parsed`.
     let clean_reject = make_cc("cc-reject", "echo 'main.cpp:1:20: error: expected ;' >&2; exit 1");
-    let env = Env { cc: Some(Compiler::StandIn(clean_reject)), require_all: false };
+    let env = Env::comparing(Some(Compiler::StandIn(clean_reject)));
     let r = run_row(&dir, &root.join("work-reject"), &env, Places::Mandatory);
     let o: Vec<(&str, Outcome)> = r.iter().map(|r| (r.tree.as_str(), r.outcome)).collect();
     assert_eq!(
@@ -2324,7 +2337,7 @@ fn wp171_compiler_crash_fails_the_run() {
         ("sigsegv", "kill -SEGV $$", "killed by signal"),
     ] {
         let cc = Compiler::StandIn(make_cc(&format!("cc-{tag}"), body));
-        let env = Env { cc: Some(cc), require_all: false };
+        let env = Env::comparing(Some(cc));
         let direct_err =
             compile(&env, &dir.join("bad"), "c++20", &root.join(format!("compile-tmp-{tag}")))
                 .unwrap_err();

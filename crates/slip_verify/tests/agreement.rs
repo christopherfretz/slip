@@ -1831,7 +1831,9 @@ fn findings_total(r: &Report) -> String {
 #[test]
 fn rule_u_identical_job_is_unchanged() {
     let run = rule_u_run();
-    for post in [run.verified(0x10), run.mismatch(0x10)] {
+    for (overruled, line, post) in
+        [("", "", run.verified(0x10)), (r#""/m/a.cc""#, "overruled /m/a.cc\n", run.mismatch(0x10))]
+    {
         let r = rule_u_report(&run, Some(ids(&[])), &post, &pre_shard(0x10, &[]));
         assert_eq!(count(&r, State::Unchanged), 1, "{post:?}");
         assert_eq!(count(&r, State::Mismatch) + count(&r, State::Verified), 0);
@@ -1842,13 +1844,13 @@ fn rule_u_identical_job_is_unchanged() {
         assert_eq!(findings_total(&r), r#""findings":{"total":0"#);
         assert_eq!(r.error_lines(), "");
         let json = json::write_compact(&r.to_json()).unwrap();
-        assert!(
-            json.contains(
-                r#""identical":{"unchanged":1,"rule_matched":0,"verify.unchanged.walks_differ":0,"walks_differ":[]}"#
-            ),
-            "{json}"
-        );
-        assert_eq!(r.identical_lines(), "identical: unchanged 1, rule matched 0, walks differ 0\n");
+        let identical =
+            format!(r#""identical":{{"unchanged":1,"rule_matched":0,"overruled":[{overruled}],"#)
+                + r#""verify.unchanged.walks_differ":0,"walks_differ":[]}"#;
+        assert!(json.contains(&identical), "{json}");
+        let count = "identical: unchanged 1, rule matched 0, walks differ 0\n";
+        assert_eq!(r.identical_lines(), format!("{count}{line}"));
+        assert_eq!(r.to_text().contains("overruled"), !line.is_empty(), "{}", r.to_text());
     }
 }
 
@@ -2354,4 +2356,56 @@ fn wp571_a_consumed_import_leaves_the_other_unlisted_entity() {
     assert_eq!(report.stale(), [stale(0, 1, 64)], "{}", report.to_text());
     let (.., rows, more) = report.stale_entities().next().unwrap();
     assert_eq!((rows.len(), more), (63, 1));
+}
+
+// §5.5 (WP-623): without an overlay, both parses must have read the same
+// files, missed the same places, and been led to the same files, one file or
+// several. Each difference alone keeps the job's verdict, and so does a
+// missing record.
+#[test]
+fn wp623_an_image_without_an_overlay_is_compared_by_what_its_parse_read() {
+    use slip_model::{Found, FoundPlace};
+    type Edit = fn(&mut slip_model::Shard);
+    let place = |path: &str, input| FoundPlace { path: path.as_bytes().to_vec(), input };
+    let shard = |mut s: slip_model::Shard, root: &str| {
+        let at = |p: &str| format!("{root}{p}");
+        let files = [("/a.cpp", 1), ("/a.h", 2), ("/b.h", 2)];
+        s.inputs = Some(files.map(|(p, n)| file(&at(p), n, 0x51)).to_vec());
+        s.negatives = Some(vec![at("/one/a.h").into_bytes(), b"/usr/a.h".to_vec()]);
+        let places = vec![place(&at("/a.cpp"), 0), place(&at("/a.h"), 1), place(&at("/l.h"), 2)];
+        s.found = Some(Found { places, classes: vec![] });
+        s
+    };
+    let run = Run::new(vec![], None);
+    let unchanged = |edit: Edit, of_pre: bool| {
+        let mut header = run.header();
+        header.image = vec![(b"/s".to_vec(), b"/post".to_vec())];
+        let mut pre = shard(pre_shard(0x10, &[]), "/s");
+        let mut post = shard(run.mismatch(0x10), "/post");
+        edit(if of_pre { &mut pre } else { &mut post });
+        let mut r = Report::new(header, &run.declared);
+        r.pre_round(ROUND);
+        let main = b"/s/a.cpp";
+        r.add_unchanged_with_job_at(0, &d(0x10), main, Some(&post), common::MAP_OK, &pre);
+        count(&r, State::Unchanged) == 1
+    };
+    assert!(unchanged(|_| (), false));
+    let edits: [(&str, Edit); 12] = [
+        ("bytes", |s| s.inputs.as_mut().unwrap()[1].content = d(0x52)),
+        ("size", |s| s.inputs.as_mut().unwrap()[1].size = 9),
+        ("another input", |s| s.inputs.as_mut().unwrap().push(file("/z.h", 1, 1))),
+        ("an input fewer", |s| drop(s.inputs.as_mut().unwrap().pop())),
+        ("another miss", |s| s.negatives.as_mut().unwrap().push(b"/z.h".to_vec())),
+        ("a miss fewer", |s| drop(s.negatives.as_mut().unwrap().pop())),
+        ("a place that leads elsewhere", |s| s.found.as_mut().unwrap().places[2].input = 1),
+        ("a place fewer", |s| drop(s.found.as_mut().unwrap().places.pop())),
+        ("one file", |s| s.found.as_mut().unwrap().classes.push(vec![1, 2])),
+        ("no inputs", |s| s.inputs = None),
+        ("no misses", |s| s.negatives = None),
+        ("no places", |s| s.found = None),
+    ];
+    for (name, edit) in edits {
+        assert!(!unchanged(edit, false), "{name} in the image");
+        assert!(!unchanged(edit, true), "{name} in the source");
+    }
 }

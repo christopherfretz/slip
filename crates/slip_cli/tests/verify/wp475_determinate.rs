@@ -181,7 +181,7 @@ fn wp475_deferred_local_destructor_stays_indeterminate() {
     f.both("r.cpp", &src);
     f.db(&["r.cpp"]);
     let plan = f.parse();
-    let (out, report) = f.verify_report(
+    let (out, report) = f.compare_report(
         &plan,
         &[
             "--root",
@@ -217,7 +217,7 @@ fn wp475_failed_mem_initializer_never_proves_an_empty_list() {
         f.write("post/r.cpp", post);
         f.db(&["r.cpp"]);
         let plan = f.parse();
-        let (out, report) = f.verify_report(
+        let (out, report) = f.compare_report(
             &plan,
             &["--root", &Fixture::text(&f.path("s")), "--post", &Fixture::text(&f.path("post"))],
         );

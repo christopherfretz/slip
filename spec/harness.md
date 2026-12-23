@@ -2376,6 +2376,12 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   - `clang_rejected`: `verify` did not accept and `clang` rejects an image
     whose plan claimed completeness.
   - `unchanged`: unedited with no refusal and clean round-0 parse.
+    Verify's state `unchanged` (`spec/verify.md` §5.5) is another one, and no
+    unit is counted `verified` through it (WP-623): it holds of no unit that
+    reads a changed file. A verify report that says so all the same makes
+    the run's `status` `error`. The units are printed and are the result's
+    `unchanged_with_an_edit`; everything else is written, built and run as
+    without it.
   - `unverified`: an observer of an admitted residue site. Its cause is
     `residue`. Clang and verify can report independent evidence for it.
   - `indeterminate`: an unmapped TU needed judging and a verdict is missing
@@ -3475,11 +3481,13 @@ are those of `slip --version`), and otherwise makes it as §9.1 does. It
 then runs
 
 ```
-slip verify --plan <plan id> --store <store> --round 0 --report <corpus dir>/stores/b.json
+slip verify --plan <plan id> --store <store> --round 0 --compare-unchanged --report <corpus dir>/stores/b.json
 ```
 
 with the options above: the identity image, nothing declared
-(`spec/verify.md` §2, §5.1). From the report and the map run it prints
+(`spec/verify.md` §2, §5.1). Without `--compare-unchanged` every observer
+would be `unchanged` and nothing would be tested (`spec/verify.md` §5.5).
+From the report and the map run it prints
 
 ```
 invariant b <corpus>
@@ -3684,7 +3692,7 @@ is configured, and applying `--only`, `--limit` and `-j` follow §9.
 ### 9.6 Invariant (c): Rule U's two walks agree
 
 An observer that Rule U makes `unchanged` (`spec/verify.md` §5.5) read
-no overlay file, and no rule matched a key of it: its job walks the same
+no edited file, and no rule matched a key of it: its job walks the same
 bytes with the same command under what is, for it, the empty table, as
 its map parse did. Its two walks therefore have equal group sums. The
 run report counts the observers for which they do not
@@ -3845,8 +3853,10 @@ end and the reports stay):
      <src>/<root> --post <tree>` (one `--owned` for every root of the
      demo) with the case's `observers`;
    - `slip verify --plan <id> --round <k> --root … --post … [--declared
-     …] --findings 100000 --locate 1024 --report demo1/<case>.json`, with
-     the selection;
+     …] --findings 100000 --locate 1024 --report demo1/<case>.json
+     --compare-unchanged`, with the selection. The switch (WP-623) keeps
+     Rule U (`spec/verify.md` §5.5) out: a case shows what the comparison
+     says, also of a tree that changes nothing;
    - for a case with finding lines that are not found: `slip units`, with
      the same image and the case's `observers`, once without and once
      with `--post-image`, for the indeterminate flags;

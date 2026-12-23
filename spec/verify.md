@@ -4197,7 +4197,9 @@ group is in `G`, the lists would be the whole translation unit for every
 observer, and nothing reads them. M2 adds three sections: `binding`
 (§9.1) in every shard a verify job writes, whatever its outcome;
 `rule_use` (§9.1) and `spellings` (§10.4) in an `ok` shard, when there
-are rules and when there are obligations.
+are rules and when there are obligations. For an image without an overlay the
+shard also has `negatives` and `found` (`spec/model.md` §8.6, §8.8) of the
+step 1 parse, for §5.5.
 
 Its content is a function of the post-image's inputs, the pre shard,
 `Declared`, the image, `limit` and `locate` (and of the pre-image's
@@ -4205,23 +4207,46 @@ inputs, which G2 ties to the pre shard).
 
 ### 5.5 Unchanged observers
 
-An observer is **unchanged** in a round if the image changes no file at
-all, or if (a) no file in the `inputs` of its pre shard is modified or
-deleted and (b) the image creates no file. Its post-image is its pre-image
-byte for byte; it gets no job and the verdict `unchanged`, whatever the
-rules are: rules are a device for comparing, not a property of a program
-that did not change. Condition (b) is there because a created file can be
-found by an `#include` or a `__has_include` that found another file, or
-nothing, before; a shard does not record the lookups that failed ("Open
-questions").
+An observer is **unchanged** in a round when its post-image is its
+pre-image: every file its parse read has the same bytes, whatever way the
+image is given, and no search for a file ends elsewhere. What the digests
+cannot decide of such an observer says nothing about the change: the same
+command over the same bytes parses the same. Its state is `unchanged`,
+whatever the rules are: rules are a device for comparing, not a property
+of a program that did not change. One predicate decides it for every
+caller (`slip verify`, `slip check`, `slip rename` and the judged control
+of `slip migrate run`), from the front end's records alone; no path is
+searched for a second time. `unchanged` is a verdict on the comparison
+only: such an observer is in the program, its sections are folded, and a
+check over the whole program reads what its shard lists.
 
-**Not in M1.** Deciding "unchanged" needs the set of files an image
-changes, which an overlay states and a tree does not. In M1 every selected
-observer gets a job and no observer is `unchanged`; the state exists in §7
-for M2. Invariants (a) and (b) are run with the identity image and no
-rules (`spec/harness.md` §9).
+**A tree, or the identity image** (WP-623). A tree does not say which
+files it changes, and it may add files. The observer's job says what the
+parse of the image read and looked for: its shard has, besides its
+`inputs`, the sections `negatives` and `found` (`spec/model.md` §8.6,
+§8.8). With each path under a post root written as that of the subject,
+the observer is unchanged when its map shard and its verify shard have
 
-**In M2**, with the overlay form, the files the image changes are the
+1. the same `inputs`, by path, size and content;
+2. the same places where a file was looked for and not found;
+3. the same places where one was found, each leading to the same input;
+4. the same classes of inputs that are one file.
+
+A front end that gets the same answer to every question asks the same
+questions. So a file that the image adds is an edit for an observer when
+one of its lookups finds it now (an `#include` found earlier on the search
+path, a file in the place of a system header, a `__has_include` that
+turned true), and is none for an observer that never looks there. A shard
+without one of these records (one written by an earlier `slip`) is not
+known to be the same, and its observer keeps its job's verdict.
+
+**`--compare-unchanged`** turns this rule off for `slip verify`: each
+observer has its comparison's verdict. It is stricter, never laxer. A run
+that verifies a file against itself in order to test the front end, the
+walk or verify needs it, or it tests nothing: invariant (b)
+(`spec/harness.md` §9.2) passes it.
+
+**An overlay.** The files the image changes are the
 overlay's, and it creates none: an observer is unchanged when no file the
 overlay edits is in the `inputs` of its pre shard. Some things limit that,
 and one widens it:
@@ -4232,9 +4257,11 @@ and one widens it:
   shard says so. In such a run an observer that would be unchanged gets
   a verify job all the same (`spec/edits.md` §8.2). Its post-image is
   its pre-image; the job is there for its `rule_use`.
-- **Rule U** (`slip check`, `slip rename`; `Report::add_unchanged_with_job_at`).
-  In such a run, an observer is `unchanged` when the trusted identity
-  check of `spec/edits.md` §8.2 holds of its map shard (no input is a
+- **Rule U** (`Report::add_unchanged_with_job_at`). When a job runs, for
+  the rules or because the caller gives every observer one (`slip verify`
+  and the judged control of `slip migrate run`, WP-623), an observer is
+  `unchanged` when the trusted identity check of `spec/edits.md` §8.2
+  holds of its map shard (no input is a
   file the overlay edits, by path or by identity, and every overlay file
   has an identity: an overlay creates no file, `spec/edits.md` §7.1), its job's
   shard is accepted by §7 with the verdict `verified` or `mismatch`, and
@@ -4266,6 +4293,19 @@ and one widens it:
   applied to the same bytes by both); the report counts the others
   (`verify.unchanged.walks_differ`, §7.1 `identical`), and a count not
   0 is a determinism defect (`spec/harness.md` §9.6).
+- **`overruled`** (WP-623). An observer that Rule U makes `unchanged`
+  although its own comparison said `mismatch` is listed in the report by
+  its main file (§7.1 `identical.overruled`), and its rows stay in its
+  shard. The same bytes with the same command gave another answer than the
+  rules expect, for one of three reasons. (1) A construct that no digest
+  decides: every row is indeterminate. There is nothing to do. (2) A name
+  that a rule renames and that this file still has: the observer is stale
+  too (§9.2), the run is not verified, and `agreement` names the entity.
+  The rename has to reach this file, or the plan has to keep the name.
+  (3) Neither: a row that is not indeterminate, and no stale entry. Then
+  the front end or the walk did not give the same answer twice. That is a
+  determinism defect, to be reported with the shard, whether or not the
+  group sums show it as well.
 - **An overlay entry whose bytes are the original's is no edit** (WP-623):
   its `post` equals its `pre`. An overlay lists such a file for the
   spellings it keeps there, and an image is bytes. An observer that read
@@ -4657,7 +4697,7 @@ selected observer ends in one **state**:
 | State | When |
 |---|---|
 | `verified` | its shard of this run is `ok` and has the verdict `verified`, and its map shard is `ok` |
-| `unchanged` | it got no job (§5.5); or, with rules, Rule U holds of it (§5.5); not in M1 |
+| `unchanged` | it got no job (§5.5); or its job ran and Rule U holds of it (§5.5) |
 | `mismatch` | its shard is `ok` and has the verdict `mismatch`, and its map shard is `ok` |
 | `not_parsed` | its shard is `diagnosed` or `rejected`, and its map shard is `ok`: the post-image does not parse where the pre-image did |
 | `unverifiable` | its shard is `ok` and has the verdict `unverifiable`, whatever its map shard is |
@@ -4740,8 +4780,9 @@ only when it applies.
   "classes": [ { "class": <str>, "observers": <n>, "keys": <n> }, … ],  only when not empty (WP-287)
   "overlay_read": [ { "state": <state>, "read": <n>, "not_read": <n> }, … ],  only with an overlay (WP-287)
   "identical": { "unchanged": <n>, "rule_matched": <n>,              Rule U (§5.5): only when one of
-                 "verify.unchanged.walks_differ": <n>,                the first two is not 0
-                 "walks_differ": [ <main path>, … ] },
+                 "overruled": [ <main path>, … ],                    the first two is not 0; `overruled`:
+                 "verify.unchanged.walks_differ": <n>,               the unchanged ones whose job said
+                 "walks_differ": [ <main path>, … ] },               `mismatch`, in plan order (WP-623)
   "one_sided_derived": { "only_pre": <n>, "only_post": <n>,           only when only_pre > 0 or
                          "listed": [ <OneSidedDerived>, … ] },        only_post > 0 or listed non-empty
   "run": <path of the run record>
@@ -4910,6 +4951,7 @@ selected <n> of <observers of the plan>
 observer <state> <n>                             one line per state in the order of the table, zeros included
 mismatch indeterminate_only <n>
 mismatch verified_by_outcome <n>                 WP-342: counted apart from `observer verified`
+overruled <main file>                            one per observer of `identical.overruled` (WP-623)
 finding <kind> <key, first 16 digits> observers <n> <name>          at most 100 groups, in report order
                                                  (under --strict-names, `finding names_changed …`
                                                  and its `first` line, after the other groups)
@@ -7787,9 +7829,9 @@ is pending, until Kiln records a range for it
 - **Rules match in mapped terms** (§2.1, last point): the false collision
   could be removed by matching on unmapped parents, at the cost of every
   key being computed twice.
-- **Created files and pruning** (§5): with the front end's failed lookups
-  recorded per observer (a request to Kiln, with KF1), an observer could
-  stay `unchanged` when the overlay creates files it could not have found.
+- **Created files and pruning** (§5): a tree may add files, and the
+  recorded failed lookups decide it (§5.5, WP-623). An overlay still
+  creates none.
 - **Warnings.** A new warning in the post-image is information about the
   edit but not a difference of the program. Whether a run may be asked to
   treat it as a finding.

@@ -171,6 +171,14 @@ impl Identities {
         id
     }
 
+    /// Each of `paths` that has an identity, with it.
+    pub(crate) fn of_each<'a>(
+        &mut self,
+        paths: impl Iterator<Item = &'a Vec<u8>>,
+    ) -> impl Iterator<Item = (Vec<u8>, FileId)> {
+        paths.filter_map(|p| Some((p.clone(), self.of(p)?)))
+    }
+
     /// Every identity found, by path.
     pub(crate) fn found(self) -> BTreeMap<Vec<u8>, FileId> {
         self.0.into_iter().filter_map(|(p, id)| Some((p, id?))).collect()
