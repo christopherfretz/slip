@@ -93,6 +93,7 @@ mod requal_chains;
 mod rollback;
 pub(crate) mod start_up;
 mod sweep;
+mod unaccepted;
 
 /// [`BasisPartLoader`] reading basis parts from a [`Store`].
 struct StoreBasisParts<'a>(&'a Store);
@@ -190,6 +191,8 @@ struct RoundSummary {
     rung_zero_findings: BTreeMap<Digest, (usize, usize)>,
     /// WP-250: the publication gate's reading of a stop's image.
     publication: Option<GateRecord>,
+    /// The readers that hold the image back (`reader_not_accepted`).
+    not_accepted: Option<unaccepted::Unaccepted>,
     fold_error: Option<String>,
     /// The fold error's own text (WP-378): `fold_error` is its stable kind, this
     /// names the cause (the unit key, the file) so a corpus log and the round record
@@ -608,7 +611,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut sweep_created = BTreeSet::new();
     let mut aliases = BTreeSet::new();
     let mut sweep_trace = sweep::Trace::default();
-    let mut judge_driver = judge::Driver::default();
+    let mut judge_driver = judge::Driver::new(a.site_ladders);
 
     let blob_store = StoreFactBlobs(&store);
     let mut bank: Option<passes::Bank> = None;
@@ -740,6 +743,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     rung_zero_findings: BTreeMap::new(),
                     judge: (a.judge_rounds > 0).then(judge::Counts::default),
                     publication: None,
+                    not_accepted: None,
                     fold_error: Some(reason.clone()),
                     fold_error_detail: Some(e.to_string()),
                     blocked_by_fold: tracks.len() as u64,
@@ -1080,6 +1084,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 ordinary: &first,
                 directive_fallback: &fallback,
                 tracks: &tracks,
+                fold: &fold_out,
                 retained: &retained,
                 heads: &heads,
             };
@@ -1250,6 +1255,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                             base: bank.take(),
                             creations,
                             ladders: std::mem::take(&mut result.ladders),
+                            table: fold_out.physical.clone().expect("ladder fold"),
                             offers,
                             retained,
                             heads,
@@ -1388,9 +1394,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 sweep_pins = keys;
             }
             if let Some(prior) = &final_fold {
-                reported.mover_units.extend(&prior.mover_units);
-                reported.mover_units.sort_unstable();
-                reported.mover_units.dedup();
+                passes::include_movers(&mut reported, prior);
                 reported.residents.clone_from(&prior.residents);
                 // The written-declaration denominator stays in T(0) coordinates.
                 reported.physical.clone_from(&prior.physical);
@@ -1454,6 +1458,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 ordinary: &edit_set,
                 directive_fallback: &fallback,
                 tracks: &tracks,
+                fold: &fold_out,
                 retained: &retained,
                 heads: &heads,
             };
@@ -1692,6 +1697,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             && (edit_set.state == SetState::Accepted || original)
             && final_judged.is_none()
         {
+            #[cfg(test)]
+            passes::driver::lose_from(&mut edit_set_id, &mut edit_set);
             let basis = judge::Basis {
                 pass: None,
                 store: &store,
@@ -1707,6 +1714,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 ordinary: &edit_set,
                 directive_fallback: &fallback,
                 tracks: &tracks,
+                fold: &fold_out,
                 retained: &retained,
                 heads: &heads,
             };
@@ -1781,13 +1789,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             } else if repairs.is_empty() {
                 if !record.issues.is_empty() {
                     gate_blocked = true;
-                    let ownership =
-                        record.issues.iter().any(|i| i.ownership() && i.entity.is_none());
-                    let spelling =
-                        record.issues.iter().any(|i| !i.ownership() && i.entity.is_none());
-                    issues::unplaced(ownership, spelling)
-                        .unwrap_or("unresolved_refutation")
-                        .clone_into(&mut stop_reason);
+                    issues::gate_stop(&record.issues).clone_into(&mut stop_reason);
                 } else if stops {
                     gate_blocked = true;
                     "verify_rejected".clone_into(&mut stop_reason);
@@ -1935,6 +1937,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             rung_zero_findings: BTreeMap::new(),
             judge: (a.judge_rounds > 0).then_some(judge_counts),
             publication: gate,
+            not_accepted: None,
             fold_error: None,
             fold_error_detail: None,
             blocked_by_fold: 0,
@@ -1976,8 +1979,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     }
 
     if frames.len() > 1 {
+        #[cfg(test)]
+        passes::driver::lose_banked(&store, bank.as_mut().expect("accepted bank"))?;
         let current = bank.as_ref().expect("accepted bank");
         let frame = frames.last().expect("last pass");
+        let moved = passes::image_movers(final_fold.as_ref().expect("banked fold"), &frames);
         let basis = judge::Basis {
             pass: None,
             rollback: &rollback,
@@ -1993,6 +1999,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             ordinary: &current.flat,
             directive_fallback: &fallback,
             tracks: &tracks,
+            fold: &moved,
             retained: &RetainedSpellings::default(),
             heads: &HeadObligations::default(),
         };
@@ -2006,6 +2013,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             &mut checked,
             &rule,
             &strict_surveys,
+            &mut judge_driver,
         )?;
         pass_log.sweeps += 1;
         if !checked.clean {
@@ -2076,6 +2084,37 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 );
             }
             write_round_record(a.rounds_dir.as_deref(), last)?;
+        }
+    }
+    let judged = final_judged.as_ref().map(|(id, ..)| *id);
+    if final_edit_set.as_ref().is_some_and(|(_, set)| judge_driver.withholds(set.state, judged)) {
+        final_edit_set = None;
+        "reader_not_accepted".clone_into(&mut final_stop_reason);
+        for track in &mut tracks {
+            track.mark_withheld_edits(publication::FROZEN_CAUSE);
+        }
+        if let Some(fold) = &mut final_fold {
+            let movers = fold.mover_units.iter().copied().collect();
+            record_replayed_stayers(fold, &movers, &mut pinned_by);
+        }
+        if let Some(last) = rounds.last_mut() {
+            (last.edit_set_id, last.edit_set_state, last.edits) = (None, None, 0);
+            last.not_accepted = judge_driver.holding(judged);
+            last.stop_reason.clone_from(&final_stop_reason);
+            if let Some(fold) = &final_fold {
+                last.movers = fold.mover_units.len() as u64;
+                last.stayers = fold.stayer_units.len() as u64;
+            }
+            if let Some(report) = last.ladder_report.as_mut() {
+                reconcile_published_aliases(
+                    report,
+                    false,
+                    final_declared.as_ref(),
+                    &sweep_created,
+                    &pass_log.replays,
+                    last.round,
+                );
+            }
         }
     }
     let plan_metrics = PhaseMetrics { wall_ns: elapsed_ns(plan_start), peaks: plan_peaks };
@@ -2351,14 +2390,18 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         census::report_defect(out, &census);
     }
     let (ownership_issues, failed_spellings) =
-        refutations(&rounds).fold((0u64, 0u64), |(o, s), (_, issue, _)| {
-            if issue.ownership() { (o + 1, s) } else { (o, s + 1) }
+        refutations(&rounds).fold((0u64, 0u64), |(o, s), (_, issue, _)| match issue.class() {
+            "ownership" => (o + 1, s),
+            "spelling" => (o, s + 1),
+            _ => (o, s),
         });
     let assumptions_suffix =
         placement_report.status_tag().map_or_else(String::new, |tag| format!(", {tag}"));
+    let held_back = rounds.last().and_then(|r| r.not_accepted.as_ref());
+    let held_back = held_back.map_or_else(String::new, unaccepted::Unaccepted::line);
     let _ = writeln!(
         out,
-        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}, {ownership_issues} ownership issues, {failed_spellings} failed spellings{share}{assumptions_suffix}{}",
+        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}, {ownership_issues} ownership issues, {failed_spellings} failed spellings{share}{assumptions_suffix}{held_back}{}",
         rounds.len(),
         changed_files.len(),
         line_counts.directives,
@@ -3987,6 +4030,9 @@ fn round_to_json(rs: &RoundSummary) -> Value {
     if let Some(gate) = &rs.publication {
         fields.push(("publication", publication_json(gate)));
     }
+    if let Some(readers) = &rs.not_accepted {
+        fields.push(("not_accepted", readers.json()));
+    }
     json_obj(fields)
 }
 
@@ -4185,6 +4231,9 @@ fn render_summary_json(
         ("rounds", Value::Array(rounds.iter().map(round_to_json).collect())),
         ("units", Value::Array(units_json)),
     ]);
+    if let Some(readers) = rounds.last().and_then(|r| r.not_accepted.as_ref()) {
+        fields.push(("not_accepted", readers.json()));
+    }
     if !residue.is_empty() {
         fields.push(("residue", Value::Array(residue.iter().map(residue_json).collect())));
     }

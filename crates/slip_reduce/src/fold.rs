@@ -803,6 +803,9 @@ pub struct FoldOutput {
     /// Sole namespace unit recorded for each non-unit entity. Used to
     /// attribute post-image findings to movers, never to seed a plan.
     pub member_owners: BTreeMap<Digest, Digest>,
+    /// Each mover of one file (`local_unit_key`) as `(its entity's key, the
+    /// file)`: verify knows a TU-local entity by its key alone.
+    pub local_movers: BTreeSet<(Digest, Vec<u8>)>,
     /// WP-404: the owned units under `--from` the stay set holds (the stayers,
     /// `m4.fold.stayers` of them), sorted. Diagnostic, as `mover_units` is.
     pub stayer_units: Vec<Digest>,
@@ -3654,6 +3657,10 @@ fn fold_from_summary(
         provisional_collisions,
         unlisted_root_files,
         stay_why,
+        local_movers: local_entities
+            .into_keys()
+            .filter(|(key, file)| mover_units.contains(&local_unit_key(key, file)))
+            .collect(),
         mover_units: mover_units.into_iter().collect(),
         member_owners: entities
             .iter()

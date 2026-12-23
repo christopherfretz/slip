@@ -1,9 +1,12 @@
 //! Tests for `slip_model::landings` (`spec/landed/edits/WP-154.md` §5.2, §8.2):
 //! post-image landings of spelled and dependent pieces without reading files.
 
+use slip_model::designator::{Designator, DesignatorHow};
 use slip_model::edits::{KeyId, Piece, Place, tiers};
 use slip_model::editset::{Edit, EditSet, SCHEME, SetState};
-use slip_model::landings::{DependentLanding, SpelledLanding, landings};
+use slip_model::keys::Name;
+use slip_model::landings::{DependentLanding, SpelledLanding, landings, layout};
+use slip_model::wire::Encoder;
 use slip_model::{Digest, FileRef};
 
 fn d(b: u8) -> Digest {
@@ -248,4 +251,28 @@ fn mixed_spelled_identifier_and_dependent_landings() {
             edit: 0,
         }]
     );
+}
+
+// WP-653: this crate is optimised in dev and test builds. The two tests below
+// fail when that build has no debug assertions or no overflow checks.
+#[test]
+#[should_panic(expected = "encoding invalid Designator")]
+fn wp653_debug_assertions_are_on() {
+    let unspelled = Designator {
+        scope: vec![],
+        name: Name::Identifier(b"f".to_vec()),
+        spelling: vec![],
+        how: DesignatorHow::Declared,
+    };
+    unspelled.encode(&mut Encoder::new());
+}
+
+#[test]
+#[should_panic(expected = "attempt to add with overflow")]
+fn wp653_overflow_checks_are_on() {
+    let set = make_set(
+        vec![file(b"/s/a.h", 40, 1)],
+        vec![edit(0, 2, 5, vec![Piece::Literal(b"x".to_vec())])],
+    );
+    let _ = std::hint::black_box(layout(&set).unwrap().root(usize::MAX));
 }
