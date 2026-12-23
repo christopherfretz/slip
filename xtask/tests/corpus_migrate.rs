@@ -5523,7 +5523,12 @@ fn target_options(fx: &MigrateFixture, target: &str) -> RunOptions {
 #[test]
 fn target_run_records_its_own_result_and_history_and_passes_the_policy() {
     let fx = target_fixture();
-    let opts = RunOptions { no_tests: true, ..target_options(&fx, "mini-all.child") };
+    let constants = strs(&["src/a.cpp=legacy::X::Ops", "/abs/b.cpp=legacy::v"]);
+    let opts = RunOptions {
+        no_tests: true,
+        allow_startup_constant: constants,
+        ..target_options(&fx, "mini-all.child")
+    };
     let mut out = Vec::new();
     assert!(targets::run(&fx.repo, &opts, &fx.env(), &mut out).unwrap());
     let transcript = String::from_utf8_lossy(&out).into_owned();
@@ -5537,6 +5542,8 @@ fn target_run_records_its_own_result_and_history_and_passes_the_policy() {
     let migrate_args = args.lines().find(|l| l.starts_with("migrate ")).unwrap();
     let policy = fx.repo.join("bench/policies/keep.policy");
     assert!(migrate_args.contains(&format!(" --policy {}", policy.display())), "{args}");
+    assert!(migrate_args.contains("/corpora/mini/src/a.cpp=legacy::X::Ops "), "{args}");
+    assert!(migrate_args.contains(" --allow-startup-constant /abs/b.cpp=legacy::v "), "{args}");
     assert!(!migrate_args.contains("--residue-budget"), "{args}");
     assert!(!migrate_args.contains("--site-ladders") && !migrate_args.contains("--judge-rounds"));
     assert!(!line.contains("site_ladders=") && !line.contains("judge_rounds="));
@@ -9237,8 +9244,12 @@ fn wp476_harness_checks_and_forwards_the_pass_limit() {
     write_json(&path, &summary);
     let mut args = fixture_args(&fx, "1");
     args.extend(strs(&["--passes", "2", "--site-ladders"]));
+    args.extend(strs(&["--allow-startup-constant", "/a.cpp=v"]));
+    args.extend(strs(&["--allow-startup-constant", "/a.cpp=w"]));
     assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).unwrap());
     let calls = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    let constants = " --allow-startup-constant /a.cpp=v --allow-startup-constant /a.cpp=w";
+    assert!(calls.contains(constants), "{calls}");
     assert!(calls.lines().any(|l| l.starts_with("migrate run ") && l.contains(" --passes 2")));
 }
 

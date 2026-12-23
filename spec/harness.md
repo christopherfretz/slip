@@ -2246,6 +2246,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   `target/tmp/corpus-migrate/<corpus>/`) and removed on completion unless
   `--keep` is passed. Each invocation creates a fresh scratch directory,
   including when an earlier run's directory was kept.
+- **`--allow-startup-constant <path>=<variable>`** (also of
+  `corpus target run`, repeatable) goes to `slip migrate run`, with a relative path under `<corpus>`
+  (`spec/landed/migrate/WP-631.md` §3).
 - **Judges on the final image.** The judges cover every selected TU whose
   inputs include a changed file, including a TU whose main file was unedited.
   If the round-0 parse failed, the harness treats the inputs as unknown and
@@ -2499,8 +2502,10 @@ cargo xtask corpus target run <target> [--plan-only] [--no-tests] [--iteration]
         [--reuse-store <dir>] [--keep] [-j <n>] [--slip <path>]
         [--verify-timeout <seconds>] [--history-dir <dir>]
         [--test-timeout <seconds>] [--fresh-baseline] [--assert-flatten-i4]
+        [--allow-startup-constant <path>=<variable>]…
 cargo xtask corpus target sweep --tier <tier> [the options of run but --plan-only,
-        --no-tests, --iteration, --reuse-store, --keep and --fresh-baseline]
+        --no-tests, --iteration, --reuse-store, --keep, --fresh-baseline and
+        --allow-startup-constant]
 cargo xtask corpus target plot [--history-dir <dir>]
 ```
 

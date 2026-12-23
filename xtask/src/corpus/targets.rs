@@ -46,6 +46,7 @@ usage: cargo xtask corpus target list
                [--no-tests] [--iteration] [--reuse-store <dir>] [--keep] [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--history-dir <dir>]
                [--test-timeout <seconds>] [--fresh-baseline] [--assert-flatten-i4]
+               [--allow-startup-constant <path>=<variable>]…
        cargo xtask corpus target sweep --tier <tier> [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--history-dir <dir>] [--test-timeout <seconds>]
        cargo xtask corpus target plot [--history-dir <dir>]";
@@ -874,6 +875,8 @@ pub struct RunOptions {
     pub no_tests: bool,
     pub iteration: bool,
     pub reuse_store: Option<PathBuf>,
+    /// `<path>=<variable>`, for `slip migrate run --allow-startup-constant`.
+    pub allow_startup_constant: Vec<String>,
     pub keep: bool,
     pub jobs: Option<usize>,
     pub slip: Option<PathBuf>,
@@ -919,6 +922,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             "--judge-rounds" if o.judge_rounds.is_none() => {
                 o.judge_rounds = Some(migrate::parse_limit(arg, &value()?, 0)?);
             }
+            "--allow-startup-constant" => o.allow_startup_constant.push(value()?),
             "--plan-only" if !o.plan_only => o.plan_only = true,
             "--no-tests" if !o.no_tests => o.no_tests = true,
             "--iteration" if !o.iteration => o.iteration = true,
@@ -1118,6 +1122,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         keep: o.keep,
         keep_failed: o.keep,
         policy: t.policy.as_ref().map(|p| repo.join(p)),
+        allow_startup_constant: o.allow_startup_constant.clone(),
         database: Database::Corpus,
         plan_only: o.plan_only,
         iteration: o.iteration,

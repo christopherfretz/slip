@@ -49,7 +49,8 @@ usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--unobserved <path>]… [--only <substring>]… [--max-rounds <n>]
                [--residue-budget <n>] [--site-ladders] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>] [-j <n>] [--slip <path>]
-               [--verify-timeout <seconds>] [--iteration] [--reuse-store <dir>] [--assert-flatten-i4] [--keep]";
+               [--verify-timeout <seconds>] [--iteration] [--reuse-store <dir>] [--assert-flatten-i4] [--keep]
+               [--allow-startup-constant <path>=<variable>]…";
 
 /// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1). WP-295
 /// (conv-plan-2 §2): 8, so that a run reaches its fixed point; a run that stops on
@@ -126,6 +127,9 @@ pub struct Options {
     /// A policy file passed to `slip migrate run --policy` (`spec/migrate.md`
     /// §7); `corpus migrate` passes none.
     pub policy: Option<PathBuf>,
+    /// `<path>=<variable>`, forwarded as `--allow-startup-constant`; the path
+    /// is resolved as an owned one is.
+    pub allow_startup_constant: Vec<String>,
     /// The compilation database the run reads: the corpus's own, or a
     /// filtered copy written into the run's work directory.
     pub database: Database,
@@ -515,6 +519,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut rebuilt: Vec<PathBuf> = Vec::new();
     let mut unobserved: Vec<PathBuf> = Vec::new();
     let mut only: Vec<String> = Vec::new();
+    let mut allow_startup_constant: Vec<String> = Vec::new();
     let mut max_rounds: Option<u64> = None;
     let mut residue_budget: Option<u64> = None;
     let mut site_ladders = false;
@@ -542,6 +547,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--rebuilt" => rebuilt.push(PathBuf::from(value()?)),
             "--unobserved" => unobserved.push(PathBuf::from(value()?)),
             "--only" => only.push(value()?),
+            "--allow-startup-constant" => allow_startup_constant.push(value()?),
             "--max-rounds" if max_rounds.is_none() => {
                 max_rounds = Some(parse_limit(arg, &value()?, 1)?);
             }
@@ -641,6 +647,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             keep,
             keep_failed: keep,
             policy: None,
+            allow_startup_constant,
             database: Database::Corpus,
             closed_world: false,
             assert_flatten_i4,
@@ -1251,6 +1258,10 @@ fn execute_run(
     }
     if let Some(j) = opts.jobs {
         m_args.extend(["-j".into(), j.to_string().into()]);
+    }
+    for given in &opts.allow_startup_constant {
+        let given = layout.dir.join(given);
+        m_args.extend(["--allow-startup-constant".into(), given.into()]);
     }
     if let Some(policy) = &opts.policy {
         m_args.extend(["--policy".into(), policy.into()]);
