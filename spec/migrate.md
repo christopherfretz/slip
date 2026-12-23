@@ -2994,7 +2994,7 @@ The summary never leaves such a reader out. `publication.unverified` counts them
 also in a round whose image is not published. In the last round
 `publication.published_not_verified` has one row for each whose image the run
 published, which is each that reads a file of the final edit; the run's last
-lines name the same ones. A row has the reader (`observer`, `main`), the `reasons` it
+lines name the same ones. In every other round the member is empty. A row has the reader (`observer`, `main`), the `reasons` it
 is not accepted by itself (`verify.md` §7.1), its `findings` by kind, listed
 or not, and the `causes` of its listed indeterminate findings with their
 number. A row of `publication.rejected` has the same members. The gate also
@@ -3181,7 +3181,8 @@ lookup into shard section 41 (`consulted`):
   is recorded too, so `stay legacy::L` names the alias `L`. Only owned units
   are recorded (a read-only one would add an S1 stay). A using-directive, a
   `static_assert`, an access specifier and an empty declaration are not
-  units, and `using enum` has no unit key: none is ever pinned.
+  units, and `using enum` has no unit key: none is ever pinned, nor is a
+  shadow a `using enum` introduces (WP-580).
 - **No user CLI caller before WP-194 (N-D2):** `plan_unit` must not get a user
   CLI caller until WP-194's wraps land. Until WP-252 a `Mixed` block was renamed
   whole (the rename half of M3), which moved a closure holder WP-175 ties to a
@@ -3834,9 +3835,10 @@ Normative rules of this section:
   An edit counts because it keeps the declarator's entity and leaves the
   shadow's place and π as they were; it assumes the edit is written
   (A-applied: K2 refuses the names through a shadow whose declarator's claim
-  it declines). A `using enum` declaration's shadows have no such name and are
-  not carried. Block-scope and class-scope shadows are class L and are not
-  asked.
+  it declines). A `using enum` declaration introduces its enumerators'
+  shadows and holds one such name, the enumeration's, so they are carried by
+  the same rule (WP-580, `spec/landed/migrate/WP-580.md`). Block-scope and
+  class-scope shadows are class L and are not asked.
 - **Leader.** The first component of a written name: the row reached from a
   row by following `qualifier` entry links; a `::` link (global) or a
   decltype/specifier link ends the walk.
