@@ -276,9 +276,9 @@ fn wp585_run(
 /// when the front end proves that the call uses the literal as a plain
 /// `const char *`.
 /// The plain call had that proof before the pin `93c1f65b6`; Kiln WP-5520 adds
-/// the local initializer, the init-statement and a sole (member template) call
-/// operator, Kiln WP-5543 the static member function. The other positions that
-/// Kiln WP-5520 adds have a test of their own below.
+/// the forms of a local initializer and an init-statement used here and a sole
+/// (member template) call operator, Kiln WP-5543 the static member function.
+/// The other positions that Kiln WP-5520 adds have a test of their own below.
 ///
 /// Known limit (`spec/verify.md` section 7.4, WP-285): the proof is about the
 /// literal's array type. A program that reads its text at run time gives another
@@ -345,9 +345,10 @@ fn wp585_length_of_the_literal_keeps_the_argument_in_every_shape() {
     }
 }
 
-/// WP-585 (C++20 and C++23): Kiln WP-5520 also proves the calls in the other
-/// init-statements and in the conditions of `if`, `switch`, `for` and `while`,
-/// so the ordinary run respells them too. Each program reads the text at run
+/// WP-585 (C++20 and C++23): Kiln WP-5520 also proves the calls in these
+/// init-statements and conditions of ordinary `if`, `switch`, `for` and `while`
+/// statements, so the ordinary run respells them too. The next test has forms
+/// that it does not prove. Each program reads the text at run
 /// time and changes its value: the known limit of the first test.
 #[test]
 fn wp585_stringized_argument_in_a_control_statement_is_respelled() {
@@ -366,6 +367,38 @@ fn wp585_stringized_argument_in_a_control_statement_is_respelled() {
     }
 }
 
+/// WP-585 (C++20 and C++23): in these positions the front end does not prove the
+/// call (the exclusions of its rule R1), and the ordinary run keeps the argument.
+/// Each has a program of its own, because in this fixture one kept argument keeps
+/// the others of its file too.
+#[test]
+fn wp585_positions_the_front_end_does_not_prove_keep_the_argument() {
+    let callee = "int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }";
+    for (name, statement) in [
+        ("range_for_init", "int a[1] = {0}; for (int r = @; int x : a) return r + x; return 0;"),
+        (
+            "range_for_init_expression",
+            "int a[1] = {0}; int g = 0; for (g = @; int x : a) return g + x; return 0;",
+        ),
+        ("if_constexpr_init", "if constexpr (int r = @; true) return r; return 0;"),
+        ("braced", "int r{@}; return r;"),
+        ("array", "int r[] = {@}; return r[0];"),
+        ("aggregate", "struct P { int a, b; }; P p = {@, 0}; return p.a;"),
+        ("structured_binding", "struct P { int a, b; }; auto [a, b] = P{@, 0}; return a + b;"),
+        ("converting", "struct W { int v; W(int x) : v(x) {} }; W w = @; return w.v;"),
+        ("static_local", "static int r = @; return r;"),
+        ("compound_assignment", "int g = 0; g += @; return g;"),
+    ] {
+        wp585_one_use(name, callee, statement, (1, 1));
+    }
+    wp585_one_use(
+        "constexpr_callee",
+        &format!("constexpr {callee}"),
+        "int r = @; return r;",
+        (1, 1),
+    );
+}
+
 /// WP-585 (C++20 and C++23), the same known limit: the front end's proof is
 /// about the literal's array type. A callee that measures the text at run time
 /// (`strlen`) sees its new length.
@@ -376,8 +409,9 @@ fn wp585_callee_that_measures_the_text_sees_its_new_length() {
     wp585_one_use("strlen", callee, "int r = @; return r;", (1, 25));
 }
 
-/// One use `@` of the literal in `statement`: the ordinary run respells the
-/// argument, verify lists it and the program returns `before`, then `after`.
+/// One use `@` of the literal in `statement`; the program returns `before`, then
+/// `after`. Where they differ, the ordinary run respells the argument and verify
+/// lists it. Where they are equal, the run keeps the argument.
 fn wp585_one_use(name: &str, callee: &str, statement: &str, (before, after): (i32, i32)) {
     let statement = statement.replace('@', "E(detail::f(S{}))");
     let source = format!(
@@ -403,10 +437,16 @@ fn wp585_one_use(name: &str, callee: &str, statement: &str, (before, after): (i3
                 assert_eq!(wp585_result(src, &image), after, "{tag}: after\n{image}");
             },
         );
-        assert!(patch.contains("E(::acme::detail::f(::acme::detail::S{}))"), "{tag}: {patch}");
+        assert!(patch.contains("+namespace acme { int apart()"), "{tag}: {patch}");
         wp343_verified(&tag, &report, &patch);
-        let strings = get_field(&report, "strings").unwrap();
-        assert_eq!(get_u64(strings, "changed"), Some(1), "{tag}: {strings:?}");
+        let strings = get_field(&report, "strings");
+        if before == after {
+            assert!(!patch.contains("+int use()"), "{tag}: {patch}");
+            assert!(strings.is_none(), "{tag}: {strings:?}");
+        } else {
+            assert!(patch.contains("E(::acme::detail::f(::acme::detail::S{}))"), "{tag}: {patch}");
+            assert_eq!(get_u64(strings.unwrap(), "changed"), Some(1), "{tag}: {strings:?}");
+        }
     }
 }
 
