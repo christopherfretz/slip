@@ -1494,7 +1494,7 @@ pub struct Report {
     cmdline_skipped_by_macro: BTreeMap<String, u64>,
     /// The skipped includes of read-only files, folded across accepted `ok`
     /// shards (WP-242).
-    skipped_includes: skipped_includes::Fold,
+    skipped_includes: Box<skipped_includes::Fold>,
     /// `verify.ownership.cmdline_once_guard_skips` summed across accepted
     /// `ok` shards (WP-247 fix round 1). Does not affect the verdict.
     cmdline_once_guard_skips: u64,
@@ -1619,7 +1619,7 @@ impl Report {
             cmdline_skipped: BTreeMap::new(),
             cmdline_skipped_groups: 0,
             cmdline_skipped_by_macro: BTreeMap::new(),
-            skipped_includes: skipped_includes::Fold::default(),
+            skipped_includes: Box::default(),
             cmdline_once_guard_skips: 0,
             token_homes: BTreeMap::new(),
             ownership_counters: BTreeMap::new(),
