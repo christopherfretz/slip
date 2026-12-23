@@ -389,7 +389,7 @@ impl Count {
         let headers = library.headers.unwrap_or_else(|| "none found, or none wanted".to_owned());
         if let Some(doubt) = library.doubt {
             let why = match doubt {
-                CompilerDoubt::OtherGcc => "takes another GCC",
+                CompilerDoubt::OtherGcc => "may take another GCC",
                 CompilerDoubt::NotRecognized => "not known as a GCC or clang (a script?)",
                 CompilerDoubt::NotFound => "no such program here",
             };
@@ -473,9 +473,11 @@ impl Count {
         };
         let _ = writeln!(
             t,
-            "Census of the start-up rule, {}\nSlip commit {}\n",
+            "Census of the start-up rule, {}\n\
+             Program {}, built from a commit that it does not know\n",
             crate::version_line(),
-            env!("SLIP_COMMIT")
+            crate::survey_key::running_image()
+                .map_or_else(|| "(not readable)".to_owned(), |d| d.to_string())
         );
         let _ = writeln!(t, "{units:>9}  units (would be refused + would not be refused + FAILED)");
         let _ = writeln!(
@@ -510,8 +512,15 @@ impl Count {
         let _ = writeln!(t, "{:>9}  any variable starts: {}", self.any, share(self.any, parsed));
         let _ = writeln!(
             t,
-            "\nNot counted: functions that run at start-up or exit because of their attribute\n\
-             (constructor, destructor). A unit that starts only these \"would not be refused\"."
+            "\nWhat counts: the count follows the start-up rule that Slip is to have. A variable that\n\
+             is made from a template is taken as fixed only if the program demands it: `constexpr`,\n\
+             `constinit`, or a `const` integral or enumeration member with its value in the class.\n\
+             `int X<T>::m = 3;` outside the class counts as a start, although nothing may run for it.\n\
+             For other variables the front end's word is taken, and no compiler is asked. So a start\n\
+             that only one compiler has can be missing: g++ runs `double d = 1.0 / 0.0;` and a\n\
+             constexpr loop of more than 262144 turns, clang runs `double d = __builtin_sqrt(2.0);`.\n\
+             Functions that run at start-up or exit because of their attribute (constructor,\n\
+             destructor) are not counted: a unit that starts only these \"would not be refused\"."
         );
     }
 

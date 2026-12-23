@@ -13,6 +13,8 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use slip_exec::store::{Access, Store};
+
 const HEADER: &str = "int f(); template<class T> struct X{ static int m; };
 template<class T> int X<T>::m=f();
 ";
@@ -162,15 +164,20 @@ fn it_counts_the_units_that_the_rule_would_refuse() {
             "{summary}"
         );
         assert!(summary.contains("3  any variable starts"), "{summary}");
-        assert!(summary.contains("Not counted: functions that run at start-up or exit"));
+        for limit in ["rule that Slip is to have", "g++ runs `double d = 1.0 / 0.0;`"] {
+            assert!(summary.contains(limit), "{summary}");
+        }
+        assert!(summary.contains("Functions that run at start-up or exit"), "{summary}");
         assert!(summary.contains("4  22\n"), "the default level: {summary}");
         // Where the newest GCC is not that of `g++`, the headers are doubted.
         let others = summary.replace("WARNING: the compiler of 4 units may", "");
         assert!(!others.contains("WARNING"), "{summary}");
         assert!(summary.contains("The database has 4 entries: 4 units, 0 more"), "{summary}");
-        let rows = tree.rows("units.jsonl");
-        assert_eq!(rows.len(), 1, "{rows:?}");
-        assert!(rows[0].contains("u0.cpp") && rows[0].contains("[\"X<int>::m\"]"), "{rows:?}");
+        let row = format!(
+            "{{\"file\":\"{}\",\"variables\":[\"X<int>::m\"],\"ordinary\":1,\"clang_level\":22}}",
+            tree.root.join("src/u0.cpp").display()
+        );
+        assert_eq!(tree.rows("units.jsonl"), [row]);
         assert_eq!(files(&tree.root.join("src")), before, "nothing is written in the source");
     }
 }
@@ -187,7 +194,14 @@ fn a_unit_that_gives_no_answer_is_failed_and_not_counted_as_accepted() {
         "{summary}"
     );
     assert!(summary.contains("NOT RELIABLE. 2 of 4 units were not read"), "{summary}");
-    assert_eq!(tree.rows("failed.jsonl").len(), 2);
+    let rows = tree.rows("failed.jsonl");
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for (row, unit, message) in
+        [(&rows[0], "u1.cpp", "'missing.h' file not found"), (&rows[1], "u2.cpp", "identifier 'y'")]
+    {
+        assert!(row.contains(unit) && row.contains("\"class\":\""), "{row}");
+        assert!(row.split("\"message\":").nth(1).unwrap().contains(message), "{row}");
+    }
 
     // Killed for its time: more than 100 s of constant evaluation (measured),
     // and one second for it.
@@ -296,6 +310,19 @@ fn what_it_cannot_do_is_an_error_of_the_tool() {
     assert_eq!(tree.run(&[]).0, 3);
 }
 
+/// Two runs in one directory would each remove what the other has written.
+#[test]
+fn a_second_run_in_a_directory_that_is_in_use_is_refused() {
+    let tree = Tree::of_one("in-use", 1, REFUSED);
+    fs::create_dir(tree.out()).unwrap();
+    let store = Store::open(&tree.out().join("store"), Access::Exclusive).unwrap();
+    let (status, text) = tree.run(&[]);
+    assert_eq!(status, 3, "{text}");
+    assert!(!tree.out().join("summary.txt").exists(), "{text}");
+    drop(store);
+    assert_eq!(numbers(&tree.count(&[])), [1, 1, 0, 0]);
+}
+
 #[test]
 fn an_entry_whose_file_is_missing_is_counted_and_named() {
     let tree = Tree::of_one("missing", 2, "int x;\n");
@@ -383,8 +410,11 @@ fn merged_entries_and_a_selection_are_said() {
     let all = tree.count(&[]);
     assert_eq!(numbers(&all), [2, 1, 1, 0], "{all}");
     assert!(all.contains(line) && !all.contains("were selected"), "{all}");
-    // Only a release build names its commit.
-    assert!(all.contains("\nSlip commit not recorded\n") == cfg!(debug_assertions), "{all}");
+    // The program names itself, and no commit that it may not come from.
+    let program = tree.rows("tool")[1].clone();
+    assert_eq!(program.len(), 64, "{program}");
+    let line = format!("\nProgram {program}, built from a commit that it does not know\n");
+    assert!(all.contains(&line), "{all}");
 }
 
 /// A GCC installation below `prefix`, as far as the front end asks: its one
@@ -429,6 +459,18 @@ fn the_headers_are_named_and_a_compiler_that_may_take_others_is_warned_about() {
         fs::copy(&gcc, &program).unwrap();
         programs.push(program.display().to_string());
     }
+    // A compiler whose name has no version, and a clang of another prefix that
+    // has a GCC.
+    let unversioned: Vec<String> = (0..2)
+        .map(|i| {
+            let program = root.join(i.to_string()).join("usr/bin/g++");
+            fs::copy(&gcc, &program).unwrap();
+            program.display().to_string()
+        })
+        .collect();
+    let clang = root.join("1/usr/bin/clang++-19");
+    fs::copy(oracle::oracle().as_command_word(), &clang).unwrap();
+    let clang = clang.display();
     let script = root.join("g++");
     fs::write(&script, "#!/bin/sh\nexec g++ \"$@\"\n").unwrap();
     let mode = fs::metadata(&gcc).unwrap().permissions();
@@ -448,7 +490,7 @@ fn the_headers_are_named_and_a_compiler_that_may_take_others_is_warned_about() {
     let (first, second) = (&programs[0], &programs[1]);
     let starts = "#include <starts>\n#include \"d.h\"\nint u(){ return X<int>::m; }\n";
     let script = script.display();
-    let other = Some("takes another GCC");
+    let other = Some("may take another GCC");
     for standard in ["c++20", "c++23"] {
         for (program, read, why) in [
             // What the front end finds: the installation of the program, a
@@ -460,9 +502,13 @@ fn the_headers_are_named_and_a_compiler_that_may_take_others_is_warned_about() {
             (format!("/no/g++ {}", sysroot(0)), headers(0, version), Some("no such program")),
             // A clang takes the GCC that the front end takes.
             (format!("clang++-19 {}", sysroot(1)), headers(1, "99"), None),
+            (format!("{clang} {}", sysroot(0)), headers(0, version), None),
             // What the command names. `--gcc-toolchain` takes the newest one.
             (format!("{first} {}", toolchain(0)), headers(0, version), None),
             (format!("{second} {}", toolchain(1)), headers(1, "99"), other),
+            (format!("{} {}", unversioned[0], toolchain(0)), headers(0, version), None),
+            (format!("{} {}", unversioned[1], toolchain(1)), headers(1, "99"), other),
+            (format!("{} {}", unversioned[1], install(1, version)), headers(1, version), None),
             (format!("{second} {}", install(1, version)), headers(1, version), None),
             (format!("{script} {}", install(1, version)), headers(1, version), None),
             (format!("/no/g++ {}", install(1, version)), headers(1, version), None),
@@ -481,6 +527,12 @@ fn the_headers_are_named_and_a_compiler_that_may_take_others_is_warned_about() {
             }
         }
     }
+
+    // Clang looks below its own prefix first, and the front end does not.
+    let tree = Tree::new("clang-prefix", &[(&clang.to_string(), "c++23", REFUSED)]);
+    let summary = tree.count(&[]);
+    assert!(summary.contains("WARNING: the compiler of 1 units may"), "{summary}");
+    assert!(summary.contains(&format!("1  {clang}: may take another GCC; read: /")), "{summary}");
 
     // Two GCCs in one database, and a unit that wants no library.
     let tree = Tree::new(
