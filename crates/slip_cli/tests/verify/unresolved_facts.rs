@@ -100,6 +100,63 @@ fn a_changed_specification_is_seen_where_it_is_read() {
     check("delete", &local("return noexcept(delete p) ? 7 : 50;"), &[G]);
 }
 
+/// The specification no use needed is another one after the move. The row is
+/// at what it is computed from: the destructor of a member or a base, or the
+/// type of the member. Every program returns 7 in both images.
+#[test]
+fn a_deferred_specification_that_differs_has_a_row_at_its_source() {
+    let s = "struct S { ~S() noexcept(sizeof(f(E{}, 0)) == 1) {} };\n";
+    let g =
+        |class: &str| format!("int g() {{ struct L{class}; L *p = nullptr; return p ? 1 : 7; }}");
+    let of_s = [
+        ("derived_changed", "S::~S()::<exception_spec>"),
+        ("derived_changed", "S::~S()::<exception_spec>::<operands>"),
+    ];
+    for (name, class) in [
+        ("source-member", " { S s; ~L() = default; }"),
+        ("source-base", " : S { ~L() = default; }"),
+        ("source-virtual-base", " : virtual S { ~L() = default; }"),
+        ("source-array", " { S s[2]; ~L() = default; }"),
+    ] {
+        check(name, &format!("{s}{}", g(class)), &of_s);
+    }
+    check(
+        "source-nested",
+        &format!("{s}struct W {{ S s; ~W() = default; }};\n{}", g(" { W w; ~L() = default; }")),
+        &of_s,
+    );
+    check(
+        "source-local",
+        "int g() { struct S { ~S() noexcept(sizeof(f(E{}, 0)) == 1) {} }; \
+         struct L { S s; ~L() = default; }; L *p = nullptr; return p ? 1 : 7; }",
+        &[G],
+    );
+    check(
+        "source-type",
+        &format!(
+            "struct A {{ ~A() {{}} }}; struct B {{ ~B() noexcept(false) {{}} }};\n\
+             template <bool> struct C {{ using type = A; }};\n\
+             template <> struct C<false> {{ using type = B; }};\n{}",
+            g(" { C<sizeof(f(E{}, 0)) == 1>::type s; ~L() = default; }")
+        ),
+        &[G],
+    );
+}
+
+/// Where the member's own specification is instantiated for no use either,
+/// neither image holds a specification to compare: the units are equal, as
+/// for a class at namespace scope. A program that reads it has a row.
+#[test]
+fn a_specification_nothing_reads_is_compared_where_it_is_read() {
+    let class = "struct L { Z<E> z; ~L() = default; };";
+    let unread = "L *p = nullptr; return p ? 1 : 7;";
+    let read = "L *p = nullptr; return noexcept(p->~L()) ? 7 : 50;";
+    check("unread", &format!("int g() {{ {class} {unread} }}"), &[]);
+    check("unread-namespace", &format!("{class}\nint g() {{ {unread} }}"), &[]);
+    check("read", &format!("int g() {{ {class} {read} }}"), &[G]);
+    check("read-namespace", &format!("{class}\nint g() {{ {read} }}"), &[G]);
+}
+
 /// The specification is needed in one image only.
 #[test]
 fn a_destructor_needed_on_one_side_only() {

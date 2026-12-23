@@ -36,6 +36,27 @@ const PROGRAMS: [(&str, &str); 6] = [
     ),
 ];
 
+/// Published with another value, in both modes: the function that changes is an
+/// instantiation. Its row is a `derived_changed`, which the gate does not
+/// reject. WP-609 makes it reject, and moves these into [`PROGRAMS`].
+const KNOWN_WRONG: [(&str, &str); 3] = [
+    (
+        "template",
+        "template <class T> int h(T) { struct L { M m; ~L() = default; }; return @T; }\n\
+         int g() { return h(E{}); }",
+    ),
+    (
+        "template_member",
+        "template <class T> struct K { static int go() { struct L { Z<T> z; ~L() = default; }; \
+         return @T; } };\nint g() { return K<E>::go(); }",
+    ),
+    (
+        "template_trait",
+        "template <class T> int h(T) { struct L { Z<T> z; ~L() = default; }; \
+         return __is_nothrow_destructible(L) ? 7 : 50; }\nint g() { return h(E{}); }",
+    ),
+];
+
 /// The file `name`: `second` is what `legacy` declares, `f` or another name.
 fn text(name: &str, program: &str, second: &str) -> String {
     let value = "(sizeof(f(E{}, 0)) == 1 ? 7 : 50)";
@@ -47,7 +68,7 @@ fn text(name: &str, program: &str, second: &str) -> String {
          using acme::{name}::E;\n\
          template <class T> struct Z {{ ~Z() noexcept(sizeof(f(T{{}}, 0)) == 1) {{}} }};\n\
          struct M {{ ~M() {{}} }};\n{}\nint main() {{ return g() + legacy::{name}::used(); }}\n",
-        program.replace('@', value)
+        program.replace("@T", &value.replace("E{}", "T{}")).replace('@', value)
     )
 }
 
@@ -68,7 +89,7 @@ fn check(standard: &str) {
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
     let mut files = Vec::new();
-    for (name, program) in PROGRAMS {
+    for (name, program) in PROGRAMS.into_iter().chain(KNOWN_WRONG) {
         for (kind, second) in [("wrong", "f"), ("right", "k")] {
             let name = format!("{name}_{kind}");
             let file = format!("{name}.cpp");
@@ -109,11 +130,14 @@ fn check(standard: &str) {
                     &file[..file.len() - 4]
                 )));
             }
+            let known = KNOWN_WRONG.iter().any(|(name, _)| *file == format!("{name}_wrong.cpp"));
+            assert!(moved || !known, "{standard} {mode}: {file} is not published: a cure");
             // A file with a wrong move may keep part of it only when it still
             // does what it did.
             if moved {
                 let after = exit(&root, file, standard, Some(&at("vfs.json")));
-                assert_eq!(after, Some(7), "{standard} {mode}: {file}");
+                let expected = if known { 50 } else { 7 };
+                assert_eq!(after, Some(expected), "{standard} {mode}: {file}");
             }
         }
     }
