@@ -7,7 +7,9 @@
 //! are the one place that knows where the answers come from.
 //!
 //! What starts, and how, is Kiln's fact (`Ast::static_init_fact`, Kiln
-//! `spec/ast.md` §25). Nothing here looks at an initialiser.
+//! `spec/ast.md` §25). That fact is what clang does. g++ gives some of the
+//! same values at run time, so it counts only where the program demands a
+//! constant ([`is_fixed`]). Nothing here looks at an initialiser.
 
 use std::collections::{HashMap, HashSet};
 
@@ -215,7 +217,7 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
         }
         if let Some(holder) = function_of(ast, d) {
             if ast.is_static_local(d) {
-                let init = start(ast, d).0;
+                let init = init_of(ast, d);
                 let short = display_name(ast, d);
                 let short = short.rsplit("::").next().unwrap_or_default();
                 let name = format!("{}::{short}", display_name(ast, holder));
@@ -236,7 +238,6 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
         }
         let redecls = || ast.redecls_of(d).chain([d]);
         let defined = redecls().any(|r| ast.is_var_definition(r));
-        let (init, quiet) = if defined { start(ast, d) } else { (Init::Runs, false) };
         let (instantiated, counts) = match origin(ast, d) {
             Origin::Instantiated { declared_elsewhere } => {
                 let required = || redecls().any(|r| ast.decls.get(r).has(DeclFlags::USED));
@@ -245,7 +246,10 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
             }
             Origin::Ordinary => (false, defined),
         };
-        if !counts || (init == Init::Constant && quiet) {
+        let init = if defined { init_of(ast, d) } else { Init::Runs };
+        // An ordinary variable is taken at Kiln's word.
+        let fixed = !instantiated || is_fixed(ast, d);
+        if !counts || (init == Init::Constant && fixed && !is_destroyed(ast, d)) {
             continue;
         }
         let keys = raw.key_id(d).and_then(|a| Ok([a, mapped.key_id(d)?])).ok();
@@ -256,18 +260,31 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
     Ok(out)
 }
 
-/// How the definition of `d` gets its value, and whether nothing runs for it
-/// at exit. No fact, or one that Kiln could not decide, says nothing.
-fn start(ast: &Ast, d: DeclId) -> (Init, bool) {
-    let Some(fact) = ast.static_init_fact(d) else { return (Init::Runs, false) };
-    let init = match fact.init {
-        StaticInit::Constant => Init::Constant,
-        StaticInit::EarlyStatic => Init::Early,
+/// How the definition of `d` gets its value. No fact, or one that Kiln could
+/// not decide, says nothing.
+fn init_of(ast: &Ast, d: DeclId) -> Init {
+    match ast.static_init_fact(d).map(|f| f.init) {
+        Some(StaticInit::Constant) => Init::Constant,
+        Some(StaticInit::EarlyStatic) => Init::Early,
         _ => Init::Runs,
-    };
-    let quiet =
-        matches!(fact.destruction, Some(StaticDestruction::Trivial | StaticDestruction::Constant));
-    (init, quiet)
+    }
+}
+
+/// Whether something can run for `d` at exit. Only a type that is trivially
+/// destructible says no: g++ registers a destructor that clang finds to be
+/// constant ([expr.const]/7).
+fn is_destroyed(ast: &Ast, d: DeclId) -> bool {
+    ast.static_init_fact(d).and_then(|f| f.destruction) != Some(StaticDestruction::Trivial)
+}
+
+/// Whether every compiler gives `d` its value before anything runs: it is
+/// declared `constexpr` or `constinit`, on any of its declarations, or it is
+/// only zeroed, as it has no initialiser and no constructor that does
+/// anything.
+fn is_fixed(ast: &Ast, d: DeclId) -> bool {
+    let vars = || ast.redecls_of(d).chain([d]).filter_map(|r| ast.decls.var(r));
+    vars().any(|v| v.spec.is_constexpr() || v.spec.is_constinit())
+        || vars().filter_map(|v| v.init).all(|e| ast.is_trivial_default_construction(e))
 }
 
 /// The function that `d` is declared in, when it is in one.
