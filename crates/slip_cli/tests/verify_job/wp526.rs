@@ -432,14 +432,16 @@ fn wp526_lost_move_lambda_in_an_instantiated_pattern() {
     }
 }
 
-/// Lost moves as well: a loop over a range, a `constexpr` function and a
-/// pack whose uses all decay have no proof in the front end's answer.
+/// Lost moves as well: a loop over a range, a `static` variable, a
+/// `constexpr` function and a pack whose uses all decay have no proof in the
+/// front end's answer.
 #[test]
 fn wp526_lost_moves_without_a_proof() {
     refused(
         "wp526-range-for",
         &body("int a[1] = {1}; for (int i : a) return i + @; return 0;", INSTANTIATE),
     );
+    refused("wp526-static-local", &body("static int r = @; return r;", INSTANTIATE));
     refused(
         "wp526-constexpr",
         &function(&format!("constexpr {REP}\n{ONE}"), &format!("return {EXPR};"), INSTANTIATE),
@@ -451,12 +453,11 @@ const STATIC_MEMBER: &str = "struct Res { int n; Res(int x) : n(x) {} explicit o
 struct Eq { template<class A> static Res Compare(const char *, const A &a) { return Res(int(a)); } };
 #define ONE(x) Eq::Compare(#x, x)";
 
-/// Uses the front end of this revision does not prove: an initializer, a
-/// condition variable, a `switch`, and a call of a static member function,
-/// which is what the assertions of a test library expand to.
+/// An initializer, a condition variable, a `switch`, and a call of a static
+/// member function, which is what the assertions of a test library expand to.
 #[test]
 fn wp526_initializers_and_static_members() {
-    let judged = refused;
+    let judged = verified;
     for (name, text) in [
         ("local", "int r = @; return r;"),
         ("if-variable", "if (int r = @) return r; return 0;"),
@@ -496,6 +497,98 @@ fn wp526_initializers_and_static_members_with_a_bound_refuse() {
                 &format!("wp526-{name}-{form}"),
                 &function(&prelude, &text.replace('@', EXPR), uses),
             );
+        }
+    }
+}
+
+/// A call of a function object of a class with one `operator()`, plain or a
+/// template, has a proof in every form that a function's call has.
+#[test]
+fn wp526_function_objects() {
+    for (name, operator) in [
+        ("plain", "int operator()(const char *, int v) const { return v; }"),
+        (
+            "template",
+            "template<class A> int operator()(const char *, A v) const { return int(v); }",
+        ),
+    ] {
+        let prelude = format!("struct F {{ {operator} }};\n#define ONE(x) F{{}}(#x, x)");
+        for (form, text) in CALL_FORMS {
+            let source = function(&prelude, &text.replace('@', EXPR), INSTANTIATE);
+            verified(&format!("wp526-object-{name}-{form}"), &source);
+        }
+    }
+}
+
+const CALL_FORMS: [(&str, &str); 5] = [
+    ("return", "return @;"),
+    ("local", "int r = @; return r;"),
+    ("const-local", "const int r = @; return r;"),
+    ("if-variable", "if (int r = @) return r; return 0;"),
+    ("for-variable", "for (int r = @; r > 0;) return r; return 0;"),
+];
+
+/// The wrong twins, for function objects and for static member functions: an
+/// instantiation reads the bound, whether the overload is in the class or
+/// comes from a base, or the callee can be evaluated by a compiler. Two more
+/// have no proof, though no image of them changes: an explicit specialization
+/// and one that a friend declaration names.
+#[test]
+fn wp526_function_objects_and_static_members_refuse() {
+    let object = "#define ONE(x) F{}(#x, x)";
+    let member = "#define ONE(x) Q::rep(#x, x)";
+    let bound = "(const char (&)[N], long)";
+    let uses = "int use() { return check<int>() + check<long>(); }";
+    for (name, class, one) in [
+        (
+            "object-bound",
+            "struct F { template<unsigned long N> int operator()(const char (&)[N], int) const { return int(N); } };".to_owned(),
+            object,
+        ),
+        (
+            "object-mixed",
+            format!("struct F {{ int operator()(const char *, int v) const {{ return v; }} template<unsigned long N> int operator(){bound} const {{ return int(N); }} }};"),
+            object,
+        ),
+        (
+            "object-base",
+            format!("struct B {{ template<unsigned long N> int operator(){bound} const {{ return int(N); }} }};\nstruct F : B {{ using B::operator(); int operator()(const char *, int v) const {{ return v; }} }};"),
+            object,
+        ),
+        (
+            "object-constexpr",
+            "struct F { constexpr int operator()(const char *t, int v) const { return t[8] + v; } };".to_owned(),
+            object,
+        ),
+        (
+            "object-template-constexpr",
+            "struct F { template<class A> constexpr int operator()(const char *t, A v) const { return t[8] + int(v); } };".to_owned(),
+            object,
+        ),
+        (
+            "object-friend",
+            "struct F { template<class A> int operator()(const char *, A v) const { return int(v); } };\nstruct W { friend int F::operator()<int>(const char *, int) const; };".to_owned(),
+            object,
+        ),
+        (
+            "static-base",
+            format!("struct B {{ template<unsigned long N> static int rep{bound} {{ return int(N); }} }};\nstruct Q : B {{ using B::rep; static {REP} }};"),
+            member,
+        ),
+        (
+            "static-constexpr",
+            "struct Q { static constexpr int rep(const char *t, int v) { return t[8] + v; } };".to_owned(),
+            member,
+        ),
+        (
+            "static-specialized",
+            "struct Q { template<class A> static int rep(const char *, A v) { return int(v); } };\ntemplate<> int Q::rep<long>(const char *t, long) { return int(sizeof(t)); }".to_owned(),
+            member,
+        ),
+    ] {
+        for (form, text) in CALL_FORMS {
+            let source = function(&format!("{class}\n{one}"), &text.replace('@', EXPR), uses);
+            refused(&format!("wp526-{name}-{form}"), &source);
         }
     }
 }

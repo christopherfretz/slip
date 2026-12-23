@@ -3,6 +3,7 @@
 //! fresh verification of its actual published overlay, then link and run the
 //! program before and after.
 use super::*;
+use std::collections::BTreeSet;
 
 const HEADER: &str = "namespace legacy {
 struct S { const char *p; S(const char *q) : p(q) {} };
@@ -22,11 +23,11 @@ const UNUSED: &str = "int main() { return 0; }\n";
 
 /// What `tus` print, linked into one program and run, from the sources or
 /// from the image `vfs` lays over them.
-fn output(root: &Path, tus: &[&str], vfs: Option<&Path>) -> String {
+fn output(root: &Path, tus: &[&str], standard: &str, vfs: Option<&Path>) -> String {
     let src = root.join("src");
     let exe = root.join(if vfs.is_some() { "after" } else { "before" });
     let mut link = oracle::oracle().link();
-    link.arg("-std=c++20").arg(format!("-I{}", src.display()));
+    link.arg(format!("-std={standard}")).arg(format!("-I{}", src.display()));
     if let Some(vfs) = vfs {
         link.arg("-ivfsoverlay").arg(vfs);
     }
@@ -41,10 +42,19 @@ fn output(root: &Path, tus: &[&str], vfs: Option<&Path>) -> String {
 /// Migrates `files`, verifies the image when there is one, and runs the
 /// program before and after. The two print the same but for the moved name.
 fn migrated(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> (String, Value, Value) {
+    migrated_as(tag, files, tus, "c++20")
+}
+
+fn migrated_as(
+    tag: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+    standard: &str,
+) -> (String, Value, Value) {
     let root = test_root(tag);
-    let run = wp343_run_at(&root, tag, files, tus, false, None);
-    let before = output(&root, tus, None);
-    let after = output(&root, tus, Some(&root.join("vfs.json")));
+    let run = wp343_run_in(&root, tag, files, tus, false, None, &[], standard, &|_, _| ());
+    let before = output(&root, tus, standard, None);
+    let after = output(&root, tus, standard, Some(&root.join("vfs.json")));
     let moved = run.0.contains("acme::S(\"123\")");
     let want = if moved { before.replace("legacy::S", "acme::S") } else { before };
     assert_eq!(after, want, "{tag}");
@@ -173,11 +183,11 @@ AssertionResult EqHelper::Compare(const char *left, const char *right, const T1 
 
 /// LLVM's HashBuilderTest.cpp:273-274 with the real macros of the test
 /// library, reduced: a call that depends on the type parameter of a typed
-/// test, on both sides of `EXPECT_EQ`. The front end of this revision has
-/// no proof for a static member function in a condition variable, so the
-/// edit is refused.
+/// test, on both sides of `EXPECT_EQ`, at C++20 and C++23. The macro calls a
+/// static member function in a condition variable. The report names the
+/// pattern and both instantiations.
 #[test]
-fn wp526_typed_test() {
+fn wp526_typed_test_moves() {
     let source = r#"#include "a.h"
 #include "gtest_bodies.h"
 struct Str { const char *p; Str(const char *q) : p(q) {} };
@@ -198,9 +208,25 @@ int main() { HashStdString<Little>().TestBody(); HashStdString<Big>().TestBody()
         ("gtest_bodies.h", GTEST_BODIES),
         ("a.cpp", source),
     ];
-    let (patch, _, summary) = migrated("wp526-typed-test", &files, &["a.cpp"]);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{patch}");
-    assert!(!patch.contains("acme::S"), "{patch}");
+    for standard in ["c++20", "c++23"] {
+        let tag = format!("wp526-typed-test-{standard}");
+        let (patch, report, summary) = migrated_as(&tag, &files, &["a.cpp"], standard);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{patch}");
+        assert!(patch.contains("hashWithBuilder<HE>(acme::S(\"123\"))"), "{patch}");
+        wp343_verified(&tag, &report, &patch);
+        assert!(unwitnessed_names(&report).is_empty());
+        let listed = report.get("strings").unwrap().get("listed").unwrap().as_array().unwrap();
+        let listed: BTreeSet<_> = listed
+            .iter()
+            .map(|item| (get_str(item, "name").unwrap(), get_u64(item, "count").unwrap()))
+            .collect();
+        let expected = [
+            ("HashStdString::TestBody()", 1),
+            ("HashStdString<Big>::TestBody()::<definition>", 1),
+            ("HashStdString<Little>::TestBody()::<definition>", 1),
+        ];
+        assert_eq!(listed, expected.into(), "{tag}");
+    }
 }
 
 /// One expansion, written in a header, read by two units. Each unit judges
@@ -355,8 +381,12 @@ template <class T> struct P { int run() { return pick(legacy::S("123"), T(1)); }
         let (patch, report, summary) = wp343_run_at(&root, tag, &files, &["a.cpp"], false, None);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}\n{patch}");
         let tus = ["a.cpp", "../ext/b.cpp"];
-        assert_eq!(output(&root, &tus, None), before, "{tag}");
-        assert_eq!(output(&root, &tus, Some(&root.join("vfs.json"))), after, "{tag}\n{patch}");
+        assert_eq!(output(&root, &tus, "c++20", None), before, "{tag}");
+        assert_eq!(
+            output(&root, &tus, "c++20", Some(&root.join("vfs.json"))),
+            after,
+            "{tag}\n{patch}"
+        );
         assert_eq!(unwitnessed_names(&report), listed, "{tag}");
         let closed = closed_world_report(&root);
         let tier = if listed.is_empty() { "verified" } else { "verified_by_outcome" };
@@ -373,7 +403,11 @@ template <class T> struct P { int run() { return pick(legacy::S("123"), T(1)); }
         let (patch, _, summary) = wp343_run_at(&root, tag, &files, &tus, false, None);
         assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{tag}\n{patch}");
         assert!(!patch.contains("acme::S"), "{tag}\n{patch}");
-        assert_eq!(output(&root, &tus, None), before, "{tag}");
-        assert_eq!(output(&root, &tus, Some(&root.join("vfs.json"))), before, "{tag}\n{patch}");
+        assert_eq!(output(&root, &tus, "c++20", None), before, "{tag}");
+        assert_eq!(
+            output(&root, &tus, "c++20", Some(&root.join("vfs.json"))),
+            before,
+            "{tag}\n{patch}"
+        );
     }
 }

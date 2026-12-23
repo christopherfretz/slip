@@ -3149,10 +3149,11 @@ decays needs no instantiation and is not recorded there.
 Uses that Kiln answers `Unknown` stay strict in the pattern and in the
 instantiation, so the edit is refused. That is a lost move, not a wrong
 image. Known at this pin: any use inside a lambda with an instantiation;
-a range `for`; a `constexpr` function; a pack expansion; a variable's
-initializer, a condition variable and a `switch`; a call of a static
-member function. A default argument, a `requires` clause and a `noexcept`
-operand are no function body and have no holder at all.
+a range `for`; a `constexpr` function; a pack expansion; the initializer of
+a `static` local variable, and what else Kiln's rule R1 excludes
+(`spec/ast.md` there); an explicitly specialized or befriended callee. A
+default argument, a `requires` clause and a `noexcept` operand are no
+function body and have no holder at all.
 
 **Trusted base for every consumer** (WP-285). The string arm of step 2r, the
 claim checks above (`check_pre_string_claims`, `exact_name_claims` and the
