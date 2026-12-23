@@ -499,8 +499,8 @@ fn known_wrong_a_directive_in_some_closures_is_not_told_from_the_right_one() {
     let [equal, other_lambda, other_text] = closures::assertions();
     let mut programs = closures::of_a_type();
     programs.extend(closures::measured());
-    programs.extend([equal, other_lambda]);
-    assert_eq!(programs.len(), 17);
+    programs.extend([closures::of_a_parameter(), equal, other_lambda]);
+    assert_eq!(programs.len(), 18);
     let judged = |of: In<'_>, program: &closures::Program, side: &str, named: &str, value: i32| {
         let tag = format!("{}-{side}", program.tag);
         let post = program.directive(named).replacen("namespace sys {", "namespace msys {", 1);

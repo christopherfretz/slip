@@ -38,11 +38,32 @@ pub fn beside_another(function: &str, call: &str) -> String {
     )
 }
 
-/// The closure is called through a type at namespace scope, or through the
-/// base or a member of a local class.
-pub fn of_a_type() -> Vec<Program> {
+/// `#` in `declared` and `call` is the closure's type; `g` has the body `call`.
+fn called(tag: &str, declared: &str, call: &str, operands: bool) -> Program {
     const CLOSURE: &str =
         "decltype([] { using namespace fb; using namespace sys; return E{} == E{} ? 7 : 50; })";
+    let text = format!(
+        "struct E {{ int v; }};\nnamespace fb {{ template<class T> \
+         constexpr bool operator==(const T&, const T&) {{ return false; }} }}\n\
+         namespace llvm {{\nnamespace sys {{ constexpr bool operator==(E, E) {{ return true; }} }}\n\
+         namespace w {{\nnamespace msys {{ constexpr bool operator==(E, E) {{ return false; }} }}\n\
+         {declared}\ninline int g() {{ {call} }}\n}}\n}}\nint main() {{ return llvm::w::g(); }}\n"
+    )
+    .replace('#', CLOSURE);
+    Program { tag: format!("closure-{tag}"), text, wrong: 50, operands, standards: UNEVALUATED }
+}
+
+/// The closure is called through the type of a function's parameter. The
+/// ordinary mode moves no such function.
+pub fn of_a_parameter() -> Program {
+    let declared = "inline int h(void (*)(#*)) { return 1; }\ntemplate<class> struct W; \
+                    template<class F> struct W<int (*)(void (*)(F*))> { int m() { return F{}(); } };";
+    called("parameter-function-pointer", declared, "return W<decltype(&h)>{}.m();", true)
+}
+
+/// The closure is called through another type at namespace scope, or through
+/// the base or a member of a local class.
+pub fn of_a_type() -> Vec<Program> {
     const CALL: &str = "template<class F> int call(void (*)(F*)) { return F{}(); }";
     [
         ("local-base", String::new(), "struct L : # { }; return L{}();", false),
@@ -95,17 +116,7 @@ pub fn of_a_type() -> Vec<Program> {
         ),
     ]
     .into_iter()
-    .map(|(tag, declared, call, operands)| {
-        let text = format!(
-            "struct E {{ int v; }};\nnamespace fb {{ template<class T> \
-             constexpr bool operator==(const T&, const T&) {{ return false; }} }}\n\
-             namespace llvm {{\nnamespace sys {{ constexpr bool operator==(E, E) {{ return true; }} }}\n\
-             namespace w {{\nnamespace msys {{ constexpr bool operator==(E, E) {{ return false; }} }}\n\
-             {declared}\ninline int g() {{ {call} }}\n}}\n}}\nint main() {{ return llvm::w::g(); }}\n"
-        )
-        .replace('#', CLOSURE);
-        Program { tag: format!("closure-{tag}"), text, wrong: 50, operands, standards: UNEVALUATED }
-    })
+    .map(|(tag, declared, call, operands)| called(tag, &declared, call, operands))
     .collect()
 }
 

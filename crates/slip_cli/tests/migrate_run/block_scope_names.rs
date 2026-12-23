@@ -1,6 +1,7 @@
 //! What a block-scope directive, alias or using-declaration names is part of
 //! its function (`spec/digest-kinds.md` §2.4; WP-602): a run does not publish
-//! one that names another entity, and still publishes the right ones.
+//! one that names another entity, and still publishes the right ones. The
+//! exceptions are the tests called `known_wrong_*` and `lost_move_*`.
 use super::wp329_retained_spelling::verify;
 use super::*;
 
@@ -143,6 +144,11 @@ impl Ran {
 
     /// The exit code of a separate verify of the run's image.
     fn verified(&self) -> i32 {
+        self.judged().0
+    }
+
+    /// The exit code and the report of that verify.
+    fn judged(&self) -> (i32, Value) {
         let mut args = os(&["parse", "-j", "1"]);
         for (flag, path) in
             [("--db", "src/compile_commands.json"), ("--owned", "src"), ("--store", "verify-store")]
@@ -162,7 +168,7 @@ impl Ran {
             }
             assert_eq!(to.publish_object(Object::Overlay, &bytes).unwrap(), id);
         }
-        verify(&self.root, plan, id).0
+        verify(&self.root, plan, id)
     }
 
     fn stop(&self) -> &str {
@@ -484,22 +490,25 @@ fn known_wrong_a_directive_left_at_the_old_namespace_rebinds_a_defaulted_compari
 /// base or a member of a local class. Verify does not tell the wrong image from
 /// the right one, which is a known wrong result
 /// (`known_wrong_a_directive_in_some_closures_is_not_told_from_the_right_one` in
-/// `verify_wrong_images`). Nothing says that the directive names another
-/// namespace: site ladders withhold both images because verify accepts neither
-/// reader (WP-571). They published all eight wrong images, which return 50,
-/// before that. The ordinary mode publishes none of them.
+/// `verify_wrong_images`). Here the namespace that the directive names moves,
+/// and the wrong image would return 50. Site ladders withhold both images
+/// because verify accepts neither reader (WP-571), and not for a finding. The
+/// ordinary mode moves nothing in these programs. It does publish a wrong image
+/// where the closure's own namespace moves:
+/// `known_wrong_a_moved_closure_of_a_type_is_published_by_the_ordinary_mode`.
 #[test]
 fn a_directive_in_a_closure_of_a_type_is_withheld_right_or_wrong() {
     let programs = closures::of_a_type();
     assert_eq!(programs.len(), 8);
     programs.iter().for_each(withheld);
+    withheld(&closures::of_a_parameter());
 }
 
-/// KNOWN WRONG, not a wanted result: the same eight closures, where the
-/// namespace that holds them moves and not the one the directive names. The
-/// unedited `using namespace sys;` finds the destination's `sys`, no finding
-/// says so (`spec/verify.md` §8), and the ordinary mode publishes the image,
-/// which returns 50. Site ladders withhold it (WP-571).
+/// KNOWN WRONG, not a wanted result: the eight closures of `of_a_type`, where
+/// the namespace that holds them moves and not the one the directive names. The
+/// unedited `using namespace sys;` finds the destination's `sys`. No finding is
+/// on the directive or `changed` (`spec/verify.md` §8), so the ordinary mode
+/// publishes the image, which returns 50. Site ladders withhold it (WP-571).
 #[test]
 fn known_wrong_a_moved_closure_of_a_type_is_published_by_the_ordinary_mode() {
     for program in closures::of_a_type() {
@@ -524,6 +533,17 @@ fn known_wrong_a_moved_closure_of_a_type_is_published_by_the_ordinary_mode() {
             let tag = format!("{}-moved", program.tag);
             let ran = run_in(standard, 50, &tag, ["legacy", "acme"], &files, None, false);
             assert!(ran.published(), "{tag} {standard}");
+            let (code, report) = ran.judged();
+            assert_eq!(code, 1, "{tag} {standard}");
+            let groups = report.get("findings").unwrap().get("groups").unwrap();
+            let groups = groups.as_array().unwrap();
+            assert!(!groups.is_empty(), "{tag} {standard}");
+            for group in groups {
+                let [kind, name] = ["kind", "name"].map(|k| get_str(group, k).unwrap());
+                let open = ["indeterminate", "derived_indeterminate", "derived_changed"];
+                assert!(open.contains(&kind), "{tag} {standard}: {kind} {name}");
+                assert!(!name.contains("<using_directive"), "{tag} {standard}: {kind} {name}");
+            }
             let ran = run_in(standard, 7, &tag, ["legacy", "acme"], &files, None, true);
             assert!(!ran.published(), "{tag} {standard}");
             assert_eq!(ran.stop(), "reader_not_accepted", "{tag} {standard}");

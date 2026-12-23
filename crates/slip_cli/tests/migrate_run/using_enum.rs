@@ -251,8 +251,11 @@ fn a_user_whose_call_takes_an_enumerator_stays_with_the_function() {
 }
 
 /// A lambda in a type, a template argument or an enumerator is in no stream
-/// that decides, but its `using enum` has a unit of its own beside the
-/// holder's (`digest-kinds.md` §11.12), and that is a finding.
+/// that decides. In these seven places its `using enum` has a unit of its own
+/// beside the holder's (`digest-kinds.md` §11.12), and that is a finding. In
+/// others it has none, and an ordinary run publishes the wrong image: see
+/// `known_wrong_a_moved_closure_of_a_type_is_published_by_the_ordinary_mode`
+/// in `block_scope_names`.
 #[test]
 fn a_using_enum_in_a_lambda_of_a_type_is_not_published() {
     let k = "template <class T> int k()";
