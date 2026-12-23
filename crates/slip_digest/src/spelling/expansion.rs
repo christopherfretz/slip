@@ -8,9 +8,10 @@ use slip_model::keys::{Key, Name, Parent};
 use slip_model::overlay::Overlay;
 
 use super::{
-    Check, DeclId, DeclKind, Digest, ExpIx, HeadObligation, Input, KeyKind, Loc, MarkableEdit,
-    ReadOnly, Role, RuleTable, Spelling, Unit, WalkInputs, body_ref, def_bodies, expected_defs,
-    expected_expansions, ranges, takes_part, text_is_bytes, whole_written_range, written,
+    Body, Check, DeclId, DeclKind, Digest, ExpIx, HeadObligation, Input, KeyKind, Loc,
+    MarkableEdit, ReadOnly, Role, RuleTable, Spelling, Unit, WalkInputs, body_ref, def_bodies,
+    expected_defs, expected_expansions, ranges, takes_part, text_is_bytes, whole_written_range,
+    written,
 };
 use crate::relax_str::RelaxSide;
 
@@ -68,8 +69,13 @@ pub fn body_edits(
     input: &Input<'_>,
     edits: Vec<MarkableEdit>,
 ) -> Vec<MarkableEdit> {
-    let heads = heads(edits.iter(), RelaxSide::Post);
-    let defs = expected_defs(def_bodies(unit, input).as_deref(), &heads);
+    held_edits(edits, def_bodies(unit, input).as_deref())
+}
+
+/// An edit is kept if nobody can say that no body holds it: its comparison
+/// then fails for want of a complete record.
+fn held_edits(edits: Vec<MarkableEdit>, bodies: Option<&[Body]>) -> Vec<MarkableEdit> {
+    let defs = expected_defs(bodies, &heads(edits.iter(), RelaxSide::Post));
     let held = |defs: Option<Vec<_>>| defs.is_none_or(|defs| !defs.is_empty());
     edits.into_iter().zip(defs).filter_map(|(edit, defs)| held(defs).then_some(edit)).collect()
 }
@@ -399,6 +405,10 @@ fn selections(
         }
         out.insert(at, (selected.ok_or_else(|| failure("no selection"))?, rows.len()));
     }
+    // Nothing reaches the last two. A row is a call from a body that holds the
+    // place, `expected_defs` gives every such definition, and an answer that
+    // participates has a row or is invalid. They stay because a call that is
+    // left out here would be a call that nobody compared.
     if answers.invalid || !answers.rows.is_empty() || out.is_empty() {
         return Err(failure("incomplete or unresolved answers"));
     }
@@ -409,4 +419,38 @@ fn selections(
         return Err(failure("witness outside overload family"));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Kiln gives bytes for every definition of a file today. One without
+    /// them may hold the edit, and so may any of a record that is not whole.
+    #[test]
+    fn wp610_an_edit_that_an_unknown_body_can_hold_is_kept() {
+        let edit = |file: &[u8]| MarkableEdit {
+            file: file.to_vec(),
+            key: Digest([1; 32]),
+            claim_id: 1,
+            pre_lo: 4,
+            pre_hi: 8,
+            post_lo: 14,
+            post_hi: 18,
+        };
+        let bytes = |lo, hi| Body::Bytes { path: b"t.h".to_vec(), lo, hi };
+        let unknown = |path: Option<&[u8]>| Body::Unknown(path.map(<[u8]>::to_vec));
+        for (bodies, kept) in [
+            (None, true),
+            (Some(vec![]), false),
+            (Some(vec![bytes(10, 18)]), true),
+            (Some(vec![bytes(4, 8), Body::Nowhere]), false),
+            (Some(vec![unknown(None)]), true),
+            (Some(vec![unknown(Some(b"t.h"))]), true),
+            (Some(vec![unknown(Some(b"b.h"))]), false),
+        ] {
+            let edits = held_edits(vec![edit(b"t.h")], bodies.as_deref());
+            assert_eq!(edits.len(), usize::from(kept), "{bodies:?}");
+        }
+    }
 }
