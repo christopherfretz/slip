@@ -15,7 +15,7 @@ use slip_refactor::relocate::requalify::recheck::{
     self, DefinitionSite, Failure as RecheckFailure,
 };
 use slip_refactor::relocate::requalify::{
-    ExpectedBinding, JudgeAction, JudgeCertificate, JudgeRung, JudgeSite,
+    ExpectedBinding, JudgeAction, JudgeCertificate, JudgeRung, JudgeSite, NextRung,
 };
 use slip_verify::run::migration::{
     CandidateReading, CandidateSite, OrdinarySlots, PhysicalSite, SiteAnswer, SlotUse,
@@ -44,7 +44,7 @@ pub(super) struct Offer {
     pub candidates: Vec<Candidate>,
 }
 
-pub(crate) fn encode(sites: &[JudgeSite]) -> Vec<u8> {
+pub(crate) fn encode(sites: &[JudgeSite], next: &[NextRung]) -> Vec<u8> {
     let mut e = Encoder::new();
     e.count(sites.len());
     for site in sites {
@@ -67,6 +67,15 @@ pub(crate) fn encode(sites: &[JudgeSite]) -> Vec<u8> {
             };
         }
     }
+    e.count(next.len());
+    for rung in next {
+        e.bytes(&rung.file.path)
+            .uv(rung.file.size)
+            .digest(&rung.file.content)
+            .uv(u64::from(rung.lo))
+            .uv(u64::from(rung.hi))
+            .bytes(&rung.text);
+    }
     e.into_bytes()
 }
 
@@ -84,6 +93,18 @@ fn read_rung(d: &mut Decoder<'_>) -> Result<JudgeRung, String> {
         .ok_or_else(|| "invalid judge rung".into())
 }
 
+fn read_site(d: &mut Decoder<'_>) -> Result<Site, String> {
+    let path = d.bytes().map_err(wire_error)?.to_vec();
+    let size = d.uv().map_err(wire_error)?;
+    let content = d.digest().map_err(wire_error)?;
+    let lo = u32::try_from(d.uv().map_err(wire_error)?).map_err(|_| "judge site lo exceeds u32")?;
+    let hi = u32::try_from(d.uv().map_err(wire_error)?).map_err(|_| "judge site hi exceeds u32")?;
+    if !is_file_path(&path) || lo >= hi || u64::from(hi) > size {
+        return Err("invalid physical judge site".into());
+    }
+    Ok(Site { file: FileRef { path, size, content }, lo, hi })
+}
+
 fn wire_error(error: slip_model::wire::Error) -> String {
     format!("migration judge offers: {error}")
 }
@@ -91,19 +112,14 @@ fn wire_error(error: slip_model::wire::Error) -> String {
 fn decode(
     bytes: &[u8],
     pasted: &mut BTreeMap<Vec<u8>, BTreeSet<u32>>,
+    next: &mut BTreeMap<Site, BTreeSet<Vec<u8>>>,
 ) -> Result<Vec<Offer>, String> {
     let mut d = Decoder::new(bytes);
     let n = d.count().map_err(wire_error)?;
     let mut offers = Vec::new();
     let mut sites = BTreeSet::new();
     for _ in 0..n {
-        let path = d.bytes().map_err(wire_error)?.to_vec();
-        let file_size = d.uv().map_err(wire_error)?;
-        let content = d.digest().map_err(wire_error)?;
-        let lo =
-            u32::try_from(d.uv().map_err(wire_error)?).map_err(|_| "judge site lo exceeds u32")?;
-        let hi =
-            u32::try_from(d.uv().map_err(wire_error)?).map_err(|_| "judge site hi exceeds u32")?;
+        let site = read_site(&mut d)?;
         let original = match d.u8().map_err(wire_error)? {
             x if x == Stance::Keep as u8 => Stance::Keep,
             x if x == Stance::Replace as u8 => Stance::Replace,
@@ -112,10 +128,9 @@ fn decode(
         };
         let start = read_rung(&mut d)?;
         let n = d.count().map_err(wire_error)?;
-        if !is_file_path(&path) || lo >= hi || u64::from(hi) > file_size || n == 0 {
+        if n == 0 {
             return Err("invalid physical judge site".into());
         }
-        let site = Site { file: FileRef { path, size: file_size, content }, lo, hi };
         if !sites.insert(site.clone()) {
             return Err("duplicate physical judge site in one observer".into());
         }
@@ -150,6 +165,14 @@ fn decode(
             candidates.push(Candidate { rung, action, expected, certified });
         }
         offers.push(Offer { site, original, start, candidates });
+    }
+    for _ in 0..d.count().map_err(wire_error)? {
+        let site = read_site(&mut d)?;
+        let text = d.bytes().map_err(wire_error)?;
+        if text.is_empty() {
+            return Err("empty judge replacement".into());
+        }
+        next.entry(site).or_default().insert(text.to_vec());
     }
     while d.remaining() != 0 {
         let path = d.bytes().map_err(wire_error)?;
@@ -189,6 +212,8 @@ pub(super) struct Offers {
     readers: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
     shards: BTreeMap<Digest, Digest>,
     by_site: BTreeMap<Site, BTreeMap<Digest, Offer>>,
+    /// Spellings to try after a site's claim, with no binding to check.
+    next: BTreeMap<Site, BTreeSet<Vec<u8>>>,
 }
 
 impl Offers {
@@ -224,7 +249,7 @@ impl Offers {
         for file in inputs {
             self.readers.entry(file.path.clone()).or_default().insert(shard.observer);
         }
-        for offer in decode(raw, &mut self.pasted)? {
+        for offer in decode(raw, &mut self.pasted, &mut self.next)? {
             let Ok(file) = edits.files.binary_search(&offer.site.file) else {
                 return Err("a judge offer names a file outside its map claims".into());
             };
@@ -590,6 +615,16 @@ impl Site {
 impl Offers {
     pub(super) fn propose(&self, proposals: &mut slip_reduce::ladder::Proposals) {
         use slip_reduce::ladder::{Piece as Part, Proposal, Rung};
+        for (site, texts) in &self.next {
+            let rank = 1 + JudgeRung::Rooted as u32;
+            let rung = |text: &Vec<u8>| (rank, Rung::replace(vec![Part::Literal(text.clone())]));
+            proposals.add(Proposal {
+                site: site.physical(),
+                rungs: texts.iter().map(rung).collect(),
+                subjects: Vec::new(),
+                unit: Vec::new(),
+            });
+        }
         for (site, readers) in &self.by_site {
             let pasted = self
                 .pasted
@@ -1410,25 +1445,28 @@ pub(super) mod tests {
         let reader = |id, alternatives: &[(JudgeRung, &[u8])]| {
             let mut shard = map.clone();
             shard.observer = Digest([id; 32]);
-            let raw = encode(&[JudgeSite {
-                file: file.clone(),
-                lo: site.lo,
-                hi: site.hi,
-                original: Stance::Replace,
-                start: Reroot,
-                candidates: alternatives
-                    .iter()
-                    .map(|&(rung, text)| JudgeCandidate {
-                        rung,
-                        action: JudgeAction::Replace(text.to_vec()),
-                        expected: ExpectedBinding {
-                            key: shard.observer,
-                            requirement: Requirement::Role(slip_digest::spelling::Role::Expr),
-                        },
-                        check: JudgeCertificate::Plan,
-                    })
-                    .collect(),
-            }]);
+            let raw = encode(
+                &[JudgeSite {
+                    file: file.clone(),
+                    lo: site.lo,
+                    hi: site.hi,
+                    original: Stance::Replace,
+                    start: Reroot,
+                    candidates: alternatives
+                        .iter()
+                        .map(|&(rung, text)| JudgeCandidate {
+                            rung,
+                            action: JudgeAction::Replace(text.to_vec()),
+                            expected: ExpectedBinding {
+                                key: shard.observer,
+                                requirement: Requirement::Role(slip_digest::spelling::Role::Expr),
+                            },
+                            check: JudgeCertificate::Plan,
+                        })
+                        .collect(),
+                }],
+                &[],
+            );
             (shard, raw)
         };
         let expensive = reader(1, &[(Relative, b"a"), (Rooted, b"x")]);
