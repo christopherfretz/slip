@@ -1,0 +1,10 @@
+6:33-6:38  expr  'empty' -> empty<legacy::E>@5:35 found=empty@5:35 key=sat:C@6:28<legacy::E> adl-ns= routes=ord(::->empty@5:35)
+6:32-6:33  operator  '!' -> (builtin) key=sat:C@6:28<legacy::E> how=builtin routes=none
+6:65-6:68  expr  'hit' -> (unresolved) key=sat:C@6:28<legacy::E> adl-ns=legacy@9:11 adl-cls=legacy::E@9:27 adl-bring=legacy@9:11<-legacy::E@9:27 routes=none
+keys  key=sat:C@6:28<legacy::E> rows=3 unaccounted=1 cert=0
+keys  key=sat:C@6:28<legacy::E> place=written:concept@10:15
+keys  key=sat:C@6:28<legacy::E> made=spec:6:32-6:33 operator '!' -> (builtin) spec=C@6:28 how=builtin routes=none
+keys  key=sat:C@6:28<legacy::E> made=spec:6:33-6:38 expr 'empty' -> empty<legacy::E>@5:35 found=empty@5:35 spec=C@6:28 adl-ns= routes=ord(::->empty@5:35)
+keys  key=sat:C@6:28<legacy::E> root[0]=!empty<legacy::E>()
+keys  key=sat:C@6:28<legacy::E> root[1]=!requires (legacy::E t) { }
+keys  key=sat:C@6:28<legacy::E> unaccounted-misses=1

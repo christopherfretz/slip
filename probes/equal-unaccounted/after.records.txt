@@ -1,0 +1,10 @@
+6:33-6:38  expr  'empty' -> empty<acme::E>@5:35 found=empty@5:35 key=sat:C@6:28<acme::E> adl-ns= routes=ord(::->empty@5:35)
+6:32-6:33  operator  '!' -> (builtin) key=sat:C@6:28<acme::E> how=builtin routes=none
+6:65-6:68  expr  'hit' -> (unresolved) key=sat:C@6:28<acme::E> adl-ns=acme@7:11 adl-cls=acme::E@9:25 adl-bring=acme@7:11<-acme::E@9:25 routes=adl-ns(acme@7:11->acme::hit@7:22)
+keys  key=sat:C@6:28<acme::E> rows=3 unaccounted=1 cert=0
+keys  key=sat:C@6:28<acme::E> place=written:concept@10:15
+keys  key=sat:C@6:28<acme::E> made=spec:6:32-6:33 operator '!' -> (builtin) spec=C@6:28 how=builtin routes=none
+keys  key=sat:C@6:28<acme::E> made=spec:6:33-6:38 expr 'empty' -> empty<acme::E>@5:35 found=empty@5:35 spec=C@6:28 adl-ns= routes=ord(::->empty@5:35)
+keys  key=sat:C@6:28<acme::E> root[0]=!empty<acme::E>()
+keys  key=sat:C@6:28<acme::E> root[1]=!requires (acme::E t) { }
+keys  key=sat:C@6:28<acme::E> unaccounted-misses=1
