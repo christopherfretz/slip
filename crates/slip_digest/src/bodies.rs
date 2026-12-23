@@ -357,11 +357,9 @@ template<class T, auto F> concept C = F(0) == 7;
         assert_eq!(none, Held { unheld: all, unnumbered: 0, twice: 0 });
     }
 
-    // A body two streams wrote is one too many; an expression that is the
-    // body of two declarations is written by both.
-    /// A GNU statement expression in an array bound: only its value is
-    /// written, so what its local class holds is in no unit, and the image
-    /// is refused whatever it says.
+    // A GNU statement expression in an array bound: only its value is
+    // written, so what its local class holds is in no unit, and the image
+    // is refused whatever it says.
     #[test]
     fn a_body_in_no_unit_makes_the_order_indeterminate() {
         for std in ["c++17", "c++20", "c++23"] {
@@ -375,6 +373,25 @@ template<class T, auto F> concept C = F(0) == 7;
         }
     }
 
+    // A file-scope compound literal is the initialiser of a variable the
+    // front end adds, which no unit is.
+    #[test]
+    fn a_compound_literal_is_in_one_unit() {
+        for std in ["c++17", "c++20", "c++23"] {
+            for src in [
+                "struct A { int v; };\nA a = (A){7};",
+                "struct A { int v; };\nconst A &a = (A){[] { return 7; }()};",
+                "const int (&a)[1] = (int[]){7};",
+                "struct A { int v; };\nint g() { return ((A){7}).v; }",
+            ] {
+                let ((), out) = read(src, std, |_| ());
+                assert_eq!(held(&out), Held::default(), "{std}: {src}");
+            }
+        }
+    }
+
+    // A body two streams wrote is one too many; an expression that is the
+    // body of two declarations is written by both.
     #[test]
     fn a_body_written_again_counts() {
         let src = "int f() { return 1; }\n\
