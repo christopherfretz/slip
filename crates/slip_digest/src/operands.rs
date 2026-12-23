@@ -3920,9 +3920,10 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
                 // Kiln WP-5055 charges each `PairBox<S_n>` alias key: its
                 // `sizeof(S_n)` reads `S_n`, whose extent the replay of the
                 // exception specification (`noexcept(sizeof(q::W<S_n>) ==
-                // 1)`) re-opens and records a miss in.
-                "1e00f305d4b96e293a70ed09127ea91027ef68b80e41a0936c232bf89a4407b2",
-                "3cae9305d3d279e571b0eba0b4da1281472c26fac866ba7c25792d6a5ad7fc5a",
+                // 1)`) re-opens and records a miss in. WP-619 writes the
+                // number of what each of them was charged for.
+                "5c39233ec65a1bff14a366dd07c0b7c55a190095a8a08df2a78367c738a9af62",
+                "cfa187ed5a0ecd2efd6b2386be7e396477f8fc42eb76048cd6e5d360ea95dff9",
             ),
             (
                 "friend specialisation rows",

@@ -16,6 +16,8 @@
 mod common;
 #[path = "common/every_cause.rs"]
 mod every_cause;
+#[path = "verify/front_end_limits.rs"]
+mod front_end_limits;
 #[path = "verify/injected_friend.rs"]
 mod injected_friend;
 #[path = "../../../tests/common/oracle.rs"]
@@ -62,6 +64,8 @@ mod wp325_destructor;
 #[path = "verify/wp398_adl_bringer.rs"]
 mod wp398_adl_bringer;
 
+#[path = "verify/satisfaction_rows.rs"]
+mod satisfaction_rows;
 #[path = "verify/using_enum.rs"]
 mod using_enum;
 #[path = "verify/wp287_traced.rs"]
@@ -3372,16 +3376,16 @@ fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate() {
         "-std=c++23 -stdlib=libc++",
     );
     assert!(!refused, "<ranges> refused by row 80: {}", out.stdout);
-    // WP-341 masking audit: in libc++, the satisfactions of
+    // WP-341 masking audit: no cause stands behind another here. In libc++,
+    // the satisfactions of
     // `__weakly_equality_comparable_with<unsigned long, [const] std::byte *>`
-    // keep `substitution/unaccounted` behind `substitution/row-unresolved`.
-    // No finding names them, so the shards' counters pin them. Kiln WP-4824
-    // (WP-352) keeps the non-type argument of `ranges::borrowed_subrange_t`
-    // as written, so the `spelling/arg` it kept behind `spelling/decltype`
-    // is gone: its hidden count is 0 (was 1), and no counter lists it.
-    let want: BTreeMap<String, u64> =
-        [("unaccounted.substitution.unaccounted".to_owned(), 2)].into();
-    assert_eq!(hidden, [want.clone(), want], "{}", out.stdout);
+    // had `substitution/unaccounted` behind `substitution/row-unresolved`
+    // until a failed lookup of a completed check became an answer (WP-619).
+    // Kiln WP-4824 (WP-352) keeps the non-type argument of
+    // `ranges::borrowed_subrange_t` as written, so the `spelling/arg` it kept
+    // behind `spelling/decltype` is gone too.
+    let none = BTreeMap::<String, u64>::new();
+    assert_eq!(hidden, [none.clone(), none], "{}", out.stdout);
 }
 
 /// The causes with a text that a shard's keys have behind their first

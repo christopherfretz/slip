@@ -1151,7 +1151,30 @@ own written coordinates (`n8_alias_underlying`).
 unit of `D` indeterminate (`substitution/row-miss`), in addition to §2.3's
 handling of the miss. A row with no entity that is neither built-in nor
 still dependent is `substitution/row-unresolved`, except for the row at a
-failed attempt's recorded failure point.
+failed attempt's recorded failure point and for a failed lookup in a
+completed satisfaction check.
+
+**A failed lookup in a completed check.** A `Satisfaction` key can hold a
+row that Kiln marks as failed (`REF_UNRESOLVED`, no entity; Kiln §18.14.2):
+a name in a requirement, in a requires-parameter, or in an atom outside any
+`requires`. The check is satisfied or not in spite of it, as in
+`!requires { typename T::tag; }`, so the outcome does not say whether there
+is one. The name was looked up and nothing fits; that is what the row says,
+and it is complete (WP-619). The row's stream is that of any row without an
+entity, and the unit stays determinate for it. What the check decided is in
+the unit's head, so an image where it decides otherwise differs, and so does
+one where the name is found, whatever the check decides. Two images in which
+the same name fails for another reason compare equal: the row does not say
+which candidates were rejected, nor what looking at them instantiated. What
+that does to the program is not the check's to say (§2.1a for a friend it
+defines).
+
+The rule reads the key's kind, the row's mark and that the key did not
+diverge, and nothing else. A name that fails with an error of the program
+leaves no key. Other causes of the same unit stand: a key with an account
+that is not 0 is indeterminate for that (`substitution/unaccounted`), with
+or without a failed lookup, and its number is written, so a lookup that
+fails for another number of such choices differs.
 
 **Failed and rejected attempts.** A committed `Failed` key's identity
 is independent of outcome. PartialMatch, Alias, DefaultArg, NttpType and
@@ -1239,7 +1262,11 @@ delegation without a key that Kiln does not report as trivial is
 `substitution/unaccounted` (Kiln declares bindings it did not record);
 an absent account (`unaccounted=?`, `SUBST_NO_ACCOUNT`) on the key or a
 delegated key is `substitution/no-account` (Kiln has no count at all).
-Both are raised whatever the outcome.
+Both are raised whatever the outcome. The number of a positive own account
+is written with its cause, 0 when only a delegated key's is positive
+(WP-619): the account says how many choices the check met whose bindings
+Kiln does not hold, so a check that met three is another check than one
+that met two, and no answer about the cause makes the two equal.
 `substitution/outcome` means one thing only: an attempt's outcome that
 Kiln's `SubstOutcome::allows` does not permit for the key's kind.
 The first cause of a failed or rejected attempt stays where it was: an
@@ -1341,7 +1368,8 @@ Inside a unit, these make the unit indeterminate:
   a pack expansion's elements flat in the slot's list, so none occurs at
   the pin.
 - a miss Kiln notes for `D` (`substitution/row-miss`);
-- a row with no entity, built-in mark or dependent mark
+- a row with no entity, built-in mark or dependent mark, other than a failed
+  lookup in a completed satisfaction check
   (`substitution/row-unresolved`);
 - a row whose entity is a namespace or a namespace alias
   (`substitution/row-namespace`);
@@ -3354,7 +3382,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  5; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  6; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -3847,6 +3875,13 @@ and a reader must not take that for "none", so it refuses the older number
 and the image is digested again. No stream and no other unit's key
 changes: an image without such a friend has the group and `tu` digests it
 had.
+
+WP-619 reads a failed lookup of a completed check as an answer (§2.5) and
+moves `scheme` to **6**. A unit that was indeterminate for such a row alone is
+determinate, and a group's count of indeterminate units is in the `tu` digest.
+A unit with a positive account holds its number too ("The key's account"). An
+image recorded under scheme 5 would not match the same image digested again,
+so a reader refuses the older number.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.

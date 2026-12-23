@@ -8,8 +8,6 @@
 # Kiln WP-5026 (extent accounting) charges a constant evaluation outside its
 # closed list, such as a lambda called in a requires-clause: those keys list
 # `unaccounted substitution/unaccounted` after their first cause.
-relocate	adl_hold_r2/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of std::__detail::__3way_builtin_ptr_cmp<void *, void *>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
-relocate	adl_hold_r2/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of std::__detail::__3way_builtin_ptr_cmp<void *, void *>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
 relocate	fr10_kl_alone/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<int>	undeclared_local; unaccounted local/numbering; unaccounted substitution/unaccounted; unaccounted key/cycle
 relocate	fr10_kl_alone/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<int>	undeclared_local; unaccounted local/numbering; unaccounted substitution/unaccounted; unaccounted key/cycle
 relocate	fr10_kl_direct_none/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<int>	undeclared_local; unaccounted local/numbering; unaccounted substitution/unaccounted; unaccounted key/cycle
@@ -1600,8 +1598,10 @@ relocate	wp217_n3/zz_verify#1	post	derived_indeterminate bindings in the satisfa
 relocate	wp217_n3/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<other::Z>	undeclared_local; unaccounted local/numbering; unaccounted substitution/unaccounted; unaccounted key/cycle
 relocate	wp232_v4_keyless_excluded/zz_everify#1	post	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<int>	undeclared_local; unaccounted local/numbering; unaccounted substitution/unaccounted; unaccounted key/cycle
 relocate	wp232_v4_keyless_excluded/zz_everify#1	pre	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<int>	undeclared_local; unaccounted local/numbering; unaccounted substitution/unaccounted; unaccounted key/cycle
-verify	wp053-friend-calls-1#1	post	derived_indeterminate bindings in the satisfaction of C<legacy::E>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
-verify	wp053-friend-calls-1#1	post	derived_indeterminate bindings in the satisfaction of legacy::C<legacy::E>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+verify	wp053-guide-constrained-two-20#1	post	derived_indeterminate bindings in the satisfaction of template <C> legacy::M<type-parameter-0-0> legacy::<deduction guide for M>(type-parameter-0-0 *)<legacy::Q>	unaccounted substitution/no-account; collision
+verify	wp053-guide-constrained-two-20#1	pre	derived_indeterminate bindings in the satisfaction of template <C> legacy::M<type-parameter-0-0> legacy::<deduction guide for M>(type-parameter-0-0 *)<legacy::Q>	unaccounted substitution/no-account; collision
+verify	wp053-guide-constrained-two-23#1	post	derived_indeterminate bindings in the satisfaction of template <C> legacy::M<type-parameter-0-0> legacy::<deduction guide for M>(type-parameter-0-0 *)<legacy::Q>	unaccounted substitution/no-account; collision
+verify	wp053-guide-constrained-two-23#1	pre	derived_indeterminate bindings in the satisfaction of template <C> legacy::M<type-parameter-0-0> legacy::<deduction guide for M>(type-parameter-0-0 *)<legacy::Q>	unaccounted substitution/no-account; collision
 verify	wp053-wp268-fr1-a04#1	pre	indeterminate legacy	unaccounted AttrNode/kind; unaccounted AttrNode/a; unaccounted AttrNode/b
 verify	wp053-wp268-fr2-kr23-uncalled-fn#1	post	indeterminate legacy::a()	unaccounted AttrNode/kind; unaccounted AttrNode/a
 verify	wp053-wp268-fr2-kr23-uncalled-fn#1	pre	indeterminate legacy::a()	unaccounted AttrNode/kind; unaccounted AttrNode/a

@@ -50,8 +50,9 @@ use std::collections::HashSet;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::types::{ArgView, TemplateArg};
 use slip_kiln::kiln::ast::written_refs::{
-    REF_REVERSED, REF_REWRITTEN, RefRole, RootSlot, RootTag, SPEC_BUILTIN, SUBST_DEPENDENT,
-    SUBST_EXPANDED, SpecUnkeyedKind, SubstKey, SubstKeyId, SubstKind, SubstOutcome, Unrecorded,
+    REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED, RefRole, RootSlot, RootTag, SPEC_BUILTIN,
+    SUBST_DEPENDENT, SUBST_EXPANDED, SpecUnkeyedKind, SubstKey, SubstKeyId, SubstKind,
+    SubstOutcome, Unrecorded,
 };
 use slip_kiln::kiln::ast::{ArgListId, Ast, DeclId, QualType};
 use slip_model::Digest;
@@ -738,12 +739,16 @@ impl Account {
     }
 
     /// The causes of an incomplete account: [`NO_ACCOUNT`] for an absent
-    /// one, [`UNACCOUNTED`] for a positive one.
+    /// one, [`UNACCOUNTED`] for a positive one. The number of a positive
+    /// one is written: a key that leaves out two choices and one that
+    /// leaves out three are different facts, which no answer about the
+    /// cause makes equal (digest §4.2).
     fn write(&self, s: &mut Stream) {
         if self.own.is_none() || self.delegated_none {
             s.indeterminate(NO_ACCOUNT);
         }
         if self.own.is_some_and(|n| n > 0) || self.delegated_positive {
+            s.uv(u64::from(self.own.unwrap_or(0)));
             s.indeterminate(UNACCOUNTED);
         }
     }
@@ -913,6 +918,10 @@ fn write_rows(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Row
     let ast = w.ast;
     let rows = ast.written_refs.subst_rows(id);
     let failed_entry = ast.written_refs.subst_fail(id).and_then(|failure| failure.entry);
+    // A completed check (Kiln `spec/ast.md` §18.14.2). A diverged one is
+    // indeterminate as such.
+    let completed_check = ast.written_refs.subst_key(id).kind == SubstKind::Satisfaction
+        && !ast.written_refs.subst_diverged(id);
     let namespace = |d: DeclId| {
         matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
     };
@@ -948,6 +957,13 @@ fn write_rows(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Row
         } else if failed_entry == Some(row.entry) {
             // Kiln records the unresolved row at this failure point.
             // The failed-attempt payload records the lookup that failed.
+            s.uv(4);
+        } else if completed_check && row.flags & REF_UNRESOLVED != 0 {
+            // A failed lookup in a completed check, in a requirement, a
+            // requires-parameter or an atom outside any `requires`: Kiln
+            // records the name as failed, and the check went on or ended with
+            // that answer. The head holds what the check decided. A lookup
+            // that succeeds in the other image has another row there.
             s.uv(4);
         } else {
             s.uv(4).indeterminate(ROW_UNRESOLVED);

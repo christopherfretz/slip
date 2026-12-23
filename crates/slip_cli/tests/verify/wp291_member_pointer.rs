@@ -1,10 +1,9 @@
 //! Kiln WP-4282 records the operand binding of a substituted member-pointer
-//! qualifier. WP-313 reads the corresponding substitution keys. An
-//! unsatisfied check with an unresolved row still fails closed.
+//! qualifier. WP-313 reads the corresponding substitution keys. The name that
+//! fails in an unsatisfied check is that check's answer (WP-619), so its unit
+//! differs from the satisfied one's.
 
-use super::{
-    Fixture, assert_verdict, get, groups, oracle, run_bounded, states, str_at, u64_at, wp261_run,
-};
+use super::{Fixture, assert_verdict, get, groups, oracle, run_bounded, states, u64_at, wp261_run};
 
 const SUBJECT: &str = "namespace n { struct S { struct X {}; }; }\n";
 const INHERITED_SUBJECT: &str = "struct Base { struct X {}; };\n\
@@ -13,7 +12,7 @@ const CONCEPT_FINDINGS: &[(&str, &str)] = &[
     ("changed", "b"),
     ("derived_changed", "HasMP::<operands>"),
     ("derived_changed", "b::<value>"),
-    ("derived_indeterminate", "bindings in the satisfaction of HasMP<n::S>"),
+    ("derived_changed", "bindings in the satisfaction of HasMP<n::S>"),
 ];
 
 fn check(name: &str, subject: &str, body: &str, witnesses: [&str; 2], expected: &[(&str, &str)]) {
@@ -55,12 +54,7 @@ fn check(name: &str, subject: &str, body: &str, witnesses: [&str; 2], expected: 
     assert_eq!(actual, expected, "{name}: {out:?}");
     if expected == CONCEPT_FINDINGS {
         let satisfaction = get(&report, "findings.groups").as_array().unwrap().last().unwrap();
-        assert_eq!(str_at(satisfaction, "where.pre.what"), "", "{name}: {out:?}");
-        assert_eq!(
-            str_at(satisfaction, "where.post.what"),
-            "unaccounted substitution/row-unresolved",
-            "{name}: {out:?}"
-        );
+        assert!(satisfaction.get("cause").is_none(), "{name}: {out:?}");
     }
 
     let (out, report) = wp261_run(
