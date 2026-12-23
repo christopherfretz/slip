@@ -2492,6 +2492,93 @@ mod tests {
         assert_eq!(run(src, |w, _, _| (w.local.numbered, w.local.late)), (3, 0));
     }
 
+    // digest §4.3 "A local type in an operand": the closure is the unit of
+    // every declaration in it, the types it declares too, and it is
+    // templated where the lambda is generic, as the function that holds a
+    // lambda written in place is.
+    #[test]
+    fn a_closure_in_an_operand_holds_what_it_declares() {
+        for std in ["c++20", "c++23"] {
+            for (params, generic) in [("int", false), ("auto", true)] {
+                let lambda = format!(
+                    "[]({params} x) {{ enum X {{ e }}; struct Q {{ X m; }} q; \
+                     auto in = [x] {{ int b = x; return b; }}; return in(); }}"
+                );
+                for (of_type, src) in [
+                    (false, format!("int g() {{ auto l = {lambda}; return l(7); }}")),
+                    (true, format!("int g() {{ decltype({lambda}) l; return l(7); }}")),
+                ] {
+                    run_files(&[("main.cpp", &src)], std, |w, out, _| {
+                        let g = named(w, "g", DeclKind::Function)[0];
+                        let holder = out
+                            .iter()
+                            .find(|u| {
+                                u.entity.is_some_and(|d| {
+                                    if of_type { super::operand_type(w, d) } else { d == g }
+                                })
+                            })
+                            .expect("the holder's unit");
+                        for (name, kind) in [
+                            ("Q", DeclKind::CXXRecord),
+                            ("X", DeclKind::Enum),
+                            ("q", DeclKind::Var),
+                            ("in", DeclKind::Var),
+                            ("b", DeclKind::Var),
+                        ] {
+                            let d = named(w, name, kind)[0];
+                            assert_eq!(super::unit_of(w, d), holder.entity, "{std}: {name}: {src}");
+                        }
+                        assert_eq!(holder.templated_stream, generic, "{std}: {src}");
+                    })
+                    .expect("the snippet parses without errors");
+                }
+            }
+        }
+    }
+
+    // A lambda in the capture of another is declared by the function around
+    // both, and the unit of the outer one writes it.
+    #[test]
+    fn a_closure_in_a_capture_is_in_the_outer_closures_unit() {
+        for std in ["c++20", "c++23"] {
+            let src = "int g() { using L = decltype([v = [] { int c = 1; return c; }()] \
+                       { return v; }); return sizeof(L); }";
+            run_files(&[("main.cpp", src)], std, |w, out, _| {
+                let units = out.iter().filter_map(|u| u.entity);
+                let units = units.filter(|&d| super::operand_type(w, d)).collect::<Vec<_>>();
+                assert_eq!(units.len(), 1, "{std}");
+                let c = named(w, "c", DeclKind::Var)[0];
+                assert_eq!(super::unit_of(w, c), Some(units[0]), "{std}");
+            })
+            .expect("the snippet parses without errors");
+        }
+    }
+
+    // digest-kinds §1.7: a closure type has no symbol. A lambda in the type
+    // of a namespace-scope variable has the variable's opening in the
+    // variable's unit, not in its own.
+    #[test]
+    fn a_closure_in_an_operand_has_no_enclosing_row() {
+        for std in ["c++20", "c++23"] {
+            let units = |attribute: &str| {
+                let src = format!("namespace {attribute} n {{ decltype([] {{ return 7; }}) v; }}");
+                run_files(&[("main.cpp", &src)], std, |w, out, _| {
+                    let v = named(w, "v", DeclKind::Var)[0];
+                    let of = |d| out.iter().find(|u| u.entity == Some(d)).expect("a unit").digest;
+                    let closure = out.iter().filter_map(|u| u.entity);
+                    let closure =
+                        closure.filter(|&d| super::operand_type(w, d)).collect::<Vec<_>>();
+                    assert_eq!(closure.len(), 1, "{std}: {src}");
+                    (of(v), of(closure[0]))
+                })
+                .expect("the snippet parses without errors")
+            };
+            let (plain, hidden) = (units(""), units("__attribute__((visibility(\"hidden\")))"));
+            assert_ne!(plain.0, hidden.0, "{std}: the variable's");
+            assert_eq!(plain.1, hidden.1, "{std}: the closure's");
+        }
+    }
+
     /// Every written unit's key and digest, sorted.
     fn keys_and_digests(written: &[Written]) -> Vec<(Digest, Digest, Option<Cause>)> {
         let mut v: Vec<_> = written.iter().map(|u| (u.key, u.digest, u.cause())).collect();
