@@ -270,7 +270,7 @@ mod tests {
                 (own, rest.iter().flat_map(|(_, c)| of(c)).filter(other).collect())
             };
             let (own, rest) = causes(&with);
-            assert_eq!(own, [cause.clone()]);
+            assert_eq!(own, std::slice::from_ref(&cause));
             for (how, without) in
                 [("forgotten", run(0, one, true)), ("no group", run(1, one, false))]
             {
