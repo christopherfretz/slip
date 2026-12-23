@@ -229,7 +229,7 @@ int use() {
         "vector",
     ]
     .iter()
-    .map(|h| format!("#include <{h}>\n"))
+    .flat_map(|h| ["#include <", h, ">\n"])
     .collect();
     for std in ["c++17", "c++20", "c++23"] {
         let (_scratch, out) =

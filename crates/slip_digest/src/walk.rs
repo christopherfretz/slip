@@ -370,6 +370,10 @@ pub(crate) struct DebugChecks {
 
 /// The context of one walk: the memo, the key table, the worklist and the
 /// unit being written.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent states of the walk, each saved alone"
+)]
 pub(crate) struct Walk<'a> {
     pub ast: &'a Ast,
     pub sm: &'a SourceManager,
