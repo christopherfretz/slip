@@ -56,7 +56,7 @@ fn shared_body(name: &str, header: &str, m: &str, b: &str, written: &str) {
         let moved = run.patch.contains("+namespace acme { int other()");
         assert_eq!(moved, name != "class", "{tag}: {:?}: {}", run.stop(), run.patch);
         if name == "class" {
-            assert_eq!((run.stop(), run.patch.as_str()), ("split_unverified", ""), "{tag}");
+            assert_eq!((run.stop(), run.patch.as_str()), ("reader_not_accepted", ""), "{tag}");
         } else if name != "template" {
             assert!(run.patch.contains("int uu() { return ::legacy::u2(); }"), "{tag}");
         }
