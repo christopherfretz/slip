@@ -1235,9 +1235,11 @@ none; detail: `none`; names: not asked for.
   shard's `inputs` is `subject(unit.real_path(file))`. A buffer that is
   not an input and whose name in the source manager starts with `<` (the
   predefines `<built-in>`, the command line's macros) has that name as
-  its subject path. Any other buffer is `Err("a declaration lies in
-  <name>, which is not an input")`: nothing can be said about a file
-  that was not read.
+  its subject path. A file that Kiln only identified (a skipped
+  `#include` or an `#embed` names it) has `subject(real path)`
+  (`spec/landed/verify/WP-242.md` §5). Any other buffer is `Err("a
+  declaration lies in <name>, which is not an input")`: nothing can be
+  said about a file that was not read.
 - **`Err`** is returned from the closure and makes the job fail
   (`spec/exec.md` §5.4), as any failure of the worker does. A shard with
   `digests` is never written from a walk that reported one.

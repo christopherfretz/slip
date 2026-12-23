@@ -680,8 +680,9 @@ impl<'r> Unit<'r> {
     }
 
     /// The real path of a file Kiln only identified
-    /// (`FileOrigin::Identified`: a skipped `#include` names it and nothing
-    /// read it, so it is no input); `None` for any other buffer.
+    /// (`FileOrigin::Identified`: a skipped `#include` names it, or an
+    /// `#embed`, whose bytes are in the token stream; it is no input); `None`
+    /// for any other buffer.
     ///
     /// # Errors
     ///
