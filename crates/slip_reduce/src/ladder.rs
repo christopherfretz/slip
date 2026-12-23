@@ -124,6 +124,16 @@ impl Proposals {
         }
     }
 
+    /// A name that declares its entity for one reader takes no write from
+    /// another reader which only uses it (WP-579).
+    pub fn keep_heads<'a>(&mut self, heads: impl IntoIterator<Item = &'a Site>) {
+        for at in heads {
+            if let Some(entry) = self.entries.get_mut(at) {
+                entry.candidates.clear();
+            }
+        }
+    }
+
     /// A comparison-only name consumes no bytes. Attribute it to the
     /// shared write without inventing a replacement or an unwritable rung.
     /// Real writes in this same replacement list move as one unit.

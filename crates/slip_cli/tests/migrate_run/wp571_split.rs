@@ -102,7 +102,7 @@ impl Run {
 
     /// All units of these programs have program-wide keys, so the stored
     /// declaration keeps exactly the reported stayers.
-    fn sides_agree(&self) {
+    pub(super) fn sides_agree(&self) {
         let movers = self.side("movers");
         let Some(declared) = &self.declared else {
             assert!(movers.is_empty(), "{:?}", self.summary);
@@ -141,7 +141,7 @@ impl Run {
     }
 
     /// The gate named `entity`, and with its pin nothing is left to write.
-    fn refuted_to_nothing(&self, entity: &str) {
+    pub(super) fn refuted_to_nothing(&self, entity: &str) {
         assert_eq!(self.stop(), "base_verified", "{:?}", self.summary);
         assert!(self.patch.is_empty(), "{}", self.patch);
         assert!(self.side("movers").is_empty(), "{:?}", self.summary);

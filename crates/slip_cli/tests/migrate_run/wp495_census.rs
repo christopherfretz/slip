@@ -108,43 +108,34 @@ fn wp495_a_moved_definition_cannot_cover_a_held_declaration() {
         ),
         "{patch}"
     );
-    assert_split_diagnosis(&summary, 1);
+    assert_split_entities(&summary, 1);
 }
 
-fn assert_split_diagnosis(summary: &Value, n: u64) {
+/// A definition moved away from a declaration which stays. Its name declares
+/// the entity and gets no qualifier (WP-579), so the first image parses. Its
+/// stale rows refute each of the `n` entities, and the next image is accepted.
+fn assert_split_entities(summary: &Value, n: u64) {
     use super::wp463_ladders::{report, rows};
     let ladder = report(summary);
-    let [first, second, last] = rows(ladder, "blame") else { panic!("{ladder:?}") };
-    assert_eq!(get_u64(first, "units_refuted"), Some(0));
-    assert_eq!(get_u64(second, "units_refuted"), Some(n));
-    assert!(rows(last, "refutations").is_empty());
+    let [first, last] = rows(ladder, "blame") else { panic!("{ladder:?}") };
+    assert_eq!(get_u64(first, "units_refuted"), Some(n));
+    assert_eq!(get_u64(first, "sites_refuted"), Some(0));
+    let refuted = rows(first, "refutations");
+    assert_eq!(refuted.len() as u64, n);
     let pins = rows(ladder, "pins");
     assert_eq!(pins.len() as u64, n);
+    for r in refuted {
+        assert_eq!(get_str(r, "reason"), Some("split"));
+        assert_eq!(get_str(r, "blame"), Some("unit"));
+        assert!(pins.iter().any(|pin| pin.get("target") == r.get("target")), "{r:?}");
+    }
+    assert!(rows(last, "refutations").is_empty());
     for pin in pins {
-        assert_eq!(get_str(pin, "reason"), Some("diagnostic"));
+        assert_eq!(get_str(pin, "reason"), Some("split"));
         assert_eq!(get_str(pin, "repair"), Some("hard_pin"));
         assert_eq!(pin.get("target"), pin.get("key"));
         assert!(pin.get("key").is_some());
-        assert_eq!(pin.get("verify_round"), second.get("verify_round"));
-    }
-    for round in [first, second] {
-        assert_eq!(get_u64(round, "sites_refuted"), Some(n));
-        for r in rows(round, "refutations") {
-            assert_eq!(get_str(r, "reason"), Some("diagnostic"));
-            assert_eq!(get_str(r, "blame"), Some("edited"));
-            let target = r.get("target").unwrap();
-            let history = rows(ladder, "sites")
-                .iter()
-                .find(|s| {
-                    s.get("path") == target.get("path")
-                        && s.get("lo") == target.get("lo")
-                        && s.get("hi") == target.get("hi")
-                })
-                .unwrap();
-            let [one, two] = rows(history, "refutations") else { panic!("{history:?}") };
-            assert_eq!(get_u64(one, "rung"), Some(1));
-            assert_eq!(get_u64(two, "rung"), Some(2));
-        }
+        assert_eq!(pin.get("verify_round"), first.get("verify_round"));
     }
 }
 
@@ -155,7 +146,7 @@ fn wp502_split_declarator_holds_an_indivisible_neighbour_only() {
     let summary =
         run_with_options(&root, "5", source, "stay legacy::x\n", &[], &["--site-ladders"]);
     check(&summary, 1, 3, 25.0, &[("S3:policy", 1), ("S6:pin", 1), ("-:stay_not_honoured", 1)]);
-    assert_split_diagnosis(&summary, 1);
+    assert_split_entities(&summary, 1);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace legacy{extern int x,y;} namespace legacy{int y,z;} namespace acme{int spare;}"),"{patch}");
 }
@@ -185,7 +176,7 @@ fn wp502_two_split_declarators_in_both_observer_orders() {
             },
         );
         check(&summary, 1, 3, 25.0, &[("S3:policy", 1), ("S6:pin", 2)]);
-        assert_split_diagnosis(&summary, 2);
+        assert_split_entities(&summary, 2);
         let patch = fs::read_to_string(root.join("final.patch")).unwrap();
         assert!(patch.contains("+namespace legacy{extern int x,y,w;} namespace legacy{inline int y; inline int w;} namespace acme{inline int z;}"),"{patch}");
         let result = (patch, summary.get("sides").unwrap().clone());

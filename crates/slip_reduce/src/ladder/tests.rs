@@ -428,3 +428,21 @@ fn wp513_joined_refusal_preserves_the_stringized_argument_record() {
     assert!(choose(ClaimVal { tiers: tiers::T2, ..claim.clone() }).is_err());
     assert!(choose(ClaimVal { notes: vec![], ..claim }).is_err());
 }
+
+/// One reader declares the entity at `a` and another offers a write there.
+#[test]
+fn wp579_a_declaring_head_takes_no_write_from_another_reader() {
+    let (a, b, c) = (site(1, 2), site(5, 6), site(8, 9));
+    for heads in [vec![], vec![a.clone(), c.clone()]] {
+        let mut p = Proposals::default();
+        p.add(offer(&a, 1, b"x", 1));
+        p.add(offer(&b, 1, b"y", 2));
+        p.keep_heads(&heads);
+        let ls = p.reduce(terminal);
+        assert_eq!(ls.sites[&a].number(), usize::from(heads.is_empty()));
+        assert_eq!(ls.sites[&a].subjects, BTreeSet::from([key(1)]), "still compared");
+        assert_eq!(ls.sites[&b].number(), 1);
+        // A head without any offer or comparison gets no entry.
+        assert!(!ls.sites.contains_key(&c));
+    }
+}

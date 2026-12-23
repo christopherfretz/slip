@@ -38,8 +38,9 @@
 use slip_digest::query::Keys;
 use slip_digest::spelling::{Requirement, definition_set_key, definition_set_key_after_move};
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::decl::{DeclKind, FriendTarget};
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::names::DeclNameKind;
 use slip_kiln::kiln::ast::written_refs::{
     QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, RefRole, RouteKind, WrittenRef,
     WrittenRefId,
@@ -656,11 +657,30 @@ fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
     Some(ExpectedBinding { key, requirement: Requirement::DefinitionCandidates })
 }
 
+/// Every spelling planned for a reference or offered to the judge passes
+/// here. A name that declares its entity unqualified has no replacement
+/// (WP-579). Kiln's verdict can still keep it as written.
 fn checked(ask: &Ask<'_>, candidate: JudgeSpelling) -> Result<JudgeSpelling, Why> {
-    if let Spelled::Replace(r) = &candidate.spelling {
-        writable(ask, r)?;
+    let Spelled::Replace(r) = &candidate.spelling else { return Ok(candidate) };
+    if let Some(reason) = head_refusal(ask.unit.ast(), ask.terminal) {
+        return Err(reason.into());
     }
+    writable(ask, r)?;
     Ok(candidate)
+}
+
+/// Why a name that declares its entity unqualified has no replacement: the
+/// reason a declarator or a tag is refused with elsewhere. A friend function
+/// defined where it is declared has a tag's role in Kiln's rows, and a tag's
+/// reason. `None` for every other name.
+fn head_refusal(ast: &Ast, id: WrittenRefId) -> Option<Reason> {
+    declares_unqualified(ast, id).then(|| {
+        if function_or_variable_declarator(ast, id) {
+            Reason::DeclaratorPlacementUnknown
+        } else {
+            Reason::TagDeclares
+        }
+    })
 }
 
 /// Whether `pieces` may be written over the claim site: the one check every
@@ -1047,6 +1067,78 @@ pub(super) fn function_or_variable_declarator(ast: &Ast, id: WrittenRefId) -> bo
         });
     }
     false
+}
+
+/// Whether the name at `id` declares its entity where it stands and is
+/// written unqualified (WP-579): the declarator-id, class-head-name or
+/// enum-head-name of a declaration in the entity's own namespace. Such a
+/// name has no qualifier form. Read from Kiln's records alone: the row's
+/// role and qualifier, and the declaration written there.
+///
+/// The declarator of a friend that is only declared names an entity of another
+/// scope, and a use (`class S *p;`) has no declaration of its own, so neither
+/// is one. A friend function defined where it is declared is one: its name
+/// must be unqualified ([class.friend]/6). A
+/// specialization written in another namespace than its template's (through
+/// a using-directive) finds the template by lookup, so its name can need a
+/// qualifier.
+pub(super) fn declares_unqualified(ast: &Ast, id: WrittenRefId) -> bool {
+    let refs = &ast.written_refs;
+    let row = refs.get(id);
+    if row.qualifier.link() != QualLink::None {
+        return false;
+    }
+    let Some(declared) = refs.declared(id) else {
+        return false;
+    };
+    match row.role {
+        RefRole::Redecl => true,
+        RefRole::Elaborated => {
+            ast.decls.get(declared).kind() != DeclKind::Friend || defines_friend(ast, declared)
+        }
+        RefRole::SpecTarget => {
+            let lexical = ast.decls.lexical_ctx(declared).map(|c| ast.enclosing_namespace(c));
+            row.entity.is_some_and(|t| lexical == Some(ast.enclosing_namespace(t)))
+        }
+        _ => false,
+    }
+}
+
+/// The names written unqualified in macro text by an entity's first
+/// declaration. Kiln gives such a name no row, so [`declares_unqualified`]
+/// never sees it, but it cannot take a qualifier either. Read from Kiln's
+/// declaration extents. A name in plain text is left out: it is a use for
+/// another reader only in a file read twice with an ambiguous statement
+/// (`T (x);`).
+pub(super) fn first_declarations(ast: &Ast) -> impl Iterator<Item = Span> + '_ {
+    ast.decl_extents.iter().filter_map(|(d, extent)| {
+        let node = ast.decls.get(d);
+        // A using-directive and `using enum` name another declaration, a
+        // specialization has a row at its template's name, and a friend and
+        // a template's pattern repeat the extent of the entity.
+        let declares = extent.name.lo.is_macro()
+            && !extent.qual.is_valid()
+            && node.name().kind() == DeclNameKind::Identifier
+            && !matches!(
+                node.kind(),
+                DeclKind::UsingDirective | DeclKind::UsingEnum | DeclKind::Friend
+            )
+            && ast.prev(d).is_none()
+            && ast.spec_info(d).is_none()
+            && ast.partial_spec_info(d).is_none()
+            && ast.described_template(d).is_none();
+        declares.then_some(extent.name)
+    })
+}
+
+/// Whether the `Friend` declaration `friend` holds the definition of the
+/// function or function template it befriends.
+fn defines_friend(ast: &Ast, friend: DeclId) -> bool {
+    let FriendTarget::Decl(target) = slip_kiln::written::friend_target(ast, friend) else {
+        return false;
+    };
+    let function = ast.template_info(target).and_then(|t| t.pattern).unwrap_or(target);
+    ast.definition(function) == Some(function)
 }
 
 /// Verifies that `target`'s projected namespace path in `session` matches
@@ -3352,5 +3444,235 @@ int cl::flag = 1;
             })
             .unwrap();
         res.unwrap();
+    }
+}
+
+/// The rows [`declares_unqualified`] reads. `@` stands before the name asked
+/// about and is not part of the source.
+#[cfg(test)]
+mod declaring_tests {
+    use super::*;
+    use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+    const TAG: Option<Reason> = Some(Reason::TagDeclares);
+    const DECLARATOR: Option<Reason> = Some(Reason::DeclaratorPlacementUnknown);
+
+    /// The role, whether the name is unqualified, whether a declaration is
+    /// written there, and the reason it takes no qualifier. `None` when the
+    /// name has no row.
+    fn row(marked: &str) -> Option<(RefRole, bool, bool, Option<Reason>)> {
+        let at = marked.find('@').unwrap();
+        let source = marked.replacen('@', "", 1);
+        assert!(!source.contains('@'), "{marked}");
+        let snippet =
+            Snippet { files: &[("m.cpp", &source)], main: "m.cpp", include: &[], std: "c++20" };
+        parse_with_tables(&snippet, &Extra::default(), |parsed| {
+            assert_eq!(parsed.errors, 0, "{marked}: {}", parsed.diagnostics);
+            let refs = &parsed.ast.written_refs;
+            let mut found = refs.iter().filter(|(_, r)| {
+                parsed
+                    .sm
+                    .offset_of(parsed.sm.spelling_loc(r.range.lo))
+                    .is_some_and(|(_, lo)| lo as usize == at)
+            });
+            let answer = found.next().map(|(id, r)| {
+                (
+                    r.role,
+                    r.qualifier.link() == QualLink::None,
+                    refs.declared(id).is_some(),
+                    head_refusal(parsed.ast, id),
+                )
+            });
+            assert!(found.next().is_none(), "{marked}");
+            answer
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_name_declares_its_entity_where_kiln_records_a_declaration() {
+        for source in [
+            "namespace n { class S; class @S { }; }",
+            "namespace n { struct S; struct [[nodiscard]] @S { }; }",
+            "namespace n { union U; union @U { int a; }; }",
+            "namespace n { enum E : int; enum @E : int { a }; }",
+            "namespace n { enum class E; enum class @E { a }; }",
+            "namespace n { template<class T> struct V; template<class T> struct @V { }; }",
+            "#define HEAD(x) class x\nnamespace n { class S; HEAD(@S) { }; }",
+        ] {
+            assert_eq!(row(source), Some((RefRole::Redecl, true, true, TAG)), "{source}");
+        }
+        for source in [
+            "namespace n { int f(); int @f() { return 1; } }",
+            "namespace n { extern int x; int @x = 1; }",
+            "namespace n { template<class T> int f(T); template<class T> int @f(T) { return 1; } }",
+        ] {
+            assert_eq!(row(source), Some((RefRole::Redecl, true, true, DECLARATOR)), "{source}");
+        }
+        for source in [
+            "namespace n { class S; class @S; }",
+            "namespace n { enum E : int; enum @E : int; }",
+            "namespace n { template<class T> struct V; template<class T> struct @V; }",
+        ] {
+            assert_eq!(row(source), Some((RefRole::Elaborated, true, true, TAG)), "{source}");
+        }
+        // A friend defined where it is declared.
+        for source in [
+            "namespace n { int f(); class K { friend int @f() { return 1; } }; }",
+            "namespace n { class K; int f(K); class K { friend inline int @f(K) { return 1; } }; }",
+            "namespace n { template<class T> int f(T); class K { template<class T> friend int @f(T) { return 1; } }; }",
+        ] {
+            assert_eq!(row(source), Some((RefRole::Elaborated, true, true, TAG)), "{source}");
+        }
+        for source in [
+            "namespace n { template<class T> struct V { }; template<> struct @V<int> { }; }",
+            "namespace n { template<class T> struct V { }; template<class T> struct @V<T *> { }; }",
+            "namespace n { template<class T> struct V { }; template struct @V<int>; }",
+        ] {
+            assert_eq!(row(source), Some((RefRole::SpecTarget, true, true, TAG)), "{source}");
+        }
+        for source in [
+            "namespace n { template<class T> int f(T) { return 1; } template<> int @f<int>(int) { return 2; } }",
+            "namespace n { template<class T> int v = 0; template<> int @v<int> = 1; }",
+        ] {
+            assert_eq!(
+                row(source),
+                Some((RefRole::SpecTarget, true, true, DECLARATOR)),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_which_can_need_a_qualifier_is_not_a_declaring_head() {
+        let no = |source, role, unqualified, declared| {
+            assert_eq!(row(source), Some((role, unqualified, declared, None)), "{source}");
+        };
+        // Uses.
+        no("namespace n { class S; class @S *p; }", RefRole::Type, true, false);
+        no("namespace n { class S; @S *p; }", RefRole::Type, true, false);
+        // A friend which is only declared belongs to another scope.
+        no(
+            "namespace n { class S; class K { friend class @S; }; }",
+            RefRole::Elaborated,
+            true,
+            true,
+        );
+        no(
+            "namespace n { int f(); class K { friend int @f(); }; }",
+            RefRole::Elaborated,
+            true,
+            true,
+        );
+        for source in [
+            "namespace n { template<class T> int f(T); class K { template<class T> friend int @f(T); }; }",
+            "namespace n { template<class T> struct V; class K { template<class T> friend struct @V; }; }",
+            // The definition stands elsewhere.
+            "namespace n { int f(); class K { friend int @f(); }; int f() { return 1; } }",
+            "namespace n { int f() { return 1; } class K { friend int @f(); }; }",
+        ] {
+            no(source, RefRole::Elaborated, true, true);
+        }
+        // A directive reaches a template of another namespace. Clang
+        // accepts all three without a qualifier.
+        for source in [
+            "namespace n { template<class T> struct V { }; } using namespace n; template<> struct @V<int> { };",
+            "namespace n { template<class T> struct V { }; } using namespace n; template<class T> struct @V<T *> { };",
+            "namespace n { template<class T> int v = 0; } using namespace n; template<> int @v<int> = 1;",
+        ] {
+            no(source, RefRole::SpecTarget, true, true);
+        }
+        // Kiln writes the same role for the name a guide declares and the
+        // name it returns, and records no declaration for either.
+        no(
+            "namespace n { template<class T> struct G { G(T); }; @G(int) -> G<long>; }",
+            RefRole::Template,
+            true,
+            false,
+        );
+        no(
+            "namespace n { template<class T> struct G { G(T); }; G(int) -> @G<long>; }",
+            RefRole::Template,
+            true,
+            false,
+        );
+    }
+
+    #[test]
+    fn a_qualified_head_keeps_its_forms() {
+        for (source, role) in [
+            ("namespace n { class S; } class n::@S { };", RefRole::Redecl),
+            ("namespace n { int f(); } int n::@f() { return 1; }", RefRole::Redecl),
+            (
+                "namespace n { template<class T> struct V { }; } template<> struct n::@V<int> { };",
+                RefRole::SpecTarget,
+            ),
+        ] {
+            assert_eq!(row(source), Some((role, false, true, None)), "{source}");
+        }
+    }
+
+    #[test]
+    fn a_first_declaration_has_no_row() {
+        for source in [
+            "class @S;",
+            "class @S { };",
+            "enum @E : int;",
+            "int @f();",
+            "namespace n { class S; } class @S { };",
+        ] {
+            assert_eq!(row(source), None, "{source}");
+        }
+    }
+
+    /// The bytes of each name [`first_declarations`] gives.
+    fn first(source: &str) -> Vec<String> {
+        let snippet =
+            Snippet { files: &[("m.cpp", source)], main: "m.cpp", include: &[], std: "c++23" };
+        parse_with_tables(&snippet, &Extra::default(), |parsed| {
+            assert_eq!(parsed.errors, 0, "{source}: {}", parsed.diagnostics);
+            let at = |loc| parsed.sm.offset_of(parsed.sm.spelling_loc(loc)).unwrap().1 as usize;
+            first_declarations(parsed.ast)
+                .map(|name| source[at(name.lo)..at(name.hi)].to_owned())
+                .collect()
+        })
+        .unwrap()
+    }
+
+    /// The name is `HEAD` in each program.
+    #[test]
+    fn a_first_declaration_in_macro_text_is_a_head() {
+        for source in [
+            "#define HEAD S\nnamespace n { class HEAD; }",
+            "#define HEAD S\nnamespace n { class HEAD { }; }",
+            "#define HEAD S\nnamespace n { enum class HEAD : int; }",
+            "#define HEAD S\nnamespace n { int HEAD() { return 1; } }",
+            "#define HEAD S\nnamespace n { int HEAD = 1; }",
+            "#define HEAD S\nnamespace n { template<class> struct HEAD { }; }",
+            "#define HEAD S\nnamespace n { template<class> int HEAD(); }",
+            "#define HEAD S\nnamespace n { template<class> concept HEAD = true; }",
+            "#define HEAD S\nnamespace n { using HEAD = int; }",
+            // The first declaration is the friend's.
+            "#define HEAD S\nnamespace n { class K { friend int HEAD(); }; }",
+            "#define DEF(x) int x()\nnamespace n { DEF(S); }",
+        ] {
+            assert_eq!(first(source), ["S"], "{source}");
+        }
+        for source in [
+            // Plain text.
+            "namespace n { int S(); }",
+            // Not the first: each has a row.
+            "#define HEAD S\nnamespace n { int S(); int HEAD(); }",
+            "#define HEAD S\nnamespace n { int S(); class K { friend int HEAD(); }; }",
+            "#define HEAD S\nnamespace n { template<class> struct S { }; template<> struct HEAD<int> { }; }",
+            "#define HEAD S\nnamespace n { template<class> struct S { }; template<class T> struct HEAD<T *> { }; }",
+            // Uses.
+            "#define HEAD S\nnamespace n { class S; HEAD *p; }",
+            "#define HEAD S\nnamespace S { } using namespace HEAD;",
+            "#define HEAD S\nnamespace n { enum class S { a }; } namespace m { using n::S; using enum HEAD; }",
+            "#define HEAD S\nnamespace n { class S; } using n::HEAD;",
+        ] {
+            assert_eq!(first(source), [""; 0], "{source}");
+        }
     }
 }

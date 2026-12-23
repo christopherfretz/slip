@@ -96,7 +96,9 @@ use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
 use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
 use crate::relocate::chains::{self, Link, Outcome, Step};
 use crate::relocate::fates::{self, Account, Block};
-use crate::relocate::harness::{LOOKUP_BLOCKER_NOTE, STRINGIZED_SPLIT_NOTE, lookup_blocker_id};
+use crate::relocate::harness::{
+    DECLARING_HEAD_NOTE, LOOKUP_BLOCKER_NOTE, STRINGIZED_SPLIT_NOTE, lookup_blocker_id,
+};
 use crate::relocate::holder;
 use crate::relocate::{FileCache, NsCache, namespace_scope_unit};
 
@@ -1020,7 +1022,17 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 && tier == Tier::File
                                 && row.head.is_none()
                                 && has_refused_openings;
-                            if lookup_deferred || declarator_deferred {
+                            // WP-579. The same wait for any other name that
+                            // declares its entity: an opening which is split
+                            // takes the earlier declaration along, and then
+                            // the name needs no edit.
+                            let tag_deferred =
+                                matches!(planned, Err(Why::Other(Reason::TagDeclares)))
+                                    && spell::declares_unqualified(ast, row.terminal)
+                                    && tier == Tier::File
+                                    && row.head.is_none()
+                                    && has_refused_openings;
+                            if lookup_deferred || declarator_deferred || tag_deferred {
                                 lookup_blockers.clone_from(&split_blockers);
                             }
                             // WP-513. Only a direct spelling has a lookup prediction
@@ -1617,6 +1629,26 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     };
     for (file, lo, hi, note) in notes {
         builder.push_note(file, lo, hi, note);
+    }
+    // WP-579. One site can be a declaring head here and a use in another
+    // reader: a macro body, a macro argument or a file read twice. Only this
+    // reader knows, whether or not it claims the site.
+    if builder.site_ladders {
+        for row in rows.iter().filter(|row| spell::declares_unqualified(ast, row.id)) {
+            let r = ast.written_refs.get(row.id);
+            if let Some((file, lo, hi)) = classifier.editable(row.id, r, &mut file_cache) {
+                let place = (file, u64::from(lo), u64::from(hi));
+                builder.push_place_note(place, DECLARING_HEAD_NOTE.to_vec(), files)?;
+            }
+        }
+        for name in spell::first_declarations(ast) {
+            if let Ok(at) = ranges::file_range_or_why_in(&unit.tokens(), name)
+                && file_cache.class(at.file) == FileClass::Owned
+            {
+                let place = (at.file, u64::from(at.lo), u64::from(at.hi));
+                builder.push_place_note(place, DECLARING_HEAD_NOTE.to_vec(), files)?;
+            }
+        }
     }
     for chain in row_chains {
         builder.record_chain(chain.at, chain.name, chain.links, files);
@@ -2274,7 +2306,7 @@ fn retry_split_lookup(
 
 fn lookup_blocker_note(why: Why, blockers: &[Digest], taken: bool) -> Option<Vec<u8>> {
     let deferrable = why.spell() == Some(SpellRejected::AdmitImageLookupFailed)
-        || why == Why::Other(Reason::DeclaratorPlacementUnknown);
+        || matches!(why, Why::Other(Reason::DeclaratorPlacementUnknown | Reason::TagDeclares));
     if !deferrable || taken || blockers.is_empty() {
         return None;
     }
@@ -3924,6 +3956,7 @@ mod tests {
             ),
             Some(format!("{LOOKUP_BLOCKER_NOTE}{blocker},{second}").into_bytes()),
         );
+        assert!(lookup_blocker_note(Reason::TagDeclares.into(), &[blocker], false).is_some());
         assert!(lookup_blocker_note(why, &[], false).is_none());
         assert!(lookup_blocker_note(why, &[blocker], true).is_none());
         assert!(lookup_blocker_note(Reason::CommentInName.into(), &[blocker], false).is_none());
