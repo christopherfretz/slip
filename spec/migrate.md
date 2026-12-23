@@ -3062,6 +3062,22 @@ or ordinary spelling refutation. The gate decides before and after verify. Every
 frozen (no main file) leaves no repair. The gate never publishes a reader it
 did not check, and one such reader does not withhold the rest.
 
+**The destination's openings (WP-660).** The declaration that the gate and the
+judges verify with, which `--declared` writes, lists the residents of `--to` as
+`existing`. An owned namespace of the destination that no resident keeps would
+be reported as `removed`: `namespace acme { }`, or one that holds only a
+C linkage function or `extern "C" { }`. So the run also lists openings in
+`Declared.existing_openings` (`verify.md` §2.1). The unruled pre-image maps
+form the owned lists (`model.md` §8.12) under the run's files. For each reader,
+every namespace at or below `--to` that has an owned opening in one of its
+lists, and that holds no listed entity in any of them, at any depth, gets one
+entry per file that opens it. Each entry says only that the opening was there.
+An opening in a read-only file is in no owned list and needs none. A reader
+whose lists are incomplete adds no entry, and the gate judges it as before.
+With several passes a pass lists the openings of its own input, and the
+combined declaration those of the run's input. To verify the image again from
+`--declared`, map the pre-image with `--owned` and the run's files.
+
 Each such round extends the round bound by one. Pins, freezes and bringer
 holders only grow, so the loop ends. When no repair is left, the run stops
 `verify_rejected` and withholds the whole edit set; this is the last resort. The round's

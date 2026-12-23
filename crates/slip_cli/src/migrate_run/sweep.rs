@@ -1436,7 +1436,7 @@ impl Projection {
             // declaration must agree that *all* keys stayed, including any
             // sharing the opening undone for a different, pinned subject.
             let created = self.trials.created(&set);
-            let declared = declare(applied, &created)?;
+            let declared = basis.declare(driver, declare(applied, &created)?)?;
             let declared_id =
                 basis.store.publish_declared(&declared.to_bytes()).map_err(problem)?;
             let round = if recheck {

@@ -195,7 +195,7 @@ impl Basis<'_> {
                 verdict: Verdict { no_pre_image, ..Verdict::default() },
             });
         }
-        let declared = make_declared()?;
+        let declared = self.declare(driver, make_declared()?)?;
         let declared_id =
             self.store.publish_declared(&declared.to_bytes()).map_err(store_failure)?;
         let round = driver.take_gate_round()?;

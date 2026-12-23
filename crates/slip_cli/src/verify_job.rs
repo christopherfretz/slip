@@ -812,6 +812,19 @@ fn namespace_rule_used(declared: &Declared, uses: &[Use]) -> bool {
     })
 }
 
+/// The owned lists of map shard `shard` (section 43), when they were formed
+/// under `files` (an `Ownership` blob) and are complete.
+pub(crate) fn complete_owned_lists(shard: &Shard, files: Digest) -> Option<&[Digest]> {
+    let owned = shard.owned_lists.as_ref().filter(|owned| owned.files == files)?;
+    let incomplete = shard.counters.iter().any(|c| {
+        (c.name == "map.owned.incomplete"
+            || c.name == "map.owned.unkeyed"
+            || c.name.starts_with("map.owned.cause."))
+            && c.value > 0
+    });
+    (!incomplete).then_some(owned.lists.as_slice())
+}
+
 /// Filters `declared_openings` (`Declared.existing_openings`) down to those
 /// `(key, file)` pairs for which this observer's pre-image map shard records
 /// an owned opening (`Space::opened == true` in an `OwnedList` blob of
@@ -842,23 +855,11 @@ pub(crate) fn active_existing_openings(
     let Some(files) = files else {
         return Ok(Vec::new());
     };
-    let Some(ol) = shard.owned_lists.as_ref() else {
+    let Some(lists) = complete_owned_lists(shard, content_digest(&files.to_bytes())) else {
         return Ok(Vec::new());
     };
-    if ol.files != content_digest(&files.to_bytes()) {
-        return Ok(Vec::new());
-    }
-    let incomplete = shard.counters.iter().any(|c| {
-        (c.name == "map.owned.incomplete"
-            || c.name == "map.owned.unkeyed"
-            || c.name.starts_with("map.owned.cause."))
-            && c.value > 0
-    });
-    if incomplete {
-        return Ok(Vec::new());
-    }
     let mut pre_openings: HashSet<(Digest, Vec<u8>)> = HashSet::new();
-    for list_id in &ol.lists {
+    for list_id in lists {
         let bytes = store
             .read_blob(list_id)
             .map_err(|e| format!("cannot read owned list {list_id}: {e}"))?

@@ -12,6 +12,7 @@ use slip_exec::store::{Object, Store};
 use slip_model::declared::Declared;
 use slip_model::edits::{Place, Reason};
 use slip_model::editset::{Cause, Edit, EditSet, SetState};
+use slip_model::migrate::MigrateRule;
 use slip_model::overlay::Overlay;
 use slip_model::transform::Transform;
 use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
@@ -25,6 +26,7 @@ use slip_verify::run::migration::{
 
 use super::judge_pairs;
 use super::judge_sites::{self, Choice, Offers, Site};
+use super::openings::Openings;
 use super::publication;
 use super::{
     HeadObligations, RetainedSpellings, UnitTrack, commands, head_obligations, kept_spellings,
@@ -45,6 +47,8 @@ pub(super) struct Driver {
     gate_rounds: u64,
     /// Readers whose pre-image map job published no shard, once it ran.
     pre_unpublished: Option<BTreeSet<Digest>>,
+    /// The destination's openings in the pre-images read so far (WP-660).
+    openings: Openings,
     pending_pairs: judge_pairs::Pairs,
 }
 
@@ -54,6 +58,7 @@ impl Default for Driver {
             next_round: FIRST_JUDGE_ROUND,
             gate_rounds: 0,
             pre_unpublished: None,
+            openings: Openings::default(),
             pending_pairs: BTreeMap::new(),
         }
     }
@@ -83,6 +88,12 @@ impl Driver {
         let rechecked = self.rechecked(report, tracks);
         repairs.limit_fallback(pass_number < budget && rechecked, committed, &self.pending_pairs);
         rechecked
+    }
+
+    /// `declared` for the input of the run: with the openings of the
+    /// destination that the readers' first pre-images have.
+    pub fn declare_input(&self, declared: Declared) -> Result<Declared> {
+        self.openings.declare(FIRST_JUDGE_ROUND, declared)
     }
 
     /// The next internal verify round of the publication gate. It shares
@@ -237,6 +248,9 @@ pub(super) struct Basis<'a> {
     pub withheld: &'a BTreeSet<Digest>,
     pub rollback: &'a super::rollback::Rollback,
     pub request: (Digest, &'a Transform),
+    pub rule: &'a MigrateRule,
+    /// The run's `Ownership` blob.
+    pub files: Digest,
     pub round: u64,
     pub args: &'a MigrateRunArgs,
     pub pass: Option<&'a super::passes::Base<'a>>,
@@ -343,7 +357,7 @@ impl Basis<'_> {
                 break;
             }
             if let Some(make) = make_declared.take() {
-                let decl = make()?;
+                let decl = self.declare(driver, make()?)?;
                 let id = self
                     .store
                     .publish_declared(&decl.to_bytes())
@@ -541,7 +555,7 @@ impl Basis<'_> {
             (declared, declared_id),
             image,
             self.selected,
-            self.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(self.round)),
+            self.pre_round(),
             true,
             evidence,
             self.pass.filter(|p| p.pass < self.args.passes).map(|p| p.rule),
@@ -599,6 +613,17 @@ impl Basis<'_> {
         Ok(())
     }
 
+    /// The round of the maps that are the pre-images of this basis.
+    fn pre_round(&self) -> u64 {
+        self.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(self.round))
+    }
+
+    /// `declared` with the openings of the destination that the pre-images of
+    /// this basis have. [`Basis::pre_image_gaps`] reads them.
+    pub(super) fn declare(&self, driver: &Driver, declared: Declared) -> Result<Declared> {
+        driver.openings.declare(self.pre_round(), declared)
+    }
+
     /// The readers verify cannot compare: their unruled pre-image map job
     /// published no shard (it failed, crashed or timed out), or its shard is
     /// not a usable pre-image of the round's basis ([`usable_pre_image`]).
@@ -622,7 +647,7 @@ impl Basis<'_> {
                 self.selected,
                 Phase::Map,
                 FIRST_JUDGE_ROUND,
-                &JobExtra::default(),
+                &JobExtra { files: Some(self.files), ..JobExtra::default() },
                 &worker,
                 &options,
                 &tokens,
@@ -653,11 +678,13 @@ impl Basis<'_> {
                     .transpose()
                     .map_err(|e| Failure::Input(format!("migration judge pre-image: {e}")))
             };
-            if !usable_pre_image(
-                read(self.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(self.round)))?
-                    .as_ref(),
-                read(self.round)?.as_ref(),
-            ) {
+            let pre = read(self.pre_round())?;
+            if usable_pre_image(pre.as_ref(), read(self.round)?.as_ref()) {
+                if let Some(pre) = &pre {
+                    let round = self.pre_round();
+                    driver.openings.read(self.store, self.rule, self.files, round, pre)?;
+                }
+            } else {
                 gaps.insert(observer.id);
             }
         }
@@ -1084,6 +1111,8 @@ mod tests {
             withheld: &BTreeSet::new(),
             rollback: &super::super::rollback::Rollback::default(),
             request: (ordinary.transform, &transform),
+            rule: &MigrateRule::parse("legacy", "acme").unwrap(),
+            files: Digest([0; 32]),
             round: ordinary.round,
             args: &args,
             ordinary: &ordinary,

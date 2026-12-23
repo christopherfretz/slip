@@ -1376,7 +1376,8 @@ moves a key away from the pre-image's (a finding):
   aborts, its cause feeds `stays_cause` and `holds0_cause` (failing
   closed, WP-144 MF1). **`slip declare` writes `existing_openings` only
   from `enumerate`** (`slip declare` rejects hand-written
-  `existing_opening` / `existing_openings` lines); **any value in a
+  `existing_opening` / `existing_openings` lines), and `migrate run` from the
+  owned lists of its pre-image maps (`migrate.md` §8, WP-660); **any value in a
   `DECL` v6 container is sound (inert or fail-closed)** because the
   verify job intersects `existing_openings` with each observer's own
   pre-image owned openings and entries are strictly presence-only.

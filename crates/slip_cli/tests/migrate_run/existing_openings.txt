@@ -1,0 +1,193 @@
+Programs whose destination namespace is already opened before the move
+(docs/wp/WP-660.md). All of them move and return 7 after it. A program begins
+with `//== <name> <oldest standard> <openings>`: the openings that the run's
+declaration takes from it, `<file>` or `<namespace below acme>@<file>`, `-` for
+none. `//stay` lines go to the policy, `//-- <file>` begins another file, and a
+file `../<name>` is outside the owned tree and read-only. Files are named
+`<program>_<file>`, the first one `<program>.cpp`.
+
+//== empty c++17 empty.cpp
+namespace acme { }
+namespace legacy { struct Empty { int v = 7; }; }
+int main() { return legacy::Empty{}.v; }
+
+//== pair_first c++20 pair_first.cpp
+//stay legacy::pf_stays
+namespace acme { }
+struct Pf {};
+namespace pf { template <class T> bool operator==(const T &, const T &) { return false; } }
+namespace legacy { bool operator==(const Pf &, const Pf &) { return true; } int pf_stays(); }
+using namespace pf;
+using namespace legacy;
+struct PfL { Pf e; bool operator==(const PfL &) const = default; };
+int main() { return PfL{} == PfL{} ? 7 : 50; }
+
+//== pair_last c++20 pair_last.cpp
+//stay legacy::pl_stays
+struct Pl {};
+namespace pl { template <class T> bool operator==(const T &, const T &) { return false; } }
+namespace legacy { bool operator==(const Pl &, const Pl &) { return true; } int pl_stays(); }
+using namespace pl;
+using namespace legacy;
+struct PlL { Pl e; bool operator==(const PlL &) const = default; };
+int main() { return PlL{} == PlL{} ? 7 : 50; }
+namespace acme { }
+
+//== pair_function c++20 pair_function.cpp
+//stay legacy::pg_stays
+namespace acme { }
+struct Pg {};
+namespace pg { template <class T> bool operator==(const T &, const T &) { return false; }
+template <class T> int pg_f(const T &) { return 50; } }
+namespace legacy { bool operator==(const Pg &, const Pg &) { return true; }
+int pg_f(const Pg &) { return 7; } int pg_stays(); }
+using namespace pg;
+using namespace legacy;
+struct PgL { Pg e; bool operator==(const PgL &) const = default; };
+int main() { return PgL{} == PgL{} ? 7 : 50; }
+
+//== beside_dependency c++17 beside_dependency.cpp
+#include "../beside_dependency_acme.h"
+namespace acme { }
+namespace legacy { struct BesideDependency { int v = 7; }; }
+int main() { return legacy::BesideDependency{}.v; }
+//-- ../acme.h
+#pragma once
+namespace acme { struct OfDependency { int r = 7; }; }
+
+//== twice_and_entity c++17 -
+namespace acme { class Declared; }
+namespace acme { }
+namespace legacy { struct Twice { int v = 7; }; }
+int main() { return legacy::Twice{}.v; }
+
+//== source_empty c++17 -
+namespace legacy { }
+namespace legacy { struct SourceEmpty { int v = 7; }; }
+int main() { return legacy::SourceEmpty{}.v; }
+
+//== header c++17 header_f.h
+#include "header_f.h"
+int header_b();
+int main() { return legacy::Header{}.v == 7 ? header_b() : 50; }
+//-- f.h
+#pragma once
+namespace acme { }
+namespace legacy { struct Header { int v = 7; }; }
+//-- b.cpp
+#include "header_f.h"
+int header_b() { return legacy::Header{}.v; }
+
+//== macro c++17 macro.cpp
+#define ACME_BEGIN namespace acme {
+ACME_BEGIN }
+namespace legacy { struct Macro { int v = 7; }; }
+int main() { return legacy::Macro{}.v; }
+
+//== nested c++17 nested.cpp n@nested.cpp
+namespace acme { namespace n { } }
+namespace legacy { namespace n { struct Nested { int v = 7; }; } }
+int main() { return legacy::n::Nested{}.v; }
+
+//== one_reader c++17 one_reader.cpp
+namespace acme { }
+#include "one_reader_f.h"
+int one_reader_b();
+int main() { return legacy::OneReader{}.v == 7 ? one_reader_b() : 50; }
+//-- f.h
+#pragma once
+namespace legacy { struct OneReader { int v = 7; }; }
+//-- b.cpp
+#include "one_reader_f.h"
+int one_reader_b() { return legacy::OneReader{}.v; }
+
+//== other_reader_entity c++17 -
+#include "other_reader_entity_f.h"
+int other_reader_entity_b();
+int main() { return legacy::OtherReader{}.v == 7 ? other_reader_entity_b() : 50; }
+//-- f.h
+#pragma once
+namespace legacy { struct OtherReader { int v = 7; }; }
+//-- b.cpp
+namespace acme { }
+#include "other_reader_entity_f.h"
+namespace acme { struct OfReader { int r = 7; }; }
+int other_reader_entity_b() { return legacy::OtherReader{}.v == 7 ? acme::OfReader{}.r : 50; }
+
+//== other_inline c++17 other_inline.cpp
+namespace acme { }
+namespace legacy { struct OtherInline { int v = 7; }; }
+inline namespace zz { }
+int main() { return legacy::OtherInline{}.v; }
+
+//== c_linkage c++17 c_linkage.cpp
+namespace acme { extern "C" int c_linkage_function(); }
+namespace legacy { struct CLinkage { int v = 7; }; }
+int main() { return legacy::CLinkage{}.v; }
+
+//== c_linkage_block c++17 c_linkage_block.cpp
+namespace acme { extern "C" { } }
+namespace legacy { struct CLinkageBlock { int v = 7; }; }
+int main() { return legacy::CLinkageBlock{}.v; }
+
+//== inline_child c++17 inline_child.cpp v1@inline_child.cpp
+namespace acme { inline namespace v1 { } }
+namespace legacy { struct InlineChild { int v = 7; }; }
+int main() { return legacy::InlineChild{}.v; }
+
+//== two_destinations_deep c++17 n@two_destinations_deep.cpp
+namespace acme { namespace n { } struct BesideDeep { int r; }; }
+namespace acme { namespace n { } }
+namespace legacy { namespace n { struct Deep { int v = 7; }; } }
+int main() { return legacy::n::Deep{}.v; }
+
+//== child_of_an_entity c++17 x@child_of_an_entity.cpp
+namespace acme { namespace x { } struct Beside { int r; }; }
+namespace legacy { struct ChildOfAnEntity { int v = 7; }; }
+int main() { return legacy::ChildOfAnEntity{}.v; }
+
+//== entity_of_a_child c++17 -
+namespace acme { namespace y { struct InChild { int r; }; } }
+namespace legacy { struct EntityOfAChild { int v = 7; }; }
+int main() { return legacy::EntityOfAChild{}.v; }
+
+//== local_entity c++17 -
+namespace acme { static int local_entity_k = 0; }
+namespace legacy { struct LocalEntity { int v = 7; }; }
+int main() { return legacy::LocalEntity{}.v + acme::local_entity_k; }
+
+//== mixed_readers c++17 mixed_readers_o.h
+#include "mixed_readers_f.h"
+int mixed_readers_b(); int mixed_readers_c();
+int main() { return legacy::Mixed{}.v == 7 && mixed_readers_c() == 7 ? mixed_readers_b() : 50; }
+//-- f.h
+#pragma once
+#include "mixed_readers_o.h"
+namespace legacy { struct Mixed { int v = 7; }; }
+//-- o.h
+#pragma once
+namespace acme { }
+//-- b.cpp
+#include "mixed_readers_f.h"
+int mixed_readers_b() { return legacy::Mixed{}.v; }
+//-- c.cpp
+#include "mixed_readers_f.h"
+namespace acme { struct OfOne { int r = 7; }; }
+int mixed_readers_c() { return acme::OfOne{}.r; }
+
+//== read_only c++17 -
+#include "../read_only_acme.h"
+namespace legacy { struct ReadOnly { int v = 7; }; }
+int main() { return legacy::ReadOnly{}.v; }
+//-- ../acme.h
+#pragma once
+namespace acme { }
+
+//== read_only_macro c++17 -
+#include "../read_only_macro_acme.h"
+ACME_OPEN }
+namespace legacy { struct ReadOnlyMacro { int v = 7; }; }
+int main() { return legacy::ReadOnlyMacro{}.v; }
+//-- ../acme.h
+#pragma once
+#define ACME_OPEN namespace acme {

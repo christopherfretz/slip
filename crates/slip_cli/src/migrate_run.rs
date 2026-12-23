@@ -73,6 +73,7 @@ mod issues;
 mod judge;
 mod judge_pairs;
 pub(crate) mod judge_sites;
+mod openings;
 mod passes;
 pub(crate) mod pending;
 pub(crate) mod placement;
@@ -1079,6 +1080,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 withheld: &withheld,
                 rollback: &rollback,
                 request: (transform_id, &transform),
+                rule: &rule,
+                files: files_id,
                 round,
                 args: a,
                 ordinary: &first,
@@ -1191,7 +1194,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                                 &stays.difference(&units).copied().collect(),
                                 &creations.keys(),
                             )?;
-                            Ok((creations, declared))
+                            Ok((creations, judge_driver.declare_input(declared)?))
                         });
                     let Some((creations, declared)) =
                         passes::reconcile(pass, prospective, &mut result.stop)?
@@ -1453,6 +1456,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 withheld: &withheld,
                 rollback: &rollback,
                 request: (transform_id, &transform),
+                rule: &rule,
+                files: files_id,
                 round,
                 args: a,
                 ordinary: &edit_set,
@@ -1706,6 +1711,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 withheld: &withheld,
                 rollback: &rollback,
                 request: (transform_id, &transform),
+                rule: &rule,
+                files: files_id,
                 round,
                 args: a,
                 ordinary: &edit_set,
@@ -1992,6 +1999,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             selection: &sel_indices,
             withheld: &BTreeSet::new(),
             request: (transform_id, &transform),
+            rule: &rule,
+            files: files_id,
             round: frames.len() as u64,
             args: a,
             ordinary: &current.flat,
@@ -2125,6 +2134,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         &sweep_pins,
                         &sweep_created,
                     )
+                    .and_then(|decl| judge_driver.declare_input(decl))
                     .map(|decl| (path, decl))
                 })
                 .transpose()?;

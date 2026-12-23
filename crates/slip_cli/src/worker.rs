@@ -1474,21 +1474,9 @@ fn map_shard_migrate_plan(
             read = post::reads(unit);
         }
         if mp.pre {
-            let rules = RuleTable::empty();
-            let options = Options {
-                rules: &rules,
-                read_only: slip_digest::ReadOnly::EVERY_FILE,
-                existing: &[],
-                existing_local: &[],
-                existing_openings: &[],
-                tokens: &[],
-                detail: Detail::None,
-                names: false,
-                rule_use: false,
-                reach_net: false,
-                owned_lists: false,
-            };
-            pre = map_unit(unit, &options, &identity);
+            // With the owned lists, like the judge's own pre-image maps: the
+            // declaration takes the destination's openings from them (WP-660).
+            pre = map_unit_owned(unit, ownership, &identity);
         }
         let places = unit.lookups().map(|l| {
             (crate::negatives::places(directory, l), crate::negatives::found_places(directory, l))
@@ -1554,6 +1542,16 @@ fn map_shard_migrate_plan(
         let mut plain = shard.clone();
         plain.round = crate::migrate_run::pre_lane(round);
         plain.counters.extend(counters(&output));
+        let (section, owned_counters) = publish_owned_lists(
+            store,
+            files_id,
+            &output.owned_lists,
+            output.owned_unkeyed,
+            &output.owned_causes,
+            published,
+        )?;
+        plain.counters.extend(owned_counters);
+        plain.owned_lists = Some(section);
         plain.counters.sort_by(|a, b| a.name.cmp(&b.name));
         plain.digests = Some(output.digests);
         plain.names = Some(slip_model::names::Names {
