@@ -621,11 +621,14 @@ fn what_counts(t: &mut String) {
          clang runs `double d = __builtin_sqrt(2.0);`. g++ and clang ran nothing at start-up for\n\
          the constants of templates that we checked in LLVM. Slip is to get a more exact fact,\n\
          and the number of such units is expected to fall.\n\n\
-         With GCC the count is known to be too low for three kinds of code, and this report\n\
+         With GCC the count is known to be too low for four kinds of code, and this report\n\
          does not see them:\n\
          - a member of an ordinary class with its value in the class, as `struct S {{ F f = 1; }};`.\n\
            GCC makes the variables of templates that this value needs also if no constructor of\n\
            the class uses it, and starts them;\n\
+         - a default argument of a function outside every template that makes an object or calls a\n\
+           template, as `void h(F f = F(1));` or `void h(int a = g<int>());`. GCC makes and starts\n\
+           the variables of templates that this needs also if no call takes the argument;\n\
          - `template struct X<int>;` before the definition of a member of `X`. GCC makes the\n\
            member there, and starts it;\n\
          - a `const` integral member with its value in the class of a template, if GCC does not\n\

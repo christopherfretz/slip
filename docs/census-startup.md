@@ -17,6 +17,9 @@ KILN_DEFAULT_GCC=/path/to/g++ cargo build --release -p slip_cli --bin slip
   If entries were LEFT OUT or units FAILED, use a copy of the database: remove a wrapper before the compiler and an
   option in the table as `unsupported_flag`. For `[-Werror...]` add `-Wno-error` last, and `-Wno-error=x` for a
   `-Werror=x` in the command. Not `-w`: it can change what the front end finds constant.
+- With GCC the count is known to be too low for four kinds of code, which `summary.txt` lists. One is a default
+  argument, as `void h(F f = F(1));` or `void h(int a = g<int>());`: g++ starts what it needs also if no call takes the
+  argument.
 - It writes only to `--out`. The same command again goes on after an interrupt and tries FAILED units again. After a
   change of the files give a new `--out`. `-j N` units at once (default: the cores), fewer under a job server
   `--jobserver-auth=fifo:<path>`. A unit took 4 s of a core and 130 MiB, at most 360 MiB (300 units of LLVM and clang).

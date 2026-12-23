@@ -189,8 +189,10 @@ fn it_counts_the_units_that_the_rule_would_refuse() {
             "floating arithmetic whose result is not finite, as `1.0 / 0.0`",
             "NOT shown to be harmless",
             "depends on a constant that the file defines only later",
-            "With GCC the count is known to be too low for three kinds of code",
+            "With GCC the count is known to be too low for four kinds of code",
             "as `struct S { F f = 1; };`",
+            "as `void h(F f = F(1));` or `void h(int a = g<int>());`",
+            "also if no call takes the argument",
             "`template struct X<int>;` before the definition of a member of `X`",
             "a `const` integral member with its value in the class of a template",
             "`const std::string_view names[] = {\"a\", \"b\"};`",
@@ -241,6 +243,13 @@ fn a_function_that_runs_by_itself_and_an_undeclared_constant_count() {
          struct F{ int* p; template<class T> F(T): p(&C<T>::m){} }; struct S{ F x=1; };\n"
         .to_owned();
     let used = format!("{unused}S s(){{ return {{}}; }}\n");
+    // Known to be too low with GCC: g++ 13 and 14 start `C<int>::m` in both,
+    // clang++ 19 only where a call takes the argument.
+    let no_call = "int f(); int a=f(); template<class T> struct C{ static int m; }; \
+         template<class T> int C<T>::m=f(); template<class T> int g(){ return C<T>::m; } \
+         void h(int a=g<int>());\n"
+        .to_owned();
+    let call = format!("{no_call}void k(){{ h(); }}\n");
     // Known to be too low with GCC: g++ 13 and 14 start `C<int>::m` at the
     // explicit instantiation, clang++ 19 does not.
     let defined_later = class("static int m; }; template struct C<int>;")
@@ -263,6 +272,8 @@ fn a_function_that_runs_by_itself_and_an_undeclared_constant_count() {
             (&inside, [0, 0]),
             (&unused, [0, 0]),
             (&used, [1, 0]),
+            (&no_call, [0, 0]),
+            (&call, [1, 0]),
             (&defined_later, [0, 0]),
             (&table, [0, 1]),
             (&fixed_table, [0, 0]),

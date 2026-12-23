@@ -850,6 +850,64 @@ fn a_constant_in_the_class_that_gxx_runs_is_missed() {
     beside(&STANDARDS, &format!("{turns}{class}"), 0);
 }
 
+/// `argument` as the default argument of a function outside every template,
+/// beside an instantiated `Y<int>::m` that starts: whether `X<int>::m` counts.
+#[track_caller]
+fn default_argument(function: &str, counts: bool) {
+    let text = format!(
+        "int f(); template<class T> struct X{{ static int m; }}; template<class T> int X<T>::m=f(); \
+         template<class T> int g(){{ return X<T>::m; }} \
+         struct G{{ int v; template<class T> G(T a): v(a+X<T>::m){{}} }}; \
+         template<class T> struct Y{{ static int m; }}; template<class T> int Y<T>::m=f(); \
+         int u(){{ return Y<int>::m; }} {function}"
+    );
+    let names: &[&str] = if counts { &["X<int>::m", "Y<int>::m"] } else { &["Y<int>::m"] };
+    starts(&text, names, 0);
+    for standard in STANDARDS {
+        let read = read_with(&text, standard, true).unwrap();
+        assert_eq!(why(&read, &read), counts.then_some(Why::OrderSensitive), "{text}");
+    }
+}
+
+/// Known to be too low with GCC: no call takes the default argument, and g++
+/// 13 and 14 instantiate and start `X<int>::m` all the same. clang++ 19 does
+/// not.
+#[test]
+fn a_default_argument_that_no_call_takes_is_missed_with_gcc() {
+    for function in [
+        "void h(G a=G(1));",
+        "void h(int a=g<int>());",
+        "struct S{ void h(G a=G(1)); };",
+        "struct S{ S(int a=g<int>()); };",
+    ] {
+        default_argument(function, false);
+    }
+}
+
+/// g++ 13 and 14 start `X<int>::m` here too, and clang++ 19 does not: with
+/// clang the count is too high.
+#[test]
+fn a_variable_that_a_default_argument_names_itself_counts() {
+    default_argument("void h(int* a=&X<int>::m);", true);
+    default_argument("void h(int a=X<int>::m);", true);
+}
+
+/// The controls. No compiler starts `X<int>::m` for the first four: a
+/// conversion, and an argument in a template. All three do if a call takes it.
+#[test]
+fn a_default_argument_counts_where_every_compiler_instantiates_it() {
+    for function in [
+        "void h(G a=1);",
+        "void h(G a={1});",
+        "template<class T> void h(int a=g<int>());",
+        "template<class T> struct S{ void h(int a=g<int>()); }; S<int>* s;",
+    ] {
+        default_argument(function, false);
+    }
+    default_argument("void h(int a=g<int>()); void k(){ h(); }", true);
+    default_argument("void h(G a=G(1)); void k(){ h(); }", true);
+}
+
 /// The price: the same without a compiler that runs it. A `constexpr` or a
 /// `constinit` on any declaration ends it.
 #[test]
