@@ -8,7 +8,7 @@ use slip_model::spellings::Spellings;
 use slip_model::{DiagnosticPoint, Digest, MigrationDiagnostic, Shard, Status};
 
 use super::acceptance::{ObserverAcceptance, Reason, Tier};
-use super::{OverlayRun, Report, RunVerdict, State, bytes, digest, obj, uv};
+use super::{OverlayRun, Report, RunVerdict, State, bytes, digest, kind_index, kind_name, obj, uv};
 
 /// The canonical file, its pre-image content, and the half-open byte range.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -415,9 +415,7 @@ impl MigrationReport {
 pub struct DefiniteRejections {
     /// Readers whose post-image did not parse, or with a definite finding
     /// (`super::Definite`, WP-609) other than a dropped nomination Kiln
-    /// clears; or with an `indeterminate` unit that no tier waived, when
-    /// their image is not the pre-image. Derived indeterminate findings and
-    /// changed lookup records are evidence, not a rejection.
+    /// clears. An indeterminate finding is evidence, not a rejection.
     pub rejected: BTreeSet<Digest>,
     /// Readers whose only definite findings are dropped nominations Kiln
     /// clears (WP-255): a directive whose post-image reading names a part of
@@ -431,13 +429,37 @@ pub struct DefiniteRejections {
     pub nomination_only: BTreeSet<Digest>,
 }
 
+/// The cause of an indeterminate finding whose shard names none.
+pub(super) const NO_CAUSE: &str = "not recorded";
+
+/// What a report says of a reader that verify did not accept (WP-609).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReaderFindings {
+    /// Its findings by kind, listed or not; no kind without one.
+    pub kinds: BTreeMap<&'static str, u64>,
+    /// Its listed indeterminate findings by cause.
+    pub causes: BTreeMap<String, u64>,
+}
+
 impl Report {
+    /// The findings of each reader that is not accepted by itself.
+    pub fn migration_reader_findings(&self) -> BTreeMap<Digest, ReaderFindings> {
+        self.not_verified
+            .values()
+            .map(|entry| {
+                let kinds = super::BY_KIND
+                    .iter()
+                    .map(|&(kind, _)| (kind_name(kind), entry.kinds[kind_index(kind)]))
+                    .filter(|&(_, n)| n > 0)
+                    .collect();
+                (entry.observer, ReaderFindings { kinds, causes: entry.causes.clone() })
+            })
+            .collect()
+    }
+
     /// Definite rejections, outside the outcome tier (WP-250).
     pub fn migration_definite_rejections(&self) -> DefiniteRejections {
         let outcome = self.outcome_observers();
-        // An image equal to the pre-image changed nothing the digest does
-        // not cover. Every frozen reader ends here.
-        let base = self.migration_base_readers();
         let mut out = DefiniteRejections::default();
         for (position, entry) in &self.not_verified {
             if outcome.contains_key(position) {
@@ -447,10 +469,7 @@ impl Report {
                 State::NotParsed => {
                     out.rejected.insert(entry.observer);
                 }
-                State::Mismatch
-                    if entry.definite > entry.nominations_clear
-                        || entry.unknown > 0 && !base.contains(&entry.observer) =>
-                {
+                State::Mismatch if entry.definite > entry.nominations_clear => {
                     out.rejected.insert(entry.observer);
                 }
                 State::Mismatch if entry.definite > 0 => {

@@ -196,10 +196,8 @@ fn unit_flags(u: &Written) -> u64 {
     match u.kind {
         KeyKind::Operands => flags | Unit::OPERAND,
         KeyKind::Substitution if u.substitution().is_some_and(|s| s.attempt) => {
-            flags | Unit::SUBSTITUTION | Unit::SUBSTITUTION_ATTEMPT
+            flags | Unit::SUBSTITUTION_ATTEMPT
         }
-        // The gate reads a changed one as evidence (`migrate.md` §8, WP-609).
-        KeyKind::Substitution => flags | Unit::SUBSTITUTION,
         _ => flags,
     }
 }

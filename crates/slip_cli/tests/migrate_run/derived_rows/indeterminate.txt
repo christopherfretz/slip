@@ -1,7 +1,9 @@
-The digest does not cover the entity that changes (`~L() = default` in a
-local class, a closure in a type, an enumerator, an alignment or a template, an
-array of variable length): its row is `indeterminate`, not `changed`, and
-rejects.
+A changed row beside an `indeterminate` one, in programs whose digest does not
+cover everything (`~L() = default` in a local class, a closure in a type, an
+enumerator, an alignment or a template). The changed row rejects.
+//== control_indeterminate c++20 7 7
+namespace llvm::sys { namespace control_indeterminate { inline int f() { return 7; } } }
+int main() { return llvm::sys::control_indeterminate::f(); }
 //== ind_w_d_tmpl c++17 7 -
 namespace tt {
 template<class T> T&& declval();
@@ -33,63 +35,6 @@ template<class T, class = decltype(f(tt::declval<const T&>()))> int k(const T&, 
 template<class T> int k(const T&, long) { return 7; }
 template<class T> int h(T x) { int n = 1; int a[n]; a[0] = 0; return a[0] + k(x, 0); }
 int g() { return h(llvm::msys::ind_wa_d_tmpl::E{}); }
-int main() { return g(); }
-//== gain_outside c++20 7 -
-namespace llvm { namespace msys { namespace gain_outside { struct E { int v; }; template<class T> inline bool operator==(const T&, const T&) { return true; } } } namespace sys { namespace gain_outside { inline bool operator==(const msys::gain_outside::E&, const msys::gain_outside::E&) { return false; } } } }
-struct L { llvm::msys::gain_outside::E e; bool operator==(const L&) const; };
-inline bool L::operator==(const L&) const = default;
-int g() { return L{} == L{} ? 7 : 50; }
-int main() { return g(); }
-//== vla c++17 7 -
-namespace llvm { namespace msys { namespace vla { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace vla { inline int f(const msys::vla::E&) { return 50; } } } }
-int g() { int n = 1; int a[n]; a[0] = 0; return a[0] + f(llvm::msys::vla::E{}); }
-int main() { return g(); }
-//== vla_param c++17 7 -
-namespace llvm { namespace msys { namespace vla_param { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace vla_param { inline int f(const msys::vla_param::E&) { return 50; } } } }
-inline int k(int n, int a[n]) { return a[0] + f(llvm::msys::vla_param::E{}); }
-int g() { int z[1] = {0}; return k(1, z); }
-int main() { return g(); }
-//== ind_call_17 c++17 7 -
-namespace llvm::msys { namespace ind_call_17 { struct E { }; template<class T> char f(const T &, ...); template<class T> int k(const T &, ...) { return 50; } } }
-namespace llvm::sys { namespace ind_call_17 { int f(const llvm::msys::ind_call_17::E &, int); inline int k(const llvm::msys::ind_call_17::E &, int) { return 7; } inline int other() { return 1; } } }
-using E = llvm::msys::ind_call_17::E;
-struct Z { int k = 0; ~Z() { } };
-int g() { struct L { Z z; ~L() = default; }; return k(E{}, 0) == 50 ? 7 : 50; }
-int main() { return g(); }
-//== ind_call_20 c++20 7 -
-namespace llvm::msys { namespace ind_call_20 { struct E { }; template<class T> char f(const T &, ...); template<class T> int k(const T &, ...) { return 50; } } }
-namespace llvm::sys { namespace ind_call_20 { int f(const llvm::msys::ind_call_20::E &, int); inline int k(const llvm::msys::ind_call_20::E &, int) { return 7; } inline int other() { return 1; } } }
-using E = llvm::msys::ind_call_20::E;
-struct Z { int k = 0; ~Z() { } };
-int g() { struct L { Z z; ~L() = default; }; return k(E{}, 0) == 50 ? 7 : 50; }
-int main() { return g(); }
-//== ind_call_23 c++23 7 -
-namespace llvm::msys { namespace ind_call_23 { struct E { }; template<class T> char f(const T &, ...); template<class T> int k(const T &, ...) { return 50; } } }
-namespace llvm::sys { namespace ind_call_23 { int f(const llvm::msys::ind_call_23::E &, int); inline int k(const llvm::msys::ind_call_23::E &, int) { return 7; } inline int other() { return 1; } } }
-using E = llvm::msys::ind_call_23::E;
-struct Z { int k = 0; ~Z() { } };
-int g() { struct L { Z z; ~L() = default; }; return k(E{}, 0) == 50 ? 7 : 50; }
-int main() { return g(); }
-//== ind_dtor_17 c++17 7 -
-namespace llvm::msys { namespace ind_dtor_17 { struct E { }; template<class T> char f(const T &, ...); template<class T> int k(const T &, ...) { return 50; } } }
-namespace llvm::sys { namespace ind_dtor_17 { int f(const llvm::msys::ind_dtor_17::E &, int); inline int k(const llvm::msys::ind_dtor_17::E &, int) { return 7; } inline int other() { return 1; } } }
-using E = llvm::msys::ind_dtor_17::E;
-struct Z { int k = 0; ~Z() { } };
-int g() { struct L { Z z; ~L() = default; }; return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }
-int main() { return g(); }
-//== ind_dtor_20 c++20 7 -
-namespace llvm::msys { namespace ind_dtor_20 { struct E { }; template<class T> char f(const T &, ...); template<class T> int k(const T &, ...) { return 50; } } }
-namespace llvm::sys { namespace ind_dtor_20 { int f(const llvm::msys::ind_dtor_20::E &, int); inline int k(const llvm::msys::ind_dtor_20::E &, int) { return 7; } inline int other() { return 1; } } }
-using E = llvm::msys::ind_dtor_20::E;
-struct Z { int k = 0; ~Z() { } };
-int g() { struct L { Z z; ~L() = default; }; return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }
-int main() { return g(); }
-//== ind_dtor_23 c++23 7 -
-namespace llvm::msys { namespace ind_dtor_23 { struct E { }; template<class T> char f(const T &, ...); template<class T> int k(const T &, ...) { return 50; } } }
-namespace llvm::sys { namespace ind_dtor_23 { int f(const llvm::msys::ind_dtor_23::E &, int); inline int k(const llvm::msys::ind_dtor_23::E &, int) { return 7; } inline int other() { return 1; } } }
-using E = llvm::msys::ind_dtor_23::E;
-struct Z { int k = 0; ~Z() { } };
-int g() { struct L { Z z; ~L() = default; }; return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }
 int main() { return g(); }
 //== pre_dtor c++17 7 -
 namespace llvm::msys { namespace pre_dtor { struct E { }; struct B { }; template<class T> char f(const T&, ...); } }
@@ -199,15 +144,6 @@ template<class T> auto mk() { struct L { Z z; ~L() = default; }; struct O { K<T,
 template<class T> struct St { static inline decltype(mk<T>()) o; };
 int g() { (void)&St<E>::o; return 50; }
 int main() { return g(); }
-//== ftmpl_req c++20 7 -
-namespace llvm::msys { namespace ftmpl_req { struct E { }; template<class T> char f(const T&, ...); } }
-namespace llvm::sys { namespace ftmpl_req { int f(const msys::ftmpl_req::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::ftmpl_req::E;
-struct M0 { int v; constexpr M0() : v(7) { } };
-template<class T> int w() requires ([] { return sizeof(f(T{}, 0)) == 1 ? 7 : 50; }() == 7) { return 7; }
-template<class T> int w() { return 50; }
-int g() { return w<E>(); }
-int main() { return g(); }
 //== fdef c++20 7 -
 namespace llvm::msys { namespace fdef { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace fdef { int f(const msys::fdef::E&, int); inline int other() { return 1; } } }
@@ -216,14 +152,6 @@ struct M0 { int v; constexpr M0() : v(7) { } };
 template<class T> int w(T, int x = [] { return sizeof(f(T{}, 0)) == 1 ? 7 : 50; }()) { return x; }
 int g() { return w(E{}); }
 int main() { return g(); }
-//== c_deftype c++20 7 -
-namespace llvm::msys { namespace c_deftype { struct E { }; template<class T> char f(const T&, ...); } }
-namespace llvm::sys { namespace c_deftype { int f(const msys::c_deftype::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::c_deftype::E;
-struct M0 { int v; constexpr M0() : v(7) { } };
-template<class T, class F = decltype([](int) { return sizeof(f(T{}, 0)) == 1 ? 7 : 50; })> struct D { static int v() { return F{}(0); } };
-int g() { return D<E>::v(); }
-int main() { return g(); }
 //== c_defval c++20 7 -
 namespace llvm::msys { namespace c_defval { struct E { }; template<class T> char f(const T&, ...); } }
 namespace llvm::sys { namespace c_defval { int f(const msys::c_defval::E&, int); inline int other() { return 1; } } }
@@ -231,78 +159,6 @@ using E = llvm::msys::c_defval::E;
 struct M0 { int v; constexpr M0() : v(7) { } };
 template<class T, auto F = [](int) { return sizeof(f(T{}, 0)) == 1 ? 7 : 50; }> struct D { static int v() { return F(0); } };
 int g() { return D<E>::v(); }
-int main() { return g(); }
-//== c_alias c++20 7 -
-namespace llvm::msys { namespace c_alias { struct E { }; template<class T> char f(const T&, ...); } }
-namespace llvm::sys { namespace c_alias { int f(const msys::c_alias::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::c_alias::E;
-struct M0 { int v; constexpr M0() : v(7) { } };
-template<class T> using A = decltype([](int) { return sizeof(f(T{}, 0)) == 1 ? 7 : 50; });
-int g() { return A<E>{}(0); }
-int main() { return g(); }
-//== c_ret c++20 7 -
-namespace llvm::msys { namespace c_ret { struct E { }; template<class T> char f(const T&, ...); } }
-namespace llvm::sys { namespace c_ret { int f(const msys::c_ret::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::c_ret::E;
-struct M0 { int v; constexpr M0() : v(7) { } };
-template<class T> auto r() -> decltype([](int) { return sizeof(f(T{}, 0)) == 1 ? 7 : 50; }) { return {}; }
-int g() { return r<E>()(0); }
-int main() { return g(); }
-//== c_base c++20 7 -
-namespace llvm::msys { namespace c_base { struct E { }; template<class T> char f(const T&, ...); } }
-namespace llvm::sys { namespace c_base { int f(const msys::c_base::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::c_base::E;
-struct M0 { int v; constexpr M0() : v(7) { } };
-template<class T> struct D : decltype([](int) { return sizeof(f(T{}, 0)) == 1 ? 7 : 50; }) { };
-int g() { return D<E>{}(0); }
-int main() { return g(); }
-//== c_fdef c++20 7 -
-namespace llvm::msys { namespace c_fdef { struct E { }; template<class T> char f(const T&, ...); } }
-namespace llvm::sys { namespace c_fdef { int f(const msys::c_fdef::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::c_fdef::E;
-struct M0 { int v; constexpr M0() : v(7) { } };
-template<class T, class F = decltype([](int) { return sizeof(f(T{}, 0)) == 1 ? 7 : 50; })> int w() { return F{}(0); }
-int g() { return w<E>(); }
-int main() { return g(); }
-//== c_deftype_local c++20 7 -
-namespace llvm::msys { namespace c_deftype_local { struct E { }; template<class T> char f(const T&, ...); } }
-namespace llvm::sys { namespace c_deftype_local { int f(const msys::c_deftype_local::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::c_deftype_local::E;
-struct M0 { int v; constexpr M0() : v(7) { } };
-template<class T, class F = decltype([] { struct L { M0 m; L() = default; }; L l; return sizeof(f(T{}, 0)) == 1 ? l.m.v : 50; })> struct D { static int v() { return F{}(); } };
-int g() { return D<E>::v(); }
-int main() { return g(); }
-//== lam_base_other_20 c++20 7 -
-namespace llvm::msys { namespace lam_base_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
-namespace llvm::sys { namespace lam_base_other_20 { int f(const msys::lam_base_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::lam_base_other_20::E;
-struct M0 { int v; constexpr M0() : v(7) { } };
-struct D : decltype([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }) { };
-int g() { return D{}(0); }
-int main() { return g(); }
-//== lam_base_other_23 c++23 7 -
-namespace llvm::msys { namespace lam_base_other_23 { struct E { }; template<class T> char f(const T&, ...); } }
-namespace llvm::sys { namespace lam_base_other_23 { int f(const msys::lam_base_other_23::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::lam_base_other_23::E;
-struct M0 { int v; constexpr M0() : v(7) { } };
-struct D : decltype([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }) { };
-int g() { return D{}(0); }
-int main() { return g(); }
-//== lam_param_other_20 c++20 7 -
-namespace llvm::msys { namespace lam_param_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
-namespace llvm::sys { namespace lam_param_other_20 { int f(const msys::lam_param_other_20::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::lam_param_other_20::E;
-struct M0 { int v; constexpr M0() : v(7) { } };
-int r(decltype([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }) x) { return x(0); }
-int g() { return r({}); }
-int main() { return g(); }
-//== lam_param_other_23 c++23 7 -
-namespace llvm::msys { namespace lam_param_other_23 { struct E { }; template<class T> char f(const T&, ...); } }
-namespace llvm::sys { namespace lam_param_other_23 { int f(const msys::lam_param_other_23::E&, int); inline int other() { return 1; } } }
-using E = llvm::msys::lam_param_other_23::E;
-struct M0 { int v; constexpr M0() : v(7) { } };
-int r(decltype([](int) { return sizeof(f(E{}, 0)) == 1 ? 7 : 50; }) x) { return x(0); }
-int g() { return r({}); }
 int main() { return g(); }
 //== lam_alignas_other_20 c++20 7 -
 namespace llvm::msys { namespace lam_alignas_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
@@ -416,7 +272,3 @@ struct M0 { int v; constexpr M0() : v(7) { } };
 template<class T> struct K { decltype([](int) { return sizeof(f(T{}, 0)) == 1 ? 7 : 50; }) x; };
 int g() { return K<E>{}.x(0); }
 int main() { return g(); }
-//== control_indeterminate c++20 7 7
-namespace llvm::msys { namespace control_indeterminate { struct E { int v; }; } }
-namespace llvm::sys { namespace control_indeterminate { inline int seven(const msys::control_indeterminate::E& e) { return e.v; } } }
-int main() { return llvm::sys::control_indeterminate::seven(llvm::msys::control_indeterminate::E{7}); }

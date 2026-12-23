@@ -1,6 +1,11 @@
 An entity that one image alone has, and that runs or is emitted without a
-call: `pre_` before the move only, `post_` after it only. Before WP-609
-published with another exit value or as a program that does not link.
+call: `pre_` before the move only, `post_` after it only. Published before
+WP-609 with another exit value or as a program that does not link. The
+`_mangled_weak_ref` programs refer to the entity by its mangled name, the
+`_order` ones read the order in which static members are initialized.
+//== control_one_image c++20 7 7
+namespace llvm::sys { namespace control_one_image { inline int f() { return 7; } } }
+int main() { return llvm::sys::control_one_image::f(); }
 //== pre_sizeof c++17 50 -
 int count = 7;
 template<class T> struct Reg { static int r; }; template<class T> int Reg<T>::r = (count = 50);
@@ -90,24 +95,6 @@ using E = llvm::msys::post_dyn_init::E;
 template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
 template<class T> int h(T x) { return k(x); }
 int main() { h(E{}); return count; }
-//== pre_dtor c++17 50 -
-extern "C" void _exit(int);
-struct D { constexpr D() { } ~D() { _exit(50); } };
-template<class T> struct Reg { static D r; }; template<class T> D Reg<T>::r;
-namespace llvm { namespace msys { namespace pre_dtor { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&Reg<T>::r; return 0; } } } namespace sys { namespace pre_dtor { inline int f(const msys::pre_dtor::E&) { return 0; } } } }
-using E = llvm::msys::pre_dtor::E;
-template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
-template<class T> int h(T x) { return k(x); }
-int main() { h(E{}); return 7; }
-//== post_dtor c++17 7 -
-extern "C" void _exit(int);
-struct D { constexpr D() { } ~D() { _exit(50); } };
-template<class T> struct Reg { static D r; }; template<class T> D Reg<T>::r;
-namespace llvm { namespace msys { namespace post_dtor { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_dtor { template<class T> inline auto f(T*) { (void)&Reg<T>::r; return 0; } } } }
-using E = llvm::msys::post_dtor::E;
-template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
-template<class T> int h(T x) { return k(x); }
-int main() { h(E{}); return 7; }
 //== pre_used_fn_section c++17 50 -
 extern "C" char __start_code[], __stop_code[];
 __attribute__((used, section("code"))) static void first() { }
@@ -538,7 +525,49 @@ template<class T> int h(T x) { return k(x); }
 int first() { return k(E{}); }
 int g() { return hook(0); }
 int main() { first(); return g(); }
-//== control_one_image c++20 7 7
-namespace llvm::msys { namespace control_one_image { struct E { int v; }; } }
-namespace llvm::sys { namespace control_one_image { inline int seven(const msys::control_one_image::E& e) { return e.v; } } }
-int main() { return llvm::sys::control_one_image::seven(llvm::msys::control_one_image::E{7}); }
+//== pre_order c++17 16 -
+int count = 7;
+template<class T> struct A { static int r; }; template<class T> int A<T>::r = (count += 1);
+template<class T> struct B { static int r; }; template<class T> int B<T>::r = (count *= 2);
+namespace llvm { namespace msys { namespace pre_order { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&A<T>::r; return 0; } } } namespace sys { namespace pre_order { inline int f(const msys::pre_order::E&) { return 0; } } } }
+using E = llvm::msys::pre_order::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int* pb = &B<E>::r;
+int* pa = &A<E>::r;
+int g() { return count; }
+int main() { first(); return g(); }
+//== post_order c++17 15 -
+int count = 7;
+template<class T> struct A { static int r; }; template<class T> int A<T>::r = (count += 1);
+template<class T> struct B { static int r; }; template<class T> int B<T>::r = (count *= 2);
+namespace llvm { namespace msys { namespace post_order { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_order { template<class T> inline auto f(T*) { (void)&A<T>::r; return 0; } } } }
+using E = llvm::msys::post_order::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int* pb = &B<E>::r;
+int* pa = &A<E>::r;
+int g() { return count; }
+int main() { first(); return g(); }
+//== pre_mangled_weak_ref c++17 50 -
+template<class T> struct Reg { static int r() { return 50; } };
+extern "C" __attribute__((weak)) int hook() __asm__("_ZN3RegIN4llvm4msys20pre_mangled_weak_ref1EEE1rEv");
+namespace llvm { namespace msys { namespace pre_mangled_weak_ref { struct E { int v; }; template<class T> inline auto f(const T&) { (void)&Reg<T>::r; return 0; } } } namespace sys { namespace pre_mangled_weak_ref { inline int f(const msys::pre_mangled_weak_ref::E&) { return 0; } } } }
+using E = llvm::msys::pre_mangled_weak_ref::E;
+template<class T> auto k(T x) -> decltype(f(x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return hook ? hook() : 7; }
+int main() { first(); return g(); }
+//== post_mangled_weak_ref c++17 7 -
+template<class T> struct Reg { static int r() { return 50; } };
+extern "C" __attribute__((weak)) int hook() __asm__("_ZN3RegIN4llvm4msys21post_mangled_weak_ref1EEE1rEv");
+namespace llvm { namespace msys { namespace post_mangled_weak_ref { struct E { int v; }; template<class T> inline int f(T) { return 0; } } } namespace sys { namespace post_mangled_weak_ref { template<class T> inline auto f(T*) { (void)&Reg<T>::r; return 0; } } } }
+using E = llvm::msys::post_mangled_weak_ref::E;
+template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
+template<class T> int h(T x) { return k(x); }
+int first() { return k(E{}); }
+int g() { return hook ? hook() : 7; }
+int main() { first(); return g(); }

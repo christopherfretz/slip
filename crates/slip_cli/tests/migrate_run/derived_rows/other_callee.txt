@@ -1,6 +1,13 @@
-Known cost: the program would mean the same, but an entity's row changes, or
-one image alone has an emitted entity, and that rejects. A changed callee in
-an unevaluated operand is such a row.
+Refused as intended: a call in an unevaluated operand resolves to another
+function after the move. `pre_` goes from a template to a function that is not
+one, `post_` to a more specialized template. The value is equal by chance: the
+type is the same and nothing else reads the difference. In `_sizeof`, `_sfinae`,
+`_tls_dyn`, `_key_onesided` and `_used_section` one image alone has a variable
+that the callee instantiates, too, a second reason; in the `_friend_` ones the
+callee instantiates a class that defines a friend.
+//== control_other_callee c++20 7 7
+namespace llvm::sys { namespace control_other_callee { inline int f() { return 7; } } }
+int main() { return llvm::sys::control_other_callee::f(); }
 //== r_pre_sizeof c++17 7 -
 int count = 7;
 template<class T> struct Reg { static int r; }; template<class T> int Reg<T>::r = (count + 0);
@@ -196,7 +203,3 @@ struct K : K0 { virtual int key(); };
 int K0::key() { return 1; }
 int K::key() { return count; }
 int main() { h(E{}); K s; return s.key(); }
-//== control_lost c++20 7 7
-namespace llvm::msys { namespace control_lost { struct E { int v; }; } }
-namespace llvm::sys { namespace control_lost { inline int seven(const msys::control_lost::E& e) { return e.v; } } }
-int main() { return llvm::sys::control_lost::seven(llvm::msys::control_lost::E{7}); }

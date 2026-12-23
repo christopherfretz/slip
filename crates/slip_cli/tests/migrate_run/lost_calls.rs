@@ -1,14 +1,12 @@
-//! KNOWN WRONG, not a wanted result: with `--site-ladders` a run publishes
-//! an image in which a dependent call, resolved by argument-dependent lookup
-//! where its template is instantiated, chooses another function or none. The
-//! call stays, and its function or its argument's type moves.
+//! With `--site-ladders` a dependent call, resolved by argument-dependent
+//! lookup where its template is instantiated, can choose another function or
+//! none: the call stays, and its function or its argument's type moves. The
+//! template as written compares equal. A `derived_changed` row on an
+//! instantiated entity says that it changed, and the publication gate rejects
+//! the image (WP-609).
 //!
-//! These are the wrong images of WP-620's measurement that main publishes
-//! too. All but one hold no `using enum`; that one has a twin without it,
-//! which is as wrong. `slip verify` refuses each image: a `derived_changed`
-//! row on an instantiated entity, which the publication gate does not count.
-//! The owner is WP-609. When its gate counts the row, nothing is published
-//! and this expectation changes.
+//! These are the wrong images of WP-620's measurement. All but one hold no
+//! `using enum`; that one has a twin without it.
 
 use super::wp438_judge::run_with_standard;
 use super::*;
@@ -260,7 +258,7 @@ fn printed(root: &Path, standard: &str, name: &str, vfs: bool) -> Vec<String> {
 
 /// One migration of all programs, a file each, at each standard.
 #[test]
-fn known_wrong_a_staying_call_that_finds_another_function_is_published() {
+fn a_staying_call_that_finds_another_function_is_refused() {
     let programs = programs();
     let mut main = "extern \"C\" int printf(const char *, ...);\n".to_owned();
     let (mut calls, mut policy, mut destination) = (String::new(), String::new(), String::new());
@@ -291,6 +289,18 @@ fn known_wrong_a_staying_call_that_finds_another_function_is_published() {
         let options = ["--site-ladders"];
         let summary = run_with_standard(&root, "20", &main, &policy, &files, &options, standard);
         assert_eq!(printed(&root, standard, "pre", false), all(7), "{standard}");
-        assert_eq!(printed(&root, standard, "post", true), all(50), "{standard}: {summary:?}");
+        assert_eq!(printed(&root, standard, "post", true), all(7), "{standard}: {summary:?}");
+        // Not a run that proposed nothing: the gate rejected every image, or
+        // the judge pinned the function that the call lost.
+        let census = summary.get("stayer_census").unwrap();
+        let rows = census.get("rows").and_then(Value::as_array).unwrap();
+        let text = |row: &Value, key: &str| row.get(key).unwrap().as_str().unwrap().to_owned();
+        for (name, ..) in &programs {
+            let stopped = rows.iter().any(|row| {
+                text(row, "name").starts_with(&format!("legacy::{name}::"))
+                    && ["S6:pin", "S8:verify_rejected"].contains(&text(row, "rule").as_str())
+            });
+            assert!(stopped, "{standard}, {name}: {rows:?}");
+        }
     }
 }

@@ -3,6 +3,9 @@ instantiated, or in one image only. Published with another exit value before
 WP-609, now not published. In the `satisfied_` programs a concept that stays is
 satisfied only after the move (`param` and `abbrev` were rejected before too:
 their template has a `changed` row).
+//== control_entity c++20 7 7
+namespace llvm::sys { namespace control_entity { inline int f() { return 7; } } }
+int main() { return llvm::sys::control_entity::f(); }
 //== nttp_arg c++17 7 -
 namespace llvm { namespace msys { namespace nttp_arg { struct E { int v; }; template<class T> inline char f(const T&) { return 0; } } } namespace sys { namespace nttp_arg { inline int f(const msys::nttp_arg::E&) { return 0; } } } }
 using E = llvm::msys::nttp_arg::E;
@@ -1268,7 +1271,51 @@ BOTH
 namespace llvm::sys { namespace satisfied_auto_param_other_23 { int probe(const msys::satisfied_auto_param_other_23::E&, int); int h(auto x) { return requires { { x } -> C; } ? 50 : 7; } int g() { return h(msys::satisfied_auto_param_other_23::E{}); } } }
 void llvm::sys::satisfied_auto_param_other_23::keep() { }
 int main() { return llvm::sys::satisfied_auto_param_other_23::g(); }
-//== control_entity c++20 7 7
-namespace llvm::msys { namespace control_entity { struct E { int v; }; } }
-namespace llvm::sys { namespace control_entity { inline int seven(const msys::control_entity::E& e) { return e.v; } } }
-int main() { return llvm::sys::control_entity::seven(llvm::msys::control_entity::E{7}); }
+//== expl_local c++17 7 -
+namespace llvm::msys { namespace expl_local { struct E { }; template<class T> char f(const T&, ...); } }
+template<bool C> struct en { }; template<> struct en<true> { using t = int; };
+struct M { int v; template<class U = llvm::msys::expl_local::E, typename en<sizeof(f(U{}, 0)) == 1>::t = 0> M() : v(7) { } template<class U = llvm::msys::expl_local::E, typename en<sizeof(f(U{}, 0)) != 1>::t = 0> M() : v(50) { } M(const M&) = default; };
+inline int u2() { M m; return m.v; }
+namespace llvm::msys { namespace expl_local { template<class T> int f(const T&, long); } }
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace expl_local { template<class T> char f(const T&, int); } }
+namespace llvm::sys { namespace expl_local { int f(const msys::expl_local::E&, int); inline int other() { return 1; } } }
+int u1() { struct L { M m; L() = default; }; L l; return l.m.v; }
+int g() { return u1(); }
+int main() { return g(); }
+//== expl_lambda c++17 7 -
+namespace llvm::msys { namespace expl_lambda { struct E { }; template<class T> char f(const T&, ...); } }
+template<bool C> struct en { }; template<> struct en<true> { using t = int; };
+struct M { int v; template<class U = llvm::msys::expl_lambda::E, typename en<sizeof(f(U{}, 0)) == 1>::t = 0> M() : v(7) { } template<class U = llvm::msys::expl_lambda::E, typename en<sizeof(f(U{}, 0)) != 1>::t = 0> M() : v(50) { } M(const M&) = default; };
+inline int u2() { M m; return m.v; }
+namespace llvm::msys { namespace expl_lambda { template<class T> int f(const T&, long); } }
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace expl_lambda { template<class T> char f(const T&, int); } }
+namespace llvm::sys { namespace expl_lambda { int f(const msys::expl_lambda::E&, int); inline int other() { return 1; } } }
+int u1() { return [] { struct L { M m; L() = default; }; L l; return l.m.v; }(); }
+int g() { return u1(); }
+int main() { return g(); }
+//== expl_local_bare c++17 7 -
+namespace llvm::msys { namespace expl_local_bare { struct E { }; template<class T> char f(const T&, ...); } }
+template<bool C> struct en { }; template<> struct en<true> { using t = int; };
+struct M { int v; template<class U = llvm::msys::expl_local_bare::E, typename en<sizeof(f(U{}, 0)) == 1>::t = 0> M() : v(7) { } template<class U = llvm::msys::expl_local_bare::E, typename en<sizeof(f(U{}, 0)) != 1>::t = 0> M() : v(50) { } M(const M&) = default; };
+namespace llvm::sys { namespace expl_local_bare { int f(const msys::expl_local_bare::E&, int); inline int other() { return 1; } } }
+int u1() { struct L { M m; L() = default; }; L l; return l.m.v; }
+int g() { return u1(); }
+int main() { return g(); }
+//== c_linkage_default_argument_20 c++20 4 -
+//-- ../dep.h
+namespace llvm::msys { namespace c_linkage_default_argument_20 { extern "C" int cf_c_linkage_default_argument_20(int, int = 3); } }
+//-- m.cpp
+#include "../c_linkage_default_argument_20_dep.h"
+namespace llvm::sys { namespace c_linkage_default_argument_20 { extern "C" int cf_c_linkage_default_argument_20(int x, int y) { return x + y; } } }
+namespace app_c_linkage_default_argument_20 { template <class T> int f(T t) { if constexpr (requires { llvm::sys::c_linkage_default_argument_20::cf_c_linkage_default_argument_20(t); }) return 3; else return 4; } }
+int main() { return app_c_linkage_default_argument_20::f(1); }
+//== c_linkage_default_argument_23 c++23 4 -
+//-- ../dep.h
+namespace llvm::msys { namespace c_linkage_default_argument_23 { extern "C" int cf_c_linkage_default_argument_23(int, int = 3); } }
+//-- m.cpp
+#include "../c_linkage_default_argument_23_dep.h"
+namespace llvm::sys { namespace c_linkage_default_argument_23 { extern "C" int cf_c_linkage_default_argument_23(int x, int y) { return x + y; } } }
+namespace app_c_linkage_default_argument_23 { template <class T> int f(T t) { if constexpr (requires { llvm::sys::c_linkage_default_argument_23::cf_c_linkage_default_argument_23(t); }) return 3; else return 4; } }
+int main() { return app_c_linkage_default_argument_23::f(1); }

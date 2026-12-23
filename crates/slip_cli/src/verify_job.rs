@@ -540,12 +540,6 @@ fn compare_live(
     let determinate: Vec<Finding> =
         comparison.findings.iter().filter(|f| !is_indeterminate(f.kind)).cloned().collect();
     let unproven = std::mem::take(&mut comparison.unproven);
-    // WP-609: the uncapped count beside the listed findings' marks.
-    let lookup_records = std::mem::take(&mut comparison.lookup_records);
-    if !lookup_records.is_empty() {
-        let name = slip_verify::run::LOOKUP_RECORDS_COUNTER.to_owned();
-        post.counters.push(Counter { name, value: lookup_records.len() as u64 });
-    }
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
     let mut sides = (None, None);
 
@@ -617,13 +611,7 @@ fn compare_live(
     post.one_sided_derived = (!one_sided.is_empty()
         && matches!(v.kind, VerdictKind::Verified | VerdictKind::Mismatch))
     .then_some(OneSidedDerivedSection { entries: one_sided });
-    post.blame = blame_section(
-        &v,
-        &determinate,
-        (&unproven, &lookup_records),
-        sides.0.as_ref(),
-        sides.1.as_ref(),
-    );
+    post.blame = blame_section(&v, &determinate, &unproven, sides.0.as_ref(), sides.1.as_ref());
     Ok((post, v))
 }
 
@@ -2171,7 +2159,7 @@ fn is_indeterminate(kind: FindingKind) -> bool {
 fn blame_section(
     v: &Verdict,
     determinate: &[Finding],
-    (unproven, records): (&[(Digest, Unproven)], &[Digest]),
+    unproven: &[(Digest, Unproven)],
     pre: Option<&locate::Side>,
     post: Option<&locate::Side>,
 ) -> Option<Blame> {
@@ -2220,15 +2208,8 @@ fn blame_section(
             })
             .collect()
     };
-    let lookup_records = (0u64..)
-        .zip(&v.findings)
-        .filter(|(_, f)| f.kind == FindingKind::DerivedChanged)
-        .filter(|(_, f)| f.key.is_some_and(|k| records.binary_search(&k).is_ok()))
-        .map(|(i, _)| i)
-        .collect();
     Some(Blame {
         attempts,
-        lookup_records,
         fields: indexed(fields),
         reasons: indexed(reasons),
         names,
@@ -4235,7 +4216,7 @@ mod tests {
             ];
             // `limit` 4: findings 0 to 3 are listed.
             let v = mismatch(all[..4].to_vec(), 6);
-            let b = blame_section(&v, &determinate, (&unproven, &[]), None, None).unwrap();
+            let b = blame_section(&v, &determinate, &unproven, None, None).unwrap();
             assert_eq!(b.names, [HOLDER_DIFFERS, NO_PAIR, UNTRACED]);
             assert_eq!(
                 b.fields,
@@ -4264,8 +4245,8 @@ mod tests {
             // Not beside another verdict, nor without a determinate finding.
             let mut other = v.clone();
             other.kind = VerdictKind::Verified;
-            assert_eq!(blame_section(&other, &determinate, (&unproven, &[]), None, None), None);
-            assert_eq!(blame_section(&v, &[], (&unproven, &[]), None, None), None);
+            assert_eq!(blame_section(&other, &determinate, &unproven, None, None), None);
+            assert_eq!(blame_section(&v, &[], &unproven, None, None), None);
         }
     }
 }

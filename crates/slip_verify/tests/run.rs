@@ -2466,7 +2466,6 @@ fn wp287_blame(
     let at = |n: &str| all.iter().position(|m| m == n).unwrap() as u64;
     Blame {
         attempts: Vec::new(),
-        lookup_records: Vec::new(),
         fields: fields
             .iter()
             .map(|&(finding, name)| FindingName { finding, name: at(names[name as usize]) })

@@ -398,10 +398,6 @@ pub struct Comparison {
     /// finding; only step 5's R4 reads it ([`crate::outcome::by_outcome`]).
     /// [`verdict`] does not read it.
     pub indeterminate_attempts: Vec<Digest>,
-    /// The keys of the `derived_changed` findings whose every unit is a
-    /// lookup record ([`Unit::is_lookup_record`]), ascending (WP-609).
-    /// [`verdict`] does not read it; the publication gate does.
-    pub lookup_records: Vec<Digest>,
 }
 
 /// First failed check of an attempt, read only after the decision.
@@ -470,7 +466,7 @@ pub enum CompareError {
     /// The unit list is not strictly ascending by `(key, digest)` (unsorted,
     /// or two units with one key and digest, whatever their flags).
     UnitsNotAscending { class: GroupClass, file: Vec<u8>, post: bool },
-    /// A unit has a flag bit that `digest.md` §11 does not define set.
+    /// A unit has a flag bit other than bit 0 set (`digest.md` §11).
     BadFlags { class: GroupClass, file: Vec<u8>, post: bool },
     /// `count` is not the length of the unit list.
     CountMismatch { class: GroupClass, file: Vec<u8>, post: bool },
@@ -598,8 +594,6 @@ struct Occ<'a> {
     operand: bool,
     /// The unit records a failed or rejected substitution attempt (WP-318).
     substitution_attempt: bool,
-    /// The unit is a lookup record (flag bits 2 and 4, WP-609).
-    lookup_record: bool,
     class: GroupClass,
     file: &'a [u8],
     /// The group's unit list is not the same in both of the images given
@@ -629,7 +623,6 @@ impl<'a> Multisets<'a> {
             emitted: u.is_emitted(),
             operand: u.is_operand(),
             substitution_attempt: u.is_substitution_attempt(),
-            lookup_record: u.is_lookup_record(),
             class,
             file,
             differs,
@@ -1489,16 +1482,6 @@ pub fn compare_groups_full(
         }
     }
     unproven.sort_unstable_by_key(|&(key, _)| key);
-    let mut lookup_records: Vec<Digest> = findings
-        .iter()
-        .filter(|f| f.kind == FindingKind::DerivedChanged)
-        .filter_map(|f| f.key)
-        .filter(|&key| {
-            let (pk, qk) = derived_runs(key);
-            !(pk.is_empty() && qk.is_empty()) && pk.iter().chain(qk).all(|o| o.lookup_record)
-        })
-        .collect();
-    lookup_records.sort_unstable();
 
     findings.sort_by(|a, b| (a.kind.rank(), &a.file, a.key).cmp(&(b.kind.rank(), &b.file, b.key)));
     one_sided_derived.sort_by(|a, b| (a.side, &a.file, a.key).cmp(&(b.side, &b.file, b.key)));
@@ -1519,7 +1502,6 @@ pub fn compare_groups_full(
         relaxed_stats,
         unproven,
         indeterminate_attempts,
-        lookup_records,
     })
 }
 
@@ -1910,7 +1892,6 @@ pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: 
         relaxed_stats: _,
         unproven: _,
         indeterminate_attempts: _,
-        lookup_records: _,
     } = comparison;
     let total = findings.len() as u64;
     let kind = if findings.is_empty() { VerdictKind::Verified } else { VerdictKind::Mismatch };

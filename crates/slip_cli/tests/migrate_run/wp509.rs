@@ -342,9 +342,17 @@ const MAIN: &str = "int main() { return legacy::f(1); }\nnamespace legacy { int 
 
 fn assertion(source: &str, via: &str, expected: &[(&str, &str)]) -> String {
     let root = test_root("wp509-assert");
-    let summary = run_with_options(&root, "6", source, "", &[], &["--site-ladders"]);
+    let summary = first_votes(&root, source, via, expected);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     assert!(rows(&summary, "frozen_observers").is_empty());
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace acme { int spare; }"), "{patch}");
+    patch
+}
+
+/// Runs `source`, whose first judgment refutes exactly the writes `expected`.
+fn first_votes(root: &Path, source: &str, via: &str, expected: &[(&str, &str)]) -> Value {
+    let summary = run_with_options(root, "6", source, "", &[], &["--site-ladders"]);
     let map = report(&summary);
     let first = &rows(map, "blame")[0];
     let errors = rows(first, "refutations");
@@ -376,9 +384,31 @@ fn assertion(source: &str, via: &str, expected: &[(&str, &str)]) -> String {
             .unwrap();
         assert_eq!(get_str(entry, "quality"), Some(quality));
     }
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(patch.contains("+namespace acme { int spare; }"), "{patch}");
-    patch
+    summary
+}
+
+/// A KNOWN LOST MOVE (WP-609). `label` is a constant whose value is a pointer
+/// to the stringized argument, and the argument is respelled, so its text
+/// changes. Nothing reads the text, and the program would return what it did.
+/// The row of `label` does not say that the text alone differs, and a changed
+/// row rejects: the file keeps its text. A rule that knows the text of a string
+/// brings the move back, and the write `acme::g(1)` with it.
+fn lost_to_the_text_of_a_constant(tag: &str, source: &str) {
+    let root = test_root(tag);
+    let summary = first_votes(&root, source, "stringized_tokens", &[("legacy::f", "root")]);
+    let passes = rows(report(&summary), "blame").iter().map(|pass| rows(pass, "refutations"));
+    let last = passes.filter(|errors| !errors.is_empty()).last().unwrap();
+    let [failure] = last else { panic!("{last:?}") };
+    assert_eq!(get_str(failure, "reason"), Some("finding"));
+    assert_eq!(get_str(failure, "blame"), Some("unattributed"));
+    let detail = failure.get("evidence").unwrap();
+    assert_eq!(get_str(detail, "kind"), Some("DerivedChanged"));
+    assert_eq!(get_str(detail.get("post").unwrap(), "node"), Some("resolved"));
+    let [frozen] = rows(&summary, "frozen_observers") else { panic!("{summary:?}") };
+    assert_eq!(get_str(frozen, "cause"), Some("verify_rejected"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+    assert!(rows(&summary, "changed_files").is_empty());
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
 }
 
 #[test]
@@ -493,11 +523,16 @@ namespace legacy {{ int spare; }}
     let root = test_root("wp509-constexpr");
     let summary = run_with_options(&root, "6", &source, "", &[], &["--site-ladders"]);
     let map = report(&summary);
-    let [failure] = rows(&rows(map, "blame")[0], "refutations") else { panic!() };
-    assert_eq!(get_str(failure, "reason"), Some("finding"));
-    assert_eq!(get_str(failure.get("evidence").unwrap(), "kind"), Some("Changed"));
-    assert_eq!(get_str(failure, "blame"), Some("unattributed"));
-    assert_eq!(failure.get("target"), Some(&Value::Null));
+    let failures = rows(&rows(map, "blame")[0], "refutations");
+    let kinds: Vec<_> =
+        failures.iter().map(|f| get_str(f.get("evidence").unwrap(), "kind").unwrap()).collect();
+    // WP-609: the operands of the call, which name the specialization.
+    assert_eq!(kinds, ["Changed", "DerivedChanged"]);
+    for failure in failures {
+        assert_eq!(get_str(failure, "reason"), Some("finding"));
+        assert_eq!(get_str(failure, "blame"), Some("unattributed"));
+        assert_eq!(failure.get("target"), Some(&Value::Null));
+    }
     let site = rows(map, "sites")
         .iter()
         .find(|s| get_u64(s, "lo") == Some(source.find("legacy::f").unwrap() as u64))
@@ -519,8 +554,7 @@ fn wp509_stringization_outside_the_failed_condition_gets_no_vote() {
 CHECK(legacy::f(1),legacy::g(1));
 {MAIN}"#
     );
-    let patch = assertion(&source, "stringized_tokens", &[("legacy::f", "root")]);
-    assert!(patch.contains("+CHECK(legacy::f(1),acme::g(1));"), "{patch}");
+    lost_to_the_text_of_a_constant("wp509-label-after", &source);
 }
 
 #[test]
@@ -530,8 +564,7 @@ fn wp509_stringization_before_the_failed_condition_gets_no_vote() {
 CHECK(legacy::f(1),legacy::g(1));
 {MAIN}"#
     );
-    let patch = assertion(&source, "stringized_tokens", &[("legacy::f", "root")]);
-    assert!(patch.contains("+CHECK(legacy::f(1),acme::g(1));"), "{patch}");
+    lost_to_the_text_of_a_constant("wp509-label-before", &source);
 }
 
 #[test]

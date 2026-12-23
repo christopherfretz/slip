@@ -1119,8 +1119,8 @@ mod tests {
         use slip_model::declared::Declared;
         use slip_verify::run::{Header, Report};
         let (survey, image, ladders, movers) = fixture();
-        // A reader can be rejected with no definite finding listed: it did
-        // not parse, or the limit cut them.
+        // Derived and indeterminate mismatches yield no direct findings
+        // (covered at the report boundary in run/migration.rs).
         let mut report = Report::new(
             Header {
                 plan: KEY,

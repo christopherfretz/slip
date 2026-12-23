@@ -172,9 +172,9 @@ fn check_opening_pins(class: &str, source: &str, summary: &Value) {
     let sides = summary.get("sides").unwrap();
     assert!(pins.iter().all(|pin| rows(sides, "stayers").contains(pin.get("key").unwrap())));
     let blame = rows(result, "blame");
+    // WP-609. The changed definition of k<int> names the call in the pass
+    // in which the changed template names k: one judgment gives both pins.
     assert_eq!(rows(result, "replans").len(), 1);
-    // WP-609. The changed definition of k<int> names the call in the
-    // same pass in which the changed template names k.
     if class == "found_split" {
         let [first, second] = pins else { panic!("{pins:?}") };
         assert_eq!(first.get("unit"), Some(&Value::Bool(true)));
@@ -209,16 +209,18 @@ fn check_tag_declares(source: &str, result: &Value) {
         assert!(passes.iter().all(|p| get_field(p, "unobserved_writes").is_none()));
         assert!(pins.is_empty());
     } else {
-        // WP-609. The definition of S alone moves, so the two declarations
-        // of S are two entities of one mapped name, and S is indeterminate:
-        // the first pass pins it. Before, two passes discarded the offers
-        // for S in sizeof(S), and the error of the third gave the pin.
-        let [first, last] = passes else { panic!("{passes:?}") };
-        assert_eq!(get_u64(first, "units_refuted"), Some(1));
-        assert_eq!(get_u64(first, "sites_refuted"), Some(0));
-        assert!(rows(last, "refutations").is_empty());
+        // WP-471. The two offers for S in sizeof(S) have no
+        // observable binding. Neither absence can authorize a pin:
+        // the one pin comes from the error of the third pass.
+        for pass in &passes[..2] {
+            assert_eq!(get_u64(pass, "sites_refuted"), Some(0));
+            let discarded = rows(pass, "unobserved_writes");
+            assert_eq!(discarded.len(), 1);
+            assert_eq!(get_u64(&discarded[0], "lo"), Some(offset as u64));
+        }
+        assert_eq!(get_u64(&passes[2], "sites_refuted"), Some(1));
         assert_eq!(pins.len(), 1);
-        assert_eq!(get_u64(&pins[0], "verify_round"), get_u64(first, "verify_round"));
+        assert_eq!(get_u64(&pins[0], "verify_round"), get_u64(&passes[2], "verify_round"));
     }
 }
 
@@ -290,15 +292,11 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
         }
         for pin in pins {
             if get_field(pin, "unit") == Some(&Value::Bool(true)) {
-                // WP-465: the finding names the declaration of k. WP-609:
-                // or that of S, which is indeterminate.
-                let (line, sites) = match class {
-                    "found_split" => (4, 1),
-                    "tag_declares" => (2, 0),
-                    _ => panic!("{class} {pin:?}"),
-                };
+                // WP-465: the finding names the declaration of k. The site
+                // is the call, which the changed k<int> names (WP-609).
+                assert_eq!(class, "found_split");
                 let first = &rows(result, "blame")[0];
-                assert_eq!(get_u64(first, "sites_refuted"), Some(sites));
+                assert_eq!(get_u64(first, "sites_refuted"), Some(1));
                 assert_eq!(get_u64(first, "units_refuted"), Some(1));
                 let finding = &rows(first, "refutations")[0];
                 assert_eq!(get_str(finding, "reason"), Some("finding"));
@@ -307,7 +305,7 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
                 assert_eq!(get_u64(first, "verify_round"), get_u64(pin, "verify_round"));
                 let detail = get_field(finding, "evidence").unwrap();
                 assert_eq!(get_str(detail, "key"), get_str(pin, "key"));
-                assert_eq!(get_u64(get_field(detail, "post").unwrap(), "line"), Some(line));
+                assert_eq!(get_u64(get_field(detail, "post").unwrap(), "line"), Some(4));
                 continue;
             }
             assert!(sites.iter().any(|s| {
@@ -1078,7 +1076,11 @@ namespace legacy {int unrelated(){return 3;}}
     let withdrawal = result.get("withdrawal").unwrap();
     let [first, second] = rows(withdrawal, "events") else { panic!("{withdrawal:?}") };
     assert!(!rows(first, "rejected_readers").is_empty());
-    assert!(rows(second, "rejected_readers").is_empty(), "{second:?}");
+    // WP-609. m.cpp is refused by its binding, and by the operands of the
+    // friend declaration, which is the same change.
+    let [refused] = rows(second, "rejected_readers") else { panic!("{second:?}") };
+    let [frozen] = rows(&summary, "frozen_observers") else { panic!("{summary:?}") };
+    assert_eq!(Some(refused), frozen.get("observer"));
     let [a, b] = rows(withdrawal, "recheck_rounds") else { panic!("{withdrawal:?}") };
     let slot = rows(result, "sites")
         .iter()
