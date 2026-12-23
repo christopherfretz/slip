@@ -2493,6 +2493,10 @@ whether that observer has an entity a rule renames. With no rules, an
 observer that read no overlay file is `unchanged` and gets no job
 (`verify.md` §5.5).
 
+An overlay entry whose `post` is its `pre` edits nothing. The trusted base
+does not count it as an overlay file here (`verify.md` §5.5, WP-623). The
+coordinator does, so without rules a reader of the file gets a job.
+
 With rules, the trusted base decides such an observer's state by
 **Rule U** (`verify.md` §5.5): the coordinator gives the report, with
 the job's shard, the observer's map shard from the same read that gave

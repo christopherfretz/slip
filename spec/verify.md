@@ -4222,8 +4222,9 @@ for M2. Invariants (a) and (b) are run with the identity image and no
 rules (`spec/harness.md` §9).
 
 **In M2**, with the overlay form, the files the image changes are the
-overlay's, and it creates none: an observer is unchanged when no file of
-the overlay is in the `inputs` of its pre shard. Two things limit that:
+overlay's, and it creates none: an observer is unchanged when no file the
+overlay edits is in the `inputs` of its pre shard. Some things limit that,
+and one widens it:
 
 - With a rule table that is not empty, "whatever the rules are" holds
   for the observer's own verdict and not for the run: §9 needs to know
@@ -4233,9 +4234,9 @@ the overlay is in the `inputs` of its pre shard. Two things limit that:
   its pre-image; the job is there for its `rule_use`.
 - **Rule U** (`slip check`, `slip rename`; `Report::add_unchanged_with_job_at`).
   In such a run, an observer is `unchanged` when the trusted identity
-  check of `spec/edits.md` §8.2 holds of its map shard (no input is an
-  overlay file, by path or by identity, and every overlay file has an
-  identity: an overlay creates no file, `spec/edits.md` §7.1), its job's
+  check of `spec/edits.md` §8.2 holds of its map shard (no input is a
+  file the overlay edits, by path or by identity, and every overlay file
+  has an identity: an overlay creates no file, `spec/edits.md` §7.1), its job's
   shard is accepted by §7 with the verdict `verified` or `mismatch`, and
   no `Use` of its `rule_use` has `via` other than 0 (no rule matched a
   key of it, so its digests are the empty table's, `digest.md` §3.4).
@@ -4265,6 +4266,13 @@ the overlay is in the `inputs` of its pre shard. Two things limit that:
   applied to the same bytes by both); the report counts the others
   (`verify.unchanged.walks_differ`, §7.1 `identical`), and a count not
   0 is a determinism defect (`spec/harness.md` §9.6).
+- **An overlay entry whose bytes are the original's is no edit** (WP-623):
+  its `post` equals its `pre`. An overlay lists such a file for the
+  spellings it keeps there, and an image is bytes. An observer that read
+  the file is unchanged if everything else holds, provided its input has
+  the bytes of the entry's `pre`. Its job still answers the obligations
+  of that file, and one that fails still stops the run (§10). An entry
+  with no identity is refused also when its bytes are the original's.
 - An observer whose pre shard is not usable is never unchanged: there is
   no `inputs` to decide it from.
 

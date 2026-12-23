@@ -1983,6 +1983,45 @@ fn rule_u_identity_check_fails_closed() {
     }
 }
 
+// §5.5 (WP-623): `/s/c.h` is in the overlay with its original bytes. Its
+// reader is `unchanged`, by path and by another name of the file, with a rule
+// and without one. An input that had other bytes, or a file with an edit
+// beside it, is refused.
+#[test]
+fn rule_u_an_overlay_entry_with_the_original_bytes_is_no_edit() {
+    let run = rule_u_run();
+    let no_rules = Run::new(vec![], run.overlay.clone());
+    let kept = &run.overlay.as_ref().unwrap().files[2];
+    assert_eq!((kept.pre, kept.post), (kept.post, kept.pre));
+    let kept = |name: &str| {
+        let mut m = pre_shard(0x10, &[name]);
+        let i = m.inputs.as_mut().unwrap().iter_mut().find(|i| i.path == name.as_bytes()).unwrap();
+        (i.size, i.content) = (kept.pre.size, kept.pre.content);
+        m
+    };
+    let other_bytes = pre_shard(0x10, &["/s/c.h"]);
+    let edited_too = {
+        let mut m = kept("/s/c.h");
+        m.inputs.as_mut().unwrap().insert(0, file("/s/b.h", 20, 0x52));
+        m
+    };
+    let link = ("/s/link.h", (1, 3));
+    for (pre, links, same) in [
+        (kept("/s/c.h"), &[][..], true),
+        (kept("/s/link.h"), &[link], true),
+        (other_bytes, &[], false),
+        (edited_too, &[], false),
+    ] {
+        for post in [run.verified(0x10), run.mismatch(0x10)] {
+            let r = rule_u_report(&run, Some(ids(links)), &post, &pre);
+            assert_eq!(count(&r, State::Unchanged), u64::from(same), "{:?}", pre.inputs);
+        }
+        let mut r = report_with(&no_rules, Some(ids(links)));
+        r.add_unchanged_at(0, &d(0x10), b"/m/a.cc", &pre);
+        assert_eq!(count(&r, State::Unchanged), u64::from(same), "{:?}", pre.inputs);
+    }
+}
+
 // The harness invariant (`spec/harness.md` §9.6): an observer Rule U makes
 // `unchanged` whose two walks have different group sums stays `unchanged`
 // (its soundness is the identity check's) and is counted and named.

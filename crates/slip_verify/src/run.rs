@@ -936,7 +936,7 @@ pub struct PendingAt {
 }
 
 /// Rule U's fold (`spec/verify.md` §5.5; [`Report::identical`]): over
-/// the observers given with their pre shard that read no overlay file and
+/// the observers given with their pre shard that read no edited file and
 /// whose job compared (`verified` or `mismatch` before Rule U).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IdenticalFold {
@@ -1134,6 +1134,8 @@ struct Identities {
     ids: BTreeMap<Vec<u8>, FileId>,
     /// The identities of the overlay's files.
     overlaid: BTreeSet<FileId>,
+    /// Of those, the files whose bytes the overlay changes.
+    edited: BTreeSet<FileId>,
     /// The first overlay file with no identity in `ids`.
     unknown: Option<Vec<u8>>,
 }
@@ -1453,7 +1455,7 @@ pub struct Report {
     unmarked_invalid_decls: u64,
     /// Rule U (`spec/verify.md` §5.5, `spec/edits.md` §8.2): the observers
     /// given with their pre shard ([`Report::add_unchanged_with_job_at`])
-    /// that read no overlay file, whose job compared: how many are
+    /// that read no edited file, whose job compared: how many are
     /// `unchanged`, and how many keep the comparison's verdict because a
     /// rule matched a key of theirs (`via` not 0).
     identical: IdenticalFold,
@@ -1832,8 +1834,8 @@ impl Report {
     /// files by path, as the caller found them on the file system (device
     /// and inode, links followed; `spec/edits.md` §8.2). The report does
     /// no I/O: [`Report::add_unchanged_at`] takes an observer to have read
-    /// an overlay file when one of its inputs has the identity of one of
-    /// the overlay's files, and fails closed on an omission: an overlay
+    /// an edited file when one of its inputs has the identity of one of
+    /// the files the overlay edits, and fails closed on an omission: an overlay
     /// file or an input with no identity here makes the observer `Failed`,
     /// as does a run in which this was never called. What the report
     /// cannot check is that an identity given is the file's: a caller that
@@ -1849,18 +1851,22 @@ impl Report {
         assert!(self.identities.is_none(), "Report::identities called twice");
         let o = self.overlay.as_ref().expect("Report::identities before Report::overlay");
         let mut overlaid = BTreeSet::new();
+        let mut edited = BTreeSet::new();
         let mut unknown = None;
         for f in &o.overlay.files {
             match ids.get(&f.path) {
                 Some(id) => {
                     overlaid.insert(*id);
+                    if f.pre != f.post {
+                        edited.insert(*id);
+                    }
                 }
                 None => {
                     unknown.get_or_insert_with(|| f.path.clone());
                 }
             }
         }
-        self.identities = Some(Identities { ids, overlaid, unknown });
+        self.identities = Some(Identities { ids, overlaid, edited, unknown });
     }
 
     /// Whether the run has rules (`Declared.rules` not empty).
@@ -2462,8 +2468,9 @@ impl Report {
     ///   state);
     /// - the trusted identity check holds of `pre`, as for
     ///   [`Report::add_unchanged_at`]: it is this observer's map shard of
-    ///   the pre round, `ok`, with `inputs`, none of which is a file of the
-    ///   overlay by path or by identity ([`Report::identities`]), and every
+    ///   the pre round, `ok`, with `inputs`, none of which is a file the
+    ///   overlay edits by path or by identity ([`Report::identities`]; an
+    ///   entry whose bytes are the original's is no edit), and every
     ///   overlay file has an identity (an overlay replaces existing files
     ///   and creates none, `spec/edits.md` §7.1: an entry with no identity
     ///   is a path that finds nothing, which may be a file the image
@@ -2890,7 +2897,7 @@ impl Report {
 
     /// The trusted identity check of `spec/edits.md` §8.2, over `map`, the
     /// observer's map shard of the pre round: why the observer may have
-    /// read an overlay file, or `None` when it read none. Fails closed: a
+    /// read a file the overlay edits, or `None` when it read none. Fails closed: a
     /// run with no overlay, an input or an overlay file with no identity,
     /// or no identities given, is a reason.
     fn not_identical(&self, observer: &Digest, map: &Shard) -> Option<String> {
@@ -2909,7 +2916,16 @@ impl Report {
         let Some(inputs) = &map.inputs else {
             return Some("its map shard has no inputs".to_owned());
         };
-        if let Some(read) = inputs.iter().find(|i| o.overlay.find(&i.path).is_some()) {
+        // An entry of the overlay whose bytes are the original's, which is
+        // there for a kept spelling, is no edit (§5.5). An input that had
+        // other bytes than the entry's `pre` is not known to be identical.
+        let edited = |i: &&slip_model::FileRef| {
+            o.overlay.find(&i.path).is_some_and(|at| {
+                let f = &o.overlay.files[at];
+                f.pre != f.post || (i.size, i.content) != (f.pre.size, f.pre.content)
+            })
+        };
+        if let Some(read) = inputs.iter().find(edited) {
             return Some(format!(
                 "its map shard read the overlay's {}",
                 String::from_utf8_lossy(&read.path)
@@ -2939,7 +2955,7 @@ impl Report {
                         String::from_utf8_lossy(&i.path)
                     ));
                 }
-                Some(id) if ids.overlaid.contains(id) => {
+                Some(id) if ids.edited.contains(id) => {
                     return Some(format!(
                         "its map shard read an overlay file as {}",
                         String::from_utf8_lossy(&i.path)
@@ -3854,7 +3870,7 @@ impl Report {
     }
 
     /// Rule U's fold (§5.5, §7.1): present when some observer given with
-    /// its pre shard read no overlay file and its job compared.
+    /// its pre shard read no edited file and its job compared.
     fn identical_json(&self) -> Option<Value> {
         let f = &self.identical;
         if f.unchanged == 0 && f.rule_matched == 0 {
