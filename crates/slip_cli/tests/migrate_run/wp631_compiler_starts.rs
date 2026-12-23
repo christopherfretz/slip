@@ -266,3 +266,95 @@ fn a_start_that_only_a_compiler_makes_cxx20() {
 fn a_start_that_only_a_compiler_makes_cxx23() {
     rows_at("c++23");
 }
+
+/// `X<int>::m` reads the ordinary variable `k`, and the unit asks for it after
+/// the move in the lookup already.
+macro_rules! beside {
+    ($variables:expr) => {
+        Program {
+            header: "extern int k;
+template<class T> struct X{ static int m; };
+template<class T> int X<T>::m=k+1;
+template<class T> int g2(){ return X<T>::m; } template<class T> int g1(){ return g2<T>(); }
+template<class T> auto af(){ return X<T>::m; }
+template<class T> struct C{ decltype(af<T>()) k; };
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }
+",
+            units: &[(
+                "m.cpp",
+                concat!(
+                    r#"#include "dep/d.h"
+namespace legacy{ struct E:B{}; }
+using U=decltype(hit(legacy::E{},0));
+"#,
+                    $variables,
+                    "int main(){ return g1<int>(); }\n"
+                ),
+            )],
+        }
+    };
+}
+
+/// `m` starts, as `v` has its value only later. `h` uses it before that.
+macro_rules! late {
+    ($h:literal, $k:literal) => {
+        concat!(
+            "int run(){ return 7; }
+extern const int v;
+static const int m=v+1;
+int h(){ return ",
+            $h,
+            "; }
+extern const int v=4;
+int k=",
+            $k,
+            ";\n"
+        )
+    };
+}
+
+/// KNOWN WRONG in Kiln, not in the outcome: Kiln calls `k` constant, and all
+/// three compilers start it. g++ 13.3 and 14.2 change 8 -> 1. The unit is
+/// refused only because `m` is an ordinary start too. Where `h` returns `m+1`,
+/// Kiln is right, but not with `-w`, which is there for warnings alone. The
+/// count shows it: when Kiln says that `k` starts, each 1 becomes 2.
+#[test]
+fn a_start_that_kiln_calls_constant_is_covered_by_another_start() {
+    let sum = beside!(late!("m+1", "__builtin_constant_p(m)?6:run()"));
+    let plain = beside!(late!("m", "__builtin_constant_p(m)?6:run()"));
+    for standard in STANDARDS {
+        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+            for (tag, program, arguments, ordinary) in [
+                ("sum", sum, &[standard][..], 2),
+                ("sum-w", sum, &[standard, "-w"], 1),
+                ("plain", plain, &[standard], 1),
+            ] {
+                let tag = format!("constant-p-{tag}{mode}");
+                let root = written(&tag, program, standard);
+                let ran = Ran::to("acme", root, program, arguments, options);
+                ran.assert_refused(ORDER);
+                assert_eq!(strs(ran.row(0), "variables"), ["X<int>::m"], "{tag} {standard}");
+                let counted = get_u64(ran.row(0), "ordinary");
+                assert_eq!(counted, Some(ordinary), "{tag} {standard}");
+            }
+        }
+    }
+}
+
+/// The controls keep their value (8 -> 8 with all three compilers). With
+/// `k = 7`, `m` is the only ordinary start, and the unit is refused. Without
+/// `m` nothing is beside `X<int>::m`, and the move is published.
+#[test]
+fn a_literal_beside_an_instantiated_start_is_no_start() {
+    for standard in STANDARDS {
+        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+            let tag = format!("literal-m{mode}");
+            let ran = Ran::new(&tag, beside!(late!("m+1", "7")), standard, options);
+            ran.assert_refused(ORDER);
+            assert_eq!(get_u64(ran.row(0), "ordinary"), Some(1), "{tag} {standard}");
+            let ran = Ran::new(&format!("literal{mode}"), beside!("int k=7;\n"), standard, options);
+            ran.assert_published("none");
+        }
+    }
+}
