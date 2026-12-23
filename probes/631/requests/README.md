@@ -521,6 +521,9 @@ long 3).
 
 The same as with initializers. A gate that counts only dynamic initializers would not see these.
 
+What is to refuse them, by the rule as designed (not in `main` at ed4c90c1aa, not run): the start-up gate. The unit has an instantiated
+variable whose start-up is not certainly empty (here a registered destructor) and at least two start-up actions, and the move edits it.
+
 ## Implicit members of an ordinary class (A9)
 
 `M` is an ordinary class with a member `Qm<int>`, whose members ask for the body of `af<int>`.
@@ -644,6 +647,9 @@ front end takes both `m` first. Without `const` they agree. So the front end's o
 - clang and the front end initialize an instantiated one by itself at its first use. Nothing changes.
 - A static variable in a function: nothing changes.
 
+What is to refuse `tls_*`, by the rule as designed (not in `main` at ed4c90c1aa, not run): the start-up gate, which counts
+`thread_local` variables like the others.
+
 ## A lambda in the candidate (A10)
 
 C++20 and later. The body of the lambda names `X<T>::m`.
@@ -683,11 +689,21 @@ A lambda is a new one in each signature, so its requests are in one image only, 
 | `units_both_ctl` | control: no overload in `acme` | equal | 9 9 9 → 9 9 9 | 9 9 9 → 9 9 9 | 9 9 9 → 9 9 9 | 9 9 9 → 9 9 9 | published, 9/9 | yes / no |
 | `units_first_owns` | the candidate is met in `m.cpp`, and `u.cpp`, linked first, uses `X<int>::m` | differs in `m.cpp`: class `C<int>` | 9 9 9 → 9 9 9 | 9 9 9 → 9 9 9 | 9 9 9 → 9 9 9 | 9 9 9 → 9 9 9 | published, 9/9 | yes / no |
 | `units_first_owns_ctl` | control: no overload in `acme` | equal | 9 9 9 → 9 9 9 | 9 9 9 → 9 9 9 | 9 9 9 → 9 9 9 | 9 9 9 → 9 9 9 | published, 9/9 | yes / no |
+| `units_begin_hidden` | as `units_begin_only`, and the candidate is met inside `probe`, after a failure where the front end stops (`hidden_failure`) | **Equal**; no variable of `u.cpp` in either image, at both tiers | 6 6 6 → 9 9 9 **changed** | 9 9 9 → 9 9 9 | 9 9 9 → 9 9 9 | 9 9 9 → 9 9 9 | published, 9/9 | yes / no |
+| `units_begin_hidden_ctl` | control: no overload in `acme` | equal | 6 6 6 → 6 6 6 | 9 9 9 → 9 9 9 | 9 9 9 → 9 9 9 | 9 9 9 → 9 9 9 | published, 6/9 | yes / no |
 
 - `units_begin*`: `u.cpp` begins to define `X<int>::m`, and its copy is initialized before `a`. In `units_begin_only`
   it is the only start-up action of `u.cpp`, so a gate that wants two in one unit does not look at it; only the
   comparison of what a unit emits can see it.
 - `units_both`, `units_first_owns`: right, and the logs differ.
+- `units_begin_hidden`: only g++ defines `X<int>::m` in `u.cpp`. For the front end `u.cpp` defines nothing in either image.
+
+What is to refuse them, by the rule as designed (not in `main` at ed4c90c1aa, not run):
+
+- `units_begin`, `units_begin_only`: the one-sided rule. An instantiated variable is defined by a unit in one image only, and its
+  start-up is not certainly empty. It does not ask for a second start-up action.
+- `units_begin_hidden`: **known wrong**. Nothing refuses it. It is the pinned program for a stated limit: a variable that only
+  a compiler instantiates, and the front end does not.
 
 ## Programs whose dropped candidate is an ordinary function
 
