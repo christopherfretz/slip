@@ -66,11 +66,15 @@ fn starts(text: &str, instantiated: &[&str], ordinary: u64) {
 
 /// `text` with `legacy` moved to `acme`, or `post`, against `text`.
 #[track_caller]
-fn compare(pre: &str, post: Option<&str>, expected: Option<Why>) {
+fn compare(pre: &str, post: Option<&str>, expected: Option<&Why>) {
     let post = post.map_or_else(|| pre.replace("legacy", "acme"), str::to_owned);
     for standard in STANDARDS {
         let read = |text: &str| read_with(text, standard, true).unwrap();
-        assert_eq!(why(&read(pre), &read(&post)), expected, "{standard}\n{pre}\n=>\n{post}");
+        assert_eq!(
+            why(&read(pre), &read(&post)).as_ref(),
+            expected,
+            "{standard}\n{pre}\n=>\n{post}"
+        );
     }
 }
 
@@ -154,8 +158,8 @@ fn thread_local_variables_count_and_those_of_a_function_do_not() {
 #[test]
 fn an_instantiated_variable_that_starts_with_another_is_order_sensitive() {
     let user = "namespace legacy{ inline int u(){ return X<int>::m; } } ";
-    compare(&format!("{X}f(); {user} int a=f();"), None, Some(Why::OrderSensitive));
-    compare(&format!("{X}f(); {user} int b=X<long>::m;"), None, Some(Why::OrderSensitive));
+    compare(&format!("{X}f(); {user} int a=f();"), None, Some(&Why::OrderSensitive));
+    compare(&format!("{X}f(); {user} int b=X<long>::m;"), None, Some(&Why::OrderSensitive));
     // Alone, or with nothing instantiated.
     compare(&format!("{X}f(); {user}"), None, None);
     compare("int f(); namespace legacy{ int a=f(); int b=f(); }", None, None);
@@ -166,15 +170,15 @@ fn an_instantiated_variable_that_starts_with_another_is_order_sensitive() {
 fn an_instantiated_start_in_one_image_is_a_finding() {
     let pre = format!("{X}f(); namespace legacy{{ struct E; }}");
     let post = format!("{X}f(); namespace acme{{ struct E; }} int u(){{ return X<int>::m; }}");
-    compare(&pre, Some(&post), Some(Why::OneImageOnly));
-    compare(&post, Some(&pre), Some(Why::OneImageOnly));
+    compare(&pre, Some(&post), Some(&Why::OneImageOnly));
+    compare(&post, Some(&pre), Some(&Why::OneImageOnly));
     let sensitive = format!("{post} int a=f();");
-    compare(&pre, Some(&sensitive), Some(Why::OrderSensitive));
-    compare(&sensitive, Some(&pre), Some(Why::OrderSensitive));
+    compare(&pre, Some(&sensitive), Some(&Why::OrderSensitive));
+    compare(&sensitive, Some(&pre), Some(&Why::OrderSensitive));
 }
 
-fn changed(names: &[&str]) -> Option<Why> {
-    Some(Why::NoLongerConstant(names.iter().map(|&n| n.to_owned()).collect()))
+fn changed(names: &[&str]) -> Why {
+    Why::NoLongerConstant(names.iter().map(|&n| n.to_owned()).collect())
 }
 
 /// An ordinary variable that is constant before the move and is not after it.
@@ -183,7 +187,7 @@ fn a_variable_that_is_no_longer_constant_is_a_finding() {
     let f = "int f(); constexpr int g(){ return 1; } ";
     let pre = format!("{f}namespace legacy{{ struct E; int a=g(); int b=f(); }}");
     let post = format!("{f}namespace acme{{ struct E; int a=f(); int b=f(); }}");
-    compare(&pre, Some(&post), changed(&["acme::a"]));
+    compare(&pre, Some(&post), Some(&changed(&["acme::a"])));
     // The twins: constant in both images, dynamic in both, and the way back.
     compare(&pre, None, None);
     compare(&post.replace("acme", "legacy"), None, None);
@@ -203,7 +207,11 @@ fn a_swap_of_what_starts_is_a_finding() {
              namespace legacy{{ struct E; }} int u(){{ return X<int>::m+X<char>::m; }}"
         )
     };
-    compare(&swap("int"), Some(&swap("char").replace("legacy", "acme")), changed(&["X<char>::m"]));
+    compare(
+        &swap("int"),
+        Some(&swap("char").replace("legacy", "acme")),
+        Some(&changed(&["X<char>::m"])),
+    );
     compare(&swap("int"), None, None);
 }
 
@@ -222,7 +230,7 @@ fn a_variable_of_a_function_that_is_no_longer_constant_is_a_finding() {
              inline int p(){{ {storage} int v=g(1); return v; }} }}"
         );
         let post = pre.replace("legacy", "acme").replace("v=g(0)", "v=g(1)");
-        compare(&pre, Some(&post), changed(&["acme::o()::v"]));
+        compare(&pre, Some(&post), Some(&changed(&["acme::o()::v"])));
         compare(&pre, None, None);
         // The way back, and one that only the post-image has.
         compare(&post, Some(&pre), None);
@@ -235,7 +243,7 @@ fn a_variable_of_a_function_that_is_no_longer_constant_is_a_finding() {
             "{ASKS}inline int o(){{ {{ static int v=g(1); }} {{ static int v=g({i}); return v; }} }}"
         )
     };
-    compare(&two(0), Some(&two(1)), changed(&["o()::v"]));
+    compare(&two(0), Some(&two(1)), Some(&changed(&["o()::v"])));
     let lambda = |i: u8| {
         format!(
             "{ASKS}template<class T> int t(){{ return []{{ static int v=g(sizeof(T)*{i}); return v; }}(); }} \
@@ -260,7 +268,7 @@ fn a_registered_destructor_does_not_hide_that_a_value_is_no_longer_constant() {
             "{ASKS}struct R{{ int v; constexpr R(int i):v(i){{}} ~R(); }}; R a=g({i}); R b=g(1);"
         )
     };
-    compare(&x(0), Some(&x(1)), changed(&["a"]));
+    compare(&x(0), Some(&x(1)), Some(&changed(&["a"])));
     compare(&x(0), None, None);
 }
 
@@ -282,5 +290,5 @@ fn a_moved_variable_answers_for_itself() {
         format!("{g}namespace acme{{ int a=f(); }} namespace legacy{{ int a=g(); int c=f(); }}");
     let post =
         format!("{g}namespace acme{{ int a=f(); int c=f(); }} namespace legacy{{ int a=f(); }}");
-    compare(&pre, Some(&post), changed(&["legacy::a"]));
+    compare(&pre, Some(&post), Some(&changed(&["legacy::a"])));
 }
