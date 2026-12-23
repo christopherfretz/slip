@@ -98,7 +98,8 @@ Two forms are known, both tested
 
 With the outside unit in the run, the first form is a finding of that
 unit and the edit is refused. A unit in an owned directory that the run
-does not read stops `migrate run` (`closure_gap`).
+does not read stops `migrate run` (`closure_gap`), unless `--unobserved`
+names it. Such a unit is outside the run, and can change in the same way.
 
 ## 2. Declared changes
 
@@ -2713,8 +2714,11 @@ Each instantiated use is checked in its own right. The relaxed frame
 still covers every row but the literal's own, so the selections in
 that holder must agree between the two images. A compiler builtin that
 reads the literal through a pointer (`__builtin_object_size`,
-`__builtin_strlen`) leaves a string site, and is accepted although its
-value changes (§4.4). What reads the literal's array itself (`sizeof`, a
+`__builtin_strlen`) leaves a string site. It is accepted although its
+value changes when the call is evaluated at run time or initializes a
+local `const` or a `constinit` variable. As an enumerator, a case label,
+an array bound or the value of a `constexpr` variable, the changed value
+is a finding (§4.4). What reads the literal's array itself (`sizeof`, a
 reference to the array, a template deducing `N`, an array initialised from
 it, a literal as a template argument) leaves no string site: the literal is then a
 `changed` row of a holder step 2r does not accept, and the attempt
@@ -3154,8 +3158,10 @@ decays needs no instantiation and is not recorded there.
 When the literal has no array-to-pointer conversion in its own stream, a
 use that Kiln answers `Unknown` keeps it strict, so the edit is refused. A
 literal with that conversion is accepted without asking Kiln, also where
-Kiln would answer `Unknown`. An argument of `__builtin_object_size` is such
-a use, and there the program's value changes.
+Kiln would answer `Unknown`. It stays strict in the condition of a
+`static_assert`, in a template argument and in a `decltype` operand. An
+argument of `__builtin_object_size` is a use that Kiln answers `Unknown`,
+and at run time the program's value changes.
 
 Many of these refusals are lost moves, not wrong images: every use decays
 the literal, and Kiln does not prove it. Known at this pin:
