@@ -140,7 +140,7 @@ struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
 const CLASS: &str = next!("namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }\n");
 
 /// `X<int>::m` is asked for by the lookup, and before `X<long>::m` only after
-/// the move. g++ 30 -> 57, clang 39 -> 45.
+/// the move. g++ 30 -> 39, clang 57 -> 54.
 const CLASS_ASKED: Program = Program {
     header: CLASS,
     units: &[(
@@ -420,7 +420,8 @@ fn a_unit_whose_start_up_order_cannot_change_is_published() {
 }
 
 /// `u.cpp` starts nothing but `X<int>::m`, and only after the move. Its copy
-/// is then started before `a` of `m.cpp`: g++ 6 -> 9, clang 9 -> 9.
+/// is then started before `a` of `m.cpp` when `u.cpp` is linked first: g++
+/// 6 -> 9, clang 9 -> 9.
 #[test]
 fn a_unit_that_begins_to_start_an_instantiated_variable_is_not_published() {
     const ONLY: Program = Program {
@@ -451,8 +452,8 @@ using U=decltype(hit(legacy::E{},0));
     }
 }
 
-/// KNOWN WRONG: published although g++ 6 -> 9 (clang 9 -> 9), at C++17, C++20
-/// and C++23. As above, but the lookup is in a candidate that has failed
+/// KNOWN WRONG: published although g++ 6 -> 9 (clang 9 -> 9) with `u.cpp`
+/// linked first, at C++17, C++20 and C++23. As above, but the lookup is in a candidate that has failed
 /// already. g++ goes on and defines `X<int>::m` in `u.cpp`; Kiln, as clang,
 /// stops there, so the unit starts nothing in either image. The limit is a
 /// variable that only a compiler instantiates (`spec/landed/migrate/WP-631.md`).
