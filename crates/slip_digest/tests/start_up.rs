@@ -699,8 +699,13 @@ fn an_instantiated_constant_starts_unless_it_is_declared_one() {
         &["v<int *>"],
         0,
     );
-    // An explicit specialization is ordinary.
-    starts(&format!("{X}3; template<> int X<int>::m=3; {use_m}"), &[], 0);
+    // An explicit specialization is ordinary. An ordinary variable counts the
+    // same way, but only beside an instantiated one.
+    starts(&format!("{X}3; template<> int X<int>::m=3; {use_m}"), &[], 1);
+    starts("int a=3; const int b=3; constexpr int c=3; int d; extern int e;", &[], 2);
+    compare("namespace legacy{ int a=3; int b=3; }", None, None);
+    compare(&format!("{X}f(); int a=3; {use_m}"), None, Some(&Why::OrderSensitive));
+    compare(&format!("{X}f(); constexpr int a=3; int b; {use_m}"), None, None);
 }
 
 /// A `const` member of integral or enumeration type that is initialized in the

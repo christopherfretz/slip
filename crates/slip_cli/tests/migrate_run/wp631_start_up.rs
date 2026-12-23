@@ -120,7 +120,7 @@ impl Ran {
 
 macro_rules! next {
     ($rest:literal) => {
-        concat!("inline int n=0; inline int next(){return ++n;}\n", member!("next()"), $rest)
+        concat!("inline int n; inline int next(){return ++n;}\n", member!("next()"), $rest)
     };
 }
 macro_rules! member {
@@ -164,7 +164,7 @@ int main(){ return a*16+X<int>::m*4+X<long>::m; }
 /// g++ 30 -> 27, clang 30 -> 30: g++ starts every `thread_local` variable of
 /// the unit at the first use of one, in the order it defined them.
 const THREAD_LOCAL: Program = Program {
-    header: "inline int n=0; inline int next(){return ++n;}
+    header: "inline int n; inline int next(){return ++n;}
 template<class T> struct X{ static thread_local int m; };
 template<class T> thread_local int X<T>::m=next();
 template<class T> auto af(){ return X<T>::m; }
@@ -188,7 +188,7 @@ int main(){ int l=X<long>::m, i=X<int>::m; return a*16+i*4+l; }
 /// g++ 30 -> 57, clang 39 -> 45.
 const DESTRUCTOR: Program = Program {
     header: r#"extern "C" [[noreturn]] void _Exit(int);
-inline int s=0; struct R{ int v; constexpr R(int i):v(i){} ~R(){ s=s*4+v; } };
+inline int s; struct R{ int v; constexpr R(int i):v(i){} ~R(){ s=s*4+v; } };
 struct Z{ ~Z(){ _Exit(s); } }; __attribute__((init_priority(101))) Z z0;
 template<class T> struct X{ static R m; }; template<class T> R X<T>::m(sizeof(T)==4?1:3);
 template<class T> auto af(){ return &X<T>::m; }
@@ -270,13 +270,18 @@ struct Ref{ const char* p; unsigned long n;
     ),
 ];
 
-/// KNOWN WRONG: published although g++ 13.3 and 14.2 change 3 -> 0, at C++17,
-/// C++20 and C++23, at -O0 and -O2 (clang 19.1 3 -> 3).
+/// g++ 13.3 and 14.2 change 3 -> 0, at C++17, C++20 and C++23, at -O0 and -O2
+/// (clang 19.1 3 -> 3). With ladders the unit of `<string>` stops at another
+/// rule from C++20 on: verify does not accept it.
 #[test]
-fn an_ordinary_variable_that_only_gcc_starts_is_missed() {
+fn an_ordinary_variable_that_only_gcc_starts_is_a_start() {
     for standard in STANDARDS {
         for (tag, program) in ONLY_GCC {
-            Ran::new(tag, *program, standard, &[]).assert_published("none");
+            Ran::new(tag, *program, standard, &[]).assert_refused(ORDER);
+            if *tag != "length" {
+                let tag = format!("{tag}-ladders");
+                Ran::new(&tag, *program, standard, LADDERS).assert_refused(ORDER);
+            }
         }
     }
 }
@@ -325,7 +330,7 @@ int main(){ return a*10+X<int>::m; }
 fn a_constant_destruction_that_gcc_registers_is_a_start() {
     const CONSTANT_DESTRUCTOR: Program = Program {
         header: r#"extern "C" [[noreturn]] void _Exit(int);
-inline int s=0; struct R{ int v; constexpr R(int i):v(i){}
+inline int s; struct R{ int v; constexpr R(int i):v(i){}
   constexpr ~R(){ if(!__builtin_is_constant_evaluated()) s=s*4+v; } };
 struct Z{ ~Z(){ _Exit(s); } }; __attribute__((init_priority(101))) Z z0;
 template<class T> struct X{ static R m; }; template<class T> R X<T>::m(1);
@@ -350,7 +355,7 @@ int main(){}
             let ran =
                 Ran::new(&format!("constant-dtor{mode}"), CONSTANT_DESTRUCTOR, standard, options);
             ran.assert_refused(ORDER);
-            assert_eq!(get_u64(ran.row(0), "ordinary"), Some(3), "x, a and z0");
+            assert_eq!(get_u64(ran.row(0), "ordinary"), Some(4), "x, a, z and z0");
         }
     }
 }
@@ -377,7 +382,7 @@ fn the_finding_names_the_variables_and_the_option_that_accepts_it() {
     let ran = Ran::new("names", CLASS_ASKED, "c++23", &[]);
     let row = ran.row(0);
     assert_eq!(strs(row, "variables"), ["X<int>::m", "X<long>::m"]);
-    assert_eq!(get_u64(row, "ordinary"), Some(3), "x, a and q");
+    assert_eq!(get_u64(row, "ordinary"), Some(4), "x, a, q and z");
     assert_eq!(get_field(row, "accepted_by"), Some(&Value::Null));
     assert_eq!(get_field(row, "only_undeclared"), Some(&Value::Bool(false)));
     assert_eq!(get_field(row, "only_functions"), Some(&Value::Bool(false)));
@@ -494,7 +499,7 @@ fn the_pre_image_is_parsed_once_for_all_runs() {
 
 /// Nothing here is instantiated.
 const ORDINARY: Program = Program {
-    header: "inline int n=0; inline int next(){return ++n;}
+    header: "inline int n; inline int next(){return ++n;}
 namespace legacy{ } namespace acme{ }
 ",
     units: &[(
@@ -891,7 +896,7 @@ fn a_variable_of_a_function_that_is_no_longer_constant_is_not_published() {
         ran.assert_refused(&["m.cpp: no_longer_constant"]);
         assert_eq!(strs(ran.row(0), "no_longer_constant"), ["sl<int>()::v"]);
         assert!(strs(ran.row(0), "variables").is_empty());
-        assert_eq!(get_u64(ran.row(0), "ordinary"), Some(0));
+        assert_eq!(get_u64(ran.row(0), "ordinary"), Some(1), "x");
 
         let ran = Ran::new("local-ladders", form, standard, LADDERS);
         assert_eq!(ran.state(), "not_run", "{}{}", ran.stdout, ran.stderr);
@@ -1007,7 +1012,7 @@ fn a_unit_whose_owned_header_moves_with_it_is_decided() {
     ];
     // The variables are declared constants: g++ 31 -> 31, clang 31 -> 31.
     let right = concat!(
-        "inline int n=0; inline int next(){return ++n;}\n",
+        "inline int n; inline int next(){return ++n;}\n",
         "template<class T> struct X{ static constexpr int m=3; };\n",
         hit!(),
         "namespace acme{ int hit(const B&,C<int>); }\n"

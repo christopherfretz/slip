@@ -335,10 +335,9 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
         }
         let by = if init != Init::Constant || is_destroyed(ast, d) {
             By::Runs
-        } else if instantiated && !is_fixed(ast, d) {
+        } else if !is_fixed(ast, d) {
             By::Undeclared
         } else {
-            // An ordinary variable is taken at Kiln's word.
             continue;
         };
         let keys = keys_of(&mut raw, &mut mapped, d);
