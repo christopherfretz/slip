@@ -530,6 +530,10 @@ pub(super) fn body_rooted(
     why: Why,
 ) -> Option<Replacement> {
     let refs = &ask.unit.ast().written_refs;
+    // Kiln answers `DependentName` for `REF_DEPENDENT`, which ends here, and for
+    // `REF_WOULD_BE_DEPENDENT`, which only a member of the current instantiation
+    // or a parameter or local of a template has. So `argument_writable` would
+    // admit nothing more for a name in a body.
     if why != Why::from(R::AdmitImageLookupFailed)
         || [ask.anchor, ask.terminal].iter().any(|&id| refs.get(id).flags & INCOMPLETE_BINDING != 0)
     {
@@ -641,6 +645,9 @@ pub(super) fn judge_unnamed_reroot(
         return None;
     }
     let expected = dependent_binding(ask)?;
+    // For the call of a closed definition-time set, which `dependent_binding`
+    // needs, Kiln names the owner (`closed_qualified_call`) and never answers
+    // `DependentName`. So `argument_writable` would admit nothing more here.
     let (replacement, rooted) = renamed_qualifier(ask, keys, writable)?;
     Some((expected, replacement, rooted))
 }

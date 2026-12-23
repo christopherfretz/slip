@@ -5579,7 +5579,9 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   neither verified nor noted: any edit above them moves them. The same
   holds for `__builtin_COLUMN()` and `__builtin_LINE()`: a column or line
   value that reaches run time is neither verified nor noted, whether it is
-  passed on or tested there. One read at compile time is compared by value.
+  passed on or tested there. One read at compile time is compared by the value
+  the front end computes; inside a macro expansion that value can be wrong
+  (WP-603.md §4).
   Strings read at compile time are verified by value.
 - **Other languages and build files.** A name held in a file that is not
   a C++ translation unit of the run: a renamed `extern "C"` function

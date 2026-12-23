@@ -2126,6 +2126,35 @@ fn wp603_tries_the_rooted_name_after_the_renamed_one() {
     check("rooted", ROOTED);
 }
 
+/// One finding names one site, so arguments in one declaration step one after
+/// the other. The tests give the search 5 judgments: three arguments take 4,
+/// and with five arguments the budget ends first and nothing is published.
+#[test]
+fn wp603_arguments_of_one_declaration_step_one_per_judgment() {
+    for (sites, stop, judged, written) in [(3, "refusal_free", 4, 3), (5, "budget_exhausted", 5, 0)]
+    {
+        let main = format!(
+            "namespace llvm {{ template <class T> int pick(T x) {{ return x; }} }}
+namespace other {{ template <class T> int pick(T x) {{ return 77; }} }}
+#define ID(c) c
+namespace w {{
+namespace mason = other;
+template <class T> int call(T x) {{
+    int r = 0;
+{}    return r;
+}}
+}}
+int main() {{ return w::call(1); }}
+",
+            "    r += ID(llvm::pick(x));\n".repeat(sites)
+        );
+        let run = migrate(&format!("wp603-one-by-one-{sites}"), &main, &[], "", JUDGED, None);
+        assert_eq!((run.stop(), judgments(&run)), (stop, judged), "{sites}: {:?}", run.summary);
+        assert_eq!(run.patch.matches("ID(::mason::pick(x))").count(), written, "{}", run.patch);
+        assert_eq!(run.patch.is_empty(), written == 0, "{}", run.patch);
+    }
+}
+
 #[test]
 fn wp603_steps_the_site_whose_token_was_rejected() {
     check("placed", PLACED);
@@ -2261,7 +2290,8 @@ fn changed_values_at(standard: &str, family: &str, cases: &[Changed]) {
     for case in cases {
         let tag = format!("wp603-{family}-{}-{standard}", case.name);
         let (run, values) = migrate_values(standard, &tag, case.main, case.extra, "", JUDGED, None);
-        assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+        let hint = if family.starts_with(KNOWN_WRONG) { FRONT_END_FIXED } else { "" };
+        assert_eq!(run.stop(), "refusal_free", "{tag}: {hint}: {:?}", run.summary);
         let expected = [case.before, case.after].map(|(code, out)| (code, out.to_owned()));
         assert_eq!(values, expected, "{tag}: {}", run.patch);
         let noted = verified(&run, 0).get("strings").and_then(|v| get_u64(v, "changed"));
@@ -2276,43 +2306,74 @@ fn wp603_a_stringized_name_changes_what_the_program_prints() {
 }
 
 /// A column or line value that reaches run time is neither verified nor
-/// noted, whether it is passed on or tested there. No macro is needed.
+/// noted, whether it is passed on or tested there. No macro is needed, and a
+/// macro changes nothing. A right position in the front end does not turn these.
 #[test]
 fn wp603_a_position_read_at_run_time_is_neither_verified_nor_noted() {
     changed_values("position", RUN_TIME_POSITION);
 }
 
-/// KNOWN WRONG RESULT, cause in the front end: for `__builtin_COLUMN` in a
-/// macro argument it takes the position of the expansion's start instead of
-/// its end, which is what the compiler takes. Both readings agree, so verify
-/// cannot see that the value moved, and the image runs the other branch.
+/// The family of the pins that Kiln WP-5556 and WP-656 turn around.
+const KNOWN_WRONG: &str = "known-wrong";
+const FRONT_END_FIXED: &str = "nothing is published any more. If the pinned front end has \
+     Kiln WP-5556, WP-656 turns this pin: the right end is a rejected reader";
+
+/// KNOWN WRONG RESULT, cause in the front end: for a column read inside a macro
+/// expansion it takes the position of the expansion's start instead of its end,
+/// which is what clang takes. Both readings agree, so verify cannot see
+/// that the value moved, and the image runs the other branch.
 ///
 /// The right end: the value depends on a source position the edit moved, so it
 /// is a changed value. Verify reports it, the reader is rejected, and since no
 /// rung can cure it nothing is published, as in
-/// `wp603_a_position_read_at_compile_time_rejects_the_reader`.
+/// `wp603_a_position_read_at_compile_time_rejects_the_reader`. Kiln WP-5556
+/// corrects the position. WP-656 then turns this pin and the two below.
 #[test]
 fn wp603_known_wrong_result_position_of_the_expansions_start_instead_of_its_end() {
-    changed_values("known-wrong", KNOWN_WRONG_POSITION);
+    changed_values(KNOWN_WRONG, KNOWN_WRONG_POSITION);
 }
 
-/// KNOWN WRONG RESULT, the same cause, in a dependent call: the program
-/// returns 79 before and 80 after, and where the value is tested at compile
-/// time the image runs the other branch. Only the judged search tries this
-/// call, because Kiln cannot tell who owns its name (`argument_writable`).
-/// Without that exception neither image is published. The right end is the one
-/// above.
+/// KNOWN WRONG RESULT, the same cause, in a dependent call. Only the judged
+/// search tries this call, because Kiln cannot tell who owns its name
+/// (`argument_writable`). Without that exception every reader here is rejected
+/// and nothing is published, which is the right end.
 #[test]
 fn wp603_known_wrong_result_position_in_a_dependent_call_of_an_argument() {
     for standard in ["c++20", "c++23"] {
-        changed_values_at(standard, "known-wrong-dependent", KNOWN_WRONG_DEPENDENT_CALL);
+        let family = format!("{KNOWN_WRONG}-dependent");
+        changed_values_at(standard, &family, KNOWN_WRONG_DEPENDENT_CALL);
+        changed_values_at(standard, &family, KNOWN_WRONG_DEPENDENT_LOCATION);
     }
+    // `std::source_location` starts with C++20.
+    changed_values_at("c++17", &format!("{KNOWN_WRONG}-dependent"), KNOWN_WRONG_DEPENDENT_CALL);
+}
+
+/// KNOWN WRONG RESULT, the same cause, in a call which does not depend on the
+/// template's parameter. It needs no exception: the search published these
+/// before it had one.
+#[test]
+fn wp603_known_wrong_result_position_in_a_plain_call_of_an_argument() {
+    for standard in ["c++20", "c++23"] {
+        let family = format!("{KNOWN_WRONG}-plain");
+        changed_values_at(standard, &family, KNOWN_WRONG_PLAIN_CALL);
+        changed_values_at(standard, &family, KNOWN_WRONG_PLAIN_LOCATION);
+    }
+    changed_values_at("c++17", &format!("{KNOWN_WRONG}-plain"), KNOWN_WRONG_PLAIN_CALL);
 }
 
 /// The same reads without a macro: verify compares the value and rejects it.
 #[test]
 fn wp603_a_position_read_at_compile_time_rejects_the_reader() {
     check("position-control", POSITION_CONTROL);
+}
+
+/// Without a macro the column of this default argument is that of the call's
+/// start, which the edit does not move. The published image is right.
+#[test]
+fn wp603_a_default_location_without_a_macro_keeps_its_column() {
+    for standard in ["c++20", "c++23"] {
+        changed_values_at(standard, "default-location", DEFAULT_ARGUMENT_WITHOUT_A_MACRO);
+    }
 }
 
 const STRINGS: &[Changed] = &[
@@ -2389,6 +2450,66 @@ int main() { return llvm::pick(__builtin_COLUMN()) == 32 ? 1 : 2; }
         after: (2, ""),
         strings: 0,
     },
+    Changed {
+        name: "dependent-call-without-a-macro",
+        main: "namespace llvm { template <class T> constexpr int pick(T, int c) { return c; } }
+template <class T> constexpr int column(T, int c = __builtin_COLUMN()) { return c; }
+#define ID(c) c
+#define BODY(c) (c, __builtin_COLUMN())
+template <class T> int f(T) { return llvm::pick(T(), __builtin_COLUMN()); }
+int main() { return f(1); }
+",
+        extra: &[],
+        before: (54, ""),
+        after: (55, ""),
+        strings: 0,
+    },
+    Changed {
+        name: "dependent-call-in-a-macro-argument",
+        main: "namespace llvm { template <class T> constexpr int pick(T, int c) { return c; } }
+template <class T> constexpr int column(T, int c = __builtin_COLUMN()) { return c; }
+#define ID(c) c
+#define BODY(c) (c, __builtin_COLUMN())
+template <class T> int f(T) { return ID(llvm::pick(T(), __builtin_COLUMN())); }
+int main() { return f(1); }
+",
+        extra: &[],
+        before: (76, ""),
+        after: (77, ""),
+        strings: 0,
+    },
+    Changed {
+        name: "source-location-without-a-macro",
+        main: "#include <source_location>
+namespace llvm {
+template <class T> constexpr int pick(T, int c) { return c; }
+template <class T> constexpr int here(T, std::source_location l = std::source_location::current()) { return l.column(); }
+}
+#define ID(c) c
+template <class T> int f(T) { return llvm::pick(T(), std::source_location::current().column()); }
+int main() { return f(1); }
+",
+        extra: &[],
+        before: (54, ""),
+        after: (55, ""),
+        strings: 0,
+    },
+    Changed {
+        name: "source-location-in-a-macro-argument",
+        main: "#include <source_location>
+namespace llvm {
+template <class T> constexpr int pick(T, int c) { return c; }
+template <class T> constexpr int here(T, std::source_location l = std::source_location::current()) { return l.column(); }
+}
+#define ID(c) c
+template <class T> int f(T) { return ID(llvm::here(T())); }
+int main() { return f(1); }
+",
+        extra: &[],
+        before: (56, ""),
+        after: (57, ""),
+        strings: 0,
+    },
 ];
 
 const KNOWN_WRONG_POSITION: &[Changed] = &[Changed {
@@ -2405,18 +2526,6 @@ int main() { if constexpr (ID(llvm::pick(__builtin_COLUMN())) == 61) return 1; e
 
 const KNOWN_WRONG_DEPENDENT_CALL: &[Changed] = &[
     Changed {
-        name: "read-at-run-time",
-        main: "namespace llvm { template <class T> int pick(T x, int c) { return c; } }
-#define ID(c) c
-template <class T> int call(T x) { return ID(llvm::pick(x, __builtin_COLUMN())); }
-int main() { return call(1); }
-",
-        extra: &[],
-        before: (79, ""),
-        after: (80, ""),
-        strings: 0,
-    },
-    Changed {
         name: "read-at-compile-time",
         main: "namespace llvm { template <class T> constexpr int pick(T, int c) { return c; } }
 #define ID(c) c
@@ -2428,7 +2537,157 @@ int main() { return f(1); }
         after: (2, ""),
         strings: 0,
     },
+    Changed {
+        name: "builtin-branch",
+        main: "namespace llvm { template <class T> constexpr int pick(T, int c) { return c; } }
+template <class T> constexpr int column(T, int c = __builtin_COLUMN()) { return c; }
+#define ID(c) c
+#define BODY(c) (c, __builtin_COLUMN())
+template <class T> int f(T) { if constexpr (ID(llvm::pick(T(), __builtin_COLUMN())) % 2 == 0) return 1; else return 2; }
+int main() { return f(1); }
+",
+        extra: &[],
+        before: (2, ""),
+        after: (1, ""),
+        strings: 0,
+    },
+    Changed {
+        name: "builtin-bound",
+        main: "namespace llvm { template <class T> constexpr int pick(T, int c) { return c; } }
+template <class T> constexpr int column(T, int c = __builtin_COLUMN()) { return c; }
+#define ID(c) c
+#define BODY(c) (c, __builtin_COLUMN())
+template <class T> int f(T) { int a[ID(llvm::pick(T(), __builtin_COLUMN()))]; return sizeof(a) / 4; }
+int main() { return f(1); }
+",
+        extra: &[],
+        before: (75, ""),
+        after: (76, ""),
+        strings: 0,
+    },
+    Changed {
+        name: "builtin-as-the-default-argument-of-another-call",
+        main: "namespace llvm { template <class T> constexpr int pick(T, int c) { return c; } }
+template <class T> constexpr int column(T, int c = __builtin_COLUMN()) { return c; }
+#define ID(c) c
+#define BODY(c) (c, __builtin_COLUMN())
+template <class T> int f(T) { int a[ID(llvm::pick(T(), 1) + column(T()))]; return sizeof(a) / 4; }
+int main() { return f(1); }
+",
+        extra: &[],
+        before: (73, ""),
+        after: (74, ""),
+        strings: 0,
+    },
+    Changed {
+        name: "builtin-in-the-macro-body",
+        main: "namespace llvm { template <class T> constexpr int pick(T, int c) { return c; } }
+template <class T> constexpr int column(T, int c = __builtin_COLUMN()) { return c; }
+#define ID(c) c
+#define BODY(c) (c, __builtin_COLUMN())
+template <class T> int f(T) { int a[BODY(llvm::pick(T(), 1))]; return sizeof(a) / 4; }
+int main() { return f(1); }
+",
+        extra: &[],
+        before: (60, ""),
+        after: (61, ""),
+        strings: 0,
+    },
 ];
+
+const KNOWN_WRONG_DEPENDENT_LOCATION: &[Changed] = &[
+    Changed {
+        name: "location-branch",
+        main: "#include <source_location>
+namespace llvm {
+template <class T> constexpr int pick(T, int c) { return c; }
+template <class T> constexpr int here(T, std::source_location l = std::source_location::current()) { return l.column(); }
+}
+#define ID(c) c
+template <class T> int f(T) { if constexpr (ID(llvm::pick(T(), std::source_location::current().column())) % 2 == 0) return 1; else return 2; }
+int main() { return f(1); }
+",
+        extra: &[],
+        before: (2, ""),
+        after: (1, ""),
+        strings: 0,
+    },
+    Changed {
+        name: "location-bound",
+        main: "#include <source_location>
+namespace llvm {
+template <class T> constexpr int pick(T, int c) { return c; }
+template <class T> constexpr int here(T, std::source_location l = std::source_location::current()) { return l.column(); }
+}
+#define ID(c) c
+template <class T> int f(T) { int a[ID(llvm::pick(T(), std::source_location::current().column()))]; return sizeof(a) / 4; }
+int main() { return f(1); }
+",
+        extra: &[],
+        before: (97, ""),
+        after: (98, ""),
+        strings: 0,
+    },
+    Changed {
+        name: "location-as-the-default-argument-of-the-moved-call",
+        main: "#include <source_location>
+namespace llvm {
+template <class T> constexpr int pick(T, int c) { return c; }
+template <class T> constexpr int here(T, std::source_location l = std::source_location::current()) { return l.column(); }
+}
+#define ID(c) c
+template <class T> int f(T) { int a[ID(llvm::here(T()))]; return sizeof(a) / 4; }
+int main() { return f(1); }
+",
+        extra: &[],
+        before: (55, ""),
+        after: (56, ""),
+        strings: 0,
+    },
+];
+
+const KNOWN_WRONG_PLAIN_CALL: &[Changed] = &[
+    Changed {
+        name: "builtin",
+        main: "namespace llvm { constexpr int nd(int c) { return c; } }
+#define ID(c) c
+#define BODY(c) (c, __builtin_COLUMN())
+template <class T> int f(T) { int a[ID(llvm::nd(__builtin_COLUMN()))]; return sizeof(a) / 4; }
+int main() { return f(1); }
+",
+        extra: &[],
+        before: (68, ""),
+        after: (69, ""),
+        strings: 0,
+    },
+    Changed {
+        name: "builtin-in-the-macro-body",
+        main: "namespace llvm { constexpr int nd(int c) { return c; } }
+#define ID(c) c
+#define BODY(c) (c, __builtin_COLUMN())
+template <class T> int f(T) { int a[BODY(llvm::nd(1))]; return sizeof(a) / 4; }
+int main() { return f(1); }
+",
+        extra: &[],
+        before: (53, ""),
+        after: (54, ""),
+        strings: 0,
+    },
+];
+
+const KNOWN_WRONG_PLAIN_LOCATION: &[Changed] = &[Changed {
+    name: "location",
+    main: "#include <source_location>
+namespace llvm { constexpr int nd(int c) { return c; } }
+#define ID(c) c
+template <class T> int f(T) { int a[ID(llvm::nd(std::source_location::current().column()))]; return sizeof(a) / 4; }
+int main() { return f(1); }
+",
+    extra: &[],
+    before: (90, ""),
+    after: (91, ""),
+    strings: 0,
+}];
 
 const POSITION_CONTROL: &[Case] = &[
     Case {
@@ -2452,7 +2711,54 @@ int main() { return f(1); }
         judged: 1,
         end: Rejected(&["unverified"]),
     },
+    Case {
+        name: "builtin-as-the-default-argument-of-another-call",
+        main: "namespace llvm { template <class T> constexpr int pick(T, int c) { return c; } }
+template <class T> constexpr int column(T, int c = __builtin_COLUMN()) { return c; }
+#define ID(c) c
+#define BODY(c) (c, __builtin_COLUMN())
+template <class T> int f(T) { int a[llvm::pick(T(), 1) + column(T())]; return sizeof(a) / 4; }
+int main() { return f(1); }
+",
+        extra: &[],
+        policy: "",
+        judged: 1,
+        end: Rejected(&["unverified"]),
+    },
+    Case {
+        name: "location",
+        main: "#include <source_location>
+namespace llvm {
+template <class T> constexpr int pick(T, int c) { return c; }
+template <class T> constexpr int here(T, std::source_location l = std::source_location::current()) { return l.column(); }
+}
+#define ID(c) c
+template <class T> int f(T) { int a[llvm::pick(T(), std::source_location::current().column())]; return sizeof(a) / 4; }
+int main() { return f(1); }
+",
+        extra: &[],
+        policy: "",
+        judged: 1,
+        end: Rejected(&["unverified"]),
+    },
 ];
+
+const DEFAULT_ARGUMENT_WITHOUT_A_MACRO: &[Changed] = &[Changed {
+    name: "location",
+    main: "#include <source_location>
+namespace llvm {
+template <class T> constexpr int pick(T, int c) { return c; }
+template <class T> constexpr int here(T, std::source_location l = std::source_location::current()) { return l.column(); }
+}
+#define ID(c) c
+template <class T> int f(T) { int a[llvm::here(T())]; return sizeof(a) / 4; }
+int main() { return f(1); }
+",
+    extra: &[],
+    before: (37, ""),
+    after: (37, ""),
+    strings: 0,
+}];
 
 /// A read-only `mason` whose functions are better than the ones that move
 /// there: for every call, for one of two instantiations, for each of them
