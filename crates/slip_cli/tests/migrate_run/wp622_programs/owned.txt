@@ -293,6 +293,7 @@ namespace legacy { int o() { return hv(3); } }
 === tie-constexpr
 value 4
 publishes
+fold_error judged ladders ordinary
 stay legacy::f
 --- dep/dep.h
 #pragma once
@@ -320,6 +321,7 @@ int g() { return pick<legacy::N>(0); }
 === tie-inline
 value 4
 publishes
+fold_error judged ladders ordinary
 stay legacy::f
 --- dep/dep.h
 #pragma once

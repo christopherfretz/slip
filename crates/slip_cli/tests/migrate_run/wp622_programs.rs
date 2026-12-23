@@ -2,7 +2,7 @@
 //! has declarations in more than one place, migrated in each mode, the judged
 //! control first. What a mode publishes gives the values of the sources with
 //! Clang and with GCC; `wp622_programs/*.txt` says which modes publish.
-use super::wp571_split::migrate_flags;
+use super::wp571_split::migrate_expecting;
 use super::wp622_c_linkage::{MODES, gcc_or_none};
 
 /// The programs were run by hand as C++17, where they are valid, and as C++20
@@ -14,6 +14,8 @@ const STANDARD: &str = "-std=c++23";
 /// - `value`: what Clang's program returns, and with `gcc` what GCC's does
 ///   where that is another value (`none`: it does not build);
 /// - `publishes`: the modes that publish an image;
+/// - `fold_error`: the modes whose run ends with that error, on both sides of
+///   this rule;
 /// - `loss`: a mode that published a right image before this rule and why it
 ///   does not now, a KNOWN COST and not wanted behaviour;
 /// - `wrong`: KNOWN WRONG (WP-675), what GCC's program of the image returns;
@@ -24,6 +26,7 @@ struct Case<'a> {
     value: i32,
     gcc: Option<i32>,
     publishes: Vec<&'a str>,
+    fold_error: Vec<&'a str>,
     losses: Vec<&'a str>,
     wrong: Option<Option<i32>>,
     policy: String,
@@ -44,6 +47,7 @@ fn parse(text: &str) -> Case<'_> {
             }
             "gcc" => case.gcc = value(rest),
             "publishes" => case.publishes = rest.split(' ').filter(|m| !m.is_empty()).collect(),
+            "fold_error" => case.fold_error = rest.split(' ').collect(),
             "loss" => case.losses.push(rest.split_once(": ").expect("the cause").0),
             "wrong" => case.wrong = Some(value(rest)),
             "stay" => case.policy += &format!("{line}\n"),
@@ -64,7 +68,10 @@ fn check(text: &str) {
         let mut judged = Vec::new();
         for (mode, options) in MODES {
             let tag = format!("wp622-programs-{}-{mode}", case.name);
-            let run = migrate_flags(&[STANDARD], &tag, main, &others, &case.policy, options);
+            let error = case.fold_error.contains(&mode);
+            let options = (options, i32::from(error));
+            let run = migrate_expecting(&[STANDARD], &tag, main, &others, &case.policy, options);
+            assert_eq!(run.stop() == "fold_error", error, "{tag}: {:?}", run.summary);
             assert_eq!(run.code, case.value, "{tag}: {:?}", run.summary);
             let published = !run.patch.is_empty();
             assert_eq!(published, case.publishes.contains(&mode), "{tag}: {:?}", run.summary);

@@ -69,6 +69,7 @@ namespace legacy { int o() { return look(4); } }
 === ref-71-72
 value 71
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -92,6 +93,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ref-71-control
 value 74
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C"  int hv(int); }

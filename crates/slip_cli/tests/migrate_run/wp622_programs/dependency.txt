@@ -554,6 +554,7 @@ namespace legacy { int o() { return pick<N>(0); } }
 === cu-adl-other-target
 value 71
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { struct N { int n; }; }
@@ -653,6 +654,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === cs-m
 value 71
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -676,6 +678,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === cs-m-alias
 value 71
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -747,6 +750,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === cs-h
 value 71
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -770,6 +774,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === cs-h-alias
 value 71
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -794,6 +799,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === cs-m-comment
 value 71
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -817,6 +823,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === cs-m-inline
 value 74
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C"  int hv(int); }
@@ -906,6 +913,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === cs-mixed
 value 81
 publishes ladders
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -930,6 +938,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === cs-chain
 value 71
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -955,6 +964,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 value 71
 gcc 72
 publishes ladders
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace other { extern "C" constexpr int hv(int); }
@@ -978,6 +988,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ac-root-over
 value 71
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -1001,6 +1012,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ac-root-use
 value 41
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -1023,6 +1035,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ac-root-other
 value 51
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -1046,6 +1059,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ac-root-refused
 value 71
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -1070,6 +1084,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ac-nested-over
 value 71
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -1115,6 +1130,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ac-nested-other
 value 51
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -1162,6 +1178,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ad-root-over
 value 71
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -1185,6 +1202,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ad-root-use
 value 41
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -1207,6 +1225,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ad-root-other
 value 51
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
@@ -1230,6 +1249,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ad-nested-over
 value 71
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -1275,6 +1295,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ad-nested-other
 value 51
 publishes
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy::in { extern "C" constexpr int hv(int); }
@@ -1298,6 +1319,7 @@ namespace legacy { int o() { return pick<int>(0); } }
 === ad-using-stop
 value 51
 publishes ladders
+fold_error ordinary
 --- dep/dep.h
 #pragma once
 namespace legacy { extern "C" constexpr int hv(int); }
