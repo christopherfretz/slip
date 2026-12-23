@@ -11,6 +11,9 @@ use slip_model::json::{self, Value};
 
 use super::{Run, case_scratch::Scratch, common, oracle, path_str, proc, run};
 
+#[path = "../common/block_scope_closures.rs"]
+mod closures;
+
 const MOVES: &str = "relocate llvm::sys => llvm :: msys\n";
 
 /// Kinds of declaration: `@` is the namespace as written. The second text is
@@ -455,8 +458,10 @@ fn a_block_scope_using_declaration_names_a_set() {
     rejected("set-grows", "", &pre, &post, &[("changed", "llvm::w::g()")]);
 }
 
-/// A member using-declaration of a local class has shadow units, which
-/// compare what it names; the function does not repeat it.
+/// A member using-declaration of a local class that stands in a function has
+/// shadow units, which compare what it names; the function does not repeat it.
+/// In a lambda it has none
+/// (`known_wrong_a_member_using_declaration_in_a_lambda_may_name_another_base`).
 #[test]
 fn a_using_declaration_in_a_local_class_is_compared() {
     let program = |at: &str, spelled: &str| {
@@ -473,6 +478,211 @@ fn a_using_declaration_in_a_local_class_is_compared() {
     ];
     rejected("local-class", MOVES, &pre, &program("msys", "msys"), &shadows);
     accepted("local-class-right", MOVES, &pre, &program("msys", "llvm::msys"));
+}
+
+/// KNOWN WRONG RESULTS of verify, not wanted behaviour (`spec/verify.md` §8,
+/// WP-602). The directive stands in a closure that only a type at namespace
+/// scope holds, or the base or a member of a local class, or in one of two
+/// assertions that have one key. The wrong image has no finding on the
+/// directive, and none that is `changed`. It is not verified, but neither is
+/// the right one, and the `indeterminate` findings of both are the same.
+/// Whether a run publishes it is a question of its gates and no finding of the
+/// change.
+#[test]
+fn known_wrong_a_directive_in_some_closures_is_not_told_from_the_right_one() {
+    let [equal, other_lambda, other_text] = closures::assertions();
+    let mut programs = closures::of_a_type();
+    programs.extend(closures::measured());
+    programs.extend([equal, other_lambda]);
+    assert_eq!(programs.len(), 17);
+    let judged = |of: In<'_>, program: &closures::Program, side: &str, named: &str, value: i32| {
+        let tag = format!("{}-{side}", program.tag);
+        let post = program.directive(named).replacen("namespace sys {", "namespace msys {", 1);
+        assert_eq!([&program.text, &post].map(|t| of.value(&tag, t)), [7, value], "{tag}");
+        let (result, _) = of.image(&tag, MOVES, &program.text, &post);
+        assert_eq!(result.verdict, "not_verified", "{tag}: {result:?}");
+        assert_eq!(result.tier, (0, 0), "{tag}: {result:?}");
+        result
+    };
+    for program in &programs {
+        for standard in program.standards {
+            let of = In { standard, ..CXX20 };
+            let right = judged(of, program, "right", "llvm::msys", 7);
+            let mut wrong = judged(of, program, "wrong", "msys", program.wrong);
+            let operands = ("derived_changed".to_owned(), "llvm::w::<operands>".to_owned());
+            let before = wrong.findings.len();
+            wrong.findings.retain(|f| *f != operands);
+            assert_eq!(before - wrong.findings.len(), usize::from(program.operands), "{wrong:?}");
+            assert_eq!(wrong.findings, right.findings, "{}", program.tag);
+            assert!(!right.findings.is_empty(), "{}", program.tag);
+            let open = |k: &str| matches!(k, "indeterminate" | "derived_indeterminate");
+            assert!(right.findings.iter().all(|(k, _)| open(k)), "{right:?}");
+        }
+    }
+    // An assertion whose text differs outside the lambda has its own key.
+    for standard in other_text.standards {
+        let of = In { standard, ..CXX20 };
+        assert!(definite(&judged(of, &other_text, "right", "llvm::msys", 7)).is_empty());
+        let wrong = judged(of, &other_text, "wrong", "msys", 7);
+        let nominee = ("changed", "llvm::w::<static_assert>::<using_directive 0>");
+        assert_eq!(definite(&wrong), [nominee, nominee], "{wrong:?}");
+    }
+}
+
+/// KNOWN WRONG RESULTS, not wanted behaviour (`spec/verify.md` §8, WP-602).
+/// In a lambda the shadows of a local class's member using-declaration are no
+/// units, and nothing else writes what the declaration names. An image where
+/// it names the other base is `verified`. Where a defaulted comparison uses
+/// it, the image returns 50. No namespace is split here. The images were
+/// accepted before WP-602 too. The values are Clang's: GCC finds the
+/// comparison ambiguous, and refuses a class in a `decltype`.
+#[test]
+fn known_wrong_a_member_using_declaration_in_a_lambda_may_name_another_base() {
+    let program = |at: &str, named: &str, place: &str, compares: bool| {
+        let base = |equal: &str| {
+            format!("struct B {{ bool operator==(const B&) const {{ return {equal}; }} }};")
+        };
+        let body = if compares {
+            "struct M { L l; bool operator==(const M&) const = default; }; \
+             M m{}; return m == m ? 7 : 50;"
+        } else {
+            "return 7;"
+        };
+        let lambda = format!(
+            "[] {{ struct L : llvm::{at}::B, llvm::w::msys::B {{ using {named}::B::operator==; }}; \
+             {body} }}"
+        );
+        format!(
+            "namespace llvm {{ namespace {at} {{ {} }} namespace w {{ namespace msys {{ {} }}\n\
+             {} }} }}\nint main() {{ return llvm::w::g(); }}\n",
+            base("true"),
+            base("false"),
+            place.replace('#', &lambda)
+        )
+    };
+    for (tag, first, place) in [
+        ("function", 0, "inline int g() { return #(); }"),
+        ("member", 0, "struct S { int m() { return #(); } }; inline int g() { return S{}.m(); }"),
+        ("variable", 0, "inline int v = #(); inline int g() { return v; }"),
+        // A lambda in an unevaluated operand is C++20's.
+        ("alias", 1, "using A = decltype(#); inline int g() { return A{}(); }"),
+    ] {
+        for (compares, after) in [(true, 50), (false, 7)] {
+            let pre = program("sys", "sys", place, compares);
+            let right = program("msys", "llvm::msys", place, compares);
+            let wrong = program("msys", "msys", place, compares);
+            let tag = format!("member-in-lambda-{tag}-{compares}");
+            // A defaulted comparison is C++20's too.
+            for standard in &STANDARDS[if compares { 1 } else { first }..] {
+                let of = In { standard, ..CXX20 };
+                let values = [&pre, &right, &wrong].map(|t| of.value(&tag, t));
+                assert_eq!(values, [7, 7, after], "{tag}");
+                of.accepted(&format!("{tag}-right"), MOVES, &pre, &right);
+                of.accepted(&tag, MOVES, &pre, &wrong);
+            }
+        }
+    }
+}
+
+/// What a dependent qualifier holds beyond its entity, here an alias
+/// template, is not written a second time with the nominee. It has no record
+/// there: a right image would be indeterminate, and a wrong one would lose its
+/// finding.
+#[test]
+fn an_alias_in_a_dependent_qualifier_leaves_the_nominee_determinate() {
+    let program = |at: &str, named: &str, bound: &str| {
+        let members = "template<class T> struct Y { }; template<class T> using Z = Y<T>; \
+                       template<class T, int> struct V { static constexpr int m = 1; };";
+        format!(
+            "namespace llvm {{ namespace {at} {{ {members} }}\n\
+             namespace w {{ namespace msys {{ {members} }}\n\
+             template<class T> void g(int n) {{ {bound} using {named}::V<T, sizeof({named}::Z<int>)>::m; }}\n\
+             }} }}\n"
+        )
+    };
+    let g = "template <class> void llvm::w::g(int)";
+    let nominee = format!("{g}::<using_declaration 0>");
+    for standard in STANDARDS {
+        let of = In { standard, ..CXX20 };
+        for (tag, bound, finding) in
+            [("alone", "", g), ("beside-array", "int a[n];", nominee.as_str())]
+        {
+            let tag = format!("dependent-alias-{tag}");
+            let pre = program("sys", "sys", bound);
+            for (side, named, want) in
+                [("right", "llvm::msys", None), ("wrong", "msys", Some(("changed", finding)))]
+            {
+                let post = program("msys", named, bound);
+                let (result, _) = of.image(&format!("{tag}-{side}"), MOVES, &pre, &post);
+                assert_eq!(definite(&result), Vec::from_iter(want), "{tag} {side}: {result:?}");
+                // Beside the array the function is indeterminate on its own.
+                let open = result.findings.iter().any(|(_, name)| *name == nominee);
+                assert_eq!(open, side == "wrong" && !bound.is_empty(), "{tag} {side}: {result:?}");
+                if bound.is_empty() {
+                    assert_eq!(result.accepted(), side == "right", "{tag} {side}: {result:?}");
+                }
+            }
+        }
+    }
+}
+
+/// A function declared in a block can have a default argument with a closure.
+/// The closure belongs to that function, and the numbering of the enclosing one
+/// does not have it, so the enclosing function is indeterminate, also in the
+/// right image. The directive has a finding in the units of both.
+#[test]
+fn a_directive_in_a_default_argument_of_a_block_scope_function_is_compared() {
+    let program = |at: &str, named: &str| {
+        format!(
+            "namespace llvm {{ namespace {at} {{ int f(); }}\nnamespace w {{ namespace msys {{ int f(); }}\n\
+             void g() {{ void t(int a = [] {{ using namespace {named}; return 1; }}()); t(); }}\n}} }}\n"
+        )
+    };
+    let pre = program("sys", "sys");
+    for standard in STANDARDS {
+        let of = In { standard, ..CXX20 };
+        let tag = "block-default-argument";
+        let (right, _) =
+            of.image(&format!("{tag}-right"), MOVES, &pre, &program("msys", "llvm::msys"));
+        only(tag, &right, &[("indeterminate", "llvm::w::g()")]);
+        let (wrong, _) = of.image(tag, MOVES, &pre, &program("msys", "msys"));
+        let rows = [
+            ("changed", "llvm::w::g()::<using_directive 0>"),
+            ("changed", "t(int)::<using_directive 0>"),
+            ("indeterminate", "llvm::w::g()"),
+        ];
+        only(tag, &wrong, &rows);
+    }
+}
+
+/// A loss (`spec/verify.md` §8, WP-602): a dependent qualifier is written, and
+/// the function's numbering does not find a closure in it. So the function is
+/// indeterminate and the right image is not verified. Before WP-602 the right
+/// image was verified, and so was the wrong one.
+#[test]
+fn a_lambda_in_a_dependent_qualifier_leaves_the_function_indeterminate() {
+    const MEMBERS: &str = "template<class T, int> struct V { static constexpr int m = 1; };";
+    let program = |at: &str, named: &str| {
+        format!(
+            "namespace llvm {{ namespace {at} {{ {MEMBERS} }}\n\
+             namespace w {{ namespace msys {{ {MEMBERS} }}\n\
+             template<class T> void g() {{ using {named}::V<T, [] {{ return 1; }}()>::m; }}\n}} }}\n"
+        )
+    };
+    let g = "template <class> void llvm::w::g()";
+    let nominee = format!("{g}::<using_declaration 0>");
+    let rows = [("indeterminate", g), ("indeterminate", nominee.as_str())];
+    let pre = program("sys", "sys");
+    // A lambda in a template argument is C++20's.
+    for standard in ["c++20", "c++23"] {
+        let of = In { standard, ..CXX20 };
+        for (side, named) in [("right", "llvm::msys"), ("wrong", "msys")] {
+            let tag = format!("dependent-lambda-{side}");
+            let (result, _) = of.image(&tag, MOVES, &pre, &program("msys", named));
+            assert_eq!(result.verdict, "not_verified", "{tag}: {result:?}");
+            only(&tag, &result, &rows);
+        }
+    }
 }
 
 /// The limit of `spec/verify.md` §4: one namespace split in two is one entity
@@ -580,9 +790,10 @@ fn a_directive_that_names_another_namespace_is_rejected_with_nothing_found_throu
 /// WP-611 is to cure them). While the old namespace is in the image beside
 /// the new one, both are one entity for a block-scope declaration. A
 /// directive that names the wrong one is accepted, and nothing says which
-/// operator a local class's defaulted comparison picks. So the image returns
-/// 50 and verifies. It was accepted before WP-602 too. The control writes
-/// the comparison by hand.
+/// operator an explicitly defaulted comparison of a local class picks. So the
+/// image returns 50 and verifies. It was accepted before WP-602 too. The
+/// control writes the comparison by hand. `==` stands here for every defaulted
+/// comparison; the next test has the others.
 #[test]
 fn known_wrong_a_directive_at_the_other_half_can_rebind_a_defaulted_comparison() {
     const OLD: &str = "using namespace llvm::sys;";
@@ -685,7 +896,83 @@ fn known_wrong_a_directive_at_the_other_half_can_rebind_a_defaulted_comparison()
     }
 }
 
-/// KNOWN WRONG RESULTS as in the test above (WP-611 is to cure them): the
+/// KNOWN WRONG RESULTS as in the test above (WP-611 is to cure them), for
+/// each explicitly defaulted comparison of a local class: `==`, `!=`, `<=>`,
+/// `<` and `>=`, and a `<=>` synthesised from `==` and `<`.
+#[test]
+fn known_wrong_a_directive_at_the_other_half_can_rebind_any_defaulted_comparison() {
+    let rule = "relocate llvm::sys => llvm :: msys\nkept llvm::sys::s()\n";
+    let template = |result: &str, operator: &str, value: &str| {
+        format!(
+            "template<class T> constexpr {result} operator{operator}(const T&, const T&) \
+             {{ return {value}; }} "
+        )
+    };
+    let plain = |result: &str, operator: &str, value: &str| {
+        format!("constexpr {result} operator{operator}(E, E) {{ return {value}; }} ")
+    };
+    let ordering = |value: &str| format!("std::strong_ordering::{value}");
+    let equal = [template("bool", "==", "false"), plain("bool", "==", "true")];
+    let ordered = [
+        format!("{}{}", equal[0], template("std::strong_ordering", "<=>", &ordering("less"))),
+        format!("{}{}", equal[1], plain("std::strong_ordering", "<=>", &ordering("equal"))),
+    ];
+    let less = [
+        format!("{}{}", equal[0], template("bool", "<", "true")),
+        format!("{}{}", equal[1], plain("bool", "<", "false")),
+    ];
+    let spaceship = "auto operator<=>(const L&) const = default;";
+    for (tag, [fallback, found], comparisons, seven) in [
+        (
+            "not-equal",
+            &equal,
+            "bool operator==(const L&) const = default; bool operator!=(const L&) const = default;"
+                .to_owned(),
+            "!(L{} != L{})",
+        ),
+        ("three-way", &ordered, spaceship.to_owned(), "L{} <=> L{} == 0"),
+        (
+            "three-way-synthesised",
+            &less,
+            "std::strong_ordering operator<=>(const L&) const = default;".to_owned(),
+            "L{} <=> L{} == 0",
+        ),
+        (
+            "less",
+            &ordered,
+            format!("{spaceship} bool operator<(const L&) const = default;"),
+            "!(L{} < L{})",
+        ),
+        (
+            "greater-equal",
+            &ordered,
+            format!("{spaceship} bool operator>=(const L&) const = default;"),
+            "L{} >= L{}",
+        ),
+    ] {
+        let program = |namespaces: &str, named: &str| {
+            format!(
+                "#include <compare>\nstruct E {{ int v; }};\nnamespace fb {{ {fallback}}}\n\
+                 namespace llvm {{ {namespaces} }}\n\
+                 int g() {{ using namespace fb; using namespace llvm::{named};\n\
+                 struct L {{ E e; {comparisons} }}; return {seven} ? 7 : 50; }}\n\
+                 int main() {{ return g(); }}\n"
+            )
+        };
+        let split = format!("namespace msys {{ {found}}} namespace sys {{ int s(); }}");
+        let pre = program(&format!("namespace sys {{ {found}int s(); }}"), "sys");
+        let [wrong, right] = ["sys", "msys"].map(|named| program(&split, named));
+        let tag = format!("half-any-{tag}");
+        for standard in ["c++20", "c++23"] {
+            let of = In { standard, ..CXX20 };
+            assert_eq!([&pre, &wrong, &right].map(|t| of.value(&tag, t)), [7, 50, 7], "{tag}");
+            of.accepted(&tag, rule, &pre, &wrong);
+            of.accepted(&format!("{tag}-right"), rule, &pre, &right);
+        }
+    }
+}
+
+/// KNOWN WRONG RESULTS as in the tests above (WP-611 is to cure them): the
 /// owned `sys` keeps the directive or the using-declaration that leads to
 /// `operator==`. There is no finding either. These two are not `verified`
 /// only because no `kept` line names what stays.

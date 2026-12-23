@@ -2255,8 +2255,10 @@ The observer is **verified** when there is no finding.
      directives are part of their function's digest: one whose namespace has
      another key makes the function `changed`, or its nominee unit
      (`digest-kinds.md` §11.12) where the function is indeterminate, and
-     neither tier accepts that. The old namespace and the one it moves to
-     have one key, so a directive at the other of the two is no finding (§8).
+     neither tier accepts that. Some closures have no nominee unit, or one
+     that is indeterminate; a change there has no such finding (§8). The old
+     namespace and the one it moves to have one key, so a directive at the
+     other of the two is no finding (§8).
 
      WP-250 and WP-255 still count nomination findings independently
      (§7.2). For the publication gate, `changed` using-directives and
@@ -5296,8 +5298,11 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   defaulted comparison picks is in no finding. If it is found through the
   directive and the directive names the other of the two, the comparison can
   pick another operator, and an image with other behaviour is `verified`.
-  Site ladders publish such an image. WP-611 is to cure this.
+  This holds for each comparison, `==`, `!=`, `<` and the others, and `<=>`,
+  also one synthesised from `==` and `<`. The ordinary mode and site ladders
+  both publish such images. WP-611 is to cure this.
   (`known_wrong_a_directive_at_the_other_half_can_rebind_a_defaulted_comparison`,
+  `known_wrong_a_directive_at_the_other_half_can_rebind_any_defaulted_comparison`,
   `known_wrong_a_directive_that_leaves_what_leads_to_an_operator_has_no_finding`,
   `known_wrong_a_directive_left_at_the_old_namespace_rebinds_a_defaulted_comparison`.)
 
@@ -5327,17 +5332,52 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   `not_verified` for a right image and a wrong one alike. Its block-scope
   declarations are still compared, each in a nominee unit
   (`digest-kinds.md` §11.12), and one that names another entity is
-  `changed`. What else is found in the function has no finding that decides:
-  an operator picked through the other half of a split namespace leaves the
-  `indeterminate` rows alone, as the right image does. The publication gate
-  (`migrate.md`) does not reject on those; WP-609 is to count them, and WP-644
-  to record the bound.
+  `changed`, but for the closures of the next entry. What else is found in the
+  function has no finding that decides: an operator picked through the other
+  half of a split namespace leaves the `indeterminate` rows alone, as the right
+  image does. The publication gate (`migrate.md`) does not reject on those;
+  WP-609 is to count them, and WP-644 to record the bound.
   (`a_block_scope_declaration_of_an_indeterminate_function_has_a_finding`,
   `an_operator_rebound_beside_an_array_of_variable_bound_is_indeterminate_only`.)
   Where the edit rebinds an operator in the bound itself, the bound can become
   a constant. The function is then determinate in the image, and the nominee
   unit it had before is `removed`.
   (`a_directive_that_rebinds_an_array_bound_is_rejected`.)
+
+- **A block-scope declaration in a closure that no deciding unit holds**
+  (WP-602). Known wrong results; the images were accepted, or published,
+  before WP-602 too.
+
+  A closure in a type at namespace scope, or in a base or a member's type of a
+  local class, has no nominee unit when its unit's stream does not meet it
+  (`digest-kinds.md` §11.12). Verify answers `not_verified` for the right image
+  and for one whose directive names another namespace, and no finding is on the
+  directive. The publication gate rejects neither `indeterminate` rows nor
+  `derived_changed`, so site ladders publish the wrong image. When the closure
+  is called through the type, the program can return another value.
+  (`known_wrong_a_directive_in_some_closures_is_not_told_from_the_right_one`,
+  `known_wrong_a_directive_in_a_closure_of_a_type_is_published`,
+  `known_wrong_a_directive_in_a_closure_measured_by_a_type_is_published`.)
+
+  Two assertions of one namespace that differ at most inside their lambdas have
+  one key for both. Their nominee units collide and are `indeterminate`, and
+  site ladders publish the wrong image in the same way.
+  (`known_wrong_a_directive_in_a_repeated_assertion_is_published`.)
+
+  A member using-declaration of a local class is compared by its shadow units.
+  In a lambda the shadows are no units, and nothing else holds what the
+  declaration names. An image where it names another base is `verified`, and a
+  defaulted comparison that uses it can give another value.
+  (`known_wrong_a_member_using_declaration_in_a_lambda_may_name_another_base`.)
+
+- **A lambda in the dependent qualifier of a block-scope using-declaration**
+  (WP-602), such as `using sys::V<T, [] { return 1; }()>::m;`. A loss. The
+  qualifier is written (`digest-kinds.md` §2.4), but the function's numbering
+  of its local types does not find the closure in it (`undeclared_local`,
+  `digest.md` §4.3). So the function and its nominee unit are `indeterminate`,
+  and the right image is `not_verified`. Before WP-602 nothing was written and
+  the right image was `verified`, as was the wrong one.
+  (`a_lambda_in_a_dependent_qualifier_leaves_the_function_indeterminate`.)
 
 - **Which namespaces declare an entity with C language linkage** (WP-220
   fix round 4, design 220r2 §1). A C-linkage entity is a member of every

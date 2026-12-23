@@ -438,11 +438,13 @@ says so in its note.
   in nothing yet, and writes the qualifier (`Nns`) and the name instead. None
   of them has a unit of its own in a block, so what such a declaration names
   is the function's meaning even when nothing is found through it; where the
-  function's own digest does not decide, it has a nominee unit (§11.12). A
-  member using-declaration of a local class that is not dependent writes
-  neither tag nor entities: its shadows are units
-  ([WP-602](landed/digest-kinds/WP-602.md)). The ordinary order of
-  statements holds the order of directives;
+  function's own digest does not decide, it has a nominee unit, but for the
+  closures §11.12 names. A member using-declaration of a local class that is
+  not dependent writes neither tag nor entities: its shadows are units
+  ([WP-602](landed/digest-kinds/WP-602.md)). Where the class stands in a
+  lambda they are not, and nothing compares what the declaration names
+  (`verify.md` §8). The ordinary order of statements holds the order of
+  directives;
 - an empty declaration writes nothing;
 - a block-scope declaration of a function or of a variable with linkage
   (`DeclMisc` `misc-local-extern`) is written as a `ref`: the entity is a
@@ -8118,16 +8120,31 @@ its unit, or only in that of the operand unit. There the declaration has a
 A member using-declaration of a local class that writes nothing (§2.4) has
 none. A declaration that an instantiation made has none unless the stream of its
 unit met it: the unit of the pattern holds its text. A declaration in a
-`static_assert` at namespace scope has none from the namespace's unit: the
-assertion's unit holds it.
+`static_assert` at namespace scope has none from the namespace's unit: where
+the assertion's stream meets it, the assertion's unit holds it.
+
+A closure in a type at namespace scope, or in a base or a member's type of a
+local class, has none when its unit's stream does not meet it. Such a type is
+an alias's, a variable's, a function's return type, a class's or an
+enumeration's head, and the operand of a `sizeof` in an assertion. A change
+there has no finding on the declaration. The unit that holds the type, or its
+operand unit, is indeterminate for the right image as for the wrong one. The
+namespace's operand unit can be `derived_changed`, which the publication gate
+does not count. This is a known wrong result (`verify.md` §8).
 
 Its key: `KeyKind` `nominee` (§3.1), `Name` `local(n)` (§3.2), parent the
 unit's key, no discriminator. `n` counts the unit's nominee units from 0, first
 those its stream met, in that order, then the others in the order of the
 front end's declarations. No rule maps the key. It is in the file group and of
 the class of its unit. Its stream is what §2.4 writes for the declaration
-after the using-declaration's qualifier, with the causes of that alone. So it
-is indeterminate only when the front end recorded nothing of what is named.
+after the using-declaration's qualifier, and without what a `using enum`'s
+qualifier holds as written, with the causes of that alone. So it is
+indeterminate only when the front end recorded nothing of what is named, or
+when the dependent qualifier it writes is itself indeterminate, as one with a
+lambda in an argument is. Two nominee units of one key are a collision
+(`digest.md` §3.4), which makes both indeterminate: two assertions of one
+namespace that differ at most inside their lambdas have one key, and so have
+their nominee units.
 
 A nominee unit can be in one image alone, when its unit is indeterminate in
 one image alone. It is then a `removed` or an `added` finding.

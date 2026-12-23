@@ -4,18 +4,13 @@
 use super::wp329_retained_spelling::verify;
 use super::*;
 
+#[path = "../common/block_scope_closures.rs"]
+mod closures;
+use closures::beside_another;
+
 const LL: [&str; 2] = ["llvm::sys", "llvm::msys"];
 const MODES: [bool; 2] = [false, true];
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
-
-/// `f` moves from `llvm::sys`; `llvm::w` holds another `msys::f`.
-fn beside_another(function: &str, call: &str) -> String {
-    format!(
-        "namespace llvm {{\nnamespace sys {{ inline int f() {{ return 7; }} }}\nnamespace w {{\n\
-         namespace msys {{ inline int f() {{ return 9; }} }}\n{function}\n}}\n}}\n\
-         int main() {{ return {call}; }}\n"
-    )
-}
 
 struct Ran {
     root: case_scratch::Scratch,
@@ -148,6 +143,11 @@ impl Ran {
 
     /// The exit code of a separate verify of the run's image.
     fn verified(&self) -> i32 {
+        self.verify().0
+    }
+
+    /// A separate verify of the run's image: its exit code and its report.
+    fn verify(&self) -> (i32, Value) {
         let mut args = os(&["parse", "-j", "1"]);
         for (flag, path) in
             [("--db", "src/compile_commands.json"), ("--owned", "src"), ("--store", "verify-store")]
@@ -167,7 +167,27 @@ impl Ran {
             }
             assert_eq!(to.publish_object(Object::Overlay, &bytes).unwrap(), id);
         }
-        verify(&self.root, plan, id).0
+        verify(&self.root, plan, id)
+    }
+
+    /// Asserts that the run published `m.cpp` with `using namespace msys;`,
+    /// which is `llvm::w::msys`, and that verify does not accept the image. The
+    /// findings that are not indeterminate are exactly `rows`.
+    fn assert_wrong_directive(&self, tag: &str, rows: &[(&str, &str)]) {
+        assert!(self.published(), "{tag}");
+        let image = self.image("m.cpp");
+        assert!(image.contains("using namespace msys;"), "{tag}: {image}");
+        let (code, report) = self.verify();
+        assert_eq!(code, 1, "{tag}");
+        let groups = report.get("findings").unwrap().get("groups").unwrap().as_array().unwrap();
+        let all: Vec<_> = groups
+            .iter()
+            .map(|g| (get_str(g, "kind").unwrap(), get_str(g, "name").unwrap()))
+            .collect();
+        assert!(!all.is_empty(), "{tag}");
+        let open = |kind: &str| matches!(kind, "indeterminate" | "derived_indeterminate");
+        let seen: Vec<_> = all.iter().copied().filter(|(kind, _)| !open(kind)).collect();
+        assert_eq!(seen, rows, "{tag}: {all:?}");
     }
 
     /// Nothing moved: there is no image, or it is the program as it was.
@@ -406,11 +426,18 @@ fn a_defaulted_comparison_beside_an_array_bound_is_not_rebound() {
     let header = "#pragma once\nstruct E { int v; };\nnamespace llvm { namespace sys { \
                   inline bool operator==(E, E) { return true; } int f(); } }\n";
     let [_, lexical] = in_both(inner, "g(3)");
-    let files = [("a.h", header), ("d.cpp", F), ("m.cpp", lexical.as_str())];
-    for standard in ["c++20", "c++23"] {
-        for ladders in MODES {
-            let ran = run_in(standard, 7, "eq-beside-array", LL, &files, None, ladders);
-            ran.assert_unmoved(&files, "eq-beside-array");
+    let split = [("a.h", header), ("d.cpp", F), ("m.cpp", lexical.as_str())];
+    let source = format!(
+        "struct E {{ int v; }};\nnamespace llvm {{\n\
+         namespace sys {{ inline bool operator==(E, E) {{ return true; }} }}\n\
+         namespace w {{\n{inner}\n}}\n}}\nint main() {{ return llvm::w::g(3); }}\n"
+    );
+    let one = [("m.cpp", source.as_str())];
+    for (tag, files) in [("eq-beside-array", &split[..]), ("eq-beside-array-one-file", &one[..])] {
+        for standard in ["c++20", "c++23"] {
+            for ladders in MODES {
+                run_in(standard, 7, tag, LL, files, None, ladders).assert_unmoved(files, tag);
+            }
         }
     }
 }
@@ -437,9 +464,11 @@ fn a_directive_that_rebinds_an_array_bound_is_not_published() {
 /// KNOWN WRONG RESULTS of site ladders and of verify, not wanted behaviour
 /// (`spec/verify.md` §8, WP-602; WP-611 is to cure them). `operator==` moves,
 /// the directive stays at the old namespace, which a member that stays or a
-/// dependency keeps, and the local class's defaulted comparison picks the
-/// template. The image returns 50 and verifies. Site ladders published it
-/// before WP-602 too.
+/// dependency keeps, and the local class's explicitly defaulted comparison
+/// picks the template. `==` stands here for all of them
+/// (`known_wrong_a_directive_at_the_other_half_can_rebind_any_defaulted_comparison`
+/// in `verify_wrong_images`). The image returns 50 and verifies. Site ladders
+/// published it before WP-602 too.
 #[test]
 fn known_wrong_a_directive_left_at_the_old_namespace_rebinds_a_defaulted_comparison() {
     let program = |include: &str, stayer: &str| {
@@ -455,7 +484,7 @@ fn known_wrong_a_directive_left_at_the_old_namespace_rebinds_a_defaulted_compari
     };
     let stays = program("", "int s() { return 4; } ");
     let read = program("#include \"dep.h\"\n", "");
-    let dep = "#pragma once\nnamespace llvm { namespace sys { struct Dep { int v; }; } }\n";
+    let dep = "#pragma once\nnamespace llvm { namespace sys { struct Dep { }; } }\n";
     let split = [("m.cpp", stays.as_str())];
     let beside = [("dep.h", dep), ("m.cpp", read.as_str())];
     for (tag, files, policy, movers) in [
@@ -469,6 +498,68 @@ fn known_wrong_a_directive_left_at_the_old_namespace_rebinds_a_defaulted_compari
             assert_eq!(ran.movers(), movers, "{tag} {standard}");
             assert_eq!(ran.verified(), 0, "{tag} {standard}");
         }
+    }
+}
+
+/// KNOWN WRONG RESULTS of site ladders, not wanted behaviour
+/// (`spec/verify.md` §8, WP-602). The directive stands in a closure that only
+/// a type at namespace scope holds, or the base or a member of a local class.
+/// No stream that decides meets it, and it has no nominee unit. The closure is
+/// called through the type, so the image returns 50. Verify does not accept
+/// it, and the publication gate rejects neither the `indeterminate` rows nor,
+/// where there is one, `derived_changed` of the namespace's operand unit. Site
+/// ladders published all eight before WP-602 too, and the ordinary mode none.
+#[test]
+fn known_wrong_a_directive_in_a_closure_of_a_type_is_published() {
+    let programs = closures::of_a_type();
+    assert_eq!(programs.len(), 8);
+    programs.iter().for_each(published_wrong);
+}
+
+/// KNOWN WRONG RESULTS of site ladders, as in the test above. No value
+/// depends on the directive here; it still names another namespace.
+#[test]
+fn known_wrong_a_directive_in_a_closure_measured_by_a_type_is_published() {
+    let programs = closures::measured();
+    assert_eq!(programs.len(), 7);
+    programs.iter().for_each(published_wrong);
+}
+
+/// KNOWN WRONG RESULTS of site ladders (`spec/verify.md` §8, WP-602). Two
+/// assertions of one namespace that differ at most inside their lambdas have
+/// one key for both. Their nominee units have one key too and count as a
+/// collision, so the finding of the directive is `indeterminate`. An assertion
+/// whose text differs outside the lambda has a key of its own, and the wrong
+/// image is not published.
+#[test]
+fn known_wrong_a_directive_in_a_repeated_assertion_is_published() {
+    let [equal, other_lambda, other_text] = closures::assertions();
+    published_wrong(&equal);
+    published_wrong(&other_lambda);
+    let files = [("m.cpp", other_text.text.as_str())];
+    for standard in other_text.standards {
+        for ladders in MODES {
+            run_in(standard, 7, &other_text.tag, LL, &files, None, ladders)
+                .assert_unmoved(&files, &other_text.tag);
+        }
+    }
+}
+
+/// Site ladders publish `program` with a directive that names
+/// `llvm::w::msys`; the ordinary mode publishes nothing. Where the source
+/// writes `using namespace llvm::sys;`, site ladders publish the right image.
+fn published_wrong(program: &closures::Program) {
+    let (tag, files) = (&program.tag, [("m.cpp", program.text.as_str())]);
+    let rows: &[_] =
+        if program.operands { &[("derived_changed", "llvm::w::<operands>")] } else { &[] };
+    for standard in program.standards {
+        run_in(standard, 7, tag, LL, &files, None, false).assert_unmoved(&files, tag);
+        let ran = run_in(standard, program.wrong, tag, LL, &files, None, true);
+        ran.assert_wrong_directive(tag, rows);
+        let (tag, rooted) = (format!("{tag}-rooted"), program.directive("llvm::sys"));
+        let ran = run_in(standard, 7, &tag, LL, &[("m.cpp", &rooted)], None, true);
+        assert!(ran.image("m.cpp").contains("using namespace llvm::msys;"), "{tag}");
+        assert_eq!(ran.verified(), 1, "{tag}");
     }
 }
 
