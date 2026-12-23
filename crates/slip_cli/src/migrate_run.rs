@@ -214,7 +214,7 @@ struct GateRecord {
     /// Readers with no usable pre-image, by observer, with their main files:
     /// frozen, not checked.
     no_pre_image: BTreeMap<Digest, Vec<u8>>,
-    /// Readers whose only direct findings are dropped nominations Kiln's
+    /// Readers whose only definite findings are dropped nominations Kiln's
     /// directive witnesses clear (WP-255): published unverified.
     nomination_only: u64,
     unverified: u64,

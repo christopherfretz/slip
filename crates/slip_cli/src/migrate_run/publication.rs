@@ -1,13 +1,15 @@
 //! The publication gate (WP-250). A stop publishes its image only after
 //! verify has read it. A reader whose post-image does not parse, or with a
-//! changed, removed or added unit, is not converged: the edits under its
-//! error points are pinned by their subjects, or the reader is frozen, and
-//! the run plans again. A reader with no usable pre-image cannot be read:
-//! it is frozen before the others are checked, never published unchecked.
-//! Ownership and ordinary spelling failures refute their exact subjects.
-//! Derived, indeterminate and residue findings are evidence,
-//! reported and not gated on ordinary images. A strict rollback also
-//! withdraws unverified readers and rechecks the remaining writes.
+//! definite finding (`Report::migration_definite_rejections`, WP-609), is
+//! not converged: the edits under its error points are pinned by their
+//! subjects, or the reader is frozen, and the run plans again. A reader
+//! with no usable pre-image cannot be read: it is frozen before the others
+//! are checked, never published unchecked. Ownership and ordinary spelling
+//! failures refute their exact subjects. An indeterminate unit outside the
+//! outcome tier is definite. Indeterminate derived units, residue findings
+//! and changed lookup records are evidence, reported and not gated on
+//! ordinary images. A strict rollback also withdraws unverified readers and
+//! rechecks the remaining writes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -103,9 +105,9 @@ pub(super) struct Verdict {
     /// published, and left out of every other field.
     pub no_pre_image: BTreeSet<Digest>,
     /// Readers with a definite rejection: a post-image that did not parse,
-    /// or a changed, removed or added unit other than a cleared nomination.
+    /// or a definite finding (WP-609) other than a cleared nomination.
     pub rejected: BTreeMap<Digest, Rejection>,
-    /// Readers whose only direct findings are dropped nominations Kiln's
+    /// Readers whose only definite findings are dropped nominations Kiln's
     /// directive witnesses clear (WP-255). Counted as unverified.
     pub nomination_only: BTreeSet<Digest>,
     /// Retain the exact readers for a strict rollback. An ordinary image
@@ -119,7 +121,7 @@ pub(super) struct Rejection {
     pub points: Vec<(usize, u64)>,
     /// The overlay files the reader read.
     pub files: BTreeSet<usize>,
-    /// The units its listed direct findings name (changed, removed, added).
+    /// The units its listed definite findings name.
     pub units: BTreeSet<Digest>,
 }
 
@@ -399,7 +401,7 @@ pub(super) fn repairs(
     for (observer, rejection) in &verdict.rejected {
         let main = mains.get(observer).filter(|_| !frozen.contains_key(observer));
         let mut under = open(&mut edits_at(set, overlay, &rejection.points));
-        // A direct finding can also name a moved entity itself. Never
+        // A definite finding can also name a moved entity itself. Never
         // infer an entity from a display name or a line and column.
         if under.is_empty() && !rejection.units.is_empty() {
             let named = open(&mut edits_in(set, overlay, &rejection.files));

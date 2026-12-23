@@ -38,6 +38,7 @@ pub struct Unit {
     pub digest: Digest,
     /// Bit 0: indeterminate. Bit 1: emitted unreferenced (WP-155). Bit 2:
     /// operand. Bit 3: failed or rejected substitution attempt (WP-318).
+    /// Bit 4: substitution (WP-609).
     pub flags: u64,
 }
 
@@ -57,9 +58,17 @@ impl Unit {
     pub const OPERAND: u64 = 4;
     /// An attempt whose absence from either image is a finding (WP-318).
     pub const SUBSTITUTION_ATTEMPT: u64 = 8;
+    /// The flag of a substitution unit (`spec/digest.md` §11, WP-609): a
+    /// unit whose key is of kind `substitution`, whatever its outcome. Like
+    /// [`Unit::OPERAND`] a function of the key, so it adds nothing to what
+    /// compares equal.
+    pub const SUBSTITUTION: u64 = 16;
     /// Every flag bit a unit may carry.
-    pub const FLAGS: u64 =
-        Unit::INDETERMINATE | Unit::EMITTED | Unit::OPERAND | Unit::SUBSTITUTION_ATTEMPT;
+    pub const FLAGS: u64 = Unit::INDETERMINATE
+        | Unit::EMITTED
+        | Unit::OPERAND
+        | Unit::SUBSTITUTION_ATTEMPT
+        | Unit::SUBSTITUTION;
 
     pub fn is_indeterminate(&self) -> bool {
         self.flags & Unit::INDETERMINATE != 0
@@ -73,6 +82,13 @@ impl Unit {
     /// Whether the unit carries [`Unit::OPERAND`].
     pub fn is_operand(&self) -> bool {
         self.flags & Unit::OPERAND != 0
+    }
+
+    /// Whether the unit is a *lookup record* (WP-609): an operand unit or a
+    /// substitution unit. It says which names an unevaluated operand or a
+    /// substitution looked up, and is no entity of the program.
+    pub fn is_lookup_record(&self) -> bool {
+        self.flags & (Unit::OPERAND | Unit::SUBSTITUTION) != 0
     }
 
     /// Whether the unit carries [`Unit::SUBSTITUTION_ATTEMPT`].

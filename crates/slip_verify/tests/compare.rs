@@ -138,6 +138,7 @@ fn none() -> Comparison {
         relaxed_stats: slip_verify::RelaxedStats::default(),
         unproven: Vec::new(),
         indeterminate_attempts: Vec::new(),
+        lookup_records: Vec::new(),
     }
 }
 
@@ -588,6 +589,7 @@ fn s4_3_derived_indeterminate_on_one_side_only_is_a_finding_not_counted() {
             relaxed_stats: slip_verify::RelaxedStats::default(),
             unproven: Vec::new(),
             indeterminate_attempts: Vec::new(),
+            lookup_records: Vec::new(),
         }
     );
     // No exemption prevents it.
@@ -624,6 +626,7 @@ fn s4_3_emitted_one_sided_key_is_a_finding() {
             relaxed_stats: slip_verify::RelaxedStats::default(),
             unproven: Vec::new(),
             indeterminate_attempts: Vec::new(),
+            lookup_records: Vec::new(),
         }
     );
     // Once per key, whatever its multiplicity; `pre` absent with two.
@@ -654,6 +657,7 @@ fn s4_3_operand_unit_on_one_side_only() {
             location: None,
         }],
         operands_one_sided: 1,
+        lookup_records: vec![op],
         ..none()
     };
     // The parent in both images, given.
@@ -855,6 +859,7 @@ fn counts(findings: Vec<Finding>, only_pre: u64, only_post: u64, used: &[u8]) ->
         relaxed_stats: slip_verify::RelaxedStats::default(),
         unproven: Vec::new(),
         indeterminate_attempts: Vec::new(),
+        lookup_records: Vec::new(),
     }
 }
 
@@ -1614,8 +1619,8 @@ fn s4_2_malformed_groups_are_rejected() {
         Group { digest: group_digest(&flagged), units: Some(flagged), ..good.clone() },
         |file, post| CompareError::UnitsNotAscending { class: Declared, file, post },
     );
-    // WP-318: the flag space ends at bit 3.
-    let flags = vec![u(1, 1), Unit { flags: 16, ..u(2, 2) }];
+    // WP-609: the flag space ends at bit 4.
+    let flags = vec![u(1, 1), Unit { flags: 32, ..u(2, 2) }];
     check(
         Group { digest: group_digest(&flags), units: Some(flags), ..good.clone() },
         |file, post| CompareError::BadFlags { class: Declared, file, post },

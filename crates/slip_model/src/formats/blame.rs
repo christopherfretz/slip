@@ -42,6 +42,7 @@ pub(super) enum Loc {
     Reason(usize),
     Class(usize),
     Attempt(usize),
+    LookupRecord(usize),
 }
 
 impl Loc {
@@ -53,6 +54,7 @@ impl Loc {
             Loc::Field(i) => format!("{S}.fields[{i}]"),
             Loc::Reason(i) => format!("{S}.reasons[{i}]"),
             Loc::Attempt(i) => format!("sections.attempt_blame[{i}]"),
+            Loc::LookupRecord(i) => format!("sections.lookup_records[{i}]"),
             Loc::Class(i) => format!("{S}.classes[{i}]"),
         }
     }
@@ -127,6 +129,15 @@ pub(super) fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
             return Some((Loc::Attempt(i), "expected exactly one holder or outer key"));
         }
     }
+    for (i, &r) in b.lookup_records.iter().enumerate() {
+        if i > 0 && b.lookup_records[i - 1] >= r {
+            return Some((Loc::LookupRecord(i), "not strictly ascending"));
+        }
+        let listed = usize::try_from(r).ok().and_then(|at| v.findings.get(at));
+        if listed.is_none_or(|f| f.kind != FindingKind::DerivedChanged) {
+            return Some((Loc::LookupRecord(i), "not a derived_changed finding"));
+        }
+    }
     None
 }
 
@@ -185,6 +196,7 @@ pub(super) struct Offsets {
     reasons: Vec<usize>,
     classes: Vec<usize>,
     attempts: Vec<usize>,
+    lookup_records: Vec<usize>,
 }
 
 impl Offsets {
@@ -196,6 +208,7 @@ impl Offsets {
             Loc::Reason(i) => self.reasons[i],
             Loc::Class(i) => self.classes[i],
             Loc::Attempt(i) => self.attempts[i],
+            Loc::LookupRecord(i) => self.lookup_records[i],
         }
     }
 }
@@ -209,7 +222,7 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(Blame, Offsets)> {
     let classes = dec_list(d, Some(&mut o.classes), |d| {
         Ok(BlameClass { class: d.str()?.to_owned(), keys: d.uv()? })
     })?;
-    Ok((Blame { names, fields, reasons, classes, attempts: Vec::new() }, o))
+    Ok((Blame { names, fields, reasons, classes, ..Blame::default() }, o))
 }
 
 // ---------------------------------------------------------------------------
@@ -249,6 +262,7 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<Blame> {
     };
     Ok(Blame {
         attempts: Vec::new(),
+        lookup_records: Vec::new(),
         names: read_list(names, &at.key("names"), |v, at| Ok(read_str(v, at)?.to_owned()))?,
         fields: read_list(fields, &at.key("fields"), entry)?,
         reasons: read_list(reasons, &at.key("reasons"), entry)?,
@@ -313,4 +327,30 @@ pub(super) fn read_attempts(v: &Value, at: &At<'_>) -> JResult<Vec<AttemptBlame>
             outer: read_opt(outer, &at.key("outer"), read_digest)?,
         })
     })
+}
+
+// Section 70 is the optional list of lookup records, apart from section 67
+// for the same reason. The gate reads its absence as "every one an entity".
+pub(super) fn encode_lookup_records(e: &mut Encoder, b: &Blame) {
+    e.count(b.lookup_records.len());
+    for &r in &b.lookup_records {
+        e.uv(r);
+    }
+}
+
+pub(super) fn decode_lookup_records(
+    d: &mut Decoder<'_>,
+    b: &mut Blame,
+    o: &mut Offsets,
+) -> Result<()> {
+    b.lookup_records = dec_list(d, Some(&mut o.lookup_records), Decoder::uv)?;
+    Ok(())
+}
+
+pub(super) fn render_lookup_records(b: &Blame) -> Value {
+    Value::Array(b.lookup_records.iter().map(|&r| json_uv(r)).collect())
+}
+
+pub(super) fn read_lookup_records(v: &Value, at: &At<'_>) -> JResult<Vec<u64>> {
+    read_list(v, at, read_uv)
 }

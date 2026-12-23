@@ -2962,9 +2962,33 @@ in an unvouched file when all of its readers still fail to map.
 
 **Publication gate (WP-250).** A stop that would publish an accepted edit
 set first verifies its image against the pre-image (`verify.md` §4). A reader
-is *rejected* when its post-image does not parse, or when it has a `changed`,
-`removed` or `added` finding outside the outcome tier. Derived and
-indeterminate findings and residue remain report evidence. The gate also
+is *rejected* when its post-image does not parse, or when it has a *definite*
+finding outside the outcome tier: a `changed`, `removed` or `added` unit, or
+a row on an entity of its derived units, `derived_changed`,
+`derived_only_pre` or `derived_only_post` (WP-609). A template that a
+dependent use makes choose another function compares equal as written; only
+its instantiation differs. A changed lookup that matters gives an entity a
+row of its own: the entity that uses it, or the entity whose instantiation it
+starts or stops. An entity row of either kind rejects. A `derived_changed`
+row on a lookup record alone (`verify.md` §4 step 3 "Lookup records") does
+not: an operand or a substitution unit says which names were looked up, and
+is no entity. The kind comes from the digest's flag of the unit, never from a
+name; a shard that does not say which rows are lookup records has none, so
+every row rejects. The rule is one predicate over the report, the same for an
+ordinary run, the site ladders, the judge's image and the repairs below. A
+conservative row costs a move, as a conservative `changed` row of plain code
+does: an entity is compared by what it names, so a changed callee inside
+`sizeof` rejects although the size is the same. An `indeterminate` unit
+rejects too, unless the outcome tier waived the rows of its reader
+(`verify.md` §4 step 5): the digest does not cover that unit, so its meaning
+may have changed and no other row says so. The tier is the reader's own
+(section 49), also when another reader's failure voids it for the run. A
+reader that saw no edit has the same row, and it does not reject there: its
+image is its pre-image. So a frozen reader does not stop the run. A
+`derived_indeterminate` unit does not reject: an instantiation whose digest
+is not complete stays unverified and is published (a known limit, WP-616).
+Lookup records, `derived_indeterminate` findings and residue remain report
+evidence. The gate also
 repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md)
 even when every reader accepts independently. Verify accepts a dropped
 pair by outcome only under `verify.md` §4 step 5 R1 (WP-492). Outside that
@@ -2978,7 +3002,7 @@ Its findings are *cleared* when Kiln's answer for every post-image
 directive of the key is exact and has no witness reaching a moved
 declaration (an owned entity whose key a declared rule made): nothing in
 the reader looks a moved declaration up through it.
-Outside the outcome tier a reader whose only direct findings are cleared
+Outside the outcome tier a reader whose only definite findings are cleared
 nominations is unverified. Outside the strict rollback above, it may
 be published and is counted as
 `nomination_only` (`verify.md` §7.1 `nominations_clear`). Every other
@@ -2991,10 +3015,10 @@ reaching a moved declaration, and one Kiln cannot answer exactly
    subjects to pin, except those already pinned or staying. For a parsed
    mismatch, a failed ordinary spelling with a recorded answering key in
    the bound post-image also supplies such a point. When no point identifies
-   a subject, intersect the direct finding keys with subjects of edits in
+   a subject, intersect the definite finding keys with subjects of edits in
    files the reader read. These repairs use an existing rejection. Missing
    coverage or a displayed source location alone supplies no such evidence.
-2. With no such subject, a reader whose listed direct findings name a unit
+2. With no such subject, a reader whose listed definite findings name a unit
    holding a name P0 kept past a bringer (§11.3, WP-264), not yet a bringer
    holder, makes that unit one. The next round walks its names as WP-398
    did: the name is spelled first, and only a refused spelling pins the

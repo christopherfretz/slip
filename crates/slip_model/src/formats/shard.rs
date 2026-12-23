@@ -55,6 +55,7 @@ const CAUSES: u64 = causes::ID;
 const BLAME: u64 = blame::ID;
 const ONE_SIDED_DERIVED: u64 = one_sided_derived::ID;
 const ATTEMPT_BLAME: u64 = 69;
+const LOOKUP_RECORDS: u64 = 70;
 const BY_OUTCOME: u64 = by_outcome::ID;
 const INCOMPLETE: u64 = spellings::INCOMPLETE_ID;
 /// Section 51 (critical): content id of the base image (`IMAG`) observed by a
@@ -514,6 +515,13 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
             ATTEMPT_BLAME,
             section(s.blame.as_ref().filter(|b| !b.attempts.is_empty()), blame::encode_attempts),
         ),
+        (
+            LOOKUP_RECORDS,
+            section(
+                s.blame.as_ref().filter(|b| !b.lookup_records.is_empty()),
+                blame::encode_lookup_records,
+            ),
+        ),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -578,6 +586,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             BLAME,
             ONE_SIDED_DERIVED,
             ATTEMPT_BLAME,
+            LOOKUP_RECORDS,
         ],
     )?;
     if opened.version < FIRST_READ {
@@ -623,6 +632,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         blame_sec,
         one_sided_derived_sec,
         attempt_blame_sec,
+        lookup_records_sec,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -935,6 +945,17 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             return Err(malformed(at, "empty attempt_blame section"));
         }
     }
+    if let Some(mut d) = lookup_records_sec {
+        let at = d.offset();
+        let (Some(b), Some(o)) = (blame.as_mut(), blame_at.as_mut()) else {
+            return Err(malformed(at, "lookup_records without blame"));
+        };
+        blame::decode_lookup_records(&mut d, b, o)?;
+        d.finish()?;
+        if b.lookup_records.is_empty() {
+            return Err(malformed(at, "empty lookup_records section"));
+        }
+    }
     let (base_image, base_image_at) = match base_image_sec {
         None => (None, 0),
         Some(mut d) => {
@@ -1124,7 +1145,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 38] = [
+const SECTION_NAMES: [SectionName; 39] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -1163,6 +1184,7 @@ const SECTION_NAMES: [SectionName; 38] = [
     SectionName { id: BLAME, name: "blame", required: false },
     SectionName { id: ONE_SIDED_DERIVED, name: "one_sided_derived", required: false },
     SectionName { id: ATTEMPT_BLAME, name: "attempt_blame", required: false },
+    SectionName { id: LOOKUP_RECORDS, name: "lookup_records", required: false },
 ];
 
 #[allow(
@@ -1302,6 +1324,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(b) = s.blame.as_ref().filter(|b| !b.attempts.is_empty()) {
         sections.push(("attempt_blame", blame::render_attempts(b)));
     }
+    if let Some(b) = s.blame.as_ref().filter(|b| !b.lookup_records.is_empty()) {
+        sections.push(("lookup_records", blame::render_lookup_records(b)));
+    }
     render_container(Shard::KIND, Shard::VERSION, &SECTION_NAMES, sections, extras)
 }
 
@@ -1351,6 +1376,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         blame_sec,
         one_sided_derived_sec,
         attempt_blame_sec,
+        lookup_records_sec,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")
@@ -1466,6 +1492,16 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         b.attempts = blame::read_attempts(v, &at)?;
         if b.attempts.is_empty() {
             return Err(at.error("empty attempt_blame section"));
+        }
+    }
+    if let Some(v) = lookup_records_sec {
+        let at = sections.key("lookup_records");
+        let Some(b) = blame.as_mut() else {
+            return Err(at.error("lookup_records without blame"));
+        };
+        b.lookup_records = blame::read_lookup_records(v, &at)?;
+        if b.lookup_records.is_empty() {
+            return Err(at.error("empty lookup_records section"));
         }
     }
     let base_image =

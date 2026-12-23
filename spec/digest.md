@@ -413,9 +413,19 @@ Derived units are compared when both parses have them. A derived unit that
 only one parse has is not by itself a difference (`verify.md` says when it
 is reported): the reference that demanded it is in some unit, and that
 unit's digest differs, except where the demand is recorded in no unit (a
-substitution whose result is not kept, a candidate no longer considered);
-a one-sided derived unit marked emitted unreferenced (§11) is therefore a
-finding of its own (`verify.md` §4 step 3, WP-155).
+substitution whose result is not kept, a candidate no longer considered).
+That unit can be a *lookup record*: an operand unit (§2.4) or a
+substitution unit (§2.5), which says what was looked up and is no entity.
+A changed lookup that matters gives an entity a row of its own: the entity
+that uses it, or the entity whose instantiation it starts or stops. The
+second is for code that runs or is emitted without being called: a dynamic
+initialiser, a destructor that is not trivial, a function with the
+attribute `used`, `constructor` or `destructor`, a definition another
+declaration can refer to. No unit both images have need differ for it. So
+a one-sided derived unit marked emitted unreferenced (§11) is a finding of
+its own (`verify.md` §4 step 3, WP-155), and the publication gate reads
+both kinds of entity row and not the lookup record (`migrate.md` §8,
+WP-609).
 
 **A limit: names bound in a substitution whose expression is not kept**
 (WP-153; found by WP-139, `spec/landed/edits/WP-139.md` finding 3). A
@@ -461,9 +471,10 @@ The second is behaviour that follows from what was instantiated. A
 name that binds a function with a deduced return type instantiates its
 body. That can instantiate a definition that is emitted whether or not
 it is referenced: a variable of static or thread storage duration whose
-initialiser or destructor runs, or a function with the attribute
-`constructor`, `destructor` or `used`. Such a demand is written in no
-unit, so the argument of the paragraph above does not hold for it: the
+initialiser or destructor runs, a function with the attribute
+`constructor`, `destructor` or `used`, or a definition that a declaration
+both images have refers to (§11, "The mark", rules 6 and 7). Such a demand
+is written in no unit but the operand or the substitution's own, so the argument of the paragraph above does not hold for it: the
 derived units it made are on one side only and no unit both sides have
 differs. Since WP-155 such a definition's unit carries the mark
 emitted unreferenced (§11), and `spec/verify.md` §4 step 3 reports the
@@ -3449,7 +3460,8 @@ GroupClass  := declared = 0 | derived = 1 | tu = 2
 Unit        := key: digest, digest: digest, flags: uv      flags bit 0: indeterminate; bit 1: emitted
                                                              unreferenced (WP-155, below); bit 2: operand
                                                              unit (WP-156, below); bit 3: substitution
-                                                             attempt (WP-318); other bits must be 0
+                                                             attempt (WP-318); bit 4: substitution unit
+                                                             (WP-609, below); other bits must be 0
 ```
 
 For a determinate group `(class, file)` with non-empty alternates `alts`,
@@ -3554,6 +3566,15 @@ digest (`group_digest` drops bit 1 only), so the group digests of every
 group that holds an operand unit change; no unit digest changes. No
 baseline of scheme 3 is recorded since WP-163, so it shares the
 number 3. The supervisor confirms that at the merge.
+
+WP-609 adds flag bit 4, **substitution unit**, set on every unit of key
+kind `Substitution` (§2.5), whatever its outcome. Like bit 2 it is a
+function of the key, so no comparison of equal keys can differ by it, and
+it is in the group digest: the group digests of every group that holds a
+substitution unit change; no unit digest changes. A unit with bit 2 or
+bit 4 is a **lookup record**. No verdict reads bit 4; `spec/verify.md` §4
+step 3 "Lookup records" does. The scheme number stays: no unit digest of a
+recorded baseline changes, and none is recorded.
 
 WP-144 (`Declared.existing` and `Declared.existing_local`, §3.4) adds
 `existing: &'a [Digest]` and `existing_local: &'a [ExistingLocal]` to
@@ -3948,6 +3969,21 @@ defined. One is marked when any of these holds:
    (`Ast::is_trivial_default_construction`: Kiln's form of `K k;`); or
    its type is arithmetic, enumeration, pointer or reference and its
    initialiser is **plainly constant**.
+6. It has an assembler label (`ASM_LABEL`; WP-609): a declaration of
+   another name, here or in another unit, may have the same label, and so
+   refer to it.
+7. It is a function defined by a friend declaration that instantiating a
+   class made (its lexical context is an implicitly instantiated class and
+   its semantic context is not), and one of its declarations is not such a
+   declaration; or a specialisation of a function template of which that
+   holds (WP-609). A call of it is the same in an image that does not
+   instantiate the class, and there refers to nothing or to another
+   definition. The front end's redeclaration chain decides, never a name.
+   An ordinary hidden friend has no declaration outside its class and is
+   not marked: nothing can call it where the class is not instantiated. A
+   declaration in another unit alone needs no mark: a friend defined in a
+   class is inline, so the unit that makes it emits it only where that
+   unit itself refers to it.
 
 Thread-local variables follow the same rules as variables of static
 storage duration.
@@ -4002,6 +4038,13 @@ and no declaration around them (rule 2's climb) is one the second way
 marked an entity for. It is zero over every fixture; a shape that makes
 it non-zero is a mark too few the walk can see, and is listed in
 `spec/landed/verify/WP-155.md`.
+
+Two ways to observe a one-sided instantiation have no mark, for no fact
+of the program ties them to the entity (WP-609): a declaration whose
+assembler label spells the entity's mangled name, and the order in which
+the dynamic initialisers of implicitly instantiated specialisations run,
+which the standard leaves open ([basic.start.dynamic]: their
+initialisation is unordered).
 
 A mark too many is a finding too many; a mark too few a wrong `verified`.
 The marks too many that remain are listed in `spec/landed/verify/WP-155.md`

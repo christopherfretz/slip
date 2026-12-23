@@ -3317,8 +3317,8 @@ mod wp474_gate;
 #[path = "migrate_run/wp553_changed.rs"]
 mod wp553_changed;
 
-#[path = "migrate_run/wp611.rs"]
-mod wp611;
+#[path = "migrate_run/derived_rows.rs"]
+mod derived_rows;
 
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {
