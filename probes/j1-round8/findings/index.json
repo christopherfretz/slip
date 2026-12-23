@@ -1,0 +1,307 @@
+{
+  "overlay_id": "178760542ea3c7cee799cb46f78a539791f84c58c8009d724f9f3022b4f6d7b7",
+  "overlay_files": 770,
+  "round8_edit_set_id": "85c2b747326fc2b58ea9040c8489eeb11d005ed54b0d8d88aa3e03887a68e102",
+  "round8_basis_id": "1fa0becd86862bb4e64d3fe97ec435745385991c539ee68994191ed47e4034d8",
+  "round8_patch_sha256": "2d1fa93f32099f82f053281e907df121d7faab4628c9f3707c32ca97cee610cd",
+  "round8_refused": [
+    {
+      "reader": "llvm/lib/IR/AsmWriter.cpp",
+      "observer": "534b9cb84ded492cf6b298542bf0514798fb8811eb77867b66831188bb0ca8f9",
+      "file": "findings/round8/llvm__lib__IR__AsmWriter.cpp.json",
+      "findings": {
+        "derived_changed": 2,
+        "derived_indeterminate": 2254
+      },
+      "causes": {
+        "unaccounted substitution/unaccounted": 62
+      },
+      "verdict_total": 2256,
+      "verdict_listed": 64
+    },
+    {
+      "reader": "llvm/lib/IR/Module.cpp",
+      "observer": "05bda711d143d03c865481dc50a73e1747a0fbee9e9aac2a0d8d7f2ae88fc6e8",
+      "file": "findings/round8/llvm__lib__IR__Module.cpp.json",
+      "findings": {
+        "derived_changed": 2,
+        "derived_indeterminate": 1873
+      },
+      "causes": {
+        "unaccounted substitution/unaccounted": 62
+      },
+      "verdict_total": 1875,
+      "verdict_listed": 64
+    },
+    {
+      "reader": "llvm/lib/IR/ModuleSummaryIndex.cpp",
+      "observer": "18c8c7f98e7ce908af4a45bec68af19d0f5650a2de425a0fad530cadda465dab",
+      "file": "findings/round8/llvm__lib__IR__ModuleSummaryIndex.cpp.json",
+      "findings": {
+        "derived_changed": 2,
+        "derived_indeterminate": 832
+      },
+      "causes": {
+        "unaccounted substitution/unaccounted": 62
+      },
+      "verdict_total": 834,
+      "verdict_listed": 64
+    },
+    {
+      "reader": "llvm/lib/IR/Operator.cpp",
+      "observer": "25d355bdfd74b66e71adea6b92d1741cce8a30a749b23c517be4ab5f583f9671",
+      "file": "findings/round8/llvm__lib__IR__Operator.cpp.json",
+      "findings": {
+        "derived_indeterminate": 542,
+        "recorded_part_differs": 1
+      },
+      "causes": {
+        "unaccounted substitution/unaccounted": 64
+      },
+      "verdict_total": 542,
+      "verdict_listed": 64
+    },
+    {
+      "reader": "llvm/lib/Support/JSON.cpp",
+      "observer": "4e76c9ea48de58a2dd3ae6fc063bd5398d58b1e3ec8a4b6da1edd04737c0db6b",
+      "file": "findings/round8/llvm__lib__Support__JSON.cpp.json",
+      "findings": {
+        "derived_changed": 1,
+        "derived_indeterminate": 381
+      },
+      "causes": {
+        "unaccounted substitution/unaccounted": 63
+      },
+      "verdict_total": 382,
+      "verdict_listed": 64
+    },
+    {
+      "reader": "llvm/unittests/Support/AddressRangeTest.cpp",
+      "observer": "e2fc13a7ece8467efeac32ed2587801f83a7344e11991b823389ab0f337b0dd5",
+      "file": "findings/round8/llvm__unittests__Support__AddressRangeTest.cpp.json",
+      "findings": {
+        "derived_changed": 1,
+        "derived_indeterminate": 592,
+        "recorded_part_differs": 1
+      },
+      "causes": {
+        "unaccounted substitution/unaccounted": 61,
+        "unaccounted substitution/unkeyed": 2
+      },
+      "verdict_total": 593,
+      "verdict_listed": 64
+    },
+    {
+      "reader": "llvm/unittests/Support/Casting.cpp",
+      "observer": "2b532df7979fb340faf606c4509dc842392b30dafa2fa892ac12988a9e5e2ae7",
+      "file": "findings/round8/llvm__unittests__Support__Casting.cpp.json",
+      "findings": {
+        "derived_changed": 3,
+        "derived_indeterminate": 528,
+        "recorded_part_differs": 3
+      },
+      "causes": {
+        "unaccounted substitution/unaccounted": 59,
+        "unaccounted substitution/unkeyed": 2
+      },
+      "verdict_total": 531,
+      "verdict_listed": 64
+    },
+    {
+      "reader": "llvm/unittests/Support/FormatVariadicTest.cpp",
+      "observer": "225cd259da49791b67c3c94a9dcd4d3cff637f6c3e38805d6de8d73cd39aca3b",
+      "file": "findings/round8/llvm__unittests__Support__FormatVariadicTest.cpp.json",
+      "findings": {
+        "derived_changed": 2,
+        "derived_indeterminate": 1933,
+        "recorded_part_differs": 2
+      },
+      "causes": {
+        "unaccounted substitution/unaccounted": 60,
+        "unaccounted substitution/unkeyed": 2
+      },
+      "verdict_total": 1935,
+      "verdict_listed": 64
+    },
+    {
+      "reader": "llvm/unittests/Support/InstructionCostTest.cpp",
+      "observer": "67e6c136b1c68a7c71b913e5f1da074498c6a9e268586f5c7611711620019112",
+      "file": "findings/round8/llvm__unittests__Support__InstructionCostTest.cpp.json",
+      "findings": {
+        "derived_indeterminate": 369,
+        "recorded_part_differs": 2
+      },
+      "causes": {
+        "unaccounted substitution/unaccounted": 62,
+        "unaccounted substitution/unkeyed": 2
+      },
+      "verdict_total": 369,
+      "verdict_listed": 64
+    },
+    {
+      "reader": "llvm/unittests/Support/JSONTest.cpp",
+      "observer": "7fd2f22cc424c3a15b9e38f1f317706f8c4ace0fe47244861754a6c1710a254d",
+      "file": "findings/round8/llvm__unittests__Support__JSONTest.cpp.json",
+      "findings": {
+        "derived_changed": 2,
+        "derived_indeterminate": 1078
+      },
+      "causes": {
+        "unaccounted substitution/diverged": 2,
+        "unaccounted substitution/unaccounted": 58,
+        "unaccounted substitution/unkeyed": 2
+      },
+      "verdict_total": 1080,
+      "verdict_listed": 64
+    },
+    {
+      "reader": "llvm/unittests/Support/LineIteratorTest.cpp",
+      "observer": "fe2f186c1d8118b11eb1184e98a005e7b825d0f4da127766b80acac4032a8655",
+      "file": "findings/round8/llvm__unittests__Support__LineIteratorTest.cpp.json",
+      "findings": {
+        "derived_changed": 1,
+        "derived_indeterminate": 381,
+        "recorded_part_differs": 1
+      },
+      "causes": {
+        "unaccounted substitution/unaccounted": 61,
+        "unaccounted substitution/unkeyed": 2
+      },
+      "verdict_total": 382,
+      "verdict_listed": 64
+    },
+    {
+      "reader": "llvm/unittests/Support/LockFileManagerTest.cpp",
+      "observer": "b7794b147738866f100b8e0254ebad2a61c57336a76e8876a8f4dfbaf73e6f84",
+      "file": "findings/round8/llvm__unittests__Support__LockFileManagerTest.cpp.json",
+      "findings": {
+        "derived_indeterminate": 572,
+        "recorded_part_differs": 1
+      },
+      "causes": {
+        "unaccounted substitution/unaccounted": 62,
+        "unaccounted substitution/unkeyed": 2
+      },
+      "verdict_total": 572,
+      "verdict_listed": 64
+    },
+    {
+      "reader": "llvm/unittests/Support/MemoryBufferTest.cpp",
+      "observer": "a4518f9679381721addf756e8911e123e534d67dc9e0ecc0e580e2a055df5dc0",
+      "file": "findings/round8/llvm__unittests__Support__MemoryBufferTest.cpp.json",
+      "findings": {
+        "derived_changed": 2,
+        "derived_indeterminate": 776
+      },
+      "causes": {
+        "unaccounted substitution/unaccounted": 60,
+        "unaccounted substitution/unkeyed": 2
+      },
+      "verdict_total": 778,
+      "verdict_listed": 64
+    },
+    {
+      "reader": "llvm/unittests/Support/SpecialCaseListTest.cpp",
+      "observer": "0881b7a6aaad277ffdfb154adcc37d49cbcdbca4e987db0a25e79b20d17faa6d",
+      "file": "findings/round8/llvm__unittests__Support__SpecialCaseListTest.cpp.json",
+      "findings": {
+        "derived_changed": 1,
+        "derived_indeterminate": 835,
+        "recorded_part_differs": 1
+      },
+      "causes": {
+        "unaccounted substitution/unaccounted": 61,
+        "unaccounted substitution/unkeyed": 2
+      },
+      "verdict_total": 836,
+      "verdict_listed": 64
+    },
+    {
+      "reader": "llvm/unittests/Support/TimerTest.cpp",
+      "observer": "45458a32b1c2dd6882b9cf3cd9777f7de933ed6d44a206f647b4ce09f2e37ba9",
+      "file": "findings/round8/llvm__unittests__Support__TimerTest.cpp.json",
+      "findings": {
+        "derived_changed": 1,
+        "derived_indeterminate": 361,
+        "recorded_part_differs": 1
+      },
+      "causes": {
+        "unaccounted substitution/unaccounted": 61,
+        "unaccounted substitution/unkeyed": 2
+      },
+      "verdict_total": 362,
+      "verdict_listed": 64
+    },
+    {
+      "reader": "llvm/unittests/Support/UnicodeTest.cpp",
+      "observer": "5b8cf07ee084b469df036720959ba0e392a6a236a1ffebca70da65eae46ff686",
+      "file": "findings/round8/llvm__unittests__Support__UnicodeTest.cpp.json",
+      "findings": {
+        "derived_indeterminate": 520,
+        "recorded_part_differs": 1
+      },
+      "causes": {
+        "unaccounted substitution/unaccounted": 62,
+        "unaccounted substitution/unkeyed": 2
+      },
+      "verdict_total": 520,
+      "verdict_listed": 64
+    },
+    {
+      "reader": "llvm/unittests/Support/YAMLIOTest.cpp",
+      "observer": "dde8f1c3c983bd589823deff3223477e34957d108e0a59756fc9859bde372dbd",
+      "file": "findings/round8/llvm__unittests__Support__YAMLIOTest.cpp.json",
+      "findings": {
+        "derived_changed": 4,
+        "derived_indeterminate": 1607
+      },
+      "causes": {
+        "unaccounted substitution/unaccounted": 58,
+        "unaccounted substitution/unkeyed": 2
+      },
+      "verdict_total": 1611,
+      "verdict_listed": 64
+    },
+    {
+      "reader": "llvm/unittests/Support/raw_socket_stream_test.cpp",
+      "observer": "01a2a844f2e04e793d4c8d65cd70ab4ebe7620a75ce7e93fb95d1c66b30a8d53",
+      "file": "findings/round8/llvm__unittests__Support__raw_socket_stream_test.cpp.json",
+      "findings": {
+        "derived_changed": 1,
+        "derived_indeterminate": 915,
+        "recorded_part_differs": 1
+      },
+      "causes": {
+        "unaccounted substitution/unaccounted": 61,
+        "unaccounted substitution/unkeyed": 2
+      },
+      "verdict_total": 916,
+      "verdict_listed": 64
+    },
+    {
+      "reader": "llvm/unittests/Support/xxhashTest.cpp",
+      "observer": "9f07afa0276c618fd1b6e6eef25d026703c341c649fd299ab1f0be344a8262dd",
+      "file": "findings/round8/llvm__unittests__Support__xxhashTest.cpp.json",
+      "findings": {
+        "derived_changed": 1,
+        "derived_indeterminate": 361,
+        "recorded_part_differs": 1
+      },
+      "causes": {
+        "unaccounted substitution/unaccounted": 61,
+        "unaccounted substitution/unkeyed": 2
+      },
+      "verdict_total": 362,
+      "verdict_listed": 64
+    }
+  ],
+  "round11_refused": [
+    {
+      "reader": "llvm/unittests/Support/TimerTest.cpp",
+      "observer": "45458a32b1c2dd6882b9cf3cd9777f7de933ed6d44a206f647b4ce09f2e37ba9",
+      "file": "findings/round11/llvm__unittests__Support__TimerTest.cpp.json",
+      "verdict_total": 364,
+      "verdict_listed": 64
+    }
+  ]
+}
