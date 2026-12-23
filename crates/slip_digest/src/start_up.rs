@@ -7,9 +7,18 @@
 //! are the one place that knows where the answers come from.
 //!
 //! What starts, and how, is Kiln's fact (`Ast::static_init_fact`, Kiln
-//! `spec/ast.md` §25). That fact is what clang does. g++ gives some of the
-//! same values at run time, so it counts only where the program demands a
-//! constant ([`is_fixed`]). Nothing here looks at an initialiser.
+//! `spec/ast.md` §25), and a compiler may do otherwise. Nothing here looks at
+//! an initialiser.
+//!
+//! - Kiln says constant, and the compiler runs it. g++ does that for more
+//!   than one kind of initialiser: one that overflows, that divides by zero,
+//!   or that needs more than 262144 turns of a loop. clang 19 does it for a
+//!   call such as `__builtin_sqrt(2.0)`. So the fact counts only where the
+//!   program demands a constant ([`is_fixed`]), and only for an instantiated
+//!   variable. An ordinary one, and one of a function, is taken at the fact.
+//! - Kiln says that it runs, and the compiler finds a constant. An optimiser
+//!   can do that ([basic.start.static]/3). Such a variable counts, so a unit
+//!   can have a finding although nothing runs.
 
 use std::collections::{HashMap, HashSet};
 
@@ -62,8 +71,7 @@ pub struct Variable {
 /// What one image of a unit starts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StartUp {
-    /// The variables outside a function whose start-up is not certainly
-    /// empty, by name.
+    /// The variables outside a function that count as started, by name.
     pub starts: Vec<Variable>,
     /// The variables of functions, by name. Each gets its value at the first
     /// call, under a guard of its own, so none has a place in the order.
