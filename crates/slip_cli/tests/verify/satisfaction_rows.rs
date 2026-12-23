@@ -303,6 +303,48 @@ mod counted {
         }
     }
 
+    /// The check asks `Em<T>::value` first, and that already charges it for
+    /// one choice in both images. The candidate `hit` that is rejected after
+    /// the move then adds nothing: the front end counts one miss before and
+    /// one after, for two different sets of choices. An equal number says
+    /// nothing about what was left out, so it must not accept the failed
+    /// lookup. 7 and 50.
+    #[test]
+    fn an_equal_number_of_other_choices_is_refused() {
+        let concepts = [
+            ("direct", "template <class T> concept C = %;"),
+            (
+                "function",
+                "template <class T> requires (%) int q(T);\n\
+                 template <class T> concept C = requires (T t) { q(t); };",
+            ),
+            (
+                "partial",
+                "template <class T> struct Q { char x; };\n\
+                 template <class T> requires (%) struct Q<T> { int x; };\n\
+                 template <class T> concept C = sizeof(Q<T>) == 4;",
+            ),
+        ];
+        let empty = "template <class T> constexpr bool empty() { return __is_empty(T); }\n\
+            template <class T> struct Em { static constexpr bool value = empty<T>(); };\n";
+        let mut accepted = Vec::new();
+        for p in [&STATIC_MEMBER, &VARIABLE_TEMPLATE] {
+            for (name, concept) in concepts {
+                for std in ["20", "23"] {
+                    let at = format!("satisfaction-equal-{name}-{}-{std}", p.name);
+                    let check = "!Em<T>::value && !requires (T t) { hit(t); }";
+                    let concept = format!("{empty}{}", concept.replace('%', check));
+                    let report = report(p, &concept, &at);
+                    assert_eq!(str_at(&report, "verdict"), "not_verified", "{at}");
+                    if by_outcome(&report) {
+                        accepted.push(at);
+                    }
+                }
+            }
+        }
+        assert!(accepted.is_empty(), "accepted by outcome: {accepted:?}");
+    }
+
     /// Known loss: this program keeps its value, and its two checks differ in
     /// the same way. What the rejected candidate instantiates is in the
     /// account and not in the rows, so nothing says that it changes nothing.
