@@ -2,5 +2,3 @@ declare ok
 states mismatch
 findings 1
 finding changed other::w(int)
-stale direct
-stale left other::w(int)

@@ -1,3 +1,4 @@
-# WP-220 fix round 2, WP-622: a kept key with C language linkage. Its key names no namespace; the
-# namespaces of its owned declarations count, and the rule moved the one here: `via`.
+# WP-220 fix round 2, WP-622: a kept key with C language linkage. Its key names no namespace, so no
+# count says that the rule moved it here: the comparison of its namespaces refuses the image
+# (`spec/verify.md` 4.6; slip_cli's wrong image `unobserved/c-linkage-stayer-moved`).
 relocate legacy => :: acme

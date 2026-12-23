@@ -416,13 +416,13 @@ fn wp622_default_arguments_of_two_namespaces() {
     }
 }
 
-/// A limit that fails closed. An owned declaration was in the destination
-/// before the edit, and the definition stays. The counter of the stayers
-/// sees a declaration of the entity in the destination and reports it as
-/// moved, so the reader is not verified. Telling it from a half that did
-/// move would need the namespaces of the pre-image. The image is right.
+/// An owned declaration was in the destination before the edit, and the
+/// definition stays. The namespaces are those of the pre-image, so the
+/// readers are verified. The ladders propose to move the definition too,
+/// which joins it to the namespace of the other declaration. That image is
+/// refused, and they have no smaller one: nothing is published.
 #[test]
-fn wp622_limit_an_owned_declaration_in_the_destination() {
+fn wp622_an_owned_declaration_in_the_destination() {
     let main = "namespace acme { extern \"C\" int hv(int);\n\
                 inline int look() { return hv(1); } }\n\
                 namespace legacy { extern \"C\" int hv(int a) { return a; } }\n\
@@ -436,7 +436,7 @@ fn wp622_limit_an_owned_declaration_in_the_destination() {
         assert!(!run.patch.contains("\n-namespace legacy { extern"), "{}", run.patch);
         let last = rows(&run.summary, "rounds").last().unwrap();
         let gate = get_field(last, "publication").unwrap();
-        assert_eq!(get_u64(gate, "unverified"), Some(1), "{gate:?}");
+        assert_eq!(get_u64(gate, "unverified"), Some(0), "{gate:?}");
         if let Some(codes) = gcc(&run, &tag, standard, &["m.cpp"]) {
             assert_eq!(codes, [1, 1], "{tag}: {}", run.patch);
         }

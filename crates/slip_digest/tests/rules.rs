@@ -858,7 +858,8 @@ fn post_side(
                 namespace_surplus: Vec::new(),
                 existing_use: slip_model::ExistingUse::default(),
                 token_homes: Vec::new(),
-                c_homes: Vec::new(),
+                // Without the counts a namespace stands for none (WP-622).
+                c_homes: common::without_counts(&first.c_homes, t.table.is_empty()),
                 // WP-255: Kiln's witnesses for the moved set the rules made.
                 nomination_witnesses: Vec::new(),
                 ..first.clone()

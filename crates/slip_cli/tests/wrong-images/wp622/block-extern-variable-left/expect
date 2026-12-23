@@ -2,4 +2,3 @@ declare ok
 states mismatch
 findings 1
 finding changed legacy::v
-stale direct

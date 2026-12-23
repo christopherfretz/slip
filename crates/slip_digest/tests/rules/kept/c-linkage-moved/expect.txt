@@ -1,3 +1,2 @@
-use 3 via 1 direct 0 kept_via 1
-kept held 0 via 1 unfit 0 acme::cf()
-named kept_via 3 keyed acme::cf()
+use 3 via 1 direct 0
+kept held 1 via 0 unfit 0 acme::cf()

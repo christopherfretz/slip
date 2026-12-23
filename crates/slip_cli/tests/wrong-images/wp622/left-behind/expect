@@ -1,4 +1,4 @@
 declare ok
-states verified
-stale direct
-stale left legacy::w(int)
+states mismatch
+findings 1
+finding changed legacy::w(int)

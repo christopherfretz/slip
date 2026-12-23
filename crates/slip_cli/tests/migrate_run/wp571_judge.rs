@@ -66,7 +66,8 @@ fn wp571_an_overload_that_stays_must_not_change_a_call() {
     // Alone, the first image splits this `f`.
     let also = BOTH.replace("BOTH", "ALSO");
     // `m.cpp` moves its declaration and keeps its definition. `b.cpp`
-    // declares the name that stays. That is a split with either linkage.
+    // declares the name that stays. With C++ linkage that splits a unit. With
+    // C linkage no key changes, and verify refuses the reader (WP-622).
     let split = |linkage: &str| {
         let main = format!(
             "{OPEN}{include}#define BOTH(M) OPEN {{ {linkage} int hv(N); }} \
@@ -91,7 +92,7 @@ fn wp571_an_overload_that_stays_must_not_change_a_call() {
     let programs = [
         ("planned", format!("{planned}{main}"), vec![], None),
         ("planned-beside-both", format!("{planned}{also}{main}"), vec![], None),
-        ("c-linkage", c_main, c_extra, Some("acme::id()")),
+        ("c-linkage", c_main, c_extra, None),
         ("cxx-linkage", cxx_main, cxx_extra, Some("legacy::id()")),
         ("argument", format!("{types}{define}{main}"), vec![], None),
         (

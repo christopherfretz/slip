@@ -1,4 +1,4 @@
 declare ok
-states verified
-stale kept_via
-stale moved acme::w()
+states mismatch
+findings 1
+finding changed legacy::w()

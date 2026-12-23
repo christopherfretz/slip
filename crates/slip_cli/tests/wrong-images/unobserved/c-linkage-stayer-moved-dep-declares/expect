@@ -2,5 +2,3 @@ declare ok
 states mismatch
 findings 1
 finding changed legacy::w()
-stale kept_via
-stale moved acme::w()
