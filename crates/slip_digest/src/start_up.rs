@@ -286,8 +286,10 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
         let (instantiated, counts) = match origin(ast, d) {
             Origin::Instantiated { declared_elsewhere } => {
                 let required = || redecls().any(|r| ast.decls.get(r).has(DeclFlags::USED));
-                // Without a definition: required here, and none was made.
-                (true, defined || (!declared_elsewhere && required()))
+                // Without a definition: required here, and none was made. What
+                // another unit defines can have a definition here too, made
+                // to look for a constant. No compiler emits it.
+                (true, !declared_elsewhere && (defined || required()))
             }
             Origin::Ordinary => (false, defined),
         };

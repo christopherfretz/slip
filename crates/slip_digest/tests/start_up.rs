@@ -125,6 +125,32 @@ fn a_definition_written_in_the_source_or_made_elsewhere_is_not_instantiated_here
     );
 }
 
+/// The same where the initializer is instantiated here, to look for a
+/// constant. An explicit instantiation definition after the declaration makes
+/// this unit the one that defines it.
+#[test]
+fn a_constant_that_another_unit_defines_does_not_start_here() {
+    let member = |ty: &str, init: &str, more: &str| {
+        format!(
+            "int f(); int& r(); template<class T> struct X{{ static {ty} m; }}; \
+             template<class T> {ty} X<T>::m={init}; extern template struct X<int>; {more} \
+             int u(){{ return X<int>::m; }}"
+        )
+    };
+    for (ty, init) in [("int", "f()"), ("const int", "f()"), ("int&", "r()")] {
+        starts(&member(ty, init, ""), &[], 0);
+        starts(&member(ty, init, "template struct X<int>;"), &["X<int>::m"], 0);
+    }
+    let variable = |more: &str| {
+        format!(
+            "int f(); template<class T> const int v=f(); extern template const int v<int>; \
+             {more} int u(){{ return v<int>; }}"
+        )
+    };
+    starts(&variable(""), &[], 0);
+    starts(&variable("template const int v<int>;"), &["v<int>"], 0);
+}
+
 #[test]
 fn a_registered_destructor_starts_something() {
     const R: &str = "struct R{ constexpr R(){} ~R(); }; ";
