@@ -555,8 +555,13 @@ const KINDS: &[KindRow] = {
 };
 
 /// The flag bits every kind accounts for: `flags-implicit` (`in`),
-/// `flags-inherited`, `flags-gnu-scoped` and `flags-checked` (`out`).
-const COMMON_FLAGS: u8 = AttrNode::IMPLICIT | INHERITED | AttrNode::GNU_SCOPED | AttrNode::CHECKED;
+/// `flags-inherited`, `flags-gnu-scoped` and `flags-checked` (`out`), and
+/// `flags-from-spec-match` (`in`).
+const COMMON_FLAGS: u8 = AttrNode::IMPLICIT
+    | INHERITED
+    | AttrNode::GNU_SCOPED
+    | AttrNode::CHECKED
+    | AttrNode::FROM_SPEC_MATCH;
 
 /// The row of `kind`, if the table has one.
 fn kind_row(kind: AttrKind) -> Option<&'static KindRow> {
@@ -823,12 +828,15 @@ fn defining(w: &Walk<'_>, d: DeclId, chain: &[DeclId]) -> Option<DeclId> {
 /// The nodes of declaration `x`'s own list, in stored order, without the
 /// `inherited` copies.
 fn own_nodes(w: &Walk<'_>, s: &mut Stream, x: DeclId) -> Vec<AttrNode> {
+    let mut nodes = all_nodes(w, s, x);
+    nodes.retain(|n| n.flags & INHERITED == 0);
+    nodes
+}
+
+/// The nodes of declaration `x`'s own list, in stored order.
+fn all_nodes(w: &Walk<'_>, s: &mut Stream, x: DeclId) -> Vec<AttrNode> {
     let ast = w.ast;
-    attr_ids(w, s, ast.attrs.of_decl(x))
-        .into_iter()
-        .map(|a| *ast.attrs.get(a))
-        .filter(|n| n.flags & INHERITED == 0)
-        .collect()
+    attr_ids(w, s, ast.attrs.of_decl(x)).into_iter().map(|a| *ast.attrs.get(a)).collect()
 }
 
 /// The nodes of parameter `p` of declaration `x`: [`own_nodes`], except
@@ -840,12 +848,20 @@ fn own_nodes(w: &Walk<'_>, s: &mut Stream, x: DeclId) -> Vec<AttrNode> {
 /// took them from the first declaration, as its own. Its chain holds no
 /// other declaration with the attribute, so leaving the copy out would
 /// lose it (parity: `differ/_/param-attr-template-first-declaration`).
+///
+/// So are the copies the first written explicit specialisation of a
+/// function template has from its primary (`flags-from-spec-match`): no
+/// earlier declaration of its chain holds them (WP-616). A redeclaration's
+/// copies of those are left out as any other.
 fn param_nodes(w: &Walk<'_>, s: &mut Stream, x: DeclId, p: DeclId) -> Vec<AttrNode> {
+    let mut nodes = all_nodes(w, s, p);
     if !crate::templ::made_by_instantiation(w, x) {
-        return own_nodes(w, s, p);
+        let first = w.ast.first(x) == x;
+        nodes.retain(|n| {
+            n.flags & INHERITED == 0 || (first && n.flags & AttrNode::FROM_SPEC_MATCH != 0)
+        });
     }
-    let ast = w.ast;
-    attr_ids(w, s, ast.attrs.of_decl(p)).into_iter().map(|a| *ast.attrs.get(a)).collect()
+    nodes
 }
 
 /// `count` then `record AttrNode` for each of `nodes`.
@@ -1280,14 +1296,16 @@ fn attr_node(w: &mut Walk<'_>, s: &mut Stream, n: &AttrNode) {
     if b & !b_mask != 0 {
         s.indeterminate(Cause::Unaccounted("AttrNode/b"));
     }
-    // The flag word: `flags-implicit`, then the kind's `bit` rows.
+    // The flag word: `flags-implicit`, the kind's `bit` rows, and last
+    // `flags-from-spec-match`: whether an explicit specialisation has the
+    // attribute from its primary template or wrote it.
     let mut word = FlagWord::new().bit(flags & AttrNode::IMPLICIT != 0);
     for o in ops {
         if let Enc::Bit(m) = o.enc {
             word = word.bit(flags & m != 0);
         }
     }
-    s.flags(word);
+    s.flags(word.bit(flags & AttrNode::FROM_SPEC_MATCH != 0));
     // The kind's operand rows, in table order.
     for o in ops {
         operand(w, s, *o, flags, a, b);
@@ -1675,6 +1693,7 @@ mod tests {
                 "flags-inherited",
                 "flags-gnu-scoped",
                 "flags-checked",
+                "flags-from-spec-match",
                 "loc"
             ]
         );
@@ -2365,7 +2384,7 @@ mod tests {
         assert_eq!(node_cause(node(AttrKind::NORETURN, 0, 0, 0)), None);
         assert_eq!(node_cause(node(AttrKind::NORETURN, INHERITED | 8 | 1, 0, 0)), None);
         assert_eq!(node_cause(node(AttrKind::NORETURN, 4, 0, 0)), un("AttrNode/flags"));
-        assert_eq!(node_cause(node(AttrKind::NORETURN, 0x80, 0, 0)), un("AttrNode/flags"));
+        assert_eq!(node_cause(node(AttrKind::NORETURN, AttrNode::FROM_SPEC_MATCH, 0, 0)), None);
         // `flags-checked` clear: a node as written.
         assert_eq!(
             node_cause(unchecked(AttrKind::NORETURN, 0, 0, 0)),
@@ -2511,6 +2530,55 @@ mod tests {
             decl_attrs(w, &mut s, p);
             (s.as_bytes().to_vec(), s.cause())
         })
+    }
+
+    // §10.1 `flags-from-spec-match` (WP-616): the last bit of the flag word,
+    // after the kind's own bits.
+    #[test]
+    fn wp616_from_spec_match_is_the_last_flag() {
+        for kind in [AttrKind::NORETURN, AttrKind::ALIGNED] {
+            let of = |flags: u8| {
+                with_walk("", "c++20", |w| {
+                    let mut s = Stream::new();
+                    attr_node(w, &mut s, &node(kind, flags, 0, 0));
+                    (s.as_bytes().to_vec(), s.cause())
+                })
+            };
+            let (written, a) = of(0);
+            let (inherited, b) = of(AttrNode::FROM_SPEC_MATCH);
+            assert_eq!((a, b), (None, None), "{kind:?}");
+            assert_ne!(written, inherited, "{kind:?}");
+        }
+    }
+
+    // §10.1 the list rule (WP-616): the copies an explicit specialisation
+    // has from its primary template are in its first declaration's list, at
+    // every standard, and in no list of a redeclaration.
+    #[test]
+    fn wp616_parameter_copies_of_a_specialisation_are_written_once() {
+        for std in ["c++17", "c++20", "c++23"] {
+            for early in ["", "using X = decltype(h((int *)nullptr));\n"] {
+                let src = |attribute: &str| {
+                    format!(
+                        "template <class T> int h(T *p {attribute});\n{early}\
+                         template <> int h<int>(int *q);\n\
+                         template <> int h<int>(int *q) {{ return *q; }}\n"
+                    )
+                };
+                let copy = bytes(|s| {
+                    s.opt(true).count(0).count(1).count(1);
+                    head(s, attr_kind::NONNULL, GNU, &[false, true]);
+                    s.count(0);
+                    no_annotations_of_param(s);
+                });
+                for n in 0..2 {
+                    let (got, cause) = param_bytes(&src("__attribute__((nonnull))"), std, "q", n);
+                    assert_eq!(cause, None, "{std} {early} {n}");
+                    assert_eq!(got, copy, "{std} {early} {n}");
+                    assert_ne!(got, param_bytes(&src(""), std, "q", n).0, "{std} {early} {n}");
+                }
+            }
+        }
     }
 
     // §10.1 the encoding `attrs`, for a parameter (WP-100): `opt` and the

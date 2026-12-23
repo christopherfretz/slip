@@ -1,0 +1,2 @@
+changed h<N::E>(N::E)
+added N::f(const N::E &, int)

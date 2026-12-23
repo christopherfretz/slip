@@ -60,6 +60,8 @@ mod wp325_destructor;
 #[path = "verify/wp398_adl_bringer.rs"]
 mod wp398_adl_bringer;
 
+#[path = "verify/unresolved_facts.rs"]
+mod unresolved_facts;
 #[path = "verify/wp287_traced.rs"]
 mod wp287_traced;
 #[path = "verify/wp475_content.rs"]

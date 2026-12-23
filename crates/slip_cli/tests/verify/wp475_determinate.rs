@@ -174,28 +174,12 @@ fn wp475_unevaluated_inherited_constructor_has_no_definition() {
     );
 }
 
+/// WP-616: a destructor no use resolved is a fact of its class, as a
+/// constructor is. It made `use()` indeterminate before.
 #[test]
-fn wp475_deferred_local_destructor_stays_indeterminate() {
-    let f = Fixture::new("wp475-destructor");
-    let src = source(D, "", &D_USE.replace("using B::B;", "using B::B; ~L() = default;"));
-    f.both("r.cpp", &src);
-    f.db(&["r.cpp"]);
-    let plan = f.parse();
-    let (out, report) = f.verify_report(
-        &plan,
-        &[
-            "--root",
-            &Fixture::text(&f.path("s")),
-            "--post",
-            &Fixture::text(&f.path("post")),
-            "--locate",
-            "50",
-        ],
-    );
-    assert_verdict(&out, &report, "not_verified");
-    assert_eq!(groups(&report), [("indeterminate".to_owned(), "use()".to_owned())]);
-    let finding = &super::get(&report, "findings.groups").as_array().unwrap()[0];
-    assert_eq!(super::str_at(finding, "cause"), "unsupported local/deferred-exception-spec");
+fn wp475_deferred_local_destructor_is_determinate() {
+    let body = D_USE.replace("using B::B;", "using B::B; ~L() = default;");
+    rename("destructor", &source(D, "", &body), &[("use()", 1)]);
 }
 
 /// Kiln can leave an empty list and a body on a constructor with a failed

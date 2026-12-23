@@ -298,9 +298,11 @@ impl Walk<'_> {
     /// absent for a function of the deferrable class, whose specification
     /// is the resolved unit `exception_spec` (`demand.rs`). A member of a
     /// local class has no key, so no resolved unit can hold it: its stream
-    /// holds the specification as Kiln holds it. Only a valid,
-    /// non-dependent local class's non-destructor members can rely on
-    /// Deferred meaning that no use needed the specification (§11.2).
+    /// holds the specification as Kiln holds it. In a valid, non-dependent
+    /// local class `Deferred` is a fact of the member: Kiln resolved the
+    /// specification for no use, and what a trait computed without
+    /// resolving it is written where the trait is (§11.2, WP-616). A member
+    /// of any other local class cannot rely on that.
     pub(crate) fn own_exception_spec(&mut self, s: &mut Stream, d: DeclId) {
         let ast = self.ast;
         let local = self.is_local(d);
@@ -327,8 +329,7 @@ impl Walk<'_> {
     fn deferred_local_complete(&self, d: DeclId) -> bool {
         let decls = &self.ast.decls;
         let member = decls.get(d);
-        member.kind() != DeclKind::CXXDestructor
-            && !member.has(DeclFlags::INVALID)
+        !member.has(DeclFlags::INVALID)
             && member.ctx().is_some_and(|class| {
                 decls.record(class).is_some()
                     && self.is_local(class)
@@ -524,9 +525,30 @@ mod tests {
         );
         assert_eq!(cause, None);
         assert_ne!(deferred, computed);
-        let (_, cause) =
-            local_spec("void k() { struct L { ~L() = default; }; }\n", DeclKind::CXXDestructor);
-        assert_eq!(cause, Some(crate::local::DEFERRED_EXCEPTION_SPEC));
+    }
+
+    /// WP-616 (digest-kinds §11.2): that no use needed the destructor's
+    /// specification is written, apart from every resolved one.
+    #[test]
+    fn wp616_a_deferred_local_destructor_is_a_written_fact() {
+        let of = |member: &str, unit: &str| {
+            local_spec(
+                &format!(
+                    "struct M {{ ~M() {member}; }};\n\
+                     void k() {{ struct L {{ M m; ~L() = default; }}; {unit} }}\n"
+                ),
+                DeclKind::CXXDestructor,
+            )
+        };
+        let (deferred, cause) = of("", "L *p = nullptr; (void)p;");
+        assert_eq!(cause, None);
+        assert_eq!(of("noexcept(false)", "L *p = nullptr; (void)p;"), (deferred.clone(), None));
+        for member in ["", "noexcept(false)"] {
+            let (resolved, cause) = of(member, "L l;");
+            assert_eq!(cause, None);
+            assert_ne!(resolved, deferred, "{member}");
+        }
+        assert_ne!(of("", "L l;").0, of("noexcept(false)", "L l;").0);
     }
 
     fn local_ctor(w: &Walk<'_>) -> DeclId {

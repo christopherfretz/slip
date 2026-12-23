@@ -6106,6 +6106,7 @@ node.
 | `flags-inherited` | bookkeeping | out | - | bit 1: a copy from an earlier declaration, which the list rule leaves out. Kiln sets it for an inherited `ASM_LABEL` and, since WP-2476, for a parameter's attribute copied from the corresponding parameter of the previous declaration |
 | `flags-gnu-scoped` | written | out | - | bit 3: written with the `gnu::` scope |
 | `flags-checked` | bookkeeping | out | - | bit 6: the declaration checks ran on the node; set on every node of a finished translation unit, and a node without it makes the unit indeterminate (rule above) |
+| `flags-from-spec-match` | flag | in | bit | bit 7: an attribute an explicit specialisation of a function template has from its primary template, not one it wrote. The last bit of the node's flag word (WP-616) |
 | `loc` | location | out | - |  |
 | `ASSUME.flags-ignored` | flag | in | bit | bit 2: the assumption may have side effects, so it is neither assumed nor checked |
 | `FALLTHROUGH.flags-scoped` | written | out | - | bit 2: written with an attribute scope |
@@ -7503,13 +7504,15 @@ specification is resolved. For a function of the class:
 
 Members of a local class keep their specification in their own stream,
 including when written in place inside the enclosing unit. For a valid
-non-destructor member of a valid, non-dependent local class, Kiln's
+member of a valid, non-dependent local class, Kiln's
 `Deferred(d)` at the end of the translation unit means no use needed
 resolution. The stream keeps its tag and the reference to `d`. Equal
 deferred states compare equal and a resolved specification on one
-side differs. A destructor or a member of a dependent or invalid class
-can remain deferred even when needed. In those cases `Deferred` still
-makes the unit indeterminate (`local/deferred-exception-spec`, WP-475).
+side differs. Kiln computes `__is_nothrow_destructible` without resolving
+the destructor's specification; the trait's row writes the result. A
+member of a dependent or invalid class can remain deferred even when
+needed. There `Deferred` still makes the unit indeterminate
+(`local/deferred-exception-spec`, WP-475, WP-616).
 
 A type digest that meets `Deferred(d)` writes the tag of `Deferred` and
 the `Ref` of `d`. A declaration outside the class whose type holds

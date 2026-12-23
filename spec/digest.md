@@ -3299,6 +3299,15 @@ puts its parent's causes before its own. A key's causes
 no bytes: no digest and no verdict depend on which, or how many, a unit
 has.
 
+**An unresolved fact is written, not marked (WP-616).** Where Kiln holds
+"not resolved" as a definite state of an entity, the unit writes that
+state with the entity it belongs to and stays determinate, and the rest of
+the unit is compared. Clearing a mark is not enough: the fact the mark
+stood for must be in the stream, so that two units that differ in it have
+different digests. The causes cured so, what each writes and the causes
+that still mark the whole unit are listed in
+[landed/digest/WP-616.md](landed/digest/WP-616.md).
+
 Its digest is still computed and recorded, with the `indeterminate` flag.
 Verification treats an indeterminate unit as different from every unit.
 The number of indeterminate units is a counter (§12) that the corpus

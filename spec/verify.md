@@ -20,6 +20,11 @@ indeterminate unit for which those records now suffice is compared as
 an ordinary determinate unit. The same comparison applies to each
 content-keyed declaration and its operand unit (§2.4 of `digest.md`).
 No agreement of indeterminacy causes is evidence of equality (WP-475).
+A state that the digest writes as a fact ("no use needed this exception
+specification", `digest.md` §10, WP-616) is no indeterminacy cause: equal
+states are equal, a state on one side only is a `changed` finding, and a
+unit that holds one can be `verified`. A fact that Kiln could not
+establish keeps its mark, so no strictly verified unit holds one.
 
 **Constructor completeness assumption (WP-504).** Under Kiln
 `spec/ast.md` §8.6, a valid constructor definition with a body and no

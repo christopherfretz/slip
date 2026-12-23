@@ -80,8 +80,8 @@ pub(crate) const IN_NUMBERING: Cause = Cause::Unaccounted("local/in-numbering");
 /// the digest being computed.
 const SELF_KEY: Digest = Digest(*b"slip/digest/local/content-self!!");
 /// A local member whose deferred specification does not establish
-/// that it was unneeded (a destructor or a member of a dependent or
-/// invalid class, `decl.rs` `own_exception_spec`).
+/// that it was unneeded (a member of a dependent or invalid class,
+/// `decl.rs` `own_exception_spec`).
 pub(crate) const DEFERRED_EXCEPTION_SPEC: Cause =
     Cause::Unsupported("local/deferred-exception-spec");
 /// How far a chain of contexts or owners is followed.

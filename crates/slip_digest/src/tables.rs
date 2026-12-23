@@ -5123,6 +5123,7 @@ pub(crate) mod attr_node {
         ("flags-inherited", Decision::Out),
         ("flags-gnu-scoped", Decision::Out),
         ("flags-checked", Decision::Out),
+        ("flags-from-spec-match", Decision::In),
         ("loc", Decision::Out),
         ("ASSUME.flags-ignored", Decision::In),
         ("FALLTHROUGH.flags-scoped", Decision::Out),

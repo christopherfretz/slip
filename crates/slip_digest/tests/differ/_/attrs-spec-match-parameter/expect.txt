@@ -1,0 +1,2 @@
+changed template <class> int h(type-parameter-0-0 *)
+changed h<int>(int *)
