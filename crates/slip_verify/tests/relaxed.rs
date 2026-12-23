@@ -1529,6 +1529,7 @@ fn verify_shard_with_relaxed(
         Counter { name: "verify.findings.derived_only_pre".to_owned(), value: 0 },
         Counter { name: "verify.findings.indeterminate".to_owned(), value: 0 },
         Counter { name: "verify.findings.removed".to_owned(), value: 0 },
+        Counter { name: "verify.findings.side_effect_unplaced".to_owned(), value: 0 },
     ];
     counters.sort_by(|a, b| a.name.cmp(&b.name));
     let shard = Shard {

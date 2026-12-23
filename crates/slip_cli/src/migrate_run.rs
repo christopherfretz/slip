@@ -211,6 +211,8 @@ struct GateRecord {
     verify_round: u64,
     /// Rejected readers, by observer, with their main files.
     rejected: BTreeMap<Digest, Vec<u8>>,
+    /// The side effects of rejected readers that nothing places (WP-631).
+    unplaced: Vec<Value>,
     /// Readers with no usable pre-image, by observer, with their main files:
     /// frozen, not checked.
     no_pre_image: BTreeMap<Digest, Vec<u8>>,
@@ -2591,9 +2593,10 @@ fn gate_record(verdict: &publication::Verdict, tracks: &mut [UnitTrack]) -> Gate
             .unwrap_or_default();
         record.missing.insert(*observer, main);
     }
-    for observer in verdict.rejected.keys() {
+    for (observer, rejection) in &verdict.rejected {
         if let Some(track) = tracks.iter_mut().find(|t| t.observer == *observer) {
             record.rejected.insert(*observer, track.main_path.clone());
+            record.unplaced.extend(rejection.unplaced_json(track));
             track.refuse(publication::FROZEN_CAUSE.to_owned());
         }
     }
@@ -3936,7 +3939,7 @@ fn publication_json(gate: &GateRecord) -> Value {
         });
         Value::Array(rows.collect())
     };
-    json_obj(vec![
+    let mut fields = vec![
         ("checked", Value::Bool(gate.checked)),
         ("missing", readers(&gate.missing)),
         ("verify_round", json_u64(gate.verify_round)),
@@ -3953,7 +3956,11 @@ fn publication_json(gate: &GateRecord) -> Value {
         ),
         ("frozen_added", json_u64(gate.frozen_added)),
         ("holders_added", json_u64(gate.holders_added)),
-    ])
+    ];
+    if !gate.unplaced.is_empty() {
+        fields.push(("unplaced", Value::Array(gate.unplaced.clone())));
+    }
+    json_obj(fields)
 }
 
 fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {

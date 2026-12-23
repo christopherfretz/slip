@@ -7758,6 +7758,7 @@ fn install_tool_judge_verify_artifacts(
             ("verify.findings.derived_only_pre", 0),
             ("verify.findings.indeterminate", 0),
             ("verify.findings.removed", 0),
+            ("verify.findings.side_effect_unplaced", 0),
         ]
         .into_iter()
         .map(|(name, value)| slip_model::Counter { name: name.to_owned(), value })

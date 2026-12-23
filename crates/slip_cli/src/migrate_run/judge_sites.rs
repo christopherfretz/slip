@@ -1091,6 +1091,7 @@ mod tests {
                 "verify.findings.derived_only_pre",
                 "verify.findings.indeterminate",
                 "verify.findings.removed",
+                "verify.findings.side_effect_unplaced",
             ]
             .into_iter()
             .map(|name| Counter { name: name.into(), value: 0 })

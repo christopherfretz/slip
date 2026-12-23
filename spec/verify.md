@@ -2417,8 +2417,8 @@ The observer is **verified** when there is no finding.
    signature exponential in the source. The census depends only on the
    findings, the walks, the groups and the number of step 2r pairs.
 
-   **Causes** (WP-279). Every `indeterminate` and `derived_indeterminate`
-   finding whose key a walk has indeterminate names its *cause*: the
+   **Causes** (WP-279). Every `indeterminate`, `derived_indeterminate` and
+   `side_effect_unplaced` finding whose key a walk has indeterminate names its *cause*: the
    first cause the post-image's walk records for the key (`digest.md`
    §2.5, §10 "Every cause is kept": the one the walk met first) when that
    walk has the key indeterminate, else the pre-image's. The causes form
@@ -4297,6 +4297,7 @@ Finding := kind:  FindingKind
 FindingKind := changed = 0 | removed = 1 | added = 2 | indeterminate = 3
              | derived_changed = 4 | derived_indeterminate = 5
              | derived_only_pre = 6 | derived_only_post = 7          (WP-155)
+             | side_effect_unplaced = 8                              (WP-631)
 ```
 
 Findings are ordered by `(rank, file, key)`: `file` and `key` by their
@@ -4310,8 +4311,9 @@ bytes, and `rank` from the kind:
 | `derived_changed` | 4 | 3 |
 | `derived_only_pre` | 6 | 4 |
 | `derived_only_post` | 7 | 5 |
-| `indeterminate` | 3 | 6 |
-| `derived_indeterminate` | 5 | 7 |
+| `side_effect_unplaced` | 8 | 6 |
+| `indeterminate` | 3 | 7 |
+| `derived_indeterminate` | 5 | 8 |
 
 - The findings that say a unit differs come before those that say a unit
   is unknown: a `derived_changed` finding is within the first `limit`
@@ -4354,7 +4356,7 @@ are the same whether or not the comparison was restricted to `G`:
   (which no group sum holds, step 1), is not the same. Groups are paired across the images by `(class, file)`; so given
   only the groups of `G` the comparison decides the same as given all
   groups, since a group outside `G` has the same units in both.
-- For `indeterminate` and `derived_indeterminate`: `pre` is the digest of
+- For `indeterminate`, `derived_indeterminate` and `side_effect_unplaced`: `pre` is the digest of
   the key's indeterminate unit in the pre-image when there is exactly one
   such unit (counting multiplicity: one unit in two groups is two), else
   absent; `post` likewise. `file` is the file of the first
@@ -4560,7 +4562,7 @@ say without recording where each node ends ("Open questions").
 | `derived_only_post` | as `added` |
 | `changed` of §4 step 4 (declared in one image, derived in the other) | the first mark of the declared unit in its image, and in the other image the first mark of the derived unit (where the template's pattern is); `what` empty |
 | `added` | `post`: the unit's first mark, with `what` carrying any `Output::namespace_openings` (WP-143 F3: `add an owned opening \`namespace <name> {}\` before the directives`) or `Output::namespace_parts` (WP-141: `does not name …`) note for the unit, cut to 4096 bytes; `pre`: the empty site |
-| `indeterminate`, `derived_indeterminate` | in each image that has an indeterminate unit of the key: the unit's first mark, with `what` every cause of the key as the walk prints it (`unsupported ExprKind/CXXReflectExpr`, `collision`, `pending stmt`), first cause first, joined by `; ` (`Output::all_causes`, `digest.md` §10, WP-341), cut to 4096 bytes; the empty site in the other |
+| `indeterminate`, `derived_indeterminate`, `side_effect_unplaced` | in each image that has an indeterminate unit of the key: the unit's first mark, with `what` every cause of the key as the walk prints it (`unsupported ExprKind/CXXReflectExpr`, `collision`, `pending stmt`), first cause first, joined by `; ` (`Output::all_causes`, `digest.md` §10, WP-341), cut to 4096 bytes; the empty site in the other |
 
 For `changed` findings on a unit with an `Output::namespace_openings` or `Output::namespace_parts` note (such as a namespace alias in A4), `where.post.what` carries that note as well (appended after `; ` if `what` is already non-empty, cut to 4096 bytes).
 
@@ -4757,7 +4759,7 @@ FindingGroup := { "kind": <FindingKind by name>, "key": <id>, "name": <str>,
                   "observers": <n>, "first": <main file of the first of them in plan order>,
                   "file": <path>, "pre": <id or null>, "post": <id or null>,
                   "where": <Where of spec/model.md §10, or null>,
-                  "cause": <str or null> /* indeterminate and derived_indeterminate only; WP-279 */,
+                  "cause": <str or null> /* indeterminate, derived_indeterminate and side_effect_unplaced only; WP-279 */,
                   "field": <str> /* only when its shard names one; WP-287 */,
                   "reason": <str> /* only when its shard names one; WP-287 */ }
 
@@ -4961,7 +4963,7 @@ Counters of a verify shard, added to those of the parse and of
 |---|---|
 | `verify.groups.differing` | groups of `G` (§4.1); 0 when the sums were equal |
 | `verify.findings` | findings (`total`) |
-| `verify.findings.changed`, `.removed`, `.added`, `.indeterminate`, `.derived_changed`, `.derived_indeterminate`, `.derived_only_pre`, `.derived_only_post` | findings of each kind, all eight always present when there is a verdict (the last two since WP-155) |
+| `verify.findings.changed`, `.removed`, `.added`, `.indeterminate`, `.derived_changed`, `.derived_indeterminate`, `.derived_only_pre`, `.derived_only_post`, `.side_effect_unplaced` | findings of each kind, all nine always present when there is a verdict |
 | `verify.derived.only_pre`, `verify.derived.only_post` | derived keys counted by §4 step 3: one-sided and not marked |
 | `verify.derived.only_pre.emitted`, `verify.derived.only_post.emitted` | one-sided derived keys that step 3 found marked (WP-155): the findings `derived_only_pre` and `derived_only_post`, as the two counters by kind; present with every verdict |
 | `verify.exemptions.used` | exemptions that prevented a finding |
@@ -4990,7 +4992,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.relaxed.attempts_accepted`, `.attempts_unproven` | keys of failed substitution attempts whose units differ (§4 step 3, WP-345): accepted through the selection they fed, and kept as a finding because their places prove nothing or a unit of their holders differs; each emitted only when not 0 |
 
 A shard without a verdict has none of them; a shard with a verdict has
-`verify.findings` and the eight by kind always (the job writes them with
+`verify.findings` and the nine by kind always (the job writes them with
 every verdict), and one without any of them is not believed: the
 observer is `failed`, "the shard has no counter <name>" (§7, WP-114).
 The counters by kind are what

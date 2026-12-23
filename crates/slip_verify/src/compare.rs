@@ -103,7 +103,8 @@ impl Exemptions {
             | FindingKind::DerivedChanged
             | FindingKind::DerivedOnlyPre
             | FindingKind::DerivedOnlyPost
-            | FindingKind::DerivedIndeterminate => None,
+            | FindingKind::DerivedIndeterminate
+            | FindingKind::SideEffectUnplaced => None,
         }
     }
 }

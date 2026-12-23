@@ -129,7 +129,7 @@ struct Coverage {
     straddling: u64,
     /// A group with an indeterminate unit and the same sum in both images.
     indeterminate_unchanged: u64,
-    findings: [u64; 8],
+    findings: [u64; FindingKind::COUNT],
     used: u64,
     only_pre: u64,
     only_post: u64,
@@ -273,6 +273,7 @@ fn kind_index(kind: FindingKind) -> usize {
         FindingKind::DerivedIndeterminate => 5,
         FindingKind::DerivedOnlyPre => 6,
         FindingKind::DerivedOnlyPost => 7,
+        FindingKind::SideEffectUnplaced => 8,
     }
 }
 
@@ -500,7 +501,11 @@ fn s4_1_through_groups_equals_over_all_units() {
     );
     eprintln!("groups.rs coverage: {msg}");
     assert!(cov.edits.iter().all(|&n| n > 500), "{msg}");
-    assert!(cov.findings.iter().all(|&n| n > 50), "{msg}");
+    // No comparison gives a `side_effect_unplaced` finding yet.
+    let unplaced = kind_index(FindingKind::SideEffectUnplaced);
+    for (i, &n) in cov.findings.iter().enumerate() {
+        assert!(if i == unplaced { n == 0 } else { n > 50 }, "{msg}");
+    }
     assert!(cov.equal > 1000 && cov.used > 500, "{msg}");
     assert!(cov.only_pre > 200 && cov.only_post > 200, "{msg}");
     assert!(cov.straddling > 200 && cov.indeterminate_unchanged > 200, "{msg}");

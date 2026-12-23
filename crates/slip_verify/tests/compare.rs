@@ -21,7 +21,7 @@ use slip_verify::{
 
 use FindingKind::{
     Added, Changed, DerivedChanged, DerivedIndeterminate, DerivedOnlyPost, DerivedOnlyPre,
-    Indeterminate, Removed,
+    Indeterminate, Removed, SideEffectUnplaced,
 };
 use GroupClass::{Declared, Derived, Tu};
 
@@ -224,7 +224,9 @@ fn check_valid(v: &Verdict) {
     for x in &v.findings {
         match x.kind {
             Indeterminate => {}
-            Changed | DerivedChanged | DerivedIndeterminate => assert!(x.key.is_some()),
+            Changed | DerivedChanged | DerivedIndeterminate | SideEffectUnplaced => {
+                assert!(x.key.is_some())
+            }
             Removed | DerivedOnlyPre => assert!(x.key.is_some() && x.post.is_none()),
             Added | DerivedOnlyPost => assert!(x.key.is_some() && x.pre.is_none()),
         }
