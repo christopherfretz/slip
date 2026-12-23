@@ -1,19 +1,22 @@
-//! `spec/exec.md` §3 against fifos made by the tests. Ported from the tests
-//! of Kiln's `xtask/src/jobs.rs`. No test reads `MAKEFLAGS` or touches the
-//! host's pool: every fifo is created in a fresh temporary directory, and
-//! `Pool::from_env` is only exercised through `Pool::from_makeflags` with
-//! explicit values.
+//! `spec/exec.md` §3 against fifos and pseudo-terminals made by the tests.
+//! Ported from the tests of Kiln's `xtask/src/jobs.rs`. No test reads
+//! `MAKEFLAGS` or touches the host's pool: every fifo is created in a fresh
+//! temporary directory, every pseudo-terminal by the test's own server
+//! ([`SlotServer`]), and `Pool::from_env` is only exercised through
+//! `Pool::from_makeflags` with explicit values.
 #![cfg(unix)]
 
 mod common;
 
 use common::proc;
+use common::slot_server::{FORMS, Form, SlotServer};
 
 use slip_exec::jobserver::{
-    self, DEFAULT_FIFO, DEFAULT_POOL_SIZE, Kind, Pool, RefillReport, Token, fifo_from_makeflags,
+    self, DEFAULT_FIFO, DEFAULT_POOL_SIZE, Kind, Pool, RefillReport, Token, announced,
+    fifo_from_makeflags, strict_from,
 };
 use std::fs::{File, OpenOptions};
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -76,6 +79,45 @@ fn s3_parses_makeflags() {
     assert_eq!(f("--jobserver-auth=fifo:"), None);
 }
 
+/// §3 "Forms": what is announced and cannot be used is told from what is not
+/// announced, with the word and the reason.
+#[test]
+fn unsupported_forms_are_announced_but_unusable() {
+    for flags in ["", "-j8", "k -j8 -- V=--jobserver", "--jobserver-style=fifo"] {
+        assert_eq!(announced(flags), Ok(None), "{flags:?}");
+    }
+    let descriptors = "the descriptor form is not supported, only `fifo:<path>`";
+    let unknown = "the form is not known, only `fifo:<path>` is supported";
+    for (flags, word, reason) in [
+        ("-j --jobserver-auth=3,4", "--jobserver-auth=3,4", descriptors),
+        ("--jobserver-fds=3,4 -j", "--jobserver-fds=3,4", descriptors),
+        ("--jobserver-auth=fifo:/a --jobserver-auth=3,4", "--jobserver-auth=3,4", descriptors),
+        // make's word for a child that may not use its jobserver.
+        ("--jobserver-auth=-2,-2", "--jobserver-auth=-2,-2", descriptors),
+        ("--jobserver-auth=fifo:", "--jobserver-auth=fifo:", "it names no path"),
+        ("--jobserver-auth=", "--jobserver-auth=", unknown),
+        ("--jobserver-auth=sem:/x", "--jobserver-auth=sem:/x", unknown),
+        ("--jobserver-auth=3", "--jobserver-auth=3", unknown),
+        ("--jobserver-fds=fifo:/a", "--jobserver-fds=fifo:/a", unknown),
+    ] {
+        let e = announced(flags).unwrap_err();
+        assert_eq!((e.word.as_str(), e.reason.as_str()), (word, reason), "{flags}");
+        assert_eq!(
+            e.to_string(),
+            format!("cannot use the jobserver `{word}` of MAKEFLAGS: {reason}")
+        );
+    }
+    // The newer word wins over the older one, wherever it stands.
+    assert_eq!(
+        announced("--jobserver-auth=fifo:/a --jobserver-fds=3,4"),
+        Ok(Some(PathBuf::from("/a")))
+    );
+    for (value, strict) in [(None, false), (Some(""), false), (Some("0"), false), (Some("1"), true)]
+    {
+        assert_eq!(strict_from(value.map(std::ffi::OsStr::new)), strict, "{value:?}");
+    }
+}
+
 /// §3 defaults of the inspection commands, with the `SLIP_` names.
 #[test]
 fn s3_default_fifo_and_pool_size() {
@@ -94,31 +136,68 @@ fn s3_default_fifo_and_pool_size() {
     assert!(resolve_pool_size(Some("x")).is_err());
 }
 
-/// §3 "Fallback": no jobserver, the descriptor forms, a missing path and a
-/// path that is not a fifo all make acquisition free.
+/// §3 "No jobserver announced": acquisition is free, and only then.
 #[test]
-fn s3_fallback_is_free() {
-    let dir = scratch("fallback");
-    let plain = dir.join("plain");
-    std::fs::write(&plain, "++").unwrap();
-    assert!(Pool::from_fifo(&plain).is_err(), "not a fifo");
-    assert!(Pool::from_fifo(&dir.join("missing")).is_err());
-    for flags in [
-        String::new(),
-        "-j4 --jobserver-auth=3,4".to_owned(),
-        format!("--jobserver-auth=fifo:{}", plain.display()),
-        format!("--jobserver-auth=fifo:{}", dir.join("missing").display()),
-    ] {
-        let p = Pool::from_makeflags(&flags);
+fn no_jobserver_is_free() {
+    for flags in ["", "-j4", "k -- X=1"] {
+        let p = Pool::from_makeflags(flags);
         assert_eq!(p.describe(), None, "{flags}");
         assert!(p.is_free());
         let toks: Vec<Token> = (0..16).map(|_| p.acquire()).collect();
         assert!(toks.iter().all(|t| t.kind() == Kind::Free), "{flags}");
         assert_eq!(p.try_acquire().map(|t| t.kind()), Some(Kind::Free));
+        assert_eq!(p.release_all(), 0);
+        assert_eq!(p.acquire().kind(), Kind::Free, "still free");
     }
-    // The plain file was never consumed.
+}
+
+/// The implicit token is all `pool` has to give: a second request waits
+/// until it is free, and gets it.
+fn only_the_implicit_token(pool: &Pool, what: &str) {
+    assert!(!pool.is_free(), "{what}");
+    let implicit = pool.try_acquire().expect(what);
+    assert_eq!(implicit.kind(), Kind::Implicit, "{what}");
+    assert!(pool.try_acquire().is_none(), "{what}: a second slot");
+    let (tx, rx) = mpsc::channel::<Token>();
+    let request = pool.request(move |t| {
+        let _ = tx.send(t);
+    });
+    // A helper that read something would have delivered it by then.
+    assert!(rx.recv_timeout(Duration::from_millis(100)).is_err(), "{what}: a second slot");
+    assert!(request.is_pending(), "{what}");
+    drop(implicit);
+    let next = rx.recv_timeout(HANG_BACKSTOP).expect(what);
+    assert_eq!(next.kind(), Kind::Implicit, "{what}");
+    assert!(pool.try_acquire().is_none(), "{what}");
+}
+
+/// §3 "An announced jobserver that cannot be used": another form, and a path
+/// that is missing or neither a fifo nor a character device, leave one job
+/// at a time. Nothing of the path is consumed.
+#[test]
+fn unusable_jobserver_leaves_the_implicit_token() {
+    let dir = scratch("unusable");
+    let plain = dir.join("plain");
+    std::fs::write(&plain, "++").unwrap();
+    let missing = dir.join("missing");
+    let socket = dir.join("socket");
+    let _socket = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    for (path, reason) in [
+        (plain.as_path(), "it is a regular file, neither a fifo nor a character device"),
+        (&missing, "No such file or directory (os error 2)"),
+        (&dir, "it is a directory, neither a fifo nor a character device"),
+        (&socket, "it is a socket, neither a fifo nor a character device"),
+    ] {
+        assert_eq!(Pool::from_fifo(path).unwrap_err().to_string(), reason);
+        let flags = format!("-j8 --jobserver-auth=fifo:{}", path.display());
+        let pool = Pool::from_makeflags(&flags);
+        assert_eq!(pool.describe().as_deref(), Some("unusable, one job at a time"));
+        only_the_implicit_token(&pool, &flags);
+    }
+    for flags in ["-j8 --jobserver-auth=3,4", "--jobserver-fds=0,1", "--jobserver-auth=sem:x"] {
+        only_the_implicit_token(&Pool::from_makeflags(flags), flags);
+    }
     assert_eq!(std::fs::read(&plain).unwrap(), b"++");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// §3 "-j": the bound is carried, defaults to the cores, and is at least 1.
@@ -366,13 +445,13 @@ fn s3_every_byte_is_back_once_the_helper_is_out_of_its_read() {
 }
 
 /// §3 and §7: `release_all` writes back every held byte (delivered or not)
-/// exactly once; later drops return nothing; pending requests and new
-/// acquisitions are free.
+/// exactly once; later drops return nothing. The pool still bounds the
+/// process: pending requests and new acquisitions get the implicit token.
 #[test]
 fn s3_release_all_returns_each_byte_once() {
     let f = fifo("release", 2);
     let c = Pool::from_fifo(&f.path).unwrap();
-    let _implicit = c.acquire();
+    let implicit = c.acquire();
     let a = c.acquire();
     // Delivered into a channel but never received.
     let (tx, rx) = mpsc::channel::<Token>();
@@ -391,15 +470,16 @@ fn s3_release_all_returns_each_byte_once() {
     assert!(rp.is_pending());
     assert_eq!(c.release_all(), 2);
     assert_eq!(c.release_all(), 0, "idempotent");
-    assert_eq!(
-        rxp.recv_timeout(HANG_BACKSTOP).expect("release_all hung delivering Free token").kind(),
-        Kind::Free
-    );
-    assert!(c.is_free());
+    assert!(rxp.try_recv().is_err(), "a third job once two slots are given back");
+    drop(implicit);
+    let last = rxp.recv_timeout(HANG_BACKSTOP).expect("the implicit token hung");
+    assert_eq!(last.kind(), Kind::Implicit);
     drop(a);
     drop(rx);
     drop(tx2);
-    assert_eq!(c.acquire().kind(), Kind::Free);
+    assert!(c.try_acquire().is_none(), "a slot that was given back is not used again");
+    drop((last, rp));
+    only_the_implicit_token(&c, "after release_all");
     assert_eq!(idle(&f), 2);
     // The global form finds nothing more to return for this pool.
     assert_eq!(c.release_all(), 0);
@@ -440,13 +520,119 @@ fn s3_status_and_refill() {
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
 
+/// §3 on both transports: with 3 slots and 8 threads that want one, never
+/// more than 4 jobs, and 4 at once; every slot comes back with the value it
+/// had, one write each.
+#[test]
+fn slots_bound_the_jobs_and_come_back_unchanged() {
+    const JOBS: usize = 400;
+    let dir = scratch("both");
+    for form in FORMS {
+        let mut server = SlotServer::start(form, 3, &dir);
+        let pool = Pool::from_makeflags(&server.makeflags());
+        assert_eq!(pool.describe().unwrap(), format!("fifo:{}", server.path().display()));
+        let (live, peak, left) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(JOBS));
+        let all = std::sync::Barrier::new(4);
+        std::thread::scope(|s| {
+            for thread in 0..8 {
+                let (pool, live, peak, left, all) = (&pool, &live, &peak, &left, &all);
+                s.spawn(move || {
+                    let mut first = thread < 4;
+                    while left
+                        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                        .is_ok()
+                    {
+                        let _token = pool.acquire();
+                        peak.fetch_max(live.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                        if std::mem::take(&mut first) {
+                            all.wait();
+                        }
+                        live.fetch_sub(1, Ordering::SeqCst);
+                    }
+                });
+            }
+        });
+        assert_eq!(peak.load(Ordering::SeqCst), 4, "{form:?}");
+        drop(pool);
+        let count = server.count();
+        assert_eq!((count.held, count.unknown), (0, 0), "{form:?}");
+        assert!(count.high <= 3, "{form:?}: {count:?}");
+        assert_eq!(server.drain(), server.all(), "{form:?}");
+    }
+}
+
+/// §3 "A jobserver that fails later": the server ends while two of its slots
+/// and the implicit one are held and a fourth job waits. The three go on; the
+/// waiting one gets the implicit token and no other; nothing hangs.
+#[test]
+fn server_that_ends_leaves_the_implicit_token() {
+    let dir = scratch("ended");
+    let mut server = SlotServer::start(Form::Terminal, 2, &dir);
+    let pool = Pool::from_fifo(server.path()).unwrap();
+    let implicit = pool.acquire();
+    let (a, b) = (pool.acquire(), pool.acquire());
+    assert!(matches!((a.kind(), b.kind()), (Kind::Pool(_), Kind::Pool(_))));
+    let (tx, rx) = mpsc::channel::<Token>();
+    let request = pool.request(move |t| {
+        let _ = tx.send(t);
+    });
+    eventually("the helper waiting", || pool.helper_is_reading());
+    server.end();
+    eventually("the helper seeing the end", || !pool.helper_is_reading());
+    assert!(pool.try_acquire().is_none());
+    drop((a, b));
+    assert!(rx.recv_timeout(Duration::from_millis(100)).is_err(), "a token of the ended server");
+    drop(implicit);
+    assert_eq!(rx.recv_timeout(HANG_BACKSTOP).unwrap().kind(), Kind::Implicit);
+    drop((request, rx));
+    only_the_implicit_token(&pool, "after the end");
+}
+
+/// §3 "Limits": a character device that is no terminal. `/dev/null` is a
+/// server that has ended; `/dev/zero` gives tokens as long as they are asked
+/// for, so the caller's `-j` is the bound; `/dev/full` takes none back.
+#[test]
+fn other_character_devices() {
+    only_the_implicit_token(&Pool::from_fifo(Path::new("/dev/null")).unwrap(), "/dev/null");
+    let pool = Pool::from_fifo(Path::new("/dev/zero")).unwrap().with_jobs(3);
+    assert_eq!((pool.is_free(), pool.jobs()), (false, 3));
+    let tokens: Vec<Kind> =
+        (0..5).map(|_| pool.acquire()).collect::<Vec<_>>().iter().map(Token::kind).collect();
+    assert_eq!(tokens[0], Kind::Implicit);
+    assert_eq!(tokens[1..], [Kind::Pool(0); 4]);
+    let pool = Pool::from_fifo(Path::new("/dev/full")).unwrap();
+    let (implicit, zero) = (pool.acquire(), pool.acquire());
+    assert_eq!((implicit.kind(), zero.kind()), (Kind::Implicit, Kind::Pool(0)));
+    drop(zero);
+    drop(implicit);
+    only_the_implicit_token(&pool, "/dev/full after a write that failed");
+}
+
+/// §3 "Inspection": a character device is refused, unopened and untouched:
+/// its server counts the slots.
+#[test]
+fn inspection_refuses_a_character_device() {
+    let dir = scratch("inspect");
+    let mut server = SlotServer::start(Form::Terminal, 3, &dir);
+    for path in [server.path().to_owned(), PathBuf::from("/dev/null")] {
+        for e in [jobserver::status(&path).unwrap_err(), jobserver::refill(&path, 5).unwrap_err()] {
+            let e = e.to_string();
+            assert!(
+                e.contains("character device") && e.contains("the host's own status command"),
+                "{e}"
+            );
+        }
+    }
+    let count = server.count();
+    assert_eq!((count.high, count.returned), (0, 0));
+    assert_eq!(server.drain(), server.all());
+}
+
 /// The counting server of these tests, on both transports: a slot taken is
 /// counted as held, the same byte comes back, and a server that ended is
 /// seen. A machine without pseudo-terminals fails here.
 #[test]
 fn slot_server_counts_on_both_transports() {
-    use common::slot_server::{FORMS, Form, SlotServer};
-    use std::io::Read as _;
     let dir = scratch("server");
     for form in FORMS {
         let mut server = SlotServer::start(form, 256, &dir);
