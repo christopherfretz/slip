@@ -223,6 +223,55 @@ fn only_the_last_reader_is_refuted(root: &Path, summary: &Value) {
     }
 }
 
+/// One expansion of the third reader is in a string only, so the comparison
+/// has no answer for that reader and names no entity. The other expansion
+/// selects `acme::choose(short)` after the edit. The record of the refuted
+/// site has to name that function, for the next person who asks for the cause.
+/// Without the string the comparison names it itself, under the same key.
+#[test]
+fn wp549_a_refuted_site_names_what_it_selects_beside_an_unanswered_expansion() {
+    let short = "namespace acme { inline int choose(short) { return 9; } }\n";
+    let string = "#define STR(x) #x\n#define TEXT(x) STR(x)\n\
+                  const char *shown() { return TEXT(CALL(1)); }\n";
+    let calls = "void both(){ CALL(short(1)); }\n";
+    let (answered, unanswered) = (format!("{short}{calls}"), format!("{short}{string}{calls}"));
+    for standard in ["c++20", "c++23"] {
+        for loop_ in ["--site-ladders", "--judged-control"] {
+            let at = format!("{standard} {loop_}");
+            let [(plain, _), (found, name)] = [&answered, &unanswered].map(|both| {
+                let root = test_root("wp549-names");
+                let readers = [FIRST, SECOND, both];
+                let summary = migrate(&root, OVERLOADS, readers, loop_, standard);
+                selected_by_the_last_reader(&root, &summary)
+            });
+            assert!(name.contains("missing or unresolved selection"), "{at}: {name}");
+            assert!(name.ends_with("(acme::choose(short))"), "{at}: {name}");
+            assert_eq!(found, plain, "{at}: {name}");
+        }
+    }
+}
+
+/// The entity that the first judgment's refutation names, which has to be
+/// the one in the summary and in the record of `both.cpp`, with its text.
+fn selected_by_the_last_reader(root: &Path, summary: &Value) -> (Digest, String) {
+    let first = &rows(report(summary), "blame")[0];
+    let spelling = |r: &&Value| get_str(r, "reason") == Some("spelling");
+    let hit = rows(first, "refutations").iter().find(spelling).unwrap();
+    let evidence = hit.get("evidence").unwrap();
+    assert_eq!(get_str(evidence, "why"), Some("denotes_other"));
+    let found = id(evidence, "found");
+    assert_ne!(found, id(evidence, "key"));
+    let same = |r: &Value| get_str(r, "found") == get_str(evidence, "found");
+    assert!(rows(summary, "refutations").iter().any(same), "{summary:?}");
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let round = get_u64(first, "verify_round").unwrap();
+    let shard = reader(&store, id(summary, "plan"), round, summary, "both.cpp");
+    let spelling = shard.spellings.unwrap();
+    let [failure] = spelling.failed.as_slice() else { panic!("{spelling:?}") };
+    assert_eq!(failure.found, Some(found), "{failure:?}");
+    (found, failure.name.clone())
+}
+
 // The stringised value reaches a member template through the predicate
 // formatter. The first reader nests the assertion, the second exercises
 // plain lvalues, and the third includes both return and non-return forms.

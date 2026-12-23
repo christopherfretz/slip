@@ -165,7 +165,7 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
         parts,
         run,
     );
-    assert_eq!(first_rows(&run), [("finding", false)]);
+    assert_eq!(first_rows(&run), [("finding", true)]);
     assert_eq!(steps(control_at(&run.summary, "budget")), ["accepted"]);
 }
 

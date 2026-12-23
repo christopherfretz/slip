@@ -4,7 +4,6 @@
 //! file, in the files that share a header with it, and in those that use it.
 use super::wp571_split::migrate_at;
 use super::wp636_stays::{same_value, stays};
-use super::*;
 
 const K: &str = "#pragma once
 namespace legacy { inline int k() { return 4; } struct T { int v = 0; }; }\n";

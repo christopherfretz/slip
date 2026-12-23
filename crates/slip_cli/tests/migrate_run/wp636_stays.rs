@@ -151,10 +151,10 @@ pub(super) fn values(standard: &str, root: &Path, summary: &Value, values: [i32;
     if published {
         let image = write_image(root, get_str(summary, "overlay").unwrap());
         for entry in fs::read_dir(&src).unwrap() {
-            let path = entry.unwrap().path();
-            let to = image.join(path.file_name().unwrap());
-            if path.is_file() && !to.exists() {
-                fs::copy(&path, to).unwrap();
+            let file = entry.unwrap().path();
+            let to = image.join(file.file_name().unwrap());
+            if file.is_file() && !to.exists() {
+                fs::copy(&file, to).unwrap();
             }
         }
         dirs.push((image, values[1]));

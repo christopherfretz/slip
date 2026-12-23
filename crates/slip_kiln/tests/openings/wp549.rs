@@ -54,22 +54,22 @@ fn observe(reader: &str, holder: &str, kind: StringizedKind) {
 
 #[test]
 fn wp549_nested_argument_holder() {
-    observe(matchers::NESTED, "body", StringizedKind::Unknown);
+    observe(matchers::NESTED, "body", StringizedKind::Decays);
 }
 
 #[test]
 fn wp549_preceding_lambda_holder() {
-    observe(matchers::BEFORE, "before", StringizedKind::Unknown);
+    observe(matchers::BEFORE, "before", StringizedKind::Decays);
 }
 
 #[test]
 fn wp549_return_then_lambda_holder() {
-    observe(matchers::AFTER, "after", StringizedKind::Unknown);
+    observe(matchers::AFTER, "after", StringizedKind::Decays);
 }
 
 #[test]
 fn wp549_plain_lvalue_holder() {
-    observe(matchers::PLAIN, "plain", StringizedKind::Unknown);
+    observe(matchers::PLAIN, "plain", StringizedKind::Decays);
 }
 
 // Pass the delivered location, even when a macro forwards the stringized

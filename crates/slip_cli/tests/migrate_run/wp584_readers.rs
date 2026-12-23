@@ -532,13 +532,14 @@ fn wp584_limit_a_lambda_in_an_untouched_file_withholds_the_run() {
     }
 }
 
+const DEPK: &str = "#pragma once
+namespace legacy { struct B { static constexpr int k() { return 7; } };
+namespace in { inline int q() { return 6; } } }
+#define DEPK() B::k()\n";
+
 /// A using-declaration that a macro writes, or a name that a macro writes
 /// inside a lambda, stays behind when what it names moves. The units around
 /// it stay then.
-///
-/// STATED LIMIT, not wanted behaviour, for the last two. The class that the
-/// macro names is found from an opening that moves with nothing left in it to
-/// stay, or the untouched instantiation has no verdict of its own.
 #[test]
 fn wp584_limit_a_name_that_a_macro_writes_rejects_its_reader() {
     let lambda = "auto make = [] { enum E { a = 7 }; return a; };";
@@ -562,24 +563,12 @@ fn wp584_limit_a_name_that_a_macro_writes_rejects_its_reader() {
             rest.replace('@', "in2::")
         )
     };
-    let dep = "#pragma once\nnamespace legacy { struct B { static constexpr int k() { return 7; } }; \
-               namespace in { inline int q() { return 6; } } }\n\
-               #define DEPK() B::k()\n";
-    let instantiation = "#include \"dep/dep.h\"\n\
-                         namespace legacy { template <int N> int f() { return N; } }\n\
-                         namespace legacy { template int f<[] { return DEPK(); }()>(); }\n\
-                         int main() { return 7; }\n";
-    let assertion = "#include \"dep/dep.h\"\n\
-                     namespace legacy { static_assert([] { return DEPK(); }() == 7); }\n\
-                     namespace legacy { int unrelated() { return 7; } }\n\
-                     int main() { return legacy::unrelated(); }\n";
     let all = "stay legacy::FE\nstay legacy::a\nstay legacy::g\n";
     let one = "stay legacy::a\n";
     let wildcard = "stay legacy::in2::*\n";
     let lost = "use of undeclared identifier 'FE'";
     let no_member = "no member named 'FE' in namespace 'legacy::in'";
-    let no_base = "use of undeclared identifier 'B'";
-    let programs: [(_, _, _, _, (_, &[&str])); 8] = [
+    let programs: [(_, _, _, _, (_, &[&str])); 6] = [
         ("kept-lambda", used(lambda), all, "split", ("refusal_free", &["split: legacy::make"])),
         (
             "kept-function",
@@ -636,39 +625,53 @@ fn wp584_limit_a_name_that_a_macro_writes_rejects_its_reader() {
                 ],
             ),
         ),
-        (
-            "macro-instantiation",
-            instantiation.to_owned(),
-            "",
-            no_base,
-            ("rejected", &["diagnostic: legacy::f"]),
-        ),
-        (
-            "macro-assertion",
-            assertion.to_owned(),
-            "",
-            no_base,
-            (
-                "rejected",
-                &["diagnostic: use of undeclared identifier 'B': \
-                   all of m.cpp: legacy::unrelated()"],
-            ),
-        ),
     ];
     for (name, main, policy, why, then) in programs {
         // Who stays then is the subject of
         // `wp636_the_function_behind_a_staying_type_stays_too` as well.
-        let run = first(name, &main, &[("dep/dep.h", dep)], policy, then);
-        assert!(run.patch.is_empty(), "{name}: {}", run.patch);
-        let readers = rows(run.control().get("unpublished").unwrap(), "readers");
-        assert_eq!(readers.len(), 1, "{name}: {readers:?}");
-        let found = rows(&readers[0], "rows").iter().any(|row| {
-            let message = get_field(row, "evidence").and_then(|e| get_str(e, "message"));
-            get_str(row, "reason") == Some(why) || message == Some(why)
-        });
-        assert!(found, "{name}: {readers:?}");
+        rejected_first(name, &main, policy, why, then);
     }
-    let run = judge("macro-instantiation-end", instantiation, &[("dep/dep.h", dep)]);
+}
+
+/// The first image is rejected for `why`, and the run ends as `then` says.
+fn rejected_first(name: &str, main: &str, policy: &str, why: &str, then: (&str, &[&str])) {
+    let run = first(name, main, &[("dep/dep.h", DEPK)], policy, then);
+    assert!(run.patch.is_empty(), "{name}: {}", run.patch);
+    let readers = rows(run.control().get("unpublished").unwrap(), "readers");
+    assert_eq!(readers.len(), 1, "{name}: {readers:?}");
+    let found = rows(&readers[0], "rows").iter().any(|row| {
+        let message = get_field(row, "evidence").and_then(|e| get_str(e, "message"));
+        get_str(row, "reason") == Some(why) || message == Some(why)
+    });
+    assert!(found, "{name}: {readers:?}");
+}
+
+/// STATED LIMIT, not wanted behaviour. A macro of a read-only header names a
+/// class of the old namespace, in a lambda that is in no unit. The opening
+/// around a `static_assert` moves even if every unit stays. An explicit
+/// instantiation is not edited, but its lambda has no verdict of its own.
+#[test]
+fn wp584_limit_a_read_only_macro_outside_a_unit_is_not_published() {
+    let instantiation = "#include \"dep/dep.h\"\n\
+                         namespace legacy { template <int N> int f() { return N; } }\n\
+                         namespace legacy { template int f<[] { return DEPK(); }()>(); }\n\
+                         int main() { return 7; }\n";
+    let assertion = "#include \"dep/dep.h\"\n\
+                     namespace legacy { static_assert([] { return DEPK(); }() == 7); }\n\
+                     namespace legacy { int unrelated() { return 7; } }\n\
+                     int main() { return legacy::unrelated(); }\n";
+    let why = "use of undeclared identifier 'B'";
+    rejected_first(
+        "macro-instantiation",
+        instantiation,
+        "",
+        why,
+        ("rejected", &["diagnostic: legacy::f"]),
+    );
+    let unrelated = "diagnostic: use of undeclared identifier 'B': \
+                     all of m.cpp: legacy::unrelated()";
+    rejected_first("macro-assertion", assertion, "", why, ("rejected", &[unrelated]));
+    let run = judge("macro-instantiation-end", instantiation, &[("dep/dep.h", DEPK)]);
     let undecided = [("unverified", "DerivedIndeterminate")];
     assert_eq!(run.rows(), BTreeMap::from([("m.cpp", undecided.to_vec())]));
     refused_by_gcc(STANDARD, &run.root);
