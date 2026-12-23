@@ -107,8 +107,12 @@ fn get_u64(v: &Value, key: &str) -> Option<u64> {
 }
 
 fn clang_runs_fixture(main: &Path, program: &Path, vfs: Option<&Path>) -> i32 {
+    clang_runs_standard("c++20", main, program, vfs)
+}
+
+fn clang_runs_standard(standard: &str, main: &Path, program: &Path, vfs: Option<&Path>) -> i32 {
     let mut clang = oracle::oracle().link();
-    clang.arg("-std=c++20");
+    clang.arg(format!("-std={standard}"));
     if let Some(vfs) = vfs {
         clang.arg("-ivfsoverlay").arg(vfs);
     }
@@ -2640,10 +2644,21 @@ fn wp343_run_edited(
 
 /// Clang accepts each of `tus` on the image `vfs` overlays on `src`.
 fn wp343_compile_image(tag: &str, src: &Path, vfs: &Path, tus: &[&str], patch_text: &str) {
+    wp343_compile_image_standard(tag, "c++20", src, vfs, tus, patch_text);
+}
+
+fn wp343_compile_image_standard(
+    tag: &str,
+    standard: &str,
+    src: &Path,
+    vfs: &Path,
+    tus: &[&str],
+    patch_text: &str,
+) {
     for tu in tus {
         let output = oracle::oracle()
             .compile()
-            .args(["-std=c++20", "-fsyntax-only"])
+            .args([&format!("-std={standard}"), "-fsyntax-only"])
             .arg(format!("-I{}", src.display()))
             .arg("-ivfsoverlay")
             .arg(vfs)
@@ -2712,6 +2727,22 @@ fn wp343_run_in(
     standard: &str,
     on_image: &dyn Fn(&Path, &Path),
 ) -> (String, Value, Value) {
+    wp343_run_standard(root, tag, standard, files, tus, every_edited, rebuilt, options, on_image)
+}
+
+/// [`wp343_run_in`] at the C++ standard `standard`.
+#[allow(clippy::too_many_arguments, reason = "the inputs of its caller and the standard")]
+fn wp343_run_standard(
+    root: &Path,
+    tag: &str,
+    standard: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+    every_edited: bool,
+    rebuilt: Option<&str>,
+    options: &[&str],
+    on_image: &dyn Fn(&Path, &Path),
+) -> (String, Value, Value) {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
@@ -2752,7 +2783,7 @@ fn wp343_run_in(
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag}: migrate run: {out}\n{err}");
     let patch_text = fs::read_to_string(&patch).unwrap_or_default();
-    wp343_compile_image(tag, &src, &vfs, tus, &patch_text);
+    wp343_compile_image_standard(tag, standard, &src, &vfs, tus, &patch_text);
     on_image(&src, &vfs);
     let mut args = os(&["parse", "-j", "1"]);
     for (flag, path) in [
@@ -3351,6 +3382,9 @@ mod wp532;
 #[path = "migrate_run/wp557_using_shadow.rs"]
 mod wp557_using_shadow;
 
+#[path = "migrate_run/wp580_using_enum.rs"]
+mod wp580_using_enum;
+
 #[path = "migrate_run/wp474_rollback.rs"]
 mod wp474_rollback;
 
@@ -3359,6 +3393,12 @@ mod wp474_gate;
 
 #[path = "migrate_run/wp553_changed.rs"]
 mod wp553_changed;
+
+#[path = "migrate_run/using_enum.rs"]
+mod using_enum;
+
+#[path = "migrate_run/lost_calls.rs"]
+mod lost_calls;
 
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {
