@@ -418,7 +418,7 @@ fn wp636_a_reader_is_past_cure_for_the_same_cause_in_both_images() {
         }),
     };
     let (one, derived) = (FindingKind::Indeterminate, FindingKind::DerivedIndeterminate);
-    let changed = finding(FindingKind::Changed, "refers to f", "refers to f");
+    let past = |findings: &[Finding]| compare::unverifiable(findings).map(|u| (u.why, u.differs));
     for (last, cause) in [
         (finding(one, "a", "a"), Some("a")),
         (finding(derived, "a", "a"), Some("a")),
@@ -426,7 +426,12 @@ fn wp636_a_reader_is_past_cure_for_the_same_cause_in_both_images() {
         (finding(derived, "a", "b"), None),
         (finding(one, "", ""), None),
     ] {
-        assert_eq!(compare::without_digest(&[changed.clone(), last]).as_deref(), cause);
+        let cause = |differs| cause.map(|why: &str| (why.to_owned(), differs));
+        assert_eq!(past(std::slice::from_ref(&last)), cause(false));
+        // A real difference, of a derived row too, is not lost.
+        for kind in [FindingKind::Changed, FindingKind::DerivedChanged] {
+            assert_eq!(past(&[finding(kind, "", ""), last.clone()]), cause(true));
+        }
     }
 }
 

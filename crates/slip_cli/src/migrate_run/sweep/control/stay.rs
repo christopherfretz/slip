@@ -96,9 +96,11 @@ impl Projection {
     }
 
     /// No unit is named, so every mover of the rejected reader's own file
-    /// stays. If no edit can cure the reader, only its unchanged input can
-    /// excuse it: then every mover of each file that it reads stays at once.
-    /// Nothing wider is ever asked for.
+    /// stays. If no edit can cure the reader, then every mover of each file
+    /// that it reads stays at once. With a real difference beside that cause
+    /// its own file goes first: less can cure the difference, and what
+    /// accepts the reader then may not mind the cause. Nothing wider is ever
+    /// asked for.
     fn whole_files(
         &self,
         m: &Measured,
@@ -109,13 +111,15 @@ impl Projection {
         let (mut units, mut files) = (Units::new(), Vec::new());
         for track in tracks.iter().filter(|t| rejected.contains(&t.observer.0)) {
             let id = track.observer;
-            let own = BTreeSet::from([track.main_path.clone()]);
-            let (reason, why, paths) = match m.unverifiable.get(&id) {
-                Some(why) => ("unverifiable", why.clone(), &track.inputs),
-                None => ("file", m.rows.cause(id), &own),
+            let own: BTreeSet<_> = self.survey.moving(&track.main_path, movers).collect();
+            let wide = m.unverifiable.get(&id).filter(|u| !u.differs || own.is_empty());
+            let (reason, why, held) = match wide {
+                Some(u) => {
+                    let all = track.inputs.iter().flat_map(|path| self.survey.moving(path, movers));
+                    ("unverifiable", u.why.clone(), all.collect())
+                }
+                None => ("file", m.rows.cause(id), own),
             };
-            let held = paths.iter().flat_map(|path| self.survey.moving(path, movers));
-            let held: BTreeSet<_> = held.collect();
             if !held.is_empty() {
                 let main = compare::main_of(tracks, id);
                 files.push(Whole { main, reason, why, held: held.len() });

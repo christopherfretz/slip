@@ -20,9 +20,8 @@ pub(super) struct Measured {
     pub units: BTreeMap<Digest, &'static str>,
     /// Those around what a rejection names, and why.
     pub around: BTreeMap<Digest, &'static str>,
-    /// The readers that no edit can cure, and why: something in them has no
-    /// digest, for one cause before the edits and after them.
-    pub unverifiable: BTreeMap<Digest, String>,
+    /// The readers that no edit can cure.
+    pub unverifiable: BTreeMap<Digest, Unverifiable>,
     /// The rows of each rejected reader that name a site.
     pub requests: Requests,
     pub rows: Rows,
@@ -80,13 +79,25 @@ pub(super) fn main_of(tracks: &[UnitTrack], id: Digest) -> Value {
     track.map_or(Value::Null, |t| Value::Str(String::from_utf8_lossy(&t.main_path).into_owned()))
 }
 
-/// The cause for which a unit has no digest in either image.
-pub(super) fn without_digest(findings: &[Finding]) -> Option<String> {
+/// Why no edit can cure a reader.
+#[derive(Debug, PartialEq)]
+pub(super) struct Unverifiable {
+    /// The named cause for which something in the reader has no digest.
+    pub why: String,
+    /// The reader has a real difference too. That one can be cured by less.
+    pub differs: bool,
+}
+
+/// `findings` are all rows of the reader, the derived ones too. A cause that is
+/// the same in both images is not the edits' doing.
+pub(super) fn unverifiable(findings: &[Finding]) -> Option<Unverifiable> {
     let kinds = [FindingKind::Indeterminate, FindingKind::DerivedIndeterminate];
-    let findings = findings.iter().filter(|f| kinds.contains(&f.kind));
-    let mut causes = findings.filter_map(|f| f.location.as_ref()).map(|at| (&at.pre, &at.post));
-    let same = causes.find(|(pre, post)| !pre.what.is_empty() && pre.what == post.what);
-    same.map(|(pre, _)| pre.what.clone())
+    let differs = findings.iter().any(|f| !kinds.contains(&f.kind));
+    let open = findings.iter().filter(|f| kinds.contains(&f.kind));
+    let mut causes = open.filter_map(|f| f.location.as_ref()).map(|at| (&at.pre, &at.post));
+    let (_, same) = causes.find(|(pre, post)| !pre.what.is_empty() && pre.what == post.what)?;
+    let why = &same.what;
+    Some(Unverifiable { why: why.clone(), differs })
 }
 
 impl Basis<'_> {
@@ -237,10 +248,12 @@ impl Engine<'_, '_> {
         self.driver.record(overlay_id, judged.publishes(), held_back_by);
         let mut readers = self.answers(&compared, &judged, &mut requests, &mut rows);
         let near = &mut judged.blame.around;
-        let whole = judged.verdict.rejected.keys();
-        let whole = whole.filter_map(|id| Some((*id, without_digest(report.ladder_findings(id))?)));
-        let mut unverifiable = whole.collect();
-        let found = (near, &mut unverifiable);
+        let mut past_cure = BTreeMap::new();
+        for id in judged.verdict.rejected.keys() {
+            let why = unverifiable(&self.basis.findings(round, *id)?);
+            past_cure.extend(why.map(|why| (*id, why)));
+        }
+        let found = (near, &mut past_cure);
         self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows, found)?;
         #[cfg(test)]
         self.fault(only.is_some(), &mut readers);
@@ -273,7 +286,7 @@ impl Engine<'_, '_> {
             failures: judged.blame.failures.into_keys().collect(),
             units: judged.blame.units,
             around: judged.blame.around,
-            unverifiable,
+            unverifiable: past_cure,
             requests,
             rows,
             refutations: judged.blame.refutations,
@@ -423,9 +436,9 @@ impl Engine<'_, '_> {
         verdict: &publication::Verdict,
         answers: &mut Answers,
         rows: &mut Rows,
-        (around, unverifiable): (
+        (around, past_cure): (
             &mut BTreeMap<Digest, &'static str>,
-            &mut BTreeMap<Digest, String>,
+            &mut BTreeMap<Digest, Unverifiable>,
         ),
     ) -> Result<()> {
         let unaccepted = &verdict.unaccepted;
@@ -435,7 +448,7 @@ impl Engine<'_, '_> {
             reader.accepted = false;
             let why = reasons(o);
             let found = self.basis.findings(image.round, id)?;
-            unverifiable.extend(without_digest(&found).map(|why| (id, why)));
+            past_cure.extend(unverifiable(&found).map(|why| (id, why)));
             for f in &found {
                 let near = self.p.survey.finding_units(f, image.overlay, &self.movers);
                 around.extend(near.into_iter().map(|key| (key, "unverified")));

@@ -3425,6 +3425,12 @@ mod wp610_equal_texts;
 #[path = "migrate_run/wp610_many_readers.rs"]
 mod wp610_many_readers;
 
+#[path = "migrate_run/wp636_found_apart.rs"]
+mod wp636_found_apart;
+
+#[path = "migrate_run/wp636_library.rs"]
+mod wp636_library;
+
 #[path = "migrate_run/wp636_mixed.rs"]
 mod wp636_mixed;
 
