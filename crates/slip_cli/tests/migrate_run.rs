@@ -2591,12 +2591,16 @@ mod wp513;
 mod wp571_judge;
 #[path = "migrate_run/wp571_split.rs"]
 mod wp571_split;
+#[path = "migrate_run/wp584_compilers.rs"]
+mod wp584_compilers;
 #[path = "migrate_run/wp584_control.rs"]
 mod wp584_control;
 #[path = "migrate_run/wp584_operators.rs"]
 mod wp584_operators;
 #[path = "migrate_run/wp584_programs.rs"]
 mod wp584_programs;
+#[path = "migrate_run/wp584_readers.rs"]
+mod wp584_readers;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
