@@ -2,8 +2,8 @@
 //! (`spec/landed/migrate/WP-631.md`, section 4). Kiln WP-5584 owns the calls
 //! of a function that is defined later, WP-695 the order of a section, and
 //! WP-668 the constants in a class. The default member initializer waits for a
-//! record of Kiln's. When the owner lands, its test fails, and the program is to
-//! be refused.
+//! record of Kiln's, and the ordinary table for one or for another rule. When
+//! the owner lands, its test fails, and the program is to be refused.
 //!
 //! The values are the exits before and after the move, of g++ 13.3, g++ 14.2
 //! and clang 19.1, at -O0 and at C++17, C++20 and C++23.
@@ -235,4 +235,57 @@ fn a_member_that_a_default_member_initializer_names_is_a_start() {
             assert_eq!(strs(ran.row(0), "variables"), ["X<int>::m", "X<long>::m"]);
         }
     }
+}
+
+/// `X<int>::m` reads a table of the unit. As in `beside`, the unit asks for it
+/// after the move in the lookup already.
+macro_rules! table {
+    ($declared:literal) => {
+        Program {
+            header: "constexpr int len(const char* s){
+  if(__builtin_is_constant_evaluated()){ int n=0; while(s[n]) ++n; return n; }
+  return __builtin_strlen(s); }
+struct V{ int n; constexpr V(const char* s):n(len(s)){} };
+extern const V tab[2];
+template<class T> struct X{ static int m; };
+template<class T> int X<T>::m=tab[0].n+1;
+template<class T> int g2(){ return X<T>::m; } template<class T> int g1(){ return g2<T>(); }
+template<class T> auto af(){ return X<T>::m; }
+template<class T> struct C{ decltype(af<T>()) k; };
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }
+",
+            units: &[(
+                "m.cpp",
+                concat!(
+                    r#"#include "dep/d.h"
+namespace legacy{ struct E:B{}; }
+using U=decltype(hit(legacy::E{},0));
+"#,
+                    $declared,
+                    r#" V tab[2]={"ab","c"};
+int main(){ return g1<int>(); }
+"#
+                ),
+            )],
+        }
+    };
+}
+
+/// KNOWN WRONG: published although g++ 13.3 and 14.2 change 3 -> 1, also at
+/// -O2 (clang 3 -> 3). g++ fills the ordinary table at run time, as its
+/// elements' constructor asks whether it is evaluated as a constant. A
+/// `std::string_view` table is such a one. Kiln calls the table constant, and
+/// the gate takes that for an ordinary variable, so it sees the one start
+/// `X<int>::m` in both images.
+#[test]
+fn an_ordinary_table_that_gcc_fills_at_run_time_is_missed() {
+    published("table", table!("const"));
+}
+
+/// The twin: declared `constexpr`, the table is constant to g++ as well, and
+/// the program keeps its value (3 -> 3 with all three).
+#[test]
+fn an_ordinary_table_that_is_declared_constexpr_is_published() {
+    published("table-constexpr", table!("constexpr"));
 }
