@@ -2256,7 +2256,7 @@ struct Changed {
 fn changed_values(family: &str, cases: &[Changed]) {
     for case in cases {
         let tag = format!("wp603-{family}-{}", case.name);
-        let (run, values) = migrate_values(&tag, case.main, case.extra, "", JUDGED, None);
+        let (run, values) = migrate_values("c++20", &tag, case.main, case.extra, "", JUDGED, None);
         assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
         let expected = [case.before, case.after].map(|(code, out)| (code, out.to_owned()));
         assert_eq!(values, expected, "{tag}: {}", run.patch);

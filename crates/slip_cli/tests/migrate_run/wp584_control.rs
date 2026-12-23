@@ -2,7 +2,7 @@
 //! accepted whole, or none. It never pins.
 use super::wp438_judge::run_with_options;
 use super::wp463_ladders::{report, rows};
-use super::wp571_split::{Run, migrate, programs};
+use super::wp571_split::{OPEN, Run, USER, migrate, programs};
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control"];
@@ -131,8 +131,8 @@ namespace legacy { namespace sub { int f(){return 4;} } int g(){return 1;} }
     assert_eq!(rows(&rows(last, "trials")[0], "changed").len(), 1);
 }
 
-/// Each reader of these images agrees with its own pre-image, but the
-/// program does not link. The reader that saw the split is charged, the
+/// One reader has both halves of the entity. Verify does not accept it, but
+/// only the stale row names what is split. The reader is charged, the
 /// search goes on, and `migrate` links whatever is published.
 #[test]
 fn wp584_a_split_entity_rejects_its_reader() {
@@ -154,6 +154,56 @@ fn wp584_a_split_entity_rejects_its_reader() {
         assert_eq!(get_str(issue, "name"), Some("legacy::f()"));
         assert_eq!(issue.get("pin"), Some(&Value::Null));
     });
+}
+
+/// The halves of `f` are in two files. Each reader agrees with its own
+/// pre-image, so verify accepts both, but the program does not link. Only
+/// the split verdict holds this image back.
+#[test]
+fn wp584_a_split_between_two_readers_is_not_published() {
+    let both = "#define BOTH(N) OPEN { } namespace N { void f() {} }\nBOTH(legacy)\n";
+    let run = migrate(
+        "wp584-two-readers",
+        &format!("{OPEN}{both}"),
+        &[("b.cpp", USER)],
+        "",
+        JUDGED,
+        None,
+    );
+    assert_eq!(unpublished(&run.summary, &run.patch, "/b.cpp"), [("split", true)]);
+    let c = control(&run.summary);
+    // Verify accepts the reader with the stale row, and has nothing against
+    // the other one.
+    let [reader] = rows(c, "unverified") else { panic!("{c:?}") };
+    assert!(get_str(reader, "main").unwrap().ends_with("/b.cpp"), "{reader:?}");
+    assert_eq!(get_str(reader, "reasons"), Some("stale"));
+    assert_eq!(reader.get("accepted"), Some(&Value::Bool(true)));
+    assert!(rows(c, "stopped_by_verify_alone").is_empty(), "{c:?}");
+    let [issue] = rows(c.get("unpublished").unwrap(), "issues") else { panic!("{c:?}") };
+    assert_eq!(get_str(issue, "cause"), Some("split"));
+
+    // The first image the run judged, written out.
+    let image = rows(report(&run.summary), "blame")[0].get("overlay").unwrap().as_str().unwrap();
+    let store = Store::open(&run.root.join("store"), Access::Shared).unwrap();
+    let id = Digest::from_hex(image).unwrap();
+    let overlay = store.read_object(Object::Overlay, &id).unwrap().unwrap();
+    let overlay = Overlay::from_bytes(&overlay).unwrap();
+    let moved = run.root.join("image");
+    fs::create_dir(&moved).unwrap();
+    for (file, text) in [
+        ("b.cpp", USER.replace("legacy", "acme")),
+        ("m.cpp", format!("{}{both}", OPEN.replace("legacy", "acme"))),
+    ] {
+        let at = overlay.find(run.root.join("src").join(file).as_os_str().as_bytes()).unwrap();
+        let post = store.read_blob(&overlay.files[at].post.content).unwrap().unwrap();
+        assert_eq!(String::from_utf8(post).unwrap(), text);
+        fs::write(moved.join(file), text).unwrap();
+    }
+    let mut clang = oracle::oracle().link();
+    clang.arg("-std=c++20").args(["m.cpp", "b.cpp"].map(|f| moved.join(f)));
+    let out = clang.arg("-o").arg(moved.join("prog")).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && err.contains("acme::f()"), "{err}");
 }
 
 /// Two directives claim one name under this rule, so one reader has no plan
