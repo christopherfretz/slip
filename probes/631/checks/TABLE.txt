@@ -1,0 +1,112 @@
+program                          clang 20  clang 23  gcc 20  gcc 23  verify main                                 account waived                              marks
+-------------------------------  --------  --------  ------  ------  ------------------------------------------  ------------------------------------------  -----------------------------
+auto_call_inj_conv               7->50     7->50     7->50   7->50   substitution/no-account                     by outcome                                  both-compilers
+auto_size_inj_conv               7->50     7->50     7->50   7->50   substitution/no-account                     by outcome                                  both-compilers
+auto_value_inj_conv              7->50     7->50     7->50   7->50   substitution/no-account                     by outcome                                  both-compilers
+auto_noexc_inj_conv              7->50     7->50     7->50   7->50   substitution/no-account                     by outcome                                  both-compilers
+auto_nested_inj_conv             7->50     7->50     7->50   7->50   substitution/no-account                     by outcome                                  both-compilers
+member_call_inj_conv             7->50     7->50     7->50   7->50   substitution/no-account                     by outcome                                  both-compilers
+member_size_inj_conv             7->50     7->50     7->50   7->50   substitution/no-account                     by outcome                                  both-compilers
+member_value_inj_conv            7->50     7->50     7->50   7->50   substitution/no-account                     by outcome                                  both-compilers
+member_noexc_inj_conv            7->50     7->50     7->50   7->50   substitution/no-account                     by outcome                                  both-compilers
+member_nested_inj_conv           7->50     7->50     7->50   7->50   substitution/no-account                     by outcome                                  both-compilers
+lambda_call_ctl                  7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_call_inj_body             7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_call_inj_auto             7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_call_inj_ret              7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_call_inj_conv             7->7      7->7      7->7    7->7    operands/unclaimed-name+substitution/local  operands/unclaimed-name+substitution/local  -
+lambda_call_reg_auto             7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_size_ctl                  7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_size_inj_body             7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_size_inj_auto             7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_size_inj_ret              7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_size_inj_conv             7->7      7->7      7->7    7->7    operands/unclaimed-name+substitution/local  operands/unclaimed-name+substitution/local  -
+lambda_size_reg_auto             7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_value_ctl                 7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_value_inj_body            7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_value_inj_auto            7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_value_inj_ret             7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_value_inj_conv            7->7      7->7      7->7    7->7    operands/unclaimed-name+substitution/local  operands/unclaimed-name+substitution/local  -
+lambda_value_reg_auto            7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_noexc_ctl                 7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_noexc_inj_body            7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_noexc_inj_auto            7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_noexc_inj_ret             7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_noexc_inj_conv            7->7      7->7      7->7    7->7    operands/unclaimed-name+substitution/local  operands/unclaimed-name+substitution/local  -
+lambda_noexc_reg_auto            7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_nested_ctl                7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_nested_inj_body           7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_nested_inj_auto           7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_nested_inj_ret            7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_nested_inj_conv           7->7      7->7      7->7    7->7    operands/unclaimed-name+substitution/local  operands/unclaimed-name+substitution/local  -
+lambda_nested_reg_auto           7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_deduced_call_ctl          7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_deduced_call_inj_body     7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_deduced_call_inj_auto     7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_deduced_call_inj_ret      7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_deduced_call_inj_conv     7->50     7->50     7->50   7->50   operands/unclaimed-name+substitution/local  operands/unclaimed-name+substitution/local  both-compilers
+lambda_deduced_call_reg_auto     7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_deduced_size_ctl          7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_deduced_size_inj_body     7->7      7->7      7->50   7->50   definite row                                definite row                                -
+lambda_deduced_size_inj_auto     7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_deduced_size_inj_ret      7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_deduced_size_inj_conv     7->50     7->50     7->50   7->50   operands/unclaimed-name+substitution/local  operands/unclaimed-name+substitution/local  both-compilers
+lambda_deduced_size_reg_auto     7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_deduced_value_ctl         7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_deduced_value_inj_body    7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_deduced_value_inj_auto    7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_deduced_value_inj_ret     7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_deduced_value_inj_conv    7->50     7->50     7->50   7->50   operands/unclaimed-name+substitution/local  operands/unclaimed-name+substitution/local  both-compilers
+lambda_deduced_value_reg_auto    7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_deduced_noexc_ctl         7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_deduced_noexc_inj_body    7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_deduced_noexc_inj_auto    7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_deduced_noexc_inj_ret     7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_deduced_noexc_inj_conv    7->50     7->50     7->50   7->50   operands/unclaimed-name+substitution/local  operands/unclaimed-name+substitution/local  both-compilers
+lambda_deduced_noexc_reg_auto    7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_deduced_nested_ctl        7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_deduced_nested_inj_body   7->7      7->7      7->50   7->50   definite row                                definite row                                -
+lambda_deduced_nested_inj_auto   7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_deduced_nested_inj_ret    7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_deduced_nested_inj_conv   7->50     7->50     7->50   7->50   operands/unclaimed-name+substitution/local  operands/unclaimed-name+substitution/local  both-compilers
+lambda_deduced_nested_reg_auto   7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_variable_call_ctl         7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_variable_call_inj_body    7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_variable_call_inj_auto    7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_variable_call_inj_ret     7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_variable_call_inj_conv    7->50     7->50     7->50   7->50   substitution/local                          substitution/local                          both-compilers
+lambda_variable_call_reg_auto    7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_variable_size_ctl         7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_variable_size_inj_body    7->7      7->7      7->50   7->50   definite row                                definite row                                -
+lambda_variable_size_inj_auto    7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_variable_size_inj_ret     7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_variable_size_inj_conv    7->50     7->50     7->50   7->50   substitution/local                          substitution/local                          both-compilers
+lambda_variable_size_reg_auto    7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_variable_value_ctl        7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_variable_value_inj_body   7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_variable_value_inj_auto   7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_variable_value_inj_ret    7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_variable_value_inj_conv   7->50     7->50     7->50   7->50   substitution/local                          substitution/local                          both-compilers
+lambda_variable_value_reg_auto   7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_variable_noexc_ctl        7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_variable_noexc_inj_body   7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_variable_noexc_inj_auto   7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_variable_noexc_inj_ret    7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_variable_noexc_inj_conv   7->50     7->50     7->50   7->50   substitution/local                          substitution/local                          both-compilers
+lambda_variable_noexc_reg_auto   7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_variable_nested_ctl       7->7      7->7      7->7    7->7    definite row                                definite row                                -
+lambda_variable_nested_inj_body  7->7      7->7      7->50   7->50   definite row                                definite row                                -
+lambda_variable_nested_inj_auto  7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_variable_nested_inj_ret   7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+lambda_variable_nested_inj_conv  7->50     7->50     7->50   7->50   substitution/local                          substitution/local                          both-compilers
+lambda_variable_nested_reg_auto  7->50     7->50     7->50   7->50   definite row                                definite row                                both-compilers
+guide_call_inj_conv              7->50     7->50     7->50   7->50   accepted                                    accepted                                    both-compilers main-publishes
+guide_size_inj_conv              7->50     7->50     7->50   7->50   accepted                                    accepted                                    both-compilers main-publishes
+guide_value_inj_conv             7->50     7->50     7->50   7->50   accepted                                    accepted                                    both-compilers main-publishes
+guide_noexc_inj_conv             7->50     7->50     7->50   7->50   accepted                                    accepted                                    both-compilers main-publishes
+guide_nested_inj_conv            7->50     7->50     7->50   7->50   accepted                                    accepted                                    both-compilers main-publishes
+eq_call_inj_conv                 7->50     7->50     7->50   7->50   substitution/no-account                     by outcome                                  both-compilers
+eq_size_inj_conv                 7->50     7->50     7->50   7->50   substitution/no-account                     by outcome                                  both-compilers
+eq_value_inj_conv                7->50     7->50     7->50   7->50   substitution/no-account                     by outcome                                  both-compilers
+eq_noexc_inj_conv                7->50     7->50     7->50   7->50   substitution/no-account                     by outcome                                  both-compilers
+eq_nested_inj_conv               7->50     7->50     7->50   7->50   substitution/no-account                     by outcome                                  both-compilers

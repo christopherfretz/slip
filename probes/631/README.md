@@ -18,6 +18,10 @@ checks stay the same.
 - `*_adl_*`: the concept is the library's and the type moves. `*_own_*`: the concept
   moves too.
 
+The two `plain_*_conv_ref` are the same programs as the two `plain_*_conv_bcp`, so these
+are 53 distinct programs, 14 of them `plain_*`. `checks/` has the programs with a
+satisfied check, with their own table.
+
 `TABLE.txt` gives every program with its exit before and after, per compiler
 (clang++-19, g++-14, no `-O` flag) and standard (C++20, C++23). `verify main` is
 `slip verify` with the rule `relocate legacy => :: acme`; the answer is the same at both
