@@ -132,3 +132,27 @@ fn zz_a_member_using_declaration_in_a_lambda_that_names_another_base_is_rejected
     }
     assert!(wrong.is_empty(), "wrong images accepted: {wrong:?}");
 }
+
+/// What a dependent qualifier holds beyond its entity is not written a second
+/// time with the nominee. It has no record there, and would make a right image
+/// indeterminate and take the finding of a wrong one.
+#[test]
+fn zz_an_alias_in_a_dependent_qualifier_leaves_the_nominee_determinate() {
+    let program = |at: &str, named: &str, bound: &str| {
+        let members = "template<class T> struct Y { }; template<class T> using Z = Y<T>; \
+            template<class T, int> struct V { static constexpr int m = 1; };";
+        format!(
+            "namespace llvm {{ namespace {at} {{ {members} }}\nnamespace w {{ namespace msys {{ {members} }}\n\
+             template<class T> void g(int n) {{ {bound} using {named}::V<T, sizeof({named}::Z<int>)>::m; }}\n}} }}\n"
+        )
+    };
+    accepted("zz-dep-alias", MOVES, &program("sys", "sys", ""), &program("msys", "llvm::msys", ""));
+    let bound = "int a[n];";
+    let (result, _) = image(
+        "zz-dep-alias-bound",
+        MOVES,
+        &program("sys", "sys", bound),
+        &program("msys", "msys", bound),
+    );
+    assert!(result.findings.iter().any(|(k, _)| k == "changed"), "{result:?}");
+}
