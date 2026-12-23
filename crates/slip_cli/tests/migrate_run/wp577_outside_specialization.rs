@@ -584,7 +584,8 @@ fn wp577_specializations_in_other_files_than_the_template() {
 
 /// An opening names what it moves and nothing else, wherever it is declared: not a unit
 /// that stays, what only its body or its specialization declares, a block's
-/// using-declaration, or an entity of another namespace.
+/// using-declaration, an entity of another namespace, or a specialization that another
+/// opening holds.
 #[test]
 fn wp577_an_opening_names_only_what_it_moves() {
     let source = "namespace other { inline int g() { return 1; } inline int o() { int p(int); extern int q; return 2; } }\n\
@@ -597,14 +598,16 @@ fn wp577_an_opening_names_only_what_it_moves() {
                   }\n\
                   template <> struct legacy::R<int> { int v = 5; };\n\
                   template <> struct legacy::S<int> { int v = 6; };\n\
+                  template struct legacy::S<char>;\n\
+                  namespace legacy { template <> struct S<long> { int v = 7; }; }\n\
                   int main() { extern int global; int also(int);\n\
-                  return other::o() + legacy::stays() + legacy::f() + legacy::R<int>{}.v + legacy::S<int>{}.v; }\n";
+                  return other::o() + legacy::stays() + legacy::f() + legacy::R<int>{}.v + legacy::S<int>{}.v + legacy::S<long>{}.v; }\n";
     let policy = "stay legacy::h\nstay legacy::stays\nstay legacy::R\n";
     let opening = source.find("legacy {").unwrap() as u64;
     let files = [("m.cpp".to_owned(), source.to_owned())];
     for standard in STANDARDS {
         for options in LADDERS {
-            let ran = migrated("named", &files, policy, 21, (standard, options));
+            let ran = migrated("named", &files, policy, 28, (standard, options));
             assert_eq!(
                 ran.named_at(opening),
                 [
@@ -616,7 +619,15 @@ fn wp577_an_opening_names_only_what_it_moves() {
                 ],
                 "{standard} {options:?}"
             );
-            assert_eq!(ran.counts, (5, 6), "{standard} {options:?}");
+            let head = source.find("legacy::S<int> {").unwrap() as u64;
+            assert_eq!(
+                ran.named_at(head),
+                ["legacy::S", "legacy::S<int>"],
+                "{standard} {options:?}"
+            );
+            let second = source.rfind("legacy { template <> struct S<long>").unwrap() as u64;
+            assert_eq!(ran.named_at(second), ["legacy::S<long>"], "{standard} {options:?}");
+            assert_eq!(ran.counts, (6, 6), "{standard} {options:?}");
         }
     }
 }
@@ -646,20 +657,21 @@ fn wp577_a_directive_in_the_body_is_read_from_the_templates_side() {
 }
 
 /// A name in the body that cannot be respelled (the alias finds a namespace of both
-/// sides) pins the specialization, and its template with it. The ladders move the rest.
+/// sides) pins the specialization, and its template with it. The ladders move the rest,
+/// which the body goes on finding.
 /// A known limit: the ordinary mode gives the file up, as it does for a function defined
 /// out of line with this body. Written inside the opening, the same body is no problem.
 #[test]
 fn wp577_a_name_that_cannot_be_written_pins_the_specialization() {
-    let source = "namespace legacy { namespace sub { inline int h() { return 5; } struct X {}; } struct U {}; }\n\
-                  namespace legacy { template <class T> struct S { int v = 1; }; }\n\
-                  template <> struct legacy::S<int> { int g() { namespace q = sub; return q::h(); } };\n\
-                  int main() { return legacy::S<int>{}.g(); }\n";
+    let source = "namespace legacy { namespace sub { inline int h() { return 5; } struct X { int v = 3; }; } inline int h2() { return 2; } struct U { int v = 4; }; }\n\
+                  namespace legacy { template <class T> struct S { int v = 7; }; }\n\
+                  template <> struct legacy::S<int> { int g() { namespace q = sub; return q::h() * 10; } int k() { return U{}.v + h2(); } sub::X x; };\n\
+                  int main() { return legacy::S<int>{}.g() + legacy::S<int>{}.k() + legacy::S<int>{}.x.v + legacy::S<long>{}.v + legacy::sub::h() + legacy::h2() + legacy::U{}.v + legacy::sub::X{}.v; }\n";
     let files = [("m.cpp".to_owned(), source.to_owned())];
     for standard in STANDARDS {
-        for (options, counts) in LADDERS.into_iter().zip([(0, 5), (2, 3)]) {
+        for (options, counts) in LADDERS.into_iter().zip([(0, 6), (3, 3)]) {
             let ran =
-                migrated("alias-body", &files, "stay legacy::sub::h\n", 5, (standard, options));
+                migrated("alias-body", &files, "stay legacy::sub::h\n", 80, (standard, options));
             assert_eq!(ran.counts, counts, "{standard} {options:?}");
             assert!(ran.image["m.cpp"].contains("template <> struct legacy::S<int>"));
         }
