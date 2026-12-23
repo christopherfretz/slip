@@ -5,20 +5,20 @@
 reaches it. For one given move the count is neither an upper nor a lower bound.
 Units that the move does not reach make it too high. A start-up that the move
 itself adds is not in the code before it, which makes the count too low.
+It needs git, rustup, a C linker, 4 GB of disk and about 25 min of CPU to build.
 
 ```bash
 git clone --recurse-submodules https://github.com/christopherfretz/slip.git
-cd slip
-git checkout work/651-startup-census && git submodule update --init --recursive
-cargo build --release -p slip_cli --bin slip      # Rust 1.95, by rustup
+cd slip && git checkout work/651-startup-census && git submodule update --init --recursive
+cargo build --release -p slip_cli --bin slip
 ./target/release/slip census start-up --db /path/to/compile_commands.json --out census
 ```
 
-- It writes only in `--out`. `-j N`: units read at once (default: the cores).
-- Time and memory on a large code base are NOT MEASURED yet. `summary.txt` gives them.
+- It writes only in `--out`. `-j N`: units read at once (default: the cores), fewer
+  under a job server. The same command again goes on after an interrupt.
+- Per unit 4 s of a core and 130 MiB, 360 MiB at most: 300 C++17 units of LLVM and
+  clang on a loaded machine. Not measured on other code or a whole project.
 - The counts hold for the clang levels that `summary.txt` lists (`g++`: 22).
-- After an interrupt, give the same command: a unit that was counted is not read again.
-- No option names the compiler: any name is read as GCC or clang. If a wrapper that
-  Slip does not know stands before it, remove the word in a copy of the database.
+- If a wrapper that Slip does not know stands before the compiler, remove it in a copy.
 
 Send back only the first five numbers of `summary.txt`: units to LEFT OUT.
