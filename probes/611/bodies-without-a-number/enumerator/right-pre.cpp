@@ -1,0 +1,4 @@
+namespace depot { struct Crate { }; template<class T> constexpr char weigh(const T&, ...) { return 0; } }
+namespace shed { constexpr int measure(const depot::Crate&, int) { return 0; } }
+enum Tray { depth = [] { return (sizeof(weigh(depot::Crate{}, 0)) == 1 ? 7 : 50); }() };
+int g() { return depth; }

@@ -1,0 +1,3 @@
+existing depot::Crate
+existing template <class> char depot::weigh(const type-parameter-0-0 &, ...)
+relocate shed => :: depot
