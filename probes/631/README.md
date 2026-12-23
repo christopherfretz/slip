@@ -25,7 +25,8 @@ standards. `with row change` is the same with an unlanded change that takes an
 unresolved name in an unsatisfied check for an ordinary row. Marks: `both-compilers` is
 wrong on both compilers at both standards; `builtin_constant_p` uses that builtin;
 `main-publishes`: an ordinary `slip migrate run` publishes the wrong image at both
-standards (measured for the programs without `template_` only). The two `slip`
-columns were measured at e05a4ed578.
+standards (measured for the programs without `template_` only). `verify main` and
+`main-publishes` were measured at e05a4ed578, `with row change` at 6c3664d096 (WP-620)
+plus that change, so these two columns differ by WP-620 as well.
 
 Build one: `clang++-19 -std=c++20 -w -Idep pre/m.cpp && ./a.out; echo $?`, then `post/m.cpp`.
