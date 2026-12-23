@@ -1770,7 +1770,7 @@ pub(crate) fn run_with_reach<R>(
 pub(crate) const UNHELD: Cause = Cause::Unaccounted("digest/instantiation-unheld");
 
 /// The cause of `<order>` when the front end holds a body no unit holds
-/// (`bodies::count`; `spec/digest.md` §2.2 "Every body is in one unit").
+/// (`bodies::count`; `spec/digest.md` §2.2 "Every body is in at least one unit").
 pub(crate) const BODY_UNHELD: Cause = Cause::Unaccounted("digest/body-unheld");
 
 /// The cause of `<order>` when the translation unit names a library for

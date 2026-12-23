@@ -915,7 +915,7 @@ pub(crate) fn derived_under_local(w: &Walk<'_>, e: DeclId) -> bool {
 /// implicit member's, so the stream that holds the class writes the
 /// declaration with no body (`demand::definition_class`), and the member
 /// is a derived unit whose `definition` holds it (digest §2.2 "Every body
-/// is in one unit"). A unit used or not: what a reference to one of its
+/// is in at least one unit"). A unit used or not: what a reference to one of its
 /// parameters is ([`outer`]) must not depend on a use (digest §1 rule 5).
 /// In a pattern Kiln makes none: each instantiation's member has its own.
 pub(crate) fn defaulted_member(w: &Walk<'_>, e: DeclId) -> bool {

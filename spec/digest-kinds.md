@@ -7844,7 +7844,7 @@ holds the definition at the end of the translation unit.
   `definition`, read from that declaration, and its `init` is written. When the
   initialiser is in the class (`static constexpr int c = 7;`, then
   `constexpr int O<char>::I<int>::c;` outside), the member's own unit writes it, and
-  the `init` of `definition` is absent and its `0-init-style` `C`: no body is in two units.
+  the `init` of `definition` is absent and its `0-init-style` `C`: the body is not written twice.
   When an instantiation's pattern has no initialiser, the variable is default-initialised
   and Kiln adds that initialisation (a constructor call for a class
   type) only when it instantiates the definition, on use

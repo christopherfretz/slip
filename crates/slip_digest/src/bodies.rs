@@ -1,5 +1,5 @@
 //! What the front end holds a body for, against what the units hold
-//! (`spec/digest.md` §2.2 "Every body is in one unit").
+//! (`spec/digest.md` §2.2 "Every body is in at least one unit").
 //!
 //! The left side is the front end's: every declaration of its arena, in
 //! arena order, with the statement or expression it holds as a body
@@ -270,7 +270,7 @@ mod tests {
         }
     }
 
-    // digest §2.2 "Every body is in one unit".
+    // digest §2.2 "Every body is in at least one unit"; here none is in two.
     #[test]
     fn every_body_is_in_one_unit() {
         let (k, out) = read(KINDS, "c++17", kinds);
@@ -516,6 +516,185 @@ template<class T, auto F> concept C = F(0) == 7;
                 assert_eq!(held(&out), Held::default(), "{std}: {src}");
             }
         }
+    }
+
+    /// Asserts `digest.bodies.twice` of each program of `rows`, and that each body has a unit.
+    fn pin_twice(head: &str, rows: &[(u64, &str)], stds: &[&str]) {
+        for std in stds {
+            for (twice, src) in rows {
+                let ((), out) = read(&format!("{head}{src}"), std, |_| ());
+                let got = held(&out);
+                assert_eq!((got.unheld, got.twice), (0, *twice), "{std}: {src}");
+            }
+        }
+    }
+
+    // digest §2.2: the four shapes whose bodies are written more than once,
+    // each with its nearest neighbours, which are written once. Not a wish: a
+    // number here may go down with the cause, and must not go up unseen.
+    #[test]
+    fn twice_in_an_expansion_statement_of_a_template() {
+        pin_twice(
+            "",
+            &[
+                (
+                    1,
+                    "template<class T> int f() { int s = 0; template for (T x : {3, 4}) s += x; \
+                     return s; }\nint g() { return f<int>(); }",
+                ),
+                (
+                    1,
+                    "template<class T> struct S { int f() { int s = 0; \
+                     template for (T x : {3, 4}) s += x; return s; } };\n\
+                     int g() { return S<int>().f(); }",
+                ),
+                (
+                    1,
+                    "int g() { return [](auto v) { int s = 0; \
+                     template for (auto x : {3, 4}) s += x; return s; }(1); }",
+                ),
+                (
+                    2,
+                    "template<class T> int f() { int s = 0; template for (T x : {3, 4}) \
+                     { int y = 7; s += y; } return s; }\nint g() { return f<int>(); }",
+                ),
+                (
+                    2,
+                    "template<class T> int f() { int s = 0; template for (T x : {3, 4}) \
+                     s += [] { return 7; }(); return s; }\nint g() { return f<int>(); }",
+                ),
+                (
+                    2,
+                    "template<class T> int f() { int s = 0; template for (T x : {3, 4}) \
+                     { struct L { int m() { return 7; } }; s += L().m(); } return s; }\n\
+                     int g() { return f<int>(); }",
+                ),
+                // Not instantiated; not in a template; a loop.
+                (
+                    0,
+                    "template<class T> int f() { int s = 0; template for (T x : {3, 4}) s += x; \
+                     return s; }",
+                ),
+                (
+                    0,
+                    "int g() { int s = 0; template for (int x : {3, 4}) { int y = x; \
+                     s += [&] { return y; }(); } return s; }",
+                ),
+                (
+                    0,
+                    "template<class T> int f() { int s = 0; T q[1]; for (T x : q) { \
+                     struct L { int m() { return 7; } }; s += L().m(); } return s; }\n\
+                     int g() { return f<int>(); }",
+                ),
+            ],
+            &["c++17", "c++20", "c++23", "c++26"],
+        );
+    }
+
+    #[test]
+    fn twice_in_a_constraint_of_a_class_template() {
+        pin_twice(
+            "",
+            &[
+                (
+                    1,
+                    "template<class T> struct S { template<class U> requires ([] { return true; }()) \
+                     friend int f(U) { return 7; } };\nint g() { return sizeof(S<int>); }",
+                ),
+                (
+                    1,
+                    "template<class T> struct S { template<class U> requires ([] { return true; }()) \
+                     int f(U) { return 7; } };\nint g() { return S<int>().f(1); }",
+                ),
+                (
+                    1,
+                    "template<class T> struct S { template<class U> int f(U) \
+                     requires ([] { return true; }()) { return 7; } };\n\
+                     int g() { return S<int>().f(1); }",
+                ),
+                (
+                    1,
+                    "template<class T> struct S { int f() requires ([] { return true; }()) \
+                     { return 7; } };\nint g() { return S<int>().f(); }",
+                ),
+                // Not instantiated; no class; a friend's trailing constraint.
+                (
+                    0,
+                    "template<class T> struct S { template<class U> requires ([] { return true; }()) \
+                     friend int f(U, S) { return 7; } };",
+                ),
+                (
+                    0,
+                    "template<class U> requires ([] { return true; }()) int f(U) { return 7; }\n\
+                     int g() { return f(1); }",
+                ),
+                (
+                    0,
+                    "template<class T> struct S { friend int f(S) requires ([] { return true; }()) \
+                     { return 7; } };\nint g() { return f(S<int>()); }",
+                ),
+            ],
+            &["c++20", "c++23", "c++26"],
+        );
+    }
+
+    #[test]
+    fn twice_in_an_initialiser_of_a_local_class() {
+        pin_twice(
+            "",
+            &[
+                (1, "int g() { struct L { int x = [] { return 7; }(); }; return L().x; }"),
+                (
+                    1,
+                    "int g() { struct L { int m(int a = [] { return 7; }()) { return a; } }; \
+                     return L().m(); }",
+                ),
+                (
+                    2,
+                    "int g() { struct L { int k = 7; int x = [this] { return k; }(); }; \
+                     return L().x; }",
+                ),
+                (
+                    2,
+                    "int g() { struct L { int x = [] { int t = 7; return t; }(); }; return L().x; }",
+                ),
+                (
+                    2,
+                    "template<class T> int f() { struct L { int x = [] { return 7; }(); }; \
+                     return L().x; }\nint g() { return f<int>(); }",
+                ),
+                // No lambda; a member's body; no local class.
+                (0, "int f();\nint g() { struct L { int x = f(); }; return L().x; }"),
+                (
+                    0,
+                    "int g() { struct L { int m() { return [] { return 7; }(); } }; return L().m(); }",
+                ),
+                (0, "struct L { int x = [] { return 7; }(); };\nint g() { return L().x; }"),
+            ],
+            &["c++17", "c++20", "c++23", "c++26"],
+        );
+    }
+
+    #[test]
+    fn twice_in_a_binding_of_a_tuple_like_object() {
+        const HEAD: &str = "namespace std { template<class> struct tuple_size; \
+             template<decltype(sizeof 0), class> struct tuple_element; }\n\
+             struct Q { };\nstruct A { int x, y; };\n\
+             template<> struct std::tuple_size<Q> { static constexpr int value = 2; };\n\
+             template<decltype(sizeof 0) I> struct std::tuple_element<I, Q> \
+             { using type = const int; };\n\
+             template<decltype(sizeof 0) I> constexpr int get(Q) { return int(I) + 7; }\n";
+        pin_twice(
+            HEAD,
+            &[
+                (2, "auto [a, b] = Q();\nint g() { return a; }"),
+                // In a function; not tuple-like.
+                (0, "int g() { auto [a, b] = Q(); return a; }"),
+                (0, "int g() { static auto [a, b] = Q(); return a; }"),
+                (0, "auto [a, b] = A{7, 8};\nint g() { return a; }"),
+            ],
+            &["c++17", "c++20", "c++23", "c++26"],
+        );
     }
 
     // A body two streams wrote is one too many; an expression that is the

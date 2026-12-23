@@ -650,12 +650,11 @@ pub(crate) fn var_definition(w: &mut Walk<'_>, s: &mut Stream, e: DeclId, def: D
         s.uv(0).indeterminate(NO_PAYLOAD);
         return;
     };
-    let holder = match init_holder(w, e) {
-        Ok(holder) => holder.unwrap_or(def),
-        Err(()) => {
-            s.indeterminate(TWO_INITS);
-            def
-        }
+    let holder = if let Ok(holder) = init_holder(w, e) {
+        holder.unwrap_or(def)
+    } else {
+        s.indeterminate(TWO_INITS);
+        def
     };
     // The definition outside of a member of a class specialised in its class
     // (`demand::defining_declaration`): an initialiser in the class is in

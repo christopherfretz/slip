@@ -278,15 +278,15 @@ above). The counter reads what Kiln instantiated, so it cannot see a
 definition Kiln never made: see the limit of §2.3 "a friend definition
 not instantiated".
 
-**Every body is in one unit** (WP-611). Every body the front end holds
-belongs to exactly one compared unit, with the one class of bodies named
+**Every body is in at least one unit** (WP-611). Every body the front end holds
+belongs to at least one compared unit, with the one class of bodies named
 below as the only exception. A *body* is what it holds for a declaration
 beside the declaration itself: a function's body, a constructor's
 initialisers, a parameter's default argument, a default member initialiser, a
 variable's initialiser, an enumerator's value, a lambda's capture
 initialiser; written, defaulted, implicit or instantiated, used or not. "The
 front end holds" and not "the program has": a defaulted or implicit body exists
-only when something uses it, so an unused one is in no arena and in no unit. Each is written by exactly one kept unit's own stream:
+only when something uses it, so an unused one is in no arena and in no unit. Each is written by a kept unit's own stream:
 
 - the unit of its entity, or that unit's `definition` or `default_argument`,
   where the entity has one (this section);
@@ -327,10 +327,28 @@ what the walk visited, and counts each body that no kept stream wrote
 that cause: a body without a unit fails closed in production. A count of 0 says
 that every body is compared, not that the front end selected in it what the
 compilers select: a selection that is wrong in both images is no difference.
-`digest.bodies.twice` counts the bodies written more often than there are
+
+At least one, and not exactly one: "exactly one" does not hold for four shapes,
+whose bodies are written more than once.
+
+- Everything with a body in an expansion statement (`template for`) of a function
+  template, or of a member or a generic lambda, that is instantiated: the
+  statement's own variable, the variables, lambdas and members of local
+  classes in it, as the template's pattern has them.
+- A lambda in a constraint of a class template's member function (before its declarator
+  or after it), or of a hidden friend's template head, when the class is instantiated.
+- A lambda in a default member initialiser or a default argument of a local class: its
+  body, its captures and what is declared in it.
+- The variables of a structured binding of a tuple-like object at namespace scope, one
+  for each name.
+
+Such a body is compared at every place that writes it, so a difference in it is unequal
+at least once and none is hidden. `digest.bodies.twice` counts the bodies written more often than there are
 declarations that hold them (Kiln gives an instantiation its pattern's
 expression where nothing in it depends on the arguments, so one expression
-can be the body of several declarations); it is 0 over every fixture.
+can be the body of several declarations). It is no cause of anything: it is 0 over every
+fixture, and pinned for one program of each shape, so a new one shows as a number
+that moves (§13).
 
 One class of bodies has no unit: what is inside a local type without a number
 (§4.3, "Numbering an owner"). It is not in `unheld`, whose 0 says nothing about
@@ -4113,9 +4131,9 @@ comparison of unit sets (`verify.md`).
 | `digest.units.derived.emitted` | derived units marked emitted unreferenced (§11, WP-155) |
 | `digest.emitted.unplaced` | local functions with `constructor`, `destructor` or `used` that neither way of the mark placed (§11, "What neither way placed"); always present, 0 over every fixture |
 | `digest.instantiated.unheld` | function bodies, default arguments and default member initialisers Kiln instantiated that no unit's stream holds (§2.2 "Every instantiation has a unit", WP-158); always present, 0 over every fixture |
-| `digest.bodies.unheld` | bodies the front end holds that no unit's stream wrote (§2.2 "Every body is in one unit", WP-611), but for the next row's; always present, 0 over every fixture |
+| `digest.bodies.unheld` | bodies the front end holds that no unit's stream wrote (§2.2 "Every body is in at least one unit", WP-611), but for the next row's; always present, 0 over every fixture |
 | `digest.bodies.unnumbered` | those inside a local type that has no number (§2.2, §4.3); always present |
-| `digest.bodies.twice` | bodies written more often than declarations hold them; always present, 0 over every fixture |
+| `digest.bodies.twice` | bodies written more often than declarations hold them (§2.2 names the shapes); always present, 0 over every fixture |
 | `digest.invalid.unmarked` | declarations carrying `DeclFlags::INVALID` without Kiln's `subst_failed` mark (§8, §10, WP-136); always present, 0 in every observer with no error diagnostic (a non-zero count on either the post-image or the pre-image of an accepted `ok` observer — via `digest.invalid.unmarked`, `verify.invalid.unmarked.pre`, or an `unchanged` map shard — is reported as a defect line in the run's report, `verify.md` §7.1, without panicking) |
 | `digest.groups` | groups |
 | `digest.indeterminate` | indeterminate units |
@@ -4317,12 +4335,13 @@ true by mechanism, not by review alone.
    (`demand::tests::unheld_reads_what_kiln_instantiated`) shows that the
    count reads Kiln's facts: with no unit written, it counts every
    instantiated body and default argument of the four shapes of WP-158.
-   **Every body is in one unit** (WP-611): `digest.bodies.unheld` and
+   **Every body is in at least one unit** (WP-611): `digest.bodies.unheld` and
    `digest.bodies.twice` (§2.2, §12) are 0 for both sides of the same
    fixtures. The unit tests of `bodies.rs` hold two programs
    (`crates/slip_digest/tests/bodies/`) that have a body in each kind of
    place, and show that the count starts from the front end: with no unit
-   written it counts every body.
+   written it counts every body. They pin `digest.bodies.twice` for each shape
+   that §2.2 names, at C++17, C++20, C++23 and C++26, and 0 for its nearest neighbours.
 8. **Operand sites** (WP-156). The operand sites are a class of their
    own (`digest-kinds.md` §11.11), listed by name: what a written type
    holds as an expression. Each holder of §2.4 and each site is a

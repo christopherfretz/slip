@@ -2131,7 +2131,8 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
 
    **A body without a unit of its own** (WP-611). Every body the front end
    holds, written, defaulted, implicit or instantiated, is compared in
-   exactly one unit (`digest.md` §2.2 "Every body is in one unit"): its
+   at least one unit (`digest.md` §2.2 "Every body is in at least one unit", which
+   names the four shapes that are compared more than once): its
    entity's, or that unit's `definition` or `default_argument`; and where
    the entity has no unit, the nearest one around it. So a written member
    of a local class or closure is compared in the unit of the function,

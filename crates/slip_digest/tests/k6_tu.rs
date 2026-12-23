@@ -179,7 +179,7 @@ fn wp218_k6_tu_standard_headers_not_refused() {
 
 /// Every body the front end holds is in exactly one unit, over the common
 /// standard headers and what a program makes of them (`spec/digest.md` §2.2
-/// "Every body is in one unit", §13): the fixtures count 0 too, but have
+/// "Every body is in at least one unit", §13): the fixtures count 0 too, but have
 /// few of the library's templates.
 #[test]
 fn wp611_every_body_of_the_standard_headers_is_in_one_unit() {
