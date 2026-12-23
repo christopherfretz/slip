@@ -1384,9 +1384,9 @@ fn build_stream(
             walk(&mut events, slot, &mut visited);
         }
     }
-    let has_cmdline = has_cmdline(&defs, &events);
     let (incs, inc_defs) = inc_facts(record, sm, names, slots, &file_of, &def_map);
     PpStream {
+        has_cmdline: has_cmdline(&defs, &events),
         events,
         reads,
         defs,
@@ -1395,7 +1395,6 @@ fn build_stream(
         names: names.len() as u32,
         name_strs,
         conds: max_cond,
-        has_cmdline,
         unordered,
     }
 }
