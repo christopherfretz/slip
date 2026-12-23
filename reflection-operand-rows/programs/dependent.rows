@@ -1,0 +1,16 @@
+2:29-2:33  type  'info' -> info@1:7 in=r1@2:34 routes=ord(::->info@1:7)
+2:41-2:42  type  'T' -> T@2:16 in=r1@2:34
+3:29-3:33  type  'info' -> info@1:7 in=r2@3:34 routes=ord(::->info@1:7)
+3:41-3:42  nns  'T' -> T@3:16 in=r2@3:34
+4:40-4:41  nns  'T' -> T@4:16 in=c1@4:34
+4:43-4:44  expr  'a' -> (dependent) q=4:40 in=c1@4:34 dep-lookup=type-member
+4:43-4:44  expr  'a' -> S::a@5:16 spec=c1<S>@4:34
+4:39-4:40  operator  '&' -> (dependent) in=c1@4:34 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+4:39-4:40  operator  '&' -> (builtin) spec=c1<S>@4:34 how=builtin
+6:11-6:15  type  'info' -> info@1:7 in=u1@6:16 shared=u2@6:28 routes=ord(::->info@1:7)
+6:24-6:25  type  'S' -> S@5:8 in=u1@6:16 routes=ord(::->S@5:8)
+6:21-6:23  expr  'r1' -> r1@2:34 found=r1@2:34 in=u1@6:16 routes=ord(::->r1@2:34)
+6:36-6:37  type  'S' -> S@5:8 in=u2@6:28 routes=ord(::->S@5:8)
+6:33-6:35  expr  'r2' -> r2@3:34 found=r2@3:34 in=u2@6:28 routes=ord(::->r2@3:34)
+7:24-7:25  type  'S' -> S@5:8 in=u3@7:16 routes=ord(::->S@5:8)
+7:21-7:23  expr  'c1' -> c1@4:34 found=c1@4:34 in=u3@7:16 routes=ord(::->c1@4:34)

@@ -1,0 +1,6 @@
+4:10-4:14  type  'info' -> info@1:7 in=G@4:25 routes=ord(::->info@1:7)
+5:1-5:2  template  'G' -> G@4:25 in=g1@5:8 routes=ord(::->G@4:25)
+6:5-6:6  type  'S' -> S@3:8 in=g2@6:8 routes=ord(::->S@3:8)
+6:1-6:2  template  'G' -> G@4:25 in=g2@6:8 routes=ord(::->G@4:25)
+8:3-8:4  expr  'f' -> f@2:5 in=c1@8:6 routes=ord(::->f@2:5)
+8:1-8:2  template  'H' -> H@7:29 in=c1@8:6 routes=ord(::->H@7:29)

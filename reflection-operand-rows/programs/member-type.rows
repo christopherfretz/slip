@@ -1,0 +1,15 @@
+4:11-4:15  type  'info' -> info@1:7 in=r1@4:16 routes=ord(::->info@1:7)
+4:23-4:24  nns  'S' -> S@2:8 in=r1@4:16 routes=ord(::->S@2:8)
+4:26-4:27  type  'M' -> S::M@2:19 q=4:23 in=r1@4:16
+5:11-5:15  type  'info' -> info@1:7 in=r2@5:16 routes=ord(::->info@1:7)
+5:23-5:24  nns  'q' -> q@3:11 in=r2@5:16 routes=ord(::->q@3:11)
+5:26-5:27  nns  'S' -> q::S@3:22 q=5:23 in=r2@5:16 routes=qual(q@3:11->q::S@3:22)
+5:29-5:30  type  'M' -> q::S::M@3:33 q=5:26 in=r2@5:16
+6:11-6:15  type  'info' -> info@1:7 in=r3@6:16 routes=ord(::->info@1:7)
+6:25-6:26  nns  'S' -> S@2:8 q=::6:23 in=r3@6:16 routes=qual(::->S@2:8)
+6:28-6:29  type  'M' -> S::M@2:19 q=6:25 in=r3@6:16
+7:1-7:2  nns  'S' -> S@2:8 in=c1@7:6 routes=ord(::->S@2:8)
+7:4-7:5  type  'M' -> S::M@2:19 q=7:1 in=c1@7:6
+8:1-8:2  nns  'q' -> q@3:11 in=c2@8:9 routes=ord(::->q@3:11)
+8:4-8:5  nns  'S' -> q::S@3:22 q=8:1 in=c2@8:9 routes=qual(q@3:11->q::S@3:22)
+8:7-8:8  type  'M' -> q::S::M@3:33 q=8:4 in=c2@8:9

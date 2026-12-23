@@ -1,0 +1,2 @@
+8:17-8:18  type  'S' -> S@2:8 in=D@8:8 routes=ord(::->S@2:8)
+9:13-9:14  base  'S' -> S@2:8 in=C1@9:8 routes=ord(::->S@2:8)

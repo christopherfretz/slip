@@ -1,0 +1,7 @@
+4:11-4:15  type  'info' -> info@1:7 in=r1@4:16 routes=ord(::->info@1:7)
+5:11-5:15  type  'info' -> info@1:7 in=r2@5:16 routes=ord(::->info@1:7)
+5:23-5:24  nns  'q' -> q@3:11 in=r2@5:16 routes=ord(::->q@3:11)
+6:11-6:15  type  'info' -> info@1:7 in=r3@6:16 routes=ord(::->info@1:7)
+7:1-7:3  template  'CT' -> CT@2:26 in=c1@7:9 routes=ord(::->CT@2:26)
+8:1-8:2  nns  'q' -> q@3:11 in=c2@8:12 routes=ord(::->q@3:11)
+8:4-8:6  template  'CT' -> q::CT@3:40 q=8:1 in=c2@8:12 routes=qual(q@3:11->q::CT@3:40)

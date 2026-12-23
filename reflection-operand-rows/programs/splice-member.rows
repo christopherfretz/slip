@@ -1,0 +1,6 @@
+8:8-8:9  type  'S' -> S@2:8 in=s@8:10 routes=ord(::->S@2:8)
+8:22-8:23  expr  's' -> s@8:10 in=h1@8:5
+8:29-8:30  nns  'S' -> S@2:8 in=h1@8:5 routes=ord(::->S@2:8)
+9:8-9:9  type  'S' -> S@2:8 in=s@9:10 routes=ord(::->S@2:8)
+9:22-9:23  expr  's' -> s@9:10 in=c1@9:5
+9:24-9:25  member  'a' -> S::a@2:16 in=c1@9:5
