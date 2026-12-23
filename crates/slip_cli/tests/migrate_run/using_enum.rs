@@ -67,15 +67,25 @@ fn value(root: &Path, standard: &str, name: &str, vfs: bool) -> i32 {
 }
 
 /// Whether the run publishes an edit; the program returns 7 either way.
-fn publishes(tag: &str, stays: &str, user: &str, dependency: bool, standard: &str) -> bool {
-    let root = test_root(&format!("using-enum-{tag}-{}-{standard}", u8::from(dependency)));
+fn publishes(
+    tag: &str,
+    stays: &str,
+    user: &str,
+    dependency: bool,
+    ladders: bool,
+    standard: &str,
+) -> bool {
+    let (dep, lad) = (u8::from(dependency), u8::from(ladders));
+    let root = test_root(&format!("using-enum-{tag}-{dep}{lad}-{standard}"));
+    let (limit, options): (_, &[&str]) =
+        if ladders { ("20", &["--site-ladders"]) } else { ("", &[]) };
     let (source, dep) = if dependency {
         (format!("#include \"dep/d.h\"\n{user}"), Some(("dep/d.h", stays)))
     } else {
         (format!("{stays}{user}"), None)
     };
     let additional: Vec<_> = dep.into_iter().collect();
-    let summary = run_with_standard(&root, "", &source, "", &additional, &[], standard);
+    let summary = run_with_standard(&root, limit, &source, "", &additional, options, standard);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert_eq!(value(&root, standard, "pre", false), 7, "{tag}");
     assert_eq!(value(&root, standard, "post", true), 7, "{tag} {standard}: {summary:?}\n{patch}");
@@ -92,8 +102,11 @@ fn check(tag: &str) {
     let twin = format!("{tag}-rooted");
     for dependency in [false, true] {
         for standard in ["c++20", "c++23"] {
-            assert!(!publishes(tag, stays, user, dependency, standard), "{tag} {standard}");
-            assert!(publishes(&twin, stays, &rooted, dependency, standard), "{twin} {standard}");
+            assert!(!publishes(tag, stays, user, dependency, false, standard), "{tag} {standard}");
+            assert!(
+                publishes(&twin, stays, &rooted, dependency, false, standard),
+                "{twin} {standard}"
+            );
         }
     }
 }
@@ -121,4 +134,43 @@ fn a_using_enum_that_no_longer_suppresses_argument_lookup_is_not_published() {
 #[test]
 fn a_using_enum_through_the_destinations_class_is_not_published() {
     check("class");
+}
+
+/// A named loss, WP-620: `user`, whose `using enum` names the enumeration
+/// through an alias that is moved too, stays, although an image that leaves
+/// only the alias is right and verifies (`verify`'s
+/// `using_enum::an_image_that_leaves_only_the_alias_verifies`). In the image
+/// that moves both, each has a definite row, so both are pinned. The cure is
+/// WP-626: a user is pinned together with the alias that caused its row.
+fn stays_with_its_alias(tag: &str, dep: &str, user: &str, ladders: &[bool]) {
+    let user = format!("{user}{MAIN}");
+    for &ladders in ladders {
+        for standard in ["c++20", "c++23"] {
+            assert!(!publishes(tag, dep, &user, true, ladders, standard), "{tag} {standard}");
+        }
+    }
+}
+
+#[test]
+fn a_using_enum_through_a_moved_namespace_alias_stays_with_it() {
+    stays_with_its_alias(
+        "namespace-alias",
+        "namespace acme { namespace q { enum class E { a = 50 }; } }\n",
+        "namespace q { enum class E { a = 7 }; }\n\
+         namespace legacy { namespace al = q; \
+         template <class T> int k() { using enum al::E; return int(a); } }\n",
+        &[false, true],
+    );
+}
+
+#[test]
+fn a_using_enum_through_a_moved_member_alias_stays_with_it() {
+    stays_with_its_alias(
+        "member-alias",
+        "namespace acme { enum class E { a = 50 }; }\n",
+        "enum class E { a = 7 };\n\
+         namespace legacy { struct H { using A = E; }; \
+         template <class T> int k() { using enum H::A; return int(a); } }\n",
+        &[true],
+    );
 }
