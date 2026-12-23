@@ -2278,6 +2278,8 @@ struct Changed {
     extra: &'static [(&'static str, &'static str)],
     before: (i32, &'static str),
     after: (i32, &'static str),
+    /// The line of the image that holds the new spelling.
+    line: &'static str,
     /// Changed literals in verify's `strings` entry.
     strings: u64,
 }
@@ -2294,6 +2296,8 @@ fn changed_values_at(standard: &str, family: &str, cases: &[Changed]) {
         assert_eq!(run.stop(), "refusal_free", "{tag}: {hint}: {:?}", run.summary);
         let expected = [case.before, case.after].map(|(code, out)| (code, out.to_owned()));
         assert_eq!(values, expected, "{tag}: {}", run.patch);
+        let written = run.patch.lines().any(|line| line.strip_prefix('+') == Some(case.line));
+        assert!(written, "{tag}: not in the patch: {}\n{}", case.line, run.patch);
         let noted = verified(&run, 0).get("strings").and_then(|v| get_u64(v, "changed"));
         assert_eq!(noted.unwrap_or(0), case.strings, "{tag}");
     }
@@ -2374,6 +2378,8 @@ fn wp603_a_default_location_without_a_macro_keeps_its_column() {
     for standard in ["c++20", "c++23"] {
         changed_values_at(standard, "default-location", DEFAULT_ARGUMENT_WITHOUT_A_MACRO);
     }
+    // `std::source_location` starts with C++20.
+    changed_values_at("c++17", "default-location", &DEFAULT_ARGUMENT_WITHOUT_A_MACRO[..1]);
 }
 
 const STRINGS: &[Changed] = &[
@@ -2400,6 +2406,7 @@ inline int check(const char *s, int v) { std::puts(s); return v; }
         )],
         before: (3, "llvm::detail::Take(3)\n"),
         after: (3, "::mason::detail::Take(3)\n"),
+        line: "#define TAKE(E) EXPECT(::mason::detail::Take(E))",
         strings: 1,
     },
     Changed {
@@ -2425,6 +2432,7 @@ inline int check(const char *s, int v) { std::puts(s); return v; }
         )],
         before: (3, "llvm::detail::Take(3) llvm::detail\n"),
         after: (3, "::mason::detail::Take(3) llvm::detail\n"),
+        line: "#define TAKE(E) EXPECT(::mason::detail::Take(E))",
         strings: 1,
     },
 ];
@@ -2438,6 +2446,7 @@ int main() { return llvm::pick(__builtin_COLUMN()); }
         extra: &[],
         before: (32, ""),
         after: (33, ""),
+        line: "int main() { return mason::pick(__builtin_COLUMN()); }",
         strings: 0,
     },
     Changed {
@@ -2448,6 +2457,7 @@ int main() { return llvm::pick(__builtin_COLUMN()) == 32 ? 1 : 2; }
         extra: &[],
         before: (1, ""),
         after: (2, ""),
+        line: "int main() { return mason::pick(__builtin_COLUMN()) == 32 ? 1 : 2; }",
         strings: 0,
     },
     Changed {
@@ -2462,6 +2472,7 @@ int main() { return f(1); }
         extra: &[],
         before: (54, ""),
         after: (55, ""),
+        line: "template <class T> int f(T) { return mason::pick(T(), __builtin_COLUMN()); }",
         strings: 0,
     },
     Changed {
@@ -2476,6 +2487,7 @@ int main() { return f(1); }
         extra: &[],
         before: (76, ""),
         after: (77, ""),
+        line: "template <class T> int f(T) { return ID(mason::pick(T(), __builtin_COLUMN())); }",
         strings: 0,
     },
     Changed {
@@ -2492,6 +2504,7 @@ int main() { return f(1); }
         extra: &[],
         before: (54, ""),
         after: (55, ""),
+        line: "template <class T> int f(T) { return mason::pick(T(), std::source_location::current().column()); }",
         strings: 0,
     },
     Changed {
@@ -2508,6 +2521,7 @@ int main() { return f(1); }
         extra: &[],
         before: (56, ""),
         after: (57, ""),
+        line: "template <class T> int f(T) { return ID(mason::here(T())); }",
         strings: 0,
     },
 ];
@@ -2521,6 +2535,7 @@ int main() { if constexpr (ID(llvm::pick(__builtin_COLUMN())) == 61) return 1; e
     extra: &[],
     before: (1, ""),
     after: (2, ""),
+    line: "int main() { if constexpr (ID(mason::pick(__builtin_COLUMN())) == 61) return 1; else return 2; }",
     strings: 0,
 }];
 
@@ -2535,6 +2550,7 @@ int main() { return f(1); }
         extra: &[],
         before: (1, ""),
         after: (2, ""),
+        line: "template <class T> int f(T x) { if constexpr (ID(mason::pick(T(), __builtin_COLUMN())) == 85) return 1; else return 2; }",
         strings: 0,
     },
     Changed {
@@ -2549,6 +2565,7 @@ int main() { return f(1); }
         extra: &[],
         before: (2, ""),
         after: (1, ""),
+        line: "template <class T> int f(T) { if constexpr (ID(mason::pick(T(), __builtin_COLUMN())) % 2 == 0) return 1; else return 2; }",
         strings: 0,
     },
     Changed {
@@ -2563,6 +2580,7 @@ int main() { return f(1); }
         extra: &[],
         before: (75, ""),
         after: (76, ""),
+        line: "template <class T> int f(T) { int a[ID(mason::pick(T(), __builtin_COLUMN()))]; return sizeof(a) / 4; }",
         strings: 0,
     },
     Changed {
@@ -2577,6 +2595,7 @@ int main() { return f(1); }
         extra: &[],
         before: (73, ""),
         after: (74, ""),
+        line: "template <class T> int f(T) { int a[ID(mason::pick(T(), 1) + column(T()))]; return sizeof(a) / 4; }",
         strings: 0,
     },
     Changed {
@@ -2591,6 +2610,7 @@ int main() { return f(1); }
         extra: &[],
         before: (60, ""),
         after: (61, ""),
+        line: "template <class T> int f(T) { int a[BODY(mason::pick(T(), 1))]; return sizeof(a) / 4; }",
         strings: 0,
     },
 ];
@@ -2610,6 +2630,7 @@ int main() { return f(1); }
         extra: &[],
         before: (2, ""),
         after: (1, ""),
+        line: "template <class T> int f(T) { if constexpr (ID(mason::pick(T(), std::source_location::current().column())) % 2 == 0) return 1; else return 2; }",
         strings: 0,
     },
     Changed {
@@ -2626,6 +2647,7 @@ int main() { return f(1); }
         extra: &[],
         before: (97, ""),
         after: (98, ""),
+        line: "template <class T> int f(T) { int a[ID(mason::pick(T(), std::source_location::current().column()))]; return sizeof(a) / 4; }",
         strings: 0,
     },
     Changed {
@@ -2642,6 +2664,7 @@ int main() { return f(1); }
         extra: &[],
         before: (55, ""),
         after: (56, ""),
+        line: "template <class T> int f(T) { int a[ID(mason::here(T()))]; return sizeof(a) / 4; }",
         strings: 0,
     },
 ];
@@ -2658,6 +2681,7 @@ int main() { return f(1); }
         extra: &[],
         before: (68, ""),
         after: (69, ""),
+        line: "template <class T> int f(T) { int a[ID(mason::nd(__builtin_COLUMN()))]; return sizeof(a) / 4; }",
         strings: 0,
     },
     Changed {
@@ -2671,6 +2695,7 @@ int main() { return f(1); }
         extra: &[],
         before: (53, ""),
         after: (54, ""),
+        line: "template <class T> int f(T) { int a[BODY(mason::nd(1))]; return sizeof(a) / 4; }",
         strings: 0,
     },
 ];
@@ -2686,6 +2711,7 @@ int main() { return f(1); }
     extra: &[],
     before: (90, ""),
     after: (91, ""),
+    line: "template <class T> int f(T) { int a[ID(mason::nd(std::source_location::current().column()))]; return sizeof(a) / 4; }",
     strings: 0,
 }];
 
@@ -2743,9 +2769,23 @@ int main() { return f(1); }
     },
 ];
 
-const DEFAULT_ARGUMENT_WITHOUT_A_MACRO: &[Changed] = &[Changed {
-    name: "location",
-    main: "#include <source_location>
+/// The first row has no `std::source_location`.
+const DEFAULT_ARGUMENT_WITHOUT_A_MACRO: &[Changed] = &[
+    Changed {
+        name: "builtin",
+        main: "namespace llvm { template <class T> constexpr int here(T, int c = __builtin_COLUMN()) { return c; } }
+template <class T> int f(T) { int a[llvm::here(T())]; return sizeof(a) / 4; }
+int main() { return f(1); }
+",
+        extra: &[],
+        before: (37, ""),
+        after: (37, ""),
+        line: "template <class T> int f(T) { int a[mason::here(T())]; return sizeof(a) / 4; }",
+        strings: 0,
+    },
+    Changed {
+        name: "location",
+        main: "#include <source_location>
 namespace llvm {
 template <class T> constexpr int pick(T, int c) { return c; }
 template <class T> constexpr int here(T, std::source_location l = std::source_location::current()) { return l.column(); }
@@ -2754,11 +2794,13 @@ template <class T> constexpr int here(T, std::source_location l = std::source_lo
 template <class T> int f(T) { int a[llvm::here(T())]; return sizeof(a) / 4; }
 int main() { return f(1); }
 ",
-    extra: &[],
-    before: (37, ""),
-    after: (37, ""),
-    strings: 0,
-}];
+        extra: &[],
+        before: (37, ""),
+        after: (37, ""),
+        line: "template <class T> int f(T) { int a[mason::here(T())]; return sizeof(a) / 4; }",
+        strings: 0,
+    },
+];
 
 /// A read-only `mason` whose functions are better than the ones that move
 /// there: for every call, for one of two instantiations, for each of them
