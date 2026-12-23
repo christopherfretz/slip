@@ -1266,5 +1266,126 @@ fn wp482_standalone_parse_and_verify_perform_zero_image_hashes() {
     );
 }
 
+fn parsing_switch_commands(id: &str) -> [(&'static str, Vec<&str>); 9] {
+    [
+        ("parse", vec!["parse", "--db", "cdb.json", "--store", "store", "-j1"]),
+        ("verify", vec!["verify", "--plan", id, "--store", "store", "-j1"]),
+        (
+            "declare",
+            vec![
+                "declare", "--plan", id, "--from", "decl.txt", "--out", "out.decl", "--store",
+                "store",
+            ],
+        ),
+        ("units", vec!["units", "--plan", id, "--store", "store"]),
+        (
+            "map",
+            vec![
+                "map",
+                "--db",
+                "cdb.json",
+                "--from",
+                "legacy::x",
+                "--to",
+                "y",
+                "--owned",
+                "src",
+                "--store",
+                "store",
+                "-j1",
+            ],
+        ),
+        (
+            "rename",
+            vec![
+                "rename",
+                "--from",
+                "legacy::x",
+                "--to",
+                "y",
+                "--db",
+                "cdb.json",
+                "--owned",
+                "src",
+                "--store",
+                "store",
+                "-j1",
+            ],
+        ),
+        (
+            "check",
+            vec!["check", "--plan", id, "--round", "1", "--edits", id, "--store", "store", "-j1"],
+        ),
+        (
+            "migrate survey",
+            vec![
+                "migrate", "survey", "--db", "cdb.json", "--from", "legacy", "--to", "acme",
+                "--owned", "src", "--store", "store", "-j1",
+            ],
+        ),
+        (
+            "migrate run",
+            vec![
+                "migrate", "run", "--db", "cdb.json", "--from", "legacy", "--to", "acme",
+                "--owned", "src", "--store", "store", "-j1",
+            ],
+        ),
+    ]
+}
+
+#[test]
+fn parsing_commands_refuse_kiln_verify_written_refs() {
+    let f = Fixture::new("kiln-switch-cli");
+    f.write("src/a.cpp", "namespace legacy { int x = 1; }\n");
+    f.db("cdb.json", &[("src/a.cpp", "clang++ -std=c++17 -c src/a.cpp")]);
+    f.write("decl.txt", "");
+
+    let id = "0".repeat(64);
+    let commands = parsing_switch_commands(&id);
+
+    for var in ["KILN_VERIFY_WRITTEN_REFS", "KILN_VERIFY_SUBST_FAILED", "KILN_FN_NAMES_VERIFY"] {
+        let expected = slip_kiln::switch_message(var);
+        for (name, args) in &commands {
+            let mut cmd = proc::program(SLIP);
+            cmd.args(args)
+                .current_dir(&f.root)
+                .env_remove("KILN_VERIFY_SUBST_FAILED")
+                .env_remove("KILN_FN_NAMES_VERIFY")
+                .env_remove("KILN_VERIFY_WRITTEN_REFS")
+                .env("SLIP_HARNESS", "1")
+                .env(var, "1");
+            let out = run_bounded(cmd);
+            assert_eq!(
+                out.code(),
+                Some(i32::from(slip_cli::status::INPUT)),
+                "{name} with {var}=1 should refuse with INPUT status: {out:?}"
+            );
+            assert!(
+                out.stderr.contains(&expected),
+                "{name} with {var}=1 stderr did not contain {expected:?}: {out:?}"
+            );
+        }
+    }
+
+    // Values Kiln reads as off for `KILN_VERIFY_WRITTEN_REFS` (and unset) do not refuse.
+    for value in [Some("0"), Some(""), Some("yes"), None] {
+        let mut cmd = proc::program(SLIP);
+        cmd.args(["parse", "--db", "cdb.json", "--store", "store-ok", "-j1"])
+            .current_dir(&f.root)
+            .env_remove("KILN_VERIFY_SUBST_FAILED")
+            .env_remove("KILN_FN_NAMES_VERIFY")
+            .env_remove("KILN_VERIFY_WRITTEN_REFS");
+        if let Some(v) = value {
+            cmd.env("KILN_VERIFY_WRITTEN_REFS", v);
+        }
+        let out = run_bounded(cmd);
+        assert_eq!(
+            out.code(),
+            Some(0),
+            "parse with KILN_VERIFY_WRITTEN_REFS={value:?} should succeed: {out:?}"
+        );
+    }
+}
+
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;

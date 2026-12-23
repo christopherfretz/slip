@@ -43,6 +43,30 @@ pub(crate) type Result<T> = std::result::Result<T, Failure>;
 
 /// Runs `invocation` (anything but the worker).
 pub fn dispatch(invocation: Invocation, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    let parses = match &invocation {
+        Invocation::Parse(_)
+        | Invocation::Verify(_)
+        | Invocation::Declare(_)
+        | Invocation::Map(_)
+        | Invocation::Rename(_)
+        | Invocation::Check(_)
+        | Invocation::MigrateSurvey(_)
+        | Invocation::MigrateRun(_) => true,
+        Invocation::Units(a) => a.diff.is_none(),
+        Invocation::Version
+        | Invocation::Help
+        | Invocation::Plan(_)
+        | Invocation::Dump { .. }
+        | Invocation::Resource { .. }
+        | Invocation::Toolchain { .. }
+        | Invocation::Reduce(_)
+        | Invocation::Apply(_)
+        | Invocation::Panic
+        | Invocation::Worker(_) => false,
+    };
+    if parses && let Err(e) = refuse_kiln_switch() {
+        return finish(Err(e), out, err);
+    }
     let result = match invocation {
         Invocation::Version => {
             let _ = writeln!(out, "{}", crate::version_line());
@@ -587,11 +611,21 @@ pub fn dispatch_with_worker_program(
     dispatch(invocation, out, err)
 }
 
+/// Refuses to parse while a Kiln check switch that Slip does not model is
+/// active in the process environment (`slip_kiln::kiln_switch_in_environment`).
+pub(crate) fn refuse_kiln_switch() -> Result<()> {
+    if let Some(var) = slip_kiln::kiln_switch_in_environment() {
+        return Err(Failure::Input(slip_kiln::switch_message(var)));
+    }
+    Ok(())
+}
+
 /// The worker command (§8.2): this executable, `__worker` with the same
 /// `--worker-jobs` the pool is given and `--worker-stack`, without the
 /// coordinator's `KILN_*` variables. `verify` appends its own two options
 /// (§8.7).
 pub(crate) fn worker_command(a: &RunArgs) -> Result<WorkerCommand> {
+    refuse_kiln_switch()?;
     let program = WORKER_PROGRAM_OVERRIDE.with(|slot| slot.borrow().clone()).map_or_else(
         || {
             std::env::current_exe()

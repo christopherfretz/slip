@@ -100,26 +100,31 @@ pub(crate) fn not_modelled(args: &Args) -> Option<&'static str> {
 }
 
 /// The variable of the process environment that turns on a Kiln check
-/// Slip does not model, if one is set as Kiln reads it. Kiln reads two
-/// such variables since the pin of WP-163 (`60fb5ab9d`), on every parse
-/// Slip asks for (`run_front_end`, `with_eval_session`, both through
-/// `SyntaxJob::parse_options`, `kiln_driver/src/syntax_cmd.rs:401`, `:413`):
+/// Slip does not model, if one is set as Kiln reads it. Kiln reads these
+/// variables on every parse Slip asks for (`run_front_end`,
+/// `with_eval_session`, both through `SyntaxJob::parse_options`,
+/// `kiln_driver/src/syntax_cmd.rs:381`, `:389`, `:404`, `:405`):
 ///
 /// - `KILN_VERIFY_SUBST_FAILED` (not empty, not `0`;
-///   `kiln_driver/src/args.rs:2974`, WP-3281), read from the process
+///   `kiln_driver/src/args.rs:3504-3506`, WP-3281), read from the process
 ///   whatever `FrontEndOptions::environment` says: the silent-failure
 ///   marks reported as diagnostics;
-/// - `KILN_FN_NAMES_VERIFY` (`1`; `kiln_driver/src/env.rs:66`, WP-3280),
+/// - `KILN_FN_NAMES_VERIFY` (`1`; `kiln_driver/src/env.rs:66-68`, WP-3280),
 ///   read from `FrontEndOptions::environment`, which is the process's
 ///   (`FrontEndOptions::default()`): every function-name record
-///   self-checked, a failure a diagnostic.
+///   self-checked, a failure a diagnostic;
+/// - `KILN_VERIFY_WRITTEN_REFS` (`1`; `kiln_driver/src/env.rs:91-93`,
+///   WP-3866), read from `FrontEndOptions::environment` into both
+///   `ParseOptions::written_refs` (`syntax_cmd.rs:381`) and
+///   `ParseOptions::verify_written_refs` (`syntax_cmd.rs:405`): runs the
+///   written-reference verifier, which also alters stored marked keys at
+///   clang level 19 until Kiln WP-5709.
 ///
-/// Neither reaches a field Slip can set off: both are put straight into
+/// None reaches a field Slip can set off: all three are put straight into
 /// Kiln's `ParseOptions` inside the job. So Slip refuses to parse while
-/// one is set (WP-163 fix round 1, F3): a unit's diagnostics, and so its
-/// status, never depend on a variable the command does not name. Every
-/// other variable Kiln reads on these paths was read at the old pin too.
-pub(crate) fn kiln_switch_in_environment() -> Option<&'static str> {
+/// one is set: a unit's tables and diagnostics, and so its status, never
+/// depend on a variable the command does not name.
+pub fn kiln_switch_in_environment() -> Option<&'static str> {
     let on = |name: &str, is_on: fn(&std::ffi::OsStr) -> bool| {
         std::env::var_os(name).is_some_and(|v| is_on(&v))
     };
@@ -127,6 +132,8 @@ pub(crate) fn kiln_switch_in_environment() -> Option<&'static str> {
         Some("KILN_VERIFY_SUBST_FAILED")
     } else if on("KILN_FN_NAMES_VERIFY", |v| v == "1") {
         Some("KILN_FN_NAMES_VERIFY")
+    } else if on("KILN_VERIFY_WRITTEN_REFS", |v| v == "1") {
+        Some("KILN_VERIFY_WRITTEN_REFS")
     } else {
         None
     }
