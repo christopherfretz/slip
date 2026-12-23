@@ -571,6 +571,35 @@ fn wp577_specializations_in_other_files_than_the_template() {
     held("files", &files, "", 57, &image, (3, 0));
 }
 
+/// Two units specialize a header's template, one in an opening and one outside: only the
+/// second has a mover that no opening holds.
+#[test]
+fn wp577_one_of_two_units_specializes_a_headers_template_outside() {
+    let files = [
+        ("h.h", "namespace legacy { template<class T> struct H{ static int v(){return 1;} }; }\n"),
+        (
+            "m.cpp",
+            "#include \"h.h\"\nnamespace legacy { template<> struct H<int>{ static int v(){return 2;} }; }\n\
+             int g(); int main(){return legacy::H<int>::v()*10+g();}\n",
+        ),
+        (
+            "b.cpp",
+            "#include \"h.h\"\nstruct Z{}; template<> struct legacy::H<Z>{ static int v(){return 3;} };\n\
+             int g(){return legacy::H<Z>::v();}\n",
+        ),
+    ]
+    .map(|(path, text)| (path.to_owned(), text.to_owned()));
+    for standard in STANDARDS {
+        for options in LADDERS {
+            let ran = migrated("two-units", &files, "", 23, (standard, options));
+            for (path, text) in &files {
+                assert_eq!(ran.image[path], text.replace("legacy", "acme"), "{path} {standard}");
+            }
+            assert_eq!(ran.counts, (3, 0), "{standard} {options:?}");
+        }
+    }
+}
+
 /// An opening names what it moves and nothing else, wherever it is declared: not a unit
 /// that stays, what only its body or its specialization declares, a block's
 /// using-declaration, an entity of another namespace, or a specialization that another
