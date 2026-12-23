@@ -147,6 +147,13 @@ struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
 }
 const CLASS: &str = next!("namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }\n");
 
+const PROBE: &str = next!(
+    "template<class T> decltype(typename T::nope(),hit(T(),0)) probe(T);
+inline int probe(const B&){return 0;}
+namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }
+"
+);
+
 /// `X<int>::m` is asked for by the lookup, and before `X<long>::m` only after
 /// the move. g++ 30 -> 39, clang 57 -> 54.
 const CLASS_ASKED: Program = Program {
@@ -617,12 +624,7 @@ using U=decltype(hit(legacy::E{},0));
 #[test]
 fn units_begin_hidden() {
     const HIDDEN: Program = Program {
-        header: next!(
-            "template<class T> decltype(typename T::nope(),hit(T(),0)) probe(T);
-inline int probe(const B&){return 0;}
-namespace legacy{ } namespace acme{ int hit(const B&,C<int>); }
-"
-        ),
+        header: PROBE,
         units: &[
             (
                 "m.cpp",
@@ -645,6 +647,85 @@ using U=decltype(probe(legacy::E{}));
         for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
             let ran = Ran::new(&format!("hidden{mode}"), HIDDEN, standard, options);
             ran.assert_published("none");
+        }
+    }
+}
+
+/// KNOWN WRONG: published although g++ 12 -> 23 (clang 12 -> 12), at C++17,
+/// C++20 and C++23. As above, in one unit, where two ordinary variables start.
+/// Kiln sees no instantiated variable that starts there, so the unit has no
+/// finding.
+#[test]
+fn a_unit_with_ordinary_starts_begins_hidden() {
+    const HIDDEN: Program = Program {
+        header: PROBE,
+        units: &[(
+            "m.cpp",
+            r#"#include "dep/d.h"
+namespace legacy{ struct E:B{}; } using U1=decltype(probe(legacy::E{}));
+int a=next(); int b=next();
+int main(){ return a*10+b; }
+"#,
+        )],
+    };
+    for standard in STANDARDS {
+        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+            let ran = Ran::new(&format!("hidden-one{mode}"), HIDDEN, standard, options);
+            ran.assert_published("none");
+            assert_eq!(ran.findings(), [""; 0]);
+        }
+    }
+}
+
+macro_rules! declared_first {
+    ($g:literal) => {
+        Program {
+            header: CLASS,
+            units: &[(
+                "m.cpp",
+                concat!(
+                    "#include \"dep/d.h\"
+namespace legacy{ struct E:B{}; } using H=decltype(hit(legacy::E{},0));
+",
+                    $g,
+                    "\nint z=sizeof(C<int>);\nint main(){ return g()*10+X<int>::m; }\n"
+                ),
+            )],
+        }
+    };
+}
+
+/// An `extern` declaration in a function comes before the definition of `a`,
+/// which starts before `X<int>::m` only in one image. Each form changes 12 ->
+/// 21 with g++ 13.3 and 14.2, at -O0 and -O2; clang 19.1 gives 21 -> 21.
+#[test]
+fn a_variable_that_a_function_declares_first_is_a_start() {
+    for (tag, program) in [
+        ("function", declared_first!("int g(){ extern int a; return a; }\nint a=next();")),
+        (
+            "lambda",
+            declared_first!("int g(){ return []{ extern int a; return a; }(); }\nint a=next();"),
+        ),
+        (
+            "block",
+            declared_first!(
+                "int g(){ if(true){ extern int a; return a; } return 0; }\nint a=next();"
+            ),
+        ),
+        (
+            "namespace",
+            declared_first!(
+                "namespace p{ int g(){ extern int a; return a; }\nint a=next(); } using p::g;"
+            ),
+        ),
+    ] {
+        for standard in STANDARDS {
+            for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+                let ran = Ran::new(&format!("declared-{tag}{mode}"), program, standard, options);
+                ran.assert_refused(ORDER);
+                assert_eq!(strs(ran.row(0), "variables"), ["X<int>::m"], "{tag}");
+                assert_eq!(get_u64(ran.row(0), "ordinary"), Some(1), "{tag}");
+            }
         }
     }
 }
@@ -1032,6 +1113,61 @@ fn a_unit_whose_owned_header_moves_with_it_is_decided() {
                 let program = Program { header: wrong, units };
                 let tag = format!("moved-{shape}-wrong{mode}");
                 Ran::new(&tag, program, standard, options).assert_refused(ORDER);
+            }
+        }
+    }
+}
+
+macro_rules! calls {
+    ($($more:literal)?) => {
+        concat!(
+            r#"#include "own.h"
+int g0(){ return legacy::f(0); }
+int g1(){ return legacy::f(1); }
+int g2(){ return legacy::f(2); }
+int g3(){ return legacy::f(3); }
+int g4(){ return legacy::f(4); }
+int g5(){ return legacy::f(5); }
+int g6(){ return legacy::f(6); }
+int g7(){ return legacy::f(7); }
+int g8(){ return legacy::f(8); }
+int g9(){ return legacy::f(9); }
+int g10(){ return legacy::f(10); }
+int g11(){ return legacy::f(11); }
+int g12(){ return legacy::f(12); }
+int g13(){ return legacy::f(13); }
+int g14(){ return legacy::f(14); }
+int g15(){ return legacy::f(15); }
+int g16(){ return legacy::f(16); }
+int g17(){ return legacy::f(17); }
+int g18(){ return legacy::f(18); }
+"#,
+            $($more,)?
+            "int main(){ return g0(); }\n"
+        )
+    };
+}
+
+/// The owned header moves with the unit. The front end stops
+/// at its twentieth error, so a main file that moves alone is parsed to its
+/// end with 19 uses of the moved name and not with 20.
+#[test]
+fn a_unit_with_many_uses_of_a_moved_header_is_decided() {
+    const HEADER: &str = "namespace legacy{ inline int f(int x){return x;} }\n";
+    const UNITS: [(&str, &[(&str, &str)]); 2] = [
+        ("19", &[("own.h", HEADER), ("m.cpp", calls!())]),
+        ("20", &[("own.h", HEADER), ("m.cpp", calls!("int g19(){ return legacy::f(19); }\n"))]),
+    ];
+    for (uses, units) in UNITS {
+        for standard in STANDARDS {
+            for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+                // Nothing reads `dep/d.h`.
+                let program = Program { header: "", units };
+                let ran = Ran::new(&format!("uses-{uses}{mode}"), program, standard, options);
+                ran.assert_published("none");
+                assert_eq!(ran.findings(), [""; 0]);
+                assert_eq!(get_u64(ran.gate(), "parsed"), Some(1));
+                assert!(ran.patch().contains("namespace acme{ inline int f"), "{}", ran.patch());
             }
         }
     }
