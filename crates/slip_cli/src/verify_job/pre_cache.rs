@@ -368,6 +368,53 @@ mod tests {
         }
     }
 
+    /// Every part of the question is in the key: the command, the tool, the
+    /// rule, and what the map parse read, looked for and found.
+    #[test]
+    fn a_start_up_key_names_everything_that_the_answer_depends_on() {
+        let f = Fixture::new("start-up-key");
+        let rule =
+            |to: &str| slip_model::migrate::MigrateRule::parse("legacy", to).unwrap().to_key_rule();
+        let [here, there] = [Digest([1; 32]), Digest([2; 32])];
+        let key = |observer: &Observer, shard: &Shard, tool, to: &str| {
+            start_up_key(observer, shard, tool, &rule(to))
+        };
+        let shard = &f.pre.shard;
+        let same = key(&f.observer, shard, here, "acme").unwrap();
+        assert_eq!(key(&f.observer, shard, here, "acme"), Some(same));
+
+        let mut flag = f.observer.clone();
+        flag.command.argv.insert(1, b"-DK".to_vec());
+        let mut read = shard.clone();
+        read.inputs.as_mut().unwrap()[1].content = there;
+        let mut looked_for = shard.clone();
+        looked_for.negatives.as_mut().unwrap().push(b"/other".to_vec());
+        let mut found = shard.clone();
+        found.found.as_mut().unwrap().places.pop().unwrap();
+        let others = [
+            ("command", key(&flag, shard, here, "acme")),
+            ("tool", key(&f.observer, shard, there, "acme")),
+            ("rule", key(&f.observer, shard, here, "zeta")),
+            ("input", key(&f.observer, &read, here, "acme")),
+            ("missing file", key(&f.observer, &looked_for, here, "acme")),
+            ("found file", key(&f.observer, &found, here, "acme")),
+        ];
+        let mut keys = std::collections::BTreeSet::from([same]);
+        for (what, other) in others {
+            assert!(keys.insert(other.unwrap()), "{what}");
+        }
+
+        for part in [
+            |s: &mut Shard| s.inputs = None,
+            |s: &mut Shard| s.negatives = None,
+            |s: &mut Shard| s.found = None,
+        ] {
+            let mut unknown = shard.clone();
+            part(&mut unknown);
+            assert_eq!(key(&f.observer, &unknown, here, "acme"), None);
+        }
+    }
+
     #[test]
     fn environment_is_sorted_lossless_and_unambiguous() {
         use std::os::unix::ffi::OsStringExt;

@@ -24,7 +24,7 @@ use slip_model::json::Value;
 use slip_model::keys::RuleTable;
 use slip_model::migrate::MigrateRule;
 use slip_model::wire::{Decoder, Encoder};
-use slip_model::{Digest, End, FileRef, Observer, Overlay, Phase, Shard, Status};
+use slip_model::{Digest, End, FileRef, Job, Observer, Overlay, Phase, Shard, Status};
 
 use super::{json_obj, json_u64, path_covered_by, placement, real_paths};
 use crate::args::RunArgs;
@@ -631,8 +631,7 @@ pub(super) fn gate(
     let summary = run_survey_pool(g.store, g.key, &reached, ROUND, Some(&dir), g.args, err);
     let summary = summary?;
     report.peaks = WorkerPeaks::from_run(&summary.run);
-    let timed_out: HashMap<Digest, bool> =
-        summary.run.jobs.iter().map(|j| (j.observer, j.end == End::KilledTime)).collect();
+    let timed_out = timed_out(&summary.run.jobs);
     let units: Vec<Asked> = reached
         .into_iter()
         .zip(&summary.outcomes)
@@ -642,7 +641,7 @@ pub(super) fn gate(
             } else {
                 Err(outcome.message.clone())
             };
-            let timed_out = timed_out.get(&observer.id).copied().unwrap_or(false);
+            let timed_out = timed_out.contains(&observer.id);
             Asked { observer, answer, timed_out }
         })
         .collect();
@@ -659,6 +658,11 @@ pub(super) fn gate(
         report.rows.extend(row(unit, &mut report.allowed, &named));
     }
     Ok(report)
+}
+
+/// The units whose parse ran out of time. It is not tried again.
+fn timed_out(jobs: &[Job]) -> BTreeSet<Digest> {
+    jobs.iter().filter(|j| j.end == End::KilledTime).map(|j| j.observer).collect()
 }
 
 /// The finding of a unit, when it has one, from the answers for its images or
@@ -814,6 +818,60 @@ mod tests {
             let allowed = [b"/src".to_vec()];
             let r = report(row(&allowed), &allowed);
             assert_eq!((r.refused(), r.state()), (false, "accepted"));
+        }
+    }
+
+    #[test]
+    fn only_a_parse_that_ran_out_of_time_is_marked() {
+        let job = |unit: u8, attempt, end| Job {
+            observer: Digest([unit; 32]),
+            attempt,
+            end,
+            shard: None,
+            queued_ns: 0,
+            wall_ns: 0,
+            cpu_ns: 0,
+            peak_rss: 0,
+            estimate: 0,
+            verify: None,
+        };
+        let jobs = [
+            job(1, 1, End::Crashed),
+            job(2, 1, End::KilledTime),
+            job(3, 1, End::KilledMemory),
+            job(4, 1, End::Completed),
+            job(1, 2, End::KilledTime),
+        ];
+        assert_eq!(timed_out(&jobs), BTreeSet::from([Digest([1; 32]), Digest([2; 32])]));
+    }
+
+    /// The row names what either image starts, and has the larger count.
+    #[test]
+    fn a_row_is_of_both_images() {
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let start = "int f(); template<class T> struct X{ static const int m; };\n\
+                     template<class T> const int X<T>::m=f();\n";
+        for standard in ["c++17", "c++20", "c++23"] {
+            let image = |rest: &str| {
+                let root = crate::case_scratch::Scratch::in_temp("slip-start-up-row").unwrap();
+                let text = format!("{start}{rest}\n");
+                let files = [("a.cpp", text.as_bytes())];
+                let tree = slip_kiln::tree::Tree::new(&root, "tree", &files).unwrap();
+                let observer = tree.observer("a.cpp", standard, &[]);
+                let (_, answer) =
+                    parse_observer_with(&observer, Phase::Map, 0, options(), |u| read(u, &rule))
+                        .unwrap();
+                answer.unwrap().unwrap()
+            };
+            let one = image("int a=f(); int b=f(); int c(){ return X<int>::m; }");
+            let two = image("int a=f(); int c(){ return X<long>::m; }");
+            for answer in [(one.clone(), two.clone()), (two, one)] {
+                let unit =
+                    Asked { observer: unit(b"/a.cpp"), answer: Ok(answer), timed_out: false };
+                let row = row(unit, &mut Allowed::default(), &[]).unwrap();
+                assert_eq!(row.variables, ["X<int>::m", "X<long>::m"].map(str::to_owned).into());
+                assert_eq!(row.ordinary, 2);
+            }
         }
     }
 
