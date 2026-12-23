@@ -1714,7 +1714,7 @@ pub fn run(
     if o.iteration {
         judge_verdict.met = false;
     }
-    let _ = attach_judge_to_target_result(&migrated.result, &judge_verdict);
+    let attached = attach_judge_to_target_result(&migrated.result, &judge_verdict);
     if let Value::Object(fields) = &mut point {
         fields.retain(|(k, _)| k != "tests" && k != "judge" && k != "met");
         fields.push(("tests".to_owned(), summary.json()));
@@ -1739,6 +1739,7 @@ pub fn run(
     let reap_end = reaper.reap();
     let result = fs::read(&migrated.result).ok().and_then(|b| json::parse(&b).ok());
     say(&mut main_out, &targets::line(&point, result.as_ref()));
+    attached.map_err(Failure::Error)?;
     ended.map_err(Failure::Error)?;
     reap_end.map_err(Failure::Error)?;
     if !baseline_clean {

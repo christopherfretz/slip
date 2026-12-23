@@ -32,7 +32,11 @@ fn waived_row(cause: &str, kind: &str, keys: i128) -> Value {
 fn declare(report: &mut Value, sites: &[(&str, i128)]) {
     let mut rows: Vec<_> =
         sites.iter().map(|&(site, keys)| waived_row(DECLARED_SITE, site, keys)).collect();
-    rows.push(waived_row("substitution/unaccounted", "deduction", 1));
+    let Value::Array(tier) = edit_field(report, "verified_by_outcome") else { unreachable!() };
+    if get_field(&tier[0], "nominations").is_some() {
+        rows.push(waived_row(CLEARED.0, CLEARED.1, 2));
+    }
+    rows.push(waived_row(UNACCOUNTED.0, UNACCOUNTED.1, 1));
     edit_row(report, "verified_by_outcome", "waived", Value::Array(rows));
 }
 
@@ -224,6 +228,7 @@ fn wp562_a_pattern_waiver_has_no_declared_site() {
     *edit_field(edit_field(&mut report, "observers"), "verified_by_outcome") = Value::Int(1);
     *edit_field(&mut report, "verified_by_outcome") = Value::Array(vec![row(Value::Int(0))]);
     edit_row(&mut report, "verified_by_outcome", "pattern_sites", Value::Int(1));
+    edit_row(&mut report, "verified_by_outcome", "waived", Value::Array(vec![]));
     let shard = Ok(accepted(2, &[(SITE, 2)]));
     let cause = "pattern_unwitnessed".to_owned();
     assert_eq!(grade(&report, &shard).unwrap(), VerifyVerdict::AcceptedByOutcome { cause });
@@ -383,7 +388,7 @@ fn wp562_an_unreadable_report_fails_the_run_and_names_the_units() {
 
 /// A verify shard whose verdict Rule S and the pairs waive in full, as
 /// `slip verify` writes one: one substitution, `sites` and `pairs`.
-fn waived_shard(
+pub(super) fn waived_shard(
     mut shard: slip_model::Shard,
     pre: Digest,
     rules: Digest,
@@ -469,8 +474,6 @@ fn wp562_the_run_reads_the_accepted_sites_from_the_verify_shard() {
     let path = fx.stage.join("verify-report.json");
     let mut report = read_json(&path);
     let Value::Array(tier) = edit_field(&mut report, "verified_by_outcome") else { unreachable!() };
-    *edit_field(&mut tier[0], "waived") =
-        Value::Array(vec![waived_row(DECLARED_SITE, SITE, 2), waived_row("s/u", "deduction", 1)]);
     let id = get_field(&tier[0], "observer").and_then(Value::as_str).unwrap().to_owned();
     let Value::Array(rows) = edit_field(&mut report, "not_verified") else { unreachable!() };
     let row = rows
@@ -480,6 +483,7 @@ fn wp562_the_run_reads_the_accepted_sites_from_the_verify_shard() {
     *edit_field(row, "findings") = Value::Int(5);
     *edit_field(row, "indeterminate") = Value::Int(1);
     add_pair(&mut report, vec![directive(1, 2, 17)]);
+    declare(&mut report, &[(SITE, 2)]);
     write_json(&path, &report);
 
     let observer = Digest::from_hex(&id).unwrap();
@@ -557,6 +561,13 @@ fn wp562_the_run_reads_the_accepted_sites_from_the_verify_shard() {
     fs::write(&stored, &moved).unwrap();
     name_shard(Some(id_of(&moved)));
     fails("accepted nothing at the declared site d.h:2:3");
+    // Rule S writes no count when it accepts nothing.
+    let mut uncounted = slip_model::Shard::from_bytes(&good).unwrap();
+    uncounted.counters.retain(|c| c.name != "verify.sites.accepted");
+    let uncounted = uncounted.to_bytes();
+    fs::write(&stored, &uncounted).unwrap();
+    name_shard(Some(id_of(&uncounted)));
+    fails("its verify shard has no verify.sites.accepted");
     let plain = empty().to_bytes();
     fs::write(&stored, &plain).unwrap();
     name_shard(Some(id_of(&plain)));

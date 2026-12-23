@@ -28,12 +28,12 @@ pub struct AcceptedSites {
 impl AcceptedSites {
     fn of(shard: &Shard) -> Result<Self, String> {
         let section = shard.by_outcome.as_ref().ok_or("its verify shard waives nothing")?;
+        let counter = shard.counters.iter().find(|c| c.name == SITES_ACCEPTED_COUNTER);
         Ok(Self {
-            findings: shard
-                .counters
-                .iter()
-                .find(|c| c.name == SITES_ACCEPTED_COUNTER)
-                .map_or(0, |c| c.value),
+            // Rule S leaves the counter out when it accepted nothing.
+            findings: counter
+                .ok_or_else(|| format!("its verify shard has no {SITES_ACCEPTED_COUNTER}"))?
+                .value,
             places: section
                 .waived
                 .iter()
@@ -84,20 +84,38 @@ pub fn last_shards(run: &RunRecord) -> BTreeMap<Digest, Option<Digest>> {
     run.jobs.iter().map(|job| (job.observer, job.shard)).collect()
 }
 
+/// Checks that the `waived` entries of a row account for its `keys`. A finding
+/// counts in one entry, or in one per declared site it holds, so the entries
+/// can add up to more. [`waived_findings`] has read the row.
+///
+/// # Errors
+///
+/// The entries add up to fewer findings than the row waives.
+pub fn check_covered(entry: &Value) -> Result<(), String> {
+    let keys = |v: &Value| v.get("keys").and_then(Value::as_u64);
+    let waives = keys(entry).ok_or("no count `keys`")?;
+    let rows = entry.get("waived").and_then(Value::as_array).ok_or("no array `waived`")?;
+    let covered = rows.iter().filter_map(keys).fold(0u64, u64::saturating_add);
+    if covered < waives {
+        return Err(format!("its `waived` entries cover {covered} of {waives} finding(s)"));
+    }
+    Ok(())
+}
+
 /// The findings of one `verified_by_outcome` row that Rule S accepted, 0
 /// without a `declared_site` waiver. `accepted` reads the observer's shard
 /// and is only called for a row with such a waiver.
 ///
 /// # Errors
 ///
-/// `waived` is not the shape `spec/verify.md` §7.1 gives, or its declared
-/// sites are not the ones the shard has.
+/// `waived` is absent or not the shape `spec/verify.md` §7.1 gives, or its
+/// declared sites are not the ones the shard has.
 pub fn waived_findings(
     entry: &Value,
     accepted: impl FnOnce() -> Result<AcceptedSites, String>,
 ) -> Result<u64, String> {
     let rows = match entry.get("waived") {
-        None => return Ok(0),
+        None => return Err("no `waived`".to_owned()),
         Some(Value::Array(rows)) => rows,
         Some(_) => return Err("`waived` is not an array".to_owned()),
     };

@@ -2362,7 +2362,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     neither was due to run. A unit held unedited by a pin that resolved a
     prior refusal reports that refusal.
   - `verify_rejected`: `clang` accepts and `verify` rejects (with verify's
-    cause), or verify rejects an unedited unit (WP-562).
+    cause), or verify rejects an unedited unit (WP-562). When such a unit has
+    a `mismatch` with a finding that is not indeterminate, the run stops
+    after its totals: the unit reads no changed file.
   - `clang_rejected`: `verify` did not accept and `clang` rejects an image
     whose plan claimed completeness.
   - `unchanged`: unedited, with no refusal and a clean round-0 parse, and

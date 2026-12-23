@@ -21,6 +21,7 @@ use slip_exec::store::{Access, Object, Store};
 use slip_model::declared::Declared;
 use slip_model::json::Value;
 use slip_model::overlay::Overlay;
+use slip_model::verdict::VerdictKind;
 use slip_model::{Digest, Observer, Phase, Plan, RunRecord, Shard, Status};
 use slip_verify::run::{Header, MapShard, Report};
 
@@ -82,11 +83,26 @@ pub struct SurveySnapshot {
 impl SurveySnapshot {
     /// Captures existing `runs/*/map.0.*.run` and `shards/*/map.0/*.shard`
     /// paths under `store_dir`. Missing subdirectories yield an empty set.
-    pub fn capture(store_dir: &Path) -> Self {
-        Self {
-            pre_runs: list_runs_under(&store_dir.join("runs"), "map.0."),
-            pre_shards: list_shards_under(&store_dir.join("shards"), "map.0"),
+    ///
+    /// # Errors
+    ///
+    /// A directory that is there cannot be listed: the reuse counts would be
+    /// wrong.
+    pub fn capture(store_dir: &Path) -> Result<Self, String> {
+        let mut snapshot = Self::default();
+        for plan in list_dir(&store_dir.join("runs"))? {
+            let runs = list_dir(&plan)?;
+            snapshot
+                .pre_runs
+                .extend(runs.into_iter().filter(|p| has_name_parts(p, "map.0.", "run")));
         }
+        for plan in list_dir(&store_dir.join("shards"))? {
+            let shards = list_dir(&plan.join("map.0"))?;
+            snapshot
+                .pre_shards
+                .extend(shards.into_iter().filter(|p| has_name_parts(p, "", "shard")));
+        }
+        Ok(snapshot)
     }
 
     /// Counts how many `selected` observers reused their round-0 survey shard
@@ -106,30 +122,21 @@ impl SurveySnapshot {
         let plan_hex = plan_id.to_string();
         let runs_dir = store_dir.join("runs").join(&plan_hex);
         let mut recomputed_obs = BTreeSet::new();
-        if let Ok(entries) = fs::read_dir(&runs_dir) {
-            let mut paths: Vec<PathBuf> = entries
-                .filter_map(Result::ok)
-                .map(|e| e.path())
-                .filter(|p| has_name_parts(p, "map.0.", "run"))
-                .filter(|p| !self.pre_runs.contains(p))
-                .collect();
-            paths.sort();
-            for path in paths {
-                let bytes = fs::read(&path).map_err(|e| {
-                    format!("cannot read survey run record {}: {e}", path.display())
-                })?;
-                let record = RunRecord::from_bytes(&bytes)
-                    .map_err(|e| format!("invalid survey run record {}: {e}", path.display()))?;
-                if record.run.plan != plan_id
-                    || record.run.phase != Phase::Map
-                    || record.run.round != 0
-                {
-                    continue;
-                }
-                for job in &record.jobs {
-                    if selected.contains(&job.observer) {
-                        recomputed_obs.insert(job.observer);
-                    }
+        for path in list_dir(&runs_dir)? {
+            if !has_name_parts(&path, "map.0.", "run") || self.pre_runs.contains(&path) {
+                continue;
+            }
+            let bytes = fs::read(&path)
+                .map_err(|e| format!("cannot read survey run record {}: {e}", path.display()))?;
+            let record = RunRecord::from_bytes(&bytes)
+                .map_err(|e| format!("invalid survey run record {}: {e}", path.display()))?;
+            if record.run.plan != plan_id || record.run.phase != Phase::Map || record.run.round != 0
+            {
+                continue;
+            }
+            for job in &record.jobs {
+                if selected.contains(&job.observer) {
+                    recomputed_obs.insert(job.observer);
                 }
             }
         }
@@ -153,42 +160,17 @@ fn has_name_parts(path: &Path, prefix: &str, ext: &str) -> bool {
         && path.extension().and_then(|e| e.to_str()) == Some(ext)
 }
 
-fn list_runs_under(root: &Path, prefix: &str) -> BTreeSet<PathBuf> {
-    let mut out = BTreeSet::new();
-    let Ok(plans) = fs::read_dir(root) else {
-        return out;
+/// The entries of a directory in order, none where there is nothing. Any other
+/// failure is an error.
+fn list_dir(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let list = |entries: fs::ReadDir| entries.map(|e| e.map(|e| e.path())).collect();
+    let paths: std::io::Result<Vec<PathBuf>> = match fs::read_dir(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries.and_then(list),
     };
-    for plan_entry in plans.filter_map(Result::ok) {
-        let Ok(files) = fs::read_dir(plan_entry.path()) else {
-            continue;
-        };
-        for file_entry in files.filter_map(Result::ok) {
-            let path = file_entry.path();
-            if has_name_parts(&path, prefix, "run") {
-                out.insert(path);
-            }
-        }
-    }
-    out
-}
-
-fn list_shards_under(root: &Path, phase_round: &str) -> BTreeSet<PathBuf> {
-    let mut out = BTreeSet::new();
-    let Ok(plans) = fs::read_dir(root) else {
-        return out;
-    };
-    for plan_entry in plans.filter_map(Result::ok) {
-        let Ok(files) = fs::read_dir(plan_entry.path().join(phase_round)) else {
-            continue;
-        };
-        for file_entry in files.filter_map(Result::ok) {
-            let path = file_entry.path();
-            if path.extension().and_then(|e| e.to_str()) == Some("shard") {
-                out.insert(path);
-            }
-        }
-    }
-    out
+    let mut paths = paths.map_err(|e| format!("cannot list {}: {e}", dir.display()))?;
+    paths.sort();
+    Ok(paths)
 }
 
 /// Finds the tool's own last verify round number for the published `overlay_hex`
@@ -198,25 +180,42 @@ fn list_shards_under(root: &Path, phase_round: &str) -> BTreeSet<PathBuf> {
 ///    `overlay_hex`.
 ///
 /// Returns `None` if the driver produced no judge verify pass for this overlay.
-pub fn tool_judge_verify_round(rounds_raw: &Value, overlay_hex: &str) -> Option<u64> {
-    let last = rounds_raw.as_array()?.last()?;
-    if let Some(pub_gate) = last.get("publication")
-        && pub_gate.get("checked") == Some(&Value::Bool(true))
-        && let Some(round) = pub_gate.get("verify_round").and_then(Value::as_u64)
-    {
-        return Some(round);
-    }
-    if let Some(passes) = last.get("judge_passes").and_then(Value::as_array) {
-        for pass in passes.iter().rev() {
-            if pass.get("preview") == Some(&Value::Bool(false))
-                && pass.get("overlay").and_then(Value::as_str) == Some(overlay_hex)
-                && let Some(round) = pass.get("verify_round").and_then(Value::as_u64)
-            {
-                return Some(round);
-            }
+///
+/// # Errors
+///
+/// A record on the way lacks a member the driver always writes. The grades of
+/// another pass are not used in its place.
+pub fn tool_judge_verify_round(
+    rounds_raw: &Value,
+    overlay_hex: &str,
+) -> Result<Option<u64>, String> {
+    let Some(last) = rounds_raw.as_array().and_then(<[Value]>::last) else { return Ok(None) };
+    let lacks = |record: &str, what: &str| {
+        format!("--iteration: the migration summary's `{record}` has no {what}")
+    };
+    let round = |record: &str, v: &Value| {
+        v.get("verify_round")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| lacks(record, "count `verify_round`"))
+    };
+    if let Some(gate) = last.get("publication") {
+        let checked = gate.get("checked").and_then(Value::as_bool);
+        if checked.ok_or_else(|| lacks("publication", "boolean `checked`"))? {
+            return round("publication", gate).map(Some);
         }
     }
-    None
+    let Some(passes) = last.get("judge_passes") else { return Ok(None) };
+    let passes = passes.as_array().ok_or_else(|| lacks("judge_passes", "list of passes"))?;
+    for pass in passes.iter().rev() {
+        let preview = pass.get("preview").and_then(Value::as_bool);
+        let preview = preview.ok_or_else(|| lacks("judge_passes", "boolean `preview`"))?;
+        let overlay = pass.get("overlay").and_then(Value::as_str);
+        let overlay = overlay.ok_or_else(|| lacks("judge_passes", "text `overlay`"))?;
+        if !preview && overlay == overlay_hex {
+            return round("judge_passes", pass).map(Some);
+        }
+    }
+    Ok(None)
 }
 
 /// Reconstructs the JSON verify report of the tool's own judge verify pass at
@@ -224,7 +223,9 @@ pub fn tool_judge_verify_round(rounds_raw: &Value, overlay_hex: &str) -> Option<
 /// `slip verify` again.
 ///
 /// Fails closed if the run record, overlay, declared file, or required shards
-/// are absent or do not match `(plan_id, verify_round, ov_id)`.
+/// are absent or do not match `(plan_id, verify_round, ov_id)`. The error names
+/// the unit whose job or shard is lost. Only a job whose record names no shard
+/// leaves its unit `failed`, as in `slip verify`.
 pub fn read_tool_judge_report(
     store_dir: &Path,
     plan: &Plan,
@@ -282,15 +283,19 @@ pub fn read_tool_judge_report(
         let pos = *positions
             .get(&obs.id)
             .ok_or_else(|| format!("--iteration: observer {} missing from plan", obs.id))?;
-        let verify_shard =
-            read_verified_shard(&store, &plan_id, verify_round, obs.id, last_shards.get(&obs.id))?;
+        let verify_shard = last_shards
+            .get(&obs.id)
+            .ok_or_else(|| "the verify run record has no job of it".to_owned())
+            .and_then(|named| read_verified_shard(&store, &plan_id, verify_round, obs.id, *named))
+            .map_err(|why| lost_unit(obs, &why))?;
         reject_diagnosed_shard(obs, verify_shard.as_ref())?;
         let needs_map = report.has_residue_paths()
             || verify_shard.as_ref().is_some_and(|s| {
                 matches!(s.outcome.status, Status::Ok | Status::Diagnosed | Status::Rejected)
             });
         let (map, pre_shard) = if needs_map {
-            read_pre_map_shard(&store, &plan_id, obs.id, &mut report)?
+            read_pre_map_shard(&store, &plan_id, obs.id, verify_shard.as_ref(), &mut report)
+                .map_err(|why| lost_unit(obs, &why))?
         } else {
             (None, None)
         };
@@ -428,30 +433,34 @@ fn attach_harness_selection_fields(
     Ok(())
 }
 
+fn lost_unit(obs: &Observer, why: &str) -> String {
+    let main = String::from_utf8_lossy(&obs.main.path);
+    format!("--iteration: no tool judge verdict for {main} ({}): {why}", obs.id)
+}
+
+/// The verify shard the run record names, `None` when its job named none.
 fn read_verified_shard(
     store: &Store,
     plan_id: &Digest,
     verify_round: u64,
     observer: Digest,
-    expected: Option<&Option<Digest>>,
+    named: Option<Digest>,
 ) -> Result<Option<Shard>, String> {
-    let Some(expected_id) = expected.copied().flatten() else {
-        return Ok(None);
-    };
+    let Some(named) = named else { return Ok(None) };
     let bytes = store
         .read_shard(plan_id, Phase::Verify, verify_round, &observer)
-        .map_err(|e| format!("--iteration: cannot read verify shard: {e}"))?;
-    Ok(bytes.and_then(|b| match Shard::from_bytes_with_id(&b) {
-        Ok((s, id))
-            if id == expected_id
-                && s.observer == observer
-                && s.phase == Phase::Verify
-                && s.round == verify_round =>
-        {
-            Some(s)
-        }
-        _ => None,
-    }))
+        .map_err(|e| format!("cannot read its verify shard: {e}"))?
+        .ok_or("its verify shard is not in the store")?;
+    let (shard, id) = Shard::from_bytes_with_id(&bytes)
+        .map_err(|e| format!("its verify shard is invalid: {e}"))?;
+    if id != named
+        || shard.observer != observer
+        || shard.phase != Phase::Verify
+        || shard.round != verify_round
+    {
+        return Err("its verify shard is not the one the run record names".to_owned());
+    }
+    Ok(Some(shard))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -477,36 +486,20 @@ fn add_tool_judge_observer(
         return Ok(());
     };
     let ids = verify.and_then(|s| s.ownership.as_deref()).unwrap_or(&[]);
-    let mut bad_reason = None;
     for id in ids {
         if ownership_lists.contains_key(id) {
             continue;
         }
-        match store.read_blob(id) {
-            Ok(Some(bytes)) => match slip_model::ownership::OwnershipList::from_bytes(&bytes) {
-                Ok(list) => {
-                    ownership_lists.insert(*id, (list, u64::MAX, 0));
-                }
-                Err(e) => {
-                    if bad_reason.is_none() {
-                        bad_reason = Some(format!("ownership blob {id} is invalid: {e}"));
-                    }
-                }
-            },
-            Ok(None) => {
-                if bad_reason.is_none() {
-                    bad_reason = Some(format!("ownership blob {id} is missing from store"));
-                }
-            }
-            Err(e) => return Err(format!("--iteration: cannot read ownership blob {id}: {e}")),
-        }
-    }
-    if let Some(reason) = bad_reason {
-        if let Some(shard) = verify {
-            report.record_residue_inputs(&obs.id, shard);
-        }
-        report.add_failed_at(pos, &obs.id, &obs.main.path, reason);
-        return Ok(());
+        let list = store
+            .read_blob(id)
+            .map_err(|e| format!("cannot read ownership blob {id}: {e}"))
+            .and_then(|blob| blob.ok_or_else(|| format!("ownership blob {id} is not in the store")))
+            .and_then(|bytes| {
+                slip_model::ownership::OwnershipList::from_bytes(&bytes)
+                    .map_err(|e| format!("ownership blob {id} is invalid: {e}"))
+            })
+            .map_err(|why| lost_unit(obs, &why))?;
+        ownership_lists.insert(*id, (list, u64::MAX, 0));
     }
     add(report);
     if will_fold {
@@ -521,29 +514,39 @@ fn add_tool_judge_observer(
     Ok(())
 }
 
+/// The map shard the verdict was made against. It may be absent only when
+/// `verify` made no comparison.
 fn read_pre_map_shard(
     store: &Store,
     plan_id: &Digest,
     observer: Digest,
+    verify: Option<&Shard>,
     report: &mut Report,
 ) -> Result<(Option<MapShard>, Option<Shard>), String> {
+    let compared = verify
+        .and_then(|s| s.verdict.as_ref())
+        .filter(|v| v.kind != VerdictKind::Unverifiable)
+        .map(|v| v.pre);
     let bytes = store
         .read_shard(plan_id, Phase::Map, TOOL_JUDGE_PRE_ROUND, &observer)
-        .map_err(|e| format!("--iteration: cannot read pre-image map shard: {e}"))?;
-    Ok(match bytes {
-        None => (None, None),
-        Some(b) => match Shard::from_bytes_with_id(&b) {
-            Ok((s, id))
-                if s.observer == observer
-                    && s.phase == Phase::Map
-                    && s.round == TOOL_JUDGE_PRE_ROUND =>
-            {
-                report.record_residue_inputs(&observer, &s);
-                (Some(MapShard::Read { status: s.outcome.status, id }), Some(s))
-            }
-            _ => (Some(MapShard::Unusable), None),
-        },
-    })
+        .map_err(|e| format!("cannot read its pre-image map shard: {e}"))?;
+    let Some(bytes) = bytes else {
+        return match compared {
+            Some(_) => Err("its pre-image map shard is not in the store".to_owned()),
+            None => Ok((None, None)),
+        };
+    };
+    let (shard, id) = Shard::from_bytes_with_id(&bytes)
+        .map_err(|e| format!("its pre-image map shard is invalid: {e}"))?;
+    if compared.is_some_and(|pre| pre != id)
+        || shard.observer != observer
+        || shard.phase != Phase::Map
+        || shard.round != TOOL_JUDGE_PRE_ROUND
+    {
+        return Err("its pre-image map shard is not the one its verdict names".to_owned());
+    }
+    report.record_residue_inputs(&observer, &shard);
+    Ok((Some(MapShard::Read { status: shard.outcome.status, id }), Some(shard)))
 }
 
 fn latest_verify_run_record(

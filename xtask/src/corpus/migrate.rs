@@ -323,6 +323,11 @@ pub enum VerifyVerdict {
     /// skipped group that could hide owned content (`agreement.ownership_pending`,
     /// `spec/verify.md` §9.3).
     OwnershipPending,
+    /// The same over a `mismatch` with indeterminate findings only: neither
+    /// part shows a difference. `cause` is the mismatch's.
+    UndecidedPending {
+        cause: String,
+    },
     Indeterminate {
         cause: String,
     },
@@ -343,6 +348,20 @@ impl VerifyVerdict {
     fn is_residue(&self) -> bool {
         matches!(self, Self::UnverifiedResidue { .. })
     }
+
+    /// What the transcript says of an unedited unit with this verdict, and
+    /// why, unless verify accepts it.
+    fn not_accepted(&self) -> Option<(&'static str, &str)> {
+        match self {
+            Self::Accepted | Self::AcceptedByOutcome { .. } => None,
+            Self::Rejected { cause } => Some(("rejected", cause)),
+            Self::OwnershipPending => Some(("not checked", UNCHANGED_OWNERSHIP)),
+            Self::UndecidedPending { cause } | Self::Indeterminate { cause } => {
+                Some(("undecided", cause))
+            }
+            Self::UnverifiedResidue { .. } => Some(("unverified", "residue")),
+        }
+    }
 }
 
 /// Inputs to the pure per-TU classifier [`classify_unit`].
@@ -356,6 +375,22 @@ pub struct UnitEvidence<'a> {
     pub refusal_reasons: &'a [String],
     pub clang: Option<&'a ClangVerdict>,
     pub verify: Option<&'a VerifyVerdict>,
+}
+
+/// What pending ownership makes of a unit's verdict: a rejection where the
+/// judges are due, and otherwise what verify said of the unit's own comparison.
+fn pending_verdict(verify: &VerifyVerdict, needs_judges: bool) -> Option<VerifyVerdict> {
+    match verify {
+        VerifyVerdict::OwnershipPending | VerifyVerdict::UndecidedPending { .. }
+            if needs_judges =>
+        {
+            Some(VerifyVerdict::Rejected { cause: OWNERSHIP_PENDING.to_owned() })
+        }
+        VerifyVerdict::UndecidedPending { cause } => {
+            Some(VerifyVerdict::Indeterminate { cause: cause.clone() })
+        }
+        _ => None,
+    }
 }
 
 /// Classifies one selected TU into exactly one outcome (`spec/harness.md` §6.6).
@@ -380,11 +415,8 @@ pub fn classify_unit(ev: &UnitEvidence<'_>) -> (UnitOutcome, Option<String>) {
         _ => {}
     }
     let needs_judges = needs_judges(ev.edited, ev.round0_status);
-    let pending = VerifyVerdict::Rejected { cause: OWNERSHIP_PENDING.to_owned() };
-    let verify = match ev.verify {
-        Some(VerifyVerdict::OwnershipPending) if needs_judges => Some(&pending),
-        verify => verify,
-    };
+    let pending = ev.verify.and_then(|verify| pending_verdict(verify, needs_judges));
+    let verify = pending.as_ref().or(ev.verify);
     if ev.final_map_failed || ev.frozen || ev.round0_status != "ok" {
         if let Some(ClangVerdict::Rejected { detail }) = ev.clang {
             return (UnitOutcome::Broken, Some(format!("clang:{}", clang_detail(detail))));
@@ -447,7 +479,14 @@ pub fn classify_unit(ev: &UnitEvidence<'_>) -> (UnitOutcome, Option<String>) {
         (Some(ClangVerdict::Accepted), Some(VerifyVerdict::Indeterminate { cause })) => {
             (UnitOutcome::Indeterminate, Some(cause.clone()))
         }
-        (_, Some(VerifyVerdict::UnverifiedResidue { .. } | VerifyVerdict::OwnershipPending)) => {
+        (
+            _,
+            Some(
+                VerifyVerdict::UnverifiedResidue { .. }
+                | VerifyVerdict::OwnershipPending
+                | VerifyVerdict::UndecidedPending { .. },
+            ),
+        ) => {
             unreachable!("classified or replaced first")
         }
     }
@@ -1247,8 +1286,11 @@ fn execute_run(
     let decl_path = work_dir.join("declared.decl");
     let summary_path = work_dir.join("summary.json");
     let verify_report_path = work_dir.join("verify-report.json");
-    let survey_snapshot =
-        opts.reuse_store.is_some().then(|| SurveySnapshot::capture(migrate_store_dir));
+    let survey_snapshot = opts
+        .reuse_store
+        .is_some()
+        .then(|| SurveySnapshot::capture(migrate_store_dir))
+        .transpose()?;
 
     // ----- Step 1: run hidden harness-only `slip migrate run` (SLIP_HARNESS=1)
     let mut m_args: Vec<OsString> = vec![
@@ -1446,6 +1488,9 @@ fn execute_run(
             .to_owned()
             .into());
     }
+    if selected.is_empty() {
+        return Err("the run selects no unit, so it proves nothing".to_owned().into());
+    }
     if !summary.residue.observers.is_subset(&selected) {
         return Err("migration summary residue observers are outside the plan selection"
             .to_owned()
@@ -1580,6 +1625,7 @@ fn execute_run(
     let mut verify_verdicts: BTreeMap<String, VerifyVerdict> = BTreeMap::new();
     // Whether verify was asked about every unit, not only the judged ones.
     let mut asked_all = false;
+    let mut direct: BTreeMap<String, String> = BTreeMap::new();
     let mut verify_rss = RssPeaks::default();
     let mut kept: Option<KeptCounts> = None;
     let mut verify_cause_totals: Option<VerifyCauses> = None;
@@ -1595,6 +1641,7 @@ fn execute_run(
                 .ok_or_else(|| format!("invalid overlay digest: {ov_hex}"))?;
             let Some(verify_round) =
                 iteration::tool_judge_verify_round(&summary.rounds_raw, ov_hex)
+                    .map_err(ExecuteFailure::UnlistedFiles)?
             else {
                 return Err(ExecuteFailure::UnlistedFiles(
                     "--iteration: the migration driver produced no tool judge verify results for \
@@ -1604,35 +1651,38 @@ fn execute_run(
             };
             let selected_obs: Vec<&Observer> = selected_observers(&plan, &opts.only).collect();
             let all_units: Vec<&SummaryUnit> = summary.units.iter().collect();
-            let report = iteration::read_tool_judge_report(
-                migrate_store_dir,
-                &plan,
-                plan_id,
-                ov_id,
-                &decl_path,
-                verify_round,
-                &selected_obs,
-            )
-            .map_err(ExecuteFailure::UnlistedFiles)?;
-            let (_, run) = iteration::tool_judge_run(migrate_store_dir, plan_id, verify_round)
-                .map_err(ExecuteFailure::UnlistedFiles)?;
-            let shards = VerifyShards {
-                store: migrate_store_dir,
-                plan: plan_id,
-                round: verify_round,
-                last: accepted_sites::last_shards(&run),
+            let grade = || -> Result<_, String> {
+                let report = iteration::read_tool_judge_report(
+                    migrate_store_dir,
+                    &plan,
+                    plan_id,
+                    ov_id,
+                    &decl_path,
+                    verify_round,
+                    &selected_obs,
+                )?;
+                let (_, run) = iteration::tool_judge_run(migrate_store_dir, plan_id, verify_round)?;
+                let shards = VerifyShards {
+                    store: migrate_store_dir,
+                    plan: plan_id,
+                    round: verify_round,
+                    last: accepted_sites::last_shards(&run),
+                };
+                let verdicts = parse_verify_verdicts(
+                    &report,
+                    &all_units,
+                    plan_id,
+                    verify_round,
+                    ov_id,
+                    &|observer| shards.accepted_sites(observer),
+                )?;
+                Ok((report, verdicts))
             };
-            let verdicts = parse_verify_verdicts(
-                &report,
-                &all_units,
-                plan_id,
-                verify_round,
-                ov_id,
-                &|observer| shards.accepted_sites(observer),
-            )
-            .inspect_err(|_| say(out, &no_verdict_line(&all_units)))
-            .map_err(ExecuteFailure::UnlistedFiles)?;
+            let (report, verdicts) = grade()
+                .inspect_err(|_| say(out, &no_verdict_line(&all_units)))
+                .map_err(ExecuteFailure::UnlistedFiles)?;
             verify_verdicts = verdicts;
+            direct = direct_mismatches(&report)?;
             asked_all = true;
             kept = Some(asked::kept_counts(&report)?);
             verify_cause_totals = Some(verify_causes(&report)?);
@@ -1731,7 +1781,7 @@ fn execute_run(
         .rss;
 
         // Copy overlay + post-image blobs from migrate-store into verify-store.
-        copy_overlay_between_stores(migrate_store_dir, &verify_store_dir, ov_id)?;
+        let overlay = copy_overlay_between_stores(migrate_store_dir, &verify_store_dir, ov_id)?;
 
         // Run `slip verify --declared <decl> --overlay <ov_id> --report <rep.json>`.
         let verify_selection = work_dir.join("verify-observers");
@@ -1746,7 +1796,7 @@ fn execute_run(
             verify_units.iter().map(|unit| obs_by_id[&unit.observer].id).collect();
         let decl_bytes =
             fs::read(&decl_path).map_err(|error| format!("cannot read migration DECL: {error}"))?;
-        let (_, decl_id) = Declared::from_bytes_with_id(&decl_bytes)
+        let (declared, decl_id) = Declared::from_bytes_with_id(&decl_bytes)
             .map_err(|error| format!("invalid migration DECL: {error}"))?;
         let mut v_args: Vec<OsString> = vec![
             "verify".into(),
@@ -1808,6 +1858,7 @@ fn execute_run(
                     .map_err(|error| format!("cannot read slip verify report: {error}"))?;
                 let report = json::parse(&report_bytes)
                     .map_err(|e| format!("malformed slip verify report: {e}"))?;
+                check_report_scope(&report, &overlay, &declared)?;
                 let verdicts = parse_verify_verdicts(
                     &report,
                     &verify_units,
@@ -1830,6 +1881,7 @@ fn execute_run(
             let (report, verdicts) =
                 grade().inspect_err(|_| say(out, &no_verdict_line(&verify_units)))?;
             verify_verdicts = verdicts;
+            direct = direct_mismatches(&report)?;
             if verify_round == 1
                 && has_judge_sites
                 && plan.closed_world
@@ -1887,6 +1939,9 @@ fn execute_run(
     let summary_residue = VerifyVerdict::UnverifiedResidue { independent: None };
     // The report withholds every acceptance when the run as a whole failed.
     let withheld = VerifyVerdict::Indeterminate { cause: "verify_report".to_owned() };
+    // The unedited units that verify did not accept, those it rejects by a
+    // finding of its own first (WP-562).
+    let mut unaccepted: Vec<(bool, String)> = Vec::new();
     for u in &summary.units {
         let verify = verify_verdicts.get(&u.observer).or_else(|| {
             if summary.residue.observers.contains(&u.observer) {
@@ -1913,6 +1968,7 @@ fn execute_run(
                     VerifyVerdict::Accepted
                         | VerifyVerdict::Rejected { .. }
                         | VerifyVerdict::OwnershipPending
+                        | VerifyVerdict::UndecidedPending { .. }
                 )
             )
         {
@@ -1941,12 +1997,16 @@ fn execute_run(
             }
         }
         let cause = cause.map(|c| strip_prefixes(&c, &prefixes));
-        unit_results.push(UnitResult {
-            observer: u.observer.clone(),
-            main: strip_prefixes(&u.main_path, &prefixes),
-            outcome,
-            cause,
-        });
+        let main = strip_prefixes(&u.main_path, &prefixes);
+        if !u.edited
+            && let Some((grade, why)) = ev.verify.and_then(VerifyVerdict::not_accepted)
+        {
+            let stops = direct.get(&u.observer);
+            let why = strip_prefixes(stops.map_or(why, String::as_str), &prefixes);
+            let row = format!("{main}: {grade} ({why}), counted as {}", outcome.name());
+            unaccepted.push((stops.is_none(), row));
+        }
+        unit_results.push(UnitResult { observer: u.observer.clone(), main, outcome, cause });
     }
     unit_results.sort_by(|a, b| a.main.cmp(&b.main).then_with(|| a.observer.cmp(&b.observer)));
 
@@ -1974,6 +2034,14 @@ fn execute_run(
     for u in unit_results.iter().filter(|u| u.outcome == UnitOutcome::Broken).take(20) {
         let detail = u.cause.as_deref().unwrap_or("");
         say(out, &format!("  BROKEN {}: {detail}", u.main));
+    }
+    unaccepted.sort();
+    if !unaccepted.is_empty() {
+        let n = unaccepted.len();
+        say(out, &format!("NOT ACCEPTED: verify does not accept {n} unit(s) that are not edited:"));
+    }
+    for (_, row) in &unaccepted {
+        say(out, &format!("  NOT ACCEPTED {row}"));
     }
     let assumptions_status = assumptions_status_text(summary.assumptions.as_ref());
     let mut outcomes_line = format!(
@@ -2017,6 +2085,17 @@ fn execute_run(
         );
     }
     say(out, &outcomes_line);
+    let stops: Vec<_> =
+        unaccepted.iter().filter(|(open, _)| !open).map(|(_, row)| row.as_str()).collect();
+    if !stops.is_empty() {
+        return Err(format!(
+            "verify rejects {} unit(s) that read no changed file, so the set of affected units \
+             or verify is wrong: {}",
+            stops.len(),
+            stops.join("; ")
+        )
+        .into());
+    }
     if let Some(rows) =
         summary.assumptions.as_ref().and_then(|a| a.get("excluded")).and_then(members)
     {
@@ -2953,7 +3032,7 @@ fn copy_overlay_between_stores(
     src_dir: &Path,
     dst_dir: &Path,
     ov_id: Digest,
-) -> Result<(), String> {
+) -> Result<Overlay, String> {
     let src = Store::open(src_dir, Access::Shared)
         .map_err(|e| format!("cannot open {}: {e}", src_dir.display()))?;
     let ov_bytes = src
@@ -2976,7 +3055,7 @@ fn copy_overlay_between_stores(
     }
     dst.publish_object(Object::Overlay, &ov_bytes)
         .map_err(|e| format!("cannot publish overlay {ov_id}: {e}"))?;
-    Ok(())
+    Ok(overlay)
 }
 
 fn verify_status(report: &Value) -> Option<i32> {
@@ -3295,9 +3374,15 @@ fn parse_report_outcomes(
     let by_outcome = parse_by_outcome(report, counts, units, &accepting_ids, &residue, accepted)?;
     let mut verdicts = BTreeMap::new();
     let mut has_rejection = false;
+    // The mismatches with indeterminate findings only.
+    let mut undecided = BTreeSet::new();
     units.rows("not_verified", row_field(report, "not_verified")?, |observer, item| {
-        let (verdict, rejects_run) = parse_not_verified(item, by_outcome.contains(observer))?;
+        let waived = by_outcome.contains(observer);
+        let (verdict, rejects_run) = parse_not_verified(item, waived)?;
         has_rejection |= rejects_run;
+        if rejects_run && !waived && matches!(verdict, VerifyVerdict::Indeterminate { .. }) {
+            undecided.insert(observer);
+        }
         ensure(units.has(observer), || "it was not selected".to_owned())?;
         ensure(!accepting_ids.contains(observer), || {
             "it is also in `accepting_observers`".to_owned()
@@ -3328,32 +3413,7 @@ fn parse_report_outcomes(
         });
     }
 
-    if let Some(agreement) = get_field(report, "agreement") {
-        ensure(matches!(agreement, Value::Object(_)), || {
-            "`agreement` is not an object".to_owned()
-        })?;
-        for name in ["stale", OWNERSHIP_PENDING] {
-            let Some(entries) = get_field(agreement, name) else { continue };
-            units.rows(&format!("agreement.{name}"), entries, |observer, _| {
-                ensure(units.has(observer), || "it was not selected".to_owned())?;
-                has_rejection = true;
-                let prior = verdicts.get(observer);
-                if !prior.is_some_and(VerifyVerdict::is_residue) {
-                    let verdict = if name == OWNERSHIP_PENDING
-                        && prior.is_none()
-                        && ownership_is_settled(report, counts)
-                    {
-                        VerifyVerdict::OwnershipPending
-                    } else {
-                        VerifyVerdict::Rejected { cause: name.to_owned() }
-                    };
-                    verdicts.insert(observer.to_owned(), verdict);
-                }
-                Ok(())
-            })?;
-        }
-    }
-
+    has_rejection |= apply_agreement(report, counts, units, &undecided, &mut verdicts)?;
     check_run_verdict(status, &verdicts, has_rejection, *run_wide_failure, units)?;
     let residue_incomplete = residue_only_incomplete(&verdicts);
     if let Some(rows) = get_field(report, "migration_verdicts") {
@@ -3376,6 +3436,45 @@ fn parse_report_outcomes(
         }
     }
     Ok(verdicts)
+}
+
+/// Applies the units that `agreement` names: a stale one is rejected, and one
+/// with pending ownership when its own comparison does not stand. `undecided`
+/// has the mismatches with indeterminate findings only. Returns whether it
+/// names any unit.
+fn apply_agreement(
+    report: &Value,
+    counts: &Value,
+    units: &Units<'_>,
+    undecided: &BTreeSet<&str>,
+    verdicts: &mut BTreeMap<String, VerifyVerdict>,
+) -> Result<bool, String> {
+    let Some(agreement) = get_field(report, "agreement") else { return Ok(false) };
+    ensure(matches!(agreement, Value::Object(_)), || "`agreement` is not an object".to_owned())?;
+    // The writer leaves out `ownership_pending`, not `stale`, when empty.
+    row_list(agreement, "stale").map_err(|why| format!("`agreement`: {why}"))?;
+    let mut named = false;
+    for name in ["stale", OWNERSHIP_PENDING] {
+        let Some(entries) = get_field(agreement, name) else { continue };
+        let settled = name == OWNERSHIP_PENDING && ownership_is_settled(report, counts);
+        units.rows(&format!("agreement.{name}"), entries, |observer, _| {
+            ensure(units.has(observer), || "it was not selected".to_owned())?;
+            named = true;
+            let verdict = match verdicts.get(observer) {
+                Some(prior) if prior.is_residue() => return Ok(()),
+                None if settled => VerifyVerdict::OwnershipPending,
+                Some(VerifyVerdict::Indeterminate { cause })
+                    if settled && undecided.contains(observer) =>
+                {
+                    VerifyVerdict::UndecidedPending { cause: cause.clone() }
+                }
+                _ => VerifyVerdict::Rejected { cause: name.to_owned() },
+            };
+            verdicts.insert(observer.to_owned(), verdict);
+            Ok(())
+        })?;
+    }
+    Ok(named)
 }
 
 /// Whether the run's ownership fold has no finding of its own: a conflict, an
@@ -3512,6 +3611,13 @@ fn migration_verdict(
                 VerifyVerdict::Rejected { cause: OWNERSHIP_PENDING.to_owned() }
             }
         }
+        ("unverified", Some(v @ VerifyVerdict::UndecidedPending { .. })) if explained => {
+            if reasons.iter().all(|r| matches!(*r, "mismatch" | "ownership")) {
+                v
+            } else {
+                VerifyVerdict::Rejected { cause: OWNERSHIP_PENDING.to_owned() }
+            }
+        }
         ("unverified", _) if explained => {
             let cause = reasons.join(",");
             if reasons.contains(&"site_refuted") {
@@ -3582,6 +3688,54 @@ fn pattern_residue<'a>(
         ensure(residue.insert(observer, sites).is_none(), || "it is listed twice".to_owned())
     })?;
     Ok(residue)
+}
+
+/// The members `slip verify` writes for this overlay and declaration. Without
+/// them the units would be graded by the lists alone.
+fn check_report_scope(
+    report: &Value,
+    overlay: &Overlay,
+    declared: &Declared,
+) -> Result<(), String> {
+    for (due, member, what) in [
+        (
+            !overlay.spelling_roles.is_empty(),
+            "migration_verdicts",
+            "the overlay has spelling roles",
+        ),
+        (!declared.rules().is_empty(), "agreement", "the declaration has rules"),
+    ] {
+        ensure(!due || get_field(report, member).is_some(), || {
+            format!("slip verify report has no `{member}` and {what}")
+        })?;
+    }
+    Ok(())
+}
+
+/// The observers with a finding that nothing waives and that verify could
+/// decide, with verify's words for it. Only a `mismatch` has findings, also
+/// one under residue. In a unit that reads no changed file such a row stops
+/// the run (WP-562). `report` has been read by [`parse_verify_verdicts`].
+fn direct_mismatches(report: &Value) -> Result<BTreeMap<String, String>, String> {
+    let waived: BTreeSet<_> = match get_field(report, "verified_by_outcome") {
+        Some(_) => row_list(report, "verified_by_outcome")?
+            .iter()
+            .map(|row| row_str(row, "observer"))
+            .collect::<Result<_, _>>()?,
+        None => BTreeSet::new(),
+    };
+    let mut direct = BTreeMap::new();
+    for row in row_list(report, "not_verified")? {
+        let observer = row_str(row, "observer")?;
+        let message = row_str(get_field(row, "independent").unwrap_or(row), "message")?;
+        let (findings, undecided) = (row_u64(row, "findings")?, row_u64(row, "indeterminate")?);
+        if !waived.contains(observer) && findings != undecided {
+            let why = if message.is_empty() { "mismatch" } else { message };
+            let text = format!("{why}; {findings} finding(s), {undecided} indeterminate");
+            direct.insert(observer.to_owned(), text);
+        }
+    }
+    Ok(direct)
 }
 
 /// Every finding of a waived mismatch has one source: it is indeterminate,
@@ -3678,21 +3832,20 @@ fn parse_by_outcome<'a>(
                 ensure(
                     accepting.contains(observer)
                         && get_field(entry, "nominations").is_none()
-                        && declared == 0,
+                        && row_list(entry, "waived")?.is_empty(),
                     || "a waiver of pattern sites alone has other evidence".to_owned(),
                 )?;
             } else {
                 let item =
                     mismatches.get(observer).ok_or("`not_verified` has no mismatch of it")?;
                 check_waived_findings(entry, item, declared)?;
+                accepted_sites::check_covered(entry)?;
             }
             ensure(tier.insert(observer), || "it is listed twice".to_owned())
         })?;
     }
-    let claimed = match get_field(counts, "verified_by_outcome") {
-        Some(_) => row_u64(counts, "verified_by_outcome")?,
-        None => 0,
-    };
+    let claimed =
+        row_u64(counts, "verified_by_outcome").map_err(|why| format!("`observers`: {why}"))?;
     ensure(claimed == tier.len() as u64, || {
         format!(
             "`observers.verified_by_outcome` is {claimed} and `verified_by_outcome` has {}",
@@ -4223,14 +4376,9 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
     let pins = PinRecord::parse(v, members(&rounds_raw).unwrap_or(&[]))?;
     let certified_sites = final_certificate_count(&rounds_raw)?;
     let s8_units = members(&rounds_raw)
-        .and_then(|rounds| rounds.last())
-        .filter(|round| get_field(round, "s8_units").is_some())
+        .and_then(<[Value]>::last)
         .map_or(Ok(0), |round| summary_number(round, "s8_units"))?;
-    let frozen_observers = if get_field(v, "frozen_observers").is_some() {
-        summary_records(v, "frozen_observers")?
-    } else {
-        Value::Array(Vec::new())
-    };
+    let frozen_observers = summary_records(v, "frozen_observers")?;
     let phases = required(
         get_field(v, "phases").filter(|value| matches!(value, Value::Object(_))),
         "phases",
@@ -4278,11 +4426,16 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
     })
 }
 
+/// The driver writes both counts with the other fields of a judged round and
+/// neither for a round without a judge.
 fn final_certificate_count(rounds: &Value) -> Result<u64, String> {
-    let Some(round) = members(rounds).and_then(|rounds| rounds.last()) else { return Ok(0) };
-    ["m4.rq.cert.plan", "m4.rq.cert.post"].into_iter().try_fold(0u64, |sum, field| {
-        let count = get_field(round, field).map_or(Ok(0), |_| summary_number(round, field))?;
-        sum.checked_add(count)
+    let Some(round) = members(rounds).and_then(<[Value]>::last) else { return Ok(0) };
+    let fields = ["m4.rq.cert.plan", "m4.rq.cert.post"];
+    if !fields.iter().chain(&["judge_passes"]).any(|f| get_field(round, f).is_some()) {
+        return Ok(0);
+    }
+    fields.into_iter().try_fold(0u64, |sum, field| {
+        sum.checked_add(summary_number(round, field)?)
             .ok_or_else(|| "migration summary certificate count exceeds u64".to_owned())
     })
 }
@@ -4707,6 +4860,28 @@ fn say(out: &mut dyn Write, line: &str) {
 #[cfg(test)]
 mod store_lock_tests {
     use super::*;
+
+    // §6.6: the line of a refused report names 20 units and counts the others.
+    #[test]
+    fn s6_6_a_refused_report_names_20_units_and_counts_the_others() {
+        let unit = |n: usize| SummaryUnit {
+            observer: n.to_string(),
+            frozen: false,
+            main_path: format!("{n}.cpp"),
+            round0_status: "ok".to_owned(),
+            edited: true,
+            final_map_failed: false,
+            refusal_reasons: Vec::new(),
+            final_refusal_reasons: Vec::new(),
+            round_evidence: Value::Null,
+            survey_digest_indeterminate: Value::Null,
+        };
+        let units: Vec<_> = (1..=23).map(unit).collect();
+        let line = |n: usize| no_verdict_line(&units[..n].iter().collect::<Vec<_>>());
+        assert!(line(20).ends_with(", 20.cpp"), "{}", line(20));
+        assert!(line(23).contains("no verdict for 23 unit(s): 1.cpp, "), "{}", line(23));
+        assert!(line(23).ends_with(", 20.cpp and 3 more"), "{}", line(23));
+    }
 
     // §6.6: a run's tag is unique beyond its process id, which is reused.
     #[test]

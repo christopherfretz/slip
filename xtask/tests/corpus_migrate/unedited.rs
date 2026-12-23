@@ -14,6 +14,11 @@ struct Staged {
 }
 
 impl Staged {
+    fn of((run, transcript, result): Ran) -> Self {
+        let passed = run.unwrap_or_else(|e| panic!("{e:?}\n{transcript}"));
+        Self { passed, transcript, result: result.unwrap() }
+    }
+
     fn outcome(&self, main: &str) -> (&str, Option<&str>) {
         let row = row_named(&self.result, "main", main);
         (get_str(row, "outcome").unwrap(), get_str(row, "cause"))
@@ -45,13 +50,16 @@ fn get_str<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
 /// the tool missed looks like. `slip`, clang and verify are the real ones; the
 /// build tools are stand-ins that always succeed.
 fn staged(tag: &str, file: &str, late: &str) -> Staged {
-    let run = target_run(tag, file, late, false);
+    let run = Staged::of(target_run(tag, file, late, false));
     assert!(run.transcript.contains("closed_world=true"), "{}", run.transcript);
     assert!(run.transcript.contains("build=ok link=ok"), "{}", run.transcript);
     run
 }
 
-fn target_run(tag: &str, file: &str, late: &str, iteration: bool) -> Staged {
+/// What the command returns, its transcript and the target's result file.
+type Ran = (Result<bool, Failure>, String, Option<Value>);
+
+fn target_run(tag: &str, file: &str, late: &str, iteration: bool) -> Ran {
     let fx = Fixture::new(tag);
     let root = fx.root.join("corpora");
     let layout = Layout::new(&root, "llvm");
@@ -145,13 +153,12 @@ fn target_run(tag: &str, file: &str, late: &str, iteration: bool) -> Staged {
     let mut out = Vec::new();
     let run = targets::run(&fx.root, &opts, &env, &mut out);
     let transcript = String::from_utf8(out).unwrap();
-    let passed = run.unwrap_or_else(|e| panic!("{e:?}\n{transcript}"));
     let mut result = targets::result_path(&fx.root, "full");
     if iteration {
         result = xtask::corpus::iteration::iteration_result_path(&result);
     }
-    let result = read_json(&result);
-    Staged { passed, transcript, result }
+    let result = result.exists().then(|| read_json(&result));
+    (run, transcript, result)
 }
 
 /// `b.cpp` is not edited and `h.h` under it is: after the move, its call binds
@@ -179,21 +186,23 @@ fn a_run_that_verify_accepts_is_met() {
     run.met(true);
 }
 
-/// `c.cpp` reads no edited file and has the name `legacy::f` moves to.
+/// `c.cpp` reads no edited file and has the name `legacy::f` moves to. The
+/// tool took it for unaffected, so its counts are not to be trusted: the run
+/// stops, with the unit's row and the totals printed first.
 #[test]
-fn a_rejected_unit_that_reads_no_edited_file_is_verify_rejected() {
-    let run = staged(
-        "unedited-taken-name",
-        "c.cpp",
-        "namespace acme { inline int f(int x) { return x * 2; } }\nint c() { return acme::f(1); }\n",
-    );
-    assert_eq!(run.outcome("a.cpp"), ("verified", None));
-    assert_eq!(run.outcome("b.cpp"), ("verified", None));
-    assert_eq!(run.outcome("c.cpp"), ("verify_rejected", Some("mismatch")));
-    run.total("verify_rejected", 1);
-    run.total("unchanged", 0);
-    run.total("wrong", 0);
-    run.met(false);
+fn a_rejected_unit_that_reads_no_edited_file_stops_the_run() {
+    let late = "namespace acme { inline int f(int x) { return x * 2; } }\n\
+                int c() { return acme::f(1); }\n";
+    let (run, transcript, result) = target_run("unedited-taken-name", "c.cpp", late, false);
+    let Err(Failure::Error(error)) = run else { panic!("{run:?}\n{transcript}") };
+    assert!(error.contains("rejects 1 unit(s) that read no changed file"), "{error}");
+    assert!(error.contains("c.cpp: rejected (mismatch; "), "{error}");
+    let row = transcript.find("\n  NOT ACCEPTED c.cpp: rejected (mismatch; ");
+    let totals = transcript.find(" verified=2 ");
+    assert!(row.is_some() && row < totals, "{transcript}");
+    assert!(transcript.contains(" verify_rejected=1 "), "{transcript}");
+    assert_eq!(transcript.matches("  NOT ACCEPTED ").count(), 1, "{transcript}");
+    assert_eq!(result, None, "a stopped run has no result");
 }
 
 /// Verify cannot parse `c.cpp`. The closed world needs every unit, so its
@@ -227,6 +236,7 @@ fn an_unedited_unit_is_indeterminate_when_verify_withholds_its_acceptance() {
 #[test]
 fn an_iteration_run_counts_an_accepted_unedited_unit_as_unchanged() {
     let run = target_run("unedited-iteration", "c.cpp", "int c() { return 3; }\n", true);
+    let run = Staged::of(run);
     assert_eq!(run.outcome("a.cpp"), ("verified", None));
     assert_eq!(run.outcome("c.cpp"), ("unchanged", None));
     run.total("unchanged", 1);
@@ -263,8 +273,16 @@ fn a_run_states_the_unchanged_units_that_verify_could_not_check() {
         ("findings", Value::Int(2)),
         ("indeterminate", Value::Int(2)),
     ])]);
-    *edit_field(&mut report, "verified_by_outcome") =
-        Value::Array(vec![object(&[("observer", by_outcome.clone()), ("keys", Value::Int(2))])]);
+    *edit_field(&mut report, "verified_by_outcome") = Value::Array(vec![object(&[
+        ("observer", by_outcome.clone()),
+        ("keys", Value::Int(2)),
+        ("waived", waived_entries(&[UNACCOUNTED], 2)),
+    ])]);
+    // Two of its findings are no longer indeterminate, and a cleared pair
+    // waives them: not a rejection that stops the run.
+    let Value::Array(rows) = edit_field(&mut report, "not_verified") else { unreachable!() };
+    *edit_field(&mut rows[0], "findings") = Value::Int(4);
+    add_pair(&mut report, vec![directive(1, 2, 17)]);
     settle_ownership(&mut report, pending.clone(), 0, 0, 6);
     let units = get_field(&report, "selected_observers").unwrap().as_array().unwrap();
     let scoped = units.iter().map(|id| {
@@ -298,6 +316,14 @@ fn a_run_states_the_unchanged_units_that_verify_could_not_check() {
         transcript.contains(" unchanged=4 unchanged_ownership=1 unchanged_not_checked=0 "),
         "{transcript}"
     );
+    let rows: Vec<_> = transcript.lines().filter(|l| l.contains("NOT ACCEPTED")).collect();
+    assert_eq!(
+        rows,
+        [
+            "NOT ACCEPTED: verify does not accept 1 unit(s) that are not edited:",
+            "  NOT ACCEPTED clang_rejected_tu.cpp: not checked (ownership), counted as unchanged",
+        ]
+    );
 }
 
 fn unedited(verify: Option<&VerifyVerdict>) -> UnitEvidence<'_> {
@@ -320,10 +346,12 @@ fn an_unedited_unit_takes_the_verdict_of_verify() {
     let by_outcome = VerifyVerdict::AcceptedByOutcome { cause: cause() };
     let indeterminate = VerifyVerdict::Indeterminate { cause: cause() };
     let pending = VerifyVerdict::OwnershipPending;
+    let both = VerifyVerdict::UndecidedPending { cause: cause() };
     let accepted = VerifyVerdict::Accepted;
     for (verify, outcome, why) in [
         (Some(&rejected), UnitOutcome::VerifyRejected, Some("why")),
         (Some(&indeterminate), UnitOutcome::Indeterminate, Some("why")),
+        (Some(&both), UnitOutcome::Indeterminate, Some("why")),
         (Some(&by_outcome), UnitOutcome::Unchanged, None),
         (Some(&accepted), UnitOutcome::Unchanged, None),
         (Some(&pending), UnitOutcome::Unchanged, Some("ownership")),
@@ -348,19 +376,21 @@ fn an_unedited_unit_takes_the_verdict_of_verify() {
     assert_eq!(classify_unit(&frozen), (UnitOutcome::Broken, Some("verify:why".to_owned())));
 
     // An edited unit with pending ownership is not accepted.
-    let edited = UnitEvidence {
-        edited: true,
-        clang: Some(&ClangVerdict::Accepted),
-        ..unedited(Some(&pending))
-    };
-    let cause = Some("ownership_pending".to_owned());
-    assert_eq!(classify_unit(&edited), (UnitOutcome::VerifyRejected, cause));
+    for verify in [&pending, &both] {
+        let edited = UnitEvidence {
+            edited: true,
+            clang: Some(&ClangVerdict::Accepted),
+            ..unedited(Some(verify))
+        };
+        let cause = Some("ownership_pending".to_owned());
+        assert_eq!(classify_unit(&edited), (UnitOutcome::VerifyRejected, cause));
+    }
 }
 
 /// Names `observer` for a skipped group that could hide owned content, in a
 /// run whose ownership fold has `conflicts`, `unkeyable` entries and `folded`
 /// observers.
-fn settle_ownership(
+pub(super) fn settle_ownership(
     report: &mut Value,
     observer: Value,
     conflicts: i128,
@@ -369,7 +399,10 @@ fn settle_ownership(
 ) {
     let total = |n| object(&[("total", Value::Int(n)), ("listed", Value::Array(Vec::new()))]);
     let row = object(&[("observer", observer)]);
-    *edit_field(report, "agreement") = object(&[("ownership_pending", Value::Array(vec![row]))]);
+    *edit_field(report, "agreement") = object(&[
+        ("stale", Value::Array(Vec::new())),
+        ("ownership_pending", Value::Array(vec![row])),
+    ]);
     *edit_field(report, "ownership") = object(&[
         ("observers", Value::Int(folded)),
         ("conflicts", total(conflicts)),
@@ -418,14 +451,39 @@ fn pending_ownership_is_told_apart_from_an_ownership_conflict() {
     scope(&mut report, &["ownership", "site_blinded"]);
     assert_eq!(verdict_of_a(&report), rejected, "a second reason");
 
-    // The unit's own comparison is not clean.
-    let mut report = nomination_report(1, 1);
-    let clean = pending_report(0, 0, 1);
-    for field in ["agreement", "ownership", "migration_verdicts"] {
-        *edit_field(&mut report, field) = get_field(&clean, field).unwrap().clone();
-    }
-    *edit_field(edit_field(&mut report, "observers"), "mismatch") = Value::Int(1);
-    assert_eq!(verdict_of_a(&report), rejected, "a mismatch");
+    // The unit's own comparison is not clean, and all its findings are waived.
+    let over = |mut report: Value, pending: &Value| {
+        for field in ["agreement", "ownership", "migration_verdicts"] {
+            *edit_field(&mut report, field) = get_field(pending, field).unwrap().clone();
+        }
+        *edit_field(edit_field(&mut report, "observers"), "mismatch") = Value::Int(1);
+        report
+    };
+    let report = over(nomination_report(1, 1), &pending_report(0, 0, 1));
+    assert_eq!(verdict_of_a(&report), rejected, "a waived mismatch");
+
+    // Nothing waives them. The row shows no difference when verify could
+    // decide none of the findings.
+    let mismatch = |findings, indeterminate, pending: &Value| {
+        let mut report = nomination_report(findings, indeterminate);
+        *edit_field(&mut report, "verified_by_outcome") = Value::Array(Vec::new());
+        *edit_field(edit_field(&mut report, "observers"), "verified_by_outcome") = Value::Int(0);
+        over(report, pending)
+    };
+    let settled = |reasons: &[&str]| {
+        let mut report = pending_report(0, 0, 1);
+        scope(&mut report, reasons);
+        report
+    };
+    let both = settled(&["mismatch", "ownership"]);
+    let undecided = VerifyVerdict::UndecidedPending { cause: "mismatch:nomination".to_owned() };
+    assert_eq!(verdict_of_a(&mismatch(2, 2, &both)), undecided);
+    assert_eq!(verdict_of_a(&mismatch(2, 1, &both)), rejected, "a decided finding");
+    let other = settled(&["mismatch", "ownership", "site_blinded"]);
+    assert_eq!(verdict_of_a(&mismatch(2, 2, &other)), rejected, "another reason");
+    let mut conflict = pending_report(1, 0, 1);
+    scope(&mut conflict, &["mismatch", "ownership"]);
+    assert_eq!(verdict_of_a(&mismatch(2, 2, &conflict)), rejected, "a conflict beside it");
 }
 
 #[test]

@@ -1338,10 +1338,9 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
             continue;
         }
         // A target's tests add the differences on accepted code to `wrong`
-        // (design §2, class T1).
-        let n = n.unwrap_or(0)
-            + if key == "wrong" { tests.and_then(|t| num(t, "wrong")).unwrap_or(0) } else { 0 };
-        put(label, Some(n.to_string()));
+        // (design §2, class T1). A lost total is `-`, never 0.
+        let tests = tests.filter(|_| key == "wrong").and_then(|t| num(t, "wrong")).unwrap_or(0);
+        put(label, n.map(|n| (n + tests).to_string()));
     }
     put("status", text(point, "status"));
     put("stop_reason", text(point, "stop_reason"));

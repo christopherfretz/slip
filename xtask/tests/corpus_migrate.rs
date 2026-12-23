@@ -14,6 +14,8 @@ mod accepted_sites;
 #[path = "common/ci_support.rs"]
 mod ci_support;
 mod common;
+#[path = "corpus_migrate/harness_silent.rs"]
+mod harness_silent;
 #[path = "corpus_migrate/unedited.rs"]
 mod unedited;
 
@@ -631,6 +633,7 @@ impl MigrateFixture {
                         ("pin_none_files".to_owned(), Value::Int(1)),
                         ("pins_per_use".to_owned(), Value::Int(1)),
                         ("pins_hf_only".to_owned(), Value::Int(2)),
+                        ("s8_units".to_owned(), Value::Int(0)),
                         ("hf_roots".to_owned(), Value::Int(1)),
                     ]),
                     Value::Object(vec![
@@ -651,17 +654,21 @@ impl MigrateFixture {
                         ("pin_none_files".to_owned(), Value::Int(0)),
                         ("pins_per_use".to_owned(), Value::Int(0)),
                         ("pins_hf_only".to_owned(), Value::Int(0)),
+                        ("s8_units".to_owned(), Value::Int(0)),
                         ("hf_roots".to_owned(), Value::Int(0)),
                     ]),
                 ]),
             ),
             ("units".to_owned(), Value::Array(units)),
+            ("frozen_observers".to_owned(), Value::Array(Vec::new())),
         ]);
         if closed_world {
             let Value::Array(rounds) = edit_field(&mut summary_doc, "rounds") else {
                 unreachable!();
             };
-            *edit_field(rounds.last_mut().unwrap(), "m4.rq.cert.post") = Value::Int(1);
+            let last = rounds.last_mut().unwrap();
+            *edit_field(last, "m4.rq.cert.plan") = Value::Int(0);
+            *edit_field(last, "m4.rq.cert.post") = Value::Int(1);
         }
         fs::write(stage.join("summary.json"), json::write_pretty(&summary_doc).unwrap()).unwrap();
 
@@ -1993,6 +2000,7 @@ fn verify_report(
                 ("selected", Value::Int(i128::from(selected))),
                 ("verified", Value::Int(i128::from(verified))),
                 ("unchanged", Value::Int(0)),
+                ("verified_by_outcome", Value::Int(0)),
             ]),
         ),
         ("not_verified", Value::Array(failures)),
@@ -3815,8 +3823,9 @@ fn assert_verify_agreement_rejection(reason: &str) {
     let already_rejected = observer("verify_rejected_tu.cpp");
     for (named, expected) in [(&target, "verify_rejected"), (&already_rejected, "verified")] {
         let mut report = original.clone();
-        *edit_field(&mut report, "agreement") =
-            object(&[(reason, Value::Array(vec![object(&[("observer", named.clone())])]))]);
+        *edit_field(&mut report, "agreement") = object(&[("stale", Value::Array(Vec::new()))]);
+        *edit_field(edit_field(&mut report, "agreement"), reason) =
+            Value::Array(vec![object(&[("observer", named.clone())])]);
         write_json(&path, &report);
         assert!(run_fixture(&fx, &fx.env()).unwrap());
         let result = fixture_result(&fx);
@@ -4289,13 +4298,11 @@ fn wp334_corpus_reports_the_first_freeze_and_final_s8_count() {
         object(&[("map_failure", Value::Str("second map failure".into()))]),
     ]);
     let evidence = Value::Array(vec![object(&[("first_failed_round", Value::Int(1))])]);
-    let Value::Object(fields) = &mut summary else { panic!("expected summary object") };
-    fields.push(("frozen_observers".into(), evidence.clone()));
+    *edit_field(&mut summary, "frozen_observers") = evidence.clone();
     let Value::Array(rounds) = edit_field(&mut summary, "rounds") else {
         panic!("expected rounds")
     };
-    let Value::Object(last) = rounds.last_mut().unwrap() else { panic!("expected round object") };
-    last.push(("s8_units".into(), Value::Int(3)));
+    *edit_field(rounds.last_mut().unwrap(), "s8_units") = Value::Int(3);
     write_json(&path, &summary);
 
     assert!(run_fixture(&fx, &fx.env()).unwrap());
@@ -4990,6 +4997,7 @@ fn list_by_outcome(fx: &MigrateFixture, files: &[&str]) {
             tier.push(object(&[
                 ("observer", get_field(row, "observer").unwrap().clone()),
                 ("keys", Value::Int(2)),
+                ("waived", waived_entries(&[UNACCOUNTED], 2)),
             ]));
         }
     }
@@ -4998,6 +5006,24 @@ fn list_by_outcome(fx: &MigrateFixture, files: &[&str]) {
         Value::Int(tier.len() as i128);
     *edit_field(&mut report, "verified_by_outcome") = Value::Array(tier);
     write_json(&path, &report);
+}
+
+const UNACCOUNTED: (&str, &str) = ("substitution/unaccounted", "deduction");
+const CLEARED: (&str, &str) = ("nomination/clear", "using_directive");
+
+/// The `waived` list `slip verify` writes for `keys` waived findings: two of
+/// them by a cleared pair when `CLEARED` is there.
+fn waived_entries(causes: &[(&str, &str)], keys: i128) -> Value {
+    let entry = |&(cause, kind): &(&str, &str)| {
+        let paired = if causes.contains(&CLEARED) { 2 } else { 0 };
+        let n = if (cause, kind) == CLEARED { paired } else { keys - paired };
+        object(&[
+            ("cause", Value::Str(cause.into())),
+            ("kind", Value::Str(kind.into())),
+            ("keys", Value::Int(n)),
+        ])
+    };
+    Value::Array(causes.iter().map(entry).filter(|e| get_u64(e, "keys") != Some(0)).collect())
 }
 
 fn directive(removed: u8, added: u8, line: i128) -> Value {
@@ -5021,6 +5047,8 @@ fn add_pair(report: &mut Value, sites: Vec<Value>) {
     *edit_field(row, "nominations_clear") = Value::Int(2);
     let keys = get_field(row, "findings").unwrap().clone();
     let Value::Array(tier) = edit_field(report, "verified_by_outcome") else { unreachable!() };
+    let n = i128::from(keys.as_u64().unwrap());
+    *edit_field(&mut tier[0], "waived") = waived_entries(&[CLEARED, UNACCOUNTED], n);
     *edit_field(&mut tier[0], "keys") = keys;
 }
 
@@ -5128,6 +5156,7 @@ fn nomination_report(findings: i128, indeterminate: i128) -> Value {
     *edit_field(&mut report, "verified_by_outcome") = Value::Array(vec![object(&[
         ("observer", Value::Str("a".into())),
         ("keys", Value::Int(findings)),
+        ("waived", waived_entries(&[UNACCOUNTED], findings)),
     ])]);
     report
 }
@@ -5353,6 +5382,7 @@ fn the_outcome_tier_needs_a_consistent_report() {
                     object(&[
                         ("observer", Value::Str((*o).into())),
                         ("keys", Value::Int(findings.into())),
+                        ("waived", waived_entries(&[UNACCOUNTED], findings.into())),
                     ])
                 })
                 .collect(),
@@ -5425,6 +5455,7 @@ fn wp420_pattern_outcome_needs_coverage_and_residue() {
     *edit_field(&mut report, "verified_by_outcome") = Value::Array(vec![object(&[
         ("observer", Value::Str("a".into())),
         ("keys", Value::Int(0)),
+        ("waived", Value::Array(Vec::new())),
         ("pattern_sites", Value::Int(1)),
     ])]);
     let waived = parse_fixture_verdicts(&report, &edited).unwrap();
@@ -5682,7 +5713,7 @@ fn stage_asked(fx: &MigrateFixture, units: &[(&str, &[&str])], movers: &[&str], 
     let path = fx.stage.join("verify-report.json");
     let mut report = read_json(&path);
     *edit_field(&mut report, "agreement") = json::parse(
-        br#"{"rules":1,"kept":[{"key":"k1","name":"legacy::dep_anchor()","held":2,"via":0,"unfit":0},
+        br#"{"rules":1,"stale":[],"unused":[],"kept":[{"key":"k1","name":"legacy::dep_anchor()","held":2,"via":0,"unfit":0},
                               {"key":"k2","name":null,"held":0,"via":0,"unfit":0}]}"#,
     )
     .unwrap();
@@ -7800,6 +7831,17 @@ fn install_tool_judge_verify_artifacts(
         let is_rejected = is_clang_rej
             || (reject_first_edited
                 && edited_first.as_deref() == Some(obs.id.to_string().as_str()));
+        if !decl.rules().is_empty() {
+            ver.rule_use = Some(slip_model::agreement::RuleUse {
+                rules: decl.rules_id(),
+                uses: Vec::new(),
+                kept: Vec::new(),
+                named: Vec::new(),
+                named_more: [0; 3],
+                created: Vec::new(),
+            });
+            ver.ownership = Some(Vec::new());
+        }
         ver.counters = [
             ("verify.findings", u64::from(is_rejected)),
             ("verify.findings.added", 0),
@@ -7915,6 +7957,11 @@ fn install_tool_judge_verify_artifacts(
     };
     last_fields.retain(|(k, _)| k != "publication" && k != "judge_passes");
     if via_judge_pass {
+        for count in ["m4.rq.cert.plan", "m4.rq.cert.post"] {
+            if !last_fields.iter().any(|(k, _)| k == count) {
+                last_fields.push((count.to_owned(), Value::Int(0)));
+            }
+        }
         last_fields.push((
             "judge_passes".to_owned(),
             Value::Array(vec![object(&[
@@ -8218,7 +8265,7 @@ fn wp480_reuse_store_reuses_counts_truthfully_keeps_step_2b_clean_and_invalidate
     };
 
     // 1. Cold store -> 0 reused, 2 recomputed.
-    let snap1 = SurveySnapshot::capture(&store_dir);
+    let snap1 = SurveySnapshot::capture(&store_dir).unwrap();
     store.publish_shard(&plan_a, Phase::Map, 0, &o1, &s1_bytes).unwrap();
     store.publish_shard(&plan_a, Phase::Map, 0, &o2, &s2_bytes).unwrap();
     store
@@ -8236,7 +8283,7 @@ fn wp480_reuse_store_reuses_counts_truthfully_keeps_step_2b_clean_and_invalidate
     );
 
     // 2. Warm identical run (no new map.0.*.run) -> 2 reused, 0 recomputed.
-    let snap2 = SurveySnapshot::capture(&store_dir);
+    let snap2 = SurveySnapshot::capture(&store_dir).unwrap();
     assert_eq!(
         snap2.measure(&store_dir, plan_a, &selected).unwrap(),
         SurveyReuse { reused: 2, recomputed: 0 }
@@ -8244,7 +8291,7 @@ fn wp480_reuse_store_reuses_counts_truthfully_keeps_step_2b_clean_and_invalidate
 
     // 3. Recomputed with identical shard bytes (e.g. partial store or rule/tool
     //    change wrote a new map.0.*.run) -> MUST report 0 reused, 2 recomputed!
-    let snap3 = SurveySnapshot::capture(&store_dir);
+    let snap3 = SurveySnapshot::capture(&store_dir).unwrap();
     store
         .publish_run(
             &plan_a,
@@ -8260,7 +8307,7 @@ fn wp480_reuse_store_reuses_counts_truthfully_keeps_step_2b_clean_and_invalidate
     );
 
     // 4. Stale store from another plan (`plan_b` has no shards yet) -> 0 reused, 2 recomputed.
-    let snap4 = SurveySnapshot::capture(&store_dir);
+    let snap4 = SurveySnapshot::capture(&store_dir).unwrap();
     store.publish_shard(&plan_b, Phase::Map, 0, &o1, &s1_bytes).unwrap();
     store.publish_shard(&plan_b, Phase::Map, 0, &o2, &s2_bytes).unwrap();
     assert_eq!(
@@ -8698,7 +8745,11 @@ fn wp480_tool_judge_verify_round_guards_m12_m13_m15() {
             ("preview", Value::Bool(false)),
         ])]),
     )])]);
-    assert_eq!(tool_judge_verify_round(&rounds_m12, ov), None, "M12: wrong overlay must not match");
+    assert_eq!(
+        tool_judge_verify_round(&rounds_m12, ov),
+        Ok(None),
+        "M12: wrong overlay must not match"
+    );
 
     // M13: preview judge pass for the published overlay is ignored.
     let rounds_m13 = Value::Array(vec![object(&[(
@@ -8709,7 +8760,11 @@ fn wp480_tool_judge_verify_round_guards_m12_m13_m15() {
             ("preview", Value::Bool(true)),
         ])]),
     )])]);
-    assert_eq!(tool_judge_verify_round(&rounds_m13, ov), None, "M13: preview pass must not match");
+    assert_eq!(
+        tool_judge_verify_round(&rounds_m13, ov),
+        Ok(None),
+        "M13: preview pass must not match"
+    );
 
     // M15: publication gate with `checked == false` is ignored, even when
     // `verify_round` is present (and falls back to matching non-preview pass
@@ -8720,7 +8775,7 @@ fn wp480_tool_judge_verify_round_guards_m12_m13_m15() {
     )])]);
     assert_eq!(
         tool_judge_verify_round(&rounds_m15_none, ov),
-        None,
+        Ok(None),
         "M15: unchecked publication gate must not match"
     );
     let rounds_m15_fallback = Value::Array(vec![object(&[
@@ -8739,7 +8794,7 @@ fn wp480_tool_judge_verify_round_guards_m12_m13_m15() {
     ])]);
     assert_eq!(
         tool_judge_verify_round(&rounds_m15_fallback, ov),
-        Some(77),
+        Ok(Some(77)),
         "M15: unchecked publication must fall back to matching judge pass"
     );
 }
@@ -8780,7 +8835,7 @@ fn wp480_read_tool_judge_report_rejects_stale_verify_shard_m11() {
     drop(store);
 
     let sel: Vec<&Observer> = plan.observers.iter().collect();
-    let report = read_tool_judge_report(
+    let error = read_tool_judge_report(
         &store_dir,
         &plan,
         plan_id,
@@ -8789,11 +8844,10 @@ fn wp480_read_tool_judge_report_rejects_stale_verify_shard_m11() {
         vround,
         &sel,
     )
-    .unwrap();
-    let accepted = get_field(&report, "accepting_observers").unwrap().as_array().unwrap();
+    .unwrap_err();
     assert!(
-        !accepted.iter().any(|v| v.as_str() == Some(victim.to_string().as_str())),
-        "M11: stale verify shard with mismatched content id must not be accepted: {report:?}"
+        error.contains(&victim.to_string()) && error.contains("not the one the run record names"),
+        "M11: a stale verify shard is refused with its unit named: {error}"
     );
 }
 
