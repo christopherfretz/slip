@@ -1,26 +1,40 @@
 //! What a unit starts, and what its start-up leaves unproven
-//! (`spec/landed/exec/WP-651.md` §2): Kiln's facts of real parses, read by
+//! (`spec/landed/migrate/WP-631.md`): Kiln's facts of real parses, read by
 //! `slip_digest::start_up`.
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
 
+use std::collections::BTreeSet;
+
 use slip_digest::map::with_input;
-use slip_digest::start_up::{StartUp, Why, start_up, why};
+use slip_digest::start_up::{By, StartUp, Why, constants, decides, start_up, why, without};
 use slip_kiln::{ParseOptions, parse_observer_with};
 use slip_model::keys::RuleTable;
 use slip_model::migrate::MigrateRule;
 use slip_model::wire::{Decoder, Encoder};
-use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
+use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Outcome, Phase, Status};
 
-/// Parses `text` and reads its start-up, at one standard.
-fn read_with(text: &str, standard: &str, facts: bool) -> Result<StartUp, String> {
+/// Parses `text` at one standard: how that ended, and its start-up.
+fn parse(text: &str, standard: &str, facts: bool) -> (Outcome, Option<Result<StartUp, String>>) {
+    parse_with(text, "m.cpp", &[&format!("-std={standard}")], facts)
+}
+
+fn parse_with(
+    text: &str,
+    file: &str,
+    given: &[&str],
+    facts: bool,
+) -> (Outcome, Option<Result<StartUp, String>>) {
     let dir = case_scratch::Scratch::in_test_root_or_temp("slip-digest-start-up")
         .unwrap()
         .canonicalized()
         .unwrap();
-    std::fs::write(dir.join("m.cpp"), text).unwrap();
-    let argv = ["clang++", &format!("-std={standard}"), "-c", "m.cpp"];
+    std::fs::write(dir.join(file), text).unwrap();
+    let in_c = file == "m.c";
+    let mut argv = vec![if in_c { "clang" } else { "clang++" }];
+    argv.extend(given);
+    argv.extend(["-c", file]);
     let observer = Observer {
         id: Digest([5; 32]),
         command: Command {
@@ -28,7 +42,7 @@ fn read_with(text: &str, standard: &str, facts: bool) -> Result<StartUp, String>
             argv: argv.iter().map(|a| a.as_bytes().to_vec()).collect(),
             env: Vec::new(),
         },
-        language: Language::Cxx,
+        language: if in_c { Language::C } else { Language::Cxx },
         main: FileRef { path: Vec::new(), size: 0, content: Digest([0; 32]) },
         cost_hint: 1,
         origins: vec![Origin { configuration: 0, entry: 0 }],
@@ -41,7 +55,13 @@ fn read_with(text: &str, standard: &str, facts: bool) -> Result<StartUp, String>
         with_input(unit, &<[u8]>::to_vec, |input| start_up(input, &rules)).unwrap()
     })
     .unwrap();
-    assert_eq!(shard.outcome.status, Status::Ok, "{}\n{text}", shard.outcome.message);
+    (shard.outcome, read)
+}
+
+/// The start-up of `text`, which has no error.
+fn read_with(text: &str, standard: &str, facts: bool) -> Result<StartUp, String> {
+    let (outcome, read) = parse(text, standard, facts);
+    assert_eq!(outcome.status, Status::Ok, "{}\n{text}", outcome.message);
     let read = read.unwrap()?;
     let mut e = Encoder::new();
     read.encode(&mut e);
@@ -93,14 +113,27 @@ fn an_instantiated_definition_that_runs_something_starts() {
     starts(&format!("{X}f(); template struct X<int>;"), &["X<int>::m"], 0);
     // A template alone, and a member that nothing asks for.
     starts(&format!("{X}f(); X<int> x;"), &[], 0);
-    // Nothing runs for a constant.
-    starts(&format!("{X}3; int u(){{ return X<int>::m; }}"), &[], 0);
     starts("int f(); template<class T> int v=f(); int u(){ return v<int>; }", &["v<int>"], 0);
     starts(
         "int f(); template<class T> struct X{ static inline int m=f(); }; int u(){ return X<int>::m; }",
         &["X<int>::m"],
         0,
     );
+}
+
+/// C has no dynamic initialization, and the front end records no facts there.
+#[test]
+fn a_c_unit_starts_nothing() {
+    let text = "int a=3; int b; static int c=1; int *p=&a; int f(void){ static int d=2; return a+b+c+d+*p; }";
+    for standard in ["c11", "c17", "c23"] {
+        let (outcome, read) = parse_with(text, "m.c", &[&format!("-std={standard}")], true);
+        assert_eq!(outcome.status, Status::Ok, "{standard}: {}", outcome.message);
+        assert_eq!(read.unwrap().unwrap(), StartUp::default(), "{standard}");
+        let (_, read) = parse_with(text, "m.c", &[&format!("-std={standard}")], false);
+        assert_eq!(read.unwrap().unwrap_err(), "the parse recorded no start-up facts");
+    }
+    // The same lines in C++.
+    starts("int f(); int a=f();", &[], 1);
 }
 
 /// An explicit specialization is written by a person, and a declaration of an
@@ -119,6 +152,32 @@ fn a_definition_written_in_the_source_or_made_elsewhere_is_not_instantiated_here
         &["X<int>::m"],
         0,
     );
+}
+
+/// The same where the initializer is instantiated here, to look for a
+/// constant. An explicit instantiation definition after the declaration makes
+/// this unit the one that defines it.
+#[test]
+fn a_constant_that_another_unit_defines_does_not_start_here() {
+    let member = |ty: &str, init: &str, more: &str| {
+        format!(
+            "int f(); int& r(); template<class T> struct X{{ static {ty} m; }}; \
+             template<class T> {ty} X<T>::m={init}; extern template struct X<int>; {more} \
+             int u(){{ return X<int>::m; }}"
+        )
+    };
+    for (ty, init) in [("int", "f()"), ("const int", "f()"), ("int&", "r()")] {
+        starts(&member(ty, init, ""), &[], 0);
+        starts(&member(ty, init, "template struct X<int>;"), &["X<int>::m"], 0);
+    }
+    let variable = |more: &str| {
+        format!(
+            "int f(); template<class T> const int v=f(); extern template const int v<int>; \
+             {more} int u(){{ return v<int>; }}"
+        )
+    };
+    starts(&variable(""), &[], 0);
+    starts(&variable("template const int v<int>;"), &["v<int>"], 0);
 }
 
 #[test]
@@ -172,6 +231,12 @@ fn an_instantiated_start_in_one_image_is_a_finding() {
     let post = format!("{X}f(); namespace acme{{ struct E; }} int u(){{ return X<int>::m; }}");
     compare(&pre, Some(&post), Some(&Why::OneImageOnly));
     compare(&post, Some(&pre), Some(&Why::OneImageOnly));
+    // An undeclared constant is no answer to one that runs something.
+    let constant = "template<class T> int v=3; ";
+    let pre = format!("{constant}{pre} int u(){{ return v<int>; }}");
+    let post = format!("{constant}{post}");
+    compare(&pre, Some(&post), Some(&Why::OneImageOnly));
+    compare(&post, Some(&pre), Some(&Why::OneImageOnly));
     let sensitive = format!("{post} int a=f();");
     compare(&pre, Some(&sensitive), Some(&Why::OrderSensitive));
     compare(&sensitive, Some(&pre), Some(&Why::OrderSensitive));
@@ -200,11 +265,10 @@ fn a_variable_that_is_no_longer_constant_is_a_finding() {
 fn a_swap_of_what_starts_is_a_finding() {
     let swap = |starting: &str| {
         format!(
-            "int f(); constexpr int g(){{ return 1; }} \
-             template<class T> struct X{{ static int m; }}; \
-             template<class T> int X<T>::m=[]{{ if constexpr(sizeof(T)==sizeof({starting})) \
-             return f(); else return 1; }}(); \
-             namespace legacy{{ struct E; }} int u(){{ return X<int>::m+X<char>::m; }}"
+            "int f(); template<bool> struct P{{ int v; }}; template<> struct P<true>{{ int v=f(); }}; \
+             template<class T> struct X{{ static P<sizeof(T)==sizeof({starting})> m; }}; \
+             template<class T> P<sizeof(T)==sizeof({starting})> X<T>::m; \
+             namespace legacy{{ struct E; }} int u(){{ return X<int>::m.v+X<char>::m.v; }}"
         )
     };
     compare(
@@ -265,6 +329,29 @@ fn a_variable_of_a_function_that_is_no_longer_constant_is_a_finding() {
     }
 }
 
+/// An `extern` declaration in a function is no definition. The one that
+/// follows outside the function starts, as without the declaration.
+#[test]
+fn a_definition_after_an_extern_declaration_in_a_function_starts() {
+    for before in [
+        "int g(){ extern int a; return a; } int a=f();",
+        "int g(){ return []{ extern int a; return a; }(); } int a=f();",
+        "int g(){ { extern int a; return a; } } int a=f();",
+        "template<class T> int g(){ extern int a; return a; } int h(){ return g<int>(); } int a=f();",
+        "namespace p{ int g(){ extern int a; return a; } int a=f(); }",
+        "int g(){ extern thread_local int a; return a; } thread_local int a=f();",
+        // The twin: declared in the function after the definition.
+        "int a=f(); int g(){ extern int a; return a; }",
+    ] {
+        starts(&format!("int f(); {before}"), &[], 1);
+        starts(&format!("{X}f(); {before} int u(){{ return X<int>::m; }}"), &["X<int>::m"], 1);
+    }
+    starts("int f(); int g(){ extern int a; return a; }", &[], 0);
+    // It keeps its counterpart, also when its name moves.
+    let moved = "int f(); namespace legacy{ int g(){ extern int a; return a; } int a=f(); }";
+    compare(moved, None, None);
+}
+
 /// The destructor of a variable that was constant runs in both images. Its
 /// value is still no longer constant.
 #[test]
@@ -276,6 +363,221 @@ fn a_registered_destructor_does_not_hide_that_a_value_is_no_longer_constant() {
     };
     compare(&x(0), Some(&x(1)), Some(&changed(&["a"])));
     compare(&x(0), None, None);
+}
+
+/// A variable that ran nothing, whatever it is declared, and gets a
+/// destructor that runs.
+#[test]
+fn a_constant_that_gets_a_destructor_is_no_longer_one() {
+    const R: &str = "struct R{ constexpr R(int){} ~R(); }; struct P{ constexpr P(int){} }; ";
+    for declared in ["", "const "] {
+        let a = |ty: &str| format!("{R}{declared}{ty} a(1);");
+        compare(&a("P"), Some(&a("R")), Some(&changed(&["a"])));
+        compare(&a("R"), Some(&a("P")), None);
+        compare(&a("P"), None, None);
+    }
+}
+
+/// Whether the finding is there only for a constant that is not declared one.
+#[test]
+fn a_finding_says_whether_an_undeclared_constant_decides() {
+    let read = |text: &str| read_with(text, "c++20", true).unwrap();
+    let decided = |text: &str| decides(&read(text), &read(text), By::Undeclared);
+    let u = "int u(){ return X<int>::m+X<long>::m; }";
+    assert!(decided(&format!("{X}3; {u}")));
+    assert!(decided(&format!("{X}3; int a=f(); int u(){{ return X<int>::m; }}")));
+    assert!(!decided(&format!("{X}f(); {u}")));
+    assert!(!decided(&format!("{X}f(); int a=f(); int u(){{ return X<int>::m; }}")));
+    assert!(!decided(&format!("{X}3; int u(){{ return X<int>::m; }}")), "no finding");
+}
+
+/// A constant that nothing demands counts, but has run nothing. So a
+/// destructor that comes to it is a start in one image only.
+#[test]
+fn an_undeclared_constant_that_gains_a_destructor_is_a_finding() {
+    let text = |destructor: &str| {
+        format!(
+            "struct R{{ int v; constexpr R(int i):v(i){{}} {destructor} }}; \
+             template<class T> struct Y{{ static R m; }}; template<class T> R Y<T>::m=3; \
+             int u(){{ return Y<int>::m.v; }}"
+        )
+    };
+    compare(&text(""), Some(&text("~R(){}")), Some(&Why::OneImageOnly));
+}
+
+/// A function that runs at start-up or exit counts where the unit defines it,
+/// used or not. One declaration can lack the attribute.
+#[test]
+fn a_function_that_runs_by_itself_starts() {
+    let c = "__attribute__((constructor))";
+    for attribute in [c, "__attribute__((destructor))", "[[gnu::constructor(200)]]"] {
+        starts(&format!("{attribute} void c(){{}}"), &[], 1);
+        starts(
+            &format!("template<class T> {attribute} void c(){{}} void u(){{ c<int>(); }}"),
+            &["c<int>()"],
+            0,
+        );
+    }
+    for ordinary in [
+        format!("{c} void c(); void c(){{}}"),
+        format!("{c} static void c(){{}}"),
+        format!("{c} inline void c(){{}}"),
+        format!("struct S{{ {c} static void c(){{}} }};"),
+        format!("struct S{{ {c} static void c(); }}; void S::c(){{}}"),
+        format!("void u(){{ struct S{{ {c} static void c(){{}} }}; }}"),
+        format!("template<class T> {c} void c(); template<> {c} void c<int>(){{}}"),
+        // An explicit specialization takes the attribute of the template.
+        format!("template<class T> {c} void c(){{}} template<> void c<int>(){{}}"),
+        format!(
+            "template<class T> struct M{{ {c} static void c(){{}} }}; template<> void M<int>::c(){{}}"
+        ),
+    ] {
+        starts(&ordinary, &[], 1);
+    }
+    for (instantiated, name) in [
+        (
+            format!(
+                "template<class T> {c} void c(); template<class T> void c(){{}} void u(){{ c<int>(); }}"
+            ),
+            "c<int>()",
+        ),
+        (
+            format!(
+                "template<class T> void c(); template<class T> {c} void c(){{}} void u(){{ c<int>(); }}"
+            ),
+            "c<int>()",
+        ),
+        (format!("template<class T> {c} void c(){{}} auto p=&c<int>;"), "c<int>()"),
+        (format!("template<class T> {c} void c(){{}} template void c<int>();"), "c<int>()"),
+        (
+            format!(
+                "template<class T> {c} void c(){{}} extern template void c<int>(); template void c<int>();"
+            ),
+            "c<int>()",
+        ),
+        (
+            format!("template<class T> {c} auto c(){{ return 1; }} using U=decltype(c<int>());"),
+            "c<int>()",
+        ),
+        (
+            format!(
+                "template<class T> struct M{{ {c} static void c(){{}} }}; void u(){{ M<int>::c(); }}"
+            ),
+            "M<int>::c()",
+        ),
+        (
+            format!(
+                "template<class T> struct M{{ {c} static void c(); }}; template<class T> void M<T>::c(){{}} void u(){{ M<int>::c(); }}"
+            ),
+            "M<int>::c()",
+        ),
+        (
+            format!(
+                "template<class T> struct M{{ {c} friend void c(M){{}} }}; void u(){{ c(M<int>()); }}"
+            ),
+            "c(M<int>)",
+        ),
+    ] {
+        starts(&instantiated, &[name], 0);
+    }
+    // Not defined here, or nothing asks for it.
+    for nothing in [
+        format!("{c} void c(); void u(){{ c(); }}"),
+        format!("template<class T> {c} void c(); void u(){{ c<int>(); }}"),
+        format!("template<class T> {c} void c(){{}}"),
+        format!("template<class T> {c} void c(){{}} using U=decltype(c<int>());"),
+        format!(
+            "template<class T> {c} void c(){{}} extern template void c<int>(); void u(){{ c<int>(); }}"
+        ),
+        format!(
+            "template<class T> {c} inline void c(){{}} extern template void c<int>(); void u(){{ c<int>(); }}"
+        ),
+        "void c(){}".to_owned(),
+    ] {
+        starts(&nothing, &[], 0);
+    }
+}
+
+/// It counts as a variable does, in the order and by itself.
+#[test]
+fn a_function_that_runs_by_itself_makes_a_finding() {
+    let c = "template<class T> __attribute__((constructor)) void c(){} ";
+    let use_c = |more: &str| format!("int f(); {c}{more} void u(){{ c<int>(); }}");
+    let order = Some(&Why::OrderSensitive);
+    compare(&use_c(""), None, None);
+    compare(&use_c("int a=f();"), None, order);
+    compare(&use_c("__attribute__((destructor)) void d(){}"), None, order);
+    compare(&use_c("void v(){ c<long>(); }"), None, order);
+    // An ordinary one is another start beside a variable.
+    let x = format!("{X}f(); __attribute__((constructor)) void c(){{}}");
+    compare(&format!("{x} int u(){{ return X<int>::m; }}"), None, order);
+    compare(&x, None, None);
+    compare(&format!("int f(); {c}"), Some(&use_c("")), Some(&Why::OneImageOnly));
+    compare(&use_c(""), Some(&format!("int f(); {c}")), Some(&Why::OneImageOnly));
+    // It runs, so a constant that nothing demands is no counterpart.
+    let constant = format!("{X}3; int u(){{ return X<int>::m; }}");
+    compare(&constant, Some(&use_c("")), Some(&Why::OneImageOnly));
+    // It keeps its counterpart when its name moves, and a new one has none.
+    let moved = "namespace legacy{ __attribute__((constructor)) void c(){} }";
+    compare(moved, None, None);
+    compare("", Some(moved), Some(&changed(&["legacy::c()"])));
+
+    let read = |text: &str| read_with(text, "c++20", true).unwrap();
+    let decided = |text: &str, by: By| decides(&read(text), &read(text), by);
+    let beside = use_c("int a=f();");
+    assert!(decided(&beside, By::Function) && !decided(&beside, By::Undeclared));
+    let undeclared = format!("{X}3; {c}int u(){{ c<int>(); return X<int>::m; }}");
+    assert!(decided(&undeclared, By::Function) && decided(&undeclared, By::Undeclared));
+    let without = format!("{X}f(); int a=f(); {c}int u(){{ c<int>(); return X<int>::m; }}");
+    assert!(!decided(&without, By::Function));
+}
+
+/// A person names the template or its member, for all instantiations at once.
+/// One that starts for another reason, in either image, is no constant.
+#[test]
+fn a_constant_is_named_by_what_it_was_instantiated_from() {
+    let text = "int f(); namespace legacy{ struct E{};
+        template<class T> struct X{ static const int m; struct I{ static int i; };
+          template<class U> static int t; };
+        template<class T> const int X<T>::m=sizeof(T); template<class T> int X<T>::I::i=3;
+        template<class T> template<class U> int X<T>::t=3;
+        template<class T> struct X<T*>{ static int m; }; template<class T> int X<T*>::m=3;
+        template<class T> int v=3; template<class T> int w=sizeof(T)==1?3:f(); int o=f(); }
+        using namespace legacy;
+        int u(){ return X<E>::m+X<int>::m+X<E>::I::i+X<E>::t<int>+X<int*>::m+v<E>+w<E>+w<int>+o; }";
+    for standard in STANDARDS {
+        let pre = read_with(text, standard, true).unwrap();
+        let post = read_with(&text.replace("legacy", "acme"), standard, true).unwrap();
+        let found = constants(&pre, &post);
+        let named: BTreeSet<&str> = found.values().map(String::as_str).collect();
+        let expected = [
+            "legacy::X::I::i",
+            "legacy::X::m",
+            "legacy::X::t",
+            "legacy::X<type-parameter-0-0 *>::m",
+            "legacy::v",
+        ];
+        assert_eq!(named.iter().copied().collect::<Vec<_>>(), expected, "{standard}");
+        assert_eq!(found.len(), named.len(), "one key in both images");
+        let after: BTreeSet<String> = constants(&post, &post).into_values().collect();
+        assert_eq!(after, named.iter().map(|n| n.replace("legacy", "acme")).collect());
+
+        let m = found.iter().find(|(_, n)| *n == "legacy::X::m").map(|(k, _)| *k).unwrap();
+        let left = |s: &StartUp| without(s, &[m].into()).starts.len();
+        assert_eq!([left(&pre), left(&post)], [pre.starts.len() - 2, post.starts.len() - 2]);
+        let all = found.into_keys().collect();
+        let rest = without(&pre, &all);
+        assert_eq!(rest.starts.iter().filter(|v| v.by == By::Undeclared).count(), 1, "w<E>");
+        assert_eq!(rest.starts.len(), 3, "w<E>, w<int> and o");
+    }
+    // It runs after the move only.
+    let read = |init: &str| {
+        read_with(&format!("{X}{init}; int u(){{ return X<int>::m; }}"), "c++20", true).unwrap()
+    };
+    let (constant, runs) = (read("3"), read("f()"));
+    assert_eq!(constants(&constant, &constant).len(), 1);
+    assert_eq!(constants(&constant, &runs).len(), 0);
+    assert_eq!(constants(&runs, &constant).len(), 0);
 }
 
 /// A name of the moved namespace is the same variable, also as a template
@@ -297,4 +599,327 @@ fn a_moved_variable_answers_for_itself() {
     let post =
         format!("{g}namespace acme{{ int a=f(); int c=f(); }} namespace legacy{{ int a=f(); }}");
     compare(&pre, Some(&post), Some(&changed(&["legacy::a"])));
+}
+
+/// `EarlyStatic` before and a dynamic initialization after is a change.
+#[test]
+fn an_early_value_that_becomes_dynamic_is_a_finding() {
+    let pre = "int f(); int g; namespace legacy{ struct E; long a=(long)&g; int b=f(); }";
+    let post = "int f(); int g; namespace acme{ struct E; long a=f(); int b=f(); }";
+    compare(pre, Some(post), Some(&changed(&["acme::a"])));
+}
+
+/// Of two variables that the rule makes one, the one of the same key answers.
+#[test]
+fn the_variable_of_the_same_key_answers_first() {
+    // The rule is legacy -> acme; `acme` sorts first. A constant acme::a, a dynamic legacy::a.
+    let g = "int f(); constexpr int g(){ return 1; } ";
+    let pre = format!("{g}namespace legacy{{ int a=f(); }} namespace acme{{ int a=g(); }}");
+    let post = format!("{g}namespace legacy{{ int a=f(); }} namespace acme{{ int a=f(); }}");
+    compare(&pre, Some(&post), Some(&changed(&["acme::a"])));
+    let pre = format!("{g}namespace legacy{{ int a=g(); }} namespace acme{{ int a=f(); }}");
+    compare(&pre, Some(&post), Some(&changed(&["legacy::a"])));
+}
+
+/// A variable of a function answers for the one of its function and name.
+#[test]
+fn a_variable_of_a_function_is_matched_by_its_function_and_its_name() {
+    let pre = format!(
+        "{ASKS}namespace legacy{{ struct E; inline int a(){{ static int v=g(1); return v; }} inline int b(){{ static int v=g(0); return v; }} }}"
+    );
+    let post = format!(
+        "{ASKS}namespace acme{{ struct E; inline int b(){{ static int v=g(1); return v; }} }}"
+    );
+    compare(&pre, Some(&post), Some(&changed(&["acme::b()::v"])));
+    let pre =
+        format!("{ASKS}inline int o(){{ static int a=g(1); static int b=g(0); return a+b; }}");
+    let post = format!("{ASKS}inline int o(){{ static int b=g(1); return b; }}");
+    compare(&pre, Some(&post), Some(&changed(&["o()::b"])));
+}
+
+/// What is only declared does not start; what Kiln could not decide does.
+#[test]
+fn a_declaration_does_not_start_and_an_undecided_one_does() {
+    let user = "namespace legacy{ inline int u(){ return X<int>::m; } } ";
+    compare(&format!("{X}f(); extern int e; {user}"), None, None);
+    starts(&format!("{X}f(); extern int e; {user}"), &["X<int>::m"], 0);
+    let steps = "constexpr int s(int n){ int r=0; for(int i=0;i<n;++i) r+=i&1; return r; } ";
+    starts(&format!("{steps}int a=s(30000000);"), &[], 1);
+}
+
+/// The same at a limit that the command sets.
+#[test]
+fn an_initializer_that_reached_the_limit_of_the_command_starts() {
+    let turns = "constexpr int s(int n){ int r=0; for(int i=0;i<n;++i) r+=i&1; return r; } ";
+    let member = "constexpr int f(){ return s(1000); } template<class T> struct X{ static int m; }; \
+         template<class T> int X<T>::m=f(); int u(){ return X<int>::m; }";
+    for (text, instantiated, ordinary) in [
+        (format!("{turns}int a=s(1000);"), vec![], 1),
+        (format!("{turns}{member}"), vec!["X<int>::m"], 0),
+    ] {
+        for standard in STANDARDS {
+            let given = [&*format!("-std={standard}"), "-fconstexpr-steps=100"];
+            let (outcome, read) = parse_with(&text, "m.cpp", &given, true);
+            assert_eq!(outcome.status, Status::Ok, "{}", outcome.message);
+            let read = read.unwrap().unwrap();
+            assert_eq!(read.instantiated().collect::<Vec<_>>(), instantiated, "{standard}\n{text}");
+            assert_eq!(read.ordinary(), ordinary, "{standard}\n{text}");
+            assert!(read.starts.iter().all(|v| v.by == By::Runs), "{standard}\n{text}");
+        }
+    }
+    starts(&format!("{turns}int a=s(1000);"), &[], 0);
+}
+
+/// A compiler may give the value early and need not ([basic.start.static]/3).
+#[test]
+fn an_early_value_that_is_no_constant_expression_starts() {
+    starts("int* a=reinterpret_cast<int*>(0x1000);", &[], 1);
+    starts(
+        "template<class T> struct X{ static int* m; }; \
+         template<class T> int* X<T>::m=reinterpret_cast<int*>(0x1000); \
+         int* u(){ return X<int>::m; }",
+        &["X<int>::m"],
+        0,
+    );
+}
+
+/// What stands in a template or in a partial specialization is a pattern, and
+/// has no start-up of its own.
+#[test]
+fn a_pattern_does_not_start() {
+    let used = [&["X<int *>::m"][..], &[]];
+    for (user, instantiated) in ["int u(){ return X<int*>::m; }", ""].into_iter().zip(used) {
+        starts(
+            &format!(
+                "int f(); template<class T> struct X; \
+                 template<class T> struct X<T*>{{ static int m; }}; \
+                 template<class T> int X<T*>::m=f(); {user}"
+            ),
+            instantiated,
+            0,
+        );
+    }
+    starts("int f(); template<class T> int v=f(); template<class T> int v<T*> =f();", &[], 0);
+    starts(
+        "int f(); template<class T> struct X{ struct I{ static int m; }; }; \
+         template<class T> int X<T>::I::m=f(); int u(){ return X<int>::I::m; }",
+        &["X<int>::I::m"],
+        0,
+    );
+}
+
+/// A constant whose evaluation reaches the step limit is no longer constant.
+#[test]
+fn a_constant_that_becomes_undecided_is_no_longer_constant() {
+    let steps = "constexpr int s(int n){ int r=0; for(int i=0;i<n;++i) r+=i&1; return r; } ";
+    let pre = format!("{steps}inline int o(){{ static int v=s(3); return v; }}");
+    let post = pre.replace("s(3)", "s(30000000)");
+    compare(&pre, Some(&post), Some(&changed(&["o()::v"])));
+}
+
+/// g++ gives some values at run time that Kiln and clang call constant. So an
+/// instantiated definition starts unless the program demands a constant.
+#[test]
+fn an_instantiated_constant_starts_unless_it_is_declared_one() {
+    let use_m = "int u(){ return X<int>::m; }";
+    starts(&format!("{X}3; {use_m}"), &["X<int>::m"], 0);
+    starts("template<class T> int v=3; int u(){ return v<int>; }", &["v<int>"], 0);
+    // g++ divides at run time.
+    starts("template<class T> double v=1.0/0.0; double u(){ return v<int>; }", &["v<int>"], 0);
+    // The keyword is on any one of the declarations.
+    for class in [
+        "static constexpr int m=3; };",
+        "static const int m; }; template<class T> constexpr int X<T>::m=3;",
+    ] {
+        starts(
+            &format!("template<class T> struct X{{ {class} const int* u(){{ return &X<int>::m; }}"),
+            &[],
+            0,
+        );
+    }
+    starts("template<class T> constexpr int v=3; const int* u(){ return &v<int>; }", &[], 0);
+    starts(
+        "template<class T> int v=3; template<class T> constexpr int v<T*> =3; \
+         const int* u(){ return &v<int*>; }",
+        &[],
+        0,
+    );
+    starts(
+        "template<class T> int v=3; template<class T> int v<T*> =3; int u(){ return v<int*>; }",
+        &["v<int *>"],
+        0,
+    );
+    // An explicit specialization is ordinary.
+    starts(&format!("{X}3; template<> int X<int>::m=3; {use_m}"), &[], 0);
+}
+
+/// A `const` member of integral or enumeration type that is initialized in the
+/// class has to be a constant, unless it is inline. The standard library is
+/// full of them.
+#[test]
+fn an_instantiated_constant_of_the_class_does_not_start() {
+    let member = |types: &str, ty: &str, init: &str| {
+        format!(
+            "{types} template<class T> struct X{{ static {ty} m={init}; }}; \
+             template<class T> {ty} X<T>::m; const void* u(){{ return &X<int>::m; }}"
+        )
+    };
+    for (types, ty) in [
+        ("", "const int"),
+        ("", "const bool"),
+        ("using I=const unsigned long;", "I"),
+        ("enum E{ a };", "const E"),
+        ("enum class E{ a };", "const E"),
+    ] {
+        let init = if types.contains('E') { "E::a" } else { "sizeof(T)" };
+        starts(&member(types, ty, init), &[], 0);
+    }
+    // A compiler can accept another type there, as an extension. The standard
+    // demands nothing of it.
+    for standard in STANDARDS {
+        let given = [&*format!("-std={standard}"), "-Wno-static-float-init"];
+        let (outcome, read) = parse_with(&member("", "const double", "3.0"), "m.cpp", &given, true);
+        assert_eq!(outcome.status, Status::Ok, "{}", outcome.message);
+        assert_eq!(read.unwrap().unwrap().instantiated().collect::<Vec<_>>(), ["X<int>::m"]);
+    }
+    // Inline, so it may be dynamic. The definition outside has no initializer.
+    for init in ["3", "sizeof(T)"] {
+        starts(
+            &format!(
+                "template<class T> struct X{{ static inline const int m={init}; }}; \
+                 const int* u(){{ return &X<int>::m; }}"
+            ),
+            &["X<int>::m"],
+            0,
+        );
+    }
+    starts(
+        "int f(); template<class T> struct X{ static inline const int m=f(); }; \
+         const int* u(){ return &X<int>::m; }",
+        &["X<int>::m"],
+        0,
+    );
+}
+
+/// As [`starts`], for programs that need C++20.
+#[track_caller]
+fn starts_from_20(text: &str, instantiated: &[&str], ordinary: u64) {
+    for standard in ["c++20", "c++23"] {
+        let read = read_with(text, standard, true).unwrap();
+        assert_eq!(read.instantiated().collect::<Vec<_>>(), instantiated, "{standard}\n{text}");
+        assert_eq!(read.ordinary(), ordinary, "{standard}\n{text}");
+    }
+}
+
+#[test]
+fn an_instantiated_variable_declared_constinit_does_not_start() {
+    for text in [
+        // On the declaration in the class only: a definition outside has not
+        // to repeat it.
+        "template<class T> struct X{ static constinit int m; }; template<class T> int X<T>::m=3; \
+         int u(){ return X<int>::m; }",
+        "template<class T> struct X{ static inline constinit int m=3; }; int u(){ return X<int>::m; }",
+        "template<class T> struct O{ struct I{ static constinit int m; }; }; \
+         template<class T> int O<T>::I::m=3; int u(){ return O<int>::I::m; }",
+        "template<class T> constinit int v=3; int u(){ return v<int>; }",
+        "template<class T> int v=3; template<class T> constinit int v<T*> =3; \
+         int u(){ return v<int*>; }",
+    ] {
+        starts_from_20(text, &[], 0);
+    }
+}
+
+/// Kiln does not carry `constinit` from the class to the instantiated
+/// definition of a member that is a template itself. So it starts, and its
+/// unit can be refused without need.
+#[test]
+fn constinit_on_a_static_member_template_is_not_seen() {
+    starts_from_20(
+        "template<class T> struct O{ template<class U> static constinit int m; }; \
+         template<class T> template<class U> int O<T>::m=3; int u(){ return O<int>::m<int>; }",
+        &["O<int>::m<int>"],
+        0,
+    );
+    starts_from_20(
+        "struct O{ template<class U> static constinit int m; }; \
+         template<class U> int O::m=3; int u(){ return O::m<int>; }",
+        &["O::m<int>"],
+        0,
+    );
+}
+
+/// No initializer and nothing to construct: the variable is only zeroed.
+#[test]
+fn an_instantiated_variable_that_is_only_zeroed_does_not_start() {
+    let member = |types: &str, ty: &str| {
+        format!(
+            "{types} template<class T> struct X{{ static {ty} m; }}; \
+             template<class T> {ty} X<T>::m; void* u(){{ return (void*)&X<int>::m; }}"
+        )
+    };
+    starts(&member("", "int"), &[], 0);
+    for class in ["struct P{ int a; };", "struct P{ int a; P()=default; };", "struct P{};"] {
+        starts(&member(class, "P"), &[], 0);
+        starts(&member(&format!("{class} using A=P[2];"), "A"), &[], 0);
+    }
+    // The twins: a constructor runs, even if it does nothing, or something
+    // runs at exit.
+    for types in [
+        "struct P{ int a; P(){} };",
+        "struct P{ int a=1; };",
+        "struct P{ int a=1; P()=default; };",
+        "struct Q{ Q(); }; struct P{ Q q; };",
+        "struct P{ ~P(); };",
+        "struct P{ virtual int f(); };",
+    ] {
+        starts(&member(types, "P"), &["X<int>::m"], 0);
+        let array = member(&format!("{types} using A=P[2];"), "A");
+        starts(&array, &["X<int>::m"], 0);
+    }
+    // Asked for, and defined elsewhere if at all.
+    starts(
+        "struct P{ int a; }; template<class T> struct X{ static P m; }; \
+         P* u(){ return &X<int>::m; }",
+        &["X<int>::m"],
+        0,
+    );
+}
+
+/// The initializer of a variable that is dropped after an error is not the
+/// same as none.
+#[test]
+fn an_initializer_with_an_error_is_no_missing_one() {
+    for init in ["no_such_name", "T::none", "\"text\"", "{1,2}"] {
+        let text = format!(
+            "template<class T> struct X{{ static int m; }}; template<class T> int X<T>::m={init}; \
+             int u(){{ return X<int>::m; }}"
+        );
+        for standard in STANDARDS {
+            let (outcome, read) = parse(&text, standard, true);
+            assert_ne!(outcome.status, Status::Ok, "{standard}\n{text}");
+            if let Some(read) = read {
+                let read = read.unwrap();
+                assert_eq!(
+                    read.instantiated().collect::<Vec<_>>(),
+                    ["X<int>::m"],
+                    "{standard}\n{text}"
+                );
+            }
+        }
+    }
+}
+
+/// g++ registers a destructor that Kiln and clang find to be constant.
+#[test]
+fn a_constant_destruction_is_a_start() {
+    const R: &str = "struct R{ int v; constexpr R(int i):v(i){} constexpr ~R(){} }; ";
+    starts_from_20(&format!("{R}R a(1); constinit R b(1);"), &[], 2);
+    starts_from_20(
+        &format!(
+            "{R}template<class T> struct X{{ static constinit R m; }}; \
+             template<class T> R X<T>::m(1); int u(){{ return X<int>::m.v; }}"
+        ),
+        &["X<int>::m"],
+        0,
+    );
 }
