@@ -1,8 +1,9 @@
 //! Programs that the move changes and the gate does not see
 //! (`spec/landed/migrate/WP-631.md`, section 4). Kiln WP-5584 owns the calls
 //! of a function that is defined later, WP-695 the order of a section, and
-//! WP-668 the constants in a class. When the owner lands, its test fails, and
-//! the program is to be refused.
+//! WP-668 the constants in a class. The default member initializer waits for a
+//! record of Kiln's. When the owner lands, its test fails, and the program is to
+//! be refused.
 //!
 //! The values are the exits before and after the move, of g++ 13.3, g++ 14.2
 //! and clang 19.1, at -O0 and at C++17, C++20 and C++23.
@@ -177,4 +178,61 @@ int main(){ return a*10+X<int>::m; }
         "in-class-builtin",
         in_class!("constexpr char os[3]={};\n", "__builtin_object_size(os,0)+0*sizeof(T)"),
     );
+}
+
+/// The unit asks for `X<long>::m`: after the move in the lookup already, and
+/// before it only through two functions that `main` calls. `$class` stands
+/// between the two.
+macro_rules! beside {
+    ($class:literal) => {
+        Program {
+            header: "inline int n=0; inline int next(){ return ++n; }
+template<class T> struct X{ static int m; };
+template<class T> int X<T>::m=next();
+struct F{ int* p; template<class T> F(T):p(&X<T>::m){} };
+template<class T> int g2(){ return X<T>::m; } template<class T> int g1(){ return g2<T>(); }
+template<class T> auto af(){ return X<T>::m; }
+template<class T> struct C{ decltype(af<T>()) k; };
+struct B{}; template<class U,class V> int hit(const U&,const V&){return 0;}
+namespace legacy{ } namespace acme{ int hit(const B&,C<long>); }
+",
+            units: &[(
+                "m.cpp",
+                concat!(
+                    r#"#include "dep/d.h"
+namespace legacy{ struct E:B{}; }
+using U=decltype(hit(legacy::E{},0));
+"#,
+                    $class,
+                    "int main(){ return g1<long>(); }\n"
+                ),
+            )],
+        }
+    };
+}
+
+/// KNOWN WRONG: published although g++ 13.3 and 14.2 change 2 -> 1, also at
+/// -O2 (clang 1 -> 1). g++ defines what the default member initializer of `S`
+/// calls, and with it starts `X<int>::m`, although no constructor of `S` is
+/// used. Kiln defines nothing there, so the gate sees the one start
+/// `X<long>::m` in both images.
+#[test]
+fn a_start_from_a_default_member_initializer_that_nothing_uses_is_missed() {
+    published("initializer", beside!("struct S{ F f=1; };\n"));
+}
+
+/// The twins. Without the class the program keeps its value (1 -> 1). Where the
+/// initializer names the member itself (g++ 2 -> 1, clang 1 -> 1), Kiln says
+/// that it is used, and the unit is refused.
+#[test]
+fn a_member_that_a_default_member_initializer_names_is_a_start() {
+    published("initializer-none", beside!(""));
+    for standard in STANDARDS {
+        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+            let program = beside!("struct S{ int* p=&X<int>::m; };\n");
+            let ran = Ran::new(&format!("initializer-named{mode}"), program, standard, options);
+            ran.assert_refused(ORDER);
+            assert_eq!(strs(ran.row(0), "variables"), ["X<int>::m", "X<long>::m"]);
+        }
+    }
 }
