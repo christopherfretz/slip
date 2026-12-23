@@ -1,0 +1,1 @@
+WP-571: `b.cpp` moves its declaration of `f`, and `m.cpp`, which defines it, is not edited. Each file agrees with its own pre-image, so both observers verify. Clang compiles both and the program does not link. The stale row is the only evidence.

@@ -5710,9 +5710,13 @@ moved, not only how many. One row per entity and count it is in (an
 entity in the `direct` of two rules has two rows; two entities of one
 key and name are two rows), ordered by `(how, rule, key, keyed, name)`;
 at most 64 rows of one how, the rest counted in `named_more` (not 0 only
-beside 64 rows of that how). The walk writes it beside the counts it
-names (`slip_digest::rule_use::finish`); the reader checks it agrees
-with them (§9.3).
+beside 64 rows of that how). An entity with no ownership row (a
+using-shadow, or a declaration keyed by its content) gets a place only
+after all others, and `digest.rule_use.unlisted_rowless.<rule>` counts
+the unlisted ones of a rule's `direct` and `kept_via` when there are any
+(WP-571): no plan moves such an entity by itself. The walk writes `named`
+beside the counts it names (`slip_digest::rule_use::finish`); the reader
+checks it agrees with them (§9.3).
 
 ```
 
@@ -6305,7 +6309,9 @@ under no rule or naming a rule past the table or a `kept` index past
 `Declared.kept`, or whose `named` disagrees with its counts (WP-220 fix
 round 2: per how, the rows and `named_more` add up to the sum of the
 `direct`, `kept_via` or `unfit` counts; per rule, or kept index for
-`kept_unfit`, there are no more rows than its count), an `ok` shard with an `ownership` section (section 35,
+`kept_unfit`, there are no more rows than its count; and a rule's
+`unlisted_rowless` counter, §9.1, is no more than its rows leave out),
+an `ok` shard with an `ownership` section (section 35,
 which holds only `OwnershipList` blob content ids) when the run has no
 rules, one whose `relaxed` section (section 45, `model.md` §8.11, WP-187)
 contains an entry with both `changed` empty and `strings == 0`, has any

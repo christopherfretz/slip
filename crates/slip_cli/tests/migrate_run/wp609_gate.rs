@@ -22,6 +22,8 @@ struct End {
     frozen: Vec<String>,
     /// How many names were pinned by each class.
     pinned: Counts,
+    /// Whether a reader that verify does not accept stopped the run.
+    held: bool,
     out: String,
     patch: String,
 }
@@ -102,7 +104,22 @@ fn migrate_and(
     let frozen = summary.get("frozen_observers").unwrap().as_array().unwrap();
     let frozen = frozen.iter().map(|row| get_str(row, "cause").unwrap().to_owned()).collect();
     let pinned = members(summary.get("stayer_census").unwrap(), "pinned_by_class");
-    End { exits: (exit(&root, None), after), gate, rejected, causes, frozen, pinned, out, patch }
+    let held = get_str(&summary, "stop_reason") == Some("reader_not_accepted");
+    let exits = (exit(&root, None), after);
+    End { exits, gate, rejected, causes, frozen, pinned, held, out, patch }
+}
+
+impl End {
+    /// The gate rejects no reader. With site ladders the run still publishes
+    /// nothing, because verify does not accept one (WP-477).
+    fn is_held(&self, at: &str) {
+        assert!(self.held, "{at}");
+        assert_eq!((self.exits.1, self.patch.as_str()), (None, ""), "{at}");
+        assert!(self.frozen.is_empty() && self.rejected.is_empty(), "{at}: {:?}", self.frozen);
+        assert_eq!(get_u64(&self.gate, "unverified"), Some(1), "{at}");
+        let named = self.gate.get("published_not_verified").unwrap().as_array().unwrap();
+        assert!(named.is_empty() && !self.out.contains("published, not verified"), "{at}");
+    }
 }
 
 type Counts = Vec<(String, u64)>;
@@ -191,7 +208,8 @@ fn a_changed_row_beside_the_pair_rejects() {
 
 /// A reader that is not accepted, and whose only rows that say something
 /// changed are the pair, is published: Kiln clears the pair
-/// (`verify.findings.nominations_clear`, WP-255). The summary names it.
+/// (`verify.findings.nominations_clear`, WP-255). The summary names it. With
+/// site ladders the gate lets it pass as well, and verify stops the run.
 #[test]
 fn a_reader_not_accepted_whose_pair_is_cleared_is_published_and_named() {
     let array = "unsupported TypeView/VariableArray";
@@ -199,8 +217,13 @@ fn a_reader_not_accepted_whose_pair_is_cleared_is_published_and_named() {
         for (mode, options) in MODES {
             let main = format!("{SPLIT}{ARRAY}");
             let end = migrate(&format!("cleared-{mode}"), standard, options, STAYS, &main);
-            assert_eq!(end.exits, (7, Some(7)), "{mode} {standard}");
             assert_eq!(get_u64(&end.gate, "nomination_only"), Some(1), "{:?}", end.gate);
+            if !options.is_empty() {
+                assert_eq!(end.exits, (7, None), "{mode} {standard}");
+                end.is_held(&format!("{mode} {standard}: {}", end.out));
+                continue;
+            }
+            assert_eq!(end.exits, (7, Some(7)), "{mode} {standard}");
             let (findings, causes) = named(&end.gate, "published_not_verified");
             let expected =
                 [("added", 1), ("derived_indeterminate", 1), ("indeterminate", 1), ("removed", 1)];
@@ -221,8 +244,9 @@ fn a_reader_not_accepted_whose_pair_is_cleared_is_published_and_named() {
 }
 
 /// The summary and the last lines name a reader only when its image is
-/// published. With a policy that keeps everything the site ladders check an
-/// image without an edit; the ordinary mode has then nothing to check.
+/// published, and site ladders publish none that verify does not accept. With
+/// a policy that keeps everything they check an image without an edit; the
+/// ordinary mode has then nothing to check.
 #[test]
 fn a_reader_is_named_only_when_its_image_is_published() {
     let main = "namespace legacy { inline int s() { return 7; } }\n\
@@ -231,9 +255,9 @@ fn a_reader_is_named_only_when_its_image_is_published() {
     let [ordinary, ladders] = MODES;
     for standard in STANDARDS {
         for ((mode, options), policy, published) in
-            [(ordinary, "", true), (ladders, "", true), (ladders, "stay legacy::s\n", false)]
+            [(ordinary, "", true), (ladders, "", false), (ladders, "stay legacy::s\n", false)]
         {
-            let tag = format!("published-{published}-{mode}");
+            let tag = format!("named-{mode}-{}", if policy.is_empty() { "moves" } else { "stays" });
             let end = migrate_by_policy(&tag, standard, options, policy, "", main);
             let at = format!("{tag} {standard}: {}\n{}", end.out, end.patch);
             assert_eq!(end.exits, (7, published.then_some(7)), "{at}");
@@ -290,8 +314,9 @@ fn gnu_exit(compiler: &str, root: &Path, options: &[&str], dep: &str, main: &str
 
 /// One part of a function that is recorded in neither image does not hide the
 /// rest of it.
-/// Without the changed call the same function is published and named. Before
-/// WP-609 the ordinary mode published both, the first one as 50 for 7.
+/// Without the changed call the gate lets the same function pass: it is
+/// published and named, or held with site ladders. Before WP-609 the ordinary
+/// mode published both, the first one as 50 for 7.
 #[test]
 fn a_part_that_is_not_recorded_hides_no_change_beside_it() {
     for standard in STANDARDS {
@@ -312,6 +337,11 @@ fn a_part_that_is_not_recorded_hides_no_change_beside_it() {
                     let tag = format!("beside-{name}-{value}-{mode}");
                     let end = migrate(&tag, standard, options, &dep, &main);
                     let at = format!("{tag} {standard}: {}\n{}", end.out, end.patch);
+                    if value == 7 && !options.is_empty() {
+                        assert_eq!(end.exits, (7, None), "{at}");
+                        end.is_held(&at);
+                        continue;
+                    }
                     if value == 7 {
                         assert_eq!(end.exits, (7, Some(7)), "{at}");
                         assert!(end.patch.contains("namespace acme"), "{at}");
@@ -392,15 +422,16 @@ const INFO: &str = "#include \"dep/d.h\"\n\
     namespace std { namespace meta { using info = decltype(^^int); } }\n";
 /// Programs in which a reflection is only a template argument, and which ask
 /// what specialisation it makes: by its static, or by its address. The
-/// destination has an entity of the same name. Published, by mode.
-const REFLECTED: [(&str, &str, &str, [bool; 2]); 2] = [
+/// destination has an entity of the same name. Whether the gate rejects it
+/// with site ladders.
+const REFLECTED: [(&str, &str, &str, bool); 2] = [
     (
         "static",
         "void on_open();",
         "template <std::meta::info E> int hits = 0;\n\
          inline int read_open() { return hits<^^on_open> == 1 ? 7 : 50; }\n\
          namespace legacy { int h() { hits<^^on_open>++; return ::read_open(); } }\n",
-        [true, true],
+        false,
     ),
     (
         "address",
@@ -408,17 +439,19 @@ const REFLECTED: [(&str, &str, &str, [bool; 2]); 2] = [
         "template <std::meta::info E> int id = 0;\n\
          int *outer() { return &id<^^Dep>; }\n\
          namespace legacy { int h() { return &id<^^Dep> == ::outer() ? 7 : 50; } }\n",
-        [true, false],
+        true,
     ),
 ];
 
 /// Known wrong, a stated limit (`spec/migrate.md` §8): the digest has a
 /// reflection neither by entity nor by name, so nothing that is recorded
-/// differs. The images return 50 for 7. Only GCC 16 can run them.
+/// differs. The ordinary mode publishes both images, which return 50 for 7;
+/// only GCC 16 can run them. Site ladders publish neither, and it is verify
+/// not accepting the reader that holds the first one back, no row.
 #[test]
 fn known_wrong_a_reflection_that_is_only_a_template_argument_is_published() {
     const NOT_RUN: i32 = -1;
-    for (name, declared, program, published) in REFLECTED {
+    for (name, declared, program, rejected) in REFLECTED {
         let dep = format!("namespace acme {{ {declared} }}\n{declared}\n");
         let main = format!("{INFO}{program}int main() {{ return legacy::h(); }}\n");
         let moved = main.replace("legacy", "acme");
@@ -426,14 +459,18 @@ fn known_wrong_a_reflection_that_is_only_a_template_argument_is_published() {
             let main = if image.is_some() { &moved } else { &main };
             gnu_exit("g++-16", root, &["-std=c++26", "-freflection"], &dep, main).unwrap_or(NOT_RUN)
         };
-        for ((mode, options), published) in MODES.into_iter().zip(published) {
+        for (mode, options) in MODES {
             let tag = format!("reflected-{name}-{mode}");
             let end = migrate_and(&tag, "c++26", options, "", &dep, &main, run);
             let at = format!("{tag}: {}\n{}", end.out, end.patch);
             let exits = |after: Option<i32>| [(7, after), (NOT_RUN, after.map(|_| NOT_RUN))];
-            if !published {
+            if !options.is_empty() {
                 assert!(exits(None).contains(&end.exits), "{at}");
-                assert_eq!(end.frozen, ["verify_rejected"], "{at}");
+                if rejected {
+                    assert_eq!(end.frozen, ["verify_rejected"], "{at}");
+                } else {
+                    end.is_held(&at);
+                }
                 continue;
             }
             assert!(exits(Some(50)).contains(&end.exits), "{at}");

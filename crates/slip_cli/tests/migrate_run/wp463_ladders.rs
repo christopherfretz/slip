@@ -209,18 +209,17 @@ fn check_tag_declares(source: &str, result: &Value) {
         assert!(passes.iter().all(|p| get_field(p, "unobserved_writes").is_none()));
         assert!(pins.is_empty());
     } else {
-        // WP-471. The two offers for S in sizeof(S) have no
-        // observable binding. Neither absence can authorize a pin:
-        // the one pin comes from the error of the third pass.
-        for pass in &passes[..2] {
-            assert_eq!(get_u64(pass, "sites_refuted"), Some(0));
-            let discarded = rows(pass, "unobserved_writes");
-            assert_eq!(discarded.len(), 1);
-            assert_eq!(get_u64(&discarded[0], "lo"), Some(offset as u64));
-        }
-        assert_eq!(get_u64(&passes[2], "sites_refuted"), Some(1));
-        assert_eq!(pins.len(), 1);
-        assert_eq!(get_u64(&pins[0], "verify_round"), get_u64(&passes[2], "verify_round"));
+        // WP-471. The offer for S in sizeof(S) has no observable
+        // binding, and its absence cannot authorize a pin. WP-571: the
+        // stale row of S does, since the image moves only one of its
+        // declarations.
+        let [first, last] = passes else { panic!("{result:?}") };
+        assert_eq!(get_u64(first, "sites_refuted"), Some(0));
+        let [split] = rows(first, "refutations") else { panic!("{first:?}") };
+        assert_eq!(get_str(split, "reason"), Some("split"));
+        let [pin] = pins else { panic!("{result:?}") };
+        assert_eq!(get_str(pin, "key"), get_str(split, "target"));
+        assert!(rows(last, "refutations").is_empty());
     }
 }
 
@@ -292,6 +291,11 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
         }
         for pin in pins {
             if get_field(pin, "unit") == Some(&Value::Bool(true)) {
+                // WP-571: a stale row names an entity, not a site.
+                if get_str(pin, "reason") == Some("split") {
+                    assert_eq!(get_str(pin, "target"), get_str(pin, "key"));
+                    continue;
+                }
                 // WP-465: the finding names the declaration of k. The site
                 // is the call, which the changed k<int> names (WP-609).
                 assert_eq!(class, "found_split");

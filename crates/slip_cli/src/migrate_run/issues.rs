@@ -2,17 +2,36 @@
 //! drivers. The ownership join key of a merge belongs to the dependency.
 //! Only the made entry tells us which declaration moved.
 use super::{Digest, FoldOutput, Value, json_obj, json_u64, local_unit_key};
+use slip_model::agreement::{How, Named};
 use slip_model::overlay::{ObligationAt, Overlay};
 use slip_verify::ownership::{ConflictKind, UnkeyableKind};
 use slip_verify::run::Report;
 use slip_verify::run::migration::{MigrationReason, MigrationReport};
 use slip_verify::spelling::Outcome;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The cause and class of [`splits`].
+pub(super) const SPLIT: &str = "split";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Source {
-    Made { file: Vec<u8>, key: Digest },
-    Spelling { file: usize, lo: u64, hi: u64, key: Digest },
-    Pending { file: usize, lo: u64, hi: u64 },
+    Made {
+        file: Vec<u8>,
+        key: Digest,
+    },
+    Spelling {
+        file: usize,
+        lo: u64,
+        hi: u64,
+        key: Digest,
+    },
+    Pending {
+        file: usize,
+        lo: u64,
+        hi: u64,
+    },
+    /// The mover a stale row names.
+    Unit(Digest),
     Missing,
 }
 
@@ -24,13 +43,21 @@ pub(super) struct Issue {
     pub entity: Option<Digest>,
 }
 
-pub(super) fn unplaced(ownership: bool, spelling: bool) -> Option<&'static str> {
-    match (ownership, spelling) {
+/// The stop for the classes of the issues with no entity.
+pub(super) fn unplaced(classes: &BTreeSet<&'static str>) -> Option<&'static str> {
+    match (classes.contains("ownership"), classes.contains("spelling")) {
         (true, true) => Some("unattributed_ownership_and_spelling"),
         (true, false) => Some("unattributed_ownership"),
         (false, true) => Some("unattributed_spelling"),
-        _ => None,
+        (false, false) => classes.contains(SPLIT).then_some("unattributed_split"),
     }
+}
+
+/// The stop of a publication gate which has no repair for `issues`. One
+/// with an entity is a refutation whose pin did not help.
+pub(super) fn gate_stop(issues: &[Issue]) -> &'static str {
+    let open = issues.iter().filter(|i| i.entity.is_none());
+    unplaced(&open.map(Issue::class).collect()).unwrap_or("unresolved_refutation")
 }
 
 fn digest(key: &Digest) -> Value {
@@ -58,6 +85,14 @@ impl Issue {
         self.cause.starts_with("ownership_")
     }
 
+    pub fn class(&self) -> &'static str {
+        match self.cause {
+            SPLIT => SPLIT,
+            _ if self.ownership() => "ownership",
+            _ => "spelling",
+        }
+    }
+
     pub fn json(&self, round: u64, pinned: bool) -> Value {
         let mut fields = vec![
             ("round".to_owned(), json_u64(round)),
@@ -83,6 +118,7 @@ impl Issue {
         };
         self.entity = match &self.source {
             Source::Missing => None,
+            Source::Unit(key) => Some(*key),
             Source::Made { file, key } => mover(*key, file),
             Source::Pending { file, lo, hi } => {
                 let path = &overlay.files[*file].path;
@@ -240,6 +276,88 @@ pub(super) fn collect(
         out.push(Issue::new("spelling", Source::Spelling { file, lo, hi, key }, fields));
     }
     out
+}
+
+/// A stale row names an entity one reader left under the old name, or moved
+/// although it stays (`spec/verify.md` §9.2). When the plan moves that
+/// entity, the image splits it: each half can be consistent in every reader
+/// that parses it, so the row may be the only evidence. Other rows are what
+/// §9.2 says they are, and refute nothing here.
+///
+/// A shard lists its first rows only. An unlisted one may name a mover, so
+/// it stops the run, unless a listed one is a repair to try first.
+pub(super) fn splits(
+    report: &Report,
+    fold: &FoldOutput,
+    tracks: &[super::UnitTrack],
+) -> Vec<Issue> {
+    let reads = |observer: &Digest, file: &Vec<u8>| {
+        tracks.iter().find(|t| t.observer == *observer).is_none_or(|t| t.inputs.contains(file))
+    };
+    split_rows(
+        report.stale_entities().map(|(s, main, rows, more)| (s.observer, main, rows, more)),
+        fold,
+        reads,
+    )
+}
+
+fn split_rows<'a>(
+    pairs: impl Iterator<Item = (Digest, &'a [u8], &'a [Named], u64)>,
+    fold: &FoldOutput,
+    reads: impl Fn(&Digest, &Vec<u8>) -> bool,
+) -> Vec<Issue> {
+    let mut found = BTreeMap::<(Digest, How), (&Named, Digest, &[u8], u64)>::new();
+    let mut unlisted: Option<(Digest, &[u8], u64)> = None;
+    for (observer, main, rows, more) in pairs {
+        for row in rows.iter().filter(|row| row.keyed) {
+            let mut units = Vec::new();
+            if fold.mover_units.binary_search(&row.key).is_ok() {
+                units.push(row.key);
+            } else if row.how == How::Direct {
+                // `Declared.kept` holds a TU-local entity's key without its
+                // file. A `kept_via` row can thus be a mover beside another
+                // file's stayer of the same key, and is no evidence.
+                let from = (row.key, Vec::new());
+                let files = fold.local_movers.range(from..).take_while(|(key, _)| *key == row.key);
+                units.extend(
+                    files
+                        .filter(|(_, file)| reads(&observer, file))
+                        .map(|(key, file)| local_unit_key(key, file)),
+                );
+            }
+            for unit in units {
+                found.entry((unit, row.how)).or_insert((row, observer, main, 0)).3 += 1;
+            }
+        }
+        if more > 0 {
+            unlisted.get_or_insert((observer, main, 0)).2 += more;
+        }
+    }
+    if found.is_empty()
+        && let Some((observer, main, more)) = unlisted
+    {
+        let fields = vec![
+            ("why", Value::Str("unlisted".into())),
+            ("omitted", json_u64(more)),
+            ("observer", digest(&observer)),
+            ("main", text(main)),
+        ];
+        return vec![Issue::new(SPLIT, Source::Missing, fields)];
+    }
+    let issue =
+        |((unit, how), (row, observer, main, observers)): ((Digest, How), (&Named, _, _, _))| {
+            let fields = vec![
+                ("why", Value::Str(how.word().into())),
+                ("key", digest(&row.key)),
+                ("name", Value::Str(row.name.clone())),
+                ("rule", json_u64(row.rule)),
+                ("observer", digest(&observer)),
+                ("main", text(main)),
+                ("observers", json_u64(observers)),
+            ];
+            Issue { entity: Some(unit), ..Issue::new(SPLIT, Source::Unit(unit), fields) }
+        };
+    found.into_iter().map(issue).collect()
 }
 
 #[cfg(test)]
@@ -422,11 +540,74 @@ pub(super) mod tests {
         let missing = &verdict.issues[1];
         assert_eq!(missing.entity, None);
         assert_eq!(missing.json(1, false).get("pin"), Some(&Value::Null));
-        assert_eq!(unplaced(missing.ownership(), false), Some("unattributed_ownership"));
+        assert_eq!(unplaced(&BTreeSet::from([missing.class()])), Some("unattributed_ownership"));
         assert_eq!(
             publication::decide(&BTreeSet::new(), &BTreeSet::new(), Some(&verdict)),
             Decision::Repair
         );
         assert!(repair(&verdict).is_empty());
+    }
+
+    const LOCAL: Digest = Digest([3; 32]);
+
+    fn row(how: How, key: Digest) -> Named {
+        Named { how, rule: 0, key, keyed: true, name: "legacy::f()".into() }
+    }
+
+    /// The pins of a stale pair of `/src/m.cpp`'s reader, which reads
+    /// `/src/h.h` too, or `None` for a stop.
+    fn pins(rows: &[Named], more: u64) -> Option<Vec<Digest>> {
+        let files = ["/src/h.h", "/src/m.cpp", "/src/other.cpp"].map(|f| f.as_bytes().to_vec());
+        let movers: Vec<_> = files.iter().map(|f| local_unit_key(&LOCAL, f)).collect();
+        let mut fold = fold_with_movers(&[&[PRE], movers.as_slice()].concat());
+        fold.local_movers = files.into_iter().map(|f| (LOCAL, f)).collect();
+        // A second reader has the same rows. They are one issue.
+        let pairs = [9, 10].map(|n| (Digest([n; 32]), b"/src/m.cpp".as_slice(), rows, more));
+        let issues = split_rows(pairs.into_iter(), &fold, |_, f| f != b"/src/other.cpp");
+        assert!(issues.iter().all(|i| i.class() == SPLIT && !i.ownership()));
+        if let [stop] = issues.as_slice()
+            && stop.entity.is_none()
+        {
+            assert_eq!(stop.evidence.get("omitted"), Some(&json_u64(2 * more)));
+            assert_eq!(unplaced(&BTreeSet::from([stop.class()])), Some("unattributed_split"));
+            return None;
+        }
+        assert!(issues.iter().all(|i| i.evidence.get("observers") == Some(&json_u64(2))));
+        Some(issues.iter().map(|i| i.entity.unwrap()).collect())
+    }
+
+    #[test]
+    fn wp571_only_a_row_of_a_mover_is_a_split() {
+        assert_eq!(pins(&[], 0), Some(vec![]));
+        assert_eq!(pins(&[row(How::Direct, PRE)], 0), Some(vec![PRE]));
+        assert_eq!(pins(&[row(How::KeptVia, PRE)], 0), Some(vec![PRE]));
+        assert_eq!(pins(&[row(How::Direct, POST)], 0), Some(vec![]), "a stayer");
+        let unkeyed = Named { keyed: false, ..row(How::Direct, PRE) };
+        assert_eq!(pins(&[unkeyed], 0), Some(vec![]));
+    }
+
+    #[test]
+    fn wp571_a_split_the_pin_did_not_repair_is_unresolved() {
+        let mut split = Issue::new(SPLIT, Source::Unit(PRE), vec![]);
+        assert_eq!(gate_stop(std::slice::from_ref(&split)), "unattributed_split");
+        split.entity = Some(PRE);
+        assert_eq!(gate_stop(std::slice::from_ref(&split)), "unresolved_refutation");
+        let open = Issue::new(SPLIT, Source::Missing, vec![]);
+        assert_eq!(gate_stop(&[split, open]), "unattributed_split");
+    }
+
+    #[test]
+    fn wp571_a_local_key_names_the_movers_of_the_files_read() {
+        let mut both = [b"/src/h.h".as_slice(), b"/src/m.cpp"].map(|f| local_unit_key(&LOCAL, f));
+        both.sort_unstable();
+        assert_eq!(pins(&[row(How::Direct, LOCAL)], 0), Some(both.to_vec()));
+        assert_eq!(pins(&[row(How::KeptVia, LOCAL)], 0), Some(vec![]));
+    }
+
+    #[test]
+    fn wp571_an_unlisted_row_stops_unless_a_listed_one_is_a_repair() {
+        assert_eq!(pins(&[], 1), None);
+        assert_eq!(pins(&[row(How::Direct, POST)], 1), None);
+        assert_eq!(pins(&[row(How::Direct, POST), row(How::Direct, PRE)], 1), Some(vec![PRE]));
     }
 }

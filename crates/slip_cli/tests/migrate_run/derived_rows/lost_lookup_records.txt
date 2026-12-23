@@ -582,7 +582,7 @@ BOTH
 namespace llvm::sys { namespace satisfied_abbrev_same_23 { int probe(const msys::satisfied_abbrev_same_23::E&); int f(auto) { return 7; } int f(C auto) { return 50; } int g() { return f(msys::satisfied_abbrev_same_23::E{}); } } }
 void llvm::sys::satisfied_abbrev_same_23::keep() { }
 int main() { return llvm::sys::satisfied_abbrev_same_23::g(); }
-//== satisfied_klass_same_20 c++20 7 -/7
+//== satisfied_klass_same_20 c++20 7 -/held
 //stay llvm::sys::satisfied_klass_same_20::keep
 //-- fwd.h
 namespace llvm::msys { namespace satisfied_klass_same_20 { struct E { }; } }
@@ -595,7 +595,7 @@ BOTH
 namespace llvm::sys { namespace satisfied_klass_same_20 { int probe(const msys::satisfied_klass_same_20::E&); template<class T> struct S { static int v() { return 7; } }; template<C T> struct S<T> { static int v() { return 50; } }; int g() { return S<msys::satisfied_klass_same_20::E>::v(); } } }
 void llvm::sys::satisfied_klass_same_20::keep() { }
 int main() { return llvm::sys::satisfied_klass_same_20::g(); }
-//== satisfied_klass_same_23 c++23 7 -/7
+//== satisfied_klass_same_23 c++23 7 -/held
 //stay llvm::sys::satisfied_klass_same_23::keep
 //-- fwd.h
 namespace llvm::msys { namespace satisfied_klass_same_23 { struct E { }; } }

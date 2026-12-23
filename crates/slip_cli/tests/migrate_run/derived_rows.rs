@@ -9,8 +9,11 @@
 //! The programs are the text files in `derived_rows/`. A program begins with
 //! `//== <name> <standard> <before> <after>`: its exit value before the move
 //! and after, `-` for an after where nothing is published, `unlinked` for a
-//! program that does not link. An after `<ordinary>/<ladders>` says it for
-//! each mode where the two differ. `//stay` lines are its lines of the policy,
+//! program that does not link. An after `<ordinary>/<ladders>` says it
+//! for each mode where the two differ. With site ladders it can be `held`:
+//! the gate does not reject the program, and it is not published because
+//! verify does not accept it, which stops the whole run
+//! (`spec/landed/migrate/WP-477.md`). `//stay` lines are its lines of the policy,
 //! `//cause` lines say why the digest does not cover it, and `//-- <file>`
 //! begins each file of a program that has several. A file `../<name>` is
 //! outside the owned tree: the migration reads it and may not edit it.
@@ -29,19 +32,37 @@ use super::*;
 /// The exit value of a program; `None` when it does not link.
 type Exit = Option<i32>;
 
+/// What a run makes of a program.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum After {
+    /// Nothing of it is published, as when the gate rejects it.
+    Kept,
+    /// The gate lets it pass, and verify not accepting it stops the run.
+    Held,
+    Published(Exit),
+}
+
 struct Program<'a> {
     name: &'a str,
     standard: &'a str,
     before: Exit,
-    /// In the ordinary mode and with site ladders; `None` when nothing of the
-    /// program is published.
-    after: [Option<Exit>; 2],
+    /// In the ordinary mode and with site ladders.
+    after: [After; 2],
     stay: Vec<&'a str>,
     /// The causes of its `indeterminate` rows, sorted.
     causes: Vec<&'a str>,
     /// By path from the owned tree: `<program>.cpp`, `<program>_<file>`, or
     /// `../<program>_<file>`.
     files: Vec<(String, String)>,
+}
+
+impl Program<'_> {
+    /// Whether the main file that a summary names under `key` is one of the
+    /// program.
+    fn has(&self, reader: &Value, key: &str) -> bool {
+        let main = get_str(reader, key).unwrap().rsplit('/').next().unwrap();
+        self.files.iter().any(|(file, _)| file == main)
+    }
 }
 
 fn programs(fixture: &str) -> Vec<Program<'_>> {
@@ -58,7 +79,11 @@ fn programs(fixture: &str) -> Vec<Program<'_>> {
                 after: after
                     .split_once('/')
                     .map_or([after; 2], |(ordinary, ladders)| [ordinary, ladders])
-                    .map(|after| (after != "-").then(|| exit(after))),
+                    .map(|after| match after {
+                        "-" => After::Kept,
+                        "held" => After::Held,
+                        code => After::Published(exit(code)),
+                    }),
                 stay: Vec::new(),
                 causes: Vec::new(),
                 files: Vec::new(),
@@ -93,7 +118,7 @@ fn is_source(file: &str) -> bool {
 /// Compiles, links and runs every program `wanted` holds of, four at a time.
 fn exits(
     root: &Path,
-    programs: &[Program<'_>],
+    programs: &[&Program<'_>],
     image: Option<&Path>,
     wanted: impl Fn(&Program<'_>) -> bool + Sync,
 ) -> Vec<Option<Exit>> {
@@ -147,66 +172,52 @@ fn exit(root: &Path, program: &Program<'_>, image: Option<&Path>) -> Exit {
     Some(code)
 }
 
-/// Runs the programs of `fixture` as one migration in the ordinary mode and
-/// one with site ladders, and compares each program's own result with what
-/// its first line says, which must be `right` for this fixture. The program
-/// `control_<...>` of a fixture moves and is right: it shows that the run
-/// published, so that nothing of another program is a result.
-fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
-    let programs = programs(fixture);
-    let right = |p: &Program<'_>| if p.name.starts_with("control_") { moved(p) } else { right(p) };
-    assert!(programs.iter().any(moved) || programs.iter().all(changed), "{tag}: no control");
-    let root = test_root(&format!("wp609-{tag}"));
-    let src = root.join("src");
-    fs::create_dir(&src).unwrap();
-    let mut entries = Vec::new();
-    let mut policy = String::new();
-    for p in &programs {
-        assert!(right(p), "{tag}: {} does not belong here", p.name);
-        for (file, text) in &p.files {
-            fs::write(src.join(file), text).unwrap();
-            if is_source(file) {
-                let cdb = write_cdb_standard(
-                    &src,
-                    oracle::oracle().as_command_word(),
-                    &[file],
-                    p.standard,
-                );
-                let one = fs::read_to_string(cdb).unwrap();
-                entries.push(one.trim().trim_matches(['[', ']']).trim().to_owned());
+/// One migration of `programs`, whose files are in `src` below `root`.
+struct Run {
+    root: PathBuf,
+    summary: Value,
+}
+
+impl Run {
+    fn new(root: PathBuf, programs: &[&Program<'_>], flags: &[&str]) -> Self {
+        let src = root.join("src");
+        fs::create_dir_all(&src).unwrap();
+        let mut entries = Vec::new();
+        let mut policy = String::new();
+        for p in programs {
+            for (file, text) in &p.files {
+                fs::write(src.join(file), text).unwrap();
+                if is_source(file) {
+                    let cdb = write_cdb_standard(
+                        &src,
+                        oracle::oracle().as_command_word(),
+                        &[file],
+                        p.standard,
+                    );
+                    let one = fs::read_to_string(cdb).unwrap();
+                    entries.push(one.trim().trim_matches(['[', ']']).trim().to_owned());
+                }
+            }
+            for line in &p.stay {
+                writeln!(policy, "{line}").unwrap();
             }
         }
-        for line in &p.stay {
-            writeln!(policy, "{line}").unwrap();
-        }
-    }
-    let db = root.join("compile_commands.json");
-    fs::remove_file(src.join("compile_commands.json")).unwrap();
-    fs::write(&db, format!("[\n{}\n]\n", entries.join(",\n"))).unwrap();
-    fs::write(root.join("policy"), &policy).unwrap();
-
-    let before = exits(&root, &programs, None, |_| true);
-    let mut wrong = Vec::new();
-    for (p, exit) in programs.iter().zip(before) {
-        if exit != Some(p.before) {
-            wrong.push(format!("{}: before the move {exit:?}", p.name));
-        }
-    }
-    let modes = [("ordinary", &[][..]), ("ladders", &["--site-ladders", "--judge-rounds", "20"])];
-    for (i, (mode, flags)) in modes.into_iter().enumerate() {
-        let at = |name: &str| root.join(format!("{mode}-{name}"));
+        let db = root.join("compile_commands.json");
+        fs::remove_file(src.join("compile_commands.json")).unwrap();
+        fs::write(&db, format!("[\n{}\n]\n", entries.join(",\n"))).unwrap();
+        fs::write(root.join("policy"), &policy).unwrap();
         let mut args =
             os(&["migrate", "run", "--from", "llvm::sys", "--to", "llvm::msys", "-j", "4"]);
         args.extend(os(flags));
         for (flag, path) in [
-            ("--db", db.clone()),
+            ("--db", db),
             ("--policy", root.join("policy")),
             ("--owned", src.clone()),
-            ("--store", at("store")),
-            ("--patch", at("patch")),
-            ("--vfs", at("vfs.json")),
-            ("--declared", at("declared")),
-            ("--summary", at("summary.json")),
+            ("--store", root.join("store")),
+            ("--patch", root.join("patch")),
+            ("--vfs", root.join("vfs.json")),
+            ("--declared", root.join("declared")),
+            ("--summary", root.join("summary.json")),
             ("--relative-to", src.clone()),
         ] {
             args.extend([flag.into(), path.into()]);
@@ -217,8 +228,33 @@ fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
             }
         }
         let (code, out, err) = run_slip_env(&args, Some("1"));
-        assert_eq!(code, 0, "{tag} {mode}: {out}\n{err}");
-        let patch = fs::read_to_string(at("patch")).unwrap();
+        assert_eq!(code, 0, "{}: {out}\n{err}", root.display());
+        let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+        Self { root, summary }
+    }
+
+    /// Whether the gate rejected a reader of the program.
+    fn rejected(&self, p: &Program<'_>) -> bool {
+        let frozen = get_field(&self.summary, "frozen_observers").unwrap().as_array().unwrap();
+        frozen.iter().any(|reader| {
+            get_str(reader, "cause") == Some("verify_rejected") && p.has(reader, "main_path")
+        })
+    }
+
+    /// The readers because of which the run publishes nothing. A long list is
+    /// cut.
+    fn unaccepted(&self) -> Option<&[Value]> {
+        let stopped = get_str(&self.summary, "stop_reason") == Some("reader_not_accepted");
+        let patch = fs::read(self.root.join("patch")).unwrap_or_default();
+        assert!(!stopped || patch.is_empty(), "{}", self.root.display());
+        let list = stopped.then(|| get_field(&self.summary, "not_accepted").unwrap())?;
+        get_field(list, "readers").unwrap().as_array()
+    }
+
+    /// The result of each program of a run that publishes. One of them has to
+    /// be published, or "kept" says nothing.
+    fn published(&self, programs: &[&Program<'_>]) -> Vec<After> {
+        let patch = fs::read_to_string(self.root.join("patch")).unwrap();
         let changed: Vec<&str> = patch
             .lines()
             .filter_map(|l| l.strip_prefix("+++ "))
@@ -226,11 +262,63 @@ fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
             .collect();
         let published =
             |p: &Program<'_>| p.files.iter().any(|(f, _)| changed.contains(&f.as_str()));
-        let after = exits(&root, &programs, Some(&at("vfs.json")), published);
-        for (p, exit) in programs.iter().zip(after) {
-            if exit != p.after[i] {
-                wrong.push(format!("{}, {mode}: published {exit:?}, not {:?}", p.name, p.after[i]));
+        let after = exits(&self.root, programs, Some(&self.root.join("vfs.json")), published);
+        let after: Vec<_> =
+            after.into_iter().map(|exit| exit.map_or(After::Kept, After::Published)).collect();
+        let published = after.iter().any(|after| matches!(after, After::Published(_)));
+        assert!(published || !after.contains(&After::Kept), "{}: no control", self.root.display());
+        after
+    }
+}
+
+/// Runs the programs of `fixture` as one migration in the ordinary mode and
+/// one with site ladders, and compares each program's own result with what
+/// its first line says, which must be `right` for this fixture. Where readers
+/// stop the run with site ladders, their programs are held, or kept if the
+/// gate gave the reader up, as the summary says; the others are run again
+/// without them. The program `control_<...>` of a fixture moves and is right:
+/// it shows that the run published, so that nothing of another program is a
+/// result.
+fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
+    let programs = programs(fixture);
+    let right = |p: &Program<'_>| if p.name.starts_with("control_") { moved(p) } else { right(p) };
+    for p in &programs {
+        assert!(right(p), "{tag}: {} does not belong here", p.name);
+    }
+    let root = test_root(&format!("wp609-{tag}"));
+    let mut wrong = Vec::new();
+    let mut compare = |mode: usize, results: Vec<(&Program<'_>, After)>| {
+        for (p, after) in results {
+            if after != p.after[mode] {
+                let mode = ["ordinary", "ladders"][mode];
+                wrong.push(format!("{}, {mode}: {after:?}", p.name));
             }
+        }
+    };
+
+    let all: Vec<_> = programs.iter().collect();
+    let run = Run::new(root.join("ordinary"), &all, &[]);
+    for (p, exit) in programs.iter().zip(exits(&run.root, &all, None, |_| true)) {
+        assert_eq!(exit, Some(p.before), "{tag}: {} before the move", p.name);
+    }
+    compare(0, all.iter().copied().zip(run.published(&all)).collect());
+
+    let mut left = all;
+    for again in 0.. {
+        let flags = ["--site-ladders", "--judge-rounds", "20"];
+        let run = Run::new(root.join(format!("ladders-{again}")), &left, &flags);
+        let Some(unaccepted) = run.unaccepted() else {
+            compare(1, left.iter().copied().zip(run.published(&left)).collect());
+            break;
+        };
+        let (stopped, rest): (Vec<_>, Vec<_>) =
+            left.into_iter().partition(|p| unaccepted.iter().any(|reader| p.has(reader, "main")));
+        assert!(!stopped.is_empty(), "{tag}: {unaccepted:?}");
+        let result = |p| if run.rejected(p) { After::Kept } else { After::Held };
+        compare(1, stopped.into_iter().map(|p| (p, result(p))).collect());
+        left = rest;
+        if left.is_empty() {
+            break;
         }
     }
     assert!(wrong.is_empty(), "{tag}: {} wrong:\n{}", wrong.len(), wrong.join("\n"));
@@ -278,22 +366,29 @@ fn causes(root: &Path, program: &Program<'_>) -> Vec<String> {
 
 /// Nothing of the program is published.
 fn kept(p: &Program<'_>) -> bool {
-    p.after == [None; 2]
+    p.after == [After::Kept; 2]
 }
 
 /// The program is published and does what it did, in both modes.
 fn moved(p: &Program<'_>) -> bool {
-    p.after == [Some(p.before); 2]
+    p.after == [After::Published(p.before); 2]
+}
+
+/// The gate does not reject the program. Only the site ladders hold it, where
+/// verify does not accept it.
+fn passed(p: &Program<'_>) -> bool {
+    p.after == [After::Published(p.before), After::Held] || moved(p)
 }
 
 /// What is published of the program does something else: a known wrong image.
 fn changed(p: &Program<'_>) -> bool {
-    !kept(p) && p.after.iter().flatten().all(|after| *after != p.before)
+    p.after.iter().all(|after| matches!(after, After::Published(exit) if *exit != p.before))
 }
 
 /// Some of the program stays, and nothing of it means anything else.
 fn lost(p: &Program<'_>) -> bool {
-    p.after.contains(&None) && p.after.iter().flatten().all(|after| *after == p.before)
+    let harmless = |after: &After| !matches!(after, After::Published(exit) if *exit != p.before);
+    p.after.contains(&After::Kept) && p.after.iter().all(harmless)
 }
 
 #[test]
@@ -321,27 +416,28 @@ fn a_changed_row_of_an_operand_or_a_substitution_rejects() {
 #[test]
 fn a_recorded_part_that_differs_rejects() {
     check("recorded", include_str!("derived_rows/recorded_part_differs.txt"), |p| {
-        if p.name.starts_with("plain_") { moved(p) } else { kept(p) }
+        if p.name.starts_with("plain_") { passed(p) } else { kept(p) }
     });
 }
 
 /// Published wrong by the site ladders only, before WP-609.
 #[test]
 fn programs_of_the_standard_library_keep_their_meaning_and_move() {
-    check("library", include_str!("derived_rows/standard_library.txt"), moved);
+    check("library", include_str!("derived_rows/standard_library.txt"), passed);
 }
 
 #[test]
 fn a_constraint_that_is_satisfied_as_before_does_not_reject() {
-    check("lookup", include_str!("derived_rows/lookup_records.txt"), moved);
+    check("lookup", include_str!("derived_rows/lookup_records.txt"), passed);
 }
 
 /// A program whose digest is not complete and equal where it is: published,
-/// and not verified. When a cause is gone, its line has to go as well.
+/// and not verified. Site ladders publish no such program, and it is verify
+/// that stops the run, not the gate. When a cause is gone, its line has to go as well.
 #[test]
 fn a_unit_not_recorded_in_either_image_does_not_reject() {
     let fixture = include_str!("derived_rows/published_not_verified.txt");
-    check("not-recorded", fixture, moved);
+    check("not-recorded", fixture, passed);
     let root = test_root("wp609-causes");
     for p in &programs(fixture) {
         assert!(!p.causes.is_empty(), "{}: no cause", p.name);
@@ -352,7 +448,7 @@ fn a_unit_not_recorded_in_either_image_does_not_reject() {
 #[test]
 fn an_order_unit_that_is_not_complete_does_not_reject() {
     let fixture = include_str!("derived_rows/order_unit.txt");
-    check("order", fixture, moved);
+    check("order", fixture, passed);
     let root = test_root("wp609-order-causes");
     for p in programs(fixture).iter().filter(|p| p.name.starts_with("pragma_lib_")) {
         assert_eq!(causes(&root, p), p.causes, "{}", p.name);
