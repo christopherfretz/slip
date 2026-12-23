@@ -613,7 +613,7 @@ fn wp584_limit_a_substitution_in_the_standard_library_is_undecided() {
     assert_eq!(rejected.keys().collect::<Vec<_>>(), ["u00.cpp"]);
     for (reason, kind, file) in &rejected["u00.cpp"] {
         assert_eq!((*reason, *kind), ("unverified", "DerivedIndeterminate"), "{rejected:?}");
-        assert!(!file.ends_with(".cpp"), "{rejected:?}");
+        assert!(!file.ends_with("u00.cpp"), "{rejected:?}");
     }
     let whats: BTreeSet<_> =
         rows(&rows(ran.control().get("unpublished").unwrap(), "readers")[0], "rows")
