@@ -4,6 +4,7 @@
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp584_operators::judged_image;
+use super::wp636_stays::stays;
 use super::*;
 use std::collections::BTreeMap;
 
@@ -22,9 +23,19 @@ fn judge(tag: &str, main: &str, extra: &[(&str, &str)]) -> Judged {
 }
 
 fn judge_with_policy(tag: &str, main: &str, extra: &[(&str, &str)], policy: &str) -> Judged {
+    judge_within("40", tag, main, extra, policy)
+}
+
+fn judge_within(
+    judge_rounds: &str,
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+) -> Judged {
     let root = test_root(&format!("wp584-{tag}"));
     let options = &["--judged-control"];
-    let summary = run_with_standard(&root, "40", main, policy, extra, options, STANDARD);
+    let summary = run_with_standard(&root, judge_rounds, main, policy, extra, options, STANDARD);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     let units = extra
         .iter()
@@ -66,8 +77,19 @@ impl Judged {
     /// The rows of each rejected reader: the reason, and the kind or the
     /// message of its evidence.
     fn rejected(&self) -> BTreeMap<&str, Vec<(&str, &str)>> {
-        assert_eq!(get_str(&self.summary, "stop_reason"), Some("rejected"));
+        self.stopped("rejected")
+    }
+
+    /// The rows of each rejected reader, in a run that ends with `stop` and
+    /// in which no unit stayed.
+    fn stopped(&self, stop: &str) -> BTreeMap<&str, Vec<(&str, &str)>> {
+        assert_eq!(get_str(&self.summary, "stop_reason"), Some(stop));
+        assert!(stays(&self.summary).is_empty(), "{:?}", self.control());
         assert!(self.patch.is_empty(), "{}", self.patch);
+        self.rows()
+    }
+
+    fn rows(&self) -> BTreeMap<&str, Vec<(&str, &str)>> {
         let row = |r| {
             let evidence = get_field(r, "evidence").unwrap();
             let text = get_str(evidence, "kind").or_else(|| get_str(evidence, "message"));
@@ -282,8 +304,18 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
     for (name, main, dep, other, reader, wanted) in programs {
         let extra: Vec<_> =
             [("dep/dep.h", dep)].into_iter().chain(other.map(|o| ("b.cpp", o))).collect();
-        let run = judge(name, main, &extra);
-        let mut rejected = run.rejected();
+        // `f` stays after the changed reading, and nothing is left to write.
+        // One judgment is not enough for that (WP-636).
+        let (rounds, stop) =
+            if wanted == changed { ("1", "budget_exhausted") } else { ("40", "rejected") };
+        if wanted == changed {
+            let all = judge(&format!("{name}-stays"), main, &extra);
+            assert_eq!(get_str(&all.summary, "stop_reason"), Some("base_verified"), "{name}");
+            assert!(all.patch.is_empty(), "{name}: {}", all.patch);
+            assert_eq!(stays(&all.summary), [(vec!["legacy::f"], "finding", vec!["m.cpp"])]);
+        }
+        let run = judge_within(rounds, name, main, &extra, "");
+        let mut rejected = run.stopped(stop);
         for rows in rejected.values_mut() {
             rows.sort_unstable();
         }
@@ -390,7 +422,7 @@ fn wp584_limit_a_lambda_in_an_untouched_file_withholds_the_run() {
 
 /// STATED LIMIT, not wanted behaviour. A using-declaration that a macro writes, or a name that a macro
 /// writes inside a lambda, stays behind when what it names moves. The unit
-/// would have to stay, and the engine has no such step (WP-636).
+/// would have to stay, and the rejection does not name it (WP-636).
 #[test]
 fn wp584_limit_a_name_that_a_macro_writes_rejects_its_reader() {
     let lambda = "auto make = [] { enum E { a = 7 }; return a; };";
@@ -442,8 +474,15 @@ fn wp584_limit_a_name_that_a_macro_writes_rejects_its_reader() {
         ("macro-assertion", assertion.to_owned(), "", no_base),
     ];
     for (name, main, policy, why) in programs {
-        let run = judge_with_policy(name, &main, &[("dep/dep.h", dep)], policy);
-        assert_eq!(get_str(&run.summary, "stop_reason"), Some("rejected"), "{name}");
+        // In the first two `make` would stay too, and the image is published:
+        // `wp636_the_function_behind_a_staying_type_stays_too`. In the
+        // instantiation `f` would stay, and that image is rejected as well.
+        let stays_next = why == "split" || name == "macro-instantiation";
+        let (rounds, stop) =
+            if stays_next { ("1", "budget_exhausted") } else { ("40", "rejected") };
+        let run = judge_within(rounds, name, &main, &[("dep/dep.h", dep)], policy);
+        assert_eq!(get_str(&run.summary, "stop_reason"), Some(stop), "{name}");
+        assert!(stays(&run.summary).is_empty(), "{name}: {:?}", run.control());
         assert!(run.patch.is_empty(), "{name}: {}", run.patch);
         let readers = rows(run.control().get("unpublished").unwrap(), "readers");
         assert_eq!(readers.len(), 1, "{name}: {readers:?}");
@@ -453,4 +492,10 @@ fn wp584_limit_a_name_that_a_macro_writes_rejects_its_reader() {
         });
         assert!(found, "{name}: {readers:?}");
     }
+    let run = judge("macro-instantiation-stays", instantiation, &[("dep/dep.h", dep)]);
+    assert_eq!(get_str(&run.summary, "stop_reason"), Some("rejected"));
+    assert!(run.patch.is_empty(), "{}", run.patch);
+    assert_eq!(stays(&run.summary), [(vec!["legacy::f"], "diagnostic", vec!["m.cpp"])]);
+    let undecided = [("unverified", "DerivedIndeterminate")];
+    assert_eq!(run.rows(), BTreeMap::from([("m.cpp", undecided.to_vec())]));
 }

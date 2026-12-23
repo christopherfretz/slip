@@ -5,10 +5,17 @@ use crate::migrate_run::judge::tests::with_basis;
 use crate::migrate_run::judge_sites::tests::stale_reader;
 use crate::migrate_run::{UnitRound, UnitTrack, issues};
 use crate::verify_diagnostics::Evidence;
+use slip_model::FileRef;
+use slip_model::edits::Reason;
+use slip_model::editset::{Cause, Refusal, SetState};
+use slip_model::hash::content_digest;
+use slip_model::keys::{KeyKind, Name, Parent, Rule};
 use slip_model::migrate::MigrateRule;
+use slip_model::transform::Ownership;
 use slip_reduce::ladder::{Piece, Proposal};
 use slip_verify::run::migration::{CandidateReading, CandidateSite, PhysicalSite};
 use std::collections::VecDeque;
+use std::os::unix::ffi::OsStringExt as _;
 
 const ENTITY: Digest = Digest([1; 32]);
 /// The one reader of `publication_tests::checked`.
@@ -163,19 +170,48 @@ fn with_engine_over<R>(
 #[test]
 fn wp636_two_staying_sets_with_one_text_have_two_ids() {
     let units = [Digest([1; 32]), Digest([2; 32])];
-    let empty = |basis: &Basis<'_>| EditSet { files: vec![], ..basis.ordinary.clone() };
-    let fold = fold_with_movers(&units);
+    let rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"legacy".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"acme".to_vec()),
+    };
+    let files = Ownership { owned: vec![b"/".to_vec()], readonly: vec![], rebuilt: vec![] };
     let ids = with_basis("wp636-ids", |basis| {
-        let ordinary = empty(basis);
-        let basis = Basis { fold: &fold, ordinary: &ordinary, ..*basis };
+        // The set without an edit: both images are the sources.
+        let mut ordinary = EditSet::original_image(basis.plan_id, basis.ordinary.transform);
+        let (text, path) = (b"int n;\n", basis.store.root().join("n.cpp"));
+        std::fs::write(&path, text).unwrap();
+        ordinary.files = vec![FileRef {
+            path: path.into_os_string().into_vec(),
+            size: text.len() as u64,
+            content: content_digest(text),
+        }];
+        ordinary.state = SetState::Refused;
+        ordinary.refusals = vec![Refusal {
+            cause: Cause::NoEdit,
+            file: None,
+            lo: 0,
+            hi: 0,
+            reason: Reason::None,
+            subject: None,
+            display: None,
+            macro_site: None,
+            other: None,
+            observers: 0,
+            first: vec![],
+        }];
         units.map(|unit| {
-            let mut p = projection();
-            p.pins.insert(unit);
+            let fold = fold_with_movers(&[unit]);
+            let basis = Basis { fold: &fold, ordinary: &ordinary, ..*basis };
             let kept = |applied: &BTreeSet<Digest>, _: &BTreeSet<Digest>| {
                 let kept = applied.iter().copied().collect();
-                Ok(Declared::none().with_kept(kept).unwrap())
+                let declared = Declared::new(vec![rule.clone()], vec![], vec![], vec![]).unwrap();
+                Ok(declared.with_kept(kept).unwrap().with_files(Some(files.clone())))
             };
-            with_engine_over(&basis, &units, p, &kept, |engine| {
+            with_engine_over(&basis, &[unit], projection(), &kept, |engine| {
                 engine.prepare(Some(ENTITY)).unwrap().map_err(|e| e.why).unwrap().id
             })
         })

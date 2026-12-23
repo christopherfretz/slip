@@ -962,7 +962,11 @@ impl Projection {
         self.trace.evidence = self.evidence;
         self.trace.history = self.history;
         self.trace.repairs = self.trials.records;
-        Outcome::Replan(Box::new(Replan { survey: self.survey, pins: self.pins, trace: self.trace }))
+        Outcome::Replan(Box::new(Replan {
+            survey: self.survey,
+            pins: self.pins,
+            trace: self.trace,
+        }))
     }
 
     fn undo_pinned<'a>(

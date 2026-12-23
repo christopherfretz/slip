@@ -2,7 +2,10 @@
 //! the unit stays. That needs a new plan, since the names in the unit and
 //! those of its users are then written for a unit that did not move. Its image
 //! is judged like any other, and nothing here says that it is right.
-use super::*;
+use super::{
+    BTreeMap, BTreeSet, Digest, Measured, Physical, Prepared, Projection, Value, json_obj,
+    json_u64, protocol,
+};
 use crate::migrate_run::UnitTrack;
 
 impl Projection {

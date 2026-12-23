@@ -1,7 +1,9 @@
 //! WP-584. Programs whose wrong images build, or fail only at the link. The
 //! judged control publishes an image that keeps the program's value, or none.
 use super::wp463_ladders::{report, rows};
+use super::wp571_split::{Run, migrate_within};
 use super::wp584_control::migrate;
+use super::wp636_stays::{first_search, stays};
 use super::*;
 
 /// How the run ends. `migrate` links and runs the program before the run and
@@ -12,8 +14,11 @@ enum End {
     Unverified,
     /// Nothing is published, and a reader's row has this reason.
     Row(&'static str),
+    /// The first search ends with this row. This unit then stays, and the
+    /// judgment of that image ends the run (WP-636).
+    Stays(&'static str, &'static str, &'static End),
 }
-use End::{Published, Row, Unverified};
+use End::{Published, Row, Stays, Unverified};
 
 struct Case {
     name: &'static str,
@@ -26,28 +31,48 @@ struct Case {
 fn check(family: &str, cases: &[Case]) {
     for Case { name, main, extra, policy, end } in cases {
         let tag = format!("wp584-{family}-{name}");
-        let run = migrate(&tag, main, extra, policy, &["--judged-control"], None);
-        let c = report(&run.summary).get("judged_control").unwrap();
-        assert_eq!(get_u64(&run.summary, "pins_added"), Some(0), "{tag}");
-        assert!(rows(&run.summary, "frozen_observers").is_empty(), "{tag}");
-        let alone = !rows(c, "stopped_by_verify_alone").is_empty();
-        if let Published = end {
-            assert_eq!(run.stop(), "refusal_free", "{tag}: {c:?}");
-            assert!(!run.patch.is_empty() && !alone, "{tag}: {c:?}");
+        let judged = |rounds, tag: &str| {
+            migrate_within(rounds, tag, main, extra, policy, &["--judged-control"], None)
+        };
+        let run = judged(5, &tag);
+        let Stays(reason, unit, last) = end else {
+            assert!(stays(&run.summary).is_empty(), "{tag}: {:?}", run.summary);
+            ends(&tag, &run, "rejected", end);
             continue;
-        }
-        assert_eq!(run.stop(), "rejected", "{tag}: {c:?}");
-        assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
-        let readers = rows(c.get("unpublished").unwrap(), "readers");
-        let reasons: Vec<_> = readers
-            .iter()
-            .flat_map(|reader| rows(reader, "rows"))
-            .map(|row| get_str(row, "reason").unwrap())
-            .collect();
-        let expected = if let Row(reason) = end { reason } else { "unverified" };
-        assert!(reasons.contains(&expected), "{tag}: {reasons:?}");
-        assert_eq!(alone, matches!(end, Unverified), "{tag}: {reasons:?}");
+        };
+        let kept: Vec<_> =
+            stays(&run.summary).into_iter().map(|(units, why, _)| (units, why)).collect();
+        assert_eq!(kept, [(vec![*unit], *reason)], "{tag}");
+        ends(&tag, &run, "rejected", last);
+        // Without a judgment left no unit can stay, and nothing is published
+        // either.
+        let tag = format!("{tag}-first");
+        let run = judged(first_search(&run.summary), &tag);
+        assert!(stays(&run.summary).is_empty(), "{tag}: {:?}", run.summary);
+        ends(&tag, &run, "budget_exhausted", &Row(reason));
     }
+}
+
+fn ends(tag: &str, run: &Run, stop: &str, end: &End) {
+    let c = report(&run.summary).get("judged_control").unwrap();
+    assert!(rows(&run.summary, "frozen_observers").is_empty(), "{tag}");
+    let alone = !rows(c, "stopped_by_verify_alone").is_empty();
+    if let Published = end {
+        assert_eq!(run.stop(), "refusal_free", "{tag}: {c:?}");
+        assert!(!run.patch.is_empty() && !alone, "{tag}: {c:?}");
+        return;
+    }
+    assert_eq!(run.stop(), stop, "{tag}: {c:?}");
+    assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
+    let readers = rows(c.get("unpublished").unwrap(), "readers");
+    let reasons: Vec<_> = readers
+        .iter()
+        .flat_map(|reader| rows(reader, "rows"))
+        .map(|row| get_str(row, "reason").unwrap())
+        .collect();
+    let expected = if let Row(reason) = end { reason } else { "unverified" };
+    assert!(reasons.contains(&expected), "{tag}: {reasons:?}");
+    assert_eq!(alone, matches!(end, Unverified), "{tag}: {reasons:?}");
 }
 
 const LOOKUP: &[Case] = &[
@@ -398,7 +423,7 @@ int main() { return legacy::go(); }"#,
 namespace legacy { inline long h(long) { return 7; } }",
         )],
         policy: "",
-        end: Row("finding"),
+        end: Stays("finding", "legacy::go()", &Row("finding")),
     },
     Case {
         name: "no-read-only-overload-used",
@@ -423,6 +448,8 @@ namespace legacy { inline long h(long) { return 7; } }",
 fn wp584_a_found_set_that_changes_with_the_move_is_not_published() {
     check("sets", SETS);
 }
+
+const LOCAL_F: &str = "legacy::(anonymous namespace)::f()";
 
 const LOCAL: &[Case] = &[
     Case {
@@ -536,7 +563,7 @@ int g();
 int main() { return legacy::go() - 3 ; }",
         extra: &[],
         policy: "",
-        end: Row("split"),
+        end: Stays("split", LOCAL_F, &Row("diagnostic")),
     },
     Case {
         name: "other-name",
@@ -550,7 +577,7 @@ int main() { return legacy::go() - 2 - g(); }",
 T(legacy)
 int g() { return legacy::f2(); }")],
         policy: "",
-        end: Row("split"),
+        end: Stays("split", LOCAL_F, &Row("diagnostic")),
     },
     Case {
         name: "other-file-moves",
@@ -563,7 +590,7 @@ int main() { return legacy::go() - 2 - g(); }",
         extra: &[("b.cpp", "namespace legacy { namespace { int f() { return 1; } } }
 int g() { return legacy::f(); }")],
         policy: "",
-        end: Row("split"),
+        end: Stays("split", LOCAL_F, &Row("diagnostic")),
     },
     Case {
         name: "policy-stayer",
@@ -576,7 +603,7 @@ int main() { return legacy::go() - 2 - g(); }",
         extra: &[("b.cpp", "namespace legacy { namespace { int f() { return 1; } } int keep() { return f(); } }
 int g() { return legacy::keep(); }")],
         policy: "stay legacy::keep",
-        end: Row("split"),
+        end: Stays("split", LOCAL_F, &Row("diagnostic")),
     },
 ];
 
@@ -598,7 +625,7 @@ BOTH(legacy)
 int main() { return legacy::look(legacy::N{3}) - 3; }",
         extra: &[],
         policy: "",
-        end: Row("split"),
+        end: Stays("split", "legacy::hv(legacy::N)", &Unverified),
     },
     Case {
         name: "two-files",
@@ -609,7 +636,7 @@ BOTH(legacy)
 int main() { return legacy::look(legacy::N{3}) - 3; }",
         extra: &[("k.cpp", "namespace legacy { int z() { return 0; } }")],
         policy: "",
-        end: Row("split"),
+        end: Stays("split", "legacy::hv(legacy::N)", &Unverified),
     },
     Case {
         name: "global-template",
@@ -622,7 +649,7 @@ BOTH(legacy)
 int main() { return look(legacy::N{3}) - 3; }",
         extra: &[],
         policy: "",
-        end: Row("split"),
+        end: Stays("split", "legacy::hv(legacy::N)", &Unverified),
     },
     Case {
         name: "requires",
@@ -634,7 +661,7 @@ BOTH(legacy)
 int main() { return look(legacy::N{3}) - 3; }",
         extra: &[],
         policy: "",
-        end: Row("split"),
+        end: Stays("split", "legacy::hv(legacy::N)", &Unverified),
     },
     Case {
         name: "function-pointer",
@@ -645,7 +672,7 @@ BOTH(legacy)
 int main() { return legacy::look(legacy::N{3}) - 3; }",
         extra: &[],
         policy: "",
-        end: Row("split"),
+        end: Stays("split", "legacy::hv(legacy::N)", &Published),
     },
 ];
 

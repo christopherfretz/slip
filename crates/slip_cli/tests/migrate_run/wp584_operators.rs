@@ -7,6 +7,7 @@
 //! the run refused are checked with Clang.
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
+use super::wp636_stays::stays;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -465,11 +466,22 @@ struct Ran {
 }
 
 fn run(tag: &str, standard: &str, programs: &[Program], split: bool) -> Ran {
+    run_within("40", tag, standard, programs, split)
+}
+
+fn run_within(
+    judge_rounds: &str,
+    tag: &str,
+    standard: &str,
+    programs: &[Program],
+    split: bool,
+) -> Ran {
     let root = test_root(&format!("wp584-operators-{tag}-{standard}"));
     let Files { units, main, policy } = files(programs, split);
     let extra: Vec<_> = units.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
     let options = ["--judged-control", "-j", "4"];
-    let summary = run_with_standard(&root, "40", &main, &policy, &extra, &options, standard);
+    let summary =
+        run_with_standard(&root, judge_rounds, &main, &policy, &extra, &options, standard);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     let before = answer(&root, standard, &sources(&root.join("src"), programs.len()), false);
     assert_eq!(before, (7, String::new()), "{tag}");
@@ -487,8 +499,9 @@ impl Ran {
     }
 
     /// The rows of each rejected reader as `(reason, kind, file)`, by unit.
-    fn rejected(&self) -> BTreeMap<String, BTreeSet<(&str, &str, &str)>> {
-        assert_eq!(get_str(&self.summary, "stop_reason"), Some("rejected"), "{:?}", self.control());
+    fn rejected(&self, stop: &str) -> BTreeMap<String, BTreeSet<(&str, &str, &str)>> {
+        assert_eq!(get_str(&self.summary, "stop_reason"), Some(stop), "{:?}", self.control());
+        assert!(stays(&self.summary).is_empty(), "{:?}", self.control());
         assert!(self.patch.is_empty(), "{}", self.patch);
         let readers = rows(self.control().get("unpublished").unwrap(), "readers");
         let row = |r| {
@@ -527,11 +540,12 @@ pub(super) fn write_image(root: &Path, overlay: &str) -> PathBuf {
 }
 
 /// Every reader is rejected by its own row, and Clang gives the image that
-/// the run refused the answers that the row stands for.
+/// the run refused the answers that the row stands for. The run has one
+/// judgment, so no unit can stay (WP-636).
 fn refused(standard: &str, programs: &[Program]) {
-    let ran = run("split", standard, programs, true);
+    let ran = run_within("1", "split", standard, programs, true);
     assert_eq!(get_u64(ran.control(), "judgments"), Some(1));
-    let rejected = ran.rejected();
+    let rejected = ran.rejected("budget_exhausted");
     let image = judged_image(&ran.root, &ran.summary);
     let mut wrong = String::new();
     for (i, p) in programs.iter().enumerate() {
@@ -571,6 +585,27 @@ fn wp584_a_class_split_from_its_functions_is_refused() {
     let watch: Vec<_> = programs.into_iter().filter(|p| p.name == "equal-base-pair").collect();
     assert_eq!(watch.len(), 1);
     refused("c++20", &watch);
+}
+
+/// The image of the first split is refused. The function that lost its class
+/// then stays with it, and that image is published if it is right.
+#[test]
+fn wp636_a_function_stays_with_the_class_that_it_uses() {
+    let mut programs = all();
+    programs.retain(|p| p.name == "equal-none-optional" && p.keep.is_none());
+    assert_eq!(programs.len(), 1);
+    for standard in ["c++20", "c++23"] {
+        let ran = run("stays", standard, &programs, true);
+        let [(units, reason, readers)] = &stays(&ran.summary)[..] else {
+            panic!("{:?}", ran.control())
+        };
+        assert_eq!((*reason, &readers[..]), ("diagnostic", &["u00.cpp"][..]), "{units:?}");
+        let expected = ["legacy::operator==(const legacy::Arg00 &, const legacy::Arg00 &)"];
+        assert_eq!(units[..], expected);
+        assert_eq!(get_str(&ran.summary, "stop_reason"), Some("refusal_free"));
+        let after = answer(&ran.root, standard, &sources(&ran.root.join("src"), 1), true);
+        assert_eq!(after, (7, String::new()), "{standard}: {}", ran.patch);
+    }
 }
 
 /// The same programs without the member that holds the class back.
@@ -614,7 +649,7 @@ fn wp584_limit_a_substitution_in_the_standard_library_is_undecided() {
     let mut programs = all();
     programs.retain(|p| p.name == "print-conversion");
     let ran = run("substitution", "c++23", &programs, false);
-    let rejected = ran.rejected();
+    let rejected = ran.rejected("rejected");
     assert_eq!(rejected.keys().collect::<Vec<_>>(), ["u00.cpp"]);
     for (reason, kind, file) in &rejected["u00.cpp"] {
         assert_eq!((*reason, *kind), ("unverified", "DerivedIndeterminate"), "{rejected:?}");

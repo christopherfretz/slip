@@ -4,9 +4,10 @@
 use super::built::{gcc, judged_texts, with_linker};
 use super::wp438_judge::{run_configured, run_with_standard};
 use super::wp463_ladders::{report, rows};
-use super::wp571_split::{LADDERS, Run, migrate_at};
+use super::wp571_split::{LADDERS, Run, migrate_at, migrate_within};
 use super::wp584_compilers::code_at;
 use super::wp584_operators::write_image;
+use super::wp636_stays::stays;
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control"];
@@ -205,6 +206,12 @@ fn wp584_a_merge_with_a_function_that_stays_is_held_back_by_the_gate() {
         let run = migrate(tag, main, &extra, "", mode);
         assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
         if mode == JUDGED {
+            // `hook` stays, and nothing is left to write.
+            assert_eq!(run.stop(), "base_verified", "{:?}", run.summary);
+            let hook = (vec!["legacy::hook(int)"], "ownership_merge", vec![]);
+            assert_eq!(stays(&run.summary), [hook]);
+            let run = migrate_within(1, "wp584-merge-first", main, &extra, "", mode, None);
+            assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
             let c = control(&run.summary);
             assert_eq!((run.stop(), get_u64(c, "judgments")), ("gate_rejected", Some(1)));
             assert!(rejected(&run.summary).is_empty(), "{c:?}");

@@ -2,7 +2,8 @@
 //! accepted whole, or none. It never pins.
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
-use super::wp571_split::{LADDERS, OPEN, Run, USER, migrate_at, programs};
+use super::wp571_split::{LADDERS, OPEN, Run, USER, migrate_at, migrate_within, programs};
+use super::wp636_stays::{first_search, stays};
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control"];
@@ -20,11 +21,17 @@ pub(super) fn migrate(
 }
 
 fn control(summary: &Value) -> &Value {
+    control_at(summary, "nothing_to_propose")
+}
+
+/// The report of a run in which no unit stayed. `forward` ended the search.
+fn control_at<'a>(summary: &'a Value, forward: &str) -> &'a Value {
     assert_eq!(get_u64(summary, "pins_added"), Some(0));
+    assert!(stays(summary).is_empty());
     // The control plans once, whatever it finds.
     assert_eq!(rows(summary, "rounds").len(), 1);
     let c = report(summary).get("judged_control").unwrap();
-    assert_eq!(get_str(c, "forward_stop"), Some("nothing_to_propose"), "{c:?}");
+    assert_eq!(get_str(c, "forward_stop"), Some(forward), "{c:?}");
     assert_eq!(get_u64(c, "reader_retries"), Some(0));
     assert!(rows(c, "outside_readers").is_empty());
     c
@@ -47,9 +54,19 @@ fn steps(control: &Value) -> Vec<&str> {
 /// Nothing is published. Returns the rows of the one rejected reader, by
 /// its reason and whether a site is named.
 fn unpublished<'a>(summary: &'a Value, patch: &str, main: &str) -> Vec<(&'a str, bool)> {
-    let c = control(summary);
-    assert_eq!(get_str(c, "stop"), Some("rejected"), "{c:?}");
-    assert_eq!(get_str(summary, "stop_reason"), Some("rejected"));
+    held_back(summary, patch, main, ["nothing_to_propose", "rejected"])
+}
+
+/// The same with the ends of the search and of the run.
+fn held_back<'a>(
+    summary: &'a Value,
+    patch: &str,
+    main: &str,
+    [forward, stop]: [&str; 2],
+) -> Vec<(&'a str, bool)> {
+    let c = control_at(summary, forward);
+    assert_eq!(get_str(c, "stop"), Some(stop), "{c:?}");
+    assert_eq!(get_str(summary, "stop_reason"), Some(stop));
     assert_eq!(summary.get("overlay"), Some(&Value::Null));
     assert!(patch.is_empty(), "{patch}");
     assert!(rows(summary.get("sides").unwrap(), "movers").is_empty());
@@ -59,6 +76,10 @@ fn unpublished<'a>(summary: &'a Value, patch: &str, main: &str) -> Vec<(&'a str,
     let row = |r: &'a Value| (get_str(r, "reason").unwrap(), !rows(r, "sites").is_empty());
     rows(reader, "rows").iter().map(row).collect()
 }
+
+/// The ends of a run that has spent its judgments when the search rejects, so
+/// that no unit can stay (WP-636).
+const SPENT: [&str; 2] = ["budget", "budget_exhausted"];
 
 fn run(tag: &str, source: &str, extra: &[(&str, &str)]) -> (Value, String) {
     let root = test_root(tag);
@@ -183,9 +204,15 @@ fn wp584_a_split_entity_rejects_its_reader() {
             assert!(run.patch.is_empty(), "{name}: {}", run.patch);
             return;
         }
-        let reader = unpublished(&run.summary, &run.patch, "/m.cpp");
+        // `f` stays, and nothing is left to write.
+        assert_eq!(run.stop(), "base_verified", "{name}: {:?}", run.summary);
+        assert!(run.patch.is_empty(), "{name}: {}", run.patch);
+        assert_eq!(stays(&run.summary), [(vec!["legacy::f()"], "split", vec!["m.cpp"])]);
+        let tag = format!("wp584-{name}-first");
+        let run = migrate_within(first_search(&run.summary), &tag, main, extra, "", JUDGED, define);
+        let reader = held_back(&run.summary, &run.patch, "/m.cpp", SPENT);
         assert_eq!(reader, [("split", true)], "{name}");
-        let c = control(&run.summary);
+        let c = control_at(&run.summary, "budget");
         assert_eq!(steps(c), ["accepted"], "{name}");
         let [issue] = rows(c.get("unpublished").unwrap(), "issues") else { panic!("{c:?}") };
         assert_eq!(get_str(issue, "cause"), Some("split"));
@@ -196,11 +223,13 @@ fn wp584_a_split_entity_rejects_its_reader() {
 
 /// The halves of `f` are in two files. Each reader agrees with its own
 /// pre-image, so verify accepts both, but the program does not link. Only
-/// the split verdict holds this image back.
+/// the split verdict holds this image back. The run has no judgment left for a
+/// stay of `f`.
 #[test]
 fn wp584_a_split_between_two_readers_is_not_published() {
     let both = "#define BOTH(N) OPEN { } namespace N { void f() {} }\nBOTH(legacy)\n";
-    let run = migrate(
+    let run = migrate_within(
+        2,
         "wp584-two-readers",
         &format!("{OPEN}{both}"),
         &[("b.cpp", USER)],
@@ -208,8 +237,9 @@ fn wp584_a_split_between_two_readers_is_not_published() {
         JUDGED,
         None,
     );
-    assert_eq!(unpublished(&run.summary, &run.patch, "/b.cpp"), [("split", true)]);
-    let c = control(&run.summary);
+    let reader = held_back(&run.summary, &run.patch, "/b.cpp", SPENT);
+    assert_eq!(reader, [("split", true)]);
+    let c = control_at(&run.summary, "budget");
     // Verify accepts the reader with the stale row, and has nothing against
     // the other one.
     let [reader] = rows(c, "unverified") else { panic!("{c:?}") };

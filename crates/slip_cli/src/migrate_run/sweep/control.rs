@@ -263,24 +263,14 @@ pub(super) fn run(
     let mut trace;
     let stop = match searched {
         Err(Refused { stop, why }) => {
-            let fields = vec![
-                ("stop", Value::Str(stop.into())),
-                ("judgments", json_u64(0)),
-                ("why", Value::Str(why)),
-            ];
-            trace = json_obj(fields);
+            trace = no_image(stop, why);
             stop
         }
         Ok(mut result) => {
             trace = protocol::report(&result);
             if let Value::Object(fields) = &mut trace {
-                let outside = outside.iter().map(|id| Value::Str(id.to_string())).collect();
-                fields.push(("outside_readers".into(), Value::Array(outside)));
-                let steps = unavailable.iter().map(|(delta, why)| {
-                    let (at, _) = &steps[delta];
-                    json_obj(vec![("site", blame::location(at)), ("why", Value::Str(why.clone()))])
-                });
-                fields.push(("unavailable_steps".into(), Value::Array(steps.collect())));
+                let unavailable = unavailable.iter().map(|(delta, why)| (&steps[delta].0, &**why));
+                fields.extend(left_out(&outside, unavailable));
             }
             let mut stop = result.stop.as_str();
             if let Some(c) = result.control.take() {
@@ -327,6 +317,30 @@ pub(super) fn run(
         fields.push(("judged_control".into(), trace));
     }
     Ok(Outcome::Done(Box::new(pass)))
+}
+
+/// The report of a search that had no first image.
+fn no_image(stop: &str, why: String) -> Value {
+    json_obj(vec![
+        ("stop", Value::Str(stop.into())),
+        ("judgments", json_u64(0)),
+        ("why", Value::Str(why)),
+    ])
+}
+
+/// The readers that no trial asked for, and the steps that had no image.
+fn left_out<'a>(
+    outside: &BTreeSet<Digest>,
+    unavailable: impl Iterator<Item = (&'a Site, &'a str)>,
+) -> [(String, Value); 2] {
+    let outside = outside.iter().map(|id| Value::Str(id.to_string())).collect();
+    let steps = unavailable.map(|(at, why)| {
+        json_obj(vec![("site", blame::location(at)), ("why", Value::Str(why.into()))])
+    });
+    [
+        ("outside_readers".into(), Value::Array(outside)),
+        ("unavailable_steps".into(), Value::Array(steps.collect())),
+    ]
 }
 
 /// Name the readers that kept the image from being published.
