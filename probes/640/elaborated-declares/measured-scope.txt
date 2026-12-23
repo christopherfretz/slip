@@ -1,0 +1,13 @@
+ clang gcc kiln at C++17 | C++20 | C++23
+ ok ok ok | ok ok ok | ok ok ok |  void f() { struct Q *p; Q *x; }
+ no no no | no no no | no no no |  void f() { struct Q *p; } Q *x;
+ ok ok ok | ok ok ok | ok ok ok |  namespace legacy { struct A { struct N; }; } struct legacy::A::N { struct Y *p; }; legacy::Y *x;
+ no no no | no no no | no no no |  namespace legacy { struct A { struct N; }; } struct legacy::A::N { struct Y *p; }; ::Y *x;
+ no no no | no no no | no no no |  namespace legacy { struct A { struct N; }; } struct legacy::A::N { struct Y *p; }; legacy::A::Y *x;
+ ok ok ok | ok ok ok | ok ok ok |  namespace legacy { struct A { struct N; }; } struct legacy::A::N { struct Y *p; Y *q; };
+ ok ok ok | ok ok ok | ok ok ok |  namespace n { void g(struct P *); } n::P *x;
+ no no no | no no no | no no no |  namespace n { void g(struct P *); } ::P *x;
+ ok ok ok | ok ok ok | ok ok ok |  namespace n { struct R *h(); } n::R *x;
+ no no no | no no no | no no no |  namespace n { struct R *h(); } ::R *x;
+ ok ok ok | ok ok ok | ok ok ok |  void f() { void g(struct P *); P *x; }
+ no no no | no no no | no no no |  void f() { void g(struct P *); } P *x;

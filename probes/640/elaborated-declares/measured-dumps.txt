@@ -1,0 +1,252 @@
+## block.cpp
+-- clang
+`-FunctionDecl f 'void ()'
+  `-CompoundStmt 
+    `-DeclStmt 
+      |-CXXRecordDecl struct Q
+      `-VarDecl p 'struct Q *'
+-- kiln
+TranslationUnitDecl #d1
+`-FunctionDecl #d16 f 'void ()'
+  `-CompoundStmt #s2
+    `-DeclStmt #s1
+      `-VarDecl #d18 p 'struct Q *'
+## block_cast.cpp
+-- clang
+`-FunctionDecl f 'int ()'
+  `-CompoundStmt 
+    `-ReturnStmt 
+-- kiln
+TranslationUnitDecl #d1
+`-FunctionDecl #d16 f 'int ()'
+  `-CompoundStmt #s2
+    `-ReturnStmt #s1
+## block_defined_later.cpp
+-- clang
+`-FunctionDecl f 'void ()'
+  `-CompoundStmt 
+    |-DeclStmt 
+    | |-CXXRecordDecl struct Q
+    | `-VarDecl used p 'struct Q *'
+    |-DeclStmt 
+    | |-CXXRecordDecl prev struct Q definition
+    | | |-FieldDecl v 'int'
+    | | | `-CompoundStmt 
+    | | | `-ParmVarDecl 'const Q &'
+    | |   `-ParmVarDecl 'Q &&'
+    | `-VarDecl used x 'struct Q':'Q' callinit
+-- kiln
+TranslationUnitDecl #d1
+`-FunctionDecl #d16 f 'void ()'
+  `-CompoundStmt #s5
+    |-DeclStmt #s1
+    | `-VarDecl #d18 used p 'struct Q *'
+    |-DeclStmt #s3
+    | |-CXXRecordDecl #d19 prev=#d17 struct Q definition
+    | | `-FieldDecl #d20 v 'int'
+    | `-VarDecl #d21 used x 'struct Q' callinit
+## block_for.cpp
+-- clang
+`-FunctionDecl f 'int ()'
+  `-CompoundStmt 
+    |-ForStmt 
+    | |-DeclStmt 
+    | | |-CXXRecordDecl struct Q
+    | | `-VarDecl used p 'struct Q *' cinit
+    | `-ReturnStmt 
+    `-ReturnStmt 
+-- kiln
+TranslationUnitDecl #d1
+`-FunctionDecl #d16 f 'int ()'
+  `-CompoundStmt #s5
+    |-ForStmt #s3 has_init has_cond
+    | |-DeclStmt #s1
+    | | `-VarDecl #d18 used p 'struct Q *' cinit
+    | `-ReturnStmt #s2
+    `-ReturnStmt #s4
+## block_function.cpp
+-- clang
+`-FunctionDecl f 'void ()'
+  `-CompoundStmt 
+    `-DeclStmt 
+      `-FunctionDecl parent g 'void (struct P *)'
+        `-ParmVarDecl 'struct P *'
+-- kiln
+TranslationUnitDecl #d1
+`-FunctionDecl #d16 f 'void ()'
+  `-CompoundStmt #s2
+    `-DeclStmt #s1
+      `-FunctionDecl #d19 g 'void (struct P *)'
+        `-ParmVarDecl #d18 'struct P *'
+## block_if.cpp
+-- clang
+`-FunctionDecl f 'int (void *)'
+  |-ParmVarDecl used v 'void *'
+  `-CompoundStmt 
+    |-IfStmt has_var
+    | |-DeclStmt 
+    | | `-VarDecl used p 'struct Q *' cinit
+    | `-ReturnStmt 
+    `-ReturnStmt 
+-- kiln
+TranslationUnitDecl #d1
+`-FunctionDecl #d17 f 'int (void *)'
+  |-ParmVarDecl #d16 used v 'void *'
+  `-CompoundStmt #s4
+    |-IfStmt #s2 has_var
+    | | `-VarDecl #d19 used p 'struct Q *' cinit
+    | `-ReturnStmt #s1
+    `-ReturnStmt #s3
+## block_known.cpp
+-- clang
+|-CXXRecordDecl struct Q
+`-FunctionDecl f 'void ()'
+  `-CompoundStmt 
+    `-DeclStmt 
+      `-VarDecl p 'struct Q *'
+-- kiln
+TranslationUnitDecl #d1
+|-CXXRecordDecl #d16 struct Q
+`-FunctionDecl #d17 f 'void ()'
+  `-CompoundStmt #s2
+    `-DeclStmt #s1
+      `-VarDecl #d18 p 'struct Q *'
+## block_two_declarators.cpp
+-- clang
+`-FunctionDecl f 'void ()'
+  `-CompoundStmt 
+    `-DeclStmt 
+      |-CXXRecordDecl struct Q
+      |-VarDecl p 'struct Q *'
+      `-VarDecl q 'struct Q *'
+-- kiln
+TranslationUnitDecl #d1
+`-FunctionDecl #d16 f 'void ()'
+  `-CompoundStmt #s2
+    `-DeclStmt #s1
+      |-VarDecl #d18 p 'struct Q *'
+      `-VarDecl #d19 q 'struct Q *'
+## block_typedef.cpp
+-- clang
+`-FunctionDecl f 'void ()'
+  `-CompoundStmt 
+    |-DeclStmt 
+    | |-CXXRecordDecl struct Q
+    | `-TypedefDecl T 'struct Q *'
+    `-DeclStmt 
+      |-CXXRecordDecl struct R
+      `-TypeAliasDecl U 'struct R *'
+-- kiln
+TranslationUnitDecl #d1
+`-FunctionDecl #d16 f 'void ()'
+  `-CompoundStmt #s3
+    |-DeclStmt #s1
+    | `-TypedefDecl #d18 T 'struct Q *'
+    `-DeclStmt #s2
+      `-TypeAliasDecl #d20 U 'struct R *'
+## member.cpp
+-- clang
+|-NamespaceDecl legacy
+| `-CXXRecordDecl struct A definition
+|   `-CXXRecordDecl struct N
+`-CXXRecordDecl parent prev struct N definition
+  |-CXXRecordDecl parent struct Y
+  `-FieldDecl p 'struct Y *'
+-- kiln
+TranslationUnitDecl #d1
+|-NamespaceDecl #d16 legacy
+| |-CXXRecordDecl #d17 struct A definition
+| | `-CXXRecordDecl #d18 struct N
+| `-CXXRecordDecl #d20 struct Y
+`-CXXRecordDecl #d19 parent=#d17 prev=#d18 struct N definition
+  `-FieldDecl #d21 p 'struct Y *'
+## member_function.cpp
+-- clang
+`-NamespaceDecl n
+  `-CXXRecordDecl struct N definition
+    |-CXXRecordDecl parent struct R
+    |-CXXRecordDecl parent struct P
+    `-CXXMethodDecl h 'struct R *(struct P *)'
+      `-ParmVarDecl 'struct P *'
+-- kiln
+TranslationUnitDecl #d1
+`-NamespaceDecl #d16 n
+  |-CXXRecordDecl #d17 struct N definition
+  | `-CXXMethodDecl #d21 h 'struct R *(struct P *)'
+  |   `-ParmVarDecl #d20 'struct P *'
+  |-CXXRecordDecl #d18 struct R
+  `-CXXRecordDecl #d19 struct P
+## member_in_namespace.cpp
+-- clang
+`-NamespaceDecl n
+  `-CXXRecordDecl struct N definition
+    |-FieldDecl a 'int'
+    |-CXXRecordDecl parent struct Y
+    `-FieldDecl p 'struct Y *'
+-- kiln
+TranslationUnitDecl #d1
+`-NamespaceDecl #d16 n
+  |-CXXRecordDecl #d17 struct N definition
+  | |-FieldDecl #d18 a 'int'
+  | `-FieldDecl #d20 p 'struct Y *'
+  `-CXXRecordDecl #d19 struct Y
+## member_known.cpp
+-- clang
+|-NamespaceDecl legacy
+| |-CXXRecordDecl struct Y
+| `-CXXRecordDecl struct A definition
+|   `-CXXRecordDecl struct N
+`-CXXRecordDecl parent prev struct N definition
+  `-FieldDecl p 'struct Y *'
+-- kiln
+TranslationUnitDecl #d1
+|-NamespaceDecl #d16 legacy
+| |-CXXRecordDecl #d17 struct Y
+| `-CXXRecordDecl #d18 struct A definition
+|   `-CXXRecordDecl #d19 struct N
+`-CXXRecordDecl #d20 parent=#d18 prev=#d19 struct N definition
+  `-FieldDecl #d21 p 'struct Y *'
+## parameter.cpp
+-- clang
+`-NamespaceDecl n
+  |-CXXRecordDecl struct P
+  `-FunctionDecl g 'void (struct P *)'
+    `-ParmVarDecl 'struct P *'
+-- kiln
+TranslationUnitDecl #d1
+`-NamespaceDecl #d16 n
+  |-CXXRecordDecl #d17 struct P
+  `-FunctionDecl #d19 g 'void (struct P *)'
+    `-ParmVarDecl #d18 'struct P *'
+## parameter_known.cpp
+-- clang
+`-NamespaceDecl n
+  |-CXXRecordDecl struct P
+  `-FunctionDecl g 'void (struct P *)'
+    `-ParmVarDecl 'struct P *'
+-- kiln
+TranslationUnitDecl #d1
+`-NamespaceDecl #d16 n
+  |-CXXRecordDecl #d17 struct P
+  `-FunctionDecl #d19 g 'void (struct P *)'
+    `-ParmVarDecl #d18 'struct P *'
+## return_type.cpp
+-- clang
+`-NamespaceDecl n
+  |-CXXRecordDecl struct R
+  `-FunctionDecl h 'struct R *()'
+-- kiln
+TranslationUnitDecl #d1
+`-NamespaceDecl #d16 n
+  |-CXXRecordDecl #d17 struct R
+  `-FunctionDecl #d18 h 'struct R *()'
+## return_type_known.cpp
+-- clang
+`-NamespaceDecl n
+  |-CXXRecordDecl struct R
+  `-FunctionDecl h 'struct R *()'
+-- kiln
+TranslationUnitDecl #d1
+`-NamespaceDecl #d16 n
+  |-CXXRecordDecl #d17 struct R
+  `-FunctionDecl #d18 h 'struct R *()'
