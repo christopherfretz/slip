@@ -548,10 +548,13 @@ from a refusal, so its fold ties at once. A tie can hold a directive in a block
 that no cut can split, such as a linkage block. That opening is refused, and a
 definition beside the directive stays, while its declaration in another file can
 move. The gate refutes such an image like any that splits a mover (cause `split`,
-[WP-477](landed/migrate/WP-477.md)), and the entity is pinned. After a split the
-run publishes only an image of which verify accepts every reader. A reader that is
-only `stale`, as with an assert on two sides, is accepted by its own comparison
-and withholds nothing. The ladders can withdraw a file after the
+[WP-477](landed/migrate/WP-477.md)), and the entity is pinned. An overload beside
+the directive stays as well, while its parameter type and the template that calls it
+can move, and the call then finds another function. That splits no entity. With site
+ladders, or after a split, the run publishes only an image of which verify accepts
+every reader (the same document), so there it publishes nothing. A reader that is only
+`stale`, as with an assert on two sides, is accepted by its own comparison and
+withholds nothing. The ladders can withdraw a file after the
 fold; that ties nothing, and a copy in another file stays moved. Verify compares
 what each reader finds, and the withdrawn reader, whose kept copy the plan does
 not list, has no verdict (§8.3). `BlockRefusalKind` 6 (`content_key_split`,
@@ -3044,7 +3047,9 @@ did not check, and one such reader does not withhold the rest.
 
 **Readers without a verdict (WP-574).** A reader the gate checked and could
 neither accept nor reject does not stop an ordinary publication, so the run
-names each one. The summary's `no_verdict` lists the readers of the published
+names each one. With site ladders the image is published only when the comparison of
+each such reader is accepted, as for one that is only `stale`
+([WP-477](landed/migrate/WP-477.md)). The summary's `no_verdict` lists the readers of the published
 image that have no verdict, sorted by main file: `observer`, `main` and
 `reasons`, the names of verify's reasons (`stale`, `mismatch`, `coverage`, …)
 or `nomination_only` or `pre_image_unavailable`. `no_verdict_readers` is their

@@ -182,7 +182,8 @@ fn linkage_block(unit: &str, value: &str) -> String {
 }
 const USES_W: &str = "namespace legacy { int w(); }\nint g() { return legacy::w(); }\n";
 
-/// After a split the run publishes only an image whose readers verify accepts (WP-571).
+/// With ladders, and after a split, a run publishes only an image whose readers verify
+/// accepts (WP-571).
 /// The reader of an assert on two sides is accepted there: its own comparison agrees,
 /// and only the run is `stale`. So the split is repaired, the rest moves, and the reader
 /// is listed as in a run without a split.
