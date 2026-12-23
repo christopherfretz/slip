@@ -234,6 +234,7 @@ mod expr_profile;
 mod fp;
 mod gpat;
 mod groups;
+mod injected;
 mod keys;
 pub use keys::forwarder_keys;
 mod local;

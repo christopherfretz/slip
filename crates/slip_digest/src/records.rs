@@ -696,6 +696,10 @@ fn record_key(w: &mut Walk<'_>, u: &Written, name: Option<&str>) -> Result<Optio
         None if u.substitution().is_some() => {
             u.substitution().map(|part| crate::subst::key_of(w, None, part))
         }
+        // A friend an instantiation defines, keyed under it.
+        None if u.kind == KeyKind::InjectedFriend => {
+            u.read.and_then(|d| crate::injected::key_of(w, d))
+        }
         // The order unit: the key `units::order_unit` builds, mapped;
         // its operand unit (`operands::order`) is keyed under it.
         None => {
