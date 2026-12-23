@@ -14,10 +14,13 @@ cargo build --release -p slip_cli --bin slip
 ./target/release/slip census start-up --db /path/to/compile_commands.json --out census
 ```
 
+- Read the first lines of `summary.txt`: the exit code is 0 even if units failed.
+- Do not move or delete the clone after the build, and do not copy the binary alone: it
+  reads `kiln/resource` there. To move it, put `kiln/resource` beside it as `resource`.
 - It writes only in `--out`. `-j N`: units read at once (default: the cores), fewer
   under a job server. The same command again goes on after an interrupt.
-- Per unit 4 s of a core and 130 MiB, 360 MiB at most: 300 C++17 units of LLVM and
-  clang on a loaded machine. Not measured on other code or a whole project.
+- Per unit 4 s of a core and 130 MiB, 360 MiB at most (300 C++17 units of LLVM and
+  clang, loaded machine). Not measured on other code or a whole project.
 - The counts hold for the clang levels that `summary.txt` lists (`g++`: 22).
 - If a wrapper that Slip does not know stands before the compiler, remove it in a copy.
 
