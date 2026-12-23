@@ -123,7 +123,7 @@ impl Projection {
         }
         // Ownership and unconditional spellings have independent
         // evidence even when every candidate reader agrees. An unfit
-        // C-linkage keep still does not identify a broken choice.
+        // keep still does not identify a broken choice.
         let clean = blame.can_accept()
             && publishable(checked, &verdict, slots.len(), basis.plan.observers.len());
         self.last_round = round;

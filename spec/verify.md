@@ -1703,7 +1703,9 @@ is: it decides nothing about a key. `slip declare` resolves the line in
 the pre-images with no rules and writes the key's **cover** into
 `Declared.kept`:
 
-- a key whose parent is a namespace or the root: the key;
+- a key whose parent is a namespace or the root, or whose entity has C
+  language linkage (§9.2 counts the namespaces of its declarations,
+  WP-622): the key;
 - a key that follows an owner (a specialisation keyed under its template,
   a member, an enumerator or a hidden friend keyed under its class, an
   entity keyed under a function): the nearest unit of its parent chain
@@ -1711,8 +1713,8 @@ the pre-images with no rules and writes the key's **cover** into
   cannot leave the owner's namespace (clang 19: "function template
   specialization of 'f' not in a namespace enclosing 'legacy'"), and
   removing it is a finding, so the owner's key, proved by §9.2, covers it;
-- any other key (a namespace, C language linkage or a builtin on the
-  chain, a chain with a link that has no record or that does not end
+- any other key (a namespace, an owner with C language linkage or a
+  builtin on the chain, a chain with a link that has no record or that does not end
   within the records' count): the key itself. §9.2 finds it `unfit` and
   the run is not verified.
 
@@ -1735,9 +1737,9 @@ and `unobserved_c_linkage_stayer_*` fixtures.)
 **C language linkage.** A C-linkage entity is a member of every namespace
 one of its declarations is in ([dcl.link]), and qualified lookup finds it
 only there ([namespace.qual]); its key holds no namespace, so one key
-cannot say where its declarations are. A C-linkage stayer is therefore
-`unfit` and the run is not verified, until the walk counts its
-declarations one by one (§8).
+cannot say where its declarations are. §9.2 therefore judges a C-linkage
+stayer by the namespaces around each of its owned declarations (WP-622):
+it is held when no rule matched one of them.
 
 **Binding a policy `stay` target** is C2's and needs a Kiln query (KQ2,
 "designated members"). Until then the harness's binder is fix-up (ledger
@@ -5271,33 +5273,21 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   enclosing namespace entity"; `tests/rules/views/a3-f4-edit-b`).
 
 - **Which namespaces declare an entity with C language linkage** (WP-220
-  fix round 4, design 220r2 §1). A C-linkage entity is a member of every
-  namespace one of its declarations is in ([dcl.link]), and qualified
-  lookup finds it only there ([namespace.qual]); its key has no namespace
-  (`c_linkage`), so a run does not show where its declarations lie, in
-  either direction:
-  - a C-linkage entity the plan **keeps**, never accepted, in one of two
-    ways by the line that names it:
-    - a **`kept`** line: refused by `slip declare` (status 1, `Refused`:
-      "its key holds no namespace (C language linkage)", §2.3), so no
-      container is written and nothing is verified
-      (`unobserved_v19_c_linkage_kept`);
-    - a **`stayer`** line: taken by `slip declare`, which covers it with
-      its own key; §9.2 finds that key `unfit`, so the run is
-      `not_verified` (`kept unfit <key16> <name>`), the image right or
-      wrong (re-check d V1; `unobserved_c_linkage_stayer_*`, the hook test
-      `planner_c_linkage_stayer_is_rejected`);
-  - a C-linkage entity the plan **moves** and the image leaves behind in
-    the old namespace (or moves and the image declares elsewhere): not
-    shown. §9.2 does not count a C-linkage entity in `direct`, so the
-    image verifies (open item O1 of design 220r2).
-  Both close when §9.2 counts a C-linkage entity's declarations one by
-  one, each by the namespace chain of its own semantic context, and its
-  digest holds the set of namespaces that declare it (the C-linkage
-  package, design 220r2 §1). It depends on Kiln joining `extern "C"`
-  declarations of one function in two namespaces into one chain, each
-  keeping its own context (`slip_kiln` `tests/written.rs`,
-  `c_linkage_function_in_two_namespaces_is_one_chain`).
+  fix round 4, WP-622). A C-linkage entity is a member of every namespace
+  one of its declarations is in ([dcl.link]), and its key has no namespace
+  (`c_linkage`). A run shows where its declarations lie in two ways: its
+  digest says which of them share a namespace (`digest-kinds.md` §5.6), so
+  an image that parts or joins them is `changed`; and §9.2 counts the
+  namespaces around its owned declarations, so one the rule moves and the
+  image leaves behind is `direct`, and one the plan keeps and the image
+  moves is `kept_via`. What is left:
+  - No reader compares two declarations that no translation unit sees
+    together. That is right for a function and for a variable: a C-linkage
+    entity is one symbol, and a file that sees one declaration has one name
+    for it (`wrong-images/wp622/no-reader-sees-both`).
+  - A **`kept`** line is still refused by `slip declare` (status 1,
+    `Refused`: "its key holds no namespace (C language linkage)", §2.3,
+    `unobserved_v19_c_linkage_kept`). A **`stayer`** line is taken.
 - **Names Kiln did not record, under `verified-by-outcome`** (WP-342, §4
   step 5). The tier proves behaviour within the observer, not names: a
   lookup inside a substitution that Kiln counts in an account
@@ -5966,8 +5956,8 @@ each entity whose mapped key is a kept key `K`, first match wins:
 
 | State | Condition | Effect |
 |---|---|---|
-| `unfit` | the entity is a namespace (name its members), or its key's parent is not a namespace or the root: a class member, an enumerator, a specialisation or friend keyed under its template or class, a local entity, `c_linkage`, `builtin` (`Walk::key_namespace`, structural) | the run is `not_verified` |
-| `via` | its own key was matched by a rule (any kind), or a level of its namespace chain was | `kept_via(r)` for each such rule: the observer is stale |
+| `unfit` | the entity is a namespace (name its members), or its key's parent is not a namespace or the root: a class member, an enumerator, a specialisation or friend keyed under its template or class, a local entity, `builtin` (`Walk::key_namespace`, structural) | the run is `not_verified` |
+| `via` | its own key was matched by a rule (any kind), or a level of its namespace chain was; for C language linkage, a level around any owned declaration | `kept_via(r)` for each such rule: the observer is stale |
 | `held` | otherwise: its own key `K`, nothing mapped; a dependency entity qualifies | none |
 
 and writes one `KeptUse` per kept key some entity has (`RuleUse.kept`).
@@ -6035,7 +6025,11 @@ pre-image lacks `K`, a post-image `K` is `added` unless `created`.
   clang 19 does, so no valid source leaves an owned guide behind and
   WP-111's `guide-of-owned-template-left` (whose post-image held one) is
   gone (`spec/landed/digest-kinds/WP-163.md`). An entity with C
-  language linkage has the parent `c_linkage` and is not counted. A
+  language linkage has the parent `c_linkage` and is a member of every
+  namespace around one of its owned declarations: each level counts, so an
+  entity with one declaration moved and one left is `via` and `direct`
+  (WP-622; from the declaration contexts, no key is formed for it). One the
+  dependency declares first is counted only when it is kept. A
   namespace's own key is not counted in `direct` (the merge of §2.1);
   a namespace a rule matched counts in `via`, as before.
 - *`Declared.kept`* is compared with the entity's mapped key, the key it

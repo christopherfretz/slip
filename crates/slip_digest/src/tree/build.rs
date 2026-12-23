@@ -2460,6 +2460,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
     }
 
     fn write_linkage(&mut self, s: &mut Stream, e: DeclId) {
+        crate::decl_func::linkage_homes(self.w, s, e);
         match self.w.linkage_spec(e) {
             Some((_, None)) => {
                 s.uv(0).indeterminate(Cause::Unaccounted("ScopeData/aux-lang"));
@@ -3656,6 +3657,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                         s.uv(0).indeterminate(Cause::Unaccounted("ExprNode/CXXDefaultArgExpr.a"));
                     }
                 }
+                crate::expr_init::other_default(self.w, &mut s, e);
                 crate::expr_misc::default_use_names(self.w, &mut s, e);
             }
             ExprKind::CXXDefaultInitExpr => {

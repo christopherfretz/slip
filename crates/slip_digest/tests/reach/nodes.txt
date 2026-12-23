@@ -453,6 +453,11 @@ read_elsewhere sema_resolved_lookup differ/_/backref-range-inside (B) main.cpp:5
 read_elsewhere sema_resolved_lookup differ/_/backref-range-inside (B) main.cpp:5:40 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/coawait-operand-alone (A) main.cpp:26:21 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/coawait-operand-alone (B) main.cpp:24:21 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/default-argument-of-another-block (A) main.cpp:13:12 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/default-argument-of-another-namespace (A) main.cpp:9:30 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/default-argument-of-another-namespace (B) main.cpp:7:30 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/default-argument-source-line-or-value (A) main.cpp:9:30 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/default-argument-source-line-or-value (B) main.cpp:7:30 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/default-arguments-two-of-one-instantiation (A) main.cpp:12:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/default-arguments-two-of-one-instantiation (B) main.cpp:12:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/dependent-member-found-other-using (A) main.cpp:25:30 UnresolvedLookupExpr
@@ -1807,6 +1812,13 @@ read_elsewhere sema_resolved_lookup equal/_/auto-deduced-specialization (A) main
 read_elsewhere sema_resolved_lookup equal/_/auto-deduced-specialization (B) main.cpp:4:10 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/backref-locals-renamed (A) main.cpp:8:58 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/backref-locals-renamed (B) main.cpp:6:58 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/default-argument-of-another-block-equal (A) main.cpp:13:12 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/default-argument-of-another-namespace-dropped (A) main.cpp:13:30 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/default-argument-of-another-namespace-dropped (B) main.cpp:11:30 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/default-argument-of-another-namespace-equal (A) main.cpp:9:30 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/default-argument-of-another-namespace-equal (B) main.cpp:7:30 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/default-argument-source-location-in-two-namespaces (A) main.cpp:9:30 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/default-argument-source-location-in-two-namespaces (B) main.cpp:7:30 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/dependent-member-found-alias-using (A) main.cpp:21:30 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/dependent-member-found-alias-using (B) main.cpp:21:30 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/dependent-member-found-using-order (A) main.cpp:23:30 UnresolvedLookupExpr

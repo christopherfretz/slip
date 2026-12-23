@@ -3404,6 +3404,11 @@ mod wp532;
 #[path = "migrate_run/wp557_using_shadow.rs"]
 mod wp557_using_shadow;
 
+#[path = "migrate_run/wp622_c_linkage.rs"]
+mod wp622_c_linkage;
+#[path = "migrate_run/wp622_defaults.rs"]
+mod wp622_defaults;
+
 #[path = "migrate_run/wp580_using_enum.rs"]
 mod wp580_using_enum;
 

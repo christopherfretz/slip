@@ -664,13 +664,14 @@ fn bound(n: u64, word: &'static str, r: &Record, post: bool) -> Bound {
 /// round 4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cover {
-    /// The key's parent is a namespace or the root: the key covers itself.
+    /// The key's parent is a namespace or the root, or the entity has C
+    /// language linkage (WP-622): the key covers itself.
     Own,
     /// The key follows an owner: the nearest unit of its parent chain whose
     /// own parent is a namespace or the root covers it.
     Owner,
-    /// Anything else (a namespace; C language linkage or a builtin on the
-    /// chain; a link with no record; a chain longer than the records): the
+    /// Anything else (a namespace; an owner with C language linkage or a
+    /// builtin on the chain; a link with no record; a chain longer than the records): the
     /// key covers itself, and verify finds it `unfit`.
     Unfit,
 }
@@ -706,6 +707,7 @@ fn cover(
     for _ in 0..=keys {
         let next = match parent {
             Parent::Root => None,
+            Parent::CLinkage if at_id == id => None,
             Parent::CLinkage | Parent::Builtin => return unfit,
             Parent::Unit(p) => {
                 let Some((kind, pp)) = get(p) else { return unfit };
