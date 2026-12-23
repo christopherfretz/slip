@@ -1346,6 +1346,9 @@ wrong_images! {
     wp622_own_first_definition_moved => "wp622/own-first-definition-moved";
     wp622_own_first_definition_stays => "wp622/own-first-definition-stays";
     wp622_owned_declaration_moved => "wp622/owned-declaration-moved";
+    wp622_stays_beside_movers => "wp622/stays-beside-movers";
+    wp622_stays_body_edited => "wp622/stays-body-edited";
+    wp622_stays_default_edited => "wp622/stays-default-edited";
     wp622_three_namespaces_moved => "wp622/three-namespaces-moved";
     wp622_three_namespaces_split => "wp622/three-namespaces-split";
     wp622_variable_joined => "wp622/variable-joined";

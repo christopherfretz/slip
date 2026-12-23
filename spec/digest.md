@@ -4461,7 +4461,7 @@ change to a fact of its parent.
 | **Local references** (`local.rs`, `refs.rs`) | `REF_LOCAL_PLACE` + `LocalPlace` (mapped written `(offset, len)` or implicit ordinal) | Referencing `DeclRefExpr`, `GotoStmt`, `AddrLabelExpr`, lambda capture, etc. |
 | **Non-defining redeclarations' spellings** (`digest-kinds.md` §4.4 "Spellings" rule 13) | the `Redecl` entry `own_spelling::redecl_spellings` writes (each redeclaration whose own-spelling facts differ from the read declaration's), and the causes of its readings | The node of declaration `d` where the flat walk writes it (`decl_node(d, e)`): a template's node (the root of its tree; the pattern writes nothing), a member's or a variable's root, a block-scope declaration's own node (the eager children, `ParamList` and `CtorInitList`, take no fact of the node's: see above) |
 
-**Context facts and how verify covers them.** Five cross-declaration context
+**Context facts and how verify covers them.** Six cross-declaration context
 facts are also checked by the flat entity digest and attributed onto the
 owning root/parameter node in `t(n)` so `differ` corpus attribution holds
 with zero misses:
@@ -4495,6 +4495,9 @@ with zero misses:
   the flat walk's own `own_spelling::redecl_spellings` with the same
   `(d, e)` and guards; a redeclaration that agrees writes nothing, so the
   node's digest is what it was without it (WP-185 fix round 3).
+- **Namespaces of a C-linkage entity's declarations** (`digest-kinds.md`
+  §5.6): the numbers `decl_func::linkage_homes` writes are in the entity's
+  root node as well (WP-622).
 
 **`noexcept(expr)` and `explicit(expr)`.** As in the flat digest, a
 computed exception specification is **value-based**: `noexcept(e)` writes

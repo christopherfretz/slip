@@ -591,17 +591,9 @@ pub(crate) fn let_data(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
 /// is the written specification (`Walk::linkage_spec`); whether the
 /// entity has C language linkage is Kiln's answer (`Walk::in_c_linkage`).
 /// An entity with C language linkage that more than one namespace declares
-/// writes [`homes`] in front.
+/// writes [`linkage_homes`] in front.
 fn linkage(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
-    if w.keyed_c_linkage(e) {
-        let homes = homes(w, e);
-        if homes.iter().any(|&h| h != 0) {
-            s.uv(LINKAGE_HOMES).count(homes.len());
-            for h in homes {
-                s.uv(h);
-            }
-        }
-    }
+    linkage_homes(w, s, e);
     match w.linkage_spec(e) {
         Some((_, None)) => {
             s.uv(0).indeterminate(LANG_UNACCOUNTED);
@@ -623,6 +615,21 @@ fn linkage(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
 /// than one namespace declares (0 and 1 are the absent and present
 /// language).
 const LINKAGE_HOMES: u64 = 2;
+
+/// `linkage`'s first row, which the entity's tree writes too: [`homes`] of
+/// an entity with C language linkage that more than one namespace declares,
+/// nothing for any other.
+pub(crate) fn linkage_homes(w: &Walk<'_>, s: &mut Stream, e: DeclId) {
+    if w.keyed_c_linkage(e) {
+        let homes = homes(w, e);
+        if homes.iter().any(|&h| h != 0) {
+            s.uv(LINKAGE_HOMES).count(homes.len());
+            for h in homes {
+                s.uv(h);
+            }
+        }
+    }
+}
 
 /// For each declaration of `e` in declaration order, the namespace that
 /// encloses it (the global namespace is one, and a declaration at block

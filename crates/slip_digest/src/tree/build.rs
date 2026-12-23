@@ -2460,6 +2460,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
     }
 
     fn write_linkage(&mut self, s: &mut Stream, e: DeclId) {
+        crate::decl_func::linkage_homes(self.w, s, e);
         match self.w.linkage_spec(e) {
             Some((_, None)) => {
                 s.uv(0).indeterminate(Cause::Unaccounted("ScopeData/aux-lang"));
