@@ -910,7 +910,8 @@ fn wp625_a_c_linkage_definition_in_another_file_stays() {
 /// The rule holds for a using-declaration of a C-linkage function too, whose definition is
 /// in `b.cpp`. The definition stays by S1 (WP-622): had it moved, GCC would give 72 for 71
 /// and 82 for 81. The read-only C-linkage function itself is no pin either. With ladders
-/// three of the forms publish nothing.
+/// three of the forms publish nothing. Without that rule this test fails because the first
+/// run stops, not by a value.
 #[test]
 fn wp625_a_refused_using_declaration_of_a_c_linkage_function_is_no_pin() {
     let look =
