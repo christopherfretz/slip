@@ -625,8 +625,9 @@ pub(super) struct Frame {
 }
 
 /// The movers of the earlier passes moved too. `prior` has the keys of
-/// T(0), and `reported` those of the input of its pass, `last`. A stayer
-/// of T(0) keeps its key, also if a declaration of the run got the same one.
+/// T(0), and `reported` those of the input of its pass, `last`. A forwarder
+/// that the run declared is in that input and no unit of T(0). A stayer of
+/// T(0) keeps its key, also if a declaration of the run got the same one.
 pub(super) fn include_movers(
     reported: &mut FoldOutput,
     prior: &FoldOutput,
@@ -634,8 +635,11 @@ pub(super) fn include_movers(
     pinned_by: &mut BTreeMap<Digest, BTreeSet<String>>,
 ) {
     let stayed = |key: &Digest| prior.stayer_units.binary_search(key).is_ok();
+    let made = last.creations.units();
     let first = |key: Digest| if stayed(&key) { key } else { last.first(key) };
+    let made = |key: &Digest| made.contains(key) && !stayed(key);
     for side in [&mut reported.mover_units, &mut reported.stayer_units] {
+        side.retain(|key| !made(key));
         for key in side.iter_mut() {
             let first = first(*key);
             if first != *key
@@ -647,6 +651,7 @@ pub(super) fn include_movers(
         }
         side.sort_unstable();
     }
+    reported.stay_why.retain(|w| !made(&w.key));
     reported.stay_why.iter_mut().for_each(|w| w.key = first(w.key));
     reported.stay_why.sort_unstable_by_key(|w| w.key);
     reported.mover_units.extend(&prior.mover_units);

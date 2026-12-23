@@ -337,6 +337,70 @@ fn wp610_limit_a_policy_by_key_ends_the_passes_when_the_key_changes() {
     }
 }
 
+/// The forwarder of `pick` that the first pass writes is a declaration in
+/// the input of the second. It is no unit of the sources.
+#[test]
+fn wp610_the_summary_leaves_out_what_the_run_declared() {
+    for standard in STANDARDS {
+        let (summary, patch) = run_passes("forwarder", standard, &forwards(""), 57, &["3"]);
+        assert!(patch.contains("using ::acme::pick;"), "{patch}");
+        let states: Vec<_> = rows(&summary, "passes").iter().map(|p| get_str(p, "state")).collect();
+        assert_eq!(states[..2], [Some("banked"); 2], "{standard}");
+        let (movers, stayers) = sides(&summary);
+        assert!(stayers.is_empty(), "{standard} {stayers:?}");
+        assert_eq!(movers.len(), 3, "{standard} {movers:?}");
+    }
+}
+
+/// The first pass leaves a forwarder of `pick` and the second moves `f`.
+fn forwards(before: &str) -> Program {
+    let defs = format!(
+        "{before}namespace legacy {{ inline int pick(int){{ return 1; }} }}
+namespace legacy {{ template<class T> int f(T* x){{ return x ? pick(*x) : 5; }} }}\n"
+    );
+    Program { defs, ..two() }
+}
+
+/// A forwarder that the sources have is one of their units.
+#[test]
+fn wp610_the_summary_counts_a_forwarder_of_the_sources() {
+    let old = "namespace acme { inline int old(int){ return 6; } }
+namespace legacy { using ::acme::old; }\n";
+    let program = Program { policy: "stay legacy::old\n", ..forwards(old) };
+    for standard in STANDARDS {
+        let options = ["3", "--no-old-spelling-aliases"];
+        let (summary, patch) = run_passes("theirs", standard, &program, 57, &options);
+        assert!(patch.contains("using ::acme::pick;"), "{patch}");
+        let (movers, stayers) = sides(&summary);
+        assert_eq!(movers.len(), 3, "{standard} {movers:?}");
+        let rows: Vec<_> = stayers.into_values().collect();
+        assert_eq!(rows, [("legacy::old", "S3:policy")], "{standard}");
+    }
+}
+
+/// `legacy::pick` in the third unit names another function than the forwarder
+/// that the first pass writes, and both have one key.
+#[test]
+fn wp610_the_summary_counts_a_forwarder_with_the_key_of_a_declared_one() {
+    const KEY: &str = "436e2029975623034b50f2348d71ff3bdd9393364c8948c3a09a18d93be9ae5c";
+    let more = "namespace acme { inline int pick(long){ return 6; } }
+namespace legacy { using ::acme::pick; }
+int c(){ return legacy::pick(1L); }\n";
+    let policy = "stay @436e2029975623034b50f2348d71ff3bdd9393364c8948c3a09a18d93be9ae5c\n";
+    let program = Program { more: Some(more), policy, ..forwards("") };
+    for standard in STANDARDS {
+        let (summary, patch) = run_passes("same-key", standard, &program, 57, &["3"]);
+        assert!(patch.contains("using ::acme::pick;"), "{patch}");
+        let mut made = rows(&summary, "created_units").iter();
+        assert!(made.any(|row| get_str(row, "unit") == Some(KEY)), "{summary:?}");
+        let (movers, stayers) = sides(&summary);
+        assert_eq!(movers.len(), 3, "{standard} {movers:?}");
+        // The stayer is counted once, and the forwarder on neither side.
+        assert!(!movers.contains(KEY), "{standard} {movers:?}");
+        assert_eq!(stayers, BTreeMap::from([(KEY, ("legacy::pick", "S3:policy"))]), "{standard}");
+    }
+}
+
 /// After the first pass `::acme::f` in the macro would call the function
 /// that `acme` has, which returns 9. The macro keeps its text.
 #[test]
