@@ -622,6 +622,7 @@ fn is_part(u: &Written) -> bool {
         || u.resolved().is_some()
         || u.operands.is_some()
         || u.substitution().is_some()
+        || u.nominee().is_some()
 }
 
 fn record_unit_id(w: &mut Walk<'_>, u: &Written, part: bool) -> (Option<Digest>, Option<Vec<u8>>) {
