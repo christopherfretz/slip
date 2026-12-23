@@ -1,0 +1,28 @@
+Two namespaces declare one function with C linkage with different default arguments.
+//== control_zz c++17 7 7
+namespace llvm::sys { namespace control_zz { inline int h() { return 7; } } }
+int main() { return llvm::sys::control_zz::h(); }
+//== ext_pure c++17 7 -
+namespace llvm::msys { namespace ext_pure { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
+struct M { int v; template<class U = llvm::msys::ext_pure::E, class V = decltype(f(U{}, 0))> constexpr M() : v(7) { } template<class... A> constexpr M(A...) : v(50) { } constexpr M(const M&) = default; constexpr M(M&&) = default; };
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace ext_pure { template<class T> char f(const T&, int); } }
+inline int u4() { M m; return m.v; }
+namespace llvm::sys { namespace ext_pure { char f(msys::ext_pure::E&&, long); inline int other() { return 1; } } }
+namespace ext_pure_a { extern "C" int ext_pure_c(int = 5); }
+namespace ext_pure_b { extern "C" int ext_pure_c(int = M().v); }
+extern "C" int ext_pure_c(int x) { return x; }
+int g() { return ext_pure_b::ext_pure_c(); }
+int main() { return g(); }
+//== ext_pure_global c++17 7 -
+namespace llvm::msys { namespace ext_pure_global { struct E { }; template<class T> char f(const T&, long); template<class T> char f(const T&, unsigned); } }
+struct M { int v; template<class U = llvm::msys::ext_pure_global::E, class V = decltype(f(U{}, 0))> constexpr M() : v(7) { } template<class... A> constexpr M(A...) : v(50) { } constexpr M(const M&) = default; constexpr M(M&&) = default; };
+inline int u0() { M m; return m.v; }
+namespace llvm::msys { namespace ext_pure_global { template<class T> char f(const T&, int); } }
+inline int u4() { M m; return m.v; }
+namespace llvm::sys { namespace ext_pure_global { char f(msys::ext_pure_global::E&&, long); inline int other() { return 1; } } }
+extern "C" int ext_pure_global_c(int = 5);
+namespace ext_pure_global_b { extern "C" int ext_pure_global_c(int = M().v); }
+extern "C" int ext_pure_global_c(int x) { return x; }
+int g() { return ext_pure_global_b::ext_pure_global_c(); }
+int main() { return g(); }

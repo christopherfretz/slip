@@ -814,3 +814,17 @@ fn known_wrong_publications() {
     let fixture = include_str!("derived_rows/comparisons_in_templates.txt");
     check("templates", fixture, changed_without_ladders);
 }
+
+/// Probe: a wrong image (7 before, 50 after) whose only changed body is the
+/// default argument of the second declaration is to be published by no mode.
+#[test]
+fn zz_wp611_extern_c_default_argument_is_not_published() {
+    check("zz-extern-c", include_str!("derived_rows/zz_wp611_extern_c.txt"), |_| true);
+}
+
+/// Census: always fails, each line of the panic is the result of a program.
+#[test]
+#[ignore = "prints a census"]
+fn zz_wp611_gate() {
+    check("zz", include_str!("derived_rows/zz_wp611.txt"), |_| true);
+}
