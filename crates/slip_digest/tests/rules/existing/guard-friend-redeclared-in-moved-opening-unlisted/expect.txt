@@ -9,3 +9,6 @@ derived-added acme::hf(acme::S<int>)::<definition>
 derived-changed acme::S<int>::<definition>
 derived-removed acme::S<int>::<friend acme::hf(acme::S<int>)>
 derived-removed acme::hf(acme::S<int>)::<definition>
+# An instantiated class defines a friend that is declared elsewhere too: the
+# friend has a unit of its own, which is indeterminate (digest §2.1a).
+indeterminate acme::hf(acme::S<int>)::<injected_friend>

@@ -3411,6 +3411,8 @@ mod wp474_gate;
 
 #[path = "migrate_run/wp553_changed.rs"]
 mod wp553_changed;
+#[path = "migrate_run/wp631_friend.rs"]
+mod wp631_friend;
 
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
