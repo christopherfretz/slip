@@ -132,7 +132,7 @@ mod tests {
     use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, Defaulted};
 
     use super::{Body, Held, Part, count, each};
-    use crate::walk::Walk;
+    use crate::walk::{BODY_UNHELD, Walk};
     use crate::{Input, Output};
     use slip_model::keys::RuleTable;
 
@@ -359,6 +359,22 @@ template<class T, auto F> concept C = F(0) == 7;
 
     // A body two streams wrote is one too many; an expression that is the
     // body of two declarations is written by both.
+    /// A GNU statement expression in an array bound: only its value is
+    /// written, so what its local class holds is in no unit, and the image
+    /// is refused whatever it says.
+    #[test]
+    fn a_body_in_no_unit_makes_the_order_indeterminate() {
+        for std in ["c++17", "c++20", "c++23"] {
+            for (bound, unheld) in [("({ struct L { int v = 7; }; 7; })", 1), ("7", 0)] {
+                let src = format!("int g() {{ char a[{bound}]; return sizeof(a); }}");
+                let ((), out) = read(&src, std, |_| ());
+                assert_eq!(held(&out), Held { unheld, ..Held::default() }, "{std}: {src}");
+                let caused = out.causes.iter().filter(|(_, c)| *c == BODY_UNHELD).count();
+                assert_eq!(caused as u64, unheld, "{std}: {src}: {:?}", out.causes);
+            }
+        }
+    }
+
     #[test]
     fn a_body_written_again_counts() {
         let src = "int f() { return 1; }\n\
