@@ -1060,13 +1060,14 @@ pub(super) fn friend_ties(
 ) -> Result<FriendTies, String> {
     let ast = unit.ast();
     let mut out = FriendTies::default();
+    let mut holders = holder::HolderCache::default();
     for d in ast.decls.ids() {
         let node = ast.decls.get(d);
         if node.kind() != DeclKind::Friend || is_synthetic_or_invalid(ast, d) {
             continue;
         }
         let Some(class) = node.ctx() else { continue };
-        let class_ent = namespace_scope_unit(ast, keys, class);
+        let class_ent = holder::unit_or_closure(ast, keys, &mut holders, class);
         if !ns_cache.under_from(ast, class_ent) {
             continue;
         }
@@ -1079,7 +1080,7 @@ pub(super) fn friend_ties(
         let written_member = written_friend_member(unit, d, class, written_target);
         if let Some((member, definition)) = written_member {
             let member = ast.described_template(member).unwrap_or(member);
-            let member_ent = namespace_scope_unit(ast, keys, member);
+            let member_ent = holder::unit_or_closure(ast, keys, &mut holders, member);
             record_friend_unit(
                 unit,
                 keys,
@@ -1120,7 +1121,7 @@ pub(super) fn friend_ties(
 
         let mut tie_to = |target| {
             let target = ast.described_template(target).unwrap_or(target);
-            let friend_ent = namespace_scope_unit(ast, keys, target);
+            let friend_ent = holder::unit_or_closure(ast, keys, &mut holders, target);
             record_friend_unit(
                 unit,
                 keys,
