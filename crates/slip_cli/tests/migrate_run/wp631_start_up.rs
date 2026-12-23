@@ -8,6 +8,11 @@
 
 use super::*;
 
+#[path = "wp631_compiler_starts.rs"]
+mod compiler_starts;
+#[path = "wp631_known_wrong.rs"]
+mod known_wrong;
+
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const LADDERS: &[&str] = &["--site-ladders", "--judge-rounds", "10"];
 
