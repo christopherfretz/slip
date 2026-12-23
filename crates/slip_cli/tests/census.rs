@@ -141,6 +141,7 @@ fn it_counts_the_units_that_the_gate_refuses_when_a_move_reaches_them() {
             "{summary}"
         );
         assert!(summary.contains("3  any variable starts"), "{summary}");
+        assert!(summary.contains("Not counted: functions that run at start-up or exit"));
         assert!(summary.contains("4  22\n"), "the default level: {summary}");
         assert!(!summary.contains("WARNING"), "{summary}");
         let rows = tree.rows("units.jsonl");
@@ -161,11 +162,12 @@ fn a_unit_that_gives_no_answer_is_failed_and_not_ungated() {
     assert!(summary.contains("NOT RELIABLE. 2 of 4 units were not read"), "{summary}");
     assert_eq!(tree.rows("failed.jsonl").len(), 2);
 
-    // Killed for its time: about a minute of constant evaluation in a second.
+    // Killed for its time: more than 100 s of constant evaluation (measured),
+    // and one second for it.
     let slow = format!(
         "{GATED}template<int N> constexpr int g(){{ int s=0; for(int i=0;i<900000;++i) s^=i; \
          return s+N; }}\n{}",
-        (0..60).fold(String::new(), |s, i| s + &format!("constexpr int c{i}=g<{i}>();\n"))
+        (0..3000).fold(String::new(), |s, i| s + &format!("constexpr int c{i}=g<{i}>();\n"))
     );
     let tree = Tree::new("killed", &[of(&slow)]);
     let summary = tree.count(&["--observer-timeout", "1"]);
@@ -174,13 +176,15 @@ fn a_unit_that_gives_no_answer_is_failed_and_not_ungated() {
     assert!(summary.contains("no unit was read. This census says nothing"), "{summary}");
 }
 
-/// A unit whose worker crashed has no answer, and the next run parses it.
+/// A unit whose worker ended without an answer is FAILED, and the next run
+/// parses it.
 #[test]
 fn a_unit_without_an_answer_is_read_by_the_next_run() {
     let of = |text| ("g++", "c++23", text);
     let tree = Tree::new("crashed", &[of(GATED), of(ORDINARY)]);
-    // No parse fits in this stack.
-    let summary = tree.count(&["--worker-stack", "64K"]);
+    // 2^62 bytes: no address space has room for this stack, so on no machine
+    // does a parse begin.
+    let summary = tree.count(&["--worker-stack", "4294967296G"]);
     assert_eq!(numbers(&summary), [2, 0, 0, 2], "{summary}");
     assert!(summary.contains("2  the parser ended without an answer"), "{summary}");
     assert_eq!(numbers(&tree.count(&[])), [2, 1, 1, 0]);

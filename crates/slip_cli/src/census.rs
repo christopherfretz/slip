@@ -370,6 +370,11 @@ impl Count {
             share(self.instantiated, parsed)
         );
         let _ = writeln!(t, "{:>9}  any variable starts: {}", self.any, share(self.any, parsed));
+        let _ = writeln!(
+            t,
+            "\nNot counted: functions that run at start-up or exit because of their attribute\n\
+             (constructor, destructor). A unit that starts only these is \"not gated\"."
+        );
 
         let _ = writeln!(t, "\nClang level of the units:");
         for (level, n) in &self.levels {

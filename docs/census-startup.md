@@ -5,6 +5,9 @@
 reaches it. For one given move the count is neither an upper nor a lower bound.
 Units that the move does not reach make it too high. A start-up that the move
 itself adds is not in the code before it, which makes the count too low.
+The rule counts variables. Functions with `__attribute__((constructor))` or
+`__attribute__((destructor))` also run at start-up or exit, and are not counted.
+
 It needs git, rustup, a C linker, 4 GB of disk and about 25 min of CPU to build.
 
 ```bash
