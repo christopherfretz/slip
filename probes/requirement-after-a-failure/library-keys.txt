@@ -1,0 +1,88 @@
+# libstdc++ 13.3.0, C++23, x86_64 Linux; front end pin 93c1f65b6 (1.4.0).
+# All lines of the named keys, unedited, and after each key the account of the
+# aliases it delegates to.
+
+# <string>, level 19: the five blocked checks with a failed lookup. string.cpp is `#include <string>`.
+# kiln++ -std=c++23 --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/13 -fclang-compat=19 -w -fsyntax-only -fkiln-written-ref-keys -fkiln-dump-written-refs string.cpp
+
+concepts:296:10-296:12  operator  '==' -> (unresolved) key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char *> routes=ord(std@c++config.h:306:11->std::operator==@postypes.h:192:5) unsatisfied
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char *> rows=1 unaccounted=3 unsatisfied cert=0
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char *> delegation=alias:std::__detail::__cref@concepts:114:13<unsigned long>
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char *> delegation=alias:std::__detail::__cref@concepts:114:13<const char *>
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char *> place=subst:sat:std::sentinel_for@iterator_concepts.h:652:13<unsigned long, const char *>
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char *> discarded-only=candidate:std::basic_string_view<char, std::char_traits<char>>::basic_string_view(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0 requires(std::contiguous_iterator<type-parameter-1-0>), type-parameter-0-1 requires(std::sized_sentinel_for<type-parameter-1-1, type-parameter-1-0>)> head requires(std::same_as<typename std::__detail::__iter_traits_impl<typename std::remove_cvref<type-parameter-1-0>::type, std::indirectly_readable_traits<typename std::remove_cvref<type-parameter-1-0>::type>>::type::value_type, type-parameter-0-0> && (!std::convertible_to<type-parameter-1-1, unsigned long>))@string_view:155:2 for=written:template@string_view:864:14@string_view:864:38
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char *> root[0]=requires (__detail::__cref<unsigned long> __t, __detail::__cref<const char *> __u) { }
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char *> unaccounted-silent=concepts:297:10 operator '!='
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char *> unaccounted-silent=concepts:298:10 operator '=='
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char *> unaccounted-silent=concepts:299:10 operator '!='
+keys  key=alias:std::__detail::__cref@concepts:114:13<unsigned long> rows=0 unaccounted=0 cert=1
+keys  key=alias:std::__detail::__cref@concepts:114:13<const char *> rows=0 unaccounted=0 cert=1
+
+concepts:296:10-296:12  operator  '==' -> (unresolved) key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const wchar_t *> routes=ord(std@c++config.h:306:11->std::operator==@postypes.h:192:5) unsatisfied
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const wchar_t *> rows=1 unaccounted=3 unsatisfied cert=0
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const wchar_t *> delegation=alias:std::__detail::__cref@concepts:114:13<unsigned long>
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const wchar_t *> delegation=alias:std::__detail::__cref@concepts:114:13<const wchar_t *>
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const wchar_t *> place=subst:sat:std::sentinel_for@iterator_concepts.h:652:13<unsigned long, const wchar_t *>
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const wchar_t *> discarded-only=candidate:std::basic_string_view<wchar_t, std::char_traits<wchar_t>>::basic_string_view(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0 requires(std::contiguous_iterator<type-parameter-1-0>), type-parameter-0-1 requires(std::sized_sentinel_for<type-parameter-1-1, type-parameter-1-0>)> head requires(std::same_as<typename std::__detail::__iter_traits_impl<typename std::remove_cvref<type-parameter-1-0>::type, std::indirectly_readable_traits<typename std::remove_cvref<type-parameter-1-0>::type>>::type::value_type, type-parameter-0-0> && (!std::convertible_to<type-parameter-1-1, unsigned long>))@string_view:155:2 for=written:template@string_view:868:14@string_view:868:41
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const wchar_t *> root[0]=requires (__detail::__cref<unsigned long> __t, __detail::__cref<const wchar_t *> __u) { }
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const wchar_t *> unaccounted-silent=concepts:297:10 operator '!='
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const wchar_t *> unaccounted-silent=concepts:298:10 operator '=='
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const wchar_t *> unaccounted-silent=concepts:299:10 operator '!='
+keys  key=alias:std::__detail::__cref@concepts:114:13<unsigned long> rows=0 unaccounted=0 cert=1
+keys  key=alias:std::__detail::__cref@concepts:114:13<const wchar_t *> rows=0 unaccounted=0 cert=1
+
+concepts:296:10-296:12  operator  '==' -> (unresolved) key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char8_t *> routes=ord(std@c++config.h:306:11->std::operator==@postypes.h:192:5) unsatisfied
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char8_t *> rows=1 unaccounted=3 unsatisfied cert=0
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char8_t *> delegation=alias:std::__detail::__cref@concepts:114:13<unsigned long>
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char8_t *> delegation=alias:std::__detail::__cref@concepts:114:13<const char8_t *>
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char8_t *> place=subst:sat:std::sentinel_for@iterator_concepts.h:652:13<unsigned long, const char8_t *>
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char8_t *> discarded-only=candidate:std::basic_string_view<char8_t, std::char_traits<char8_t>>::basic_string_view(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0 requires(std::contiguous_iterator<type-parameter-1-0>), type-parameter-0-1 requires(std::sized_sentinel_for<type-parameter-1-1, type-parameter-1-0>)> head requires(std::same_as<typename std::__detail::__iter_traits_impl<typename std::remove_cvref<type-parameter-1-0>::type, std::indirectly_readable_traits<typename std::remove_cvref<type-parameter-1-0>::type>>::type::value_type, type-parameter-0-0> && (!std::convertible_to<type-parameter-1-1, unsigned long>))@string_view:155:2 for=written:template@string_view:873:14@string_view:873:41
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char8_t *> root[0]=requires (__detail::__cref<unsigned long> __t, __detail::__cref<const char8_t *> __u) { }
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char8_t *> unaccounted-silent=concepts:297:10 operator '!='
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char8_t *> unaccounted-silent=concepts:298:10 operator '=='
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char8_t *> unaccounted-silent=concepts:299:10 operator '!='
+keys  key=alias:std::__detail::__cref@concepts:114:13<unsigned long> rows=0 unaccounted=0 cert=1
+keys  key=alias:std::__detail::__cref@concepts:114:13<const char8_t *> rows=0 unaccounted=0 cert=1
+
+concepts:296:10-296:12  operator  '==' -> (unresolved) key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char16_t *> routes=ord(std@c++config.h:306:11->std::operator==@postypes.h:192:5) unsatisfied
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char16_t *> rows=1 unaccounted=3 unsatisfied cert=0
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char16_t *> delegation=alias:std::__detail::__cref@concepts:114:13<unsigned long>
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char16_t *> delegation=alias:std::__detail::__cref@concepts:114:13<const char16_t *>
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char16_t *> place=subst:sat:std::sentinel_for@iterator_concepts.h:652:13<unsigned long, const char16_t *>
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char16_t *> discarded-only=candidate:std::basic_string_view<char16_t, std::char_traits<char16_t>>::basic_string_view(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0 requires(std::contiguous_iterator<type-parameter-1-0>), type-parameter-0-1 requires(std::sized_sentinel_for<type-parameter-1-1, type-parameter-1-0>)> head requires(std::same_as<typename std::__detail::__iter_traits_impl<typename std::remove_cvref<type-parameter-1-0>::type, std::indirectly_readable_traits<typename std::remove_cvref<type-parameter-1-0>::type>>::type::value_type, type-parameter-0-0> && (!std::convertible_to<type-parameter-1-1, unsigned long>))@string_view:155:2 for=written:template@string_view:878:14@string_view:878:42
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char16_t *> root[0]=requires (__detail::__cref<unsigned long> __t, __detail::__cref<const char16_t *> __u) { }
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char16_t *> unaccounted-silent=concepts:297:10 operator '!='
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char16_t *> unaccounted-silent=concepts:298:10 operator '=='
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char16_t *> unaccounted-silent=concepts:299:10 operator '!='
+keys  key=alias:std::__detail::__cref@concepts:114:13<unsigned long> rows=0 unaccounted=0 cert=1
+keys  key=alias:std::__detail::__cref@concepts:114:13<const char16_t *> rows=0 unaccounted=0 cert=1
+
+concepts:296:10-296:12  operator  '==' -> (unresolved) key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char32_t *> routes=ord(std@c++config.h:306:11->std::operator==@postypes.h:192:5) unsatisfied
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char32_t *> rows=1 unaccounted=3 unsatisfied cert=0
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char32_t *> delegation=alias:std::__detail::__cref@concepts:114:13<unsigned long>
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char32_t *> delegation=alias:std::__detail::__cref@concepts:114:13<const char32_t *>
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char32_t *> place=subst:sat:std::sentinel_for@iterator_concepts.h:652:13<unsigned long, const char32_t *>
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char32_t *> discarded-only=candidate:std::basic_string_view<char32_t, std::char_traits<char32_t>>::basic_string_view(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0 requires(std::contiguous_iterator<type-parameter-1-0>), type-parameter-0-1 requires(std::sized_sentinel_for<type-parameter-1-1, type-parameter-1-0>)> head requires(std::same_as<typename std::__detail::__iter_traits_impl<typename std::remove_cvref<type-parameter-1-0>::type, std::indirectly_readable_traits<typename std::remove_cvref<type-parameter-1-0>::type>>::type::value_type, type-parameter-0-0> && (!std::convertible_to<type-parameter-1-1, unsigned long>))@string_view:155:2 for=written:template@string_view:882:14@string_view:882:42
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char32_t *> root[0]=requires (__detail::__cref<unsigned long> __t, __detail::__cref<const char32_t *> __u) { }
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char32_t *> unaccounted-silent=concepts:297:10 operator '!='
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char32_t *> unaccounted-silent=concepts:298:10 operator '=='
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<unsigned long, const char32_t *> unaccounted-silent=concepts:299:10 operator '!='
+keys  key=alias:std::__detail::__cref@concepts:114:13<unsigned long> rows=0 unaccounted=0 cert=1
+keys  key=alias:std::__detail::__cref@concepts:114:13<const char32_t *> rows=0 unaccounted=0 cert=1
+
+# <format>, level 22: one blocked check that holds only silent charges. format.cpp is `#include <format>`.
+# kiln++ -std=c++23 --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/13 -fclang-compat=22 -w -fsyntax-only -fkiln-written-ref-keys -fkiln-dump-written-refs format.cpp
+
+concepts:296:10-296:12  operator  '==' -> (unresolved) key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> routes=none unsatisfied
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> rows=1 unaccounted=3 unsatisfied cert=0
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> delegation=alias:std::__detail::__cref@concepts:114:13<int>
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> delegation=alias:std::__detail::__cref@concepts:114:13<char *>
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> place=subst:sat:std::sentinel_for@iterator_concepts.h:652:13<int, char *>
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> discarded-only=candidate:std::basic_string_view<char, std::char_traits<char>>::basic_string_view(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0 requires(std::contiguous_iterator<type-parameter-1-0>), type-parameter-0-1 requires(std::sized_sentinel_for<type-parameter-1-1, type-parameter-1-0>)> head requires(std::same_as<typename std::__detail::__iter_traits_impl<typename std::remove_cvref<type-parameter-1-0>::type, std::indirectly_readable_traits<typename std::remove_cvref<type-parameter-1-0>::type>>::type::value_type, type-parameter-0-0> && (!std::convertible_to<type-parameter-1-1, unsigned long>))@string_view:155:2 for=spec-entry:type@format:2199:14 in=std::formatter<const void *>::format<std::__format::_Sink_iter<char>>@format:2175:2@format:2199:26
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> discarded-only=candidate:std::basic_string_view<char, std::char_traits<char>>::basic_string_view(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0 requires(std::contiguous_iterator<type-parameter-1-0>), type-parameter-0-1 requires(std::sized_sentinel_for<type-parameter-1-1, type-parameter-1-0>)> head requires(std::same_as<typename std::__detail::__iter_traits_impl<typename std::remove_cvref<type-parameter-1-0>::type, std::indirectly_readable_traits<typename std::remove_cvref<type-parameter-1-0>::type>>::type::value_type, type-parameter-0-0> && (!std::convertible_to<type-parameter-1-1, unsigned long>))@string_view:155:2 for=written:type@format:2199:14@format:2199:26
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> root[0]=requires (__detail::__cref<int> __t, __detail::__cref<char *> __u) { }
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> unaccounted-silent=concepts:297:10 operator '!='
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> unaccounted-silent=concepts:298:10 operator '=='
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> unaccounted-silent=concepts:299:10 operator '!='
+keys  key=alias:std::__detail::__cref@concepts:114:13<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:std::__detail::__cref@concepts:114:13<char *> rows=0 unaccounted=0 cert=1

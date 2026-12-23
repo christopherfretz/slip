@@ -1,0 +1,14 @@
+1:58-1:59  type  'A' -> A@1:17 in=eq@1:37
+1:70-1:71  type  'B' -> B@1:26 in=eq@1:37
+1:78-1:79  expr  'a' -> a@1:61 in=eq@1:37
+1:83-1:84  expr  'b' -> b@1:73 in=eq@1:37
+1:80-1:82  operator  '==' -> (dependent) in=eq@1:37 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+1:80-1:82  operator  '==' -> (unresolved) key=sat:eq@1:37<unsigned long, const char *> routes=none unsatisfied
+1:86-1:87  expr  'b' -> b@1:73 in=eq@1:37
+1:91-1:92  expr  'a' -> a@1:61 in=eq@1:37
+1:88-1:90  operator  '!=' -> (dependent) in=eq@1:37 search=operator!=:unqualified+per-instantiation(member,adl) search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+2:10-2:12  concept  'eq' -> eq@1:37 in=x@2:6 routes=ord(::->eq@1:37)
+keys  key=sat:eq@1:37<unsigned long, const char *> rows=1 unaccounted=1 unsatisfied cert=0
+keys  key=sat:eq@1:37<unsigned long, const char *> place=written:concept@2:10
+keys  key=sat:eq@1:37<unsigned long, const char *> root[0]=requires (const unsigned long &a, const char *const &b) { }
+keys  key=sat:eq@1:37<unsigned long, const char *> unaccounted-silent=1:88 operator '!='
