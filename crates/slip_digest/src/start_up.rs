@@ -13,9 +13,11 @@
 //! - Kiln says constant, and the compiler runs it. g++ does that for more
 //!   than one kind of initialiser: one that overflows, that divides by zero,
 //!   or that needs more than 262144 turns of a loop. clang 19 does it for a
-//!   call such as `__builtin_sqrt(2.0)`. So the fact counts only where the
-//!   program demands a constant ([`is_fixed`]), and only for an instantiated
-//!   variable. An ordinary one, and one of a function, is taken at the fact.
+//!   call such as `__builtin_sqrt(2.0)`. g++ also fills an array at run time
+//!   if the constructor of its elements asks whether it is evaluated as a
+//!   constant. So the fact counts only where the program demands a constant
+//!   ([`is_fixed`]). It is taken at its word only for a variable of a
+//!   function, which has no place in the order.
 //! - Kiln says that it runs, and the compiler finds a constant. An optimiser
 //!   can do that ([basic.start.static]/3). Such a variable counts, so a unit
 //!   can have a finding although nothing runs.
@@ -227,7 +229,8 @@ pub fn decides(pre: &StartUp, post: &StartUp, by: By) -> bool {
 }
 
 /// The entities that start in the images for [`By::Undeclared`] and for
-/// nothing else, in any instantiation, each with its name before the move.
+/// nothing else, ordinary or in any instantiation, each with its name before
+/// the move.
 pub fn constants(pre: &StartUp, post: &StartUp) -> BTreeMap<Digest, String> {
     let all = || pre.starts.iter().chain(&post.starts);
     let runs: BTreeSet<Digest> =
@@ -390,10 +393,9 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
         }
         let by = if init != Init::Constant || is_destroyed(ast, d) {
             By::Runs
-        } else if instantiated && !is_fixed(ast, d) {
+        } else if !is_fixed(ast, d) {
             By::Undeclared
         } else {
-            // An ordinary variable is taken at Kiln's word.
             continue;
         };
         let keys = keys_of(&mut raw, &mut mapped, d);

@@ -447,7 +447,7 @@ fn a_function_that_runs_by_itself_starts() {
             ),
             "c<int>()",
         ),
-        (format!("template<class T> {c} void c(){{}} auto p=&c<int>;"), "c<int>()"),
+        (format!("template<class T> {c} void c(){{}} constexpr auto p=&c<int>;"), "c<int>()"),
         (format!("template<class T> {c} void c(){{}} template void c<int>();"), "c<int>()"),
         (
             format!(
@@ -667,7 +667,11 @@ fn an_initializer_that_reached_the_limit_of_the_command_starts() {
             assert!(read.starts.iter().all(|v| v.by == By::Runs), "{standard}\n{text}");
         }
     }
-    starts(&format!("{turns}int a=s(1000);"), &[], 0);
+    // Within the limit it is a constant that nothing demands.
+    for standard in STANDARDS {
+        let read = read_with(&format!("{turns}int a=s(1000);"), standard, true).unwrap();
+        assert_eq!(read.starts.iter().map(|v| v.by).collect::<Vec<_>>(), [By::Undeclared]);
+    }
 }
 
 /// A compiler may give the value early and need not ([basic.start.static]/3).
@@ -749,8 +753,208 @@ fn an_instantiated_constant_starts_unless_it_is_declared_one() {
         &["v<int *>"],
         0,
     );
-    // An explicit specialization is ordinary.
-    starts(&format!("{X}3; template<> int X<int>::m=3; {use_m}"), &[], 0);
+    // An explicit specialization is ordinary, and the same holds for it.
+    starts(&format!("{X}3; template<> int X<int>::m=3; {use_m}"), &[], 1);
+}
+
+/// `ordinary` beside one instantiated start: how many others start.
+#[track_caller]
+fn beside(standards: &[&str], ordinary: &str, count: u64) {
+    let text = format!("{X}f(); int u(){{ return X<int>::m; }} {ordinary}");
+    for standard in standards {
+        for quiet in [&[][..], &["-w"]] {
+            let standard = format!("-std={standard}");
+            let given = [&[&*standard], quiet].concat();
+            let (outcome, read) = parse_with(&text, "m.cpp", &given, true);
+            assert_eq!(outcome.status, Status::Ok, "{}\n{text}", outcome.message);
+            let read = read.unwrap().unwrap();
+            assert_eq!(read.instantiated().collect::<Vec<_>>(), ["X<int>::m"], "{given:?}\n{text}");
+            assert_eq!(read.ordinary(), count, "{given:?}\n{text}");
+            assert_eq!(
+                why(&read, &read),
+                (count > 0).then_some(Why::OrderSensitive),
+                "{given:?}\n{text}"
+            );
+        }
+    }
+}
+
+const FROM_20: [&str; 2] = ["c++20", "c++23"];
+
+/// A constructor that asks whether it is evaluated as a constant, as
+/// `std::string_view` does with `char_traits::length`.
+const ASKED: &str = "struct S{ const char* p; int n; \
+     constexpr S(const char* s): p(s), n(__builtin_is_constant_evaluated() ? 1 : 2){} }; \
+     struct R{ S s; int i; }; ";
+
+/// A compiler can run an ordinary constant too. g++ 13 and 14 run each of
+/// these at start-up, and Kiln finds all but the second constant.
+#[test]
+fn an_ordinary_constant_that_gxx_runs_starts_unless_it_is_declared_one() {
+    // A table of objects that ask, one row of it, and with a given size.
+    for ty in ["S", "R", "const S", "const R", "static const R"] {
+        for size in ["", "2"] {
+            let rows = if ty.ends_with('R') { "{\"a\",1},{\"b\",2}" } else { "\"a\",\"b\"" };
+            beside(&STANDARDS, &format!("{ASKED}{ty} t[{size}]={{{rows}}};"), 1);
+        }
+    }
+    beside(&STANDARDS, &format!("{ASKED}constexpr R t[]={{{{\"a\",1}}}};"), 0);
+    beside(&FROM_20, &format!("{ASKED}constinit R t[]={{{{\"a\",1}}}};"), 0);
+    beside(&STANDARDS, "int m=f(); constexpr int k=__builtin_constant_p(3) ? 6 : 7;", 1);
+    beside(&FROM_20, "int m=f(); constinit int k=__builtin_constant_p(3) ? 6 : 7;", 1);
+    // Not finite, and more than 262144 turns of a loop.
+    beside(&STANDARDS, "double d=1.0/0.0;", 1);
+    let turns = "constexpr int s(int n){ int r=0; for(int i=0;i<n;++i) r+=i&1; return r; } ";
+    beside(&STANDARDS, &format!("{turns}int a=s(300000);"), 1);
+    beside(&STANDARDS, "extern const int k; int a=k; constexpr int k=7;", 1);
+}
+
+/// Every compiler runs `k`, because it has read `m` before `v` has a value.
+/// Kiln finds `k` constant, in the first form only without warnings. `m` and
+/// `v` start too, so the names are asked, not only their number.
+#[test]
+fn a_start_that_kiln_calls_constant_is_counted_by_itself() {
+    let k = "__builtin_constant_p(m) ? 6 : f()";
+    for read in ["m+1", "m"] {
+        for (last, name) in [
+            (format!("int k={k};"), "k"),
+            (format!("struct O{{ static const int k; }}; const int O::k={k};"), "O::k"),
+            (format!("template<class T> int k={k}; int w(){{ return k<int>; }}"), "k<int>"),
+        ] {
+            let text = format!(
+                "{X}f(); int u(){{ return X<int>::m; }} extern const int v; \
+                 static const int m=v+1; int h(){{ return {read}; }} extern const int v=4; {last}"
+            );
+            for standard in STANDARDS {
+                for quiet in [&[][..], &["-w"], &["-Werror", "-Wno-error"]] {
+                    let standard = format!("-std={standard}");
+                    let given = [&[&*standard], quiet].concat();
+                    let (outcome, found) = parse_with(&text, "m.cpp", &given, true);
+                    assert_eq!(outcome.status, Status::Ok, "{}\n{text}", outcome.message);
+                    let found = found.unwrap().unwrap();
+                    let names: BTreeSet<&str> = found.starts.iter().map(|v| &*v.name).collect();
+                    assert_eq!(names, ["X<int>::m", "v", "m", name].into(), "{given:?}\n{text}");
+                }
+            }
+        }
+    }
+}
+
+/// Known to be too low with GCC: g++ 13 and 14 do not find these constant,
+/// give no error for a template, and start them.
+#[test]
+fn a_constant_in_the_class_that_gxx_runs_is_missed() {
+    let turns = "constexpr int s(int n){ int r=0; for(int i=0;i<n;++i) r+=i&1; return r; } ";
+    let class = "template<class T> struct K{ static const int k=s(300000); }; \
+         template<class T> const int K<T>::k; const int* w(){ return &K<int>::k; }";
+    beside(&STANDARDS, &format!("{turns}{class}"), 0);
+}
+
+/// The price: the same without a compiler that runs it. A `constexpr` or a
+/// `constinit` on any declaration ends it.
+#[test]
+fn an_ordinary_constant_that_nothing_demands_starts() {
+    for one in [
+        "int x=5;",
+        "const int x=5;",
+        "static const int x=5;",
+        "namespace n{ namespace{ int x=5; } }",
+        "thread_local int x=5;",
+        "inline int x=5;",
+        "const char* x=\"text\";",
+        "const char x[]=\"text\";",
+        "int* x=nullptr;",
+        "extern int o; int& x=o;",
+        "enum E{ a }; E x=a;",
+        "struct P{ int i; }; P x={1};",
+        "struct P{ int i=1; }; P x;",
+        "struct P{ constexpr P(){} }; P x;",
+        "template<class T> int v=f(); template<> int v<int> =3;",
+        // g++ keeps these two constant: the array is inside one object.
+        &format!("{ASKED}struct A{{ S a[2]; }}; extern const A x={{{{\"a\",\"b\"}}}};"),
+        &format!("{ASKED}struct H{{ R r[2]; int i; }}; H x={{{{{{\"a\",1}},{{\"b\",2}}}},3}};"),
+    ] {
+        beside(&STANDARDS, one, 1);
+    }
+    for none in [
+        "constexpr int x=5;",
+        "inline constexpr int x=5;",
+        // The keyword is on any one of the declarations.
+        "extern const int x; constexpr int x=5;",
+        "extern const int x; extern const int x; constexpr int x=5;",
+        "struct P{ int i=1; }; constexpr P x;",
+    ] {
+        beside(&STANDARDS, none, 0);
+    }
+    for none in ["constinit int x=5;", "extern constinit int x; int x=5;"] {
+        beside(&FROM_20, none, 0);
+    }
+    // Zeroed: nothing to give.
+    for none in ["int x;", "static int x[3];", "struct P{ int i; }; P x;", "extern int x;"] {
+        beside(&STANDARDS, none, 0);
+    }
+}
+
+/// `std::array<S, 2>` as the library has it: g++ keeps it constant.
+#[test]
+fn an_array_inside_one_object_of_the_library_starts() {
+    let array = "namespace std{ template<class T, int N> struct array{ T e[N]; }; } ";
+    beside(&STANDARDS, &format!("{ASKED}{array}std::array<S,2> x={{{{\"a\",\"b\"}}}};"), 1);
+    beside(
+        &STANDARDS,
+        &format!("{ASKED}{array}constexpr std::array<S,2> x={{{{\"a\",\"b\"}}}};"),
+        0,
+    );
+}
+
+/// A static data member of an ordinary class is no exception. The constant of
+/// the class is fixed, as for a class template.
+#[test]
+fn a_static_member_of_an_ordinary_class_is_asked_too() {
+    for (class, count) in [
+        ("static int m; }; int O::m=5;", 1),
+        ("static const int m; }; const int O::m=5;", 1),
+        ("static inline int m=5; };", 1),
+        ("static inline const int m=5; };", 1),
+        ("struct I{ static int m; }; }; int O::I::m=5;", 1),
+        ("static const int m=5; }; const int O::m;", 0),
+        ("enum E{ a }; static const E m=a; }; const O::E O::m;", 0),
+        ("static constexpr int m=5; }; constexpr int O::m;", 0),
+        ("static const int m; }; constexpr int O::m=5;", 0),
+        ("static int m; }; int O::m;", 0),
+        // Declared only.
+        ("static const int m=5; };", 0),
+    ] {
+        beside(&STANDARDS, &format!("struct O{{ {class}"), count);
+    }
+    beside(&FROM_20, "struct O{ static constinit int m; }; int O::m=5;", 0);
+    beside(
+        &STANDARDS,
+        &format!("{ASKED}struct O{{ static const R m[]; }}; const R O::m[]={{{{\"a\",1}}}};"),
+        1,
+    );
+}
+
+/// An ordinary constant is named by itself, and can be accepted by its name.
+/// It has run nothing, so one that comes with the move is no change.
+#[test]
+fn an_ordinary_constant_has_a_name_and_has_run_nothing() {
+    let text = "int f(); namespace legacy{ struct E; int a=5; int b=f(); \
+         struct O{ static int m; }; int O::m=5; }";
+    for standard in STANDARDS {
+        let pre = read_with(text, standard, true).unwrap();
+        let post = read_with(&text.replace("legacy", "acme"), standard, true).unwrap();
+        let found = constants(&pre, &post);
+        assert_eq!(found.values().collect::<Vec<_>>().len(), 2, "one key in both images");
+        let names: BTreeSet<&str> = found.values().map(String::as_str).collect();
+        assert_eq!(names, ["legacy::O::m", "legacy::a"].into());
+        let all = found.into_keys().collect();
+        assert_eq!([&pre, &post].map(|s| without(s, &all).starts.len()), [1, 1]);
+    }
+    compare(text, None, None);
+    compare("int f(); int b=f();", Some("int f(); int b=f(); int a=5;"), None);
+    let x = format!("{X}f(); int u(){{ return X<int>::m; }} ");
+    compare(&x, Some(&format!("{x}int a=5;")), Some(&Why::OrderSensitive));
 }
 
 /// A `const` member of integral or enumeration type that is initialized in the
