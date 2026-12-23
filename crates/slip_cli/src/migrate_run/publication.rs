@@ -211,7 +211,6 @@ impl Basis<'_> {
             strict_names: false,
             strict_strings: false,
             strict_patterns: true,
-            compare_unchanged: !self.args.judged_control,
             harness_selection: None,
             run: self.args.run.clone(),
         };
@@ -223,7 +222,7 @@ impl Basis<'_> {
             &Image::overlay(overlay_id, Arc::clone(&overlay)),
             self.selected,
             FIRST_JUDGE_ROUND,
-            true,
+            Some(self.reach(false)),
             None,
             None,
             err,

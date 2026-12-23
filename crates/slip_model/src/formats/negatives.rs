@@ -2,6 +2,7 @@
 //! work package WP-117): the places the map parse looked for a file and
 //! found none, sorted, each path front-coded against the one before.
 
+use crate::Phase;
 use crate::json::Value;
 use crate::wire::{Decoder, Encoder};
 
@@ -27,10 +28,18 @@ impl Loc {
     }
 }
 
-/// The first violation (§8.6), in this order: the shard has `inputs` (so a
-/// parse happened, and its status is not `failed`); then for each path in
-/// turn: absolute, then strictly above the one before.
-pub(super) fn violation(paths: &[Vec<u8>], inputs: bool) -> Option<(Loc, &'static str)> {
+/// The first violation (§8.6), in this order: the shard's phase is `map`;
+/// it has `inputs` (so a parse happened, and its status is not `failed`);
+/// then for each path in turn: absolute, then strictly above the one
+/// before.
+pub(super) fn violation(
+    paths: &[Vec<u8>],
+    phase: Phase,
+    inputs: bool,
+) -> Option<(Loc, &'static str)> {
+    if phase != Phase::Map {
+        return Some((Loc::Section, "a negatives section in a shard whose phase is not map"));
+    }
     if !inputs {
         return Some((Loc::Section, "a negatives section in a shard without inputs"));
     }

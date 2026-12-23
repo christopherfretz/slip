@@ -402,11 +402,6 @@ fn attach_harness_selection_fields(
         "accepting_observers".to_owned(),
         Value::Array(accepted.iter().map(|id| Value::Str(id.to_string())).collect()),
     ));
-    let unchanged = report.unchanged_observers();
-    fields.push((
-        "unchanged_observers".to_owned(),
-        Value::Array(unchanged.iter().map(|id| Value::Str(id.to_string())).collect()),
-    ));
     fields.push(("run_wide_failure".to_owned(), Value::Bool(report.run_wide_failure())));
     if let Some(sites) = slip_verify::run::migration::final_sites(overlay)
         && let Some(scoped) = report.migration_verdicts(slip_verify::run::migration::JudgeInput {

@@ -1609,9 +1609,6 @@ impl Ctx<'_> {
             LOCATE.into(),
             "--report".into(),
             path.clone().into(),
-            // A case shows what the comparison says, also of a tree that
-            // changes nothing.
-            "--compare-unchanged".into(),
         ]);
         a.extend(self.only_args());
         a.extend(self.jobs_args());

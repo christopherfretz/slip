@@ -261,12 +261,12 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
         return Some((Loc::ExistingUse(l), what));
     }
     if let Some(n) = &s.negatives
-        && let Some((l, what)) = negatives::violation(n, s.inputs.is_some())
+        && let Some((l, what)) = negatives::violation(n, phase, s.inputs.is_some())
     {
         return Some((Loc::Negatives(l), what));
     }
     if let Some(f) = &s.found
-        && let Some((l, what)) = found::violation(f, s.inputs.as_ref().map(Vec::len))
+        && let Some((l, what)) = found::violation(f, phase, s.inputs.as_ref().map(Vec::len))
     {
         return Some((Loc::Found(l), what));
     }

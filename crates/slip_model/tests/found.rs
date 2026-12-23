@@ -206,12 +206,12 @@ fn with(f: impl FnOnce(&mut Found)) -> Shard {
     map_shard(Some(x))
 }
 
-// A verify shard has one too, when the image is a tree or the identity.
+// F-1: only in a map shard.
 #[test]
-fn found_in_a_verify_shard() {
+fn found_f1_phase_map() {
     let mut s = map_shard(Some(found()));
     s.phase = Phase::Verify;
-    assert_eq!(Shard::from_bytes(&s.to_bytes()).unwrap().found, Some(found()));
+    refused(&s, "sections.found", "a found section in a shard whose phase is not map", 0);
 }
 
 // F-2: only with `inputs` (a `failed` shard has none).

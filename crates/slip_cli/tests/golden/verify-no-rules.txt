@@ -102,16 +102,6 @@ verified
       "overlay": null,
       "declared": "1df101a21fe96c2dbac45dc569ef03a35b2a1eed5ba122510a0f7413b44c1d6e",
       "pre": 0
-    },
-    "negatives": [],
-    "found": {
-      "places": [
-        {
-          "path": "<base>/post-tree/a.cpp",
-          "input": 0
-        }
-      ],
-      "classes": []
     }
   }
 }
@@ -249,16 +239,6 @@ mismatch
       "overlay": null,
       "declared": "1df101a21fe96c2dbac45dc569ef03a35b2a1eed5ba122510a0f7413b44c1d6e",
       "pre": 0
-    },
-    "negatives": [],
-    "found": {
-      "places": [
-        {
-          "path": "<base>/post-tree/a.cpp",
-          "input": 0
-        }
-      ],
-      "classes": []
     },
     "causes": {
       "names": [],
@@ -429,16 +409,6 @@ unverifiable
       "overlay": null,
       "declared": "1df101a21fe96c2dbac45dc569ef03a35b2a1eed5ba122510a0f7413b44c1d6e",
       "pre": 0
-    },
-    "negatives": [],
-    "found": {
-      "places": [
-        {
-          "path": "<base>/post-tree/a.cpp",
-          "input": 0
-        }
-      ],
-      "classes": []
     }
   }
 }

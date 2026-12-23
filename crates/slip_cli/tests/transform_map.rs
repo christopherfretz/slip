@@ -1798,7 +1798,7 @@ fn wp470_unmappable_place_with_an_unrelated_waiver() {
     let t = site_tree(
         "wp470-mixed",
         "c++17",
-        "int k() { return foo(1,0x1); }\n",
+        "int k() { return foo(1,1); }\n",
         r"template<class T> constexpr bool empty_v() { return __is_empty(T); }
 template<class T> struct empty { static constexpr bool value = empty_v<T>(); };
 template<class T, bool = empty<T>::value> struct head { T field; };
@@ -1814,8 +1814,7 @@ int ua() { head<int> x{1}; return lib::k() + x.field; }
         "16",
         &dir,
     );
-    // The swap leaves the same calls and arguments, but not the same bytes, so
-    // the comparison's verdict stands (`spec/verify.md` §5.5). The default
+    // The swap leaves the same calls and arguments. The default
     // argument of head<int> independently qualifies for a waiver.
     assert!(s.check.has_line("state verified_by_outcome"), "{}", s.check.stdout);
     assert!(s.check.stdout.contains("finding derived_indeterminate"), "{}", s.check.stdout);

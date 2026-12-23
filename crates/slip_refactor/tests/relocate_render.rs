@@ -144,50 +144,7 @@ pub(crate) struct Fixture {
     /// WP-245 (DU-1): every owned-file reference found through a using-directive path,
     /// from Kiln's written references (`du1`).
     du: du1::Collected,
-    /// Whether the case asked the fixture's row of `relocate_render.p1`.
-    pin: PinAsked,
     _tree_parent: case_scratch::Scratch,
-}
-
-/// A case whose tag has a row in `relocate_render.p1` must compare its image with that
-/// row ([`check_verifies`]). If it only converges, the row is dead, and the case fails
-/// when its fixture is dropped. No other case is needed for this, so it holds in every
-/// shard and under any filter. Limit: a row whose tag no case builds is not seen.
-struct PinAsked {
-    tag: String,
-    asked: std::sync::atomic::AtomicBool,
-}
-
-impl PinAsked {
-    fn new(tag: &str) -> PinAsked {
-        PinAsked { tag: tag.to_owned(), asked: false.into() }
-    }
-
-    fn ask(&self) {
-        self.asked.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-}
-
-impl Drop for PinAsked {
-    fn drop(&mut self) {
-        if !verify_target() || *self.asked.get_mut() || std::thread::panicking() {
-            return;
-        }
-        if !known_p1().iter().any(|p| p.tag == self.tag) {
-            return;
-        }
-        let dead = format!(
-            "{}: the case never compares its image with its row of relocate_render.p1: \
-             take the row out, or compare the image",
-            self.tag
-        );
-        // The survey prints, as `verify_cli::assert_outcome` does.
-        if std::env::var_os("SLIP_P1_LIST").is_some_and(|v| v == "1") {
-            println!("P1 unasked {dead}");
-        } else {
-            panic!("{dead}");
-        }
-    }
 }
 
 type ExtractFailure = (Tree, case_scratch::Scratch, String);
@@ -332,7 +289,6 @@ impl Fixture {
                 .collect(),
             std: std.to_owned(),
             du,
-            pin: PinAsked::new(name),
             _tree_parent: tree_parent,
         })
     }
@@ -1837,8 +1793,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
             std: &fx.std,
         };
         let work = root.join("zz_everify");
-        let bin = verify_cli::slip_bin();
-        let o = match verify_cli::try_verify_pinned(&bin, &work, &image, tag, known_p1()) {
+        let o = match verify_cli::try_verify(&verify_cli::slip_bin(), &work, &image) {
             Ok(o) => o,
             Err(e) => verify_cli::Outcome::Failed(format!("the run failed: {e}")),
         };
@@ -2025,27 +1980,6 @@ fn check_verifies(
     posts: &[String],
     reuse: Option<&Shared>,
 ) {
-    done.fx.pin.ask();
-    let context = || format!("{}\n{}", posts.join("\n"), done.summary());
-    // The engine's image is this one, under this policy: its outcome is this
-    // image's, over the same `zz_pre` / `zz_post` and the same lines.
-    if let Some((outcome, work)) = reused_outcome(reuse, policy) {
-        verify_cli::assert_outcome(tag, work, outcome.clone(), known_p1(), &context);
-        return;
-    }
-    let work = done.fx.tree.root().join("zz_verify");
-    with_marks_image(done, obs, policy, |img| {
-        verify_cli::assert_verifies(tag, &work, img, known_p1(), &context);
-    });
-}
-
-/// `f` of the image that [`check_compiles`] wrote, with the lines `slip verify` gets.
-fn with_marks_image<T>(
-    done: &Done,
-    obs: &[(&str, &[&str])],
-    policy: &str,
-    f: impl FnOnce(&verify_cli::Image<'_>) -> T,
-) -> T {
     let root = done.fx.tree.root();
     let (pre_dir, post_dir) = (root.join("zz_pre"), root.join("zz_post"));
     // WP-220 part 2: the converged image must verify (else a pinned class).
@@ -2062,7 +1996,7 @@ fn with_marks_image<T>(
         let to_leaf = String::from_utf8_lossy(done.fx.rule.to.last().unwrap());
         format!("relocate {} => {to_parent} :: {to_leaf}\n", ns_str(&done.fx.rule.from))
     };
-    f(&verify_cli::Image {
+    let img = verify_cli::Image {
         pre: &pre_dir,
         post: &post_dir,
         observers: obs,
@@ -2070,7 +2004,16 @@ fn with_marks_image<T>(
         kept_keys: &kept,
         stays: &stays,
         std: "c++20",
-    })
+    };
+    let context = || format!("{}\n{}", posts.join("\n"), done.summary());
+    // The engine's image is this one, under this policy: its outcome is this
+    // image's, over the same `zz_pre` / `zz_post` and the same lines.
+    if let Some((outcome, work)) = reused_outcome(reuse, policy) {
+        verify_cli::assert_outcome(tag, work, outcome.clone(), known_p1(), &context);
+        return;
+    }
+    let work = root.join("zz_verify");
+    verify_cli::assert_verifies(tag, &work, &img, known_p1(), &context);
 }
 
 /// The engine's `slip verify` outcome, when `reuse` (the engine's very image,
@@ -2118,7 +2061,6 @@ fn run_c26_verify(
             std: "c++26",
         };
         let work = root.join("zz_verify");
-        done.fx.pin.ask();
         verify_cli::assert_verifies(tag, &work, &img, known_p1(), &|| {
             format!("{}\n{}", posts.join("\n"), done.summary())
         });
@@ -12487,9 +12429,7 @@ fn render_wp232r_tu_local_directive_two_files_no_collision() {
 
 /// The two-TU form of the case above: each `.cpp` file has its own unnamed namespace
 /// in `legacy` with the same directive. Two units, no collision; pinned
-/// `tu_local_one_key` as above. No edit reaches `a.cpp` or `m.cpp`, so the pin counts
-/// them as `unchanged` (`spec/verify.md` §5.5). With `--compare-unchanged` all three
-/// readers are compared, and nothing else of the rejection changes (WP-623).
+/// `tu_local_one_key` as above.
 #[test]
 fn render_wp232r_tu_local_directive_two_tus_no_collision() {
     let uh = "#pragma once\nnamespace ext { struct E { int e; }; }\n";
@@ -12506,23 +12446,6 @@ fn render_wp232r_tu_local_directive_two_tus_no_collision() {
     assert!(r.rounds.iter().all(Vec::is_empty), "{}", r.summary());
     assert!(r.stays("legacy::S") && !r.stays("legacy::M"), "{}", r.summary());
     link("wp232r_tu_udir_two_tus", &r, &["a.cpp", "b.cpp", "m.cpp"]);
-    if verify_target() {
-        let work = r.fx.tree.root().join("zz_compared");
-        let compared = with_marks_image(&r, &obs, "stay legacy::S\n", |img| {
-            verify_cli::try_verify_compared(&verify_cli::slip_bin(), &work, img)
-        });
-        let Ok(verify_cli::Outcome::Rejected(rejection)) = compared else {
-            panic!("{compared:?}");
-        };
-        assert_eq!(
-            rejection.lines,
-            [
-                "observers verified=3",
-                "stale 0 b.cpp moved dd62020b8b25a0e7 acme::(anonymous namespace)::(unnamed)",
-                "verdict not_verified",
-            ]
-        );
-    }
 }
 
 /// Design 232r Q7 (TU-local identity, class DU): the same directive twice in the

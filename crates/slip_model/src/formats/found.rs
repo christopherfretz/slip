@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use crate::json::Value;
 use crate::wire::{Decoder, Encoder};
-use crate::{Found, FoundPlace};
+use crate::{Found, FoundPlace, Phase};
 
 use super::At;
 use super::common::{
@@ -47,7 +47,14 @@ impl Loc {
 /// first above the first of the class before, and for each of its inputs in
 /// turn F-8 one of the `n`, F-9 above the one before, F-10 in no class
 /// before.
-pub(super) fn violation(found: &Found, inputs: Option<usize>) -> Option<(Loc, &'static str)> {
+pub(super) fn violation(
+    found: &Found,
+    phase: Phase,
+    inputs: Option<usize>,
+) -> Option<(Loc, &'static str)> {
+    if phase != Phase::Map {
+        return Some((Loc::Section, "a found section in a shard whose phase is not map"));
+    }
     let Some(n) = inputs else {
         return Some((Loc::Section, "a found section in a shard without inputs"));
     };

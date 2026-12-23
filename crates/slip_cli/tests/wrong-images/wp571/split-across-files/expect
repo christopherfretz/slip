@@ -1,5 +1,5 @@
 declare ok
-states unchanged verified
+states verified
 stale direct
 stale observers 1
 stale left legacy::f()

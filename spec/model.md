@@ -670,9 +670,9 @@ the same bytes.
 | 25 | — | — | retired (WP-111): `rule_use` before `kept_via` and `kept`; no writer writes it |
 | 26 | spellings | no | `Spellings` (`verify.md` §10.4): the spelled-entity checks of this observer; phase `verify` |
 | 27 | names | with `digests` | `Names` (§8.7): the names digest of each key that has one, and the notes of a verify shard (`verify.md` §4.4); phases `map` and `verify` |
-| 28 | negatives | no | `list<Negative>` (§8.6): the places where the parse looked for a file and found none, sorted; phase `map`, and phase `verify` without an overlay (WP-623) |
+| 28 | negatives | no | `list<Negative>` (§8.6): the places the map parse looked for a file and found none, sorted; phase `map` |
 | 29 | — | — | retired (WP-220 fix round 2): `rule_use` with `kept` as a list of indices; no writer writes it |
-| 31 | found | no | `Found` (§8.8): each place where the parse found a file, with the input it led to, and the classes of `inputs` that were one file; phase `map`, and phase `verify` without an overlay (WP-623) |
+| 31 | found | no | `Found` (§8.8): each place where the map parse found a file, with the input it led to, and the classes of `inputs` that were one file; phase `map` |
 | 32 | edits | no | `Edits` (`edits.md` §4): what a transform's run over this observer produced (claims, groups, reports, declarations, instances, or its failure); phase `map` |
 | 33 | rebuilt_use | no | `RebuiltUse` (`verify.md` §9.1): what the walk said of the run's rebuilt entries, and the files that cut an include chain (WP-118); phase `verify`, status `ok` |
 | 34 | existing_use | no | `ExistingUse` (`verify.md` §9.1): indices into `Declared.existing` and `Declared.existing_local` that some entity matched (WP-144); phase `verify`, status `ok`, non-empty |
@@ -1297,17 +1297,14 @@ format still does not require the section ("Open questions").
 and a shard that has `inputs` gets the section `negatives` (§8.6) from
 the unit's `Lookups::missed`, and the section `found` (§8.8) from its
 `Lookups::found` and `Lookups::read`, whatever its status. `slip parse` (through
-the map task) is the only command that writes a map shard. The verify task
-writes both sections of the post parse when the image has no overlay
-(`verify.md` §5.5), and `slip declare` and `slip units` write neither.
+the map task) is the only command that writes it; the verify task, `slip
+declare` and `slip units` write no map shard.
 
 ### 8.6 The `negatives` section
 
-The **negative inputs** of a parse: each place where it looked for a file
-and found none. In a map shard they let the verify task tell that none has
-appeared there since (guard N1, `verify.md` §5.3; work package WP-117), and
-in a verify shard they let the report compare the two parses (`verify.md`
-§5.5; WP-623).
+The **negative inputs** of a map shard: each place the map parse looked
+for a file and found none, so that the verify task can tell that none has
+appeared there since (guard N1, `verify.md` §5.3; work package WP-117).
 What a place is, form by form, is `Lookups::missed` (§8.4); what Kiln's
 log does not show is not one (`verify.md` §5.1, "What remains outside").
 
@@ -1350,16 +1347,15 @@ map phase only, and a link retargeted since would move the place the post
 parse looks at away from the one recorded.
 
 **Invariants**, checked after the other sections' (§8), at the section's
-first byte for the first and at the entry's for the rest; JSON path
+first byte for the first two and at the entry's for the rest; JSON path
 `sections.negatives` or `sections.negatives[<i>]`:
 
 | Rule | Text |
 |---|---|
+| N-1 | the shard's phase is `map`: "a negatives section in a shard whose phase is not map" |
 | N-2 | the shard has `inputs` (and so its status is not `failed`): "a negatives section in a shard without inputs" |
 | N-3 | each path starts with `/`: "a negative input is not an absolute path" |
 | N-4 | the paths are strictly ascending by bytes: "negatives are not strictly ascending" |
-
-N-1 is retired (WP-623): it kept the section to phase `map`.
 
 The encoding's own rules are `Malformed` at the entry's `shared` field
 while decoding: "a shared prefix longer than the path before", "a shared
@@ -1462,7 +1458,7 @@ The JSON form (§10) is `{ "places": [{ "path", "input" }…], "classes":
 [[…]…] }`, the paths whole.
 
 **Invariants**, checked after `negatives`'s, at the section's first byte
-for the first, at the place's first byte for F-3 and F-4, at its
+for the first two, at the place's first byte for F-3 and F-4, at its
 `input` for F-5, at the class's first byte (its count) for F-6 and F-7,
 and at the member for the rest; JSON path `sections.found`,
 `sections.found.places[<i>]`, `sections.found.places[<i>].input`,
@@ -1470,6 +1466,7 @@ and at the member for the rest; JSON path `sections.found`,
 
 | Rule | Text |
 |---|---|
+| F-1 | the shard's phase is `map`: "a found section in a shard whose phase is not map" |
 | F-2 | the shard has `inputs`: "a found section in a shard without inputs" |
 | F-3 | each path starts with `/`: "a found place is not an absolute path" |
 | F-4 | the paths are strictly ascending by bytes: "found places are not strictly ascending" |
@@ -1479,8 +1476,6 @@ and at the member for the rest; JSON path `sections.found`,
 | F-8 | each member is below the number of inputs: "a class names no input" |
 | F-9 | each class's members are strictly ascending: "a class is not strictly ascending" |
 | F-10 | no input is in two classes: "an input in two classes" |
-
-F-1 is retired (WP-623): it kept the section to phase `map`.
 
 They are checked place by place (F-3 to F-5 for each in turn), then class
 by class (F-6, F-7, then F-8 to F-10 for each member in turn). The

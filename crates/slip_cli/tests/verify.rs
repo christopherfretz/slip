@@ -78,8 +78,6 @@ mod wp512_created;
 mod wp557_import_evidence;
 #[path = "verify/wp567_member_qualifier.rs"]
 mod wp567_member_qualifier;
-#[path = "verify/wp623_image.rs"]
-mod wp623_image;
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -235,13 +233,6 @@ impl Fixture {
             panic!("{e}\n{out:?}");
         }
         (out, report)
-    }
-
-    /// [`Fixture::verify_report`] for a test of the comparison itself: without
-    /// Rule U, which answers `unchanged` for a unit whose image is its source
-    /// (`spec/verify.md` §5.5).
-    fn compare_report(&self, plan: &str, extra: &[&str]) -> (Out, Value) {
-        self.verify_report(plan, &[extra, &["--compare-unchanged"]].concat())
     }
 
     fn plan(&self, id: &str) -> Plan {
@@ -438,7 +429,7 @@ fn image<'a>(f: &'a Fixture, s: &'a mut Vec<String>) -> Vec<&'a str> {
 fn s7_identity_verified_one_parse_each() {
     let f = two_units("identity");
     let plan = f.parse();
-    let (out, report) = f.compare_report(&plan, &[]);
+    let (out, report) = f.verify_report(&plan, &[]);
     assert_verdict(&out, &report, "verified");
     assert_eq!(states(&report), [2, 0, 0, 0, 0, 0, 0]);
     assert_eq!((u64_at(&report, "observers.plan"), u64_at(&report, "observers.selected")), (2, 2));
@@ -462,11 +453,6 @@ fn s7_identity_verified_one_parse_each() {
         assert_eq!(last.shard, Some(id));
         assert_eq!(last.verify.unwrap().frontend_runs, 1);
     }
-
-    // The default, Rule U (§5.5): the same bytes are `unchanged`.
-    let (out, report) = f.verify_report(&plan, &[]);
-    assert_verdict(&out, &report, "verified");
-    assert_eq!(states(&report), [0, 2, 0, 0, 0, 0, 0]);
 }
 
 // spec/verify.md §7, §7.1, §5.2 steps 4–6: a changed callee in one
@@ -479,7 +465,7 @@ fn s7_changed_callee_mismatch_localised() {
     let plan = f.parse();
     f.write("post/u0.cpp", &U0.replace("h(1)", "h('1')"));
     let mut s = Vec::new();
-    let (out, report) = f.compare_report(&plan, &image(&f, &mut s));
+    let (out, report) = f.verify_report(&plan, &image(&f, &mut s));
     assert_verdict(&out, &report, "not_verified");
     assert_eq!(states(&report), [1, 0, 1, 0, 0, 0, 0]);
     let g = groups(&report);
@@ -516,7 +502,7 @@ fn s7_not_parsed() {
     let plan = f.parse();
     f.write("post/u1.cpp", "#include \"a.h\"\nint f1() { return h(2) +; }\n");
     let mut s = Vec::new();
-    let (out, report) = f.compare_report(&plan, &image(&f, &mut s));
+    let (out, report) = f.verify_report(&plan, &image(&f, &mut s));
     assert_verdict(&out, &report, "not_verified");
     assert_eq!(states(&report), [1, 0, 0, 1, 0, 0, 0]);
     let record = Fixture::run_record(&out);
@@ -535,7 +521,7 @@ fn s7_never_parsed_is_incomplete() {
     let f = two_units("never-parsed");
     f.both("u1.cpp", "#include \"a.h\"\nint f1() { return h(2) +; }\n");
     let plan = f.parse();
-    let (out, report) = f.compare_report(&plan, &[]);
+    let (out, report) = f.verify_report(&plan, &[]);
     assert_verdict(&out, &report, "incomplete");
     assert_eq!(states(&report), [1, 0, 0, 0, 0, 1, 0]);
     let u1 = Fixture::text(&f.path("s/u1.cpp"));
@@ -549,7 +535,7 @@ fn s7_never_parsed_is_incomplete() {
 fn s7_unverifiable_without_a_map_shard() {
     let f = two_units("unverifiable");
     let plan = f.parse_with(&["--only", "u0.cpp"]);
-    let (out, report) = f.compare_report(&plan, &[]);
+    let (out, report) = f.verify_report(&plan, &[]);
     assert_verdict(&out, &report, "incomplete");
     assert_eq!(states(&report), [1, 0, 0, 0, 1, 0, 0]);
     let u1 = Fixture::text(&f.path("s/u1.cpp"));
@@ -955,7 +941,7 @@ fn s2_2_exemption_through_the_whole_path() {
 
     let mut with = img.clone();
     with.extend(["--declared", "c.decl"]);
-    let (out, report) = f.compare_report(&plan, &with);
+    let (out, report) = f.verify_report(&plan, &with);
     assert_verdict(&out, &report, "not_verified");
     assert_eq!(str_at(&report, "outcome_verdict"), "verified_by_outcome");
     assert_eq!(out.value("outcome_verdict"), Some("verified_by_outcome"));
@@ -2242,14 +2228,9 @@ fn declared_run(
 
 /// `slip verify --declared d.decl` over the fixture's image.
 fn verify_declared(f: &Fixture, plan: &str) -> (Out, Value) {
-    verify_declared_with(f, plan, &[])
-}
-
-fn verify_declared_with(f: &Fixture, plan: &str, options: &[&str]) -> (Out, Value) {
     let mut s = Vec::new();
     let mut args = image(f, &mut s);
     args.extend(["--declared", "d.decl"]);
-    args.extend(options);
     f.verify_report(plan, &args)
 }
 
@@ -2306,7 +2287,7 @@ fn s9_2_rename_declared_with_a_stale_observer() {
             &[("a.h", "struct T { int x; };\n".to_owned()), ("u0.cpp", u0)],
             "relocate S => :: T\n",
         );
-        let (out, report) = verify_declared_with(&f, &plan, &["--compare-unchanged"]);
+        let (out, report) = verify_declared(&f, &plan);
         assert_verdict(&out, &report, "not_verified");
         let want = if wrong { [1, 0, 1, 0, 0, 0, 0] } else { [2, 0, 0, 0, 0, 0, 0] };
         assert_eq!(states(&report), want, "{out:?}");

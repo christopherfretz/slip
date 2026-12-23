@@ -928,8 +928,6 @@ fn invariant_b(c: &Corpus, ctx: &Ctx) -> Result<(String, bool), String> {
         "0".into(),
         "--report".into(),
         report.clone().into(),
-        // Rule U would answer for verify, which is what (b) is there to test.
-        "--compare-unchanged".into(),
     ];
     args.extend(ctx.opts.slip_args());
     ctx.slip(&args, &[0, 1, 4])?;

@@ -1366,7 +1366,7 @@ fn s9_2_command() {
     let db = w.dir().join("build/compile_commands.json").display().to_string();
     let a1 = w.dir().join("stores/a1").display().to_string();
     let verify = format!(
-        "verify --plan {} --store {a1} --round 0 --report {} --compare-unchanged -j 2\n",
+        "verify --plan {} --store {a1} --round 0 --report {} -j 2\n",
         plan_id(&w.p),
         report_path.display()
     );

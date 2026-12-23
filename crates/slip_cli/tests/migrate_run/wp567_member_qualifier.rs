@@ -845,7 +845,7 @@ fn wp567_known_limit_dependent_call_of_a_set_moved_in_part_with_aliases() {
     let by_policy = [ladders, &["--policy", policy.to_str().unwrap()]].concat();
     let served = "namespace acme { inline int h(int) { return 1; } using other::h; }  \
                   namespace legacy { using ::acme::h; } ";
-    for (part, dep, body, options, lines, stop, refusals, unchanged) in [
+    for (part, dep, body, options, lines, stop, refusals) in [
         (
             "policy",
             DEP,
@@ -854,7 +854,6 @@ fn wp567_known_limit_dependent_call_of_a_set_moved_in_part_with_aliases() {
             &[][..],
             "base_verified",
             &["found_split", "verify_rejected"][..],
-            1,
         ),
         (
             "read-only",
@@ -864,7 +863,6 @@ fn wp567_known_limit_dependent_call_of_a_set_moved_in_part_with_aliases() {
             &[served, MOVED][..],
             "refusal_free",
             &["found_split"][..],
-            0,
         ),
     ] {
         let source = format!("#include \"dep/dep.h\"\n{body}\n// apart\n// apart\n{MOVER}\n");
@@ -882,10 +880,7 @@ fn wp567_known_limit_dependent_call_of_a_set_moved_in_part_with_aliases() {
         let report = &end.report;
         assert_eq!(get_str(report, "verdict"), Some("not_verified"), "{part}: {report:?}");
         let observers = get_field(report, "observers").unwrap();
-        // The policy leaves nothing to edit, so nothing is compared (Rule U).
-        for (state, count) in [("verified", 1 - unchanged), ("unchanged", unchanged)] {
-            assert_eq!(get_u64(observers, state), Some(count), "{part} {state}: {report:?}");
-        }
+        assert_eq!(get_u64(observers, "verified"), Some(1), "{part}: {report:?}");
         assert_eq!(
             get_u64(get_field(report, "findings").unwrap(), "total"),
             Some(0),

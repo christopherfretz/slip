@@ -369,12 +369,7 @@ pub fn verify_image(work: &Path, img: &Image<'_>) -> Outcome {
 /// Verify with the same rebuilt roots the planner used for this fixture.
 pub fn verify_image_with_rebuilt(work: &Path, img: &Image<'_>, rebuilt: &[&str]) -> Outcome {
     let bin = slip_bin();
-    outcome(work, try_verify_with_rebuilt(&bin, work, img, rebuilt, false))
-}
-
-/// `tried` as an outcome; `work` is removed when the image verifies.
-fn outcome(work: &Path, tried: Result<Outcome, String>) -> Outcome {
-    match tried {
+    match try_verify_with_rebuilt(&bin, work, img, rebuilt) {
         Ok(o) => {
             if o == Outcome::Verified {
                 let _ = std::fs::remove_dir_all(work);
@@ -725,25 +720,7 @@ fn conventional_rebuilt(img: &Image<'_>) -> &'static [&'static str] {
 /// [`verify_image`] without its clean-up: `work` (with `declared.txt`) stays whatever
 /// the outcome, for a test that reads the lines the harness wrote.
 pub fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, String> {
-    try_verify_with_rebuilt(bin, work, img, conventional_rebuilt(img), false)
-}
-
-/// [`try_verify`] of the case `tag`. If its pin says that verify cannot decide
-/// (class `I`), every unit has its comparison's verdict.
-pub fn try_verify_pinned(
-    bin: &Path,
-    work: &Path,
-    img: &Image<'_>,
-    tag: &str,
-    pins: &[Pin],
-) -> Result<Outcome, String> {
-    let undecided = pins.iter().any(|p| p.tag == tag && p.class == Class::I);
-    try_verify_with_rebuilt(bin, work, img, conventional_rebuilt(img), undecided)
-}
-
-/// [`try_verify`] with `--compare-unchanged` (`spec/verify.md` §5.5).
-pub fn try_verify_compared(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, String> {
-    try_verify_with_rebuilt(bin, work, img, conventional_rebuilt(img), true)
+    try_verify_with_rebuilt(bin, work, img, conventional_rebuilt(img))
 }
 
 #[allow(clippy::too_many_lines, reason = "the five commands of one image, in order")]
@@ -752,7 +729,6 @@ fn try_verify_with_rebuilt(
     work: &Path,
     img: &Image<'_>,
     rebuilt: &[&str],
-    compare_unchanged: bool,
 ) -> Result<Outcome, String> {
     let (pre, post, plan) = parse_pre(bin, work, img, rebuilt)?;
     let (pre_s, post_s) = (utf8(&pre)?, utf8(&post)?);
@@ -854,12 +830,6 @@ fn try_verify_with_rebuilt(
     // finding's causes from its location, and Kiln WP-5018's charges took
     // a case past a cap of 100 (`wp319_size_impl_shadow`, 97 → 185).
     args.extend(["--findings", "100000", "--locate", "100000", "--report", "rep.json"]);
-    // A case that pins what the comparison cannot decide needs it of a unit
-    // that no edit reaches too (`spec/verify.md` §5.5). No other case does.
-    let case = every_cause::case_of(work);
-    if compare_unchanged || !every_cause::pinned("relocate", |c| c == case).is_empty() {
-        args.push("--compare-unchanged");
-    }
     let out = run(bin, work, &args)?;
     if !matches!(out.status.code(), Some(0 | 1)) {
         return Err(format!("slip verify: {:?}: {}", out.status.code(), out.stderr.trim()));
@@ -867,7 +837,7 @@ fn try_verify_with_rebuilt(
     let bytes = std::fs::read(work.join("rep.json")).map_err(|e| format!("the report: {e}"))?;
     let report = json::parse(&bytes).map_err(|e| format!("the report: {e:?}"))?;
     // WP-341: every cause of each indeterminate finding is pinned.
-    if let Err(e) = every_cause::check("relocate", &case, &report) {
+    if let Err(e) = every_cause::check("relocate", &every_cause::case_of(work), &report) {
         return Ok(Outcome::Failed(format!("{e}; work {}", work.display())));
     }
     let verdict = report.get("verdict").and_then(Value::as_str).unwrap_or("?");
@@ -1028,7 +998,6 @@ pub fn signature(report: &Value, root: &str) -> Result<Vec<String>, String> {
             }
             "causes" | "not_waived" | "classes" | "overlay_read" => cause_census(k, v)?,
             "one_sided_derived" => one_sided_derived(v)?,
-            "identical" => identical(v)?,
             "ownership" => {
                 members_known(
                     v,
@@ -1094,20 +1063,6 @@ fn one_sided_derived(v: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// The `identical` member (`spec/verify.md` §7.1): how many observers no edit
-/// reaches, which the `observers` line holds as `unchanged`, and those whose
-/// own comparison said `mismatch`. It adds no line, but no signature is exact
-/// if the two walks of such an observer differ.
-fn identical(v: &Value) -> Result<(), String> {
-    const DIFFER: &str = "verify.unchanged.walks_differ";
-    let known = ["unchanged", "rule_matched", "overruled", DIFFER, "walks_differ"];
-    members_known(v, "identical", &known)?;
-    match uv_of(v, DIFFER)? {
-        0 => Ok(()),
-        n => Err(format!("the two walks of {n} unchanged observer(s) differ")),
-    }
-}
-
 /// The `agreement` member's lines (`spec/verify.md` §9.4).
 fn agreement(v: &Value, rel: &dyn Fn(&str) -> String, out: &mut Vec<String>) -> Result<(), String> {
     let known = [
@@ -1162,7 +1117,7 @@ fn agreement(v: &Value, rel: &dyn Fn(&str) -> String, out: &mut Vec<String>) -> 
     Ok(())
 }
 
-/// Runs [`try_verify_pinned`] and fails the case unless verify accepts the
+/// Runs [`verify_image`] and fails the case unless verify accepts the
 /// image, or a pin in `pins` names the case and [`Pin::matches`] the
 /// rejection. A pinned case must still be rejected (the case fails once
 /// verify accepts it, so that the pin is removed), and is counted on
@@ -1179,8 +1134,7 @@ pub fn assert_verifies(
     pins: &[Pin],
     context: &dyn Fn() -> String,
 ) {
-    let tried = try_verify_pinned(&slip_bin(), work, img, tag, pins);
-    assert_outcome(tag, work, outcome(work, tried), pins, context);
+    assert_outcome(tag, work, verify_image(work, img), pins, context);
 }
 
 /// [`assert_verifies`] of an outcome already had (`work` is where its run

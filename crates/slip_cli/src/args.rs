@@ -25,8 +25,7 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
                   [--worker-jobs <n>] [--worker-stack <size>]
        slip verify --plan <id or file> [--round <n>] [--declared <file>]
                   [[--root <dir>]... [--post <dir>]... | --overlay <id>] [--findings <n>] [--locate <n>] [--report <file>]
-                  [--strict-names] [--strict-strings] [--strict-patterns] [--compare-unchanged]
-                  [--store <dir>] [-j <n>] [--only <substring>]... [--limit <n>]
+                  [--strict-names] [--strict-strings] [--strict-patterns] [--store <dir>] [-j <n>] [--only <substring>]... [--limit <n>]
                   [--memory <size>] [--observer-memory <size>] [--observer-timeout <seconds>]
                   [--estimate-base <size>] [--estimate-per-byte <n>]
                   [--worker-jobs <n>] [--worker-stack <size>]
@@ -217,7 +216,6 @@ pub struct RunArgs {
 
 /// `slip verify` (§8.7).
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(clippy::struct_excessive_bools, reason = "one per option of the command line")]
 pub struct VerifyArgs {
     /// `--plan <id prefix or file>`, as given.
     pub plan: OsString,
@@ -243,8 +241,6 @@ pub struct VerifyArgs {
     pub strict_strings: bool,
     /// Use the open-world pattern comparison and outcome rules.
     pub strict_patterns: bool,
-    /// `--compare-unchanged`: no Rule U (`spec/verify.md` §5.5).
-    pub compare_unchanged: bool,
     /// Harness-only file containing one selected observer id per line.
     pub harness_selection: Option<PathBuf>,
     pub run: RunArgs,
@@ -661,7 +657,6 @@ const FLAGS: &[&str] = &[
     "--strict-names",
     "--strict-strings",
     "--strict-patterns",
-    "--compare-unchanged",
     "--closed-world",
     "--placement-assumptions",
     "--no-old-spelling-aliases",
@@ -1041,7 +1036,6 @@ fn parse_verify(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--harness-selection",
         "--strict-strings",
         "--strict-patterns",
-        "--compare-unchanged",
     ];
     let values = options_only(args, &with_run_options(&own), &["--only", "--root", "--post"])?;
     let image = values.image()?;
@@ -1069,7 +1063,6 @@ fn parse_verify(args: &[OsString]) -> Result<Invocation, UsageError> {
         strict_names: values.one("--strict-names").is_some(),
         strict_strings: values.flag("--strict-strings"),
         strict_patterns: values.flag("--strict-patterns"),
-        compare_unchanged: values.flag("--compare-unchanged"),
         harness_selection,
         run,
     }))

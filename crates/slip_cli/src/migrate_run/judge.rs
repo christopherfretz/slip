@@ -296,6 +296,7 @@ pub(super) struct Basis<'a> {
     pub fold: &'a super::FoldOutput,
     pub retained: &'a RetainedSpellings,
     pub heads: &'a HeadObligations,
+    pub command_files: &'a super::command_files::CommandFiles,
 }
 
 impl Basis<'_> {
@@ -563,6 +564,11 @@ impl Basis<'_> {
         Ok((None, counts))
     }
 
+    /// Rule U accepts a reader that no edit reaches only in the judged control.
+    pub(super) fn reach(&self, accept: bool) -> crate::verify_cmd::Migration<'_> {
+        crate::verify_cmd::Migration { command_files: Some(self.command_files), accept }
+    }
+
     /// Compare one exact image. Both migration drivers use this boundary.
     pub(super) fn compare(
         &self,
@@ -589,8 +595,6 @@ impl Basis<'_> {
             strict_names: false,
             strict_strings: false,
             strict_patterns: true,
-            // Only the judged control asks for Rule U (WP-623).
-            compare_unchanged: !self.args.judged_control,
             harness_selection: None,
             run: self.args.run.clone(),
         };
@@ -602,7 +606,7 @@ impl Basis<'_> {
             image,
             self.selected,
             self.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(self.round)),
-            true,
+            Some(self.reach(self.args.judged_control)),
             evidence,
             self.pass.filter(|p| p.pass < self.args.passes).map(|p| p.rule),
             err,
@@ -1179,6 +1183,7 @@ pub(super) mod tests {
             fold: &super::super::issues::tests::fold_with_movers(&[]),
             retained: &RetainedSpellings::new(),
             heads: &HeadObligations::new(),
+            command_files: &super::super::command_files::CommandFiles::default(),
         })
     }
 
