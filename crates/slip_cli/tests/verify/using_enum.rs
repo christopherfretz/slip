@@ -34,9 +34,13 @@ fn right(name: &str, pre: &str, dep: Option<&str>) {
 fn wrong(name: &str, pre: &str, post: &str, dep: Option<&str>) {
     let found = findings(name, pre, post, dep);
     let user = |at: &str| ["::f", "::S", "using_enum"].iter().any(|n| at.contains(n));
-    // At namespace scope the declaration is keyed by the enumeration.
-    let definite = |kind: &str| ["changed", "removed", "added"].contains(&kind);
-    assert!(found.iter().any(|(k, at)| definite(k) && user(at)), "{name}: {found:?}");
+    // At namespace scope the declaration is a unit keyed by its enumeration:
+    // another one is another unit.
+    let rows: &[&str] =
+        if name == "taken-namespace" { &["removed", "added"] } else { &["changed"] };
+    for row in rows {
+        assert!(found.iter().any(|(k, at)| k == row && user(at)), "{name}: {row}: {found:?}");
+    }
     assert!(found.iter().all(|(kind, _)| !kind.contains("indeterminate")), "{name}: {found:?}");
 }
 
