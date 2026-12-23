@@ -1,0 +1,2 @@
+`slip migrate run --from legacy --to acme` ends with exit 1: `unit_unknown: unit legacy::Y`. The elaborated specifier `struct Y` first declares `legacy::Y`, inside a class body written at file scope, so no opening of `legacy` holds its text and no record places it outside one.
+Expected: `acme::Y`, moved with `A`, whose text declares it. Clang and GCC accept the program (C++17 to C++23) and it returns 0. The same happens in the body of an explicit specialization written at file scope.
