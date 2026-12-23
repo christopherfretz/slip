@@ -45,9 +45,6 @@ const MEMBERS: &str = "int f(); int f(int); extern int v; struct T; enum class E
 
 /// One function per kind and place, one per line: the functions' names and
 /// the program, with the moved namespace `at` and written `spelled`.
-///
-/// `using enum` in a templated function is indeterminate for its qualifier
-/// (§4.4 "Spellings", rule 11), whatever it names, so it is left out there.
 fn program(at: &str, spelled: &str) -> (Vec<String>, String) {
     let mut names = Vec::new();
     let mut text = format!(
@@ -55,9 +52,6 @@ fn program(at: &str, spelled: &str) -> (Vec<String>, String) {
     );
     for (kind, declaration, _) in KINDS {
         for (place, function) in PLACES {
-            if kind == "enumeration" && !matches!(place, "plain" | "lambda" | "discarded") {
-                continue;
-            }
             let name = format!("{kind}_{place}");
             let declaration = declaration.replace('@', spelled);
             writeln!(text, "{}", function.replace('#', &declaration).replace('$', &name)).unwrap();
@@ -263,6 +257,26 @@ fn the_order_of_block_scope_directives_and_an_inline_child_are_compared() {
     rejected("inline-child", MOVES, &pre, &post, &changed);
     let pre = inline(around("using namespace llvm::sys::v1;"));
     accepted("inline-same", MOVES, &pre, &post);
+}
+
+/// A `using enum` does not make a templated function indeterminate, so a
+/// declaration beside it is the function's, with no unit of its own.
+#[test]
+fn a_block_scope_declaration_beside_a_using_enum_in_a_template_is_the_functions() {
+    let program = |at: &str, named: &str| {
+        format!(
+            "namespace llvm {{ namespace {at} {{ {MEMBERS} }} namespace w {{ \
+             namespace msys {{ {MEMBERS} }} enum class Z {{ z }};\n\
+             template<class T> void g() {{ using enum Z; using namespace {named}; }}\n}} }}\n"
+        )
+    };
+    let pre = program("sys", "sys");
+    for standard in ["c++20", "c++23"] {
+        let of = In { standard, ..CXX20 };
+        let changed = [("changed", "template <class> void llvm::w::g()")];
+        of.rejected("beside-enum", MOVES, &pre, &program("msys", "msys"), &changed);
+        of.accepted("beside-enum-right", MOVES, &pre, &program("msys", "llvm::msys"));
+    }
 }
 
 /// The entity counts, not the alias it is written through.
@@ -714,6 +728,21 @@ fn a_block_scope_declaration_of_an_indeterminate_function_has_a_finding() {
         ("array", 0, vla, directive, "llvm::w::g(int)"),
         ("array-alias", 0, vla, ("namespace A = @;", "namespace_alias 0"), "llvm::w::g(int)"),
         ("array-using", 0, vla, ("using @::f;", "using_declaration 0"), "llvm::w::g(int)"),
+        ("array-enum", 1, vla, ("using enum @::K;", "using_enum 0"), "llvm::w::g(int)"),
+        (
+            "array-enum-template",
+            1,
+            "template<class T> void g(int n) { int a[n]; # }",
+            ("using enum @::K;", "using_enum 0"),
+            "template <class> void llvm::w::g(int)",
+        ),
+        (
+            "array-beside-enum",
+            1,
+            "enum class Z { z }; template<class T> void g(int n) { int a[n]; using enum Z; # }",
+            ("using namespace @;", "using_directive 1"),
+            "template <class> void llvm::w::g(int)",
+        ),
         ("sizeof", 0, "void g(int n) { (void)sizeof(int[n]); # }", directive, "llvm::w::g(int)"),
         (
             "lambda",
@@ -739,13 +768,6 @@ fn a_block_scope_declaration_of_an_indeterminate_function_has_a_finding() {
             "llvm::w::<static_assert>",
         ),
         ("alignment", 0, "struct alignas([] { # return 8; }()) S { };", directive, "llvm::w::S"),
-        (
-            "using-enum",
-            1,
-            "enum class Z { z }; template<class T> void g() { using enum Z; # }",
-            ("using namespace @;", "using_directive 1"),
-            "template <class> void llvm::w::g()",
-        ),
         ("requires", 1, requires, directive, constrained),
         ("requires-enum", 1, requires, ("using enum @::K;", "using_enum 0"), constrained),
     ] {

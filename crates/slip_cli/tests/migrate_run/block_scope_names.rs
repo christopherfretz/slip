@@ -357,9 +357,10 @@ fn a_directive_of_another_namespace_in_an_indeterminate_function_is_not_publishe
         ("sizeof", 0, "void g(int n) { (void)sizeof(int[n]); using namespace sys; }"),
         ("enumerator", 0, "enum Q { q = [] { using namespace sys; return 7; }() };"),
         (
-            "using-enum",
+            "array-beside-enum",
             1,
-            "enum class K { k }; template<class T> void g() { using enum K; using namespace sys; }",
+            "enum class K { k }; template<class T> void g(int n) \
+             { int a[n]; using enum K; using namespace sys; }",
         ),
         (
             "requires",
@@ -375,6 +376,21 @@ fn a_directive_of_another_namespace_in_an_indeterminate_function_is_not_publishe
                 let ran = run_in(standard, 7, &tag, LL, &files, None, ladders);
                 ran.assert_unmoved(&files, &tag);
             }
+        }
+    }
+}
+
+/// Beside a `using enum` a templated function is not indeterminate.
+#[test]
+fn a_directive_of_another_namespace_beside_a_using_enum_is_not_published() {
+    let function =
+        "enum class K { k }; template<class T> void g() { using enum K; using namespace sys; }";
+    let source = beside_another(function, "7");
+    let files = [("m.cpp", source.as_str())];
+    for standard in ["c++20", "c++23"] {
+        for ladders in MODES {
+            let ran = run_in(standard, 7, "beside-using-enum", LL, &files, None, ladders);
+            ran.assert_unmoved(&files, "beside-using-enum");
         }
     }
 }

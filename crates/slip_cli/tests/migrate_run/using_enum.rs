@@ -250,27 +250,78 @@ fn a_user_whose_call_takes_an_enumerator_stays_with_the_function() {
     stays_with("call-named", dep, &user("return pick(E::a, 0);"), &["pick"], &[false, true]);
 }
 
-/// KNOWN WRONG, not a wanted result: the lambda is in an alias template, so
-/// neither it nor its `using enum` has a definite row (`local/closure-owner`,
-/// `operands/dependent-body`), and an ordinary run publishes the image that
-/// finds the destination's enumeration. `return int(E::a);` in its place is
-/// published as wrong, here and on main. With site ladders nothing is
-/// published. The owner is WP-611.
+/// A lambda in a type, a template argument or an enumerator is in no stream
+/// that decides, but its `using enum` has a unit of its own beside the
+/// holder's (`digest-kinds.md` §11.12), and that is a finding.
 #[test]
-fn known_wrong_a_using_enum_in_a_lambda_of_an_alias_template_is_published() {
-    let dep = "namespace acme { enum class E { a = 50 }; }\n";
-    for (tag, body) in [("using", "using enum E; return int(a);"), ("named", "return int(E::a);")] {
-        let source = format!(
-            "#include \"dep/d.h\"\nenum class E {{ a = 7 }};\n\
-             namespace legacy {{ template <class T> using X = decltype([] {{ {body} }}); \
-             template <class T> int k() {{ return X<T>()(); }} }}\n{MAIN}"
-        );
-        for standard in ["c++20", "c++23"] {
-            let root = test_root(&format!("using-enum-lambda-alias-{tag}-{standard}"));
-            run_with_standard(&root, "", &source, "", &[("dep/d.h", dep)], &[], standard);
-            let values =
-                [("pre", false), ("post", true)].map(|(n, v)| value(&root, standard, n, v));
-            assert_eq!(values, [7, 50], "{tag} {standard}");
+fn a_using_enum_in_a_lambda_of_a_type_is_not_published() {
+    let k = "template <class T> int k()";
+    for (tag, holder) in [
+        (
+            "alias-template",
+            format!("template <class T> using X = decltype(@); {k} {{ return X<T>()(); }}"),
+        ),
+        (
+            "base",
+            format!(
+                "template <class T> struct X : decltype(@) {{ }}; {k} {{ return X<T>{{}}(); }}"
+            ),
+        ),
+        (
+            "field",
+            format!(
+                "template <class T> struct X {{ decltype(@) f; }}; {k} {{ return X<T>{{}}.f(); }}"
+            ),
+        ),
+        ("enumerator", format!("{k} {{ enum Q {{ q = @() }}; return q; }}")),
+        (
+            "parameter",
+            format!(
+                "struct X {{ int g(decltype(@) f) {{ return f(); }} }}; {k} {{ return X().g({{}}); }}"
+            ),
+        ),
+        ("return", format!("inline decltype(@) g() {{ return {{}}; }} {k} {{ return g()(); }}")),
+        (
+            "argument",
+            format!(
+                "template <auto U> struct X {{ static int r() {{ return U(); }} }}; {k} {{ return X<@>::r(); }}"
+            ),
+        ),
+    ] {
+        for (side, operand) in [("found", "E"), ("rooted", "::E")] {
+            let lambda = format!("[] {{ using enum {operand}; return int(a); }}");
+            let user = holder.replace('@', &lambda);
+            let user = format!("namespace legacy {{ {user} }}\n{MAIN}");
+            for standard in ["c++20", "c++23"] {
+                let tag = format!("lambda-{tag}-{side}");
+                let moves = publishes(&tag, "", IN_FRONT, &user, true, false, standard);
+                assert_eq!(moves, side == "rooted", "{tag} {standard}");
+            }
         }
+    }
+}
+
+/// What a dependency holds of `E` at the root and in the destination.
+const IN_FRONT: &str = "enum class E { a = 7 };\nnamespace acme { enum class E { a = 50 }; }\n";
+
+/// KNOWN WRONG, not a wanted result: the lambda is in an alias template, so
+/// it has no definite row (`local/closure-owner`,
+/// `operands/dependent-body`), and an ordinary run publishes the image that
+/// finds the destination's enumeration, here and on main. With site ladders
+/// nothing is published. With `using enum E;` in the lambda there is a row:
+/// `a_using_enum_in_a_lambda_of_a_type_is_not_published`. The owner is WP-611.
+#[test]
+fn known_wrong_an_enumeration_named_in_a_lambda_of_an_alias_template_is_published() {
+    let dep = "namespace acme { enum class E { a = 50 }; }\n";
+    let source = format!(
+        "#include \"dep/d.h\"\nenum class E {{ a = 7 }};\n\
+         namespace legacy {{ template <class T> using X = decltype([] {{ return int(E::a); }}); \
+         template <class T> int k() {{ return X<T>()(); }} }}\n{MAIN}"
+    );
+    for standard in ["c++20", "c++23"] {
+        let root = test_root(&format!("using-enum-lambda-alias-named-{standard}"));
+        run_with_standard(&root, "", &source, "", &[("dep/d.h", dep)], &[], standard);
+        let values = [("pre", false), ("post", true)].map(|(n, v)| value(&root, standard, n, v));
+        assert_eq!(values, [7, 50], "{standard}");
     }
 }
