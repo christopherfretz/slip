@@ -2778,10 +2778,12 @@ that holder must agree between the two images. A compiler builtin that
 reads the literal through a pointer (`__builtin_object_size`,
 `__builtin_strlen`) leaves a string site. It is accepted although its
 value changes when the call is evaluated at run time, or initializes a
-variable that is not `constexpr` and is not a `static` or
-namespace-scope `const` variable of integral or enumeration type that is
-neither `volatile` nor `thread_local`. As an enumerator, a case label,
-an array bound or the value of such a variable, the changed value is a
+variable that is not a constant. A constant here is a `constexpr`
+variable, or a `static` or namespace-scope `const` variable of integral
+or enumeration type that is neither `volatile` nor `thread_local` and
+whose initializer is a constant expression (one that calls
+`__builtin_object_size` on the literal is not). As an enumerator, a case
+label, an array bound or the value of a constant, the changed value is a
 finding, in a template for each instantiation. In a template that no
 unit of the run instantiates it can be accepted, and is not listed. What reads the
 literal's array itself (`sizeof`, a

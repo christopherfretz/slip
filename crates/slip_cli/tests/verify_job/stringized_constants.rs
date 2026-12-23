@@ -61,12 +61,14 @@ const CHANGES: &[Row] = &[
     ("object-const", "const int n = O(legacy::v); return n;", true),
 ];
 
-/// Every refused changed-value or strict-literal row must fail with `Changed`
-/// or `DerivedChanged` findings alone (never `Indeterminate`), except a
-/// reference-to-array parameter whose signature itself changes from `[9]` to
-/// `[7]` (`Removed` + `Added`).
-fn check_refused_changed(v: &Shard, label: &str, wrong: &mut Vec<String>) {
-    let findings = &v.verdict.as_ref().unwrap().findings;
+/// Check that `findings` (already filtered to one row's namespace or one
+/// standalone unit) contain only `Changed`/`DerivedChanged` (or `Removed [9]`
+/// + `Added [7]` for a reference-to-array parameter whose signature changes).
+fn check_refused_findings(
+    findings: &[&slip_model::verdict::Finding],
+    label: &str,
+    wrong: &mut Vec<String>,
+) {
     if label.starts_with("bound parameter reference ") {
         let removed_9 =
             findings.iter().any(|f| f.kind == FindingKind::Removed && f.name.contains("[9]"));
@@ -91,49 +93,103 @@ fn check_refused_changed(v: &Shard, label: &str, wrong: &mut Vec<String>) {
     }
 }
 
-fn run_constant_rows(group: &str, rows: &[Row]) {
-    let mut wrong = Vec::new();
-    for (form, body, accepted) in rows {
-        for (kind_of, source) in [
-            ("plain", format!("{PRELUDE}\nint check() {{ {body} }}")),
-            ("template", function(PRELUDE, body, INSTANTIATE)),
-            ("unused", function(PRELUDE, body, "")),
-        ] {
-            for flags in [&[][..], &[CXX23]] {
-                let v = verify_case(&format!("const-{group}-{form}"), &source, flags);
-                let got = kind(&v) == VerdictKind::Verified;
-                let notes = v.relaxed.iter().flatten().filter(|n| n.strings > 0).count();
-                let accepted = *accepted || *form == ONLY_PATTERN && kind_of == "unused";
-                let label = format!("{group} {form} {kind_of} {flags:?}");
-                // An array bound holds its value alone, so it has no note.
-                if got != accepted || got && notes == 0 && *form != "bound" {
-                    wrong.push(format!("{label}: {got}, notes {notes}"));
-                } else if !accepted {
-                    check_refused_changed(&v, &label, &mut wrong);
-                }
+/// Run refused rows side by side in small chunks (below the per-unit finding
+/// cap) at C++20 and C++23, each in its own namespace `form_<i>_x`, asserting
+/// that EVERY row produces its own `Changed`/`DerivedChanged` (or `[9]`/`[7]`
+/// signature) finding under `form_<i>_x::` with no truncated findings.
+fn run_refused_side_by_side(tag: &str, rows: &[(String, String)], wrong: &mut Vec<String>) {
+    for chunk in rows.chunks(5) {
+        let mut text = String::new();
+        for (i, (_, body)) in chunk.iter().enumerate() {
+            use std::fmt::Write as _;
+            let _ = writeln!(text, "namespace form_{i}_x {{\n{body}\n}}");
+        }
+        for flags in [&[][..], &[CXX23]] {
+            let v = verify_case(tag, &format!("{PRELUDE}\n{text}"), flags);
+            let verdict = v.verdict.as_ref().unwrap();
+            assert_eq!(verdict.kind, VerdictKind::Mismatch, "{tag} {flags:?}: {verdict:?}");
+            assert_eq!(counter(&v, UNWITNESSED_STRINGS), None, "{tag} {flags:?}");
+            assert_eq!(
+                verdict.total as usize,
+                verdict.findings.len(),
+                "{tag} {flags:?}: findings truncated ({} vs {})",
+                verdict.findings.len(),
+                verdict.total
+            );
+            for (i, (label, _)) in chunk.iter().enumerate() {
+                let ns = format!("form_{i}_x::");
+                let own: Vec<_> =
+                    verdict.findings.iter().filter(|f| f.name.contains(&ns)).collect();
+                check_refused_findings(&own, &format!("{label} {flags:?}"), wrong);
             }
         }
     }
+}
+
+/// Run accepted rows side by side in one unit per standard (each in its own
+/// namespace) to keep CI cost low while still requiring every edit to be
+/// accepted and noted without unwitnessed strings.
+fn run_accepted_side_by_side(tag: &str, rows: &[(String, String)], expected_notes: usize) {
+    if rows.is_empty() {
+        return;
+    }
+    let mut text = String::new();
+    for (i, (_, body)) in rows.iter().enumerate() {
+        use std::fmt::Write as _;
+        let _ = writeln!(text, "namespace form_{i}_x {{\n{body}\n}}");
+    }
+    for flags in [&[][..], &[CXX23]] {
+        let v = verify_case(tag, &format!("{PRELUDE}\n{text}"), flags);
+        assert_eq!(kind(&v), VerdictKind::Verified, "{tag} {flags:?}: {:?}", v.verdict);
+        assert_eq!(counter(&v, UNWITNESSED_STRINGS), None, "{tag} {flags:?}");
+        let notes = v.relaxed.iter().flatten().filter(|n| n.strings > 0).count();
+        assert!(notes >= expected_notes, "{tag} {flags:?}: {notes} < {expected_notes}");
+    }
+}
+
+fn run_constant_rows(group: &str, rows: &[Row]) {
+    let mut accepted_cases = Vec::new();
+    let mut refused_cases = Vec::new();
+    let mut expected_notes = 0;
+    let mut wrong = Vec::new();
+    for (form, body, accepted) in rows {
+        for (kind_of, body_src) in [
+            ("plain", format!("int check() {{ {body} }}")),
+            ("template", function("", body, INSTANTIATE)),
+            ("unused", function("", body, "")),
+        ] {
+            let is_accepted = *accepted || *form == ONLY_PATTERN && kind_of == "unused";
+            let label = format!("{group} {form} {kind_of}");
+            if is_accepted {
+                // An array bound holds its value alone, so it has no note.
+                if *form != "bound" {
+                    expected_notes += 1;
+                }
+                accepted_cases.push((label, body_src));
+            } else {
+                refused_cases.push((label, body_src));
+            }
+        }
+    }
+    run_accepted_side_by_side(&format!("const-{group}-accepted"), &accepted_cases, expected_notes);
+    run_refused_side_by_side(&format!("const-{group}-refused"), &refused_cases, &mut wrong);
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 fn run_program_rows(tag: &str, rows: Vec<ProgramRow>) {
+    let mut accepted_cases = Vec::new();
+    let mut refused_cases = Vec::new();
     let mut wrong = Vec::new();
     for (form, accepted, text) in rows {
-        for flags in [&[][..], &[CXX23]] {
-            let v = verify_case(tag, &format!("{PRELUDE}\n{text}"), flags);
-            let want = if accepted { VerdictKind::Verified } else { VerdictKind::Mismatch };
-            let label = format!("{form} {flags:?}");
-            if kind(&v) != want {
-                wrong.push(format!("{label}: got {:?}, want {want:?} ({:?})", kind(&v), v.verdict));
-            } else if !accepted {
-                check_refused_changed(&v, &label, &mut wrong);
-            }
-            if counter(&v, UNWITNESSED_STRINGS).is_some() {
-                wrong.push(format!("{label}: unexpectedly listed under unwitnessed strings"));
-            }
+        if accepted {
+            accepted_cases.push((form.to_owned(), text));
+        } else {
+            refused_cases.push((form.to_owned(), text));
         }
     }
+    let expected_notes = accepted_cases.len();
+    run_accepted_side_by_side(&format!("{tag}-accepted"), &accepted_cases, expected_notes);
+    run_refused_side_by_side(&format!("{tag}-refused"), &refused_cases, &mut wrong);
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
@@ -289,9 +345,10 @@ fn stringized_literal_declarations_and_dependent_operands() {
 
 /// Clauses for run-time calls and variable initializers (`spec/verify.md` §4.4):
 /// accepted when evaluated at run time, or initializing a variable that is not
-/// `constexpr` and is not a `static` or namespace-scope `const` variable of
-/// integral or enumeration type that is neither `volatile` nor `thread_local`;
-/// refused as a changed value otherwise.
+/// a constant (`constexpr`, or a `static` or namespace-scope `const` variable
+/// of integral or enumeration type that is neither `volatile` nor `thread_local`
+/// and whose initializer is a constant expression — `__builtin_object_size` on
+/// the literal is not); refused as a changed value otherwise.
 fn runtime_and_variable_clause_rows() -> Vec<ProgramRow> {
     let f = |b: &str| format!("int check() {{ {b} }}");
     let s = "struct S { int n; };\n";
@@ -362,6 +419,16 @@ fn runtime_and_variable_clause_rows() -> Vec<ProgramRow> {
         ("thread_local constinit const unscoped enum", true, format!("{e}{}", f("thread_local constinit const E n = E(L(legacy::v)); return int(n);"))),
         ("static const scoped enum", false, format!("{se}{}", f("static const SE n = SE(L(legacy::v)); return int(n);"))),
         ("namespace const scoped enum", false, format!("{se}extern const SE g; const SE g = SE(L(legacy::v));")),
+        // static const / namespace const whose initializer is NOT a constant expression (accepted).
+        ("object size static const int", true, f("static const int n = O(legacy::v); return n;")),
+        ("object size namespace const int", true, "extern const int g; const int g = O(legacy::v);".into()),
+        ("object size member const int", true, "struct M { static const int g; }; const int M::g = O(legacy::v);".into()),
+        ("object size static const enum", true, format!("{e}{}", f("static const E n = E(O(legacy::v)); return int(n);"))),
+        ("object size template static const used", true, function("", "static const int n = O(legacy::v); return n;", INSTANTIATE)),
+        ("static const strlen plus runtime call", true, "int r(); int check() { static const int n = L(legacy::v) + r(); return n; }".into()),
+        ("namespace const strlen plus runtime call", true, "int r(); extern const int g; const int g = L(legacy::v) + r();".into()),
+        ("static const conditional runtime arm", true, "int r(); int check() { static const int n = r() ? L(legacy::v) : 1; return n; }".into()),
+        ("static const comma runtime call", true, "int r(); int check() { static const int n = (r(), L(legacy::v)); return n; }".into()),
         // constexpr variables (all refused).
         ("constexpr bool", false, f("constexpr bool n = L(legacy::v) > 8; return n;")),
         ("constexpr double", false, f("constexpr double n = L(legacy::v); return n;")),
