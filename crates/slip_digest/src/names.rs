@@ -83,6 +83,17 @@ pub(crate) fn names(w: &Walk<'_>, written: &[Written]) -> Vec<(Digest, String)> 
             if let Some(part) = u.substitution() {
                 return (u.key, n.substitution(u, part));
             }
+            // A friend an instantiation defines (`injected.rs`): `u.read`.
+            if u.kind == KeyKind::InjectedFriend
+                && let Some(d) = u.read
+            {
+                let kind = match w.ast.decls.get(d).kind() {
+                    DeclKind::FunctionTemplate => KeyKind::FunctionTemplate,
+                    _ => KeyKind::Function,
+                };
+                let name = n.unit(d, w.entity(d), kind);
+                return (u.key, format!("{name}::<injected_friend>"));
+            }
             let name = match u.entity {
                 Some(e) => {
                     // An operand unit is named as its parent, by the
