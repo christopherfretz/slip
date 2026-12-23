@@ -111,6 +111,18 @@ impl Survey {
             .collect()
     }
 
+    /// The moving declarations of a file.
+    pub fn moving<'a>(
+        &'a self,
+        path: &'a [u8],
+        movers: &'a BTreeSet<Digest>,
+    ) -> impl Iterator<Item = Digest> + 'a {
+        let members = self.members.get(path).into_iter().flatten();
+        members
+            .flat_map(|m| [m.key, local_unit_key(&m.key, path)])
+            .filter(|key| movers.contains(key))
+    }
+
     /// The units that a finding of a reader names or lies in. A finding that
     /// one image cannot decide names none: no choice of ours caused it.
     pub fn finding_units(

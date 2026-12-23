@@ -254,7 +254,7 @@ pub(super) fn run(
     let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;
     if let Ok(result) = &searched
         && judges < basis.args.judge_rounds
-        && let Some(round) = p.stay(result, &movers, context.table, basis.tracks)
+        && let Some(round) = p.stay(result, &movers, context.table, basis, driver)
     {
         return Ok(p.plan_again(basis.round, basis_id, round, counts, judges));
     }
@@ -309,6 +309,7 @@ pub(super) fn run(
     };
     if let Value::Object(fields) = &mut trace {
         fields.push(("stays".into(), Value::Array(std::mem::take(&mut p.trace.stays))));
+        fields.extend(p.trace.refused_stay.take().map(|stay| ("refused_stay".into(), stay)));
     }
     let gate = (gate, refutations);
     let mut pass =
@@ -355,9 +356,39 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value) {
     if control.get("why").is_some() {
         let _ = writeln!(out, "no image: {}", field(control, "why"));
     }
+    // For a whole file its count is enough here. The report has the units.
+    let named = |stay: &Value| {
+        let files = rows(stay, "files");
+        if files.is_empty() { (rows(stay, "units"), files) } else { (Vec::new(), files) }
+    };
+    let whole = |file: &Value| match &*field(file, "reason") {
+        "unverifiable" => format!("all that {} reads", field(file, "main")),
+        _ => format!("all of {}", field(file, "main")),
+    };
+    let mut files = Vec::new();
     for stay in rows(control, "stays") {
-        for unit in rows(&stay, "units") {
+        let (units, more) = named(&stay);
+        for unit in units {
             let _ = writeln!(out, "stays {}: {}", field(&unit, "name"), field(&unit, "reason"));
+        }
+        files.extend(more);
+    }
+    let held = |file: &Value| file.get("held").and_then(Value::as_u64).unwrap_or_default();
+    files.sort_by_key(|file| std::cmp::Reverse(held(file)));
+    for file in files {
+        let _ = writeln!(
+            out,
+            "stays {}: {} mover(s) held back, {}",
+            whole(&file),
+            held(&file),
+            field(&file, "why")
+        );
+    }
+    if let Some(stay) = control.get("refused_stay") {
+        let (units, files) = named(stay);
+        let what = units.iter().map(|unit| field(unit, "name")).chain(files.iter().map(whole));
+        for what in what {
+            let _ = writeln!(out, "cannot stay {what}: {}", field(stay, "why"));
         }
     }
     let Some(why) = control.get("unpublished") else { return };

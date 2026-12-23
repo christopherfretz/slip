@@ -338,6 +338,8 @@ pub(super) struct Trace {
     terminal_resets: BTreeMap<Site, Rung>,
     /// The units that the judged control kept back, for its report.
     stays: Vec<Value>,
+    /// The units that were to stay, had the fold not refused that plan.
+    refused_stay: Option<Value>,
     blame: Vec<Value>,
     evidence: Vec<Value>,
     history: BTreeMap<Site, Vec<(u64, usize, &'static str)>>,

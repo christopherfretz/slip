@@ -337,6 +337,157 @@ BOTH(legacy)
     assert_eq!(get_u64(control(&run.summary), "judgments"), Some(1));
 }
 
+/// The run published nothing, and a unit stayed with each new plan.
+fn is_refused(run: &Run, tag: &str, kept: &[&[&str]]) {
+    assert_eq!(run.stop(), "rejected", "{tag}: {:?}", run.summary);
+    assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
+    let kept: Vec<_> = kept.iter().map(|units| units.to_vec()).collect();
+    assert_eq!(stays(&run.summary).into_iter().map(|s| s.0).collect::<Vec<_>>(), kept, "{tag}");
+}
+
+const EXT: &str = "#pragma once
+namespace legacy { inline int pick(long) { return 1; } }
+#define PICK() pick(0)
+namespace acme { namespace ext { inline int z() { return 9; } } }
+";
+const PICK: &str = "namespace legacy { inline int pick(int) { return 5; } }";
+
+/// The rejection names no moving unit, only a place in one. That unit stays,
+/// and what is beside it moves. The next program is the same one, with a macro
+/// of the read-only header in that unit. It calls the overload that moves,
+/// and with the unit staying it would call the other one: 5 instead of 9.
+#[test]
+fn wp636_the_unit_around_the_place_of_an_error_stays() {
+    let enums = ["enum E { a = 4 };", "enum class E { a = 4 }; using enum E;"];
+    let mut programs: Vec<_> = enums
+        .iter()
+        .zip(["plain", "using-enum"])
+        .map(|(e, name)| {
+            let text = format!(
+                "namespace ext {{ {e} }}
+namespace legacy {{ int u() {{ return static_cast<int>(ext::a) + MORE; }} }}
+int main() {{ return legacy::u(); }}\n"
+            );
+            (name, text, "", 4, vec!["legacy::u()"], 2)
+        })
+        .collect();
+    programs.push((
+        "opening",
+        "#define BODY(N) namespace legacy { } int N::f() { return 4 + MORE; }
+namespace legacy { int f(); }
+BODY(legacy)
+int main() { return legacy::f(); }\n"
+            .into(),
+        "",
+        4,
+        vec!["legacy::f()"],
+        2,
+    ));
+    let kept = "#define UE(x) using FE::x;
+namespace legacy { inline MAKE using FE = decltype(make()); }
+namespace legacy { UE(a) }
+namespace legacy { inline int g() { return static_cast<int>(a) + MORE; } }
+int main() { return legacy::g(); }\n";
+    for (name, make, unit) in [
+        ("kept-lambda", "auto make = [] { enum E { a = 4 }; return a; };", "legacy::make"),
+        ("kept-function", "auto make() { enum E { a = 4 }; return a; }", "legacy::make()"),
+    ] {
+        let units = vec!["legacy::FE", "legacy::g()", unit];
+        programs.push((name, kept.replace("MAKE", make), "stay legacy::a\n", 4, units, 2));
+    }
+    let beside = "namespace legacy { int unrelated() { return 0; } }\n";
+    for (name, text, policy, value, units, movers) in programs {
+        let main = format!("#include \"dep/dep.h\"\n{PICK}\n{text}{beside}");
+        for standard in STANDARDS {
+            let extra = [("dep/dep.h", EXT)];
+            let run_of = |more, tag: &str| {
+                run(&format!("{tag}-{name}"), standard, &main.replace("MORE", more), &extra, policy)
+            };
+            let right = run_of("0", "around");
+            assert_eq!(right.stop(), "refusal_free", "{name}: {:?}", right.summary);
+            assert_eq!(right.code, value, "{name}");
+            let stayed = stays(&right.summary);
+            let [(kept, "diagnostic", mains)] = &stayed[..] else { panic!("{name}: {stayed:?}") };
+            assert_eq!(BTreeSet::from_iter(kept), BTreeSet::from_iter(&units), "{name}");
+            assert_eq!(*mains, ["m.cpp"], "{name}");
+            assert_eq!(right.side("movers").len(), movers, "{name}");
+            gcc_agrees(standard, &right);
+            let wrong = run_of("PICK()", "around-twin");
+            assert_eq!(wrong.code, value + 5, "{name}");
+            is_refused(&wrong, name, &[&kept[..]]);
+        }
+    }
+}
+
+/// `f` is lost if its declaration moves alone, and `go` cannot call the `f`
+/// that stays. Each gets a plan of its own. In the second program `go` calls
+/// an overload that moves, by a macro, and would then call the other one.
+#[test]
+fn wp636_one_unit_stays_after_the_other() {
+    let main = "#include \"dep/dep.h\"
+#define OPEN namespace legacy
+#define BOTH(N) OPEN { namespace { int f(); } } namespace N { namespace { int f() { return 3; } } }
+BOTH(legacy)
+namespace legacy { inline int pick(int) { return 5; } }
+namespace legacy { int go() { return f() + MORE; } }
+int g();
+int main() { return legacy::go() - g(); }
+";
+    let b = "namespace legacy { namespace { int f() { return 1; } } }
+int g() { return legacy::f(); }
+";
+    let [f, go] = ["legacy::(anonymous namespace)::f()", "legacy::go()"];
+    for standard in STANDARDS {
+        let extra = [("dep/dep.h", EXT), ("b.cpp", b)];
+        let right = run("two", standard, &main.replace("MORE", "0"), &extra, "");
+        assert_eq!(right.stop(), "refusal_free", "{:?}", right.summary);
+        assert_eq!(right.code, 2);
+        assert_eq!(
+            stays(&right.summary),
+            [(vec![f], "split", vec!["m.cpp"]), (vec![go], "diagnostic", vec!["m.cpp"])]
+        );
+        let judgments =
+            rows(control(&right.summary), "stays").iter().map(|s| get_u64(s, "judgments"));
+        assert_eq!(judgments.collect::<Vec<_>>(), [Some(1), Some(1)]);
+        assert_eq!(get_u64(control(&right.summary), "judgments"), Some(1));
+        let wrong = run("two-twin", standard, &main.replace("MORE", "PICK()"), &extra, "");
+        assert_eq!(wrong.code, 7);
+        is_refused(&wrong, "two", &[&[f], &[go]]);
+    }
+}
+
+/// STATED LIMIT, not wanted behaviour (WP-686). The fold refuses each plan in
+/// which a class stays that befriends a global class. The run then ends with
+/// the answer it had, and names what the fold said. It is no error of the run.
+#[test]
+fn wp636_limit_a_stay_that_the_fold_refuses_ends_the_run() {
+    let dep = "#pragma once
+namespace legacy { struct B { static constexpr int k() { return 4; } }; }
+#define DEPK() B::k()
+";
+    let main = "#include \"dep/dep.h\"
+struct Gl {};
+namespace legacy { struct F { friend Gl; int a = DEPK(); }; }
+int main() { return legacy::F{}.a; }
+";
+    for standard in STANDARDS {
+        let run = run("no-plan", standard, main, &[("dep/dep.h", dep), B], "");
+        assert_eq!(run.stop(), "rejected", "{:?}", run.summary);
+        assert_eq!(run.code, 4);
+        assert!(run.patch.is_empty() && stays(&run.summary).is_empty(), "{:?}", run.summary);
+        let control = control(&run.summary);
+        assert_eq!(get_u64(control, "judgments"), Some(1));
+        assert!(control.get("unpublished").is_some(), "{control:?}");
+        let refused = control.get("refused_stay").unwrap();
+        let [unit] = rows(refused, "units") else { panic!("{refused:?}") };
+        assert_eq!(get_str(unit, "name"), Some("legacy::F"));
+        let why = get_str(refused, "why").unwrap();
+        assert!(why.starts_with("fold: unit_unknown: "), "{why}");
+        let text = fs::read_to_string(run.root.join("stdout")).unwrap();
+        assert!(text.contains(&format!("cannot stay legacy::F: {why}\n")), "{text}");
+    }
+}
+
 /// KNOWN LOST, not wanted behaviour (WP-683). A header has a using-directive
 /// of the old namespace, and only what stays opens that namespace, after
 /// that header. The plan writes both names there and has no second choice,

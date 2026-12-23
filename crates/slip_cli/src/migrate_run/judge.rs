@@ -276,6 +276,11 @@ pub(super) struct Winner {
     pub rejected: Option<(Arc<Overlay>, publication::Verdict)>,
 }
 
+/// Folds the next plan, where these units stay as well, before this plan is
+/// given up. The error is the text of a fold that refuses them.
+pub(super) type Refold<'a> =
+    dyn Fn(&BTreeSet<Digest>, &Driver) -> std::result::Result<(), String> + 'a;
+
 pub(super) struct Basis<'a> {
     pub store: &'a Store,
     pub plan: &'a Plan,
@@ -296,6 +301,8 @@ pub(super) struct Basis<'a> {
     pub fold: &'a super::FoldOutput,
     pub retained: &'a RetainedSpellings,
     pub heads: &'a HeadObligations,
+    /// None where no unit can be asked to stay.
+    pub refold: Option<&'a Refold<'a>>,
 }
 
 impl Basis<'_> {
@@ -1177,6 +1184,7 @@ pub(super) mod tests {
             fold: &super::super::issues::tests::fold_with_movers(&[]),
             retained: &RetainedSpellings::new(),
             heads: &HeadObligations::new(),
+            refold: None,
         })
     }
 

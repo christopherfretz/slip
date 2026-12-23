@@ -1,37 +1,54 @@
-//! WP-636. A rejection that names a moving unit, with no step left to try:
-//! the unit stays. That needs a new plan, since the names in the unit and
-//! those of its users are then written for a unit that did not move. Its image
-//! is judged like any other, and nothing here says that it is right.
+//! WP-636. A rejection with no step left to try: a unit that moves stays. That
+//! needs a new plan, since the names in the unit and those of its users are
+//! then written for a unit that did not move. Its image is judged like any
+//! other, and nothing here says that it is right.
 use super::{
-    BTreeMap, BTreeSet, Digest, Measured, Physical, Prepared, Projection, Value, json_obj,
+    BTreeMap, BTreeSet, Digest, Measured, Physical, Prepared, Projection, Value, compare, json_obj,
     json_u64, protocol,
 };
 use crate::migrate_run::UnitTrack;
+use crate::migrate_run::judge::{Basis, Driver};
+
+type Units = BTreeMap<Digest, &'static str>;
+
+/// A reader for which every mover of a file stays, or of all it reads.
+struct Whole {
+    main: Value,
+    reason: &'static str,
+    why: String,
+    held: usize,
+}
 
 impl Projection {
-    /// Pin the moving units that the search's last image was rejected for, and
+    /// Pin what is to stay after the search's last image was rejected, and
     /// give the round of that judgment. None if the search ended for another
-    /// reason, or if no moving unit is named.
+    /// reason, if nothing is left to stay, or if the fold refuses that plan.
     pub(super) fn stay(
         &mut self,
         result: &protocol::Outcome<Prepared, Measured>,
         movers: &BTreeSet<Digest>,
         table: &Physical,
-        tracks: &[UnitTrack],
+        basis: &Basis<'_>,
+        driver: &Driver,
     ) -> Option<u64> {
         let ended = matches!(result.forward_stop, "nothing_to_propose" | "rounds_without_judgment")
             && matches!(result.stop, protocol::Stop::Rejected | protocol::Stop::GateRejected);
         let control = result.control.as_ref().filter(|_| ended)?;
         let m = &control.judgment.evidence;
+        let rejected = control.rejected();
         // The units that are named come first, then those around the names.
-        let moving = |units: &BTreeMap<Digest, &'static str>| -> BTreeMap<_, _> {
+        let moving = |units: &Units| -> Units {
             let units = units.iter().filter(|(key, _)| movers.contains(key));
             units.map(|(&key, &why)| (key, why)).collect()
         };
-        let units =
-            [&m.units, &m.around].into_iter().map(moving).find(|units| !units.is_empty())?;
-        m.frame.restore(self);
-        let round = m.verdict.verify_round;
+        let named = [&m.units, &m.around].into_iter().map(moving).find(|units| !units.is_empty());
+        let (units, files) = match named {
+            Some(units) => (units, Vec::new()),
+            None => self.whole_files(m, &rejected, movers, basis.tracks),
+        };
+        if units.is_empty() {
+            return None;
+        }
         let rows = units.iter().map(|(key, why)| {
             json_obj(vec![
                 ("key", Value::Str(key.to_string())),
@@ -40,14 +57,65 @@ impl Projection {
             ])
         });
         let rows = Value::Array(rows.collect());
-        let why = m.unpublished(&control.rejected(), tracks, self);
+        let files = files.into_iter().map(|file| {
+            json_obj(vec![
+                ("main", file.main),
+                ("reason", Value::Str(file.reason.into())),
+                ("why", Value::Str(file.why)),
+                ("held", json_u64(file.held as u64)),
+            ])
+        });
+        let files = Value::Array(files.collect());
+        // The search is over, so its answer stands if there is no such plan.
+        let pins = self.pins.iter().chain(units.keys()).copied().collect();
+        if let Err(why) = basis.refold?(&pins, driver) {
+            let why = Value::Str(why);
+            let refused = json_obj(vec![("units", rows), ("files", files), ("why", why)]);
+            self.trace.refused_stay = Some(refused);
+            return None;
+        }
+        m.frame.restore(self);
+        let round = m.verdict.verify_round;
+        let why = m.unpublished(&rejected, basis.tracks, self);
         self.trace.stays.push(json_obj(vec![
             ("verify_round", json_u64(round)),
             ("judgments", json_u64(result.judgments)),
             ("units", rows),
+            ("files", files),
             ("unpublished", why),
         ]));
         self.pin_related(&units, round);
         Some(round)
+    }
+
+    /// No unit is named, so every mover of the rejected reader's own file
+    /// stays. If no edit can cure the reader, only its unchanged input can
+    /// excuse it: then every mover of each file that it reads stays at once.
+    /// Nothing wider is ever asked for.
+    fn whole_files(
+        &self,
+        m: &Measured,
+        rejected: &protocol::Readers,
+        movers: &BTreeSet<Digest>,
+        tracks: &[UnitTrack],
+    ) -> (Units, Vec<Whole>) {
+        let (mut units, mut files) = (Units::new(), Vec::new());
+        for track in tracks.iter().filter(|t| rejected.contains(&t.observer.0)) {
+            let id = track.observer;
+            let own = BTreeSet::from([track.main_path.clone()]);
+            let (reason, why, paths) = match m.unverifiable.get(&id) {
+                Some(why) => ("unverifiable", why.clone(), &track.inputs),
+                None => ("file", m.rows.cause(id), &own),
+            };
+            let held = paths.iter().flat_map(|path| self.survey.moving(path, movers));
+            let held: BTreeSet<_> = held.collect();
+            if !held.is_empty() {
+                let main = compare::main_of(tracks, id);
+                files.push(Whole { main, reason, why, held: held.len() });
+            }
+            units.extend(held.into_iter().map(|key| (key, reason)));
+        }
+        files.sort_by_key(|file| std::cmp::Reverse(file.held));
+        (units, files)
     }
 }

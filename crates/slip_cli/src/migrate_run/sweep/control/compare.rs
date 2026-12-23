@@ -4,6 +4,7 @@ use super::*;
 use crate::migrate_run::{UnitTrack, issues};
 use crate::verify_diagnostics::Evidence;
 use slip_model::Phase;
+use slip_model::verdict::{Finding, FindingKind};
 use slip_verify::run::migration::{CandidateReading, MigrationVerdict};
 
 pub(super) type Requests = BTreeMap<Site, BTreeMap<protocol::Digest, protocol::Readers>>;
@@ -19,6 +20,9 @@ pub(super) struct Measured {
     pub units: BTreeMap<Digest, &'static str>,
     /// Those around what a rejection names, and why.
     pub around: BTreeMap<Digest, &'static str>,
+    /// The readers that no edit can cure, and why: something in them has no
+    /// digest, for one cause before the edits and after them.
+    pub unverifiable: BTreeMap<Digest, String>,
     /// The rows of each rejected reader that name a site.
     pub requests: Requests,
     pub rows: Rows,
@@ -39,6 +43,19 @@ fn reasons(o: &MigrationVerdict) -> String {
 #[derive(Default)]
 pub(super) struct Rows(BTreeMap<(protocol::Digest, protocol::Digest), (&'static str, Value)>);
 
+impl Rows {
+    /// What rejected this reader first, in one line.
+    pub fn cause(&self, id: Digest) -> String {
+        let mut own = self.0.iter().filter(|((reader, _), _)| *reader == id.0);
+        let Some((_, (reason, detail))) = own.next() else { return String::new() };
+        let text = |key| detail.get(key).and_then(Value::as_str);
+        match text("message").or_else(|| text("kind")).or_else(|| detail.as_str()) {
+            Some(text) => format!("{reason}: {text}"),
+            None => (*reason).into(),
+        }
+    }
+}
+
 #[cfg(test)]
 impl Rows {
     /// Each row's identity and reason, for the only reader.
@@ -52,10 +69,19 @@ pub(super) fn main_of(tracks: &[UnitTrack], id: Digest) -> Value {
     track.map_or(Value::Null, |t| Value::Str(String::from_utf8_lossy(&t.main_path).into_owned()))
 }
 
+/// The cause for which a unit has no digest in either image.
+fn without_digest(findings: &[Finding]) -> Option<String> {
+    let kinds = [FindingKind::Indeterminate, FindingKind::DerivedIndeterminate];
+    let findings = findings.iter().filter(|f| kinds.contains(&f.kind));
+    let mut causes = findings.filter_map(|f| f.location.as_ref()).map(|at| (&at.pre, &at.post));
+    let same = causes.find(|(pre, post)| !pre.what.is_empty() && pre.what == post.what);
+    same.map(|(pre, _)| pre.what.clone())
+}
+
 impl Basis<'_> {
     /// All findings of a reader in one round, as the judge wrote them. The
     /// report names a reader only with those that reject it by themselves.
-    fn findings(&self, round: u64, id: Digest) -> Result<Vec<slip_model::verdict::Finding>> {
+    fn findings(&self, round: u64, id: Digest) -> Result<Vec<Finding>> {
         let bytes = self
             .store
             .read_shard(&self.plan_id, Phase::Verify, round, &id)
@@ -200,7 +226,11 @@ impl Engine<'_, '_> {
         self.driver.record(overlay_id, judged.publishes(), held_back_by);
         let mut readers = self.answers(&compared, &judged, &mut requests, &mut rows);
         let near = &mut judged.blame.around;
-        self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows, near)?;
+        let whole = judged.verdict.rejected.keys();
+        let whole = whole.filter_map(|id| Some((*id, without_digest(report.ladder_findings(id))?)));
+        let mut unverifiable = whole.collect();
+        let found = (near, &mut unverifiable);
+        self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows, found)?;
         #[cfg(test)]
         self.fault(only.is_some(), &mut readers);
         // The search drops a reader that it did not ask for. The gate folds
@@ -232,6 +262,7 @@ impl Engine<'_, '_> {
             failures: judged.blame.failures.into_keys().collect(),
             units: judged.blame.units,
             around: judged.blame.around,
+            unverifiable,
             requests,
             rows,
             refutations: judged.blame.refutations,
@@ -381,7 +412,10 @@ impl Engine<'_, '_> {
         verdict: &publication::Verdict,
         answers: &mut Answers,
         rows: &mut Rows,
-        around: &mut BTreeMap<Digest, &'static str>,
+        (around, unverifiable): (
+            &mut BTreeMap<Digest, &'static str>,
+            &mut BTreeMap<Digest, String>,
+        ),
     ) -> Result<()> {
         let unaccepted = &verdict.unaccepted;
         for o in image.checked.observers.iter().filter(|o| unaccepted.contains(&o.observer)) {
@@ -390,6 +424,7 @@ impl Engine<'_, '_> {
             reader.accepted = false;
             let why = reasons(o);
             let found = self.basis.findings(image.round, id)?;
+            unverifiable.extend(without_digest(&found).map(|why| (id, why)));
             for f in &found {
                 let near = self.p.survey.finding_units(f, image.overlay, &self.movers);
                 around.extend(near.into_iter().map(|key| (key, "unverified")));
