@@ -213,6 +213,82 @@ inline int f() {
     "",
 );
 
+/// The operands depend on a template parameter, and the template moves with its
+/// enumeration. In an owned header the right image is refused, a known loss
+/// (WP-680). Here the last field is the unit whose row refuses it.
+const DEPENDENT: &[Program] = &[
+    (
+        ALL,
+        "dependent",
+        "template <class T> int g(T a) { return a | T(5); }",
+        "g(A)",
+        "template <class> int @g(type-parameter-0-0)",
+    ),
+    (
+        ALL,
+        "dependent_in_generic_lambda",
+        "inline int f() { return [](auto a) { return a | B; }(A); }",
+        "f()",
+        "f()",
+    ),
+    (
+        ALL,
+        "dependent_variable_in_generic_lambda",
+        "inline int f() { return [](auto a) { int v = a | B; return v; }(A); }",
+        "f()",
+        "f()",
+    ),
+    (
+        ALL,
+        "dependent_in_nested_lambda",
+        "inline int f() { return [](auto a) { return [=] { return a | B; }(); }(A); }",
+        "f()",
+        "f()",
+    ),
+    (
+        ALL,
+        "dependent_in_function_template",
+        "template <class T> int g(T a) { return [=] { return a | T(5); }(); }",
+        "g(A)",
+        "template <class> int @g(type-parameter-0-0)",
+    ),
+    (
+        ALL,
+        "dependent_variable_in_template_used_twice",
+        "template <class T, int> int g(T a) { return [=] { int v = a | T(5); return v; }(); }",
+        "g<E, 1>(A) + g<E, 2>(A) - g<E, 1>(A)",
+        "template <class, int> int @g(type-parameter-0-0)",
+    ),
+    (
+        ALL,
+        "dependent_in_member_of_class_template",
+        "template <class T> struct S { int g(T a) { return [=] { return a | T(5); }(); } };",
+        "S<E>().g(A)",
+        "S::g(type-parameter-0-0)",
+    ),
+    (
+        ALL,
+        "dependent_in_member_initialiser",
+        "template <class T> struct S { int v = [] { return T(2) | T(5); }(); };",
+        "S<E>().v",
+        "S::v",
+    ),
+    (
+        ALL,
+        "dependent_in_default_argument",
+        "template <class T> struct S { int g(int v = [] { return T(2) | T(5); }()) { return v; } };",
+        "S<E>().g()",
+        "S::g(int)",
+    ),
+    (
+        ALL,
+        "dependent_in_variable_template",
+        "template <class T> inline int v = [] { return T(2) | T(5); }();",
+        "v<E>",
+        "v",
+    ),
+];
+
 fn chosen() -> String {
     FAILS.replace("value = false", "value = true")
 }
@@ -227,15 +303,34 @@ fn text(&(_, name, body, ..): &Program) -> String {
 
 /// Verify's shard of the move of `program` beside `stays`.
 fn moved(program: &Program, standard: &str, twin: &str, stays: &str) -> Shard {
-    let use_of =
-        format!("int use() {{ using namespace @::{}; return {}; }}\n", program.1, program.3);
-    let pre = format!("#include \"stay.h\"\n{}{use_of}", text(program));
+    let pre = format!("#include \"stay.h\"\n{}{}", text(program), use_of(program));
+    moved_files(program, standard, twin, &[("stay.h", stays), ("a.cpp", &pre)])
+}
+
+/// The same with the program in a header that moves.
+fn moved_in_header(program: &Program, standard: &str, stays: &str) -> Shard {
+    let header = format!("#pragma once\n#include \"stay.h\"\n{}", text(program));
+    let main = format!("#include \"moves.h\"\n{}", use_of(program));
+    let files = [("stay.h", stays), ("moves.h", &header), ("a.cpp", &main)];
+    moved_files(program, standard, "header", &files)
+}
+
+fn use_of(program: &Program) -> String {
+    format!("int use() {{ using namespace @::{}; return {}; }}\n", program.1, program.3)
+}
+
+/// All of `files` move but the first; the last is the main file.
+fn moved_files(program: &Program, standard: &str, twin: &str, files: &[(&str, &str)]) -> Shard {
     let name = format!("holders-{}-{standard}-{twin}", program.1);
-    let tree = Tree::new(&name, &[("stay.h", stays), ("a.cpp", &pre.replace('@', "old_root"))]);
+    let old: Vec<_> = files.iter().map(|(f, text)| (*f, text.replace('@', "old_root"))).collect();
+    let old: Vec<_> = old.iter().map(|(f, text)| (*f, text.as_str())).collect();
+    let tree = Tree::new(&name, &old);
     let o = tree.observer_of("a.cpp", &[&format!("-std={standard}"), "-fclang-compat=19"]);
     let m = tree.map(&o);
     assert_eq!(m.outcome.status, Status::Ok, "{name}: {:?}", m.outcome);
-    write(&tree.post.join("a.cpp"), &pre.replace('@', "new_root"));
+    for (file, text) in &files[1..] {
+        write(&tree.post.join(file), &text.replace('@', "new_root"));
+    }
     let params = tree.params(declared_of(&tree, rename_ns("new_root", "old_root"), &["stay.h"]));
     let v = tree.verify_with(&o, &params).unwrap();
     assert_eq!(v.outcome.status, Status::Ok, "{name}: {:?}", v.outcome);
@@ -252,18 +347,23 @@ fn reasons(v: &Shard) -> Vec<&str> {
     b.reasons.iter().map(|r| b.names[usize::try_from(r.name).unwrap()].as_str()).collect()
 }
 
+/// The name of the unit in the program's last field.
+fn unit_of(program: &Program) -> String {
+    let space = format!("old_root::{}::", program.1);
+    if program.4.contains('@') {
+        program.4.replace('@', &space)
+    } else {
+        format!("{space}{}", program.4)
+    }
+}
+
 /// A wrong twin is refused, and a row names the unit that holds the expression.
 fn refused(program: &Program, standard: &str, twin: &str, stays: &str) {
     let v = moved(program, standard, twin, stays);
     let name = format!("{}, {standard}, {twin}", program.1);
     assert_eq!(kind(&v), VerdictKind::Mismatch, "{name}");
     assert!(v.by_outcome.is_none(), "{name}");
-    let space = format!("old_root::{}::", program.1);
-    let unit = if program.4.contains('@') {
-        program.4.replace('@', &space)
-    } else {
-        format!("{space}{}", program.4)
-    };
+    let unit = unit_of(program);
     let operands = format!("{unit}::<operands>");
     let rows = findings(&v);
     assert!(
@@ -309,6 +409,25 @@ fn known_loss_an_attempt_in_a_member_of_a_local_class() {
     for standard in DEFAULTED.0 {
         only_the_attempt(&DEFAULTED, standard, "right", FAILS, "place/no-selection");
         only_the_attempt(&DEFAULTED, standard, "found", &found(), "place/no-selection");
+    }
+}
+
+/// WP-680. The one row is `Changed` on the template, or on the function around
+/// the generic lambda. It is no attempt's row, and the first program has no
+/// lambda. In the main file each program is accepted. The judged control of
+/// `slip migrate run` refuses the image for the same row and publishes nothing.
+#[test]
+fn known_loss_dependent_operands_in_a_header_that_moves() {
+    for program in DEPENDENT {
+        for standard in program.0 {
+            let name = format!("{}, {standard}", program.1);
+            let v = moved(program, standard, "right", FAILS);
+            assert_eq!(kind(&v), VerdictKind::Verified, "{name}: {:?}", findings(&v));
+            let v = moved_in_header(program, standard, FAILS);
+            assert_eq!(kind(&v), VerdictKind::Mismatch, "{name}");
+            assert!(v.by_outcome.is_none(), "{name}");
+            assert_eq!(findings(&v), [(Changed, unit_of(program).as_str())], "{name}");
+        }
     }
 }
 
@@ -364,7 +483,8 @@ constexpr int operator|(E, C) {{ return 50; }}
 /// images, 50 then 7, or 7 then 50.
 #[test]
 fn values_of_the_images() {
-    let programs: Vec<&Program> = PROGRAMS.iter().chain(LOCAL_CLASS).chain([&DEFAULTED]).collect();
+    let programs: Vec<&Program> =
+        PROGRAMS.iter().chain(LOCAL_CLASS).chain(DEPENDENT).chain([&DEFAULTED]).collect();
     for standard in ALL {
         let here: Vec<_> = programs.iter().copied().filter(|p| p.0.contains(standard)).collect();
         for (stays, before, after) in
