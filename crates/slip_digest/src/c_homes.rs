@@ -117,12 +117,8 @@ fn placed(
 /// The keys the rules produce: those that the namespaces they move, and the
 /// other entities they rename, have in the pre-image.
 fn emptied(w: &Walk<'_>) -> BTreeSet<Digest> {
-    let produced = |r: &Rule| Key {
-        parent: r.to_parent.clone(),
-        kind: r.kind,
-        name: r.to_name.clone(),
-        disc: r.disc.clone(),
-    };
+    let produced =
+        |r: &Rule| Key { parent: r.to_parent, kind: r.kind, name: r.to_name.clone(), disc: r.disc };
     w.rules.rules().iter().map(|r| produced(r).id()).collect()
 }
 

@@ -144,6 +144,9 @@ pub(crate) struct LocalState {
     /// First local type position of each instantiated default argument
     /// that follows types in the body or earlier arguments (zero if absent).
     default_starts: crate::walk::FastMap<(DeclId, u64), u64>,
+    /// The same of each default argument in its function's own stream, for a
+    /// call that writes the default alone (`expr_init::other_default`).
+    own_default_starts: crate::walk::FastMap<(DeclId, ExprId), u64>,
     /// Owners whose numbering is being computed (an owner whose stream
     /// source needs a key that needs its own numbering).
     in_progress: crate::walk::FastSet<DeclId>,
@@ -675,6 +678,23 @@ pub(crate) fn start_default(w: &mut Walk<'_>, owner: DeclId, index: u64) {
         }
     } else if let Some(&next) = w.local.default_starts.get(&(owner, index)) {
         w.unit.local.next.insert(owner, next);
+    }
+}
+
+/// The own stream of a function meets the default argument `x`: its number
+/// of the first local type is kept for [`start_own_default`].
+pub(crate) fn meet_default(w: &mut Walk<'_>, x: ExprId) {
+    if let Some(owner) = w.local.record.owner {
+        let next = w.local.record.types.len() as u64;
+        w.local.own_default_starts.insert((owner, x), next);
+    }
+}
+
+/// Starts the declaration-order check of `function`'s local types at the
+/// default argument `x`, which is about to be written alone.
+pub(crate) fn start_own_default(w: &mut Walk<'_>, function: DeclId, x: ExprId) {
+    if let Some(&next) = w.local.own_default_starts.get(&(function, x)) {
+        w.unit.local.next.insert(function, next);
     }
 }
 

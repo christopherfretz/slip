@@ -3105,6 +3105,18 @@ the declarations a unit reads (§2.1) and for each, in declaration order:
 - `bool`: the declaration says `inline`;
 - `type?`: a variable's declared type, absent for a function.
 
+Then come the default arguments of these declarations, those at block scope
+and those made by instantiation left out: the count, and for each, in
+declaration and parameter order,
+
+- `uv`: the number of its namespace, as above;
+- `uv`: the position of its parameter;
+- `bool`: the parameter's row (§5.4 `ParamData`) does not hold this
+  expression.
+
+After the `LinkageLang?`, the expressions with `bool` set follow in that
+order, a `child` each.
+
 The global namespace is one of them; an inline or unnamed
 namespace is one of its own. A declaration at block scope counts for the
 namespace around the function, where the front end links it to the others.
@@ -3130,9 +3142,15 @@ definition for a use of the declaration that says `inline`, and a reference
 to a symbol for a use of the other. An array bound ([dcl.array]) and the
 alignment of a `typedef` belong to one declaration with Clang as well.
 Without them two declarations could change places. Attributes keep their
-places by §10.1 and default arguments by §7. What else a declaration can
-say of itself either has to agree in all of them or has no meaning for a
-use; `docs/wp/WP-622.md` lists it.
+places by §10.1. What else a declaration can say of itself either has to
+agree in all of them or has no meaning for a use; `docs/wp/WP-622.md` lists
+it.
+
+Default arguments belong to their namespace too ([dcl.fct.default]/4). The
+unit of the function holds the expression of every one, also of one that no
+call takes, and says which namespace gives it: else a default that changes
+places or gets another value would be seen only where a call takes it. A
+closure in one is numbered here (digest §4.3).
 
 ### `kiln_ast::decl::LinkageLang`
 
@@ -3926,7 +3944,9 @@ Rules the rows refer to:
   writes, and its digest `H("slip.default.v1", expression)`, written with a
   unit state of its own, is not the digest of that one either, the use
   writes after its position `uv 1` and the digest. Else it writes nothing,
-  so equal defaults are not told apart. A call through an instantiated
+  so equal defaults are not told apart. Two closures are, by their numbers,
+  whatever they return: each has objects of its own. The function's unit
+  holds the expression as well (§5.6), and so any cause in it. A call through an instantiated
   declaration writes nothing: its default is the `default_argument` unit's
   (§11.4).
 - **Opaque values.** An `OpaqueValueExpr` stands for the value of its

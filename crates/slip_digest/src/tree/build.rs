@@ -1642,7 +1642,13 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 }
                 self.write_fn_spec(s, e, spec, definition_class);
                 crate::templ::templ_link(self.w, s, d, templ);
-                self.write_linkage(s, e);
+                for x in self.write_linkage(s, e) {
+                    children.push(BuildTask::Expr {
+                        e: x,
+                        keep_paren: reads_paren(ast, x),
+                        decayed: false,
+                    });
+                }
             }
             DeclKind::Var
             | DeclKind::VarTemplateSpecialization
@@ -1689,7 +1695,8 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     }
                 }
                 crate::templ::templ_link(self.w, s, d, var.templ);
-                self.write_linkage(s, e);
+                let defaults = self.write_linkage(s, e);
+                debug_assert!(defaults.is_empty(), "a variable has no parameter");
             }
             DeclKind::ParmVar => {
                 let Some(data) = ast.decls.param(d) else {
@@ -2459,8 +2466,9 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         );
     }
 
-    fn write_linkage(&mut self, s: &mut Stream, e: DeclId) {
-        crate::decl_func::linkage_homes(self.w, s, e);
+    /// Returns the default arguments that follow, a child each.
+    fn write_linkage(&mut self, s: &mut Stream, e: DeclId) -> Vec<ExprId> {
+        let defaults = crate::decl_func::linkage_homes(self.w, s, e);
         match self.w.linkage_spec(e) {
             Some((_, None)) => {
                 s.uv(0).indeterminate(Cause::Unaccounted("ScopeData/aux-lang"));
@@ -2476,6 +2484,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 s.opt(false);
             }
         }
+        defaults
     }
 
     // -----------------------------------------------------------------------

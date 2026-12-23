@@ -468,10 +468,10 @@ pub(crate) fn other_default(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     if written == Some(used) {
         return;
     }
+    // A cause of either is in the unit that holds the default too: the
+    // function's, or the block's.
     let hashed = default_digest(w, entity, used);
-    if hashed.cause.is_none()
-        && written.is_some_and(|x| default_digest(w, entity, x).digest == hashed.digest)
-    {
+    if written.is_some_and(|x| default_digest(w, entity, x).digest == hashed.digest) {
         return;
     }
     s.uv(OTHER_DEFAULT).absorb(hashed.cause).digest(&hashed.digest);
@@ -484,9 +484,15 @@ fn default_digest(w: &mut Walk<'_>, function: DeclId, init: ExprId) -> crate::st
     // Names in it are its declaration's, not the asking unit's.
     let names = w.names_off();
     w.unit.local.holder = Some(function);
+    crate::local::start_own_default(w, function, init);
     w.dropped += 1;
     let mut s = Stream::new();
+    #[cfg(test)]
+    let written = w.local.written.len();
     child(w, &mut s, init);
+    // Not a stream that writes the whole of the function's.
+    #[cfg(test)]
+    w.local.written.truncate(written);
     w.dropped -= 1;
     w.names_end(names);
     w.restore_unit(saved);

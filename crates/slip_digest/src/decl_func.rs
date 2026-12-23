@@ -12,7 +12,7 @@ use slip_kiln::kiln::ast::decl::{
     VarData, VarEval, VarEvalState, VarSpec,
 };
 use slip_kiln::kiln::ast::types::TypeKind;
-use slip_kiln::kiln::ast::{DeclId, QualType, StmtId};
+use slip_kiln::kiln::ast::{DeclId, ExprId, QualType, StmtId};
 
 use crate::Cause;
 use crate::stream::{FlagWord, Stream};
@@ -435,6 +435,7 @@ pub(crate) fn param_data(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let (pending, default) = written_default(w, d);
     if let Some(x) = default {
         w.hold_expr(x);
+        crate::local::meet_default(w, x);
     }
     if pending {
         s.indeterminate(DEFAULT_ARG_MISSING);
@@ -483,10 +484,7 @@ pub(crate) fn pending_defaults(w: &Walk<'_>, d: DeclId) -> Vec<u16> {
 /// it, as (pending, expression). An instantiated declaration writes
 /// neither, as its default is the `default_argument` unit's (§11.4).
 /// Otherwise read the merged default, preferring `p`'s own (§2.3).
-pub(crate) fn written_default(
-    w: &Walk<'_>,
-    p: DeclId,
-) -> (bool, Option<slip_kiln::kiln::ast::ExprId>) {
+pub(crate) fn written_default(w: &Walk<'_>, p: DeclId) -> (bool, Option<ExprId>) {
     let ast = w.ast;
     let Some(data) = ast.decls.param(p) else {
         return (false, None);
@@ -546,24 +544,19 @@ pub(crate) fn param_decls(w: &Walk<'_>, f: DeclId) -> crate::units::SmallDecls {
     chain
 }
 
-/// The default arguments of function `f`'s entity that its unit does not
-/// write: those of a parameter for which an earlier declaration has
-/// another. A call can take one (`expr_init::other_default`), and what it
-/// declares, a closure, is the function's.
-pub(crate) fn unwritten_defaults(w: &Walk<'_>, f: DeclId) -> Vec<slip_kiln::kiln::ast::ExprId> {
+/// The default arguments that the declarations `homes` of a function hold,
+/// each with the home and the parameter. A block-scope declaration's are
+/// written in its block (`local::write_decl`), and an instantiated one's are
+/// units (§11.4).
+fn own_defaults(w: &Walk<'_>, homes: &[(DeclId, u64)]) -> Vec<(u64, u16, ExprId)> {
     let ast = w.ast;
-    let read = crate::units::read_decl(w, f);
-    let params = |x: DeclId| ast.decls.function(x).map(|d| ast.lists.iter::<DeclId>(d.params));
-    let written: Vec<_> =
-        params(read).into_iter().flatten().map(|p| written_default(w, p).1).collect();
+    let own = |d: DeclId| !w.is_local_extern(d) && !instantiated_decl(w, d);
     let mut out = Vec::new();
-    for x in param_decls(w, f).into_iter().filter(|&x| !instantiated_decl(w, x)) {
-        for (i, p) in params(x).into_iter().flatten().enumerate() {
-            if let Some(e) = ast.decls.param(p).and_then(|d| d.default_arg)
-                && written.get(i) != Some(&Some(e))
-                && !out.contains(&e)
-            {
-                out.push(e);
+    for &(d, home) in homes.iter().filter(|&&(d, _)| own(d)) {
+        let Some(f) = ast.decls.function(d) else { continue };
+        for p in ast.lists.iter::<DeclId>(f.params) {
+            if let Some(&ParamData { default_arg: Some(x), index, .. }) = ast.decls.param(p) {
+                out.push((home, index, x));
             }
         }
     }
@@ -591,9 +584,9 @@ pub(crate) fn let_data(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
 /// is the written specification (`Walk::linkage_spec`); whether the
 /// entity has C language linkage is Kiln's answer (`Walk::in_c_linkage`).
 /// An entity with C language linkage that more than one namespace declares
-/// writes [`linkage_homes`] in front.
+/// writes [`linkage_homes`] in front, and the default arguments it names last.
 fn linkage(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
-    linkage_homes(w, s, e);
+    let defaults = linkage_homes(w, s, e);
     match w.linkage_spec(e) {
         Some((_, None)) => {
             s.uv(0).indeterminate(LANG_UNACCOUNTED);
@@ -608,6 +601,11 @@ fn linkage(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
         None => {
             s.opt(false);
         }
+    }
+    for x in defaults {
+        w.hold_expr(x);
+        crate::local::meet_default(w, x);
+        crate::expr::child(w, s, x);
     }
 }
 
@@ -626,16 +624,22 @@ const LINKAGE_HOMES: u64 = 2;
 /// `typedef` with `aligned`). Which declaration defines the entity is the
 /// comparison's (`slip_model::c_homes`), and which has an attribute is
 /// `attrs`'. Nothing for any other entity.
-pub(crate) fn linkage_homes(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
+///
+/// Then the default arguments, which belong to the namespace that writes
+/// them ([dcl.fct.default]/4): each with its home, its parameter and whether
+/// it is another one than the parameter's row holds. Those others are
+/// returned, for the caller to write in this order: every default argument
+/// is in the unit of its function, also one that no call takes.
+pub(crate) fn linkage_homes(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) -> Vec<ExprId> {
     if !w.keyed_c_linkage(e) {
-        return;
+        return Vec::new();
     }
     let homes = homes(w, e);
     if homes.iter().all(|&(_, h)| h == 0) {
-        return;
+        return Vec::new();
     }
     s.uv(LINKAGE_HOMES).count(homes.len());
-    for (d, home) in homes {
+    for &(d, home) in &homes {
         let decls = &w.ast.decls;
         let inline = decls.function(d).is_some_and(|f| f.spec.is_inline())
             || decls.var(d).is_some_and(|v| v.spec.is_inline());
@@ -647,6 +651,24 @@ pub(crate) fn linkage_homes(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
             s.digest(&t.digest).absorb(t.cause);
         }
     }
+    let defaults = own_defaults(w, &homes);
+    let read = crate::units::read_decl(w, e);
+    let params = w.ast.decls.function(read).map(|f| f.params);
+    let written: Vec<_> = params
+        .into_iter()
+        .flat_map(|l| w.ast.lists.iter::<DeclId>(l))
+        .map(|p| written_default(w, p).1)
+        .collect();
+    s.count(defaults.len());
+    let mut others = Vec::new();
+    for (home, index, x) in defaults {
+        let other = written.get(usize::from(index)) != Some(&Some(x));
+        s.uv(home).uv(u64::from(index)).bool(other);
+        if other {
+            others.push(x);
+        }
+    }
+    others
 }
 
 /// Whether more than one namespace declares `e`, an entity with C language
@@ -1103,6 +1125,9 @@ pub(crate) mod tests {
             ("extern int x;", "extern inline int x;", DeclKind::Var),
             ("extern int x[];", "extern int x[3];", DeclKind::Var),
             ("extern char x;", "extern A x;", DeclKind::Var),
+            ("int x(int);", "int x(int = 1);", DeclKind::Function),
+            ("int x(int = 1);", "int x(int = 2);", DeclKind::Function),
+            ("int x(int, int = 1);", "int x(int = 1, int = 1);", DeclKind::Function),
         ] {
             let (first, second) = (bytes(plain, other, kind), bytes(other, plain, kind));
             assert_ne!(first, second, "{plain} {other}");
@@ -1151,6 +1176,7 @@ pub(crate) mod tests {
                 for &home in want {
                     expected.uv(home).bool(false).opt(false);
                 }
+                expected.count(0);
             }
             expected
                 .opt(true)

@@ -2075,6 +2075,10 @@ type numbers at the number of types already recorded for that owner.
 The owner's key and that ordinal together identify the type. Two
 specialisations can each have a first closure `local(0)` without
 sharing a key. An unused default contributes no instantiated expression.
+A default argument written in source is part of the function's own stream,
+the one that another namespace's declaration gives included
+(`digest-kinds.md` §5.6). A call that writes such a default alone (§7
+there) starts its check at the number the own stream had reached before it.
 
 The owner of the variable of each expanded expansion statement is numbered
 too: Kiln keeps the statement's pattern parts in an instantiated body,

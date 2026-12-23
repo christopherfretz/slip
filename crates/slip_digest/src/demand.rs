@@ -374,8 +374,7 @@ fn definition(w: &mut Walk<'_>, e: DeclId, owner: &Written, out: &mut Vec<Writte
 /// initialiser of an entity of the definition class: what the own stream
 /// declared is met again there first, in the same order (the
 /// parameters), and recorded once. Then each instantiated default
-/// argument in parameter order, or a field's initialiser (§11.4). Last, the
-/// default arguments only a call writes (`expr_init::other_default`).
+/// argument in parameter order, or a field's initialiser (§11.4).
 pub(crate) fn number_parts(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
     if let Some(def) = defining_declaration(w, e) {
         drop(w.take_unit());
@@ -391,11 +390,6 @@ pub(crate) fn number_parts(w: &mut Walk<'_>, s: &mut Stream, e: DeclId) {
         crate::operands::begin(w, e, None);
         crate::expr::child(w, s, x);
         crate::operands::number(w);
-    }
-    for x in crate::decl_func::unwritten_defaults(w, e) {
-        drop(w.take_unit());
-        w.unit.local.holder = Some(e);
-        crate::expr::child(w, s, x);
     }
 }
 
