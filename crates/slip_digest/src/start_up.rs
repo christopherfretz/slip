@@ -252,29 +252,33 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
         if !matches!(ast.decls.get(d).kind(), DeclKind::Var | DeclKind::VarTemplateSpecialization) {
             continue;
         }
-        if in_template(ast, d) || !seen.insert(ast.first(d)) {
+        if in_template(ast, d) {
             continue;
         }
-        if let Some(holder) = function_of(ast, d) {
-            if ast.is_static_local(d) {
-                let init = init_of(ast, d);
-                let short = display_name(ast, d);
-                let short = short.rsplit("::").next().unwrap_or_default();
-                let name = format!("{}::{short}", display_name(ast, holder));
-                // A variable of a function has no key of its own: its
-                // function's, its name and its place among those of the name.
-                let place = nth.entry((holder, short.to_owned())).or_default();
-                *place += 1;
-                let key = |keys: &mut Keys<'_>| {
-                    let mut e = Encoder::new();
-                    e.digest(&keys.key_id(holder).ok()?).str(short).uv(*place);
-                    Some(tagged_digest("slip.start_up.local", e.as_bytes()))
-                };
-                let keys = key(&mut raw).and_then(|a| Some([a, key(&mut mapped)?]));
-                let instantiated = origin(ast, d) != Origin::Ordinary;
-                let by = By::Runs;
-                out.locals.push(Variable { name, instantiated, init, by, keys });
-            }
+        let holder = function_of(ast, d);
+        // An `extern` declaration in a function defines nothing. The variable
+        // is one outside, and another declaration can define it.
+        if (holder.is_some() && !ast.is_static_local(d)) || !seen.insert(ast.first(d)) {
+            continue;
+        }
+        if let Some(holder) = holder {
+            let init = init_of(ast, d);
+            let short = display_name(ast, d);
+            let short = short.rsplit("::").next().unwrap_or_default();
+            let name = format!("{}::{short}", display_name(ast, holder));
+            // A variable of a function has no key of its own: its
+            // function's, its name and its place among those of the name.
+            let place = nth.entry((holder, short.to_owned())).or_default();
+            *place += 1;
+            let key = |keys: &mut Keys<'_>| {
+                let mut e = Encoder::new();
+                e.digest(&keys.key_id(holder).ok()?).str(short).uv(*place);
+                Some(tagged_digest("slip.start_up.local", e.as_bytes()))
+            };
+            let keys = key(&mut raw).and_then(|a| Some([a, key(&mut mapped)?]));
+            let instantiated = origin(ast, d) != Origin::Ordinary;
+            let by = By::Runs;
+            out.locals.push(Variable { name, instantiated, init, by, keys });
             continue;
         }
         let redecls = || ast.redecls_of(d).chain([d]);

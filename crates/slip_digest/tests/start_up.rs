@@ -274,6 +274,29 @@ fn a_variable_of_a_function_that_is_no_longer_constant_is_a_finding() {
     }
 }
 
+/// An `extern` declaration in a function is no definition. The one that
+/// follows outside the function starts, as without the declaration.
+#[test]
+fn a_definition_after_an_extern_declaration_in_a_function_starts() {
+    for before in [
+        "int g(){ extern int a; return a; } int a=f();",
+        "int g(){ return []{ extern int a; return a; }(); } int a=f();",
+        "int g(){ { extern int a; return a; } } int a=f();",
+        "template<class T> int g(){ extern int a; return a; } int h(){ return g<int>(); } int a=f();",
+        "namespace p{ int g(){ extern int a; return a; } int a=f(); }",
+        "int g(){ extern thread_local int a; return a; } thread_local int a=f();",
+        // The twin: declared in the function after the definition.
+        "int a=f(); int g(){ extern int a; return a; }",
+    ] {
+        starts(&format!("int f(); {before}"), &[], 1);
+        starts(&format!("{X}f(); {before} int u(){{ return X<int>::m; }}"), &["X<int>::m"], 1);
+    }
+    starts("int f(); int g(){ extern int a; return a; }", &[], 0);
+    // It keeps its counterpart, also when its name moves.
+    let moved = "int f(); namespace legacy{ int g(){ extern int a; return a; } int a=f(); }";
+    compare(moved, None, None);
+}
+
 /// The destructor of a variable that was constant runs in both images. Its
 /// value is still no longer constant.
 #[test]
