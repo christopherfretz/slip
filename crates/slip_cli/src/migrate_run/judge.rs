@@ -46,8 +46,9 @@ pub(super) struct Driver {
     /// Readers whose pre-image map job published no shard, once it ran.
     pre_unpublished: Option<BTreeSet<Digest>>,
     pending_pairs: judge_pairs::Pairs,
-    /// Whether some image of this run split a mover.
-    split: bool,
+    /// Whether the run publishes only an image of which verify accepts every
+    /// reader: with ladders always, else once some image split a mover.
+    every_reader: bool,
     /// The images of which verify accepts every reader.
     accepted: BTreeSet<Digest>,
 }
@@ -59,28 +60,33 @@ impl Default for Driver {
             gate_rounds: 0,
             pre_unpublished: None,
             pending_pairs: BTreeMap::new(),
-            split: false,
+            every_reader: false,
             accepted: BTreeSet::new(),
         }
     }
 }
 
 impl Driver {
+    pub fn new(site_ladders: bool) -> Self {
+        Self { every_reader: site_ladders, ..Self::default() }
+    }
+
     pub(super) fn observe(&mut self, image: Digest, verdict: &publication::Verdict) {
-        self.split |= verdict.issues.iter().any(|i| i.class() == super::issues::SPLIT);
+        self.every_reader |= verdict.issues.iter().any(|i| i.class() == super::issues::SPLIT);
         if verdict.all_accepted {
             self.accepted.insert(image);
         }
     }
 
-    /// The judge and the gate let an image through with readers verify
-    /// does not accept. The pin which repairs a split can be what changes
-    /// such a reader, so after one the run publishes only an image of
-    /// which verify accepts them all. A set refused in `state` keeps its
-    /// own stop.
+    /// The judge and the gates let an image through with readers verify
+    /// does not accept. Such a reader may call another overload where a
+    /// declaration stays and what found it moves. Site ladders write
+    /// openings the plan refused, and a pin which repairs a split changes
+    /// the plan too, so those runs publish only an image of which verify
+    /// accepts every reader. A set refused in `state` keeps its own stop.
     pub fn withholds(&self, state: SetState, image: Option<Digest>) -> bool {
         state == SetState::Accepted
-            && self.split
+            && self.every_reader
             && !image.is_some_and(|id| self.accepted.contains(&id))
     }
 
@@ -857,7 +863,7 @@ mod tests {
     }
 
     #[test]
-    fn wp571_after_a_split_only_an_accepted_image_publishes() {
+    fn wp571_only_an_image_with_every_reader_accepted_publishes() {
         use super::super::issues::{Issue, SPLIT, Source};
         let [refused, accepted] = [1, 2].map(|n| Digest([n; 32]));
         let mut driver = Driver::default();
@@ -873,6 +879,13 @@ mod tests {
         assert!(withholds(&driver, Some(refused)) && withholds(&driver, None));
         // A refused set publishes nothing already, for a reason of its own.
         assert!(!driver.withholds(SetState::Refused, None));
+        // With ladders no split is needed.
+        let mut ladders = Driver::new(true);
+        assert!(withholds(&ladders, None));
+        ladders.observe(refused, &publication::Verdict::default());
+        ladders.observe(accepted, &clean);
+        assert!(withholds(&ladders, Some(refused)) && !withholds(&ladders, Some(accepted)));
+        assert!(!withholds(&Driver::new(false), None));
     }
 
     /// WP-006's golden map shard (status `diagnosed`), set to `status`.

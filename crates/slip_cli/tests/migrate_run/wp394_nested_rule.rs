@@ -36,6 +36,18 @@ fn nested_run(
     tus: &[&str],
     policy: &str,
 ) -> NestedRun {
+    nested_run_with(tag, to, files, tus, policy, &[])
+}
+
+/// [`nested_run`] with `options` added to the command.
+fn nested_run_with(
+    tag: &str,
+    to: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+    policy: &str,
+    options: &[&str],
+) -> NestedRun {
     let root = test_root(&format!("wp394-{tag}"));
     let src = root.join("src");
     for (path, text) in files {
@@ -52,6 +64,7 @@ fn nested_run(
         root.join("migrate-store"),
     );
     let mut args = os(&["migrate", "run", "--from", FROM, "--to", to, "-j", "1"]);
+    args.extend(os(options));
     for (flag, path) in [
         ("--db", cdb.as_path()),
         ("--owned", &src),
@@ -386,4 +399,105 @@ fn wp394_to_under_another_parent_is_to_parent() {
     let Some(Value::Array(rounds)) = get_field(&run.summary, "rounds") else { panic!("rounds") };
     assert_eq!(get_str(&rounds[0], "fold_error"), Some("to_parent"), "{:?}", run.summary);
     assert!(run.patch.is_empty(), "{}", run.patch);
+}
+
+/// The stay causes of the run's one round: `(arm, name)` with the offset it cites.
+fn stay_causes(run: &NestedRun) -> Vec<(String, String, String)> {
+    let text = fs::read_to_string(run.migrate_store.join("stay-explain.1")).unwrap();
+    text.lines()
+        .map(|line| {
+            let fields: Vec<_> = line.split('\t').collect();
+            let at = fields[5].strip_prefix("at=").unwrap().rsplit('@').next().unwrap();
+            (fields[1].to_owned(), fields[2].to_owned(), at.to_owned())
+        })
+        .collect()
+}
+
+/// The published declaration keeps exactly the stayers of the published sides, which
+/// are the units `stay-explain` names, and the rest moves.
+fn assert_sides(run: &NestedRun, stayers: usize, movers: usize) {
+    let sides = get_field(&run.summary, "sides").unwrap();
+    let keys = |side| -> Vec<_> {
+        let keys = get_field(sides, side).and_then(Value::as_array).unwrap();
+        keys.iter().map(|k| Digest::from_hex(k.as_str().unwrap()).unwrap()).collect()
+    };
+    let kept = keys("stayers");
+    assert_eq!((kept.len(), keys("movers").len()), (stayers, movers), "{sides:?}");
+    assert_eq!(Declared::from_bytes(&fs::read(&run.decl).unwrap()).unwrap().kept(), kept);
+    let text = fs::read_to_string(run.migrate_store.join("stay-explain.1")).unwrap();
+    let mut named: Vec<_> =
+        text.lines().map(|l| Digest::from_hex(l.split('\t').nth(3).unwrap()).unwrap()).collect();
+    named.sort_unstable();
+    assert_eq!(named, kept, "{text}");
+}
+
+/// WP-568: with ladders on, a stay in a nested-name opening. The declaration that `x`
+/// and `y` share keeps its opening, so `y` is held with `x`; `b` is a declaration of its
+/// own beside the stayer `a` and moves. The sides and the published declaration say so,
+/// and verify accepts that declaration for the image.
+#[test]
+fn wp568_ladders_hold_what_a_nested_name_opening_keeps() {
+    let (pre, post) = (
+        "namespace outer::legacy { int x, y; }\n\
+         namespace outer::legacy { int a; int b; }\n\
+         int use() { return outer::legacy::y + outer::legacy::b; }\n",
+        "namespace outer::legacy { int x, y; }\n\
+         namespace outer::acme { } namespace outer::legacy { int a; } namespace outer::acme { int b; }\n\
+         int use() { return outer::legacy::y + outer::acme::b; }\n",
+    );
+    let policy = "stay outer::legacy::x\nstay outer::legacy::a\n";
+    let run =
+        nested_run_with("ladders", TO, &[("a.cpp", pre)], &["a.cpp"], policy, &["--site-ladders"]);
+    run.assert_verified("ladders", &["a.cpp"], &[("a.cpp", post)]);
+    assert_sides(&run, 3, 1);
+    let causes = stay_causes(&run);
+    for (arm, name) in [("stay_not_honoured", "y"), ("policy", "x"), ("policy", "a")] {
+        let name = format!("outer::legacy::{name}");
+        assert!(causes.iter().any(|(a, n, _)| (a.as_str(), n) == (arm, &name)), "{causes:?}");
+    }
+}
+
+/// WP-568: `T` is in two nested-name openings, each kept for the macro line it shares
+/// with a stayer and its sibling. No site names `T`, so its base hold cites the first
+/// opening's root, and that is the component the rule names, not the parent before it.
+#[test]
+fn wp568_a_nested_name_hold_cites_the_component_the_rule_names() {
+    let source = "#define D1 int x1; int y1;\n#define D2 int x2; int y2;\n\
+                  namespace outer::legacy { D1 struct T {}; }\n\
+                  namespace outer::legacy { D2 struct T; }\n\
+                  namespace outer::legacy { int spare; }\n";
+    let policy = "stay outer::legacy::x1\nstay outer::legacy::x2\n";
+    let files = [("a.cpp", source)];
+    let run = nested_run_with("cited", TO, &files, &["a.cpp"], policy, &["--site-ladders"]);
+    let post = source.replace("legacy { int spare", "acme { int spare");
+    run.assert_verified("cited", &["a.cpp"], &[("a.cpp", &post)]);
+    assert_sides(&run, 5, 1);
+    let first = source.find("legacy").unwrap().to_string();
+    let cited = ("base".to_owned(), "outer::legacy::T".to_owned(), first);
+    let causes = stay_causes(&run);
+    assert!(causes.contains(&cited), "{causes:?}");
+}
+
+/// WP-568: ladders do not admit a `--to` under another parent. Nothing is published:
+/// no image, no declaration, and every unit is on the staying side.
+#[test]
+fn wp568_ladders_keep_to_parent_an_input_error() {
+    let files = [("a.cpp", "namespace outer::legacy { int x, y; }\n")];
+    let policy = "stay outer::legacy::x\n";
+    let run = nested_run_with(
+        "ladders-to-parent",
+        "other::acme",
+        &files,
+        &["a.cpp"],
+        policy,
+        &["--site-ladders"],
+    );
+    assert_ne!(run.status, 0, "{}", run.stderr);
+    assert!(run.stderr.contains("to_parent"), "{}", run.stderr);
+    assert_eq!(get_str(&run.summary, "stop_reason"), Some("fold_error"), "{:?}", run.summary);
+    assert!(get_str(&run.summary, "overlay").is_none(), "{:?}", run.summary);
+    assert!(run.patch.is_empty() && !run.decl.exists(), "{}", run.patch);
+    let sides = get_field(&run.summary, "sides").unwrap();
+    let side = |name| get_field(sides, name).and_then(Value::as_array).unwrap().len();
+    assert_eq!((side("stayers"), side("movers")), (2, 0), "{sides:?}");
 }
