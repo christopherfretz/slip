@@ -722,3 +722,6 @@ fn patch_headers_are_read_by_the_hunks_line_counts() {
     }
     check_headers(b"--- src/a b.h\t\n+++ src/a b.h\t\n", ["src/a b.h"].into_iter()).unwrap();
 }
+
+#[path = "zz_review.rs"]
+mod zz_review;
