@@ -144,7 +144,50 @@ pub(crate) struct Fixture {
     /// WP-245 (DU-1): every owned-file reference found through a using-directive path,
     /// from Kiln's written references (`du1`).
     du: du1::Collected,
+    /// Whether the case asked the fixture's row of `relocate_render.p1`.
+    pin: PinAsked,
     _tree_parent: case_scratch::Scratch,
+}
+
+/// A case whose tag has a row in `relocate_render.p1` must compare its image with that
+/// row ([`check_verifies`]). If it only converges, the row is dead, and the case fails
+/// when its fixture is dropped. No other case is needed for this, so it holds in every
+/// shard and under any filter. Limit: a row whose tag no case builds is not seen.
+struct PinAsked {
+    tag: String,
+    asked: std::sync::atomic::AtomicBool,
+}
+
+impl PinAsked {
+    fn new(tag: &str) -> PinAsked {
+        PinAsked { tag: tag.to_owned(), asked: false.into() }
+    }
+
+    fn ask(&self) {
+        self.asked.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl Drop for PinAsked {
+    fn drop(&mut self) {
+        if !verify_target() || *self.asked.get_mut() || std::thread::panicking() {
+            return;
+        }
+        if !known_p1().iter().any(|p| p.tag == self.tag) {
+            return;
+        }
+        let dead = format!(
+            "{}: the case never compares its image with its row of relocate_render.p1: \
+             take the row out, or compare the image",
+            self.tag
+        );
+        // The survey prints, as `verify_cli::assert_outcome` does.
+        if std::env::var_os("SLIP_P1_LIST").is_some_and(|v| v == "1") {
+            println!("P1 unasked {dead}");
+        } else {
+            panic!("{dead}");
+        }
+    }
 }
 
 type ExtractFailure = (Tree, case_scratch::Scratch, String);
@@ -289,6 +332,7 @@ impl Fixture {
                 .collect(),
             std: std.to_owned(),
             du,
+            pin: PinAsked::new(name),
             _tree_parent: tree_parent,
         })
     }
@@ -1981,6 +2025,7 @@ fn check_verifies(
     posts: &[String],
     reuse: Option<&Shared>,
 ) {
+    done.fx.pin.ask();
     let context = || format!("{}\n{}", posts.join("\n"), done.summary());
     // The engine's image is this one, under this policy: its outcome is this
     // image's, over the same `zz_pre` / `zz_post` and the same lines.
@@ -2073,6 +2118,7 @@ fn run_c26_verify(
             std: "c++26",
         };
         let work = root.join("zz_verify");
+        done.fx.pin.ask();
         verify_cli::assert_verifies(tag, &work, &img, known_p1(), &|| {
             format!("{}\n{}", posts.join("\n"), done.summary())
         });
