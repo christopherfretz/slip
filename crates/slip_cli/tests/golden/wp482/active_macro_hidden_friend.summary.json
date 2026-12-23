@@ -209,6 +209,13 @@
     "movers_len": 7,
     "stayers_len": 0
   },
+  "startup_order": {
+    "allowed": [],
+    "parsed": 1,
+    "state": "none",
+    "units": [],
+    "unused": []
+  },
   "stayer_census": {
     "by_rule": {},
     "moved_pct": 100.0,

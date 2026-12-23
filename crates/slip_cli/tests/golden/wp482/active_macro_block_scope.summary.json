@@ -219,6 +219,13 @@
     "movers_len": 4,
     "stayers_len": 2
   },
+  "startup_order": {
+    "allowed": [],
+    "parsed": 1,
+    "state": "none",
+    "units": [],
+    "unused": []
+  },
   "stayer_census": {
     "by_rule": {
       "S2:declared_only": 1,

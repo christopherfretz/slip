@@ -285,6 +285,13 @@
     "movers_len": 0,
     "stayers_len": 5
   },
+  "startup_order": {
+    "allowed": [],
+    "parsed": 0,
+    "state": "not_run",
+    "units": [],
+    "unused": []
+  },
   "stayer_census": {
     "by_rule": {
       "stop:refusal_free": 5
