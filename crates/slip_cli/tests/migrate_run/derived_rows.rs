@@ -232,17 +232,14 @@ fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
 }
 
 /// The causes of the `indeterminate` rows that verify gives a program of one
-/// source file when nothing in it changes.
+/// file when nothing in it changes.
 fn causes(root: &Path, program: &Program<'_>) -> Vec<String> {
     let root = root.join(format!("cause-{}", program.name));
-    let sources: Vec<_> = program.files.iter().filter(|(file, _)| is_source(file)).collect();
-    let [(file, _)] = sources[..] else { panic!("{}: several sources", program.name) };
+    let [(file, text)] = &program.files[..] else { panic!("{}: several files", program.name) };
     let (pre, post) = (root.join("pre"), root.join("post"));
     for tree in [&pre, &post] {
         fs::create_dir_all(tree).unwrap();
-        for (file, text) in &program.files {
-            fs::write(tree.join(file), text).unwrap();
-        }
+        fs::write(tree.join(file), text).unwrap();
     }
     let db =
         write_cdb_standard(&pre, oracle::oracle().as_command_word(), &[file], program.standard);
@@ -319,6 +316,14 @@ fn a_body_of_a_local_type_rejects() {
 #[test]
 fn a_body_of_a_local_type_that_keeps_its_meaning_moves() {
     check("local-right", include_str!("derived_rows/local_bodies_right.txt"), moved);
+}
+
+/// The same unit when the lambda finds the destination by a directive or a
+/// using-declaration.
+#[test]
+fn a_directive_in_a_lambda_in_a_type_rejects() {
+    let fixture = include_str!("derived_rows/lambda_directives.txt");
+    check("directives", fixture, |p| if p.name.contains("_same_") { moved(p) } else { kept(p) });
 }
 
 /// Published wrong by the site ladders only, before WP-609.
