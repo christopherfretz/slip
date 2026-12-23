@@ -2142,11 +2142,9 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         "I_operands" => (I, "I: indeterminate: `<operands>` reaching a keyless unit"),
         "I_friend" => (I, "I: indeterminate: a friend of a keyless class template"),
         "I_class" => (I, "I: indeterminate: a keyless class template and its members"),
-        // WP-234's coroutine and rewritten-operator cases hold their ADL bindings.
-        // WP-4651 gives the library defaults individual keys. Their incomplete
-        // accounts and the existing Strong_order findings still refuse both
-        // images. Coroutine comparison also exposes incomplete Alias,
-        // PartialMatch and Satisfaction accounts.
+        // WP-234's coroutine case holds its ADL binding. WP-4651 gives the library
+        // defaults individual keys; coroutine comparison exposes incomplete Alias,
+        // PartialMatch and Satisfaction accounts, which still refuse the image.
         "I_std_substitution" => {
             (I, "I: indeterminate: libstdc++ default argument coverage and constraint bindings")
         }

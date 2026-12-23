@@ -62,6 +62,8 @@ mod wp325_destructor;
 #[path = "verify/wp398_adl_bringer.rs"]
 mod wp398_adl_bringer;
 
+#[path = "verify/using_enum.rs"]
+mod using_enum;
 #[path = "verify/wp287_traced.rs"]
 mod wp287_traced;
 #[path = "verify/wp475_content.rs"]
@@ -4294,53 +4296,25 @@ fn wp261_libstdcxx_relocate_std_initializer_list() {
     assert!(groups(&report).is_empty(), "{out:?}");
 }
 
-/// WP-261 r2 (design s-r2): the same with `<compare>`. After WP-4696
-/// and WP-4712 complete the 29 `DefaultArg` accounts, the three
-/// `spelling/using-enum` indeterminates are the remaining findings.
+/// WP-261 r2 (design s-r2): the same with `<compare>`, whose
+/// `__compare` bodies name `_Fp_fmt` in a `using enum` (WP-620).
 #[test]
 fn wp261_libstdcxx_relocate_std_compare() {
     let pre = "#include <compare>\nnamespace std { int mine(); }\nusing namespace std;\n\
                int u() { return mine(); }\n";
     let post = "#include <compare>\nnamespace acme { int mine(); }\nusing namespace std;\n\
                 using namespace acme;\nint u() { return mine(); }\n";
-    let (out, report) = wp261_run(
-        "wp261-s-r2",
-        &[("m.cpp", pre, post)],
-        &[("m.cpp", "")],
-        "relocate std => :: acme",
-        None,
-    );
-    assert_verdict(&out, &report, "not_verified");
-    assert_eq!(states(&report), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
-    assert_eq!(u64_at(&report, "observers.indeterminate_only"), 1, "{out:?}");
-    assert_eq!(u64_at(&report, "findings.total"), 3, "{out:?}");
-    for group in get(&report, "findings.groups").as_array().unwrap() {
-        assert_eq!(str_at(group, "kind"), "indeterminate", "{out:?}");
-        assert_eq!(str_at(group, "where.pre.what"), "unaccounted spelling/using-enum", "{out:?}");
-        assert_eq!(str_at(group, "where.post.what"), "unaccounted spelling/using-enum", "{out:?}");
+    for std in ["-std=c++20", "-std=c++23"] {
+        let (out, report) = wp261_run(
+            &format!("wp261-s-r2-{}", &std[8..]),
+            &[("m.cpp", pre, post)],
+            &[("m.cpp", std)],
+            "relocate std => :: acme",
+            None,
+        );
+        assert_verdict(&out, &report, "verified");
+        assert!(groups(&report).is_empty(), "{std}: {out:?}");
     }
-    let mut got = groups(&report);
-    got.sort();
-    let want: Vec<(String, String)> = [
-        (
-            "indeterminate",
-            "template <class> auto std::__compare::_Strong_order::_S_fp_bits(type-parameter-0-0)",
-        ),
-        (
-            "indeterminate",
-            "template <class> std::__compare::_Strong_order::_Fp_fmt \
-             std::__compare::_Strong_order::_S_fp_fmt()",
-        ),
-        (
-            "indeterminate",
-            "template <class> std::strong_ordering \
-             std::__compare::_Strong_order::_S_fp_cmp(type-parameter-0-0, type-parameter-0-0)",
-        ),
-    ]
-    .iter()
-    .map(|(k, n)| ((*k).to_owned(), (*n).to_owned()))
-    .collect();
-    assert_eq!(got, want, "{out:?}");
 }
 
 /// WP-261 t05: the dependency's and the moved opening are both `[[deprecated("old")]]`

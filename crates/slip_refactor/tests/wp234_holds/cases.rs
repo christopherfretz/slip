@@ -352,8 +352,8 @@ fn adl_hold_r4_r5_generic_lambda_and_member_template() {
 
 /// R-6 & R-7 (F1 §7 `rewritten`): `!=` rewritten to `using ::ext::operator==;` and
 /// `<` rewritten to `using ::ext::operator<=>;`.
-/// With the default accounts covered by Kiln WP-4696 and WP-4712, the R-7
-/// P1 pin retains the three independent `<compare>` findings.
+/// The default accounts are covered by Kiln WP-4696 and WP-4712, and the three
+/// `using enum` bodies of `<compare>` by WP-620: verify accepts both images.
 #[test]
 fn adl_hold_r6_r7_rewritten_ops() {
     let x6 = format!(

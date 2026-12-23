@@ -428,6 +428,8 @@ says so in its note.
   function's meaning even when nothing uses the alias;
 - a using-declaration, a using-directive and an empty declaration write
   nothing: their effect is in the references resolved through them;
+- a `using enum` writes the enumeration it names, as a `ref`, then what
+  its qualifier holds as written (§4.4 "Spellings", rule 11);
 - a block-scope declaration of a function or of a variable with linkage
   (`DeclMisc` `misc-local-extern`) is written as a `ref`: the entity is a
   unit of the namespace it belongs to. A function's `ref` is followed by a
@@ -1574,8 +1576,15 @@ The rest of profile mode:
      concept's). Only templated code can hold an instantiation-dependent
      operand, and there, where Kiln keeps no written form, the unit is
      indeterminate:
-     - a `using enum` (`spelling/using-enum`): Kiln keeps the
-       enumeration, not the qualifier or alias it was named through;
+     - a `using enum` whose operand is a splice (`spelling/using-enum`,
+       in the operand unit): Kiln keeps the enumeration, and neither a
+       qualifier nor a `using-decl` row. Any other `using enum`, at
+       namespace, class or block scope and in templated or plain code,
+       writes the enumeration it names (`Ast::using_target`) and reads its
+       qualifier (`Ast::decl_qualifier`) into the list, as a
+       using-declaration's is. An alias it names is not written: an alias
+       of the same enumeration declares the same names, and what the
+       alias's own spelling holds is its declaration's;
      - a qualified pseudo-destructor whose qualifier Kiln did not keep
        (neither `expr_nns` nor `pseudo_dtor_first`):
        `spelling/pseudo-destructor-qualifier`;
@@ -3297,7 +3306,7 @@ map keyed by `DeclId`, and its row says what an entry's value is.
 | `friend_form` | bookkeeping | out | - | index of the friend's written form in `DeclArena` `friend_forms` (Kiln WP-3164, `decl.rs:1921`); the form's rows are `FriendForm`'s |
 | `subst_failed` | flag | out | - | what failed to form, silently, in an invalid declaration (Kiln WP-3281, `decl.rs:1925`; WP-136, digest §2.1, §8, §10): read by the walk to classify `DeclFlags` `0-invalid` — kinds 1, 2, 3 and 5 are no entity and no unit (a `Ref` to one is `Unaccounted("ref/failed-substitution")`), kind 4 is written as a never-instantiated class specialisation, kind 6 is `Unaccounted("decl/trapped")`; never written into a stream |
 | `written_decl_type` | written | unsupported | - | the declared type as written (sugar and placeholder included) of a deduced-placeholder variable or deduced-return function when the deduced part contains a written expression (Kiln WP-3640, `kiln_ast/src/decl.rs:1945`): read by `docs/wp/WP-156.md` (not read here; parity with the old pin) |
-| `decl_qualifier` | written | unsupported | - | the nested-name-specifier written on a declaration's declarator-id, tag head, `using enum`, or qualified friend (Kiln WP-3690, WP-3721, `kiln_ast/src/decl.rs:1952`): read by `docs/wp/WP-126.md` and `docs/wp/WP-156.md` (not read here; parity with the old pin) |
+| `decl_qualifier` | written | unsupported | - | the nested-name-specifier written on a declaration's declarator-id, tag head, `using enum`, or qualified friend (Kiln WP-3690, WP-3721, `kiln_ast/src/decl.rs:1952`): a `using enum`'s is read by `own_spelling::using_enum` (§4.4 rule 11); the others by `docs/wp/WP-126.md` and `docs/wp/WP-156.md` (not read here; parity with the old pin) |
 | `friend_spec_locs` | location | out | - | token locations of the decl-specifiers recorded in `FriendForm::specs` (Kiln WP-3732) |
 | `friend_bindings` | entity | out | - | a friend's lookup rule, bound entity and using-declaration `via` (Kiln WP-4003, WP-4009, `kiln_ast/src/decl.rs:1952`); the rows are `FriendBinding`'s |
 | `friend_spec_using_candidates` | entity | out | - | the using-declarations, parallel to `FriendForm::found`, along a dependent friend template-id's candidates (Kiln WP-4003, `kiln_ast/src/decl.rs:1955`): how the candidates were reached, as `shadow_named` |
