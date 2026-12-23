@@ -306,19 +306,7 @@ fn wp630_known_loss_a_friend_of_the_callee_keeps_a_stringized_argument() {
     let dependency = "namespace legacy::detail { inline int fixed() { return 0; } }\n\
                       using namespace legacy;\nusing namespace detail;\n";
     for (name, callee, friend, call, kept) in programs {
-        let value = if name.starts_with("constructor") { ".v" } else { "" };
-        let (line, directive) = match name {
-            "member-friend-plain" => ("", ""),
-            "member-friend-directive" => ("", "\n#ifdef X\nint x;\n#endif\n"),
-            _ => ("int line = __LINE__;", ""),
-        };
-        let source = format!(
-            "#include \"dep/dep.h\"\n{callee}\n{friend}\n{line}\n#define E(e) {call}\n\
-             namespace legacy::detail {{ struct S {{}}; int f(S) {{ return 4; }} {directive}}}\n// apart\n\
-             int g() {{ return E(detail::f(S{{}})){value}; }}\n// apart\n\
-             namespace legacy {{ int apart() {{ return 0; }} }}\nint main() {{ return g(); }}\n"
-        );
-        let respelled = "+int g() { return E(::acme::detail::f(::acme::detail::S{}))";
+        let source = stringizing(name, callee, friend, call);
         // The controls once, in the mode that loses the others.
         let ordinary = ("ordinary", &[][..]);
         let mut runs = vec![("c++23", ordinary)];
@@ -334,19 +322,40 @@ fn wp630_known_loss_a_friend_of_the_callee_keeps_a_stringized_argument() {
         for (standard, (mode, options)) in runs {
             let tag = format!("friend-{name}-{standard}-{mode}");
             let (patch, report, summary) = run(&tag, standard, options, &source, dependency);
-            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
             wp343_verified(&tag, &report, &patch);
-            let kept = kept && mode == "ordinary";
-            assert!(patch.contains("+namespace acme { int apart()"), "{tag}: {patch}");
-            assert_eq!(patch.contains("+namespace acme::detail {"), !kept, "{tag}: {patch}");
-            assert_eq!(patch.contains(respelled), !kept, "{tag}: {patch}");
-            // The patch can show the kept line as context, but never as a changed one.
-            let changed = patch.contains("\n+int g()") || patch.contains("\n-int g()");
-            assert_eq!(changed, !kept, "{tag}: {patch}");
-            let held = refused(&summary, "spell_rejected:admit_image_lookup_failed");
-            assert_eq!(held.unwrap_or(0), if kept { 2 } else { 0 }, "{tag}: {summary:?}");
+            argument_is_kept(&tag, kept && mode == "ordinary", &patch, &summary);
         }
     }
+}
+
+/// The program: `g` gives `E` an argument that `call` also stringizes.
+fn stringizing(name: &str, callee: &str, friend: &str, call: &str) -> String {
+    let value = if name.starts_with("constructor") { ".v" } else { "" };
+    let (line, directive) = match name {
+        "member-friend-plain" => ("", ""),
+        "member-friend-directive" => ("", "\n#ifdef X\nint x;\n#endif\n"),
+        _ => ("int line = __LINE__;", ""),
+    };
+    format!(
+        "#include \"dep/dep.h\"\n{callee}\n{friend}\n{line}\n#define E(e) {call}\n\
+         namespace legacy::detail {{ struct S {{}}; int f(S) {{ return 4; }} {directive}}}\n// apart\n\
+         int g() {{ return E(detail::f(S{{}})){value}; }}\n// apart\n\
+         namespace legacy {{ int apart() {{ return 0; }} }}\nint main() {{ return g(); }}\n"
+    )
+}
+
+/// The run ends well, and `g` keeps its argument as written or gets a respelled one.
+fn argument_is_kept(tag: &str, kept: bool, patch: &str, summary: &Value) {
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{tag}");
+    assert!(patch.contains("+namespace acme { int apart()"), "{tag}: {patch}");
+    assert_eq!(patch.contains("+namespace acme::detail {"), !kept, "{tag}: {patch}");
+    let respelled = "+int g() { return E(::acme::detail::f(::acme::detail::S{}))";
+    assert_eq!(patch.contains(respelled), !kept, "{tag}: {patch}");
+    // The patch can show the kept line as context, but never as a changed one.
+    let changed = patch.contains("\n+int g()") || patch.contains("\n-int g()");
+    assert_eq!(changed, !kept, "{tag}: {patch}");
+    let held = refused(summary, "spell_rejected:admit_image_lookup_failed");
+    assert_eq!(held.unwrap_or(0), if kept { 2 } else { 0 }, "{tag}: {summary:?}");
 }
 
 /// Known loss of the ordinary mode (Kiln WP-5578). `legacy::a` finds an enumerator
