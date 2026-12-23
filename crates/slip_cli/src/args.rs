@@ -1751,6 +1751,7 @@ fn parse_migrate_survey(args: &[OsString]) -> Result<Invocation, UsageError> {
     }))
 }
 
+#[allow(clippy::too_many_lines, reason = "flat flag parser for the worker")]
 fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
     let values = options_only_with(
         args,
