@@ -9,10 +9,15 @@ Two variables, first needed in one gap. Exit status 6 is `int` before `long`, 9 
   other at the end of the unit. The image exchanges the two needs. The order in which the front end
   makes the definitions is the same in both images, and the places are in one gap. g++ takes the order
   of the needs. Wrong with g++.
-- `rounds_*`: both variables are needed only in bodies that g++ makes at the end of the unit, one
-  through two functions. g++ makes the bodies in rounds, in the order in which they were queued; clang
-  follows each body to its end. A dropped candidate that names the inner function puts it into the
-  first round. The order of the definitions in clang is the same in both images. Wrong with g++.
+- `rounds_*`: both variables are needed only in bodies that wait for the end of the unit, `int` through
+  two functions. A dropped candidate that names the inner function puts it into the first round of
+  the queue. clang keeps its order, g++ changes. The front end's queue changes its order too, so the
+  two lists of definitions differ. Wrong with g++.
+- `queue_*`: the same, but the list of definitions is equal. Through a function whose body calls a
+  constexpr function, or uses a variable whose initializer calls a function, g++ needs one round more
+  than clang and the front end. `*_added`: a dropped candidate names a function with a direct need.
+  `*_moved`: such a function's use moves in one gap. `queue_root_only`: the candidate names the
+  function that the initializer calls. Wrong with g++.
 - `nondep_*`: the body of a function template that nothing instantiates names the variable, and no
   argument decides which. clang instantiates a const integer there, g++ does not. `nondep_same_gap` is
   wrong with clang (only the order of the definitions shows it), `nondep_gcc_moves` with g++ (only the

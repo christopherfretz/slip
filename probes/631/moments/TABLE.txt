@@ -28,3 +28,8 @@ rounds_const                        9->9     9->6     g++
 rounds_plain                        9->9     9->6     g++
 unsure_after_late                   45->45   30->27   g++
 nondep_plain_ctl                    9->9     9->9     none
+queue_constexpr_added               6->6     9->6     g++
+queue_constexpr_moved               6->6     9->6     g++
+queue_variable_added                6->6     9->6     g++
+queue_variable_moved                6->6     9->6     g++
+queue_root_only                     6->6     9->6     g++
