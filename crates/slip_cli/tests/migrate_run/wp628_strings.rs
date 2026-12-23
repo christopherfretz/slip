@@ -183,11 +183,6 @@ int static_member() { return FF(detail::g(detail::G1{})); }
     ),
 ];
 
-/// The shapes for which the front end proves, in an ordinary run, that no use
-/// sees the literal's array type. With ladders the image is judged, and each
-/// shape publishes.
-const ORDINARY: &[&str] = &["plain"];
-
 #[test]
 fn wp628_a_program_that_reads_the_text_changes_and_the_run_names_each_string() {
     let movers = "namespace legacy::detail {
@@ -196,18 +191,14 @@ int a(A1) { return 0; } int b(B1) { return 0; } int c(C1) { return 0; }
 int d(D1) { return 0; } int e(E1) { return 0; } int g(G1) { return 0; }
 }
 ";
-    let every: Vec<_> = SHAPES.iter().map(|(name, _)| *name).collect();
+    // In an ordinary run the front end proves for each shape that no use sees
+    // the literal's array type (its WP-5520 and WP-5543 for all but `plain`).
+    let shapes: Vec<_> = SHAPES.iter().map(|(name, _)| *name).collect();
+    let used: String = SHAPES.iter().map(|(_, text)| *text).collect();
     for standard in STANDARDS {
-        for (mode, options, shapes) in
-            [("ordinary", &[][..], ORDINARY), ("ladders", LADDERS, every.as_slice())]
-        {
+        for (mode, options) in [("ordinary", &[][..]), ("ladders", LADDERS)] {
             let tag = format!("wp628-text-{mode}-{standard}");
             let root = test_root(&tag);
-            let used: String = SHAPES
-                .iter()
-                .filter(|(name, _)| shapes.contains(name))
-                .map(|(_, text)| *text)
-                .collect();
             let sum = shapes.join("() + ");
             let body = format!("{movers}{used}int main() {{ return {sum}(); }}\n");
             let summary = run(&root, &body, &[], options, standard);
