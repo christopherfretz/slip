@@ -7,14 +7,13 @@
 //! The values are the exits before and after the move, of g++ 13.3, g++ 14.2
 //! and clang 19.1, at -O0 and at C++17, C++20 and C++23.
 
+use super::engine::ENGINE;
 use super::*;
-
-const ENGINE: &[&str] = &["--judged-control", "--judge-rounds", "10"];
 
 #[track_caller]
 fn published(tag: &str, program: Program) {
     for standard in STANDARDS {
-        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS), ("-engine", ENGINE)] {
+        for (mode, options) in [("-engine", ENGINE), ("", &[][..]), ("-ladders", LADDERS)] {
             let ran = Ran::new(&format!("known-{tag}{mode}"), program, standard, options);
             ran.assert_published("none");
             assert_eq!(ran.findings(), [""; 0], "{tag}{mode} {standard}");

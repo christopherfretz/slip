@@ -4,7 +4,7 @@
 
 use super::*;
 
-const ENGINE: &[&str] = &["--judged-control", "--judge-rounds", "10"];
+pub(super) const ENGINE: &[&str] = &["--judged-control", "--judge-rounds", "10"];
 
 /// The run's stop reason and whether anything is published.
 fn outcome(tag: &str, program: Program, standard: &str, options: &[&str]) -> (String, bool) {
@@ -38,7 +38,7 @@ namespace legacy{ } namespace acme{ template<class T> int hit(const B&,",
 ///   14.2 do not compile the image;
 /// - `complete`: 7 -> 50 with all three.
 ///
-/// Ordinary mode publishes them. The engine publishes nothing.
+/// The engine publishes nothing. Ordinary mode publishes them.
 #[test]
 fn the_engine_withholds_an_instantiation_that_comes_too_early() {
     let programs = [
@@ -98,10 +98,10 @@ int main(){ return SZ<Late>::v; }
     ];
     for (tag, program) in programs {
         for standard in STANDARDS {
-            let ordinary = outcome(&format!("early-{tag}"), program, standard, &[]);
-            assert_eq!(ordinary, ("refusal_free".to_owned(), true), "{tag} {standard}");
             let engine = outcome(&format!("early-{tag}-engine"), program, standard, ENGINE);
             assert_eq!(engine, ("rejected".to_owned(), false), "{tag} {standard}");
+            let ordinary = outcome(&format!("early-{tag}"), program, standard, &[]);
+            assert_eq!(ordinary, ("refusal_free".to_owned(), true), "{tag} {standard}");
         }
     }
 }
