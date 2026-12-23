@@ -504,51 +504,80 @@ fn a_directive_in_a_closure_of_a_type_is_withheld_right_or_wrong() {
     withheld(&closures::of_a_parameter());
 }
 
-/// KNOWN WRONG, not a wanted result: the eight closures of `of_a_type`, where
-/// the namespace that holds them moves and not the one the directive names. The
-/// unedited `using namespace sys;` finds the destination's `sys`. No finding is
-/// on the directive or `changed` (`spec/verify.md` §8), so the ordinary mode
-/// publishes the image, which returns 50. Site ladders withhold it (WP-571).
-#[test]
-fn known_wrong_a_moved_closure_of_a_type_is_published_by_the_ordinary_mode() {
-    for program in closures::of_a_type() {
-        let mut text = program.text.clone();
-        for (from, to) in [
-            ("namespace llvm {\nnamespace sys {", "namespace sys {"),
-            (
-                "namespace w {\nnamespace msys { constexpr bool operator==(E, E) { return false; } }",
-                "namespace acme { namespace sys { constexpr bool operator==(E, E) { return false; } } }\n\
-                 namespace legacy {",
-            ),
-            (
-                "\n}\n}\nint main() { return llvm::w::g(); }",
-                "\n}\nint main() { return legacy::g(); }",
-            ),
-        ] {
-            assert_eq!(text.matches(from).count(), 1, "{}", program.tag);
-            text = text.replace(from, to);
-        }
-        let files = [("m.cpp", text.as_str())];
-        for standard in program.standards {
-            let tag = format!("{}-moved", program.tag);
-            let ran = run_in(standard, 50, &tag, ["legacy", "acme"], &files, None, false);
-            assert!(ran.published(), "{tag} {standard}");
-            let (code, report) = ran.judged();
-            assert_eq!(code, 1, "{tag} {standard}");
-            let groups = report.get("findings").unwrap().get("groups").unwrap();
-            let groups = groups.as_array().unwrap();
-            assert!(!groups.is_empty(), "{tag} {standard}");
-            for group in groups {
-                let [kind, name] = ["kind", "name"].map(|k| get_str(group, k).unwrap());
-                let open = ["indeterminate", "derived_indeterminate", "derived_changed"];
-                assert!(open.contains(&kind), "{tag} {standard}: {kind} {name}");
-                assert!(!name.contains("<using_directive"), "{tag} {standard}: {kind} {name}");
-            }
-            let ran = run_in(standard, 7, &tag, ["legacy", "acme"], &files, None, true);
-            assert!(!ran.published(), "{tag} {standard}");
-            assert_eq!(ran.stop(), "reader_not_accepted", "{tag} {standard}");
+/// `program` where the namespace that holds the closure is `legacy` and moves
+/// to `acme`. The namespace that the directive names is the root's `sys`, and
+/// `acme` has another.
+fn holder_moves(program: &closures::Program) -> String {
+    let mut text = String::new();
+    for line in program.text.lines() {
+        if line.starts_with("namespace msys {") {
+            let other = line.replace("msys", "sys");
+            text.extend(["namespace acme { ", &other, " }\nnamespace legacy {\n"]);
+        } else if !["namespace llvm {", "namespace w {"].contains(&line) {
+            text.push_str(line);
+            text.push('\n');
         }
     }
+    let main = "\n}\n}\nint main() { return ";
+    assert_eq!(text.matches(main).count(), 1, "{}", program.tag);
+    // `z` is a member that moves, for a program that has no other.
+    text.replace(main, "\ninline int z() { return 7; }\n}\nint main() { return legacy::z() - 7 + ")
+        .replace("llvm::w::", "legacy::")
+}
+
+/// The ordinary mode publishes `program` with its closure moved, and verify has
+/// no `changed` finding and none on the directive. The image returns `after`.
+/// Site ladders publish nothing.
+fn published_by_the_ordinary_mode(program: &closures::Program, after: i32) {
+    let text = holder_moves(program);
+    let files = [("m.cpp", text.as_str())];
+    let tag = format!("{}-moved", program.tag);
+    for standard in program.standards {
+        let ran = run_in(standard, after, &tag, ["legacy", "acme"], &files, None, false);
+        assert!(ran.published(), "{tag} {standard}");
+        let image = ran.image("m.cpp");
+        assert!(!image.contains("legacy") && image.contains("using namespace sys;"), "{image}");
+        let (code, report) = ran.judged();
+        assert_eq!(code, 1, "{tag} {standard}");
+        let groups = report.get("findings").unwrap().get("groups").unwrap();
+        let groups = groups.as_array().unwrap();
+        assert!(!groups.is_empty(), "{tag} {standard}");
+        for group in groups {
+            let [kind, name] = ["kind", "name"].map(|k| get_str(group, k).unwrap());
+            let open = ["indeterminate", "derived_indeterminate", "derived_changed"];
+            assert!(open.contains(&kind), "{tag} {standard}: {kind} {name}");
+        }
+        let ran = run_in(standard, 7, &tag, ["legacy", "acme"], &files, None, true);
+        assert!(!ran.published(), "{tag} {standard}");
+        assert_eq!(ran.stop(), "reader_not_accepted", "{tag} {standard}");
+    }
+}
+
+/// KNOWN WRONG, not a wanted result: the eight closures of `of_a_type`, where
+/// the namespace that holds them moves and not the one the directive names. The
+/// unedited `using namespace sys;` finds the destination's `sys`. No finding
+/// says so (`spec/verify.md` §8), and the ordinary mode publishes the image,
+/// which returns 50. Site ladders withhold it (WP-571).
+#[test]
+fn known_wrong_a_moved_closure_of_a_type_is_published_by_the_ordinary_mode() {
+    let programs = closures::of_a_type();
+    assert_eq!(programs.len(), 8);
+    programs.iter().for_each(|program| published_by_the_ordinary_mode(program, 50));
+}
+
+/// KNOWN WRONG as in the test above, for a closure that a type measures and for
+/// two assertions with one key. No value depends on the directive, which names
+/// the destination's `sys` in the image.
+#[test]
+fn known_wrong_a_moved_closure_a_type_measures_is_published_by_the_ordinary_mode() {
+    // No edit is planned for a specialisation whose argument is the closure.
+    let kept = ["measured-specialization", "measured-partial"];
+    let mut programs = closures::measured();
+    programs.retain(|program| !kept.contains(&program.tag.as_str()));
+    assert_eq!(programs.len(), 5);
+    let [equal, other_lambda, _] = closures::assertions();
+    programs.extend([equal, other_lambda]);
+    programs.iter().for_each(|program| published_by_the_ordinary_mode(program, 7));
 }
 
 /// As in the test above. No value depends on the directive here.

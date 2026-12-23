@@ -5336,7 +5336,9 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   function has no finding that decides: an operator picked through the other
   half of a split namespace leaves the `indeterminate` rows alone, as the right
   image does. The publication gate (`migrate.md`) does not reject on those;
-  WP-609 is to count them, and WP-644 to record the bound.
+  WP-609 is to count them, and WP-644 to record the bound. A run with site
+  ladders publishes neither image, because verify does not accept the reader
+  (WP-571).
   (`a_block_scope_declaration_of_an_indeterminate_function_has_a_finding`,
   `an_operator_rebound_beside_an_array_of_variable_bound_is_indeterminate_only`.)
   Where the edit rebinds an operator in the bound itself, the bound can become
@@ -5362,10 +5364,22 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   (`known_wrong_a_directive_in_some_closures_is_not_told_from_the_right_one`, for
   both.)
 
-  Site ladders publish none of these images, because a ladder run publishes
-  nothing when verify does not accept a reader (WP-571). That is not a finding:
-  the right images are withheld for the same reason, a known loss, and nothing
-  names the directive.
+  What a run publishes depends on its mode, and on which namespace moves.
+
+  - *The ordinary mode* publishes the wrong image when the namespace that holds
+    the closure moves. The declaration in it is not edited, and finds the
+    destination's `sys` or `E` in place of the one it found before. No finding
+    says so. This holds for a using-directive, a namespace alias, a
+    using-declaration and a `using enum`, and for the two assertions. It was so
+    before WP-602.
+    (`known_wrong_a_moved_closure_of_a_type_is_published_by_the_ordinary_mode`,
+    `known_wrong_a_moved_closure_a_type_measures_is_published_by_the_ordinary_mode`.)
+    When instead the namespace that the directive names moves, the ordinary
+    mode leaves the tests' programs as they are.
+  - *Site ladders* publish none of these wrong images, because a ladder run
+    publishes nothing when verify does not accept a reader (WP-571). That is not
+    a finding: the right images are withheld for the same reason, a known loss,
+    and nothing names the directive.
   (`a_directive_in_a_closure_of_a_type_is_withheld_right_or_wrong`,
   `a_directive_in_a_closure_measured_by_a_type_is_withheld_right_or_wrong`,
   `a_directive_in_a_repeated_assertion_is_withheld_right_or_wrong`.)

@@ -8124,13 +8124,15 @@ unit met it: the unit of the pattern holds its text. A declaration in a
 the assertion's stream meets it, the assertion's unit holds it.
 
 A closure in a type at namespace scope, or in a base or a member's type of a
-local class, has none when its unit's stream does not meet it. Such a type is
-an alias's, a variable's, a function's return type, a class's or an
-enumeration's head, and the operand of a `sizeof` in an assertion. A change
-there has no finding on the declaration. The unit that holds the type, or its
-operand unit, is indeterminate for the right image as for the wrong one. The
-namespace's operand unit can be `derived_changed`, which the publication gate
-does not count. This is a known wrong result (`verify.md` §8).
+local class, has none when its unit's stream does not meet it. The type can be
+an alias's, a variable's, the type of a function's parameter or its return
+type, in a class's or an enumeration's head, or the operand of a `sizeof` in an
+assertion. (`using P = decltype([] { ... });` has one, and `using P = void
+(*)(decltype([] { ... })*);` has none.) A change there has no finding on the
+declaration. The unit that holds the type, or its operand unit, is
+indeterminate for the right image as for the wrong one. The namespace's operand
+unit can be `derived_changed`, which the publication gate does not count. This
+is a known wrong result (`verify.md` §8).
 
 Its key: `KeyKind` `nominee` (§3.1), `Name` `local(n)` (§3.2), parent the
 unit's key, no discriminator. `n` counts the unit's nominee units from 0, first
