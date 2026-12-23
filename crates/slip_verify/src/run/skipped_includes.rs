@@ -20,6 +20,10 @@ pub const SKIPPED_INCLUDE_UNREAD_COUNTER: &str = "verify.ownership.skipped_inclu
 /// Of these, the ones with a macro operand (§9.6).
 pub const SKIPPED_INCLUDE_MACRO_COUNTER: &str = "verify.ownership.skipped_include_macros";
 
+/// Observers with an indeterminate order because of a skipped include (§9.6).
+pub const SKIPPED_INCLUDE_REFUSED_COUNTER: &str =
+    "verify.ownership.skipped_include_refused_observers";
+
 /// What such a skipped include does to an observer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Answer {
@@ -61,6 +65,8 @@ pub struct Fold {
     named: BTreeMap<(Answer, SkippedInclude), Readers>,
     unread: BTreeSet<Vec<u8>>,
     read: BTreeSet<Vec<u8>>,
+    /// The plan positions of the observers one refuses.
+    refused_observers: BTreeSet<u64>,
     /// The first compile the plan left out though it declares its closed
     /// world, which therefore does not hold: its file, and why.
     left_out: Option<(Vec<u8>, String)>,
@@ -76,6 +82,9 @@ impl Fold {
                 (true, true) => Answer::Limit,
                 (true, false) => Answer::Refused,
             };
+            if answer == Answer::Refused {
+                self.refused_observers.insert(position);
+            }
             let first = (position, main.to_vec());
             let slot = self
                 .named
@@ -116,7 +125,7 @@ impl Fold {
 
     /// Some include made an observer indeterminate.
     pub fn refused(&self) -> bool {
-        self.named.keys().any(|(answer, _)| *answer == Answer::Refused)
+        !self.refused_observers.is_empty()
     }
 
     /// The read-only files skipped includes name that no observer read.
@@ -133,6 +142,7 @@ impl Fold {
                 self.named().filter(|(_, x, _)| x.target.is_empty()).map(|(_, _, n)| n).sum(),
             ),
             (SKIPPED_INCLUDE_UNREAD_COUNTER, self.unread_files().count() as u64),
+            (SKIPPED_INCLUDE_REFUSED_COUNTER, self.refused_observers.len() as u64),
         ]
         .into_iter()
         .filter(|&(_, n)| n > 0)
@@ -166,6 +176,13 @@ impl Fold {
         if let Some(more) = self.named.len().checked_sub(TEXT_MAX).filter(|&n| n > 0) {
             let _ = writeln!(out, "skipped include: {more} more (see the report)");
         }
+        if self.refused() {
+            let _ = writeln!(
+                out,
+                "skipped include: {} observer(s) refused for one ({SKIPPED_INCLUDE_REFUSED_COUNTER})",
+                self.refused_observers.len(),
+            );
+        }
         if let Some((file, why)) = self.left_out.as_ref().filter(|_| self.refused()) {
             let _ = writeln!(
                 out,
@@ -179,7 +196,8 @@ impl Fold {
             out.push_str(
                 "skipped include: a build of the read-only file with other flags may read \
                  owned code. If every build that uses these files is in the run, declare the \
-                 closed world (`--closed-world`). If that library's own build is not in the \
+                 closed world: `--closed-world` says that no other build exists. If that \
+                 library's own build is not in the \
                  run, put it there first.\n",
             );
         }
@@ -220,6 +238,7 @@ impl Fold {
             .collect();
         Some(obj(vec![
             ("named", Value::Array(named)),
+            ("refused_observers", uv(self.refused_observers.len() as u64)),
             ("unread_files", Value::Array(self.unread_files().map(bytes).collect())),
         ]))
     }

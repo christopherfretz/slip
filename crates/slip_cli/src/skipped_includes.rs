@@ -67,7 +67,7 @@ fn left_out(plan: &slip_model::Plan) -> Option<&slip_model::Excluded> {
 
 /// Names in `report` the compile that keeps the plan's closed world from
 /// holding.
-pub(crate) fn tell_left_out(report: &mut slip_verify::Report, plan: &slip_model::Plan) {
+pub(crate) fn tell_left_out(report: &mut slip_verify::run::Report, plan: &slip_model::Plan) {
     if let Some(x) = left_out(plan).filter(|_| plan.closed_world) {
         let colon = if x.detail.is_empty() { "" } else { ": " };
         let why = format!("{}{colon}{}", x.reason.name(), x.detail);

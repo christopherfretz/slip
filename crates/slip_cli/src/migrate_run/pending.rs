@@ -498,6 +498,7 @@ mod tests {
             file: b"/dep.h".to_vec(),
             line: 2,
             column: 1,
+            embed: true,
             written: "<a.h>".into(),
             target: b"/a.h".to_vec(),
             found: true,

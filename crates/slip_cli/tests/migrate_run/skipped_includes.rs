@@ -318,7 +318,11 @@ impl Program<'_> {
             let said = format!("skipped {directive} {written} at ");
             assert!(did.text.contains(&said), "{}", did.text);
             assert!(did.text.contains(&place) && did.text.contains(target), "{}", did.text);
-            assert!(did.text.contains("(`--closed-world`)"), "{}", did.text);
+            assert!(
+                did.text.contains("`--closed-world` says that no other build exists"),
+                "{}",
+                did.text
+            );
             assert!(did.text.contains("put it there first"), "{}", did.text);
             // The stop itself names the include too.
             let stops = did.summary.get("refutations").and_then(Value::as_array).unwrap();
@@ -371,16 +375,21 @@ impl Did {
         let stop = if engine { "rejected" } else { "reader_not_accepted" };
         assert_eq!(get_str(&self.summary, "stop_reason"), Some(stop), "{what}: {}", self.text);
         let Some(row) = row.filter(|_| engine) else { return };
+        for said in self.rows(what) {
+            let post = said.get("post").and_then(|p| get_str(p, "what")).unwrap();
+            assert!(post.contains(row), "{what}: {post}");
+        }
+    }
+
+    /// The rows of the one reader the engine did not accept.
+    fn rows(&self, what: &str) -> &[Value] {
         let rounds = rounds_of(&self.summary);
         let control = rounds.last().and_then(|r| r.get("site_ladders")?.get("judged_control"));
         let readers = control.and_then(|c| c.get("stopped_by_verify_alone")?.as_array()).unwrap();
         let [reader] = readers else { panic!("{what}: {readers:?}") };
         let rows = reader.get("rows").and_then(Value::as_array).unwrap();
         assert!(!rows.is_empty(), "{what}");
-        for said in rows {
-            let post = said.get("post").and_then(|p| get_str(p, "what")).unwrap();
-            assert!(post.contains(row), "{what}: {post}");
-        }
+        rows
     }
 
     /// The readers the last publication gate did not accept.
@@ -616,6 +625,45 @@ fn known_cost_a_harmless_skipped_include_of_a_macro_stops_a_right_change() {
             assert_eq!(did.unverified(), Some(u64::from(listed)), "{what}: {}", did.text);
         });
     }
+}
+
+// Known cost: glibc's `limits.h` skips `#include_next <limits.h>`, which no
+// directory after its own answers. An owned file of that name stops a right
+// change, since the system's directories are not exempt.
+#[test]
+fn known_cost_an_owned_limits_h_stops_a_reader_of_glibcs() {
+    let main = "#include <limits.h>\n#include \"own/own.h\"\n#include \"dep/dep.h\"\n\
+                int main() { return dep::twice(legacy::size(1)); }\n";
+    let program = header_library("").with("code/m.cpp", main).with("code/own/limits.h", "").full();
+    let refused_observers =
+        |did: &Did| get_u64(did.summary.get("skipped_includes")?, "refused_observers");
+    let row = |did: &Did, what: &str| {
+        let [row] = named(&did.summary) else { panic!("{what}: {}", did.text) };
+        assert_eq!(get_str(row, "written"), Some("<limits.h>"), "{what}");
+        assert_eq!(get_str(row, "file"), Some("/usr/include/limits.h"), "{what}");
+        assert!(get_str(row, "target").unwrap().ends_with("/code/own/limits.h"), "{what}");
+    };
+    program.every("limits", &[], |what, did| {
+        assert!(did.after.is_none() && did.patch.is_empty(), "{what}: {}", did.patch);
+        row(did, what);
+        // The text names the include, its place, the owned file and the way
+        // out, and one line has the number of readers lost for it.
+        for said in [
+            "skipped include <limits.h> at /usr/include/limits.h:",
+            "/code/own/limits.h in 1 observer(s)",
+            "skipped include: 1 observer(s) refused for one \
+             (verify.ownership.skipped_include_refused_observers)",
+            "`--closed-world` says that no other build exists",
+        ] {
+            assert!(did.text.contains(said), "{what}: {}", did.text);
+        }
+        assert_eq!(refused_observers(did), Some(1), "{what}");
+    });
+    program.every("limits-closed", &["--closed-world"], |what, did| {
+        did.is_published(what, (8, 8));
+        row(did, what);
+        assert_eq!(refused_observers(did), Some(0), "{what}");
+    });
 }
 
 // The value that changes, 7 to 44, belongs to a configuration that the run
@@ -1088,26 +1136,196 @@ fn a_header_in_the_cxx_librarys_directory_is_judged_by_what_it_reaches() {
         .refused("cxx-absolute", ("real/real.h", 3), "\"own.h\"", own);
 }
 
+/// A dependency that keeps the old root and skips a system header.
+const KEEPS_THE_ROOT: &str = r#"#ifndef DEP_D_H
+#define DEP_D_H
+#if DEP_HAS_RTTI
+#include <typeinfo>
+#endif
+namespace legacy { inline int base(int v) { return v + 1; } }
+#endif
+"#;
+const CALLS_BOTH_ROOTS: [(&str, &str); 2] = [
+    (
+        "code/a.h",
+        r#"#ifndef OWN_A_H
+#define OWN_A_H
+namespace legacy { struct Info { int v; }; inline int get(const Info &i) { return i.v; } }
+#endif
+"#,
+    ),
+    (
+        "code/m.cpp",
+        r#"#include "dep/d.h"
+#include "a.h"
+int main() { return legacy::get(legacy::Info{3}) + legacy::base(1); }
+"#,
+    ),
+];
+
+/// The same, where a printing helper of a second dependency tries the
+/// dependency's operator for the owned class.
+const TRIES_THE_ROOT: [(&str, &str); 4] = [
+    (
+        "dep/d.h",
+        r#"#ifndef DEP_D_H
+#define DEP_D_H
+#include <type_traits>
+#include <utility>
+namespace legacy {
+struct raw_stream { int n = 0; };
+inline raw_stream &operator<<(raw_stream &s, int v) { s.n += v; return s; }
+template <typename S, typename T>
+std::enable_if_t<!std::is_reference_v<S> && std::is_base_of_v<raw_stream, S>, S &&> operator<<(S &&s, const T &v) {
+  s << v;
+  return std::move(s);
+}
+}
+#endif
+"#,
+    ),
+    (
+        "dep/kit.h",
+        r#"#pragma once
+#include <utility>
+#if M
+#include <typeinfo>
+#endif
+namespace kit {
+struct sink { int n = 0; };
+struct blocker {};
+void operator<<(blocker, blocker);
+template <class T, class E = void> struct stream_switch {
+  static const T &printable(const T &v) { return v; }
+};
+template <class T> decltype(auto) printable(const T &v) { return stream_switch<T>::printable(v); }
+struct stream_printer {
+  template <class T> static auto print(const T &v, sink *s) -> decltype((void)(*s << kit::printable(v))) { *s << kit::printable(v); }
+};
+struct fallback_printer {
+  template <class T> static void print(const T &, sink *s) { s->n += 40; }
+};
+template <class T, class E, class P, class... Ps> struct find_first : find_first<T, E, Ps...> {};
+template <class T, class P, class... Ps>
+struct find_first<T, decltype(P::print(std::declval<const T &>(), nullptr)), P, Ps...> { using type = P; };
+template <class T> int show(const T &v) {
+  sink s;
+  find_first<T, void, stream_printer, fallback_printer>::type::print(v, &s);
+  return s.n;
+}
+}
+"#,
+    ),
+    (
+        "code/a.h",
+        r#"#pragma once
+namespace legacy {
+struct Info {
+  int v;
+};
+}
+"#,
+    ),
+    (
+        "code/m.cpp",
+        r#"#include "dep/d.h"
+#include "dep/kit.h"
+#include "a.h"
+int main() { return kit::show(legacy::Info{3}); }
+"#,
+    ),
+];
+
+/// A program without a source of the library, every unit with `flag`.
+fn under_flag(files: &[(&'static str, &str)], flag: &'static [&'static str]) -> Program<'static> {
+    let program = Program { library: None, flags: [flag; 2], ..library("") };
+    files.iter().fold(program, |p, (path, text)| p.with(path, text)).full()
+}
+
+// The skipped system header is no cause: the change is published.
+#[test]
+fn a_dependency_that_keeps_the_root_and_skips_a_system_header_stops_nothing() {
+    let files = [&[("dep/d.h", KEEPS_THE_ROOT)], &CALLS_BOTH_ROOTS[..]].concat();
+    under_flag(&files, &["-DDEP_HAS_RTTI=0"]).published("keeps-root", &[], (5, 5));
+}
+
+// Two causes in one reader. The skipped include is gone, and the other stays:
+// the attempt that finds the dependency's operator before the move and not
+// after it is not accounted for. So the reader is still not accepted, though the
+// change is right.
+#[test]
+fn a_skipped_include_that_stops_nothing_leaves_the_readers_other_cause() {
+    under_flag(&TRIES_THE_ROOT, &["-DM=0"]).every("two-causes", &[], |what, did| {
+        assert!(named(&did.summary).is_empty(), "{what}: {}", did.text);
+        if !what.contains(ENGINE[0]) && !what.contains(LADDERS[0]) {
+            did.has_value(what, (40, 40));
+            assert_eq!(did.unverified(), Some(1), "{what}: {}", did.text);
+            return;
+        }
+        did.is_withheld(what, None);
+        if what.contains(ENGINE[0]) {
+            let mut rows: Vec<_> = did
+                .rows(what)
+                .iter()
+                .map(|row| {
+                    let said = row.get("post").and_then(|p| get_str(p, "what")).unwrap();
+                    let file = get_str(row, "file").unwrap().rsplit('/').next().unwrap();
+                    (get_str(row, "kind").unwrap(), file, said)
+                })
+                .collect();
+            rows.sort_unstable();
+            let left = [
+                ("DerivedChanged", "d.h", ""),
+                ("DerivedChanged", "type_traits", ""),
+                ("DerivedIndeterminate", "kit.h", "unaccounted substitution/unaccounted"),
+            ];
+            assert_eq!(rows, left, "{what}");
+        }
+    });
+}
+
 // Known limit (`spec/landed/verify/WP-242.md` §6): the name is not found, and
 // the header is taken for one of the C++ library's. Published, wrong.
 #[test]
 fn known_wrong_a_header_put_into_the_cxx_librarys_directory_asks_by_name() {
-    in_the_cxx_library(NAMES_BY_NAME).published("cxx-name", &[], (7, 44));
+    in_the_cxx_library(NAMES_BY_NAME).full().published("cxx-name", &[], (7, 44));
 }
 
 // Known limit (`spec/landed/verify/WP-242.md` §6): the library's build has a
-// directory `dep/alt`, where `alias.h` is a link to the owned header. No
+// directory `dep/alt` with a link to the owned header, or to its directory. No
 // command of the run finds the name, and no owned file ends with it.
 // Published, wrong.
 #[test]
 fn known_wrong_a_link_that_only_the_librarys_build_finds_is_not_named() {
-    let link = library("#if DEP_USES_OWN\n#include \"alias.h\"\n#endif\n")
-        .with("dep/alt/alias.h", "-> ../../code/own/own.h");
-    Program { library: Some(&["-DDEP_USES_OWN=1", "-I@/dep/alt"]), ..link }.full().published(
-        "link-unseen",
-        &[],
-        (7, 44),
-    );
+    for (name, header, link, to) in [
+        ("link-file", "alias.h", "dep/alt/alias.h", "-> ../../code/own/own.h"),
+        ("link-directory", "api/own.h", "dep/alt/api", "-> ../../code/own"),
+    ] {
+        let program =
+            library(&format!("#if DEP_USES_OWN\n#include \"{header}\"\n#endif\n")).with(link, to);
+        Program { library: Some(&["-DDEP_USES_OWN=1", "-I@/dep/alt"]), ..program }
+            .full()
+            .published(name, &[], (7, 44));
+    }
+}
+
+// Known limit (`spec/landed/verify/WP-242.md` §6): the run finds a file of the
+// library for the name, and the library's build, which has other directories,
+// the owned one. Published, wrong, with the library's file named in the summary.
+#[test]
+fn known_wrong_another_file_that_the_librarys_build_finds_is_not_named() {
+    let program = library(NAMES_BY_NAME).with("dep/none/own.h", "#pragma once\n");
+    Program {
+        flags: [&["-I@/dep/none"]; 2],
+        library: Some(&["-DDEP_USES_OWN=1", "-I@/code/own"]),
+        ..program
+    }
+    .full()
+    .every("other-path", &[], |what, did| {
+        did.is_published(what, (7, 44));
+        assert!(named(&did.summary).is_empty(), "{what}: {}", did.text);
+        assert_eq!(did.unread(), ["own.h"], "{what}");
+    });
 }
 
 // A name no command finds: a row only when an owned file ends with it, by
@@ -1201,6 +1419,7 @@ fn a_header_that_another_reader_enters_is_not_listed_as_unread() {
 fn known_wrong_an_unread_header_that_includes_owned_code_is_only_counted() {
     library("#if DEP_USES_OWN\n#include \"more.h\"\n#endif\n")
         .with("dep/more.h", "#include \"own/own.h\"\n")
+        .full()
         .every("unread", &[], |what, did| {
             did.is_published(what, (7, 44));
             let said = did.summary.get("skipped_includes").unwrap();
