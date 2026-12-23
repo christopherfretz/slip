@@ -1,46 +1,53 @@
-//! What a block-scope using-directive or namespace alias names, as a unit
-//! of its own beside its function's (`spec/digest.md` §3.4 "At block
-//! scope", §11; `spec/digest-kinds.md` §2.4, §11.12; WP-613).
+//! What a block-scope declaration that only makes names visible names, as
+//! a unit of its own beside its function's (`spec/digest.md` §3.4 "At block
+//! scope", §11; `spec/digest-kinds.md` §2.4, §11.12; WP-602, WP-613).
 //!
-//! In an image where a dependency also opens a namespace that
-//! declarations moved into, that namespace has two view keys, and the
-//! image before the move, digested with no rules, wrote one of them. The
-//! function cannot write either and be the same in both images, so:
+//! **A using-directive or a namespace alias.** In an image where a
+//! dependency also opens a namespace that declarations moved into, that
+//! namespace has two view keys, and the image before the move, digested with
+//! no rules, wrote one of them. The function cannot write either and be the
+//! same in both images, so:
 //!
 //! - the **holder**, a declared unit whose own stream writes a body as the
 //!   source has it, writes at the declaration's place which kind it is and
 //!   its ordinal ([`write`]), never what it names;
 //! - the **nominee unit** of that ordinal, keyed under the holder's key,
 //!   holds what it names ([`units`]), and offers the namespace's other view
-//!   keys as alternates ([`alternates`]), as a declaration at namespace
-//!   scope does (WP-143);
+//!   keys as alternates (`ns_refs::nominee_alternates`), as a declaration at
+//!   namespace scope does (WP-143);
 //! - a body an **instantiation** made writes the kind alone, when a
 //!   declared unit holds the text it was made from: what the declaration
 //!   names does not depend on a template argument, and that text's unit
 //!   holds it;
-//! - every other stream (a content-keyed unit's, a type's, an instantiated
-//!   default argument's) writes what is named in place, with no alternate.
+//! - every other stream (a content-keyed unit's, a type's, an operand
+//!   unit's) writes what is named in place, with no alternate.
 //!
 //! Which of the four applies is read from the declarations alone, never
 //! from the rules or from which files are read-only, so it is the same for
 //! one entity in both images.
+//!
+//! **Every other kind** is written in place (`local::write_nominee`), so a
+//! change is the function's. An indeterminate function is never `changed`,
+//! and a closure in a type is in no stream. So there a declaration of any
+//! kind has a nominee unit too, with the causes of that alone.
+
+use std::collections::HashMap;
+use std::sync::Arc;
 
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_model::digests::GroupClass;
 use slip_model::keys::{Key, KeyKind};
 
-use crate::Cause;
-use crate::keys::KeyRes;
 use crate::stream::{Stream, UNIT_TAG};
 use crate::units::{Written, WrittenPart};
 use crate::walk::Walk;
 
-/// The first number of the row [`write`] writes, after the forms of `ref`
-/// (`refs.rs`, `ns_refs.rs`): in a holder's own stream, then the kind and
-/// the ordinal.
+/// The first number after the kind of a declaration [`write`] writes, after
+/// the forms of `ref` (`refs.rs`, `ns_refs.rs`): in a holder's own stream,
+/// then the ordinal.
 const MARK_OWN: u64 = 8;
-/// In an instantiated body: then the kind.
+/// In an instantiated body: nothing more.
 const MARK_INSTANCE: u64 = 9;
 
 /// Instantiations of instantiations followed to the text they were made
@@ -55,72 +62,141 @@ enum Form {
     InPlace,
     /// Not decided yet ([`form`]): the declaration the stream is read
     /// from, and whether the unit is a declared one's own.
-    Undecided {
-        from: DeclId,
-        declared: bool,
-    },
+    Undecided { from: DeclId, declared: bool },
     /// The kind and the ordinal: the unit holds the text.
     Own,
     /// The kind: another unit holds the text.
     Instance,
 }
 
-/// The state of a unit (`walk::UnitState`).
-#[derive(Debug, Default)]
+/// The state of a unit (`walk::UnitState`), and what is left of it beside
+/// the written unit.
+#[derive(Clone, Debug, Default)]
 pub(crate) struct State {
     form: Form,
-    /// The declarations met, by ordinal.
-    decls: Vec<DeclId>,
+    /// The directives and aliases written as a marker, by ordinal.
+    own: Vec<DeclId>,
+    /// The other declarations met: written in place, or in a closure the
+    /// stream names and cannot write.
+    met: Vec<DeclId>,
 }
 
 impl State {
     pub(crate) fn clear_for_pool(&mut self) {
-        let State { form, decls } = self;
+        let State { form, own, met } = self;
         *form = Form::InPlace;
-        *decls = Vec::new();
+        *own = Vec::new();
+        *met = Vec::new();
     }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.own.is_empty() && self.met.is_empty()
+    }
+}
+
+/// The block-scope declarations of the image that only make names visible,
+/// but for those an instantiation made, whose text another unit holds.
+#[derive(Default)]
+pub(crate) struct Named {
+    /// By the closure types they stand in, at any depth.
+    in_closure: HashMap<DeclId, Vec<DeclId>>,
+    /// By the entity whose unit holds them.
+    by_holder: HashMap<DeclId, Vec<DeclId>>,
+}
+
+/// Every declaration of [`Named`], made on first need.
+fn named(w: &mut Walk<'_>) -> Arc<Named> {
+    if let Some(n) = &w.block_names {
+        return Arc::clone(n);
+    }
+    let ast = w.ast;
+    let mut out = Named::default();
+    for d in ast.decls.ids() {
+        if !matches!(
+            ast.decls.get(d).kind(),
+            DeclKind::Using
+                | DeclKind::UnresolvedUsingValue
+                | DeclKind::UnresolvedUsingTypename
+                | DeclKind::NamespaceAlias
+                | DeclKind::UsingDirective
+                | DeclKind::UsingEnum
+        ) || !w.is_local(d)
+            || crate::local::has_shadow_units(w, d)
+            || crate::templ::made_by_instantiation(w, d)
+        {
+            continue;
+        }
+        let mut c = ast.decls.get(d).ctx();
+        while let Some(x) = c {
+            if crate::local::is_closure(w, x) {
+                out.in_closure.entry(ast.first(x)).or_default().push(d);
+            }
+            c = ast.decls.get(x).ctx();
+        }
+        // One in a `static_assert` at namespace scope has the namespace for
+        // its holder, and the assertion meets it.
+        if let Some(e) = crate::units::holding_unit(w, d)
+            && ast.decls.get(e).kind() != DeclKind::Namespace
+        {
+            out.by_holder.entry(e).or_default().push(d);
+        }
+    }
+    let out = Arc::new(out);
+    w.block_names = Some(Arc::clone(&out));
+    out
 }
 
 /// Begins the own stream of a unit read from `from`, or the stream of its
 /// resolved unit `definition` read from `from` (`declared` is then false).
 pub(crate) fn begin(w: &mut Walk<'_>, from: DeclId, declared: bool) {
-    w.unit.nominees = State { form: Form::Undecided { from, declared }, decls: Vec::new() };
+    w.unit.nominees = State { form: Form::Undecided { from, declared }, ..State::default() };
 }
 
-/// The declarations whose nominee units the stream asks for, by ordinal.
-pub(crate) fn finish(w: &mut Walk<'_>) -> Vec<DeclId> {
-    std::mem::take(&mut w.unit.nominees.decls)
+/// Notes `d`, which has no marker, for the unit whose own stream it is
+/// written into. The only other stream seen to come here numbers an owner,
+/// and its unit state is dropped.
+pub(crate) fn note(w: &mut Walk<'_>, d: DeclId) {
+    if w.in_own_stream() && !w.unit.nominees.met.contains(&d) {
+        w.unit.nominees.met.push(d);
+    }
 }
 
-/// Writes the block-scope using-directive or namespace alias `d` into the
-/// stream it stands in.
+/// Notes what stands in closure type `t`, which the unit's stream names and
+/// cannot write.
+pub(crate) fn note_unwritten(w: &mut Walk<'_>, t: DeclId) {
+    if w.in_own_stream() {
+        let named = named(w);
+        for &d in named.in_closure.get(&t).into_iter().flatten() {
+            note(w, d);
+        }
+    }
+}
+
+/// Writes what stands for the target of the block-scope using-directive or
+/// namespace alias `d` in the stream it stands in, after its kind.
 pub(crate) fn write(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, kind: DeclKind) {
     // A stream that is not kept as the unit's own (a type's, a key's, a
     // numbering's) is read by every unit that asks for it.
     let form = if w.in_own_stream() { form(w) } else { Form::InPlace };
     #[cfg(debug_assertions)]
-    note(w, d, form);
+    record(w, d, form);
     match form {
         Form::Own => {
             // A declaration a stream meets twice has one ordinal.
-            let decls = &mut w.unit.nominees.decls;
-            let k = decls.iter().position(|&x| x == d).unwrap_or_else(|| {
-                decls.push(d);
-                decls.len() - 1
+            let own = &mut w.unit.nominees.own;
+            let k = own.iter().position(|&x| x == d).unwrap_or_else(|| {
+                own.push(d);
+                own.len() - 1
             });
-            s.uv(MARK_OWN).uv(kind_code(kind)).uv(k as u64);
+            s.uv(MARK_OWN).uv(k as u64);
         }
         Form::Instance => {
-            s.uv(MARK_INSTANCE).uv(kind_code(kind));
+            s.uv(MARK_INSTANCE);
         }
-        Form::InPlace | Form::Undecided { .. } => w.decl_data(s, d, kind),
-    }
-}
-
-fn kind_code(kind: DeclKind) -> u64 {
-    match kind {
-        DeclKind::UsingDirective => KeyKind::UsingDirective.code(),
-        _ => KeyKind::NamespaceAlias.code(),
+        Form::InPlace | Form::Undecided { .. } => {
+            note(w, d);
+            w.write_data_target(s, d, kind);
+        }
     }
 }
 
@@ -192,10 +268,7 @@ fn holds_text(w: &Walk<'_>, d: DeclId) -> bool {
     let ast = w.ast;
     let e = w.entity(d);
     if crate::units::unit_class(w, e) != Some(crate::units::UnitClass::Declared)
-        || matches!(
-            crate::keys::info(ast.decls.get(e).kind()).role,
-            crate::keys::Role::Content(_)
-        )
+        || matches!(crate::keys::info(ast.decls.get(e).kind()).role, crate::keys::Role::Content(_))
         || crate::demand::definition_class(w, e)
         || crate::units::declared_file(w, e).is_none()
     {
@@ -209,25 +282,38 @@ fn holds_text(w: &Walk<'_>, d: DeclId) -> bool {
         || ast.template_info(e).is_some_and(|t| t.constraint.is_some())
 }
 
-/// The nominee units of `owner`, one for each of `decls`, in order.
-pub(crate) fn units(w: &mut Walk<'_>, owner: &Written, decls: &[DeclId]) -> Vec<Written> {
+/// The nominee units of `owner`, beside whose stream `state` was left: one
+/// for each directive and alias it wrote as a marker, and one for each
+/// declaration its digest does not compare. Those are, of every unit, the
+/// ones its stream did not meet, as in a closure in a type; and of an
+/// indeterminate one, all it wrote in place. A derived unit has none, and
+/// `state` alone can hold what an instantiation made.
+///
+/// The ordinals have no gap, and a marker's does not depend on what follows
+/// it: whether the unit is determinate is known only once it is written.
+pub(crate) fn units(w: &mut Walk<'_>, owner: &Written, state: &State) -> Vec<Written> {
+    if owner.class == GroupClass::Derived {
+        return Vec::new();
+    }
+    let State { own, met, .. } = state;
+    let mut decls = own.clone();
+    let named = named(w);
+    for d in owner.entity.and_then(|e| named.by_holder.get(&e)).into_iter().flatten() {
+        if !own.contains(d) && !met.contains(d) {
+            decls.push(*d);
+        }
+    }
+    if owner.cause().is_some() {
+        decls.extend(met);
+    }
     decls.iter().enumerate().map(|(k, &d)| unit(w, owner, k as u64, d)).collect()
 }
 
-/// The nominee unit `k` of `owner`: declared, in its group, with the causes
-/// of its own row and of the owner's key.
 fn unit(w: &mut Walk<'_>, owner: &Written, k: u64, d: DeclId) -> Written {
     let mut s = Stream::new();
     stream(w, &mut s, owner.entity, d, None);
-    let (h, mut causes) = s.finish_unit(UNIT_TAG);
-    let h = w.hashed(h);
-    if let Some(e) = owner.entity {
-        match w.key(e) {
-            KeyRes::Key { cause: None, .. } => {}
-            KeyRes::Key { cause: Some(c), .. } => causes.add(c),
-            KeyRes::None(c) => causes.add(c.unwrap_or(Cause::Unaccounted("key/none"))),
-        }
-    }
+    let (hashed, causes) = s.finish_unit(UNIT_TAG);
+    let hashed = w.hashed(hashed);
     let key = w.map_rule(Key::nominee_of(owner.key, k));
     let key = w.key_id(&key);
     Written {
@@ -235,9 +321,9 @@ fn unit(w: &mut Walk<'_>, owner: &Written, k: u64, d: DeclId) -> Written {
         read: owner.read,
         key,
         kind: KeyKind::Nominee,
-        digest: h.digest,
-        class: GroupClass::Declared,
-        file: std::sync::Arc::clone(&owner.file),
+        digest: hashed.digest,
+        class: owner.class,
+        file: Arc::clone(&owner.file),
         collided: false,
         view: None,
         stays: false,
@@ -266,12 +352,13 @@ fn stream(
 ) {
     let saved = w.take_unit();
     w.unit.local.holder = e;
-    s.uv(kind_code(w.ast.decls.get(d).kind()));
+    let kind = w.ast.decls.get(d).kind();
     match w.ast.using_target(d) {
-        Some(t) => w.write_block_nominee(s, d, t, instead),
-        None => {
-            s.uv(crate::refs::REF_NONE).indeterminate(Cause::Unaccounted("DeclNode/data-target"));
+        Some(t) if matches!(kind, DeclKind::UsingDirective | DeclKind::NamespaceAlias) => {
+            s.tag(crate::tables::decl_kind::row(&kind));
+            w.write_block_nominee(s, d, t, instead);
         }
+        _ => crate::local::write_nominee(w, s, d),
     }
     w.restore_unit(saved);
 }
@@ -312,7 +399,7 @@ pub(crate) struct Notes {
 }
 
 #[cfg(debug_assertions)]
-fn note(w: &mut Walk<'_>, d: DeclId, form: Form) {
+fn record(w: &mut Walk<'_>, d: DeclId, form: Form) {
     if w.dropped > 0 || crate::local::numbering_mode(w) {
         return;
     }

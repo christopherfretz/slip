@@ -861,7 +861,7 @@ A unit's key is `digest.md` §3's, with the kinds and name forms of
 form by its number and refuses one the table does not list, a
 `reserved` row included (`KeyKind` 34, `Name` 16). WP-156 added
 `KeyKind` 35 and `Name` 17 (`operands`, the operand unit) under the
-same `scheme`, as ruled in its fix round 1 (`digest.md` §11). WP-613
+same `scheme`, as ruled in its fix round 1 (`digest.md` §11). WP-602
 added `KeyKind` 36 (`nominee`, with `Name` 10) under the same `scheme`.
 
 **Invariants.** The section's payload starts at offset `P` (the `scheme`

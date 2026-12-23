@@ -261,8 +261,8 @@ pub(crate) struct WrittenPart {
     pub default_argument: Option<u64>,
     /// For a substitution unit (`subst.rs`, WP-267), what it is.
     pub substitution: Option<crate::subst::SubstPart>,
-    /// For a nominee unit (`nominee.rs`, WP-613), its ordinal and its
-    /// using-directive or namespace alias; its `entity` is the holder's.
+    /// For a nominee unit (`nominee.rs`, WP-602, WP-613), its ordinal and
+    /// its declaration; its `entity` is the holder's.
     pub nominee: Option<(u64, DeclId)>,
 }
 
@@ -1248,6 +1248,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
     let (hashed, mut causes, emits, stream_templated, relaxed) = if content {
         let h = w.content_hash(e);
         w.pending_operands = w.content_operands.get(&e).cloned().flatten();
+        w.pending_nominees = w.content_nominees.get(&e).cloned().unwrap_or_default();
         let causes = match w.content_causes.get(&e) {
             Some((digest, causes)) if *digest == h.digest => causes.clone(),
             _ => h.cause.map(Causes::of).unwrap_or_default(),
@@ -1281,9 +1282,10 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         // armed stream module records one stream at a time, `trace.rs`).
         let (h, causes) = s.finish_unit(UNIT_TAG);
         w.respell_unit(h.digest);
+        // Before the operand unit is written, whose rows are not this one's.
+        w.pending_nominees = std::mem::take(&mut w.unit.nominees);
         // The operand unit, in the unit's state (`operands.rs`, S6).
         w.pending_operands = crate::operands::finish(w);
-        w.pending_nominees = crate::nominee::finish(w);
         w.restore_unit(saved);
         #[cfg(test)]
         tests::count_read(e);

@@ -71,6 +71,7 @@ pub(crate) mod key_kind {
     pub(crate) const UNRESOLVED_IF_EXISTS: u32 = 33;
     pub(crate) const SUBSTITUTION: u32 = 34;
     pub(crate) const OPERANDS: u32 = 35;
+    pub(crate) const NOMINEE: u32 = 36;
 }
 
 /// §3.2 `Name`.

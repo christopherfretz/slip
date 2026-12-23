@@ -113,7 +113,8 @@ pub(crate) struct UnitState {
     /// (`tokens.rs`), moved to the walk's record when the unit's stream is
     /// hashed ([`Walk::respell_unit`]).
     pub respelled: Vec<slip_kiln::kiln::ast::ExprId>,
-    /// The block-scope directives and aliases of the unit (`nominee.rs`).
+    /// The declarations that only make names visible its own stream met
+    /// (`nominee.rs`).
     pub nominees: crate::nominee::State,
 }
 
@@ -645,16 +646,20 @@ pub(crate) struct Walk<'a> {
     pub pending_operands: Option<(Hashed, crate::stream::Causes)>,
     /// The declarations whose nominee units (`nominee.rs`) belong beside
     /// that unit, taken by `run_kept`.
-    pub pending_nominees: Vec<DeclId>,
+    pub pending_nominees: crate::nominee::State,
     /// What [`crate::nominee::check`] checks.
     #[cfg(debug_assertions)]
     pub nominee_notes: crate::nominee::Notes,
+    /// `nominee::Named`, made on first need.
+    pub block_names: Option<Arc<crate::nominee::Named>>,
     /// The operand units of the parts written since they were last taken
     /// (`demand::write_part`), taken by the arms' callers.
     pub part_operands: Vec<Written>,
     /// The operand unit of each content-keyed entity's stream
     /// (`Walk::content_hash`), read when its unit is written.
     pub content_operands: FastMap<DeclId, Option<(Hashed, crate::stream::Causes)>>,
+    /// `UnitState::nominees` of those that have any, kept with them.
+    pub content_nominees: FastMap<DeclId, crate::nominee::State>,
     /// The ledger of written names (`operands::ledger`, WP-156 fix round
     /// 3), built once.
     pub ledger: Option<crate::operands::ledger::Ledger>,
@@ -965,6 +970,8 @@ pub(crate) struct ProbeMemos {
     content_emits: FastMap<DeclId, Vec<DeclId>>,
     content_causes: FastMap<DeclId, (Digest, crate::stream::Causes)>,
     content_relaxed: FastMap<DeclId, crate::relax::UnitRelaxOut>,
+    /// `Walk::content_nominees`, with `content`.
+    content_nominees: FastMap<DeclId, crate::nominee::State>,
     /// `Walk::content_operands`, with `content` (WP-156 fix round 7).
     content_operands: FastMap<DeclId, Option<(Hashed, crate::stream::Causes)>>,
     const_memo: FastMap<u32, (Hashed, u32)>,
@@ -1073,11 +1080,13 @@ impl<'a> Walk<'a> {
             subst_counts: crate::subst::Counts::default(),
             in_root: false,
             pending_operands: None,
-            pending_nominees: Vec::new(),
+            pending_nominees: crate::nominee::State::default(),
             #[cfg(debug_assertions)]
             nominee_notes: crate::nominee::Notes::default(),
+            block_names: None,
             part_operands: Vec::new(),
             content_operands: FastMap::default(),
+            content_nominees: FastMap::default(),
             ledger: None,
             order_names: None,
             op_clean_types: Vec::new(),
@@ -1271,6 +1280,7 @@ impl<'a> Walk<'a> {
         std::mem::swap(&mut self.content_causes, &mut self.probe_memos.content_causes);
         std::mem::swap(&mut self.content_relaxed, &mut self.probe_memos.content_relaxed);
         std::mem::swap(&mut self.content_operands, &mut self.probe_memos.content_operands);
+        std::mem::swap(&mut self.content_nominees, &mut self.probe_memos.content_nominees);
         std::mem::swap(&mut self.const_memo, &mut self.probe_memos.const_memo);
         std::mem::swap(&mut self.const_memo_by_value, &mut self.probe_memos.const_memo_by_value);
         std::mem::swap(&mut self.const_abort_memo, &mut self.probe_memos.const_abort_memo);
@@ -2325,8 +2335,8 @@ fn write_queue(w: &mut Walk<'_>, written: &mut Vec<Written>, fed: &mut Vec<(usiz
             // Its operand unit (`operands.rs`, WP-156), written with its
             // stream.
             let operands = w.pending_operands.take();
-            // The units of what its block-scope directives and aliases
-            // name (`nominee.rs`, WP-613).
+            // The units of what its block-scope declarations name
+            // (`nominee.rs`).
             let nominees = std::mem::take(&mut w.pending_nominees);
             let mut nominees = crate::nominee::units(w, &u, &nominees);
             // Its resolved units (`demand.rs`), after it.

@@ -45,9 +45,6 @@ const MEMBERS: &str = "int f(); int f(int); extern int v; struct T; enum class E
 
 /// One function per kind and place, one per line: the functions' names and
 /// the program, with the moved namespace `at` and written `spelled`.
-///
-/// `using enum` in a templated function is indeterminate for its qualifier
-/// (§4.4 "Spellings", rule 11), whatever it names, so it is left out there.
 fn program(at: &str, spelled: &str) -> (Vec<String>, String) {
     let mut names = Vec::new();
     let mut text = format!(
@@ -55,9 +52,6 @@ fn program(at: &str, spelled: &str) -> (Vec<String>, String) {
     );
     for (kind, declaration, _) in KINDS {
         for (place, function) in PLACES {
-            if kind == "enumeration" && !matches!(place, "plain" | "lambda" | "discarded") {
-                continue;
-            }
             let name = format!("{kind}_{place}");
             let declaration = declaration.replace('@', spelled);
             writeln!(text, "{}", function.replace('#', &declaration).replace('$', &name)).unwrap();
@@ -68,39 +62,108 @@ fn program(at: &str, spelled: &str) -> (Vec<String>, String) {
     (names, text)
 }
 
-/// Both images compile, then `slip` judges the second.
-fn image(tag: &str, rule: &str, pre: &str, post: &str) -> (Run, Value) {
-    let work = Scratch::from_root(common::work_root, &format!("block-scope-names-{tag}"))
-        .unwrap()
-        .canonicalized()
-        .unwrap();
-    for (side, text) in [("pre", pre), ("post", post)] {
-        fs::create_dir(work.join(side)).unwrap();
-        let file = work.join(side).join("a.cpp");
-        fs::write(&file, text).unwrap();
-        let clang =
-            oracle::oracle().compile().args(["-std=c++20", "-fsyntax-only"]).arg(&file).output();
-        let clang = clang.unwrap();
-        assert!(clang.status.success(), "{tag}: {}", String::from_utf8_lossy(&clang.stderr));
+const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
+
+/// How a program is compiled: its standard, and what the read-only header
+/// `dep.h` of a dependency holds, if there is one.
+#[derive(Clone, Copy)]
+struct In<'a> {
+    standard: &'a str,
+    dep: &'a str,
+}
+
+const CXX20: In<'static> = In { standard: "c++20", dep: "" };
+
+impl In<'_> {
+    /// Both images compile, then `slip` judges the second.
+    fn image(self, tag: &str, rule: &str, pre: &str, post: &str) -> (Run, Value) {
+        let tag = &format!("{tag}-{}", self.standard);
+        let work = Scratch::from_root(common::work_root, &format!("block-scope-names-{tag}"))
+            .unwrap()
+            .canonicalized()
+            .unwrap();
+        for (side, text) in [("pre", pre), ("post", post)] {
+            fs::create_dir(work.join(side)).unwrap();
+            let file = work.join(side).join("a.cpp");
+            fs::write(&file, text).unwrap();
+            let mut clang = oracle::oracle().compile();
+            clang.arg(format!("-std={}", self.standard)).arg("-fsyntax-only").arg(&file);
+            if !self.dep.is_empty() {
+                let dep = work.join(side).join("dep");
+                fs::create_dir(&dep).unwrap();
+                fs::write(dep.join("dep.h"), format!("#pragma once\n{}\n", self.dep)).unwrap();
+                clang.arg("-I").arg(&dep);
+            }
+            let clang = clang.output().unwrap();
+            assert!(clang.status.success(), "{tag}: {}", String::from_utf8_lossy(&clang.stderr));
+        }
+        fs::write(work.join("rule"), rule).unwrap();
+        fs::write(work.join("std"), self.standard).unwrap();
+        let result = run(path_str(&work), &work);
+        assert!(result.refused.is_empty() && result.declare_error.is_none(), "{tag}: {result:?}");
+        let report = json::parse(&fs::read(work.join("rep.json")).unwrap()).unwrap();
+        (result, report)
     }
-    fs::write(work.join("rule"), rule).unwrap();
-    let result = run(path_str(&work), &work);
-    assert!(result.refused.is_empty() && result.declare_error.is_none(), "{tag}: {result:?}");
-    let report = json::parse(&fs::read(work.join("rep.json")).unwrap()).unwrap();
-    (result, report)
+
+    fn accepted(self, tag: &str, rule: &str, pre: &str, post: &str) {
+        let (result, _) = self.image(tag, rule, pre, post);
+        assert!(
+            result.accepted() && result.findings.is_empty(),
+            "{tag} {}: {result:?}",
+            self.standard
+        );
+    }
+
+    /// Rejected in both tiers, by exactly these findings.
+    fn rejected(
+        self,
+        tag: &str,
+        rule: &str,
+        pre: &str,
+        post: &str,
+        findings: &[(&str, &str)],
+    ) -> Value {
+        let (result, report) = self.image(tag, rule, pre, post);
+        assert_eq!(result.states, ["mismatch"], "{tag} {}: {result:?}", self.standard);
+        only(tag, &result, findings);
+        report
+    }
+
+    /// Clang's value of a program.
+    fn value(self, tag: &str, text: &str) -> i32 {
+        let dir =
+            Scratch::from_root(common::work_root, &format!("block-scope-value-{tag}")).unwrap();
+        let (file, program) = (dir.join("a.cpp"), dir.join("a"));
+        fs::write(&file, text).unwrap();
+        fs::write(dir.join("dep.h"), format!("#pragma once\n{}\n", self.dep)).unwrap();
+        let mut clang = oracle::oracle().link();
+        clang.arg(format!("-std={}", self.standard)).arg("-I").arg(&*dir).arg(&file);
+        let clang = clang.arg("-o").arg(&program).output().unwrap();
+        assert!(clang.status.success(), "{tag}: {}", String::from_utf8_lossy(&clang.stderr));
+        proc::program(&program).status().unwrap().code().unwrap()
+    }
+}
+
+fn image(tag: &str, rule: &str, pre: &str, post: &str) -> (Run, Value) {
+    CXX20.image(tag, rule, pre, post)
 }
 
 fn accepted(tag: &str, rule: &str, pre: &str, post: &str) {
-    let (result, _) = image(tag, rule, pre, post);
-    assert!(result.accepted() && result.findings.is_empty(), "{tag}: {result:?}");
+    CXX20.accepted(tag, rule, pre, post);
 }
 
-/// Rejected in both tiers, by exactly these findings.
 fn rejected(tag: &str, rule: &str, pre: &str, post: &str, findings: &[(&str, &str)]) -> Value {
-    let (result, report) = image(tag, rule, pre, post);
-    assert_eq!(result.states, ["mismatch"], "{tag}: {result:?}");
-    only(tag, &result, findings);
-    report
+    CXX20.rejected(tag, rule, pre, post, findings)
+}
+
+fn value(tag: &str, text: &str) -> i32 {
+    CXX20.value(tag, text)
+}
+
+/// The findings that say something is another, in place or gone.
+fn definite(result: &Run) -> Vec<(&str, &str)> {
+    let of = |k: &str| matches!(k, "changed" | "removed" | "added");
+    result.findings.iter().filter(|(k, _)| of(k)).map(|(k, n)| (k.as_str(), n.as_str())).collect()
 }
 
 fn only(tag: &str, result: &Run, findings: &[(&str, &str)]) {
@@ -196,6 +259,26 @@ fn the_order_of_block_scope_directives_and_an_inline_child_are_compared() {
     accepted("inline-same", MOVES, &pre, &post);
 }
 
+/// A `using enum` does not make a templated function indeterminate, so a
+/// declaration beside it is the function's, with no unit of its own.
+#[test]
+fn a_block_scope_declaration_beside_a_using_enum_in_a_template_is_the_functions() {
+    let program = |at: &str, named: &str| {
+        format!(
+            "namespace llvm {{ namespace {at} {{ {MEMBERS} }} namespace w {{ \
+             namespace msys {{ {MEMBERS} }} enum class Z {{ z }};\n\
+             template<class T> void g() {{ using enum Z; using namespace {named}; }}\n}} }}\n"
+        )
+    };
+    let pre = program("sys", "sys");
+    for standard in ["c++20", "c++23"] {
+        let of = In { standard, ..CXX20 };
+        let changed = [("changed", "template <class> void llvm::w::g()")];
+        of.rejected("beside-enum", MOVES, &pre, &program("msys", "msys"), &changed);
+        of.accepted("beside-enum-right", MOVES, &pre, &program("msys", "llvm::msys"));
+    }
+}
+
 /// The entity counts, not the alias it is written through.
 #[test]
 fn a_block_scope_directive_through_an_alias_names_the_namespace() {
@@ -208,6 +291,154 @@ fn a_block_scope_directive_through_an_alias_names_the_namespace() {
     let pre = program("sys", "using namespace A; namespace B = A;");
     let post = program("msys", "using namespace llvm::msys; namespace B = llvm::msys;");
     accepted("through-alias", MOVES, &pre, &post);
+    // An alias of an alias: only `A` is written anew.
+    let same = |at| program(at, "using namespace A; namespace B = A; namespace C = B;");
+    for standard in STANDARDS {
+        let of = In { standard, ..CXX20 };
+        of.accepted("alias-of-alias", MOVES, &same("sys"), &same("msys"));
+        // The same text, and `A` is an alias of another namespace.
+        let wrong = same("msys").replace("A = llvm::msys;", "A = other;");
+        let pre = format!("namespace other {{ }}\n{}", same("sys"));
+        let wrong = format!("namespace other {{ }}\n{wrong}");
+        for (kind, text) in [("directive", "using namespace A;"), ("alias", "namespace B = A;")] {
+            let only =
+                |t: &str| t.replace("using namespace A; namespace B = A; namespace C = B;", text);
+            let changed = [("changed", "A"), ("changed", "llvm::w::g()")];
+            of.rejected(
+                &format!("alias-retargeted-{kind}"),
+                MOVES,
+                &only(&pre),
+                &only(&wrong),
+                &changed,
+            );
+        }
+    }
+}
+
+/// An alias left at the old namespace names either half of a split one. What
+/// is found through it is compared where it is used.
+#[test]
+fn a_use_of_an_alias_left_at_a_split_namespace_is_compared() {
+    let program = |llvm: &str, named: &str| {
+        format!(
+            "namespace llvm {{ {llvm} }}\n\
+             int g() {{ namespace A = llvm::{named}; return A::f(1); }}\nint main() {{ return g(); }}\n"
+        )
+    };
+    let rule = "relocate llvm::sys => llvm :: msys\nkept llvm::sys::s(int)\n";
+    let (f, s) = ("inline int f(int) { return 7; }", "inline int s(int) { return 1; }");
+    let pre = program(&format!("namespace sys {{ {f} {s} }}"), "sys");
+    let halves = |more: &str| format!("namespace msys {{ {f} }} namespace sys {{ {s} {more} }}");
+    let wrong = program(&halves("inline int f(long) { return 50; }"), "sys");
+    let right = program(&halves(""), "msys");
+    for standard in STANDARDS {
+        let of = In { standard, ..CXX20 };
+        assert_eq!([&pre, &wrong, &right].map(|t| of.value("alias-use", t)), [7, 50, 7]);
+        of.accepted("alias-use-right", rule, &pre, &right);
+        let (result, _) = of.image("alias-use", rule, &pre, &wrong);
+        assert_eq!(definite(&result), [("changed", "g()"), ("added", "llvm::sys::f(long)")]);
+    }
+}
+
+/// `E`, and a template `operator==` that is picked when no other is found.
+const FALLBACK: &str = "struct E { int v; }; namespace fb { \
+                        template<class T> bool operator==(const T&, const T&) { return false; } }";
+const EQUAL: &str = "inline bool operator==(E, E) { return true; }";
+
+/// `g` returns 7 where the comparison of `L` finds [`EQUAL`] through
+/// `declaration`, else 50.
+fn compares(namespaces: &str, declaration: &str, comparison: &str) -> String {
+    format!(
+        "{namespaces}\nint g() {{ using namespace fb; {declaration}\n\
+         struct L {{ E e; {comparison} }}; return L{{}} == L{{}} ? 7 : 50; }}\n\
+         int main() {{ return g(); }}\n"
+    )
+}
+
+const DEFAULTED: &str = "bool operator==(const L&) const = default;";
+
+/// The kind of the declaration counts: an alias makes nothing visible.
+#[test]
+fn a_directive_that_becomes_an_alias_is_rejected() {
+    let program = |at: &str, declaration: &str| {
+        let namespaces = format!("{FALLBACK} namespace llvm {{ namespace {at} {{ {EQUAL} }} }}");
+        compares(&namespaces, declaration, DEFAULTED)
+    };
+    let pre = program("sys", "using namespace llvm::sys;");
+    let post = program("msys", "namespace A = llvm::msys;");
+    for standard in ["c++20", "c++23"] {
+        let of = In { standard, ..CXX20 };
+        assert_eq!([&pre, &post].map(|t| of.value("kind", t)), [7, 50]);
+        of.rejected("kind", MOVES, &pre, &post, &[("changed", "g()")]);
+    }
+    // In either direction and without a rule, with nothing found through it.
+    for (tag, function, name) in [
+        ("plain", "void g() { # }", "g()"),
+        ("pattern", "template<class T> void g() { # }", "template <class> void g()"),
+    ] {
+        let [directive, alias] =
+            ["using namespace llvm::sys;", "namespace A = llvm::sys;"].map(|d| {
+                format!(
+                    "namespace llvm {{ namespace sys {{ int f(); }} }}\n{}\n",
+                    function.replace('#', d)
+                )
+            });
+        for standard in STANDARDS {
+            let of = In { standard, ..CXX20 };
+            let tag = format!("kind-{tag}");
+            of.rejected(&tag, "", &directive, &alias, &[("changed", name)]);
+            of.rejected(&format!("{tag}-back"), "", &alias, &directive, &[("changed", name)]);
+        }
+    }
+}
+
+/// A using-declaration with a dependent qualifier brings in nothing until it
+/// is instantiated; its qualifier and name are compared as written.
+#[test]
+fn a_dependent_using_declaration_that_names_another_template_is_rejected() {
+    let members = "template<class U> struct X { enum class E { a, b }; }; \
+                   template<class U> struct B { void m(); };";
+    let enumerator = "using #::X<T>::E::a;";
+    for (tag, first, function) in [
+        // `using` of an enumerator is C++20's.
+        ("pattern", 1, format!("template<class T> void g() {{ {enumerator} }}")),
+        ("generic", 1, format!("template<class T> void g() {{ [](auto) {{ {enumerator} }}; }}")),
+        (
+            "discarded",
+            1,
+            format!(
+                "template<class T> void g() {{ if constexpr (sizeof(T) == 1) {{ {enumerator} }} }} \
+                 template void g<int>();"
+            ),
+        ),
+        (
+            "local-class",
+            0,
+            "template<class T> void g() { struct L : llvm::@::B<T>, llvm::w::msys::B<T> { \
+             using #::B<T>::m; }; }"
+                .to_owned(),
+        ),
+    ] {
+        let program = |at: &str, named: &str| {
+            format!(
+                "namespace llvm {{ namespace {at} {{ {members} }} namespace w {{ \
+                 namespace msys {{ {members} }}\n{}\n}} }}\n",
+                function.replace('@', at).replace('#', named)
+            )
+        };
+        let tag = format!("dependent-{tag}");
+        let (pre, right) = (program("sys", "sys"), program("msys", "llvm::msys"));
+        let changed = [("changed", "template <class> void llvm::w::g()")];
+        for standard in &STANDARDS[first..] {
+            let of = In { standard, ..CXX20 };
+            of.accepted(&format!("{tag}-right"), MOVES, &pre, &right);
+            of.rejected(&tag, MOVES, &pre, &program("msys", "msys"), &changed);
+            if first == 1 {
+                let other = right.replace("::E::a;", "::E::b;");
+                of.rejected(&format!("{tag}-name"), MOVES, &pre, &other, &changed);
+            }
+        }
+    }
 }
 
 /// A using-declaration names a set: a new order of the overloads is the same
@@ -270,18 +501,6 @@ fn a_block_scope_directive_may_name_either_half_of_a_split_namespace() {
         let tag = format!("split-{kind}-other");
         rejected(&tag, rule, &pre, &program(true, &function("other")), &[("changed", "g()")]);
     }
-}
-
-/// Clang's value of a program.
-fn value(tag: &str, text: &str) -> i32 {
-    let dir = Scratch::from_root(common::work_root, &format!("block-scope-value-{tag}")).unwrap();
-    let (file, program) = (dir.join("a.cpp"), dir.join("a"));
-    fs::write(&file, text).unwrap();
-    let clang =
-        oracle::oracle().link().arg("-std=c++20").arg(&file).arg("-o").arg(&program).output();
-    let clang = clang.unwrap();
-    assert!(clang.status.success(), "{tag}: {}", String::from_utf8_lossy(&clang.stderr));
-    proc::program(&program).status().unwrap().code().unwrap()
 }
 
 /// One program with its wrong and its right image. `sys` is found through a
@@ -357,50 +576,339 @@ fn a_directive_that_names_another_namespace_is_rejected_with_nothing_found_throu
     }
 }
 
-/// A KNOWN WRONG RESULT, not wanted behaviour (`spec/verify.md` §8, WP-602;
-/// WP-607 is to cure it). Either half of a split namespace is accepted, and
-/// no finding says which operator a local class's defaulted comparison picks.
-/// So the image that names the wrong half and returns 50 verifies. The
-/// control writes the comparison by hand.
+/// KNOWN WRONG RESULTS, not wanted behaviour (`spec/verify.md` §8, WP-602;
+/// WP-611 is to cure them). While the old namespace is in the image beside
+/// the new one, both are one entity for a block-scope declaration. A
+/// directive that names the wrong one is accepted, and nothing says which
+/// operator a local class's defaulted comparison picks. So the image returns
+/// 50 and verifies. It was accepted before WP-602 too. The control writes
+/// the comparison by hand.
 #[test]
-fn known_wrong_a_split_namespace_can_rebind_a_defaulted_comparison() {
-    let rule = "relocate llvm::sys => llvm :: msys\nkept llvm::sys::s()\n";
-    let program = |sys: &str, half: &str, comparison: &str| {
+fn known_wrong_a_directive_at_the_other_half_can_rebind_a_defaulted_comparison() {
+    const OLD: &str = "using namespace llvm::sys;";
+    const NEW: &str = "using namespace llvm::msys;";
+    let kept = "relocate llvm::sys => llvm :: msys\nkept llvm::sys::s()\n";
+    let whole = format!("namespace sys {{ {EQUAL} }}");
+    let moved = format!("namespace msys {{ {EQUAL} }}");
+    let third = format!("namespace third {{ {EQUAL} }}");
+    let f = "inline int f() { return 0; }";
+    let llvm = |inner: &str| format!("namespace llvm {{ {inner} }}");
+    let own = |inner: &str| format!("{FALLBACK} {third}\n{}", llvm(inner));
+    let read = |inner: &str| format!("#include \"dep.h\"\n{}", llvm(inner));
+    let dep = |inner: &str| format!("{FALLBACK} {third}\n{}", llvm(inner));
+    // The declarations before and after, the dependency's, the rule, the
+    // wrong directive and the right one.
+    let cases = [
+        // `operator==` moves and the directive stays at the old namespace: it
+        // has a member that stays, or none, or the dependency's part.
+        (
+            "stays",
+            own(&format!("namespace sys {{ {EQUAL} int s(); }}")),
+            own(&format!("{moved} namespace sys {{ int s(); }}")),
+            String::new(),
+            kept,
+            OLD,
+            NEW,
+        ),
+        (
+            "left-empty",
+            own(&whole),
+            own(&format!("{moved} namespace sys {{ }}")),
+            String::new(),
+            MOVES,
+            OLD,
+            NEW,
+        ),
+        ("dependency-empty", read(&whole), read(&moved), dep("namespace sys { }"), MOVES, OLD, NEW),
+        (
+            "dependency-member",
+            read(&whole),
+            read(&moved),
+            dep("namespace sys { struct D { }; }"),
+            MOVES,
+            OLD,
+            NEW,
+        ),
+        // The dependency has `operator==`, or what leads to it, and the
+        // directive follows the member that moves.
+        (
+            "dependency-operator",
+            read(&format!("namespace sys {{ {f} }}")),
+            read(&format!("namespace msys {{ {f} }}")),
+            dep(&whole),
+            MOVES,
+            NEW,
+            OLD,
+        ),
+        (
+            "dependency-directive",
+            read(&format!("namespace sys {{ {f} }}")),
+            read(&format!("namespace msys {{ {f} }}")),
+            dep("namespace sys { using namespace third; }"),
+            MOVES,
+            NEW,
+            OLD,
+        ),
+        (
+            "dependency-using",
+            read(&format!("namespace sys {{ {f} }}")),
+            read(&format!("namespace msys {{ {f} }}")),
+            dep("namespace sys { using third::operator==; }"),
+            MOVES,
+            NEW,
+            OLD,
+        ),
+    ];
+    let by_hand = "bool operator==(const L& o) const { return e == o.e; }";
+    for (tag, before, after, dep, rule, wrong, right) in &cases {
+        for standard in STANDARDS {
+            let of = In { standard, dep };
+            for (how, comparison) in [("defaulted", DEFAULTED), ("by-hand", by_hand)] {
+                // A defaulted comparison is C++20's.
+                if comparison == DEFAULTED && standard == "c++17" {
+                    continue;
+                }
+                let tag = format!("half-{tag}-{how}");
+                let pre = compares(before, OLD, comparison);
+                let image = compares(after, wrong, comparison);
+                assert_eq!([&pre, &image].map(|t| of.value(&tag, t)), [7, 50], "{tag}");
+                if comparison == DEFAULTED {
+                    of.accepted(&tag, rule, &pre, &image);
+                } else {
+                    of.rejected(&tag, rule, &pre, &image, &[("changed", "g()")]);
+                }
+                let image = compares(after, right, comparison);
+                assert_eq!(of.value(&tag, &image), 7, "{tag}");
+                of.accepted(&format!("{tag}-right"), rule, &pre, &image);
+            }
+        }
+    }
+}
+
+/// KNOWN WRONG RESULTS as in the test above (WP-611 is to cure them): the
+/// owned `sys` keeps the directive or the using-declaration that leads to
+/// `operator==`. There is no finding either. These two are not `verified`
+/// only because no `kept` line names what stays.
+#[test]
+fn known_wrong_a_directive_that_leaves_what_leads_to_an_operator_has_no_finding() {
+    const OLD: &str = "using namespace llvm::sys;";
+    const NEW: &str = "using namespace llvm::msys;";
+    let third = format!("namespace third {{ {EQUAL} }}");
+    let f = "inline int f() { return 0; }";
+    for (tag, leads) in
+        [("directive", "using namespace third;"), ("using", "using third::operator==;")]
+    {
+        let split = |at: &str| {
+            let halves = format!("namespace {at} {{ {f} }} namespace sys {{ {leads} }}");
+            format!("{FALLBACK} {third}\nnamespace llvm {{ {halves} }}")
+        };
+        for standard in ["c++20", "c++23"] {
+            let of = In { standard, ..CXX20 };
+            let tag = format!("half-owned-{tag}");
+            let pre = compares(&split("sys"), OLD, DEFAULTED);
+            let image = compares(&split("msys"), NEW, DEFAULTED);
+            assert_eq!([&pre, &image].map(|t| of.value(&tag, t)), [7, 50], "{tag}");
+            let (result, _) = of.image(&tag, MOVES, &pre, &image);
+            assert_eq!(result.verdict, "not_verified", "{tag}: {result:?}");
+            assert!(result.findings.is_empty() && result.stale.len() == 1, "{tag}: {result:?}");
+        }
+    }
+}
+
+/// The declarations of an indeterminate function are compared on their own:
+/// the function is never `changed`, and what it names is.
+#[test]
+fn a_block_scope_declaration_of_an_indeterminate_function_has_a_finding() {
+    let members = "inline int f() { return 7; } enum class K { k };";
+    let vla = "void g(int n) { int a[n]; # }";
+    let requires = "template<class T> requires ([] { # return true; }()) void g();";
+    let constrained = "template <class> requires (...()) void llvm::w::g()";
+    let directive = ("using namespace @;", "using_directive 0");
+    for (tag, first, function, (declaration, part), unit) in [
+        ("array", 0, vla, directive, "llvm::w::g(int)"),
+        ("array-alias", 0, vla, ("namespace A = @;", "namespace_alias 0"), "llvm::w::g(int)"),
+        ("array-using", 0, vla, ("using @::f;", "using_declaration 0"), "llvm::w::g(int)"),
+        ("array-enum", 1, vla, ("using enum @::K;", "using_enum 0"), "llvm::w::g(int)"),
+        (
+            "array-enum-template",
+            1,
+            "template<class T> void g(int n) { int a[n]; # }",
+            ("using enum @::K;", "using_enum 0"),
+            "template <class> void llvm::w::g(int)",
+        ),
+        (
+            "array-beside-enum",
+            1,
+            "enum class Z { z }; template<class T> void g(int n) { int a[n]; using enum Z; # }",
+            ("using namespace @;", "using_directive 1"),
+            "template <class> void llvm::w::g(int)",
+        ),
+        ("sizeof", 0, "void g(int n) { (void)sizeof(int[n]); # }", directive, "llvm::w::g(int)"),
+        (
+            "lambda",
+            0,
+            "void g(int n) { int a[n]; auto l = [] { # }; l(); }",
+            directive,
+            "llvm::w::g(int)",
+        ),
+        (
+            "member",
+            0,
+            "struct C { void g(int n) { int a[n]; # } };",
+            directive,
+            "llvm::w::C::g(int)",
+        ),
+        ("variable", 0, "int v = [](int n) { int a[n]; # return 1; }(3);", directive, "llvm::w::v"),
+        ("enumerator", 0, "enum Q { q = [] { # return 7; }() };", directive, "llvm::w::q"),
+        (
+            "assertion",
+            0,
+            "static_assert([] { # return true; }());",
+            directive,
+            "llvm::w::<static_assert>",
+        ),
+        ("alignment", 0, "struct alignas([] { # return 8; }()) S { };", directive, "llvm::w::S"),
+        ("requires", 1, requires, directive, constrained),
+        ("requires-enum", 1, requires, ("using enum @::K;", "using_enum 0"), constrained),
+    ] {
+        let program = |at: &str, named: &str| {
+            let function = function.replace('#', &declaration.replace('@', named));
+            format!(
+                "namespace llvm {{ namespace {at} {{ {members} }} namespace w {{ \
+                 namespace msys {{ {members} }}\n{function}\n}} }}\n"
+            )
+        };
+        let pre = program("sys", "sys");
+        let tag = format!("indeterminate-{tag}");
+        let finding = format!("{unit}::<{part}>");
+        for standard in &STANDARDS[first..] {
+            let of = In { standard, ..CXX20 };
+            for (side, named) in [("wrong", "msys"), ("right", "llvm::msys")] {
+                let (result, _) =
+                    of.image(&format!("{tag}-{side}"), MOVES, &pre, &program("msys", named));
+                assert_eq!(result.tier, (0, 0), "{tag} {side}: {result:?}");
+                assert!(result.findings.contains(&("indeterminate".to_owned(), unit.to_owned())));
+                let want: &[(&str, &str)] =
+                    if side == "wrong" { &[("changed", finding.as_str())] } else { &[] };
+                assert_eq!(definite(&result), want, "{tag} {side}: {result:?}");
+            }
+        }
+    }
+}
+
+/// What an instantiation made of a declaration has no unit of its own where
+/// the unit of the pattern holds the text: neither in a derived function nor
+/// for a closure in a type.
+#[test]
+fn a_block_scope_declaration_an_instantiation_made_is_compared_in_the_pattern() {
+    let closure = "template<class T> void g() { using TT = decltype([] { # }); } \
+                   template void g<int>();";
+    let used = "template<class T> void g(int n) { int a[n]; # } inline void h() { g<int>(3); }";
+    for (tag, first, text, pattern, instance) in [
+        ("used", 0, used, "template <class> void llvm::w::g(int)", "llvm::w::g<int>(int)"),
+        ("closure", 1, closure, "template <class> void llvm::w::g()", "llvm::w::g<int>()"),
+    ] {
+        let program = |at: &str, named: &str| {
+            let text = text.replace('#', &format!("using namespace {named};"));
+            format!(
+                "namespace llvm {{ namespace {at} {{ int f(); }} namespace w {{ \
+                 namespace msys {{ int f(); }}\n{text}\n}} }}\n"
+            )
+        };
+        let tag = format!("instance-{tag}");
+        let nominee = |unit: &str| format!("{unit}::<using_directive 0>");
+        for standard in &STANDARDS[first..] {
+            let of = In { standard, ..CXX20 };
+            let (result, _) =
+                of.image(&tag, MOVES, &program("sys", "sys"), &program("msys", "msys"));
+            assert_eq!(definite(&result), [("changed", &*nominee(pattern))], "{tag}: {result:?}");
+            let of_instance = |(_, name): &&(String, String)| name.starts_with(instance);
+            assert!(result.findings.iter().any(|f| of_instance(&f)), "{tag}: {result:?}");
+            assert!(
+                result.findings.iter().all(|(_, name)| *name != nominee(instance)),
+                "{tag}: {result:?}"
+            );
+        }
+    }
+}
+
+/// A closure in a type, a template argument or a `noexcept` is in no stream
+/// that decides, and its declarations are compared beside the unit it is in.
+#[test]
+fn a_block_scope_declaration_in_an_unwritten_closure_is_compared() {
+    for (tag, first, text, unit) in [
+        ("noexcept", 0, "void g() noexcept([] { # return true; }());", "llvm::w::g()"),
+        (
+            "bound",
+            0,
+            "int g() { char a[1 + [] { # return 3; }()]; return sizeof a; }",
+            "llvm::w::g()",
+        ),
+        // A lambda in an unevaluated operand is C++20's.
+        ("variable", 1, "extern decltype([] { # }) v9;", "llvm::w::v9"),
+        ("alias", 1, "using TT = decltype([] { # });", "llvm::w::TT"),
+        ("argument", 1, "template<class T> struct W { }; W<decltype([] { # })> w9;", "llvm::w::w9"),
+    ] {
+        let program = |at: &str, named: &str| {
+            let text = text.replace('#', &format!("using namespace {named};"));
+            format!(
+                "namespace llvm {{ namespace {at} {{ int f(); }} namespace w {{ \
+                 namespace msys {{ int f(); }}\n{text}\n}} }}\n"
+            )
+        };
+        let pre = program("sys", "sys");
+        let tag = format!("closure-{tag}");
+        let finding = format!("{unit}::<using_directive 0>");
+        for standard in &STANDARDS[first..] {
+            let of = In { standard, ..CXX20 };
+            of.accepted(&format!("{tag}-right"), MOVES, &pre, &program("msys", "llvm::msys"));
+            let (result, _) = of.image(&tag, MOVES, &pre, &program("msys", "msys"));
+            assert_eq!(definite(&result), [("changed", finding.as_str())], "{tag}: {result:?}");
+            assert_eq!(result.tier, (0, 0), "{tag}: {result:?}");
+        }
+    }
+}
+
+/// A LIMIT (`spec/verify.md` §8, WP-602). An array of variable bound makes
+/// its function indeterminate, so an operator found through the other half of
+/// a split namespace has no finding of its own. Verify accepts neither the
+/// wrong image nor the right one, and cannot tell them apart: WP-644 is to
+/// record the bound. The publication gate counts such rows with WP-609.
+#[test]
+fn an_operator_rebound_beside_an_array_of_variable_bound_is_indeterminate_only() {
+    let program = |namespaces: &str, named: &str| {
         format!(
-            "struct E {{ int v; }};\n\
-             namespace fb {{ template<class T> bool operator==(const T&, const T&) {{ return false; }} }}\n\
-             namespace llvm {{ {sys} }}\n\
-             int g() {{ using namespace fb; using namespace llvm::{half};\n\
-             struct L {{ E e; {comparison} }}; return L{{}} == L{{}} ? 7 : 50; }}\n\
-             int main() {{ return g(); }}\n"
+            "{FALLBACK} namespace llvm {{ {namespaces} }}\n\
+             int g() {{ using namespace fb; using namespace llvm::{named}; int n = 3; int a[n]; (void)a; \
+             E b{{}}; return b == b ? 7 : 50; }}\nint main() {{ return g(); }}\n"
         )
     };
-    let whole = "namespace sys { inline bool operator==(E, E) { return true; } int s(); }";
-    let split = "namespace msys { inline bool operator==(E, E) { return true; } } \
-                 namespace sys { int s(); }";
-    let defaulted = "bool operator==(const L&) const = default;";
-    let by_hand = "bool operator==(const L& o) const { return e == o.e; }";
-    for (tag, comparison) in [("defaulted", defaulted), ("by-hand", by_hand)] {
-        let tag = format!("split-eq-{tag}");
-        let pre = program(whole, "sys", comparison);
-        let (wrong, right) =
-            (program(split, "sys", comparison), program(split, "msys", comparison));
-        assert_eq!([&pre, &wrong, &right].map(|t| value(&tag, t)), [7, 50, 7], "{tag}");
-        accepted(&format!("{tag}-right"), rule, &pre, &right);
-        if comparison == defaulted {
-            accepted(&format!("{tag}-wrong"), rule, &pre, &wrong);
-        } else {
-            rejected(&format!("{tag}-wrong"), rule, &pre, &wrong, &[("changed", "g()")]);
+    let rule = "relocate llvm::sys => llvm :: msys\nkept llvm::sys::s()\n";
+    let pre = program(&format!("namespace sys {{ {EQUAL} int s(); }}"), "sys");
+    let split = format!("namespace msys {{ {EQUAL} }} namespace sys {{ int s(); }}");
+    let images = [("wrong", program(&split, "sys"), 50), ("right", program(&split, "msys"), 7)];
+    for standard in STANDARDS {
+        let of = In { standard, ..CXX20 };
+        for (side, post, returns) in &images {
+            let tag = format!("operator-beside-array-{side}");
+            assert_eq!([&pre, post].map(|t| of.value(&tag, t)), [7, *returns], "{tag}");
+            let (result, _) = of.image(&tag, rule, &pre, post);
+            only(
+                &tag,
+                &result,
+                &[("indeterminate", "g()"), ("derived_indeterminate", "g()::<operands>")],
+            );
         }
     }
 }
 
 /// An array bound that is no constant expression makes its function
-/// indeterminate (`digest-kinds.md`, `VariableArray`). Verify accepts neither
-/// the image that rebinds `operator+` nor the right one: it cannot tell them
-/// apart, with or without the directive's nominee.
+/// indeterminate (`digest-kinds.md`, `VariableArray`), so verify accepts not
+/// even the right image. In the wrong one `operator+` is another, the bound is
+/// a constant and the function is determinate: the finding its directive had
+/// of its own before is `removed`.
 #[test]
-fn a_directive_that_rebinds_an_array_bound_is_not_accepted() {
+fn a_directive_that_rebinds_an_array_bound_is_rejected() {
     let head = "enum U { u0, u1 }; namespace llvm { namespace @ { \
                 inline int operator+(U, U) { return 7; } } }";
     let inner = "namespace msys { }\n\
@@ -408,15 +916,17 @@ fn a_directive_that_rebinds_an_array_bound_is_not_accepted() {
     for lexical in [false, true] {
         let tag = format!("bound-{lexical}");
         let [pre, wrong, right] = images(lexical, head, inner, "g()");
-        assert_eq!([&pre, &wrong, &right].map(|t| value(&tag, t)), [7, 50, 7], "{tag}");
         let g = if lexical { "llvm::w::g()" } else { "w::g()" };
-        let operands = format!("{g}::<operands>");
-        let findings = [("indeterminate", g), ("derived_indeterminate", operands.as_str())];
-        for (side, post) in [("wrong", &wrong), ("right", &right)] {
-            let tag = format!("{tag}-{side}");
-            let (result, _) = image(&tag, MOVES, &pre, post);
+        let (nominee, operands) = (format!("{g}::<using_directive 0>"), format!("{g}::<operands>"));
+        let same = [("indeterminate", g), ("derived_indeterminate", operands.as_str())];
+        let gone = [("removed", nominee.as_str()), same[0], same[1]];
+        for standard in STANDARDS {
+            let of = In { standard, ..CXX20 };
+            assert_eq!([&pre, &wrong, &right].map(|t| of.value(&tag, t)), [7, 50, 7], "{tag}");
+            of.rejected(&format!("{tag}-wrong"), MOVES, &pre, &wrong, &gone);
+            let (result, _) = of.image(&format!("{tag}-right"), MOVES, &pre, &right);
             assert_eq!(result.states, ["indeterminate_only", "mismatch"], "{tag}: {result:?}");
-            only(&tag, &result, &findings);
+            only(&tag, &result, &same);
         }
     }
 }

@@ -126,9 +126,15 @@ pub(crate) fn names(w: &Walk<'_>, written: &[Written]) -> Vec<(Digest, String)> 
                     if let Some((k, d)) = u.nominee() {
                         let kind = match w.ast.decls.get(d).kind() {
                             DeclKind::UsingDirective => KeyKind::UsingDirective,
-                            _ => KeyKind::NamespaceAlias,
+                            DeclKind::NamespaceAlias => KeyKind::NamespaceAlias,
+                            DeclKind::UsingEnum => KeyKind::UsingEnum,
+                            _ => KeyKind::UsingDeclaration,
                         };
-                        name.push_str(&format!("::<{} {k}>", kind.name()));
+                        name.push_str("::<");
+                        name.push_str(kind.name());
+                        name.push(' ');
+                        name.push_str(&k.to_string());
+                        name.push('>');
                     }
                     if u.operands.is_some() {
                         name.push_str("::<operands>");

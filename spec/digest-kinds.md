@@ -426,19 +426,24 @@ says so in its note.
   holds, §4.4 "Spellings", rule 4). It has no
   unit of its own, and what lookup found in its aliased type is the
   function's meaning even when nothing uses the alias;
-- a using-directive and a namespace alias write a marker, and the namespace
-  they name is in a **nominee unit** beside the unit (§11.12); where no
-  declared unit holds their text they write the `ref` of the namespace,
+- a declaration that only makes names visible writes `tag DK` of its kind,
+  then what it names. For a using-directive and a namespace alias that is a
+  marker, and the namespace is in a **nominee unit** beside the unit (§11.12);
+  where no declared unit holds their text it is the `ref` of the namespace,
   through any alias, in place, a plain `ref` and not a reading (digest §3.4
-  *Named whole*). A `using enum` writes the `ref` of its enumeration. A
-  using-declaration writes what its qualifier holds (§4.4
-  "Spellings", rule 11) and then, as `ref*sorted`, the entities it brings
-  in, each behind any other using-declaration; a dependent one brings in
-  none, nor does a `using_if_exists` that found nothing. What such a
-  declaration names is the function's meaning even when nothing is found
-  through it. A member
-  using-declaration of a local class writes no entities: its shadows are
-  units ([WP-602](landed/digest-kinds/WP-602.md),
+  *Named whole*). A `using enum` writes the `ref` of its enumeration, through
+  any alias, then what its qualifier holds as written (§4.4 "Spellings",
+  rule 11). A using-declaration writes what its qualifier holds (§4.4
+  "Spellings", rule 11), then the tag, then, as `ref*sorted`, the entities it
+  brings in, each behind any other using-declaration; a `using_if_exists`
+  that found nothing brings in none. One whose qualifier is dependent brings
+  in nothing yet, and writes the qualifier (`Nns`) and the name instead. None
+  of them has a unit of its own scope in a block, so what such a declaration
+  names is the function's meaning even when nothing is found through it; where
+  the function's own digest does not decide, it has a nominee unit too. A
+  member using-declaration of a local class that is not dependent writes
+  neither tag nor entities: its shadows are units
+  ([WP-602](landed/digest-kinds/WP-602.md),
   [WP-613](landed/digest-kinds/WP-613.md)). The ordinary order of
   statements holds the order of directives;
 - an empty declaration writes nothing;
@@ -499,7 +504,7 @@ no other row takes it. Which key kind each `DeclKind` has is in §5.2.
 | 33 | `unresolved_if_exists` | the placeholder of a `using_if_exists` declaration whose name does not exist |
 | 34 | `substitution` | a substitution unit (digest §2.5, WP-267): what a committed key of Kiln's substitution table bound, read from its root; its parent is the unit of the key's template (a `PartialMatch` key: the partial specialisation), or the root for a sentinel |
 | 35 | `operands` | the operand unit (digest §2.4, §11.11): the operands written in a unit's holders of a written type; its parent is that unit |
-| 36 | `nominee` | a nominee unit (§11.12): what one block-scope using-directive or namespace alias of a unit names; its parent is that unit |
+| 36 | `nominee` | a nominee unit (§11.12): what a block-scope declaration that only makes names visible names; its parent is the unit that holds the declaration |
 
 ### 3.2 Name
 
@@ -1586,8 +1591,15 @@ The rest of profile mode:
      concept's). Only templated code can hold an instantiation-dependent
      operand, and there, where Kiln keeps no written form, the unit is
      indeterminate:
-     - a `using enum` (`spelling/using-enum`): Kiln keeps the
-       enumeration, not the qualifier or alias it was named through;
+     - a `using enum` whose operand is a splice (`spelling/using-enum`,
+       in the operand unit): Kiln keeps the enumeration, and neither a
+       qualifier nor a `using-decl` row. Any other `using enum`, at
+       namespace, class or block scope and in templated or plain code,
+       writes the enumeration it names (`Ast::using_target`) and reads its
+       qualifier (`Ast::decl_qualifier`) into the list, as a
+       using-declaration's is. An alias it names is not written: an alias
+       of the same enumeration declares the same names, and what the
+       alias's own spelling holds is its declaration's;
      - a qualified pseudo-destructor whose qualifier Kiln did not keep
        (neither `expr_nns` nor `pseudo_dtor_first`):
        `spelling/pseudo-destructor-qualifier`;
@@ -3309,7 +3321,7 @@ map keyed by `DeclId`, and its row says what an entry's value is.
 | `friend_form` | bookkeeping | out | - | index of the friend's written form in `DeclArena` `friend_forms` (Kiln WP-3164, `decl.rs:1921`); the form's rows are `FriendForm`'s |
 | `subst_failed` | flag | out | - | what failed to form, silently, in an invalid declaration (Kiln WP-3281, `decl.rs:1925`; WP-136, digest §2.1, §8, §10): read by the walk to classify `DeclFlags` `0-invalid` — kinds 1, 2, 3 and 5 are no entity and no unit (a `Ref` to one is `Unaccounted("ref/failed-substitution")`), kind 4 is written as a never-instantiated class specialisation, kind 6 is `Unaccounted("decl/trapped")`; never written into a stream |
 | `written_decl_type` | written | unsupported | - | the declared type as written (sugar and placeholder included) of a deduced-placeholder variable or deduced-return function when the deduced part contains a written expression (Kiln WP-3640, `kiln_ast/src/decl.rs:1945`): read by `docs/wp/WP-156.md` (not read here; parity with the old pin) |
-| `decl_qualifier` | written | unsupported | - | the nested-name-specifier written on a declaration's declarator-id, tag head, `using enum`, or qualified friend (Kiln WP-3690, WP-3721, `kiln_ast/src/decl.rs:1952`): read by `docs/wp/WP-126.md` and `docs/wp/WP-156.md` (not read here; parity with the old pin) |
+| `decl_qualifier` | written | unsupported | - | the nested-name-specifier written on a declaration's declarator-id, tag head, `using enum`, or qualified friend (Kiln WP-3690, WP-3721, `kiln_ast/src/decl.rs:1952`): a `using enum`'s is read by `own_spelling::using_enum` (§4.4 rule 11); the others by `docs/wp/WP-126.md` and `docs/wp/WP-156.md` (not read here; parity with the old pin) |
 | `friend_spec_locs` | location | out | - | token locations of the decl-specifiers recorded in `FriendForm::specs` (Kiln WP-3732) |
 | `friend_bindings` | entity | out | - | a friend's lookup rule, bound entity and using-declaration `via` (Kiln WP-4003, WP-4009, `kiln_ast/src/decl.rs:1952`); the rows are `FriendBinding`'s |
 | `friend_spec_using_candidates` | entity | out | - | the using-declarations, parallel to `FriendForm::found`, along a dependent friend template-id's candidates (Kiln WP-4003, `kiln_ast/src/decl.rs:1955`): how the candidates were reached, as `shadow_named` |
@@ -8096,19 +8108,33 @@ and so the class.
 
 ### 11.12 Nominee units
 
-A using-directive or a namespace alias in a block has no unit in its
-scope. What it names is a unit beside the unit whose own stream holds its
-text (WP-613), so that it has alternates (digest §3.4) as one at namespace
-scope has.
+A block-scope declaration that only makes names visible (§2.4) has no unit
+in its scope. What it names is in a unit beside the unit whose own stream
+holds its text in three cases:
 
-**When a unit exists.** Which of three forms a stream writes is read from
-the declarations alone: never from the rule table, nor from which files
-are read-only. One entity therefore has one form in both images.
+1. a using-directive or a namespace alias, always (WP-613), so that it has
+   alternates (digest §3.4) as one at namespace scope has;
+2. one of any kind that the unit's stream did not meet (WP-602): a closure in
+   a type, a template argument or a `noexcept` is in no stream of its unit, or
+   only in that of the operand unit;
+3. one of any kind that an indeterminate unit's stream did meet (WP-602): the
+   finding of such a unit is `indeterminate` whatever else differs in it.
 
-| The stream | Written at the declaration | The namespace is in |
+A derived unit has none. A member using-declaration of a local class that
+writes nothing (§2.4) has none. A declaration that an instantiation made has
+none unless the stream of its unit met it: the unit of the pattern holds its
+text. A declaration in a `static_assert` at namespace scope has none from the
+namespace's unit: the assertion's unit holds it.
+
+**The marker of case 1.** Which of three forms a stream writes after the
+`tag DK` of a directive or an alias is read from the declarations alone: never
+from the rule table, nor from which files are read-only. One entity therefore
+has one form in both images.
+
+| The stream | Written after the kind | The namespace is in |
 |---|---|---|
-| *holder*: the own stream of a declared unit with a source file, not keyed by content, read from a function with a body, a variable or field with an initialiser, or a concept, that no instantiation made | `uv` 8, `uv` of the kind (`KeyKind` 22 or 19), `uv` of the ordinal | the holder's nominee unit of that ordinal |
-| *instance*: a body an instantiation made from a text that a holder has (followed through at most 64 patterns) and meets | `uv` 9, `uv` of the kind | the nominee unit of the text's holder: what the declaration names does not depend on a template argument |
+| *holder*: the own stream of a declared unit with a source file, not keyed by content, read from a function with a body, a variable or field with an initialiser, or a concept, that no instantiation made | `uv` 8, `uv` of the ordinal | the holder's nominee unit of that ordinal |
+| *instance*: a body an instantiation made from a text that a holder has (followed through at most 64 patterns) and meets | `uv` 9 | the nominee unit of the text's holder: what the declaration names does not depend on a template argument |
 | every other: a unit keyed by content, a type's stream, an operand unit, an instantiated default argument or default member initialiser | the `ref` of the namespace | the stream itself, with no alternate: it fails closed |
 
 8 and 9 are no form of `ref` (digest §3.4), so no two of the three write
@@ -8120,14 +8146,17 @@ which is how the walk knows it, and a generic lambda's instantiated body
 then writes the namespace in place. What a declaration in such a bound
 names is otherwise in no digest (`verify.md` §8).
 
-**Key.** `KeyKind` `nominee` (§3.1), parent the holder's key, `Name`
-`local` with the ordinal, no discriminator. The ordinal counts the
-declarations in the order the holder's stream first meets them, from 0,
-through every nested block, lambda and local class whose text the stream
-holds. Two that name one namespace are two units; one met twice has one
-ordinal. The key says nothing of a name, a position or the namespace. So
-the units of two images pair by the order of the declarations, and the
-marker in the holder's stream fixes where each stands:
+**Key.** `KeyKind` `nominee` (§3.1), parent the unit's key, `Name`
+`local(n)` (§3.2), no discriminator. No rule maps it. `n` counts the unit's
+nominee units from 0: first those of case 1 that have a marker, in the order
+the unit's stream first meets them, through every nested block, lambda and
+local class whose text the stream holds; then those of case 2, in the order of
+the front end's declarations; then the others of case 3, in the order met. So
+a marker's ordinal does not depend on whether its unit is determinate. Two
+that name one namespace are two units; one met twice has one ordinal. The key
+says nothing of a name, a position or the namespace. So the units of two
+images pair by the order of the declarations, and the marker in the holder's
+stream fixes where each stands:
 
 - a declaration *moved* past another statement, or into another block,
   changes the holder's stream;
@@ -8139,16 +8168,20 @@ marker in the holder's stream fixes where each stands:
   `using namespace new;`) keeps its ordinal, and the rule or an alternate
   makes the two texts equal.
 
-**Stream.** `uv` of the kind, then the `ref` of the namespace, through any
-alias: its own key, or in a read-only file its key in the unmapped view, as
-*Named whole* gives it there (digest §3.4). Never `Ref::part`: a block does
-not get a second directive.
+**Stream.** What §2.4 writes for the declaration in place, after a
+using-declaration's qualifier and without a `using enum`'s. For a directive or
+an alias that is `tag DK` and the `ref` of the namespace, through any alias:
+its own key, or in a read-only file its key in the unmapped view, as *Named
+whole* gives it there (digest §3.4). Never `Ref::part`: a block does not get a
+second directive.
 
-**Group and cause.** It is a declared unit in the holder's group. Its cause
-is that of its own `ref` or of the holder's key, never one of the holder's
-body: a namespace that changed is found in an indeterminate function too.
-It is no operand unit and offers no relaxed pair. How it is compared is in
-`verify.md` §4 step 2.
+**Group and cause.** It is in the file group and of the class of its unit. Its
+causes are those of its own stream alone, never one of the unit's body: a
+namespace that changed is found in an indeterminate function too. It is no
+operand unit and offers no relaxed pair. How it is compared is in `verify.md`
+§4 step 2. A nominee unit of case 3 can be in one image alone, when its unit
+is indeterminate in one image alone. It is then a `removed` or an `added`
+finding.
 
 ## 12. Unsupported
 

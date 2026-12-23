@@ -170,6 +170,9 @@ pub(crate) struct LocalState {
     /// Per function and Kiln local index, the one variable that has it, or
     /// `None` when several do ([`key_outer`]); built on first use.
     local_indices: Option<crate::walk::FastMap<(DeclId, u32), Option<DeclId>>>,
+    /// Where the declarations with a `using-decl` row stand
+    /// (`operands::unnamed_using_enum`).
+    pub(crate) named_using_enums: Option<HashSet<slip_kiln::kiln::source::Loc>>,
     /// Tests only: each local type the walk declared in place, with its
     /// owner, in the order written.
     #[cfg(test)]
@@ -239,7 +242,7 @@ pub(crate) fn numbering_mode(w: &Walk<'_>) -> bool {
 }
 
 /// `d` is a closure type.
-fn is_closure(w: &Walk<'_>, d: DeclId) -> bool {
+pub(crate) fn is_closure(w: &Walk<'_>, d: DeclId) -> bool {
     w.ast.decls.record(d).is_some_and(|r| r.lambda.is_some())
 }
 
@@ -1032,16 +1035,58 @@ fn direct_param(w: &Walk<'_>, o: DeclId, d: DeclId) -> Option<u64> {
     Some(u64::from(p.index))
 }
 
-/// The entities using-declaration `d` brings in (§2.4): in a block it has no
-/// shadow units, so the unit it stands in compares them. In a local class it
-/// has, and nothing is written twice. A set, whose order and repetitions mean
-/// nothing.
-fn using_targets(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
+/// `d` is a using-declaration of a local class that is not dependent. Its
+/// shadows are units and hold what it brings in, so it writes nothing.
+pub(crate) fn has_shadow_units(w: &Walk<'_>, d: DeclId) -> bool {
+    let decls = &w.ast.decls;
+    let node = decls.get(d);
+    node.kind() == DeclKind::Using
+        && node.ctx().is_some_and(|c| decls.get(c).kind() == DeclKind::CXXRecord)
+}
+
+/// Declaration `d` that only makes names visible (§2.4): its kind, then
+/// what it names. A using-directive, a namespace alias and a `using enum`
+/// name the namespace or enumeration, through any alias; a using-declaration
+/// the set it brings in, or where its qualifier is dependent the qualifier
+/// and the name. In the own stream of a unit that holds its text, a
+/// using-directive or an alias writes its place instead (`nominee.rs`).
+pub(crate) fn write_nominee(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let ast = w.ast;
-    let ctx = ast.decls.get(d).ctx();
-    if ctx.is_some_and(|c| ast.decls.get(c).kind() == DeclKind::CXXRecord) {
+    let kind = ast.decls.get(d).kind();
+    if has_shadow_units(w, d) {
         return;
     }
+    s.tag(crate::tables::decl_kind::row(&kind));
+    if matches!(kind, DeclKind::UsingDirective | DeclKind::NamespaceAlias) {
+        crate::nominee::write(w, s, d, kind);
+        return;
+    }
+    crate::nominee::note(w, d);
+    match kind {
+        DeclKind::Using => using_targets(w, s, d),
+        DeclKind::UnresolvedUsingValue | DeclKind::UnresolvedUsingTypename => {
+            match ast.using_qualifier(d) {
+                Some(qualifier) => {
+                    // What its spelling holds beyond is `using_qualifier`'s.
+                    w.spelling_off += 1;
+                    w.write_canonical_nns(s, qualifier);
+                    w.spelling_off -= 1;
+                }
+                None => {
+                    s.indeterminate(Cause::Unaccounted("DeclNode/using-qualifier"));
+                }
+            }
+            w.write_name(s, d);
+        }
+        _ => w.write_data_target(s, d, kind),
+    }
+}
+
+/// The entities using-declaration `d` brings in (§2.4): in a block it has no
+/// shadow units, so the unit it stands in compares them. A set, whose order
+/// and repetitions mean nothing.
+fn using_targets(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
+    let ast = w.ast;
     let targets: Vec<DeclId> = ast
         .using_shadows(d)
         .map(|x| ast.strip_shadow(x))
@@ -1113,18 +1158,17 @@ pub(crate) fn write_decl(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         // (digest-kinds §4.4 "Spellings", rule 11).
         DeclKind::Using => {
             crate::own_spelling::using_qualifier(w, s, d);
-            using_targets(w, s, d);
+            write_nominee(w, s, d);
         }
         DeclKind::UnresolvedUsingValue | DeclKind::UnresolvedUsingTypename => {
             crate::own_spelling::using_qualifier(w, s, d);
+            write_nominee(w, s, d);
         }
-        // Its kind and its place among them: what it names is its own
-        // unit's (§11.12, WP-613).
-        DeclKind::NamespaceAlias | DeclKind::UsingDirective => {
-            crate::nominee::write(w, s, d, kind);
+        DeclKind::NamespaceAlias | DeclKind::UsingDirective => write_nominee(w, s, d),
+        DeclKind::UsingEnum => {
+            write_nominee(w, s, d);
+            crate::own_spelling::using_enum(w, s, d);
         }
-        // The enumeration it names, as at namespace scope.
-        DeclKind::UsingEnum => w.decl_data(s, d, kind),
         DeclKind::UsingShadow
         | DeclKind::ConstructorUsingShadow
         | DeclKind::UnresolvedUsingIfExists
@@ -1223,11 +1267,13 @@ fn local_type(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
             // The walk declares it and its owner's numbering does not.
             s.uv(0).indeterminate(NUMBERING);
             w.hold_type(t);
+            crate::nominee::note_unwritten(w, t);
             return;
         }
         Err(c) => {
             s.uv(0).indeterminate(c);
             w.hold_type(t);
+            crate::nominee::note_unwritten(w, t);
             return;
         }
     };
@@ -1907,10 +1953,12 @@ mod tests {
         assert_ne!(with, without);
     }
 
-    // digest-kinds §2.4 (WP-602): a using-directive, a namespace alias and a
-    // `using enum` write what they name, through any alias, and a
-    // using-declaration the set it brings in, behind another
-    // using-declaration too; a typedef or alias writes its rows.
+    // digest-kinds §2.4 (WP-602): a declaration that only makes names
+    // visible writes its kind, so a directive and an alias of one namespace
+    // differ, then what it names. A using-directive, a namespace alias and a
+    // `using enum` name through any alias, and a using-declaration the set it
+    // brings in, behind another using-declaration too; a typedef or alias
+    // writes its rows.
     #[test]
     fn a_name_only_declaration_writes_what_it_names() {
         let src = "namespace n { int i; void f(); void f(int); enum class E { a }; }
@@ -1945,6 +1993,11 @@ mod tests {
             let usings = of_kind(w, DeclKind::Using);
             let [.., none, variable, functions, member] = usings[..] else { panic!("{usings:?}") };
             let namespace = refs(w, &[n], false);
+            let kind_then = |w: &Walk<'_>, d, names: Vec<u8>| {
+                let mut s = Stream::new();
+                s.tag(crate::tables::decl_kind::row(&w.ast.decls.get(d).kind()));
+                [s.as_bytes(), &names].concat()
+            };
             for (d, want) in [
                 (in_g(w, DeclKind::UsingDirective), namespace.clone()),
                 (in_g(w, DeclKind::NamespaceAlias), namespace),
@@ -1952,16 +2005,91 @@ mod tests {
                 (none, refs(w, &[], true)),
                 (variable, refs(w, &[i], true)),
                 (functions, refs(w, &f, true)),
-                // Its shadow is a unit.
-                (member, Vec::new()),
             ] {
                 let s = write(w, d);
+                let want = kind_then(w, d, want);
                 assert_eq!(s.as_bytes(), want, "{:?}", w.ast.decls.get(d).kind());
                 assert_eq!(s.cause(), None);
             }
+            // In a local class its shadow is a unit.
+            let s = write(w, member);
+            assert_eq!((s.as_bytes(), s.cause()), (&[][..], None));
             for kind in [DeclKind::Typedef, DeclKind::TypeAlias] {
                 let d = of_kind(w, kind)[0];
                 assert!(!write(w, d).as_bytes().is_empty(), "{kind:?}");
+            }
+        });
+    }
+
+    // digest-kinds §2.4 (WP-602): a using-declaration whose qualifier is
+    // dependent writes the qualifier and the name.
+    #[test]
+    fn a_dependent_using_declaration_writes_its_qualifier_and_name() {
+        let stream = |name: &str| {
+            let src = format!(
+                "template<class T> struct X {{ enum E {{ a, b }}; }};
+                template<class T> struct Y {{ enum E {{ a }}; }};
+                template<class T> void g() {{ using {name}; }}"
+            );
+            with_walk(&src, |w| {
+                w.unit.local.holder = Some(named(w, "g", DeclKind::Function)[0]);
+                let d = of_kind(w, DeclKind::UnresolvedUsingValue)[0];
+                let s = write(w, d);
+                assert_eq!(s.cause(), None, "{name}");
+                s.as_bytes().to_vec()
+            })
+        };
+        let a = stream("X<T>::a");
+        assert_eq!(a, stream("X<T>::a"));
+        for other in ["Y<T>::a", "X<T*>::a", "X<T>::b"] {
+            assert_ne!(a, stream(other), "{other}");
+        }
+    }
+
+    // digest-kinds §2.4, digest §4.6 (WP-602): where the front end recorded
+    // nothing of what is named, the unit is indeterminate, never silent.
+    #[test]
+    fn a_name_only_declaration_without_its_record_is_indeterminate() {
+        use slip_kiln::kiln::ast::decl::{DeclFlags, DeclMisc, NewDecl, Payload};
+        use slip_kiln::kiln::snap;
+
+        with_walk("void g() { }", |w| {
+            let g = named(w, "g", DeclKind::Function)[0];
+            let mut ast: slip_kiln::kiln::ast::Ast =
+                snap::from_bytes(&snap::to_bytes(w.ast)).expect("decode AST");
+            let at = *ast.decls.get(g);
+            let blank = [
+                (DeclKind::UsingDirective, "DeclNode/data-target"),
+                (DeclKind::NamespaceAlias, "DeclNode/data-target"),
+                (DeclKind::UsingEnum, "DeclNode/data-target"),
+                (DeclKind::UnresolvedUsingValue, "DeclNode/using-qualifier"),
+                (DeclKind::UnresolvedUsingTypename, "DeclNode/using-qualifier"),
+            ]
+            .map(|(kind, cause)| {
+                let new = NewDecl {
+                    kind,
+                    flags: DeclFlags::empty(),
+                    misc: DeclMisc::default(),
+                    name: at.name(),
+                    ctx: Some(g),
+                    loc: at.loc(),
+                    ty: None,
+                };
+                (ast.decls.push(new, Payload::None(0)), cause)
+            });
+            let input = Input {
+                ast: &ast,
+                sm: w.sm,
+                subject_path: w.subject_path,
+                inclusions: w.inclusions,
+            };
+            let mut w = Walk::new(&input, w.rules);
+            w.unit.local.holder = Some(g);
+            for (d, cause) in blank {
+                let mut s = Stream::new();
+                super::write_nominee(&mut w, &mut s, d);
+                let kind = w.ast.decls.get(d).kind();
+                assert_eq!(s.cause(), Some(Cause::Unaccounted(cause)), "{kind:?}");
             }
         });
     }

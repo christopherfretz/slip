@@ -145,7 +145,7 @@ thread_local! {
         const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
     /// Tests only (WP-122): disables Rule 13 (`redecl_spellings`) to verify the reach net catches Hole #1.
     pub(crate) static NO_REDECL_SPELLINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Tests only (WP-122): disables `lost_form` indeterminate marks to verify the reach net catches G1.
+    /// Tests only (WP-122): disables `qualifier_lost` to verify the reach net catches G1.
     pub(crate) static NO_LOST_FORM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -1400,6 +1400,10 @@ pub(crate) fn pseudo_destructor(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
 /// templated stream the qualifier can hold an instantiation-dependent
 /// operand no field has.
 fn qualifier_lost(w: &Walk<'_>, e: ExprId) -> bool {
+    #[cfg(test)]
+    if NO_LOST_FORM.with(std::cell::Cell::get) {
+        return false;
+    }
     let t = &w.ast.templates;
     w.ast.exprs.pseudo_destructor_qualified(e)
         && t.expr_nns.get(e).is_none()
@@ -1477,19 +1481,34 @@ pub(crate) fn using_qualifier(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     }
 }
 
-/// A `using enum` in a templated stream or declaration (rule 11,
-/// [`templated_at`]):
-/// Kiln keeps the enumeration and not the qualifier or alias it was named
-/// through (`Sema::act_on_using_enum`, `kiln_sema/src/using.rs`), which
-/// can hold an instantiation-dependent operand only there, so the unit is
-/// indeterminate rather than equal.
+/// What a `using enum`'s operand holds as written beyond the enumeration,
+/// which its stream writes (rule 11): the qualifier (`Ast::decl_qualifier`),
+/// read into the list as a using-declaration's is.
+///
+/// An alias the operand names is not written: an alias of the same
+/// enumeration declares the same names, and what the alias's own spelling
+/// holds is its declaration's. A splice (`using enum [:r:];`) is the one
+/// operand whose written form Kiln does not keep: it records the
+/// enumeration, and neither a qualifier nor a `using-decl` row. It can hold
+/// an instantiation-dependent operand in templated code only
+/// ([`templated_at`]), where the operand unit is indeterminate.
 pub(crate) fn using_enum(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
-    if templated_at(w, Some(d)) {
-        lost_form(w, s, USING_ENUM);
+    if let Some(q) = w.ast.decl_qualifier(d) {
+        if w.unit_level() {
+            nns(w, s, q);
+        } else if nns_left_out(w, q) {
+            w.left_out += 1;
+        }
+    } else if templated_at(w, Some(d)) {
+        if w.unit_level() {
+            crate::operands::unnamed_using_enum(w, d);
+        } else {
+            w.left_out += 1;
+        }
     }
 }
 
-/// `spelling/using-enum` (rule 11).
+/// `spelling/using-enum` (rule 11): a splice in templated code.
 pub(crate) const USING_ENUM: Cause = Cause::Unaccounted("spelling/using-enum");
 
 /// A friend declaration naming a function or class through a qualifier
@@ -2048,10 +2067,6 @@ fn holds_value(w: &Walk<'_>, l: ArgListId) -> bool {
 /// A form whose written spelling Kiln did not keep, in a templated
 /// stream: `cause` in a unit stream; elsewhere the mark.
 fn lost_form(w: &mut Walk<'_>, s: &mut Stream, cause: Cause) {
-    #[cfg(test)]
-    if NO_LOST_FORM.with(std::cell::Cell::get) {
-        return;
-    }
     if w.unit_level() {
         s.indeterminate(cause);
     } else {

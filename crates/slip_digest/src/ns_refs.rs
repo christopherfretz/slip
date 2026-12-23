@@ -1350,7 +1350,11 @@ pub(crate) fn alternates(w: &mut Walk<'_>, written: &mut [crate::units::Written]
 /// namespace, whether or not a reading by that key is whole, since a
 /// block-scope reading is never written as a part (`spec/digest.md` §3.4).
 fn nominee_alternates(w: &mut Walk<'_>, u: &mut crate::units::Written, d: DeclId) {
-    if w.read_only_by_path(d) || !w.owned(d) {
+    let kind = w.ast.decls.get(d).kind();
+    if !matches!(kind, DeclKind::UsingDirective | DeclKind::NamespaceAlias)
+        || w.read_only_by_path(d)
+        || !w.owned(d)
+    {
         return;
     }
     let Some(target) = w.ast.using_target(d) else { return };

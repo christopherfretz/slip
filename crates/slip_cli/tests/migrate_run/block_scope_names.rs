@@ -6,6 +6,7 @@ use super::*;
 
 const LL: [&str; 2] = ["llvm::sys", "llvm::msys"];
 const MODES: [bool; 2] = [false, true];
+const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
 /// `f` moves from `llvm::sys`; `llvm::w` holds another `msys::f`.
 fn beside_another(function: &str, call: &str) -> String {
@@ -26,12 +27,18 @@ fn mains<'a>(files: &[(&'a str, &str)]) -> Vec<&'a str> {
     files.iter().map(|f| f.0).filter(main).collect()
 }
 
+/// Where a program's file lies. `dep.h` is a dependency's: it is outside
+/// `src`, which alone is owned.
+fn place(root: &Path, name: &str) -> PathBuf {
+    root.join(if name == "dep.h" { "dep" } else { "src" }).join(name)
+}
+
 /// Clang's value of the program, on disk or in the run's image.
-fn value(root: &Path, files: &[(&str, &str)], image: bool) -> i32 {
+fn value(root: &Path, standard: &str, files: &[(&str, &str)], image: bool) -> i32 {
     let src = root.join("src");
     let program = root.join(if image { "post" } else { "pre" });
     let mut clang = oracle::oracle().link();
-    clang.arg("-std=c++20").arg("-I").arg(&src);
+    clang.arg(format!("-std={standard}")).arg("-I").arg(&src).arg("-I").arg(root.join("dep"));
     if image {
         clang.arg("-ivfsoverlay").arg(root.join("vfs.json"));
     }
@@ -49,12 +56,13 @@ fn run(
     policy: Option<&str>,
     ladders: bool,
 ) -> Ran {
-    run_to(7, tag, names, files, policy, ladders)
+    run_in("c++20", 7, tag, names, files, policy, ladders)
 }
 
 /// One migration of a program that returns 7. Its image, if there is one,
-/// returns `after`.
-fn run_to(
+/// returns `after`. A dependency that opens `llvm` is read-only.
+fn run_in(
+    standard: &str,
     after: i32,
     tag: &str,
     [from, to]: [&str; 2],
@@ -66,11 +74,15 @@ fn run_to(
     let root = test_root(&format!("block-names-{tag}-{mode}"));
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
+    fs::create_dir(root.join("dep")).unwrap();
     for (name, text) in files {
-        fs::write(src.join(name), text).unwrap();
+        fs::write(place(&root, name), text).unwrap();
     }
-    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &mains(files));
-    assert_eq!(value(&root, files, false), 7, "{tag}");
+    let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &mains(files), standard);
+    let include = format!("\"-I{}\", \"-c\"", root.join("dep").display());
+    let commands = fs::read_to_string(&cdb).unwrap().replace("\"-c\"", &include);
+    fs::write(&cdb, commands).unwrap();
+    assert_eq!(value(&root, standard, files, false), 7, "{tag} {standard}");
     let mut args = os(&["migrate", "run", "--from", from, "--to", to, "-j", "1"]);
     if ladders {
         args.extend(os(&["--site-ladders", "--judge-rounds", "20"]));
@@ -90,12 +102,16 @@ fn run_to(
     ] {
         args.extend([OsString::from(flag), path.into()]);
     }
+    if files.iter().any(|(name, text)| *name == "dep.h" && text.contains("namespace llvm")) {
+        args.extend(["--readonly".into(), root.join("dep").into()]);
+    }
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag} {mode}: {out}\n{err}");
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     let ran = Ran { root, summary };
     if ran.published() {
-        assert_eq!(value(&ran.root, files, true), after, "{tag} {mode}: the image's value");
+        let returned = value(&ran.root, standard, files, true);
+        assert_eq!(returned, after, "{tag} {standard} {mode}: the image's value");
     }
     ran
 }
@@ -120,7 +136,7 @@ impl Ran {
     fn image(&self, name: &str) -> String {
         let store = Store::open(&self.root.join("store"), Access::Shared).unwrap();
         let overlay = Overlay::from_bytes(&self.overlay().1).unwrap();
-        let path = self.root.join("src").join(name);
+        let path = place(&self.root, name);
         overlay.find(path.as_os_str().as_bytes()).map_or_else(
             || fs::read_to_string(&path).unwrap(),
             |i| {
@@ -331,45 +347,246 @@ fn a_block_scope_directive_may_follow_the_movers_of_a_split_namespace() {
     }
 }
 
-/// A KNOWN WRONG RESULT of site ladders, not wanted behaviour
-/// (`spec/verify.md` §8, WP-602). The bound makes `g` indeterminate, and the
-/// publication gate rejects only `changed`, `removed` and `added` findings. So
-/// the image that rebinds `operator+` and returns 50 is published. A separate
-/// verify does not accept it.
+/// A function that is indeterminate for a reason of its own never is
+/// `changed`, and its directive still has a finding, which freezes the
+/// command.
 #[test]
-fn known_wrong_a_rebound_array_bound_is_published() {
+fn a_directive_of_another_namespace_in_an_indeterminate_function_is_not_published() {
+    for (tag, first, function) in [
+        ("array", 0, "void g(int n) { int a[n]; using namespace sys; }"),
+        ("sizeof", 0, "void g(int n) { (void)sizeof(int[n]); using namespace sys; }"),
+        ("enumerator", 0, "enum Q { q = [] { using namespace sys; return 7; }() };"),
+        (
+            "array-beside-enum",
+            1,
+            "enum class K { k }; template<class T> void g(int n) \
+             { int a[n]; using enum K; using namespace sys; }",
+        ),
+        (
+            "requires",
+            1,
+            "template<class T> requires ([] { using namespace sys; return true; }()) void g();",
+        ),
+    ] {
+        let source = beside_another(function, "7");
+        let files = [("m.cpp", source.as_str())];
+        let tag = format!("indeterminate-{tag}");
+        for standard in &STANDARDS[first..] {
+            for ladders in MODES {
+                let ran = run_in(standard, 7, &tag, LL, &files, None, ladders);
+                ran.assert_unmoved(&files, &tag);
+            }
+        }
+    }
+}
+
+/// Beside a `using enum` a templated function is not indeterminate.
+#[test]
+fn a_directive_of_another_namespace_beside_a_using_enum_is_not_published() {
+    let function =
+        "enum class K { k }; template<class T> void g() { using enum K; using namespace sys; }";
+    let source = beside_another(function, "7");
+    let files = [("m.cpp", source.as_str())];
+    for standard in ["c++20", "c++23"] {
+        for ladders in MODES {
+            let ran = run_in(standard, 7, "beside-using-enum", LL, &files, None, ladders);
+            ran.assert_unmoved(&files, "beside-using-enum");
+        }
+    }
+}
+
+/// The same with a value: `sys` in the image is `w::msys`, whose comparison
+/// returns false.
+#[test]
+fn a_defaulted_comparison_beside_an_array_bound_is_not_rebound() {
+    let inner = "namespace msys { inline bool operator==(E, E) { return false; } }\n\
+                 inline int g(int n) { int a[n]; using namespace sys; \
+                 struct L { E e; bool operator==(const L&) const = default; }; \
+                 return L{} == L{} ? 7 : 50; }";
+    let header = "#pragma once\nstruct E { int v; };\nnamespace llvm { namespace sys { \
+                  inline bool operator==(E, E) { return true; } int f(); } }\n";
+    let [_, lexical] = in_both(inner, "g(3)");
+    let files = [("a.h", header), ("d.cpp", F), ("m.cpp", lexical.as_str())];
+    for standard in ["c++20", "c++23"] {
+        for ladders in MODES {
+            let ran = run_in(standard, 7, "eq-beside-array", LL, &files, None, ladders);
+            ran.assert_unmoved(&files, "eq-beside-array");
+        }
+    }
+}
+
+/// The bound makes `g` indeterminate, and in the image that rebinds
+/// `operator+` it is a constant: `g` is determinate, and the finding its
+/// directive had of its own is `removed`. The image would return 50.
+#[test]
+fn a_directive_that_rebinds_an_array_bound_is_not_published() {
     let header = "#pragma once\nenum U { u0, u1 };\nnamespace llvm { namespace sys { \
                   inline int operator+(U, U) { return 7; } int f(); } }\n";
     let inner = "namespace msys { }\n\
                  int g() { using namespace sys; return sizeof(char[u0 + u0 + 1]) == 8 ? 7 : 50; }";
     let [_, lexical] = in_both(inner, "g()");
     let files = [("a.h", header), ("d.cpp", F), ("m.cpp", lexical.as_str())];
-    run("bound", LL, &files, None, false).assert_unmoved(&files, "bound");
-    let ran = run_to(50, "bound", LL, &files, None, true);
-    assert!(ran.published());
-    assert_eq!(ran.movers(), (2, 0));
-    assert_eq!(ran.verified(), 1);
+    for standard in STANDARDS {
+        for ladders in MODES {
+            let ran = run_in(standard, 7, "bound", LL, &files, None, ladders);
+            ran.assert_unmoved(&files, "bound");
+        }
+    }
 }
 
-/// A KNOWN WRONG RESULT of site ladders and of verify, not wanted behaviour
-/// (`spec/verify.md` §8, WP-602; WP-607 is to cure it). `operator==` moves,
-/// the directive keeps the stayers' half, and the local class's defaulted
-/// comparison picks the template. The image returns 50 and verifies.
+/// KNOWN WRONG RESULTS of site ladders and of verify, not wanted behaviour
+/// (`spec/verify.md` §8, WP-602; WP-611 is to cure them). `operator==` moves,
+/// the directive stays at the old namespace, which a member that stays or a
+/// dependency keeps, and the local class's defaulted comparison picks the
+/// template. The image returns 50 and verifies. Site ladders published it
+/// before WP-602 too.
 #[test]
-fn known_wrong_a_split_namespace_rebinds_a_defaulted_comparison() {
-    let source = "struct E { int v; };\n\
-                  namespace fb { template<class T> bool operator==(const T&, const T&) { return false; } }\n\
-                  namespace llvm { namespace sys { inline bool operator==(E, E) { return true; } \
-                  int s() { return 4; } } }\n\
-                  int g() { using namespace fb; using namespace llvm::sys; \
-                  struct L { E e; bool operator==(const L&) const = default; }; \
-                  return L{} == L{} ? 7 : 50; }\n\
-                  int main() { return g(); }\n";
-    let files = [("m.cpp", source)];
-    let policy = Some("stay llvm::sys::s\n");
-    run("split-eq", LL, &files, policy, false).assert_unmoved(&files, "split-eq");
-    let ran = run_to(50, "split-eq", LL, &files, policy, true);
-    assert!(ran.published());
-    assert_eq!(ran.movers(), (1, 1));
-    assert_eq!(ran.verified(), 0);
+fn known_wrong_a_directive_left_at_the_old_namespace_rebinds_a_defaulted_comparison() {
+    let program = |include: &str, stayer: &str| {
+        format!(
+            "{include}struct E {{ int v; }};\n\
+             namespace fb {{ template<class T> bool operator==(const T&, const T&) {{ return false; }} }}\n\
+             namespace llvm {{ namespace sys {{ inline bool operator==(E, E) {{ return true; }} {stayer}}} }}\n\
+             int g() {{ using namespace fb; using namespace llvm::sys; \
+             struct L {{ E e; bool operator==(const L&) const = default; }}; \
+             return L{{}} == L{{}} ? 7 : 50; }}\n\
+             int main() {{ return g(); }}\n"
+        )
+    };
+    let stays = program("", "int s() { return 4; } ");
+    let read = program("#include \"dep.h\"\n", "");
+    let dep = "#pragma once\nnamespace llvm { namespace sys { struct Dep { int v; }; } }\n";
+    let split = [("m.cpp", stays.as_str())];
+    let beside = [("dep.h", dep), ("m.cpp", read.as_str())];
+    for (tag, files, policy, movers) in [
+        ("split-eq", &split[..], Some("stay llvm::sys::s\n"), (1, 1)),
+        ("dependency-eq", &beside[..], None, (1, 0)),
+    ] {
+        for standard in ["c++20", "c++23"] {
+            run_in(standard, 7, tag, LL, files, policy, false).assert_unmoved(files, tag);
+            let ran = run_in(standard, 50, tag, LL, files, policy, true);
+            assert!(ran.published(), "{tag} {standard}");
+            assert_eq!(ran.movers(), movers, "{tag} {standard}");
+            assert_eq!(ran.verified(), 0, "{tag} {standard}");
+        }
+    }
+}
+
+/// Read-only, and it opens the destination: `mason` has two keys in an image.
+const DEP: (&str, &str) = (
+    "dep.h",
+    "#pragma once\nnamespace mason { struct Dep { int v; }; inline int d() { return 0; } }\n",
+);
+/// The same dependency when it does not open the destination.
+const ELSEWHERE: (&str, &str) = (
+    "dep.h",
+    "#pragma once\nnamespace other { struct Dep { int v; }; inline int d() { return 0; } }\n",
+);
+const DIRECTIVE: &str = "int g() { using namespace llvm; return f(); }";
+const OTHER: (&str, &str) =
+    ("o.cpp", "namespace llvm { int h() { return 3; } }\nint o() { return llvm::h(); }\n");
+
+/// `llvm::f` with `rest`, which defines `g`, and a `main` that returns `g()`.
+fn beside_dependency(rest: &str) -> String {
+    format!(
+        "#include \"dep.h\"\nnamespace llvm {{ inline int f() {{ return 7; }} }}\n{rest}\n\
+         int main() {{ return g(); }}\n"
+    )
+}
+
+/// In both modes `moved` units move, `stayed` stay, and `frozen` commands
+/// freeze because verify rejected the image.
+fn moves(tag: &str, files: &[(&str, &str)], (moved, stayed): (u64, u64), frozen: usize) {
+    for ladders in MODES {
+        let ran = run(tag, ["llvm", "mason"], files, None, ladders);
+        assert_eq!(ran.movers(), (moved, stayed), "{tag} ladders={ladders}");
+        assert_eq!(ran.frozen(), vec!["verify_rejected"; frozen], "{tag} ladders={ladders}");
+        if moved == 0 {
+            ran.assert_unmoved(files, tag);
+        }
+    }
+}
+
+/// A LOST MOVE, not wanted behaviour (`spec/verify.md` §8 "A block-scope
+/// directive into a namespace that a dependency also opens", WP-602). The
+/// image that redirects the directive is right, and its function is `changed`
+/// because the directive writes the destination's own key.
+#[test]
+fn lost_move_of_a_directive_into_a_dependency_s_namespace() {
+    for (tag, rest) in [
+        ("lost-one", DIRECTIVE),
+        ("lost-both", "int g() { using namespace llvm; using namespace mason; return f() + d(); }"),
+        (
+            "lost-two-functions",
+            "int k() { using namespace mason; return d(); }\n\
+             int g() { using namespace llvm; return f() + k(); }",
+        ),
+        (
+            "lost-pattern",
+            "template<class T> int p(T) { using namespace llvm; return f(); }\n\
+             int g() { return p(1); }",
+        ),
+        ("lost-unused", "int g() { using namespace llvm; return llvm::f(); }"),
+    ] {
+        let source = beside_dependency(rest);
+        moves(tag, &[DEP, ("m.cpp", &source)], (0, 1), 1);
+    }
+}
+
+/// An alias is lost beside the dependency too. It is lost without one as
+/// well, for another reason: a run does not retarget an alias of the
+/// namespace that moves
+/// (`wp394_known_fail_closed_shapes_alias_to_moved_and_directive_beside_destination`).
+#[test]
+fn lost_move_of_an_alias_of_a_dependency_s_namespace() {
+    for (tag, rest) in [
+        ("lost-alias", "int g() { namespace A = llvm; return A::f(); }"),
+        (
+            "lost-three",
+            "int g() { using namespace llvm; using llvm::f; namespace A = llvm; \
+             return f() + A::f() - 7; }",
+        ),
+    ] {
+        let source = beside_dependency(rest);
+        moves(tag, &[DEP, ("m.cpp", &source)], (0, 1), 1);
+    }
+}
+
+/// The same LOST MOVE takes with it what else its compile command would have
+/// moved. A command that does not see the function still moves.
+#[test]
+fn lost_move_of_every_mover_in_the_command() {
+    let one = beside_dependency(DIRECTIVE);
+    moves("lost-other-file", &[DEP, ("m.cpp", &one), OTHER], (1, 1), 1);
+
+    let same = beside_dependency(&format!(
+        "namespace llvm {{ inline int h() {{ return 3; }} }}\nint u() {{ return llvm::h(); }}\n\
+         {DIRECTIVE}"
+    ));
+    moves("lost-same-file", &[DEP, ("m.cpp", &same)], (0, 2), 1);
+
+    let header = format!(
+        "#pragma once\n#include \"dep.h\"\nnamespace llvm {{ inline int f() {{ return 7; }} }}\n\
+         inline {DIRECTIVE}\n"
+    );
+    let main = "#include \"c.h\"\nnamespace llvm { int a() { return 3; } }\n\
+                int main() { return g() + llvm::a() - 3; }\n";
+    let second = "#include \"c.h\"\nnamespace llvm { int b() { return 3; } }\n\
+                  int u() { return llvm::b(); }\n";
+    let files = [DEP, ("c.h", header.as_str()), ("m.cpp", main), ("n.cpp", second), OTHER];
+    moves("lost-header", &files, (1, 3), 2);
+}
+
+/// The controls: with a dependency elsewhere the directive moves, and beside
+/// one that opens the destination a using-declaration and a qualified name do.
+#[test]
+fn a_block_scope_name_beside_a_dependency_is_published() {
+    for (tag, dep, rest) in [
+        ("kept-elsewhere", ELSEWHERE, DIRECTIVE),
+        ("kept-using", DEP, "int g() { using llvm::f; return f(); }"),
+        ("kept-qualified", DEP, "int g() { return llvm::f(); }"),
+    ] {
+        let source = beside_dependency(rest);
+        moves(tag, &[dep, ("m.cpp", &source), OTHER], (2, 0), 0);
+    }
 }

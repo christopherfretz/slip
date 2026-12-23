@@ -83,8 +83,8 @@ pub enum KeyKind {
     Substitution = 34,
     /// The operand unit of a unit (`spec/digest.md` §2.4, WP-156).
     Operands = 35,
-    /// What a block-scope using-directive or namespace alias of a unit
-    /// names (`spec/digest-kinds.md` §11.12, WP-613).
+    /// What a block-scope declaration of a unit that only makes names visible
+    /// names (`spec/digest-kinds.md` §11.12, WP-602, WP-613).
     Nominee = 36,
 }
 
@@ -531,10 +531,11 @@ impl Key {
         }
     }
 
-    /// The key of the nominee unit of the `ordinal`-th block-scope
-    /// using-directive or namespace alias of the unit whose `KeyId` is
-    /// `parent` (`spec/digest-kinds.md` §11.12, WP-613). No rule maps it,
-    /// so it too is a function of the parent's key in either image.
+    /// The key of the nominee unit of the `ordinal`-th of the block-scope
+    /// declarations that only make names visible and that have one, of the
+    /// unit whose `KeyId` is `parent` (`spec/digest-kinds.md` §11.12,
+    /// WP-602). No rule maps it, so it too is a function of the parent's key
+    /// in either image.
     pub fn nominee_of(parent: Digest, ordinal: u64) -> Key {
         Key {
             kind: KeyKind::Nominee,
