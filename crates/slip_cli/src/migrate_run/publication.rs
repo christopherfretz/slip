@@ -216,6 +216,7 @@ impl Basis<'_> {
             None,
             err,
         )?;
+        driver.strings.record(overlay_id, &report);
         let (_, verdict) = super::pending::judge(
             self.store,
             super::pending::survey(self.tracks),

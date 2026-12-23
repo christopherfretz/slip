@@ -91,6 +91,7 @@ pub(crate) fn observations(store: &Store, verify: u64) -> Result<PathBuf> {
 mod repairs;
 mod requal_chains;
 mod rollback;
+mod strings;
 mod sweep;
 
 /// [`BasisPartLoader`] reading basis parts from a [`Store`].
@@ -2231,6 +2232,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         a.site_ladders,
     );
     let alias_count = published_alias_count(overlay_id, &aliases);
+    let strings = judge_driver.strings.published(overlay_id);
+    let record = json::write_pretty(&strings.record())
+        .map_err(|e| Failure::Input(format!("migrate run: strings json: {e}")))?;
+    write_store_file_atomic(&store, "strings.json", record.as_bytes())?;
     if let Some(summary_path) = &a.summary {
         let coordinator_peak = self_hwm();
         let coordinator_metrics = PhaseMetrics {
@@ -2262,6 +2267,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             unpublished.as_ref(),
             final_edit_set.as_ref().map_or(&[], |(_, set)| set.residue.as_slice()),
             &closure,
+            &strings,
         );
         if a.site_ladders
             && let Value::Object(fields) = &mut doc
@@ -2304,15 +2310,17 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         });
     let assumptions_suffix =
         placement_report.status_tag().map_or_else(String::new, |tag| format!(", {tag}"));
+    let _ = out.write_all(strings.lines().as_bytes());
     let _ = writeln!(
         out,
-        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}, {ownership_issues} ownership issues, {failed_spellings} failed spellings{share}{assumptions_suffix}",
+        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}, {ownership_issues} ownership issues, {failed_spellings} failed spellings{share}{assumptions_suffix}{}",
         rounds.len(),
         changed_files.len(),
         line_counts.directives,
         line_counts.shifted_edits,
         frozen.len(),
         plan.closed_world,
+        strings.suffix(),
     );
     if a.site_ladders
         && unpublished.is_none()
@@ -4032,6 +4040,7 @@ fn render_summary_json(
     unpublished: Option<&Unpublished<'_>>,
     residue: &[ResidueSite],
     closure: &ClosureCheck,
+    strings: &strings::Published,
 ) -> Value {
     let frozen_explain = final_fold.map(|fold| &fold.frozen_explain);
     let changed_json: Vec<Value> =
@@ -4083,6 +4092,7 @@ fn render_summary_json(
         ),
         ("overlay", opt_str(overlay_id.map(|d| d.to_string()).as_deref())),
         ("changed_files", Value::Array(changed_json)),
+        ("strings", strings.json()),
         ("unobserved_files", paths_json(&closure.unobserved_files)),
         ("unobserved_count", json_u64(closure.unobserved_files.len() as u64)),
         ("unread_owned_headers", paths_json(&closure.unread_owned_headers)),

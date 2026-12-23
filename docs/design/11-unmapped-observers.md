@@ -223,7 +223,8 @@ Two different things were both called "accepted". They are separated.
   residue. Not built now (no product `slip migrate` yet); recorded so it is
   not redesigned.
 - `migrate run` prints
-  `migrate run: N round(s) (<stop>), plan <plan_state>, K changed file(s), F frozen, U unfrozen-failed`.
+  `migrate run: N round(s) (<stop>), plan <plan_state>, K changed file(s), F frozen, U unfrozen-failed`;
+  `, strings changed N` ends the line when a stringized argument changed (`spec/migrate.md` §8.4).
 - Summary additions: `plan_state`; per round `frozen_added`, `frozen_total`,
   `s8_units`; per unit `frozen: bool`, `frozen_round: uint|null`.
 

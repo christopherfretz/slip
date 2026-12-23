@@ -46,6 +46,8 @@ pub(super) struct Driver {
     /// Readers whose pre-image map job published no shard, once it ran.
     pre_unpublished: Option<BTreeSet<Digest>>,
     pending_pairs: judge_pairs::Pairs,
+    /// The changed strings of each image verify read (WP-628).
+    pub strings: super::strings::Read,
 }
 
 impl Default for Driver {
@@ -55,6 +57,7 @@ impl Default for Driver {
             gate_rounds: 0,
             pre_unpublished: None,
             pending_pairs: BTreeMap::new(),
+            strings: super::strings::Read::default(),
         }
     }
 }
@@ -360,6 +363,7 @@ impl Basis<'_> {
                 None,
                 err,
             )?;
+            driver.strings.record(overlay_id, &report);
             let mut pass = Pass {
                 verify_round: round,
                 verify_cpu_ns,

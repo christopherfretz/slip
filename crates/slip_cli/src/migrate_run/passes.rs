@@ -499,6 +499,7 @@ pub fn gate(
         Some(&mut placement),
         err,
     )?;
+    driver.strings.record(id, &report);
     let clean = sweep::publishable(&checked, &verdict, sites.len(), basis.plan.observers.len());
     let mut points = Vec::new();
     for (&observer, rejection) in &verdict.rejected {

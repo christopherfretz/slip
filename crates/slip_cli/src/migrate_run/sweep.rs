@@ -1462,6 +1462,7 @@ impl Projection {
                 Some(&mut evidence),
                 err,
             )?;
+            driver.strings.record(overlay_id, &report);
             pending = Some(round);
             let mut blame = blame::Round::default();
             let live = movers.difference(applied).copied().collect();

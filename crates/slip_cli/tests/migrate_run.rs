@@ -76,11 +76,11 @@ fn run_slip_env(args: &[OsString], harness: Option<&str>) -> (i32, String, Strin
         cmd.env("SLIP_HARNESS", v);
     }
     let out = cmd.output().unwrap();
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
+    let console = String::from_utf8_lossy(&out.stdout).into_owned();
+    if out.status.success() {
+        wp628_strings::assert_places_agree(args, &console);
+    }
+    (out.status.code().unwrap_or(-1), console, String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
 fn os(items: &[&str]) -> Vec<OsString> {
@@ -2797,7 +2797,9 @@ fn wp343_run_in(
     }
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert!(matches!(code, 0 | 1), "{tag}: verify: {out}\n{err}");
-    (patch_text, json::parse(&fs::read(&report).unwrap()).unwrap(), summary)
+    let report = json::parse(&fs::read(&report).unwrap()).unwrap();
+    wp628_strings::assert_verify_agrees(tag, &summary, &report);
+    (patch_text, report, summary)
 }
 
 /// The read-only part of `legacy` that stays: nine members, so the first eight
@@ -3351,6 +3353,9 @@ mod wp474_gate;
 
 #[path = "migrate_run/wp553_changed.rs"]
 mod wp553_changed;
+
+#[path = "migrate_run/wp628_strings.rs"]
+mod wp628_strings;
 
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {
