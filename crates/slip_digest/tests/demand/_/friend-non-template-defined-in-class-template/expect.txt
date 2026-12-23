@@ -1,1 +1,2 @@
 added use()
+defined g(int)

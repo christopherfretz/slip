@@ -227,8 +227,8 @@ pub fn judge_differ(
 }
 
 /// A demand-independence test (`tests/demand.rs`, `spec/digest.md` §14):
-/// every key in both sides has the same units; the declared keys only B
-/// has are exactly the `added` lines and A has none B lacks; a key both
+/// every key in both sides has the same units, but for the mark the
+/// `defined` lines name (§11, WP-696); the declared keys only B has are exactly the `added` lines and A has none B lacks; a key both
 /// sides declare is in the declared group of one file on both, and a
 /// declared group that holds no key of one side only has the same sum on
 /// both (§11). Every `derived-added` line holds, and with `exact derived`
@@ -249,17 +249,35 @@ pub fn judge_demand(
     b: &Digested,
 ) -> Result<(), String> {
     let mut problems = hard(a, b);
+    // The mark "defined by another instantiation" follows what is
+    // instantiated: exactly the `defined` lines gain it, and nothing else of
+    // their units moves.
+    let mark = slip_model::digests::Unit::INSTANTIATION_DEFINED;
+    let (mut defined, mut defined_keys) = (BTreeSet::new(), BTreeSet::new());
     for (k, ua) in &a.units {
-        if let Some(ub) = b.units.get(k)
-            && ua != ub
-        {
+        let Some(ub) = b.units.get(k).filter(|&ub| ub != ua) else { continue };
+        let mut marked = ua.clone();
+        for u in &mut marked {
+            u.flags |= mark;
+        }
+        if marked == *ub {
+            defined.insert(Expect::Defined(a.name(k)));
+            defined_keys.insert(*k);
+        } else {
             problems.push(format!("differs: {}", a.name(k)));
         }
     }
-    if let Some(e) =
-        expect.iter().find(|e| !matches!(e, Expect::Added(_) | Expect::DerivedAdded(_)))
-    {
-        return Err(format!("{e:?}: a demand test has `added` and `derived-added` lines only"));
+    let reads =
+        |e: &Expect| matches!(e, Expect::Added(_) | Expect::DerivedAdded(_) | Expect::Defined(_));
+    if let Some(e) = expect.iter().find(|&e| !reads(e)) {
+        return Err(format!(
+            "{e:?}: a demand test has `added`, `derived-added` and `defined` lines only"
+        ));
+    }
+    let want: BTreeSet<Expect> =
+        expect.iter().filter(|e| matches!(e, Expect::Defined(_))).cloned().collect();
+    if defined != want {
+        problems.push(format!("marked on B only: expected {want:?}, saw {defined:?}"));
     }
     let added: BTreeSet<Expect> =
         expect.iter().filter(|e| matches!(e, Expect::Added(_))).cloned().collect();
@@ -302,7 +320,7 @@ pub fn judge_demand(
     }
     let one_side: BTreeSet<&Vec<u8>> = fa
         .iter()
-        .filter(|(k, _)| !fb.contains_key(*k))
+        .filter(|(k, _)| !fb.contains_key(*k) || defined_keys.contains(*k))
         .chain(fb.iter().filter(|(k, _)| !fa.contains_key(*k)))
         .map(|(_, f)| f)
         .collect();

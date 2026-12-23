@@ -257,7 +257,7 @@ fn written(key: u8, digest: u8, kind: KeyKind) -> Written {
         collided: false,
         view: None,
         stays: false,
-        emitted: false,
+        marks: 0,
         templated_stream: false,
         operands: None,
         part: None,
@@ -1027,5 +1027,81 @@ fn wp475_equal_operand_keys_still_check_kind_and_digest() {
         let runs = crate::units::multi_runs(&rows);
         assert_eq!(mark_part_collisions(&mut rows, &runs), collisions);
         assert!(rows.iter().all(|r| r.collided == (collisions != 0)));
+    }
+}
+
+/// The names of the units with flag bit 4, and what
+/// `Output::defining_instantiations` says of their units `definition`.
+fn defined_by(src: &str) -> (Vec<String>, Vec<String>) {
+    use slip_model::digests::Unit;
+    let o = walk(&[("main.cpp", src)]);
+    assert!(o.causes.is_empty(), "{:?}", o.causes);
+    let flagged: Vec<(String, Digest)> = by_name(&o)
+        .into_iter()
+        .filter(|(_, units)| units.iter().any(|u| u.3 & Unit::INSTANTIATION_DEFINED != 0))
+        .map(|(name, _)| (name.clone(), key_of(&o, &name)))
+        .collect();
+    let mut keys: Vec<Digest> = flagged.iter().map(|(_, k)| Key::definition_of(*k).id()).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, o.defining_instantiations.iter().map(|d| d.0).collect::<Vec<_>>());
+    // The key made here is the key of the unit, where there is one.
+    for (name, k) in &flagged {
+        if let Some(at) = o.names.iter().find(|(_, n)| *n == format!("{name}::<definition>")) {
+            assert_eq!(at.0, Key::definition_of(*k).id(), "{name}");
+        }
+    }
+    (
+        flagged.into_iter().map(|(name, _)| name).collect(),
+        o.defining_instantiations.into_iter().map(|(_, class)| class).collect(),
+    )
+}
+
+/// `spec/digest.md` §11 "Defined by another instantiation" (WP-696).
+#[test]
+fn the_own_unit_says_that_an_instantiation_defines_the_function() {
+    let one = |src: &str, entity: &str, class: &str| {
+        for ask in ["", "int ask() { return USE; }"] {
+            let call = if entity.starts_with("t<") { "t(1)" } else { "f()" };
+            // A specialisation exists only where it is used.
+            let ask = if entity.starts_with("t<") { "int ask() { return USE; }" } else { ask };
+            let src = format!("{src}\n{}", ask.replace("USE", call));
+            assert_eq!(
+                defined_by(&src),
+                (vec![entity.to_owned()], vec![class.to_owned()]),
+                "{src}"
+            );
+        }
+    };
+    let k = "int f(); template <class T> struct K { friend int f() { return 1; } };";
+    one(&format!("{k} K<int> k;"), "f()", "K<int>");
+    one(
+        "int f(); template <class T> struct B { friend int f() { return 1; } };
+         template <class T> struct K : B<T> { }; K<int> k;",
+        "f()",
+        "B<int>",
+    );
+    one(
+        "int f(); template <class T> struct K { struct I { friend int f() { return 1; } }; };
+         K<int>::I k;",
+        "f()",
+        "K<int>::I",
+    );
+    one(
+        "template <class U> int t(U);
+         template <class T> struct K { template <class U> friend int t(U) { return 1; } };
+         K<char> k;",
+        "t<int>(int)",
+        "K<char>",
+    );
+    for none in [
+        // Not completed; declared only; the class is no specialisation.
+        k,
+        "int f(); template <class T> struct K { friend int f(); }; K<int> k;",
+        "int f(); struct K { friend int f() { return 1; } };",
+        // The entity's own template, and an explicit specialisation.
+        "template <class U> int t(U) { return 1; } int ask() { return t(1); }",
+        "template <class T> struct K { int m() { return 1; } }; int a(K<int> k) { return k.m(); }",
+    ] {
+        assert_eq!(defined_by(none), (vec![], vec![]), "{none}");
     }
 }

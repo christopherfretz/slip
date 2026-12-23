@@ -1,1 +1,2 @@
 added inst()
+defined g(int)

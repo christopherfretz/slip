@@ -3312,7 +3312,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  4; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  11; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -3349,7 +3349,8 @@ GroupClass  := declared = 0 | derived = 1 | tu = 2
 Unit        := key: digest, digest: digest, flags: uv      flags bit 0: indeterminate; bit 1: emitted
                                                              unreferenced (WP-155, below); bit 2: operand
                                                              unit (WP-156, below); bit 3: substitution
-                                                             attempt (WP-318); other bits must be 0
+                                                             attempt (WP-318); bit 4: defined by another
+                                                             instantiation (WP-696, below); other bits must be 0
 ```
 
 For a determinate group `(class, file)` with non-empty alternates `alts`,
@@ -3793,6 +3794,49 @@ that scheme.
 WP-475 changes the discriminator of a content-keyed unit with operands
 (§3.3). A class that writes the key of such a member also changes its
 digest. No baseline of scheme 4 is recorded, so WP-475 retains scheme 4.
+
+WP-696 adds unit flag bit 4 ("Defined by another instantiation", below),
+which is part of a group's digest, and makes `scheme` **11**. A digest
+made without the flag must not meet one that has it: a definition that
+exists in one image only would be missed on the side without it.
+
+**Defined by another instantiation** (WP-696,
+`crates/slip_digest/src/added.rs`). Flag bit 4 is on the **own** unit of
+an entity `e` that is a function or a specialisation of a function
+template, when an instantiation of *another* entity makes a definition of
+it. A friend of a class template is such an entity: instantiating the
+class declares the friend ([temp.inst]/3), and when the friend is written
+with a body, that declaration is a definition ([temp.inst]/4). `e` itself
+is not the class's: it may be declared before, in a scope the class does
+not own, and what refers to `e` refers to the same key either way.
+
+The declarations read are those of `e`, or, for a specialisation of a
+function template that is not an explicit specialisation, those of the
+template. The flag is set when one of them (a) was made by instantiating
+an entity outside which it is declared (`instantiated_outside_class`: its
+lexical context is an instantiated class, its semantic context is not in
+it) and (b) has a body, or its pattern has one. Both facts are Kiln's
+records of the declaration (`Decl::ctx`, `lexical_ctx`,
+`instantiated_from`, the pattern's `FunctionData::body`).
+
+- **"Has a definition" means that it exists in the image, whether or not
+  its body is asked for.** Kiln instantiates such a body only on use, and
+  then alone is there a resolved unit `definition`; the flag does not
+  depend on it.
+- A definition made on demand from the entity's **own** template (the
+  specialisation `g<int>` from `g`, `K<int>` from `K`, a member of
+  `K<int>`) does not set it. Both images hold that definition by their
+  declarations; which of them asks for it is the case of verify's step 3
+  for every other one-sided derived unit.
+- A variable has no such declaration: C++ has no friend variable, and a
+  friend declaration cannot define a class or a member of one.
+
+The flag is part of no unit's digest: the entity's written declarations
+are the same. It **is** part of the group's digest (only bit 1 is taken
+out), so a group in which it alone differs is a group verify compares.
+Beside the flag, `Output::defining_instantiations` names the class whose
+instantiation made the definition; it is a text for reports, and no
+digest or verdict reads it.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
@@ -4243,7 +4287,8 @@ true by mechanism, not by review alone.
 - **Demand independence** (`tests/demand/`): a source, and the same source
   with an added declaration that only *uses* existing entities (forcing
   implicit members and instantiations); every unit present in both must
-  be equal. One pair at least per `demand` row.
+  be equal, but for flag bit 4, which follows what is instantiated
+  (§11, WP-696). One pair at least per `demand` row.
 - **Indeterminate** (`tests/indeterminate/`): a source holding a construct
   decided `unsupported`; the unit that holds it must have the flag.
 - **Inert rules** (§3.4, `tests/inert.rs`): every source of every pair
@@ -4302,8 +4347,10 @@ A pair test's directory (`spec/digest-kinds.md` §1.5) may hold
    the `derived-*` lines are. A `derived-added` or `derived-removed` line
    that does not hold fails the test, with or without the directive.
    Without the directive a derived difference no line names is free.
-4. **`demand`** reads `added` and `derived-added` lines and the
-   directive. Every unit both sides have is equal; the declared keys only
+4. **`demand`** reads `added`, `derived-added` and `defined` lines and
+   the directive. Every unit both sides have is equal, except that the own
+   units the `defined` lines name, and no others, gain flag bit 4 on B
+   ("Defined by another instantiation", §11, WP-696); the declared keys only
    B has are exactly the `added` lines and A has none B lacks; every
    `derived-added` line holds, and under the directive the derived
    differences are exactly those lines, so that an unnamed instantiation

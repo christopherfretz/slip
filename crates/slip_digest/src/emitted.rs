@@ -41,7 +41,7 @@ use slip_kiln::kiln::ast::types::TypeView;
 use slip_kiln::kiln::ast::{DeclId, ExprId, QualType};
 
 use crate::demand::Property;
-use crate::units::Written;
+use crate::units::{MARK_EMITTED, Written};
 use crate::walk::Walk;
 
 /// Steps through arrays and references [`destructed`] takes at most.
@@ -87,8 +87,8 @@ pub(crate) fn mark(w: &mut Walk<'_>, e: DeclId, own: &mut Written, resolved: &mu
         return;
     }
     match at {
-        Some(i) => resolved[i].emitted = true,
-        None => own.emitted = true,
+        Some(i) => resolved[i].marks |= MARK_EMITTED,
+        None => own.marks |= MARK_EMITTED,
     }
 }
 

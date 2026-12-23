@@ -42,7 +42,7 @@ use crate::Cause;
 use crate::keys::KeyRes;
 use crate::stream::{Stream, UNIT_TAG};
 use crate::tables::property;
-use crate::units::Written;
+use crate::units::{MARK_EMITTED, Written};
 use crate::walk::Walk;
 
 /// The properties of digest-kinds §11.1, by their numbers. The numbers
@@ -265,7 +265,7 @@ fn write_part(
         collided: false,
         view: None,
         stays: false,
-        emitted,
+        marks: if emitted { MARK_EMITTED } else { 0 },
         templated_stream: owner.templated_stream || stream_generic,
         operands: None,
         part: Some(Box::new(crate::units::WrittenPart {
@@ -1201,7 +1201,7 @@ pub(crate) fn local_owner(w: &mut Walk<'_>, e: DeclId) -> Written {
         collided: false,
         view: None,
         stays: false,
-        emitted: false,
+        marks: 0,
         templated_stream: crate::own_spelling::templated_decl_chain(w, e),
         operands: None,
         part: None,

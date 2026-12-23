@@ -9,7 +9,7 @@ use crate::hash::tagged_digest;
 use crate::wire::Encoder;
 
 /// The digest scheme this crate reads and writes (`Digests::scheme`).
-pub const SCHEME: u64 = 4;
+pub const SCHEME: u64 = 11;
 
 /// Tag of a group's digest: `H("slip.group.v1", list<Unit>)`.
 pub const GROUP_TAG: &str = "slip.group.v1";
@@ -38,6 +38,7 @@ pub struct Unit {
     pub digest: Digest,
     /// Bit 0: indeterminate. Bit 1: emitted unreferenced (WP-155). Bit 2:
     /// operand. Bit 3: failed or rejected substitution attempt (WP-318).
+    /// Bit 4: defined by another entity's instantiation (WP-696).
     pub flags: u64,
 }
 
@@ -57,9 +58,18 @@ impl Unit {
     pub const OPERAND: u64 = 4;
     /// An attempt whose absence from either image is a finding (WP-318).
     pub const SUBSTITUTION_ATTEMPT: u64 = 8;
+    /// The flag of the own unit of a function that an instantiation of
+    /// another entity defines (`spec/digest.md` §11 "Defined by another
+    /// instantiation", `spec/verify.md` §4 step 3; WP-696). Part of no
+    /// unit's digest, part of its group's: two images that differ in it
+    /// alone still have a differing group, whose units verify reads.
+    pub const INSTANTIATION_DEFINED: u64 = 16;
     /// Every flag bit a unit may carry.
-    pub const FLAGS: u64 =
-        Unit::INDETERMINATE | Unit::EMITTED | Unit::OPERAND | Unit::SUBSTITUTION_ATTEMPT;
+    pub const FLAGS: u64 = Unit::INDETERMINATE
+        | Unit::EMITTED
+        | Unit::OPERAND
+        | Unit::SUBSTITUTION_ATTEMPT
+        | Unit::INSTANTIATION_DEFINED;
 
     pub fn is_indeterminate(&self) -> bool {
         self.flags & Unit::INDETERMINATE != 0
@@ -78,6 +88,11 @@ impl Unit {
     /// Whether the unit carries [`Unit::SUBSTITUTION_ATTEMPT`].
     pub fn is_substitution_attempt(&self) -> bool {
         self.flags & Unit::SUBSTITUTION_ATTEMPT != 0
+    }
+
+    /// Whether the unit carries [`Unit::INSTANTIATION_DEFINED`].
+    pub fn is_instantiation_defined(&self) -> bool {
+        self.flags & Unit::INSTANTIATION_DEFINED != 0
     }
 }
 

@@ -543,7 +543,7 @@ fn map_shard_bytes() -> Vec<u8> {
         "02 04  00 00 00 00", // outcome: ok, 0, 0, ""
         "04 0f  01  0c 64 69 67 65 73 74 2e 75 6e 69 74 73  03", // counters: digest.units = 3
         "16 97 02",           // digests (id 22), 279 bytes:
-        "04",                 //   scheme 4      @78
+        "0b",                 //   scheme 11     @78
         MAP_TU,               //   tu            @79
         "03",                 //   3 groups      @111
         "00  02 2f 61  02  01", //   declared "/a" count 2 (@116), indeterminate 1 (@117)   @112
@@ -694,7 +694,7 @@ fn verify_shard_bytes() -> Vec<u8> {
         &rep("47", 32),
         "00  01 78  00",        //     no post, name "x", no where   @367
         "16 8c 01",             // digests (id 22), 140 bytes:
-        "04",                   //   scheme 4                 @374
+        "0b",                   //   scheme 11                @374
         VERIFY_TU,              //   tu                       @375
         "01",                   //   1 group
         "00  02 2f 61  01  00", //   declared "/a" count 1, indeterminate 0   @408
@@ -1279,14 +1279,16 @@ fn digests_6_units_length_is_count() {
 // Digest unit flags (spec/digest.md §11, WP-155, WP-156, WP-318).
 #[test]
 fn digests_6_unit_flags() {
-    for flags in [16, 17, 20, 31, u64::MAX] {
+    for flags in [32, 33, 48, 63, u64::MAX] {
         let mut s = map_shard();
         units(&mut s, 0)[1].flags = flags;
         resum(&mut s);
         assert_eq!(rejected(&s, "sections.digests.groups[0].units[1].flags"), 281);
     }
-    // Bits 1 through 3 survive both wire and JSON round trips.
-    for (unit, flags) in [(1, 3), (0, 2), (1, 5), (1, 7), (0, 4), (0, 6), (0, 8), (1, 9)] {
+    // Bits 1 through 4 survive both wire and JSON round trips.
+    for (unit, flags) in
+        [(1, 3), (0, 2), (1, 5), (1, 7), (0, 4), (0, 6), (0, 8), (1, 9), (0, 16), (1, 17)]
+    {
         let mut s = map_shard();
         units(&mut s, 0)[unit].flags = flags;
         resum(&mut s);
@@ -1315,7 +1317,7 @@ fn digests_6d_indeterminate_is_the_number_flagged() {
     round_trip(&s);
     // Checked after 6c (flags) and before 6e (digest).
     let mut s = map_shard();
-    units(&mut s, 0)[1].flags = 16;
+    units(&mut s, 0)[1].flags = 32;
     resum(&mut s);
     rejected(&s, "sections.digests.groups[0].units[1].flags");
     let mut s = map_shard();

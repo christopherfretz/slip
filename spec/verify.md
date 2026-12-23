@@ -2122,7 +2122,8 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    `derived_only_pre` when it is `R(k)` and `derived_only_post` when it
    is `A(k)`, once per key whatever its multiplicity (counted:
    `verify.derived.only_pre.emitted`, `verify.derived.only_post.emitted`).
-   Any other such key is **no** finding; it is counted
+   The key is a finding of the same kind when it is **defined in one image
+   only** (WP-696, below). Any other such key is **no** finding; it is counted
    (`verify.derived.only_pre` when it is `R(k)`,
    `verify.derived.only_post` when it is `A(k)`), once per key whatever
    its multiplicity. No exemption applies to a derived key, so `changed`
@@ -2131,6 +2132,67 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    The mark is read on derived units only: a declared unit that carries
    it (the walk marks declared and derived units alike) changes nothing
    in steps 1, 2 and 4.
+
+   **Defined in one image only** (WP-696). An entity that both images
+   declare and that has a definition in exactly one of them is a
+   difference: the program gained or lost a definition, although every
+   reference to the entity is the same. The key `k` of a one-sided
+   resolved unit `definition` (`digest-kinds.md` §11.9) is such a finding
+   when, with `o` the key of the own unit its key names as parent:
+   - its image has a unit of `o` with flag bit 4 ("Defined by another
+     instantiation", `digest.md` §11), and
+   - the other image has a unit of `o`, and none with that flag.
+
+   Both directions are read alike: a definition that is gone is
+   `derived_only_pre`, one that is new is `derived_only_post`. Both units
+   of `o` are looked for among the declared and the derived units of the
+   groups of `G`; the flag is part of a group's digest, so an entity
+   whose own unit is in no group of `G` has the same flag in both images.
+   The finding's field in the blame of step 5 is `definition_in_one_image`,
+   and its site names the instantiation that made the definition (§6.1).
+   The report `says` "`probe()` is now defined by the instantiation of
+   `K<int>` in this translation unit; it was only declared before", and
+   for a lost one "... was defined by ...; it is now only declared". A
+   `derived_only_*` finding without a site (not among the first `locate`)
+   names both causes.
+   It is a finding of kind `derived_only_*`, so no tier waives it by
+   outcome (R1).
+
+   The rule acts where an image is verified. `slip migrate run` does that
+   before it publishes with `--judged-control` or `--site-ladders`; its
+   ordinary mode verifies nothing and writes a candidate, which
+   `slip verify` then refuses.
+
+   What this includes and what it does not:
+   - An own unit in one image only is not declared by both; the unit
+     `definition` is then counted as any other. So a friend that only its
+     class declares (a hidden friend) is no finding.
+   - A definition made on demand from the entity's own template is no
+     finding, and neither is one that exists in both images and is asked
+     for in one ("Defined by another instantiation" says what "has a
+     definition" means). So two images that define the entity through
+     different instantiations of the class are not told apart here when
+     only one asks for the body; when both do, the two units `definition`
+     are compared.
+   - *By design*: a program that keeps its result and takes the address of
+     such a friend, or uses it otherwise, is refused. It gained a
+     definition, and whether that is visible (a weak or `used`
+     declaration, `__builtin_constant_p`, a second definition in another
+     translation unit) is not decided here.
+   - *Limit*: when the definition exists in one image only and **nothing**
+     in either image asks for its body, there is no unit `definition`, the
+     flags differ and no finding is made. No program is known whose result
+     depends on such a definition: every use tried that can see it (an
+     attribute on the definition, `noexcept`, an unevaluated or discarded
+     use, a constant address) either asks for the body or keeps its value
+     on the three compilers of the tests. That is an observation, not a
+     proof.
+   - *Limit*: a declaration an instantiation makes that is **not** a
+     definition is not read, whatever it adds to the entity (an attribute,
+     a default argument).
+   - *Limit*: the order of definitions is not compared. Two images with
+     the same definitions made in another order (functions of one linker
+     section, for example) are equal here.
 
 4. **Declared on one side, derived on the other.** Where step 2 would
    give `removed` for a key that has a unit in `Vq`, or `added` for a
@@ -2466,7 +2528,9 @@ The observer is **verified** when there is no finding.
    *class*: its kind, a space and either the reason step 3 names for a
    kept attempt ("Why an attempt is unproven") or its *field*, the
    first place where its two units differ:
-   - `no_pair`: the finding is not a `changed` or `derived_changed` with
+   - `definition_in_one_image`: a `derived_only_pre` or
+     `derived_only_post` of step 3's "Defined in one image only";
+   - `no_pair`: any other finding that is not a `changed` or `derived_changed` with
      a unit on each side (one side only, a name, a removal);
    - `untraced`: no trace of the key's unit on one side (§6.1, the
      traced keys), or no mark at or before the first differing byte;
@@ -2967,7 +3031,7 @@ Per image, the pre-image first:
    - the units are strictly ascending by `(key, digest)` (`digest.md` §11)
      (`UnitsNotAscending`; this covers duplicates, and two units of one key
      and digest that differ only in flags);
-   - every unit's `flags` has no bit above bit 3 (`BadFlags`);
+   - every unit's `flags` has no bit above bit 4 (`BadFlags`);
    - `count` is the number of units (`CountMismatch`);
    - `indeterminate` is the number of units with the flag
      (`IndeterminateMismatch`);
@@ -2999,7 +3063,8 @@ pub fn at_sums(pre: &Digests, post: &Digests) -> AtSums;                    // �
 
 pub struct Comparison { pub findings: Vec<Finding>, pub only_pre: u64, pub only_post: u64,
                         pub one_sided_derived: Vec<OneSidedDerived>,
-                        pub used: Vec<Digest>, pub notes: Vec<Digest> }   // notes: §4.4
+                        pub used: Vec<Digest>, pub notes: Vec<Digest>,   // notes: §4.4
+                        pub defined_in_one: Vec<Digest> }   // step 3 "Defined in one image only"; ascending
                         // only_pre, only_post, one_sided_derived: the unmarked one-sided keys of step 3 (sorted by (side, file, key))
 pub enum CompareError {   // every variant: { class: GroupClass, file: Vec<u8>, post: bool }
     MissingUnits, UnitsNotAscending, BadFlags, CountMismatch, IndeterminateMismatch,
@@ -4556,8 +4621,8 @@ say without recording where each node ends ("Open questions").
 |---|---|
 | `changed`, `derived_changed` with `pre` or `post` absent (several units of the key differ) | both sites from the units' first marks (below), `what` empty |
 | `removed` | `pre`: the unit's first mark; `post`: the empty site |
-| `derived_only_pre` | as `removed`: the derived unit's first mark, which is where its pattern is (its place, below) |
-| `derived_only_post` | as `added` |
+| `derived_only_pre` | as `removed`: the derived unit's first mark, which is where its pattern is (its place, below); for a definition in one image only (§4 step 3) `pre.what` is ``defined by the instantiation of `K<int>` ``, the class whose instantiation made it (`Output::defining_instantiations`) |
+| `derived_only_post` | as `added`, with `post.what` as `derived_only_pre` gives `pre.what` for a definition in one image only |
 | `changed` of §4 step 4 (declared in one image, derived in the other) | the first mark of the declared unit in its image, and in the other image the first mark of the derived unit (where the template's pattern is); `what` empty |
 | `added` | `post`: the unit's first mark, with `what` carrying any `Output::namespace_openings` (WP-143 F3: `add an owned opening \`namespace <name> {}\` before the directives`) or `Output::namespace_parts` (WP-141: `does not name …`) note for the unit, cut to 4096 bytes; `pre`: the empty site |
 | `indeterminate`, `derived_indeterminate` | in each image that has an indeterminate unit of the key: the unit's first mark, with `what` every cause of the key as the walk prints it (`unsupported ExprKind/CXXReflectExpr`, `collision`, `pending stmt`), first cause first, joined by `; ` (`Output::all_causes`, `digest.md` §10, WP-341), cut to 4096 bytes; the empty site in the other |
@@ -4627,11 +4692,24 @@ pub fn wanted(findings: &[Finding], locate: usize) -> Vec<Digest>;
 /// comparison's findings and, when `locate` is not 0, the keys of the first
 /// `BLAME_KEYS` (256) `changed` and `derived_changed` findings with `pre` and `post`.
 pub fn traced(findings: &[Finding], limit: usize, locate: usize) -> Vec<Digest>;
-/// The field of a finding (§4 step 5 "Blame"): `no_pair`, `untraced`,
-/// `declared_and_derived`, a section name or a mark's node.
-pub fn field(f: &Finding, pre: Option<&Side>, post: Option<&Side>) -> &'static str;
+/// The field of a finding (§4 step 5 "Blame"): `definition_in_one_image`
+/// for a key of `defined_in_one` (`Comparison::defined_in_one`, ascending),
+/// `no_pair`, `untraced`, `declared_and_derived`, a section name or a
+/// mark's node.
+pub fn field(
+    f: &Finding,
+    defined_in_one: &[Digest],
+    pre: Option<&Side>,
+    post: Option<&Side>,
+) -> &'static str;
 /// Fills `name` and `location` of the first `locate` findings; changes no other field.
-pub fn fill(findings: &mut [Finding], locate: usize, pre: Option<&Side>, post: &Side);
+pub fn fill(
+    findings: &mut [Finding],
+    locate: usize,
+    defined_in_one: &[Digest],
+    pre: Option<&Side>,
+    post: &Side,
+);
 /// `verify.traces.unstable` and `verify.traces.panicked` (§7.2) of the two sides.
 pub fn unplaced(pre: Option<&Side>, post: &Side) -> (u64, u64);
 ```

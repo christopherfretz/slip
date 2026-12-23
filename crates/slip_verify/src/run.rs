@@ -5863,11 +5863,19 @@ fn path(bytes: &[u8]) -> String {
     escape(bytes)
 }
 
+/// How the `what` of a finding's site begins when an instantiation defines
+/// the entity in that image only (`spec/verify.md` §4 step 3, WP-696); the
+/// instantiation follows in backquotes.
+pub const DEFINED_BY: &str = "defined by the instantiation of ";
+
 /// The sentence of a `derived_only_pre` or `derived_only_post` finding
 /// (§7.1 `says`, WP-155, `spec/landed/verify/WP-155.md` §3); `None` for
 /// every other kind. The entity is the finding's name without the resolved
 /// unit's `::<definition>`; the mark is one bit, so the sentence names no
-/// particular reason (an initialiser, a destructor, an attribute).
+/// particular reason (an initialiser, a destructor, an attribute). A
+/// definition that an instantiation makes in one image only has the
+/// sentence of its own cause (WP-696), read from the site's `what`; a
+/// finding that was not located names both causes.
 fn says(f: &Finding) -> Option<String> {
     let now = match f.kind {
         FindingKind::DerivedOnlyPre => "is no longer instantiated",
@@ -5876,10 +5884,23 @@ fn says(f: &Finding) -> Option<String> {
     };
     let name = f.name.strip_suffix("::<definition>").unwrap_or(&f.name);
     let who = if name.is_empty() { "the entity".to_owned() } else { format!("`{name}`") };
+    let what = f.location.as_ref().map(|w| match f.kind {
+        FindingKind::DerivedOnlyPre => w.pre.what.as_str(),
+        _ => w.post.what.as_str(),
+    });
+    if let Some(what) = what.filter(|w| w.starts_with(DEFINED_BY)) {
+        let (has, lacks) = match f.kind {
+            FindingKind::DerivedOnlyPre => ("was", "it is now only declared"),
+            _ => ("is now", "it was only declared before"),
+        };
+        return Some(format!("{who} {has} {what} in this translation unit; {lacks}"));
+    }
+    let or_defined =
+        if what.is_none() { ", or an instantiation defines it in this image only" } else { "" };
     Some(format!(
         "{who} {now} in this translation unit (the translation unit emits it unreferenced: \
          its initialiser or destructor runs, or it is a `constructor`, `destructor` or `used` \
-         function or variable)"
+         function or variable{or_defined})"
     ))
 }
 

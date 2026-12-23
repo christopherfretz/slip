@@ -4,3 +4,4 @@
 # a write of definition instantiation, which digest-kinds §11.9 reads in
 # `definition` only, so t<int>'s own unit does not move.
 added make()
+defined t<int>(int)

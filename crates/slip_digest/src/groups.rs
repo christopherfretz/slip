@@ -188,9 +188,7 @@ type PtrBuckets = FastMap<(GroupClass, usize), (Arc<[u8]>, Vec<Unit>)>;
 
 #[inline]
 fn unit_flags(u: &Written) -> u64 {
-    let flags = if u.cause().is_some() { Unit::INDETERMINATE } else { 0 };
-    // The mark (`emitted.rs`, WP-155): part of no digest.
-    let flags = if u.emitted { flags | Unit::EMITTED } else { flags };
+    let flags = if u.cause().is_some() { Unit::INDETERMINATE } else { 0 } | u64::from(u.marks);
     // An operand unit (§2.4, WP-156 fix round 5): `verify.md` §4
     // step 3 reads one on one side only against its parent.
     match u.kind {

@@ -3273,7 +3273,7 @@ fn unit_of(
         collided: false,
         view: None,
         stays: false,
-        emitted: false,
+        marks: 0,
         templated_stream: parent.templated_stream,
         operands: Some(parent.kind),
         part: Some(Box::new(WrittenPart {
@@ -3362,7 +3362,7 @@ mod tests {
             collided: false,
             view: None,
             stays: false,
-            emitted: false,
+            marks: 0,
             templated_stream: false,
             operands: (kind == KeyKind::Operands).then_some(KeyKind::Class),
             part: owner.map(|o| {

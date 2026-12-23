@@ -526,7 +526,23 @@ impl Key {
             disc: None,
         }
     }
+
+    /// The key of the resolved unit `definition` (`spec/digest-kinds.md`
+    /// §11.9) of the entity whose own unit's `KeyId` is `parent`. As for
+    /// [`Key::operands_of`], no rule maps it, so it is a function of the
+    /// entity's key in either image (`spec/verify.md` §4 step 3, WP-696).
+    pub fn definition_of(parent: Digest) -> Key {
+        Key {
+            kind: KeyKind::Resolved,
+            parent: Parent::Unit(parent),
+            name: Name::Property(DEFINITION_PROPERTY),
+            disc: None,
+        }
+    }
 }
+
+/// The number of the property `definition` (`spec/digest-kinds.md` §11.1).
+pub const DEFINITION_PROPERTY: u64 = 8;
 
 // ---------------------------------------------------------------------------
 // Rule (digest §3.4, verify §2.1)

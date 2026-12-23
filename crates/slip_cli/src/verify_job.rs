@@ -540,6 +540,7 @@ fn compare_live(
     let determinate: Vec<Finding> =
         comparison.findings.iter().filter(|f| !is_indeterminate(f.kind)).cloned().collect();
     let unproven = std::mem::take(&mut comparison.unproven);
+    let defined_in_one = std::mem::take(&mut comparison.defined_in_one);
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
     let mut sides = (None, None);
 
@@ -565,7 +566,7 @@ fn compare_live(
     };
     if v.total > 0 && locate_n > 0 {
         if let Some(post_side) = trace(&keys) {
-            locate::fill(&mut v.findings, locate_n, pre_side.as_ref(), &post_side);
+            locate::fill(&mut v.findings, locate_n, &defined_in_one, pre_side.as_ref(), &post_side);
             if params.declared.site_scoped()
                 && let Some(before) = &pre_side
             {
@@ -611,7 +612,14 @@ fn compare_live(
     post.one_sided_derived = (!one_sided.is_empty()
         && matches!(v.kind, VerdictKind::Verified | VerdictKind::Mismatch))
     .then_some(OneSidedDerivedSection { entries: one_sided });
-    post.blame = blame_section(&v, &determinate, &unproven, sides.0.as_ref(), sides.1.as_ref());
+    post.blame = blame_section(
+        &v,
+        &determinate,
+        &unproven,
+        &defined_in_one,
+        sides.0.as_ref(),
+        sides.1.as_ref(),
+    );
     Ok((post, v))
 }
 
@@ -2160,6 +2168,7 @@ fn blame_section(
     v: &Verdict,
     determinate: &[Finding],
     unproven: &[(Digest, Unproven)],
+    defined_in_one: &[Digest],
     pre: Option<&locate::Side>,
     post: Option<&locate::Side>,
 ) -> Option<Blame> {
@@ -2172,7 +2181,8 @@ fn blame_section(
     };
     let mut classes: BTreeMap<String, u64> = BTreeMap::new();
     for f in determinate {
-        let detail = reason(f).map_or_else(|| locate::field(f, pre, post), |r| r.reason);
+        let detail =
+            reason(f).map_or_else(|| locate::field(f, defined_in_one, pre, post), |r| r.reason);
         let kind = KINDS[kind_index(f.kind)].1;
         *classes.entry(format!("{kind} {detail}")).or_default() += 1;
     }
@@ -2183,7 +2193,7 @@ fn blame_section(
         if is_indeterminate(f.kind) || f.key.is_none() {
             continue;
         }
-        fields.push((i as u64, locate::field(f, pre, post)));
+        fields.push((i as u64, locate::field(f, defined_in_one, pre, post)));
         if let Some(r) = reason(f) {
             reasons.push((i as u64, r.reason));
             if r.holder.is_some() || r.outer.is_some() {
@@ -4216,7 +4226,7 @@ mod tests {
             ];
             // `limit` 4: findings 0 to 3 are listed.
             let v = mismatch(all[..4].to_vec(), 6);
-            let b = blame_section(&v, &determinate, &unproven, None, None).unwrap();
+            let b = blame_section(&v, &determinate, &unproven, &[], None, None).unwrap();
             assert_eq!(b.names, [HOLDER_DIFFERS, NO_PAIR, UNTRACED]);
             assert_eq!(
                 b.fields,
@@ -4245,8 +4255,8 @@ mod tests {
             // Not beside another verdict, nor without a determinate finding.
             let mut other = v.clone();
             other.kind = VerdictKind::Verified;
-            assert_eq!(blame_section(&other, &determinate, &unproven, None, None), None);
-            assert_eq!(blame_section(&v, &[], &unproven, None, None), None);
+            assert_eq!(blame_section(&other, &determinate, &unproven, &[], None, None), None);
+            assert_eq!(blame_section(&v, &[], &unproven, &[], None, None), None);
         }
     }
 }
