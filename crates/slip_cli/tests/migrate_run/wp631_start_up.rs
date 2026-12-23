@@ -387,6 +387,7 @@ fn the_finding_names_the_variables_and_the_option_that_accepts_it() {
     assert_eq!(get_u64(row, "ordinary"), Some(3), "x, a and q");
     assert_eq!(get_field(row, "accepted_by"), Some(&Value::Null));
     assert_eq!(get_field(row, "only_undeclared"), Some(&Value::Bool(false)));
+    assert_eq!(get_field(row, "only_functions"), Some(&Value::Bool(false)));
     let main = ran.root.join("src/m.cpp");
     let line = format!("--allow-startup-order {}\n", main.display());
     assert!(ran.stderr.contains(&line), "{}", ran.stderr);
@@ -652,41 +653,93 @@ using U=decltype(probe(legacy::E{}));
     }
 }
 
-const CONSTRUCTORS: Program = Program {
-    header: "template <class T, class U> struct dep_s { using type = U; };
+macro_rules! runs_by_itself {
+    ($function:literal, $t:literal, $int:literal, $long:literal) => {
+        Program {
+            header: concat!(
+                "template <class T, class U> struct dep_s { using type = U; };
 template <class T, class U> using dep_t = typename dep_s<T, U>::type;
 inline int n = 7;
-template <class T> __attribute__((constructor)) void reg() { n = sizeof(T) == 4 ? 50 : 7; }
-template <class T> auto touch() { return &reg<T>; }
+",
+                $function,
+                "\ntemplate <class T> auto touch() { return &",
+                $t,
+                "; }
 template <class T> struct K { char c[sizeof(touch<dep_t<T, long>>())]; };
 struct B { };
 constexpr int hit(const B&) { return 1; }
 namespace legacy { }
 namespace acme { constexpr int hit(const K<int>&) { return 1; } }
-",
-    units: &[(
-        "m.cpp",
-        r#"#include "dep/d.h"
+"
+            ),
+            units: &[(
+                "m.cpp",
+                concat!(
+                    "#include \"dep/d.h\"
 namespace legacy { struct E : B { int v; }; }
 int x = hit(legacy::E{}) * 0;
-void (*pa)() = &reg<int>; void (*pb)() = &reg<long>; int zz = sizeof(K<int>);
-int main() { return n; }
-"#,
-    )],
-};
+void (*pa)() = &",
+                    $int,
+                    "; void (*pb)() = &",
+                    $long,
+                    "; int zz = sizeof(K<int>);\nint main() { return n; }\n"
+                ),
+            )],
+        }
+    };
+}
 
-/// KNOWN WRONG: published although g++ 7 -> 50 and clang 7 -> 50 at -O0, at
-/// C++17, C++20 and C++23. Two specializations of a function that runs before
-/// `main` are defined in another order after the move. The gate asks for
-/// variables, and a function is none. WP-668 is to count these functions too.
-/// This test then fails, and the program is to be refused.
+/// Two specializations of a function that runs before `main`, or after it, are
+/// defined in another order after the move. g++ 13.3 and 14.2 and clang 19.1
+/// change 7 -> 50 at -O0 and -O2. In `member` only the definition outside the
+/// class has the attribute: clang changes 7 -> 50, and g++ gives 7 -> 7, as it
+/// does not run the function.
 #[test]
-fn a_function_that_runs_at_start_up_or_exit_is_missed() {
-    for standard in STANDARDS {
-        for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
-            let ran = Ran::new(&format!("constructor{mode}"), CONSTRUCTORS, standard, options);
-            ran.assert_published("none");
-            assert_eq!(ran.findings(), [""; 0]);
+fn a_function_that_runs_at_start_up_or_exit_is_a_start() {
+    for (tag, program, names) in [
+        (
+            "constructor",
+            runs_by_itself!(
+                "template <class T> __attribute__((constructor)) void reg() { n = sizeof(T) == 4 ? 50 : 7; }",
+                "reg<T>",
+                "reg<int>",
+                "reg<long>"
+            ),
+            ["reg<int>()", "reg<long>()"],
+        ),
+        (
+            "destructor",
+            runs_by_itself!(
+                "extern \"C\" [[noreturn]] void _Exit(int);
+template <class T> __attribute__((destructor)) void reg() { _Exit(sizeof(T) == 4 ? 50 : 7); }",
+                "reg<T>",
+                "reg<int>",
+                "reg<long>"
+            ),
+            ["reg<int>()", "reg<long>()"],
+        ),
+        (
+            "member",
+            runs_by_itself!(
+                "template <class T> struct R { static void reg(); };
+template <class T> __attribute__((constructor)) void R<T>::reg() { n = sizeof(T) == 4 ? 50 : 7; }",
+                "R<T>::reg",
+                "R<int>::reg",
+                "R<long>::reg"
+            ),
+            ["R<int>::reg()", "R<long>::reg()"],
+        ),
+    ] {
+        for standard in STANDARDS {
+            for (mode, options) in [("", &[][..]), ("-ladders", LADDERS)] {
+                let ran = Ran::new(&format!("{tag}{mode}"), program, standard, options);
+                ran.assert_refused(ORDER);
+                assert_eq!(strs(ran.row(0), "variables"), names, "{tag}");
+                assert_eq!(get_field(ran.row(0), "only_functions"), Some(&Value::Bool(true)));
+                assert_eq!(get_field(ran.row(0), "only_undeclared"), Some(&Value::Bool(false)));
+                let why = "a function is declared `constructor` or `destructor`";
+                assert!(ran.stderr.contains(why), "{}", ran.stderr);
+            }
         }
     }
 }
