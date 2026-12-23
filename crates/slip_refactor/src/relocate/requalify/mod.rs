@@ -401,7 +401,8 @@ pub(super) struct Movers {
     /// The keys and display names, sorted, deduped.
     pub(super) keys: Vec<(Digest, String)>,
     /// Whether a moving declaration was left out because it is no unit
-    /// ([`no_unit`]): a namespace or the translation unit (WP-378).
+    /// ([`no_unit`]): a namespace or the translation unit (WP-378), or a
+    /// `using enum`'s shadow (WP-580).
     pub(super) set_aside: bool,
     /// Whether a unit was left out because the basis keeps it already (it
     /// stays): a pin set with no mover and this set can name no pin that
@@ -411,8 +412,9 @@ pub(super) struct Movers {
 
 /// The movers among `units` (a unit inside the root, θ not `Out`, the basis does
 /// not keep), as pin keys: the one place the requalifier turns declarations into
-/// pins (claims, by every stance and arm, and the macro-body sites). A namespace or
-/// the translation unit is never one (WP-378, `spec/landed/migrate/WP-378.md`): no
+/// pins (claims, by every stance and arm, and the macro-body sites). A namespace, the
+/// translation unit or a `using enum`'s shadow is never one ([`no_unit`], WP-378,
+/// `spec/landed/migrate/WP-378.md`): no
 /// members fact records it as a unit, so the next fold would stop on its key
 /// (`unit_unknown`). One that moves is reported in [`Movers::set_aside`], and a
 /// unit the basis keeps in [`Movers::stayed`], so a site left with no pin names
@@ -494,10 +496,18 @@ pub(super) fn bringer_holders<L: BasisPartLoader>(
 }
 
 /// A declaration the members fact keys no unit for, whatever `unit_key` gives it
-/// (WP-378): a namespace (its openings are blocks, its members the units) or the
-/// translation unit.
+/// (WP-378): a namespace (its openings are blocks, its members the units), the
+/// translation unit, or a name a `using enum` introduces (WP-580: the declaration
+/// is content-keyed, so neither it nor its shadows are member units, and no
+/// `stay` entry designates one).
 fn no_unit(ast: &Ast, d: DeclId) -> bool {
-    matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+    match ast.decls.get(d).kind() {
+        DeclKind::Namespace | DeclKind::TranslationUnit => true,
+        DeclKind::UsingShadow => {
+            ast.shadow_using(d).is_some_and(|u| ast.decls.get(u).kind() == DeclKind::UsingEnum)
+        }
+        _ => false,
+    }
 }
 
 /// The claim sites of `rows` with what each observer found there (RQ-14, design
