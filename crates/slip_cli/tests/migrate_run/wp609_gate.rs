@@ -740,6 +740,49 @@ fn a_local_member_that_is_not_static_marks_too() {
     }
 }
 
+/// The judged engine publishes none of the shapes above, whether the program
+/// finds the definition that the image after the move has or misses the one
+/// that goes.
+#[test]
+fn the_judged_engine_refuses_a_definition_of_one_image() {
+    let mut programs = Vec::new();
+    for &(name, entity, user, body) in ENTITIES.iter().chain(&NOT_RECORDED_ENTITIES) {
+        programs.push((name.to_owned(), entity, user.to_owned(), body));
+    }
+    let label = "return hook ? hook() : 7;";
+    for (name, user) in LOCAL_LABELS {
+        programs.push((format!("local-{name}"), LOCAL_LABEL, user.to_owned(), label));
+    }
+    // The image does not compile, see above.
+    let object = LOCAL_LABELS[0].1.replace("static ", "");
+    programs.push(("local-object".to_owned(), LOCAL_LABEL, object, label));
+    let of = |goes: bool, entity: &str, user: &str, body: &str| {
+        let dep = CANDIDATE.replace("@ENTITY@", entity).replace("@USE@", user);
+        let dep = dep.replace("@VLA@", VLA);
+        if goes {
+            let dep = dep.replace("namespace acme", "namespace legacy");
+            (dep, format!("{STAYING_CALL}int main() {{ int x = h(legacy::S()); {body} }}\n"))
+        } else {
+            (dep, format!("{CHOSEN}int main() {{ int x = legacy::h(legacy::S()); {body} }}\n"))
+        }
+    };
+    let goes = |name: &str| matches!(name, "constructor" | "label" | "local-member");
+    let programs = programs.iter().flat_map(|(name, entity, user, body)| {
+        let comes = (name, 7, of(false, entity, user, body));
+        [comes].into_iter().chain(goes(name).then(|| (name, 50, of(true, entity, user, body))))
+    });
+    for (name, value, (dep, main)) in programs {
+        for standard in STANDARDS {
+            let tag = format!("wp609-engine-{name}-{value}-{standard}");
+            let extra = [("dep/d.h", &dep[..])];
+            let run = migrate_at(standard, &tag, &main, &extra, "", &["--judged-control"], None);
+            // Nothing is published, so the value is that of the program itself.
+            let end = (run.stop(), &run.patch[..], run.code);
+            assert_eq!(end, ("rejected", "", value), "{tag}");
+        }
+    }
+}
+
 /// Refused; right in this program, 7 and 7: `main` names the definition and
 /// never reaches it, or nothing refers to its label. A definition that one
 /// image alone emits changes what the object file defines, and a weak

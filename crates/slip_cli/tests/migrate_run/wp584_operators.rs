@@ -532,7 +532,7 @@ fn refused(standard: &str, programs: &[Program]) {
     for (i, p) in programs.iter().enumerate() {
         let rows = rejected.get(&unit(i)).unwrap_or_else(|| panic!("{} is accepted", p.name));
         let own = |&(reason, kind, _): &(&str, &str, &str)| match p.row {
-            Changed => (reason, kind) == ("unverified", "DerivedChanged"),
+            Changed => (reason, kind) == ("finding", "DerivedChanged"),
             Pattern { .. } => (reason, kind) == ("finding", "Changed"),
             Diagnostic => reason == "diagnostic",
         };
