@@ -277,10 +277,11 @@ fn wp585_run(
 /// `const char *`.
 /// The plain call had that proof before the pin `93c1f65b6`; Kiln WP-5520 adds
 /// the local initializer, the init-statement and a sole (member template) call
-/// operator, Kiln WP-5543 the static member function.
+/// operator, Kiln WP-5543 the static member function. The other positions that
+/// Kiln WP-5520 adds have a test of their own below.
 ///
 /// Known limit (`spec/verify.md` section 7.4, WP-285): the proof is about the
-/// literal's length. A program that reads its text at run time gives another
+/// literal's array type. A program that reads its text at run time gives another
 /// value after the move, here in every shape. Verify accepts the image and
 /// names each function with a changed literal.
 #[test]
@@ -323,7 +324,7 @@ fn wp585_stringized_argument_is_respelled_and_a_program_that_reads_its_text_chan
 }
 
 /// WP-585 (C++20 and C++23): in the same shapes the argument stays where the
-/// literal's length reaches the value: `sizeof` beside the call and inside its
+/// literal's array type reaches the value: `sizeof` beside the call and inside its
 /// argument, an overload that takes the array by reference and one that deduces
 /// its bound. Respelled by hand, each of the 24 functions returns 1 for its 0.
 #[test]
@@ -341,6 +342,71 @@ fn wp585_length_of_the_literal_keeps_the_argument_in_every_shape() {
             Some(48),
             "{tag}: {sites:?}"
         );
+    }
+}
+
+/// WP-585 (C++20 and C++23): Kiln WP-5520 also proves the calls in the other
+/// init-statements and in the conditions of `if`, `switch`, `for` and `while`,
+/// so the ordinary run respells them too. Each program reads the text at run
+/// time and changes its value: the known limit of the first test.
+#[test]
+fn wp585_stringized_argument_in_a_control_statement_is_respelled() {
+    for (name, statement) in [
+        ("if_init_expression", "int g = 0; if (g = @; g) return g; return 0;"),
+        ("if_condition_declaration", "if (int r = @) return r; return 0;"),
+        ("switch_init", "switch (int r = @; r) { default: return r; }"),
+        ("switch_condition", "switch (@) { case 1: return 1; default: return 6; }"),
+        ("switch_condition_declaration", "switch (int r = @) { default: return r; }"),
+        ("for_init", "for (int r = @; ;) return r;"),
+        ("for_condition_declaration", "for (; int r = @;) return r; return 0;"),
+        ("while_condition_declaration", "while (int r = @) return r; return 0;"),
+    ] {
+        let callee = "int check(int v, const char *s) { return s[0] == 'd' ? v : v + 5; }";
+        wp585_one_use(name, callee, statement, (1, 6));
+    }
+}
+
+/// WP-585 (C++20 and C++23), the same known limit: the front end's proof is
+/// about the literal's array type. A callee that measures the text at run time
+/// (`strlen`) sees its new length.
+#[test]
+fn wp585_callee_that_measures_the_text_sees_its_new_length() {
+    let callee = "int check(int v, const char *s) { return v + int(__builtin_strlen(s)) - 14; }";
+    // `::acme::detail::f(::acme::detail::S{})` has 24 characters more.
+    wp585_one_use("strlen", callee, "int r = @; return r;", (1, 25));
+}
+
+/// One use `@` of the literal in `statement`: the ordinary run respells the
+/// argument, verify lists it and the program returns `before`, then `after`.
+fn wp585_one_use(name: &str, callee: &str, statement: &str, (before, after): (i32, i32)) {
+    let statement = statement.replace('@', "E(detail::f(S{}))");
+    let source = format!(
+        "{MOVE}{callee}\n#define E(e) check((e), #e)\nint use() {{ {statement} }}\n\
+         int main() {{ return use() + marker_8; }}\nnamespace legacy {{ int apart() {{ return 0; }} }}\n"
+    );
+    for standard in ["c++20", "c++23"] {
+        let tag = format!("wp585-one-{name}-{standard}");
+        let (patch, report, _) = wp343_run_in(
+            &test_root(&tag),
+            &tag,
+            &[("m.cpp", &source), ("dep/lookup.h", LOOKUP)],
+            &["m.cpp"],
+            true,
+            None,
+            &[],
+            standard,
+            &|src, vfs| {
+                let overlay = fs::read_to_string(vfs).unwrap();
+                let image = overlay.split("\"external-contents\": \"").nth(1).expect("one file");
+                let image = fs::read_to_string(image.split('"').next().unwrap()).unwrap();
+                assert_eq!(wp585_result(src, &source), before, "{tag}: before");
+                assert_eq!(wp585_result(src, &image), after, "{tag}: after\n{image}");
+            },
+        );
+        assert!(patch.contains("E(::acme::detail::f(::acme::detail::S{}))"), "{tag}: {patch}");
+        wp343_verified(&tag, &report, &patch);
+        let strings = get_field(&report, "strings").unwrap();
+        assert_eq!(get_u64(strings, "changed"), Some(1), "{tag}: {strings:?}");
     }
 }
 
