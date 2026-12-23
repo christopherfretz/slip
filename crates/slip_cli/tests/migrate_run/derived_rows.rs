@@ -420,6 +420,16 @@ fn a_recorded_part_that_differs_rejects() {
     });
 }
 
+/// A unit that is not recorded completely may differ in nothing but the
+/// candidates a lookup met. That is no reason to accept it: with exactly this
+/// difference the wrong programs change their value. `right_` is the cost.
+#[test]
+fn a_candidate_met_in_one_image_only_rejects() {
+    check("found-sets", include_str!("derived_rows/found_sets.txt"), |p| {
+        if p.name.starts_with("right_") { lost(p) } else { kept(p) }
+    });
+}
+
 /// Published wrong by the site ladders only, before WP-609.
 #[test]
 fn programs_of_the_standard_library_keep_their_meaning_and_move() {
