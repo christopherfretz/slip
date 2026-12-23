@@ -62,6 +62,32 @@ fn pool_end_waits_for_a_token_nobody_receives() {
     });
 }
 
+/// Every slot is with another client, so the wait for an abandoned request
+/// would go on: the end of the pool ends it.
+#[test]
+fn pool_end_does_not_wait_for_a_slot() {
+    let dir = scratch::Scratch::in_temp("slip-jobserver-none-free").unwrap();
+    for form in FORMS {
+        let mut server = SlotServer::start(form, 1, dir.path());
+        let other = Pool::from_fifo(server.path()).unwrap();
+        let held = [other.acquire(), other.acquire()];
+        assert_eq!(held[0].kind(), Kind::Implicit);
+
+        let pool = Pool::from_fifo(server.path()).unwrap();
+        let _implicit = pool.acquire();
+        let request = pool.request(|_| panic!("no slot is free"));
+        while !pool.helper_is_reading() {
+            std::thread::yield_now();
+        }
+        drop(request);
+        let start = Instant::now();
+        drop(pool);
+        assert!(start.elapsed() < SETTLE_BOUND, "{form:?}");
+        drop(held);
+        assert_eq!(server.drain(), server.all(), "{form:?}");
+    }
+}
+
 /// The delivery itself drops the last user of the pool: the helper must not
 /// wait for itself.
 #[test]
