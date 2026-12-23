@@ -168,11 +168,12 @@ pub fn digest_with_creations(
         // An instantiated friend is a derived digest unit yet has its
         // own entry in the ownership fold. Retain such keys too. Only
         // the caller's owned inventory contributes to the denominator.
-        for u in written {
-            if u.kind == KeyKind::Namespace || is_part(u) {
-                continue;
-            }
-            let Some(e) = u.entity else { continue };
+        let units = written
+            .iter()
+            .filter(|u| u.kind != KeyKind::Namespace && !is_part(u))
+            .filter_map(|u| Some((u.entity?, Some(u))));
+        let mut keys = None;
+        for (e, unit) in units.chain(pattern_externs(w).into_iter().map(|e| (e, None))) {
             // A unit uses its first declaration. A block-scope function
             // or extern variable has a function as its immediate parent
             // but targets Kiln's innermost enclosing namespace.
@@ -186,9 +187,26 @@ pub fn digest_with_creations(
             let (dest, source) = *by_namespace
                 .entry(ns)
                 .or_insert_with(|| scope.ns_dest_source(w.ast, options.rules, ns));
-            if (dest || source)
-                && let (Some(id), _) = record_unit_id(w, u, false)
-            {
+            if !dest && !source {
+                continue;
+            }
+            let id = match unit {
+                Some(u) => record_unit_id(w, u, false).0,
+                None => keys
+                    .get_or_insert_with(|| {
+                        crate::query::Keys::with_rules(
+                            input,
+                            options.rules,
+                            options.read_only,
+                            options.existing,
+                            options.existing_local,
+                            options.existing_openings,
+                        )
+                    })
+                    .unit_id(e)
+                    .ok(),
+            };
+            if let Some(id) = id {
                 // Migration roots are siblings. The fold requires a common
                 // parent and RuleScope::namespaces preserves the discriminator.
                 // Keep the source check explicit for every occurrence.
@@ -200,6 +218,22 @@ pub fn digest_with_creations(
         }
         output
     })
+}
+
+/// The functions and variables that a template's body declares at block scope.
+/// Kiln chains such a declaration to no other, and the walk writes no unit for
+/// it, but the ownership fold has the entity as a unit of the namespace.
+fn pattern_externs(w: &Walk<'_>) -> Vec<DeclId> {
+    let mut found: Vec<_> = w
+        .ast
+        .decls
+        .ids()
+        .filter(|&d| w.is_local_extern(d) && crate::units::in_templated_body(w, d))
+        .map(|d| w.entity(d))
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    found
 }
 
 /// The part of a pre-image [`Record`] that resolves and covers a stayer.
@@ -1507,6 +1541,40 @@ mod tests {
                 assert_eq!(placement.get(&key), Some(&false), "{src}: {placement:?}");
             }
         }
+    }
+
+    /// A template's body declares a unit of the namespace that the walk does not write.
+    /// It has the key of the plain declaration, and one row with it.
+    #[test]
+    fn wp577_placement_counts_what_a_template_body_declares() {
+        for decl in ["int t(int);", "extern int v;"] {
+            let alone = placement_of(&format!("namespace acme {{ {decl} }}"));
+            let (&key, &moved) = alone.first_key_value().unwrap();
+            assert!(moved && alone.len() == 1);
+            let bodies = [
+                format!("template <class T> int p(T) {{ {decl} return 5; }}"),
+                format!("template <class T> int p(T) {{ {decl} return 5; }} template int p(int);"),
+                format!("template <class T> struct S {{ int p() {{ {decl} return 5; }} }};"),
+                format!("template <class T> int S = [] {{ {decl} return 5; }}();"),
+            ];
+            for body in bodies {
+                let mut expected =
+                    placement_of(&format!("namespace acme {{ {body} }}").replace(decl, ""));
+                assert_eq!(expected.insert(key, true), None);
+                let placed = placement_of(&format!("namespace acme {{ {body} }}"));
+                assert_eq!(placed, expected, "{body}");
+                let both = placement_of(&format!("namespace acme {{ {decl} {body} }}"));
+                assert_eq!(both, placed, "{body}");
+                // One that stays decides, in either order, as for a plain function's body.
+                for (a, b) in [("legacy", "acme"), ("acme", "legacy")] {
+                    let src = format!("namespace {a} {{ {body} }} namespace {b} {{ {decl} }}");
+                    assert_eq!(placement_of(&src).get(&key), Some(&false), "{src}");
+                }
+            }
+        }
+        // A namespace that the rules do not name.
+        let other = "namespace n { template <class T> int p(T) { int t(int); return 5; } }";
+        assert!(placement_of(other).is_empty());
     }
 
     fn ns_rule(from: &str, to: &str) -> slip_model::keys::Rule {

@@ -63,8 +63,6 @@ struct Ran {
     image: BTreeMap<String, String>,
     /// The census: `(movers, stayers)`.
     counts: (u64, u64),
-    /// The stayers the census has no reason for.
-    unexplained: u64,
 }
 
 impl Ran {
@@ -131,22 +129,9 @@ fn run(
     run_slip_env(&args, Some("1"))
 }
 
-/// [`observed`], with a reason for every stayer.
-fn migrated(
-    tag: &str,
-    files: &[(String, String)],
-    policy: &str,
-    result: i32,
-    mode: (&str, &[&str]),
-) -> Ran {
-    let ran = observed(tag, files, policy, result, mode);
-    assert_eq!(ran.unexplained, 0, "{tag} {mode:?}");
-    ran
-}
-
 /// Runs `files` and checks that the program ends with `result` with both compilers before
-/// and after.
-fn observed(
+/// and after, and that the census has a reason for every stayer.
+fn migrated(
     tag: &str,
     files: &[(String, String)],
     policy: &str,
@@ -170,13 +155,13 @@ fn observed(
     assert_eq!(runs(&post, &units, standard), [result; 2], "{tag}: after");
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     let census = get_field(&summary, "stayer_census").unwrap();
-    let unexplained = get_u64(census, "unexplained").unwrap_or(0);
+    assert_eq!(get_u64(census, "unexplained").unwrap_or(0), 0, "{tag}");
     let image = files
         .iter()
         .map(|(path, _)| (path.clone(), fs::read_to_string(post.join(path)).unwrap()))
         .collect();
     let counts = ["movers", "stayers"].map(|key| get_u64(census, key).unwrap());
-    Ran { root, image, counts: (counts[0], counts[1]), unexplained }
+    Ran { root, image, counts: (counts[0], counts[1]) }
 }
 
 /// Every mode at every standard over `cases`, one source file each in one run: a form
@@ -724,19 +709,32 @@ fn wp577_known_limit_a_pin_beside_a_policy_stay_stops_the_ladders() {
     }
 }
 
-/// A known limit of the site ladders' report, older than this change: what a function
-/// template's body declares moves with it, and the census lists it as a stayer with no
-/// reason. The image is right.
+/// What a template's body declares at block scope moves with the template, and the census
+/// of every mode counts it so. It has no digest unit, so the ladders once listed it as a
+/// stayer with no reason.
 #[test]
-fn wp577_known_limit_the_ladders_miscount_a_declaration_in_a_template_body() {
-    let source = "namespace legacy { template <class T> int p(T) { int i(int); return 5; } }\n\
-                  int main() { return legacy::p(0); }\n";
-    let files = [("m.cpp".to_owned(), source.to_owned())];
+fn wp577_what_a_template_body_declares_is_counted_where_it_goes() {
+    let source = "namespace legacy { template <class T> int p(T) { int i(int); extern int v; return 5; }\n\
+                  template <class T> struct S { int p() { int j(int); return 6; } }; }\n\
+                  int main() { return legacy::p(0) * 10 + legacy::S<int>{}.p(); }\n";
+    let image = source.replace("legacy", "acme");
+    held("template-body", &[("m.cpp", source)], "", 56, &image, (5, 0));
+}
+
+/// A known stop, older than this change (WP-646): a template that stays declares a
+/// function at block scope that nothing else declares, and another unit moves.
+#[test]
+fn wp577_known_limit_a_template_body_that_stays_stops_the_run() {
+    let source = "namespace legacy { template <class T> int q(T) { int i(int); return 6; } }\n\
+                  int main() { return 0; }\n";
+    let other = "namespace legacy { int other() { return 3; } }\n";
+    let files = [("m.cpp", source), ("b.cpp", other)].map(|(p, t)| (p.to_owned(), t.to_owned()));
     for standard in STANDARDS {
-        for (options, counts, unexplained) in [(LADDERS[0], (2, 0), 0), (LADDERS[1], (1, 1), 1)] {
-            let ran = observed("body", &files, "", 5, (standard, options));
-            assert_eq!(ran.image["m.cpp"], source.replace("legacy", "acme"));
-            assert_eq!((ran.counts, ran.unexplained), (counts, unexplained), "{standard}");
+        for (mode, options) in LADDERS.into_iter().enumerate() {
+            let root = test_root(&format!("wp577-body-stays-{mode}-{standard}"));
+            let (code, out, err) = run(&root, &files, "stay legacy::q\n", (standard, options));
+            assert_eq!(code, 3, "{standard} {options:?}: {out}\n{err}");
+            assert!(err.contains("declared: no unit"), "{err}");
         }
     }
 }
