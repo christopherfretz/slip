@@ -1328,7 +1328,7 @@ fn execute_run(
         format!(" site_ladders={} judge_rounds={n}", opts.site_ladders)
     });
     // Preserve historical records from binaries that predate WP-511.
-    let mut aliases = vec![];
+    let mut extra = vec![];
     if opts.site_ladders
         && (opts.no_old_spelling_aliases
             || get_field(&summary_val, "old_spelling_aliases").is_some()
@@ -1341,9 +1341,21 @@ fn execute_run(
                 .to_owned()
                 .into());
         }
-        aliases.push(("old_spelling_aliases", Value::Bool(enabled)));
-        aliases.push(("alias_count", u64_val(count)));
+        extra.push(("old_spelling_aliases", Value::Bool(enabled)));
+        extra.push(("alias_count", u64_val(count)));
         let _ = write!(judge_label, " old_spelling_aliases={enabled} alias_count={count}");
+    }
+    // WP-631: variables that a person says every compiler finds constant.
+    if let Some(gate) = get_field(&summary_val, "startup_order")
+        && get_field(gate, "accepted_constants").is_some()
+    {
+        let named = summary_strings(gate, "accepted_constants")?;
+        if !named.is_empty() {
+            let _ = write!(judge_label, " named_acceptances={}", named.len());
+            extra.push(("named_acceptances", u64_val(named.len() as u64)));
+            let named = named.into_iter().map(Value::Str).collect();
+            extra.push(("accepted_constants", Value::Array(named)));
+        }
     }
     let fold_failed = summary.stop_reason == "fold_error";
     if !m_out.status.success() && !fold_failed {
@@ -2178,7 +2190,7 @@ fn execute_run(
         if let Some(written) = summary.pins.stayer_census.get("written_declarations") {
             fields.push(("written_declarations".to_owned(), written.clone()));
         }
-        fields.extend(aliases.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
+        fields.extend(extra.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
         fields.extend(judge_fields(opts, used).into_iter().map(|(k, v)| (k.to_owned(), v)));
         fields.extend(residue_fields.iter().map(|(key, value)| ((*key).to_owned(), value.clone())));
         if let Some(reuse) = survey_reuse {
@@ -2238,7 +2250,7 @@ fn execute_run(
         ("unread_owned_headers_count", u64_val(summary.unread_owned_headers.len() as u64)),
     ];
     history.extend(judge_fields(opts, used));
-    history.extend(aliases);
+    history.extend(extra);
     history.extend(residue_fields);
     history.extend(summary.pins.fields());
     if let Some(written) = summary.pins.stayer_census.get("written_declarations") {

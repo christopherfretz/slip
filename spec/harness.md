@@ -2248,7 +2248,10 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   including when an earlier run's directory was kept.
 - **`--allow-startup-constant <path>=<variable>`** (also of
   `corpus target run`, repeatable) goes to `slip migrate run`, with a relative path under `<corpus>`
-  (`spec/landed/migrate/WP-631.md` §3).
+  (`spec/landed/migrate/WP-631.md` §3). When a unit needed such an acceptance,
+  the `outcomes` and `target=` lines have `named_acceptances=<n>`, and the
+  result and the history point have that count and the names
+  (`accepted_constants`). A run without one has none of the three.
 - **Judges on the final image.** The judges cover every selected TU whose
   inputs include a changed file, including a TU whose main file was unedited.
   If the round-0 parse failed, the harness treats the inputs as unknown and

@@ -81,6 +81,8 @@ fn a_named_constant_is_taken_out_of_its_unit() {
             assert_eq!(get_u64(ran.gate(), "accepted_by_path"), Some(0));
             assert_eq!(get_u64(ran.gate(), "accepted_by_constant"), Some(1));
             assert_eq!(states(&ran), ["used", "used"]);
+            let names = ["legacy::P::NumOps", "legacy::P::Ops"];
+            assert_eq!(strs(ran.gate(), "accepted_constants"), names);
             let last = ran.stdout.lines().find(|l| l.contains("startup_order ")).unwrap();
             assert!(
                 last.ends_with(
@@ -133,6 +135,7 @@ int main(){ return a+legacy::P<int>::NumOps+legacy::P<legacy::E>::Ops[2].k; }
     ran.assert_published("accepted");
     assert_eq!(get_u64(ran.gate(), "accepted_by_path"), Some(1));
     assert_eq!(get_u64(ran.gate(), "accepted_by_constant"), Some(0));
+    assert_eq!(strs(ran.gate(), "accepted_constants"), [""; 0]);
     assert_eq!(strs(ran.row(0), "accepted_constants"), ["legacy::P::Ops"]);
 }
 

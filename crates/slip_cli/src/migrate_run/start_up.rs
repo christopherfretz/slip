@@ -427,6 +427,12 @@ impl Report {
         [count(|a| matches!(a, Accepted::Order(_))), count(|a| matches!(a, Accepted::Constant(_)))]
     }
 
+    /// The variables that the units accepted by name needed.
+    fn accepted_constants(&self) -> BTreeSet<&String> {
+        let by_name = |r: &&Row| matches!(r.accepted, Some(Accepted::Constant(_)));
+        self.rows.iter().filter(by_name).flat_map(|r| &r.constants).collect()
+    }
+
     fn state(&self) -> &'static str {
         match (self.ran, self.refused(), self.rows.is_empty()) {
             (false, ..) => "not_run",
@@ -460,6 +466,12 @@ impl Report {
             ("constants", Value::Array(constants.collect())),
             ("accepted_by_path", by_path),
             ("accepted_by_constant", by_constant),
+            (
+                "accepted_constants",
+                Value::Array(
+                    self.accepted_constants().into_iter().cloned().map(Value::Str).collect(),
+                ),
+            ),
         ])
     }
 
@@ -538,9 +550,7 @@ impl Report {
         }
         let open = self.open().count();
         let [by_path, by_constant] = self.accepted();
-        let constants = |r: &&Row| matches!(r.accepted, Some(Accepted::Constant(_)));
-        let named = self.rows.iter().filter(constants).flat_map(|r| &r.constants);
-        let named = named.collect::<BTreeSet<_>>().len();
+        let named = self.accepted_constants().len();
         let constant = match by_constant {
             0 => String::new(),
             n => format!(" {n} accepted_by_constant ({named} named)"),

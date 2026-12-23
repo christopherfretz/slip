@@ -1346,6 +1346,9 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     put("stop_reason", text(point, "stop_reason"));
     put("rounds", num(point, "rounds").map(|n| n.to_string()));
     ladder_fields(point, &mut put);
+    if let Some(count) = num(point, "named_acceptances") {
+        put("named_acceptances", Some(count.to_string()));
+    }
     let (r1, fin) = (num(point, "movers_round1"), num(point, "movers_final"));
     put("movers", r1.zip(fin).map(|(a, b)| format!("{a}->{b}")));
     put("moved", moved_pct(r1, fin).map(|p| format!("{p:.1}%")));

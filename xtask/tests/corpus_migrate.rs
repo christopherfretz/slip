@@ -9041,6 +9041,49 @@ fn wp463_harness_forwards_and_records_one_sweep_on_both_paths() {
     }
 }
 
+/// `spec/harness.md` §6.6. A figure that needed an acceptance says so.
+#[test]
+fn named_acceptances_are_on_the_line_and_in_the_records() {
+    for (target, named) in [(true, 2), (false, 2), (true, 0), (false, 0)] {
+        let fx = target_fixture();
+        let path = fx.stage.join("summary.json");
+        let mut summary = read_json(&path);
+        let names =
+            Value::Array(["v", "w"][..named].iter().map(|n| Value::Str((*n).into())).collect());
+        let Value::Object(fields) = &mut summary else { unreachable!() };
+        fields.push(("startup_order".into(), object(&[("accepted_constants", names.clone())])));
+        write_json(&path, &summary);
+        let mut out = Vec::new();
+        let (result, history, prefix) = if target {
+            let opts = RunOptions { no_tests: true, ..target_options(&fx, "mini-all") };
+            assert!(targets::run(&fx.repo, &opts, &fx.env(), &mut out).unwrap());
+            (
+                targets::result_path(&fx.repo, "mini-all"),
+                fx.repo.join("curves/mini-all.jsonl"),
+                "target=",
+            )
+        } else {
+            assert!(migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap());
+            (
+                result_path(&fx.repo, "mini", "legacy", "acme"),
+                history_path(&fx.repo, "mini"),
+                "outcomes ",
+            )
+        };
+        let transcript = String::from_utf8(out).unwrap();
+        for prefix in [prefix, "outcomes "] {
+            let line = transcript.lines().find(|l| l.starts_with(prefix)).unwrap();
+            assert_eq!(line.contains(" named_acceptances=2"), named == 2, "{line}");
+            assert_eq!(line.contains("named_acceptances"), named == 2, "{line}");
+        }
+        for doc in [read_json(&result), read_json(&history)] {
+            let (count, list) = (doc.get("named_acceptances"), doc.get("accepted_constants"));
+            let expected = (named == 2).then_some(&names);
+            assert_eq!((count.and_then(Value::as_u64), list), (expected.map(|_| 2), expected));
+        }
+    }
+}
+
 #[test]
 fn wp463_judge_budget_and_switch_are_checked_in_either_order() {
     for flags in [
