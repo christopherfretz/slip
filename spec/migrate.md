@@ -2991,8 +2991,10 @@ Any other `indeterminate` or `derived_indeterminate` finding, and residue, say
 only that something was not recorded. They are report evidence and do not
 reject: the image is published, and the reader is *published, not verified*.
 The summary never leaves such a reader out. `publication.unverified` counts them,
-`publication.published_not_verified` has one row for each, and the run's last
-lines name them. A row has the reader (`observer`, `main`), the `reasons` it
+also in a round whose image is not published. In the last round
+`publication.published_not_verified` has one row for each whose image the run
+published, which is each that reads a file of the final edit; the run's last
+lines name the same ones. A row has the reader (`observer`, `main`), the `reasons` it
 is not accepted by itself (`verify.md` §7.1), its `findings` by kind, listed
 or not, and the `causes` of its listed indeterminate findings with their
 number. A row of `publication.rejected` has the same members. The gate also
