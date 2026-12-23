@@ -14,6 +14,8 @@ struct End {
     exits: (i32, Option<i32>),
     /// The gate's record of the last round.
     gate: Value,
+    /// Why each reader that the run gave up was given up.
+    frozen: Vec<String>,
     out: String,
     patch: String,
 }
@@ -32,11 +34,23 @@ fn exit(root: &Path, standard: &str, image: Option<&Path>) -> i32 {
 
 /// Migrates `m.cpp`, which can include the read-only `dep/d.h`.
 fn migrate(tag: &str, standard: &str, options: &[&str], dep: &str, main: &str) -> End {
+    migrate_by_policy(tag, standard, options, "", dep, main)
+}
+
+fn migrate_by_policy(
+    tag: &str,
+    standard: &str,
+    options: &[&str],
+    policy: &str,
+    dep: &str,
+    main: &str,
+) -> End {
     let root = test_root(&format!("wp609-{tag}-{standard}"));
     let src = root.join("src");
     fs::create_dir_all(src.join("dep")).unwrap();
     fs::write(src.join("dep/d.h"), dep).unwrap();
     fs::write(src.join("m.cpp"), main).unwrap();
+    fs::write(root.join("policy"), policy).unwrap();
     let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &["m.cpp"], standard);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
     args.extend(os(options));
@@ -45,6 +59,7 @@ fn migrate(tag: &str, standard: &str, options: &[&str], dep: &str, main: &str) -
         ("--owned", src.clone()),
         ("--readonly", src.join("dep")),
         ("--store", root.join("store")),
+        ("--policy", root.join("policy")),
         ("--patch", root.join("patch")),
         ("--vfs", root.join("vfs.json")),
         ("--declared", root.join("declared")),
@@ -61,11 +76,15 @@ fn migrate(tag: &str, standard: &str, options: &[&str], dep: &str, main: &str) -
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     let rounds = summary.get("rounds").unwrap().as_array().unwrap();
     let gate = rounds.iter().rev().find_map(|r| r.get("publication")).expect("a gate").clone();
-    End { exits: (exit(&root, standard, None), after), gate, out, patch }
+    let frozen = summary.get("frozen_observers").unwrap().as_array().unwrap();
+    let frozen = frozen.iter().map(|row| get_str(row, "cause").unwrap().to_owned()).collect();
+    End { exits: (exit(&root, standard, None), after), gate, frozen, out, patch }
 }
 
+type Counts = Vec<(String, u64)>;
+
 /// The findings and causes of the one reader the summary names under `key`.
-fn named(gate: &Value, key: &str) -> (Vec<(String, u64)>, Vec<(String, u64)>) {
+fn named(gate: &Value, key: &str) -> (Counts, Counts) {
     let rows = gate.get(key).unwrap().as_array().unwrap();
     let [row] = rows else { panic!("{key}: {rows:?}") };
     assert!(get_str(row, "main").unwrap().ends_with("m.cpp"), "{row:?}");
@@ -80,7 +99,7 @@ fn named(gate: &Value, key: &str) -> (Vec<(String, u64)>, Vec<(String, u64)>) {
     (counts("findings"), counts("causes"))
 }
 
-fn counts(rows: &[(&str, u64)]) -> Vec<(String, u64)> {
+fn counts(rows: &[(&str, u64)]) -> Counts {
     rows.iter().map(|&(name, n)| (name.to_owned(), n)).collect()
 }
 
@@ -172,6 +191,37 @@ fn a_reader_not_accepted_whose_pair_is_cleared_is_published_and_named() {
                 .unwrap()
             );
             assert!(end.out.contains(&line), "{}\n{line}", end.out);
+        }
+    }
+}
+
+/// The part of `legacy` that moves leaves the using-directive's reach, and the
+/// operator of `fb` is found in its place, 50 for 7.
+const DIRECTIVE: &str = "struct E {};\n\
+    namespace fb { template <class T> bool operator==(const T &, const T &) { return false; } }\n\
+    namespace legacy { bool operator==(const E &, const E &) { return true; } int s(); }\n\
+    using namespace fb;\n\
+    using namespace legacy;\n\
+    struct L { E e; bool operator==(const L &) const = default; };\n\
+    int main() { return L{} == L{} ? 7 : 50; }\n";
+
+/// The run writes no using-directive for a destination that is declared
+/// before the move. The gate refuses the image, which returns 50, and the
+/// right move with the directive is lost until WP-647 writes it.
+#[test]
+fn a_missing_directive_of_a_declared_destination_is_refused() {
+    for standard in ["c++20", "c++23"] {
+        for (mode, options) in MODES {
+            let run = |tag: &str, main: &str| {
+                let tag = format!("{tag}-{mode}");
+                migrate_by_policy(&tag, standard, options, "stay legacy::s\n", "", main)
+            };
+            let end = run("declared", &format!("namespace acme {{ struct Z; }}\n{DIRECTIVE}"));
+            assert_eq!(end.exits, (7, None), "{mode} {standard}: {}", end.patch);
+            assert_eq!(end.frozen, ["verify_rejected"], "{mode} {standard}");
+            let twin = run("undeclared", DIRECTIVE);
+            assert_eq!(twin.exits, (7, Some(7)), "{mode} {standard}");
+            assert!(twin.patch.contains("using namespace ::acme;"), "{}", twin.patch);
         }
     }
 }

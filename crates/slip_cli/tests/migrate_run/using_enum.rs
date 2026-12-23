@@ -250,14 +250,15 @@ fn a_user_whose_call_takes_an_enumerator_stays_with_the_function() {
     stays_with("call-named", dep, &user("return pick(E::a, 0);"), &["pick"], &[false, true]);
 }
 
-/// KNOWN WRONG, not a wanted result: the lambda is in an alias template, so
-/// neither it nor its `using enum` has a definite row (`local/closure-owner`,
-/// `operands/dependent-body`), and an ordinary run publishes the image that
-/// finds the destination's enumeration. `return int(E::a);` in its place is
-/// published as wrong, here and on main. With site ladders nothing is
-/// published. The owner is WP-611.
+/// The lambda is in an alias template, so neither it nor its `using enum` has
+/// a row that says it changed (`local/closure-owner`,
+/// `operands/dependent-body`; a precise row is WP-611's). The part of the
+/// alias template that is recorded differs, and the publication gate rejects
+/// for that (WP-609): the image finds the destination's enumeration, 50 for 7.
+/// `return int(E::a);` in its place is the same. The programs return 7 with
+/// g++-14 and with clang++-19.
 #[test]
-fn known_wrong_a_using_enum_in_a_lambda_of_an_alias_template_is_published() {
+fn a_using_enum_in_a_lambda_of_an_alias_template_is_refused() {
     let dep = "namespace acme { enum class E { a = 50 }; }\n";
     for (tag, body) in [("using", "using enum E; return int(a);"), ("named", "return int(E::a);")] {
         let source = format!(
@@ -267,10 +268,22 @@ fn known_wrong_a_using_enum_in_a_lambda_of_an_alias_template_is_published() {
         );
         for standard in ["c++20", "c++23"] {
             let root = test_root(&format!("using-enum-lambda-alias-{tag}-{standard}"));
-            run_with_standard(&root, "", &source, "", &[("dep/d.h", dep)], &[], standard);
+            let files = [("dep/d.h", dep)];
+            let summary = run_with_standard(&root, "", &source, "", &files, &[], standard);
             let values =
                 [("pre", false), ("post", true)].map(|(n, v)| value(&root, standard, n, v));
-            assert_eq!(values, [7, 50], "{tag} {standard}");
+            assert_eq!(values, [7, 7], "{tag} {standard}");
+            let rounds = summary.get("rounds").and_then(Value::as_array).unwrap();
+            let rejected: Vec<_> = rounds
+                .iter()
+                .filter_map(|round| round.get("publication")?.get("rejected")?.as_array())
+                .flatten()
+                .collect();
+            let [reader] = rejected[..] else { panic!("{tag} {standard}: {rejected:?}") };
+            assert!(get_str(reader, "main").unwrap().ends_with("m.cpp"), "{reader:?}");
+            let findings = reader.get("findings").unwrap();
+            assert_eq!(get_u64(findings, "recorded_part_differs"), Some(1), "{reader:?}");
+            assert_eq!(findings.get("derived_changed"), None, "{reader:?}");
         }
     }
 }

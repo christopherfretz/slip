@@ -397,7 +397,7 @@ fn lost_to_the_text_of_a_constant(tag: &str, source: &str) {
     let root = test_root(tag);
     let summary = first_votes(&root, source, "stringized_tokens", &[("legacy::f", "root")]);
     let passes = rows(report(&summary), "blame").iter().map(|pass| rows(pass, "refutations"));
-    let last = passes.filter(|errors| !errors.is_empty()).last().unwrap();
+    let last = passes.rev().find(|errors| !errors.is_empty()).unwrap();
     let [failure] = last else { panic!("{last:?}") };
     assert_eq!(get_str(failure, "reason"), Some("finding"));
     assert_eq!(get_str(failure, "blame"), Some("unattributed"));

@@ -6270,7 +6270,7 @@ mod tests {
             for waived in [false, true] {
                 let row = Definite { count: 0, findings: &findings, recorded: 0, waived };
                 let keys: Vec<_> = row.listed().filter_map(|f| f.key).collect();
-                let named = !is_indeterminate(kind) && !(derived && waived);
+                let named = !(is_indeterminate(kind) || derived && waived);
                 assert_eq!(keys, if named { vec![digest(1)] } else { vec![] }, "{kind:?}");
             }
         }
