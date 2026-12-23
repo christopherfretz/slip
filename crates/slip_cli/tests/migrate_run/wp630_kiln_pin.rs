@@ -1,6 +1,7 @@
 //! WP-630 (`docs/wp/WP-630.md`): programs whose end changes with the move of the
 //! Kiln pin to `301d44dbb8`. The names that move again since Kiln's WP-5578 are in
 //! `wp580_using_enum.rs`.
+use super::wp463_ladders::{report, rows};
 use super::*;
 
 /// One run over `a.cpp`: its patch, verify's report and the summary. Clang and GCC
@@ -58,6 +59,28 @@ fn gcc_returns_four(tag: &str, standard: &str, main: &Path, program: &Path) {
     );
 }
 
+const LADDERS: &[&str] = &["--site-ladders"];
+const ENGINE: &[&str] = &["--judged-control", "--judge-rounds", "40"];
+
+/// The rows for which the judged engine publishes nothing: reason and message.
+fn rejected<'a>(tag: &str, summary: &'a Value, patch: &str) -> Vec<(&'a str, &'a str)> {
+    assert_eq!(get_str(summary, "stop_reason"), Some("rejected"), "{tag}: {summary:?}");
+    assert_eq!(patch, "", "{tag}");
+    let control = report(summary).get("judged_control").unwrap();
+    let [reader] = rows(control.get("unpublished").unwrap(), "readers") else {
+        panic!("{tag}: {control:?}")
+    };
+    let mut rows: Vec<_> = rows(reader, "rows")
+        .iter()
+        .map(|row| {
+            let evidence = get_field(row, "evidence").unwrap();
+            (get_str(row, "reason").unwrap(), get_str(evidence, "message").unwrap_or(""))
+        })
+        .collect();
+    rows.sort_unstable();
+    rows
+}
+
 fn refused(summary: &Value, reason: &str) -> Option<u64> {
     let rounds = get_field(summary, "rounds").and_then(Value::as_array).unwrap();
     get_field(&rounds[0], "sites_by_reason").and_then(|sites| get_u64(sites, reason))
@@ -81,6 +104,9 @@ fn stale(report: &Value) -> Vec<&str> {
 /// keep a name without a route: it refuses it with `route_unseen`. It refuses it
 /// again when what the name finds stays, so no pin helps, and the whole file stays,
 /// also `k`, which has nothing to do with the name.
+///
+/// The judged engine ends as at the pin before: it moves the first program and
+/// rejects the three others, whose name it cannot respell (WP-671).
 ///
 /// At the pin before, the first program moved and returned 4. Of the three others
 /// only what the name finds stayed (`dependent_member_qualifier`), and `k` moved.
@@ -149,7 +175,7 @@ fn wp630_known_loss_a_namespace_qualifier_on_a_dependent_object_keeps_the_file()
             assert_eq!(cause, Some("route_unseen"), "{tag}: {summary:?}");
 
             let tag = format!("{tag}-ladders");
-            let (patch, report, summary) = run(&tag, standard, &["--site-ladders"], &source, "");
+            let (patch, report, summary) = run(&tag, standard, LADDERS, &source, "");
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {patch}");
             if name == "inside" {
                 wp343_verified(&tag, &report, &patch);
@@ -169,6 +195,15 @@ fn wp630_known_loss_a_namespace_qualifier_on_a_dependent_object_keeps_the_file()
                 assert_eq!(found, written, "{tag}: `{line}`:\n{patch}");
             }
         }
+        let tag = format!("dependent-{name}-engine");
+        let (patch, report, summary) = run(&tag, "c++23", ENGINE, &source, "");
+        if name == "inside" {
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+            wp343_verified(&tag, &report, &patch);
+        } else {
+            let row = ("diagnostic", "use of undeclared identifier 'legacy'");
+            assert_eq!(rejected(&tag, &summary, &patch), [row], "{tag}");
+        }
     }
 }
 
@@ -176,20 +211,22 @@ fn wp630_known_loss_a_namespace_qualifier_on_a_dependent_object_keeps_the_file()
 /// string of its argument, so the ordinary mode respells the argument only where
 /// Kiln proves that the call uses the literal as a plain `const char *`. Kiln no
 /// longer proves it for a static member function, a call operator or a constructor
-/// that some friend declaration of the translation unit names: it does not record
-/// what such a declaration adds. The argument stays, and with it what it names.
+/// when a friend declaration names the callee, or names a member of the callee's
+/// name (for a constructor call any constructor) of a class template without fixing
+/// its arguments, whatever that class is: `other-template`. Kiln does not record what
+/// such a declaration adds. The argument stays, and with it what it names.
 ///
 /// Slip asks for that proof only where the ordinary check of the new path has no
 /// answer and it checks the edited file itself (WP-450). Here a `__LINE__` causes
 /// that, or a directive inside the namespace that moves. Neither has to do with
 /// the call.
 ///
-/// At the pin before, the argument was respelled in all five programs. The controls
-/// have no such friend declaration, or neither of the two causes, and the ordinary
-/// mode still respells them.
+/// At the pin before, the argument was respelled in all six programs that `kept`
+/// marks. The controls have no such friend declaration, or neither of the two causes,
+/// and the ordinary mode still respells them.
 ///
-/// The right twin is the same program with `--site-ladders`: the argument is
-/// respelled, everything moves, and the image returns the same 4.
+/// The right twin is the same program with `--site-ladders` or in the judged engine:
+/// the argument is respelled, everything moves, and the image returns the same 4.
 #[test]
 fn wp630_known_loss_a_friend_of_the_callee_keeps_a_stringized_argument() {
     let member = "struct R { static int F(int v, const char *) { return v; } };";
@@ -202,6 +239,22 @@ fn wp630_known_loss_a_friend_of_the_callee_keeps_a_stringized_argument() {
             member,
             "struct Q { static int F(int, const char *); };\n\
              struct Fr { friend int Q::F(int, const char *); };",
+            "R::F((e), #e)",
+            false,
+        ),
+        (
+            "other-template",
+            member,
+            "template <class T> struct Q { static int F(int); };\n\
+             struct Fr { template <class T> friend int Q<T>::F(int); };",
+            "R::F((e), #e)",
+            true,
+        ),
+        (
+            "other-template-fixed",
+            member,
+            "template <class T> struct Q { static int F(int); };\n\
+             struct Fr { friend int Q<int>::F(int); };",
             "R::F((e), #e)",
             false,
         ),
@@ -266,21 +319,87 @@ fn wp630_known_loss_a_friend_of_the_callee_keeps_a_stringized_argument() {
              namespace legacy {{ int apart() {{ return 0; }} }}\nint main() {{ return g(); }}\n"
         );
         let respelled = "+int g() { return E(::acme::detail::f(::acme::detail::S{}))";
-        for standard in ["c++17", "c++20", "c++23"] {
-            for (mode, options) in [("ordinary", &[][..]), ("ladders", &["--site-ladders"])] {
-                let tag = format!("friend-{name}-{standard}-{mode}");
-                let (patch, report, summary) = run(&tag, standard, options, &source, dependency);
-                assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
-                wp343_verified(&tag, &report, &patch);
-                let kept = kept && mode == "ordinary";
-                assert!(patch.contains("+namespace acme { int apart()"), "{tag}: {patch}");
-                assert_eq!(patch.contains("+namespace acme::detail {"), !kept, "{tag}: {patch}");
-                assert_eq!(patch.contains(respelled), !kept, "{tag}: {patch}");
-                // The patch can show the kept line as context, but never as a changed one.
-                let changed = patch.contains("\n+int g()") || patch.contains("\n-int g()");
-                assert_eq!(changed, !kept, "{tag}: {patch}");
-                let held = refused(&summary, "spell_rejected:admit_image_lookup_failed");
-                assert_eq!(held.unwrap_or(0), if kept { 2 } else { 0 }, "{tag}: {summary:?}");
+        // The controls once, in the mode that loses the others.
+        let ordinary = ("ordinary", &[][..]);
+        let mut runs = vec![("c++23", ordinary)];
+        if kept {
+            runs.push(("c++17", ordinary));
+            runs.push(("c++23", ("ladders", LADDERS)));
+        }
+        if ["member-friend", "other-template", "operator-friend", "constructor-friend"]
+            .contains(&name)
+        {
+            runs.push(("c++23", ("engine", ENGINE)));
+        }
+        for (standard, (mode, options)) in runs {
+            let tag = format!("friend-{name}-{standard}-{mode}");
+            let (patch, report, summary) = run(&tag, standard, options, &source, dependency);
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+            wp343_verified(&tag, &report, &patch);
+            let kept = kept && mode == "ordinary";
+            assert!(patch.contains("+namespace acme { int apart()"), "{tag}: {patch}");
+            assert_eq!(patch.contains("+namespace acme::detail {"), !kept, "{tag}: {patch}");
+            assert_eq!(patch.contains(respelled), !kept, "{tag}: {patch}");
+            // The patch can show the kept line as context, but never as a changed one.
+            let changed = patch.contains("\n+int g()") || patch.contains("\n-int g()");
+            assert_eq!(changed, !kept, "{tag}: {patch}");
+            let held = refused(&summary, "spell_rejected:admit_image_lookup_failed");
+            assert_eq!(held.unwrap_or(0), if kept { 2 } else { 0 }, "{tag}: {summary:?}");
+        }
+    }
+}
+
+/// Known loss of the ordinary mode (Kiln WP-5578). `legacy::a` finds an enumerator
+/// through a using-declaration, and the destination already has a variable or a
+/// function `a`. Kiln now gives such a name its owner, so it is respelled and the
+/// using-declaration moves. There it collides with `acme::a`. Verify rejects the
+/// image and the whole file stays, also `k`. A variable `legacy::a` with the same
+/// collision ends this way at both pins.
+///
+/// At the pin before, the name was held. The using-declaration stayed in `legacy` as
+/// `using ::acme::E::a;`, the enumeration and `k` moved, and the image was right and
+/// `verified`. With `--site-ladders` and in the judged engine nothing was published
+/// then either.
+#[test]
+fn wp630_known_loss_an_enumerator_whose_name_the_destination_has_keeps_the_file() {
+    let conflict = "target of using declaration conflicts with declaration already in scope";
+    for (kind, declared) in [
+        ("scoped", "enum class E { a = 4 }; using E::a;"),
+        ("class", "struct S { enum K { a = 4 }; }; using S::a;"),
+    ] {
+        for (other, dependency) in
+            [("variable", "inline constexpr int a = 5;"), ("function", "int a();")]
+        {
+            let dependency = format!("namespace acme {{ {dependency} }}\n");
+            let source = format!(
+                "#include \"dep/dep.h\"\nnamespace legacy {{ {declared} }}\n// apart\n// apart\n\
+                 namespace legacy {{ int k() {{ return 0; }} }}\n\
+                 int main() {{ return static_cast<int>(legacy::a) + legacy::k(); }}\n"
+            );
+            // GCC takes a using-declaration of such an enumerator from C++20 on.
+            for (standard, mode, options) in [
+                ("c++20", "ordinary", &[][..]),
+                ("c++23", "ordinary", &[]),
+                ("c++23", "ladders", LADDERS),
+                ("c++23", "engine", ENGINE),
+            ] {
+                let tag = format!("collision-{kind}-{other}-{standard}-{mode}");
+                let (patch, _, summary) = run(&tag, standard, options, &source, &dependency);
+                if mode == "engine" {
+                    let rows = rejected(&tag, &summary, &patch);
+                    assert!(rows.contains(&("diagnostic", conflict)), "{tag}: {rows:?}");
+                    // At the pin before, the engine did not write the name.
+                    let old = rows.iter().any(|(_, m)| m.contains("identifier 'legacy'"));
+                    assert!(!old, "{tag}: {rows:?}");
+                    continue;
+                }
+                assert_eq!(patch, "", "{tag}");
+                assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{tag}");
+                assert_eq!(refused(&summary, "spell_rejected"), None, "{tag}: {summary:?}");
+                let [frozen] = rows(&summary, "frozen_observers") else {
+                    panic!("{tag}: {summary:?}")
+                };
+                assert_eq!(get_str(frozen, "cause"), Some("verify_rejected"), "{tag}");
             }
         }
     }
