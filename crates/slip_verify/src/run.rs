@@ -942,6 +942,10 @@ pub struct PendingAt {
 pub struct IdenticalFold {
     /// Rule U made them `unchanged`.
     pub unchanged: u64,
+    /// The `unchanged` ones whose comparison was `mismatch`: what the
+    /// digests cannot decide, or a name that differs only through the
+    /// rules, has rows in the same bytes too. Their rows are in the shard.
+    pub overruled: BTreeSet<Digest>,
     /// A rule matched a key of theirs (some `Use` with `via` not 0): the
     /// comparison's verdict stands.
     pub rule_matched: u64,
@@ -2987,6 +2991,9 @@ impl Report {
             return false;
         }
         self.identical.unchanged += 1;
+        if post.verdict.as_ref().is_some_and(|v| v.kind == VerdictKind::Mismatch) {
+            self.identical.overruled.insert(*observer);
+        }
         if !equal_group_sums(pre, post) {
             self.identical.walks_differ.insert(index, main.to_vec());
         }

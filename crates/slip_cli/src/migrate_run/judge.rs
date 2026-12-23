@@ -563,6 +563,21 @@ impl Basis<'_> {
         Ok((None, counts))
     }
 
+    /// The judged control asks for Rule U (WP-623), which the other modes do
+    /// not: the identity of every file that a reader opened or `overlay` has.
+    pub(super) fn identities(
+        &self,
+        overlay: Option<&Overlay>,
+    ) -> Option<BTreeMap<Vec<u8>, slip_verify::run::FileId>> {
+        let overlay = overlay.filter(|_| self.args.judged_control)?;
+        let mut ids = crate::transform::check::Identities::default();
+        let read = self.tracks.iter().flat_map(|t| &t.inputs);
+        for path in read.chain(overlay.files.iter().map(|f| &f.path)) {
+            ids.of(path);
+        }
+        Some(ids.found())
+    }
+
     /// Compare one exact image. Both migration drivers use this boundary.
     pub(super) fn compare(
         &self,
@@ -603,6 +618,7 @@ impl Basis<'_> {
             true,
             evidence,
             self.pass.filter(|p| p.pass < self.args.passes).map(|p| p.rule),
+            self.identities(image.overlay_of().map(|(_, overlay)| overlay)),
             err,
         )?;
         let Some((_, overlay)) = image.overlay_of() else {

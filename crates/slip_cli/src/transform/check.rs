@@ -158,10 +158,10 @@ fn map_shard(
 /// The identity of the file at `path` (device, inode; links followed),
 /// each distinct path looked up once a run (WP-076 fix round, B2).
 #[derive(Default)]
-struct Identities(HashMap<Vec<u8>, Option<FileId>>);
+pub(crate) struct Identities(HashMap<Vec<u8>, Option<FileId>>);
 
 impl Identities {
-    fn of(&mut self, path: &[u8]) -> Option<FileId> {
+    pub(crate) fn of(&mut self, path: &[u8]) -> Option<FileId> {
         if let Some(id) = self.0.get(path) {
             return *id;
         }
@@ -172,7 +172,7 @@ impl Identities {
     }
 
     /// Every identity found, by path.
-    fn found(self) -> BTreeMap<Vec<u8>, FileId> {
+    pub(crate) fn found(self) -> BTreeMap<Vec<u8>, FileId> {
         self.0.into_iter().filter_map(|(p, id)| Some((p, id?))).collect()
     }
 }

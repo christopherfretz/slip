@@ -7,7 +7,7 @@
 //! shard is this run's (§7 "This run's shard") and prints what the report
 //! says, nothing more.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -24,7 +24,7 @@ use slip_model::owned_lists::ExistingRecord;
 use slip_model::result::RunVerdict;
 use slip_model::text_escape::escape;
 use slip_model::{Digest, End, Observer, Phase, RunRecord, Shard, Status, json};
-use slip_verify::run::{Header, MapShard, Report};
+use slip_verify::run::{FileId, Header, MapShard, Report};
 
 use crate::args::{self, VerifyArgs};
 use crate::commands::{self, Failure, Result};
@@ -167,6 +167,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         migration,
         None,
         None,
+        None,
         err,
     )?;
 
@@ -242,7 +243,8 @@ fn observation_args(
 
 /// Runs the verifier on an already-bound plan and image. The caller owns the
 /// store and has checked map provenance and that this round can store verify
-/// shards.
+/// shards. With `identities`, those of the readers' files, a reader of no
+/// edited file is `unchanged` (Rule U, `spec/verify.md` §5.5).
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_lines, reason = "one verify pool run and its report and evidence join")]
 pub(crate) fn verify_pass(
@@ -256,6 +258,7 @@ pub(crate) fn verify_pass(
     migration: bool,
     mut evidence: Option<&mut crate::verify_diagnostics::Evidence>,
     observe: Option<&slip_model::migrate::MigrateRule>,
+    identities: Option<BTreeMap<Vec<u8>, FileId>>,
     err: &mut dyn Write,
 ) -> Result<(pool::Summary, Report)> {
     let closed_world = plan.closed_world
@@ -321,6 +324,10 @@ pub(crate) fn verify_pass(
     } else if migration {
         report.enable_migration_verdicts();
     }
+    let rule_u = identities.is_some();
+    if let Some(identities) = identities {
+        report.identities(identities);
+    }
     let positions: HashMap<Digest, u64> =
         plan.observers.iter().enumerate().map(|(i, o)| (o.id, i as u64)).collect();
     let last = last_shards(&summary.run);
@@ -336,17 +343,19 @@ pub(crate) fn verify_pass(
         }
         // The comparison needs a map for parsed or diagnosed post-images.
         // Residue grading also uses the pre-image when the post job failed.
-        let map = if report.has_residue_paths()
+        let (map, pre) = if report.has_residue_paths()
             || verify.as_ref().is_some_and(|s| {
                 matches!(s.outcome.status, Status::Ok | Status::Diagnosed | Status::Rejected)
             }) {
-            map_status(store, &plan_id, pre_round, &o.id, Some(&mut report))?
+            map_status_and_shard(store, &plan_id, pre_round, &o.id, Some(&mut report))?
         } else {
-            None
+            (None, None)
         };
         let position = positions[&o.id];
+        let pre = pre.as_deref().filter(|_| rule_u);
+        let main = &o.main.path;
         ownership_fold
-            .add_observer(&mut report, position, &o.id, &o.main.path, verify.as_ref(), map)
+            .add_observer_with_pre(&mut report, position, &o.id, main, verify.as_ref(), map, pre)
             .map_err(input)?;
         if let (None, Some(sidecars), Some(shard)) = (&evidence, &sidecars, &verify)
             && let Some(diagnostics) = sidecars.read(&last, &o.id, shard)
@@ -610,20 +619,8 @@ pub(crate) fn read_map_shard(
 /// content id (`None`: absent; `MapShard::Unusable`: bytes that are not a
 /// valid shard of phase `map`, that round and this observer). The id is
 /// what a `verified` or `mismatch` verdict must name as its `pre`
-/// (`spec/verify.md` §9.3, WP-114).
-pub(crate) fn map_status(
-    store: &Store,
-    plan: &Digest,
-    round: u64,
-    observer: &Digest,
-    report: Option<&mut Report>,
-) -> Result<Option<MapShard>> {
-    Ok(map_status_and_shard(store, plan, round, observer, report)?.0)
-}
-
-/// [`map_status`] and, when it is a valid map shard of the observer, the
-/// shard itself, from one read: the shard whose content id the status
-/// carries (Rule U, `spec/verify.md` §5.5).
+/// (`spec/verify.md` §9.3, WP-114). When the shard is valid it is given
+/// too, from the same read (Rule U, `spec/verify.md` §5.5).
 pub(crate) fn map_status_and_shard(
     store: &Store,
     plan: &Digest,
@@ -1164,11 +1161,11 @@ mod tests {
             bytes.outcome.status = Status::Ok;
             bytes.to_bytes()
         };
-        assert_eq!(map_status(&store, &plan, 0, &a, None).unwrap(), None, "absent");
+        assert_eq!(map_status_and_shard(&store, &plan, 0, &a, None).unwrap().0, None, "absent");
         let ok = map(a, Phase::Map, 0);
         at(&a, &ok);
         let want = MapShard::Read { status: Status::Ok, id: content_id(&ok).unwrap() };
-        assert_eq!(map_status(&store, &plan, 0, &a, None).unwrap(), Some(want));
+        assert_eq!(map_status_and_shard(&store, &plan, 0, &a, None).unwrap().0, Some(want));
         for (wrong, why) in [
             (map(b, Phase::Map, 0), "another observer's"),
             (map(a, Phase::Verify, 0), "another phase's"),
@@ -1177,7 +1174,7 @@ mod tests {
         ] {
             at(&a, &wrong);
             assert_eq!(
-                map_status(&store, &plan, 0, &a, None).unwrap(),
+                map_status_and_shard(&store, &plan, 0, &a, None).unwrap().0,
                 Some(MapShard::Unusable),
                 "{why}"
             );

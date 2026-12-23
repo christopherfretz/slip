@@ -222,6 +222,9 @@ impl MigrationReport {
 pub(super) struct ObserverRow {
     id: Digest,
     state: State,
+    /// Its job compared the two images: also an `unchanged` reader that had
+    /// a job (Rule U, §5.5), whose sections are folded like the others'.
+    compared: bool,
     post_scope_known: bool,
     /// Section 52 is independent of the section 44 finding.
     pending_sites: Option<Digest>,
@@ -263,15 +266,14 @@ impl ObserverRow {
                 }
             }
         }
-        let spellings = if matches!(state, State::Verified | State::Mismatch) {
-            post.and_then(|s| s.spellings.clone())
-        } else {
-            None
-        };
+        let compared = matches!(state, State::Verified | State::Mismatch)
+            || (state == State::Unchanged && post.is_some());
+        let spellings = if compared { post.and_then(|s| s.spellings.clone()) } else { None };
         let pending_sites = post.and_then(|s| s.pending_sites);
         Self {
             id,
             state,
+            compared,
             post_scope_known,
             post_files,
             spellings,
@@ -806,15 +808,15 @@ impl Report {
     /// can be repaired, but the image itself has no complete comparison.
     pub fn migration_coverage(&self) -> (BTreeSet<Digest>, bool) {
         // The two sections are required together on a ruled shard. Only
-        // verified and mismatching readers contribute to either fold. Check
+        // readers whose job compared contribute to either fold. Check
         // each total against that population, even when both totals are zero.
         let mut missing: BTreeSet<_> = self.observers.iter().copied().collect();
         let mut compared = 0;
         for row in self.migration_observers.iter().flat_map(BTreeMap::values) {
-            match row.state {
-                State::Verified | State::Mismatch => compared += 1,
-                State::NotParsed => {}
-                _ => continue,
+            if row.compared {
+                compared += 1;
+            } else if row.state != State::NotParsed {
+                continue;
             }
             missing.remove(&row.id);
         }
@@ -886,7 +888,7 @@ fn parse_coverage(
     let Some(overlay) = overlay else { return (BTreeSet::new(), BTreeSet::new()) };
     let (mut parsed, mut unparsed_files) = (BTreeSet::new(), BTreeSet::new());
     for row in readers.values() {
-        if row.post_scope_known && matches!(row.state, State::Verified | State::Mismatch) {
+        if row.post_scope_known && row.compared {
             parsed.insert(row.id);
         } else {
             unparsed_files.extend(
@@ -1099,7 +1101,7 @@ fn site_answer(
             CandidateReading::Slot(index) => row.spelling_answer(index),
         };
         let read_file = row.post_files.contains(&file);
-        let parsed = matches!(row.state, State::Verified | State::Mismatch);
+        let parsed = row.compared;
         if answer == SiteAnswer::Refuted && read_file && (parsed || row.state == State::NotParsed) {
             refuted = true;
             if row.state == State::NotParsed {

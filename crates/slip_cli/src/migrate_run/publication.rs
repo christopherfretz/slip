@@ -225,6 +225,7 @@ impl Basis<'_> {
             true,
             None,
             None,
+            self.identities(Some(&overlay)),
             err,
         )?;
         let (_, verdict) = super::pending::judge(
