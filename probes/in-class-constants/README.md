@@ -7,8 +7,10 @@ status says whether the compiler folded the initializer or runs it at start-up.
 - `src/<form>.<context>.cpp`: the programs. `template`: initialized in the class, with a definition outside; `nodef`: without that
   definition; `plain`: in a class that is no template; `outside`: initialized at the definition outside the class.
 - `results.tsv`: one row per compile and run. `table.tsv`: one row per form. In a cell the three letters stand for C++17, C++20 and
-  C++23: F folded, R started at run time, E rejected, L not linked; under `front_end:` C means that Kiln records constant
-  initialization.
+  C++23: F folded, R started at run time, E rejected, L not linked, U a result changed by
+  undefined behaviour. Under `front_end:` (Kiln 93c1f65b6, Clang level 19) C means that Kiln records constant initialization, S that it
+  records a start at run time, X that it rejects the program (`in-class initializer for static data member is not a constant
+  expression`), so there is no record.
 - `forms.py`, `run.py`: the forms and the runner. `run.py` writes the programs and `results.tsv`.
 
 Condition read from the table: both compilers fold a `const` integral or enumeration member that is initialized on its in-class,
