@@ -1,7 +1,7 @@
 //! The generated headers a registry target owns
 //! (`spec/landed/harness/WP-586.md`): the `generated` key of
 //! `bench/targets.toml`, its audit against what the units read, the split
-//! census and the frozen build.
+//! census and the build with the migrated copies.
 
 use std::os::unix::ffi::OsStringExt;
 
@@ -174,10 +174,11 @@ fn a_target_without_the_key_runs_and_reports_as_before_the_key() {
     }
 }
 
-/// A `CMake` corpus whose configure step writes two headers: one the target
-/// owns, one it does not (`readonly`). The migrated sources compile only with
-/// the owned one migrated too. The runs of all targets share it, and none
-/// changes it.
+/// A `CMake` corpus whose build writes files the target owns: one by configure,
+/// two by one rule with a tool of the build, one by a rule that copies it. A
+/// header that configure writes is not owned (`readonly`). The migrated sources
+/// compile only with the owned files migrated too. The runs of all targets share
+/// it, and none changes it.
 struct RealCorpus {
     fx: Fixture,
     layout: Layout,
@@ -185,20 +186,26 @@ struct RealCorpus {
 }
 
 const TABLE: &str = "build/include/gen/table.inc";
+const CONFIG: &str = "build/include/ro/config.h";
+/// The owned files the migration changes.
+const REWRITTEN: [&str; 3] = ["build/include/gen/made.cpp", "build/include/gen/made.inc", TABLE];
 const REAL_TARGETS: &str = "[own]\ncorpus = \"gen\"\nfrom = \"legacy\"\nto = \"acme\"\n\
      owned = [\"src\"]\nreadonly = [\"src/dep\", \"build/include/ro\"]\nrebuilt = [\"build\"]\n\
-     generated = [\"build/include/gen/table.inc\"]\ntier = \"manual\"\nstate = \"planned\"\n";
+     generated = [\"build/include/gen\"]\ngenerated_stages = [{ build = [\"gen_tool\"] }]\n\
+     tier = \"manual\"\nstate = \"planned\"\n";
 const BOTH_TESTS: &str = "tests = [\"T1\", \"T2\"]\n";
 /// The children of `own`, by name and further keys.
-const CHILDREN: [(&str, &str); 9] = [
+const CHILDREN: [(&str, &str); 11] = [
     ("child", ""),
     ("tests", BOTH_TESTS),
+    ("gxx", BOTH_TESTS),
     ("partial-patch", ""),
     ("inexact-patch", BOTH_TESTS),
     ("failed-fold", ""),
-    ("stray", ""),
-    ("stray-tests", BOTH_TESTS),
-    ("stray-closure", "tests = [\"T2\"]\nclosure_targets = [\"T1\"]\n"),
+    ("unstaged", "generated_stages = []\n"),
+    ("rerun", ""),
+    ("late", BOTH_TESTS),
+    ("late-closure", "tests = [\"T1\"]\nclosure_targets = [\"T2\"]\n"),
     (
         "patched",
         "tests = [\"T1\", \"T2\"]\n[[own.patched.patch]]\npath = \"bench/offset.patch\"\n\
@@ -207,7 +214,7 @@ const CHILDREN: [(&str, &str); 9] = [
 ];
 /// What a run does with the files the real `slip` wrote, by the target's name.
 const TAMPER: [(&str, &str, &str); 3] = [
-    // The change of the generated header goes, or no longer applies as it is.
+    // The changes of the generated files go, or no longer apply as they are.
     ("own.partial-patch", "final.patch", "/^--- build/,/^--- src/{/^--- src/!d}"),
     ("own.inexact-patch", "final.patch", "/^--- build/,/^--- src/s/^ class Entry/ class  Entry/"),
     (
@@ -218,45 +225,64 @@ const TAMPER: [(&str, &str, &str); 3] = [
 ];
 
 /// The build. What `project()` would find out about the compiler by compiling is
-/// given. `T1` links objects of compiles that no listed command shows, one with an
-/// overlay of its own that leads to the generator's header; `T2` is
-/// compiled through a launcher that drops the overlay's flag, and for a target
-/// called `own.stray*` the build of `T1` leaves an object nobody listed.
+/// given. `T1` links objects of compiles that no listed command shows
+/// (`dep/parts.sh`), and `T2` is compiled through a launcher that drops a flag.
+/// The directory of a side, by the target's name, chooses the compiler and what
+/// goes wrong.
 const LISTS: &str = r#"cmake_minimum_required(VERSION 3.16)
+set(B ${CMAKE_BINARY_DIR})
 set(CMAKE_CXX_COMPILER_ID_RUN 1)
 set(CMAKE_CXX_COMPILER_ID Clang)
 set(CMAKE_CXX_COMPILER_FORCED 1)
+if(B MATCHES "/own[.]gxx/migrated/")
+  find_program(GXX g++ REQUIRED)
+  set(CMAKE_CXX_COMPILER ${GXX})
+  set(CMAKE_CXX_COMPILER_ID GNU)
+endif()
 project(gen CXX)
 configure_file(tools/table.in include/gen/table.inc COPYONLY)
-configure_file(tools/config.in include/ro/config.h COPYONLY)
-set(B ${CMAKE_BINARY_DIR})
+configure_file(tools/config.in include/ro/config.h @ONLY)
 set(dep ${CMAKE_SOURCE_DIR}/dep)
 include_directories(${B}/include ${CMAKE_SOURCE_DIR})
+add_executable(gen_tool tools/gen.cpp)
+set(gen ${B}/include/gen)
+add_custom_command(OUTPUT ${gen}/made.inc ${gen}/made.cpp
+  COMMAND gen_tool ${gen}/made.inc ${gen}/made.cpp DEPENDS gen_tool)
+add_custom_command(OUTPUT ${gen}/copied.inc DEPENDS tools/copied.in
+  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/tools/copied.in ${gen}/copied.inc)
+add_custom_command(OUTPUT ${B}/derived.txt DEPENDS ${gen}/made.inc
+  COMMAND ${CMAKE_COMMAND} -E copy ${gen}/made.inc ${B}/derived.txt)
+add_custom_target(headers
+  DEPENDS ${gen}/made.inc ${gen}/made.cpp ${gen}/copied.inc ${B}/derived.txt)
 add_library(Lib STATIC lib/a.cpp)
+add_dependencies(Lib headers)
 foreach(t T1 T2)
   add_executable(${t} lib/${t}.cpp)
   target_link_libraries(${t} Lib)
 endforeach()
-set(part ${CMAKE_CXX_COMPILER} -I${B}/include -x c++ -c ${dep}/part.txt)
-execute_process(COMMAND ${part} -DPART=at_configure -o ${B}/at_configure.obj)
-file(WRITE ${B}/own.json "{\"version\": 0, \"roots\": [{\"type\": \"file\",
-  \"name\": \"${B}/include/gen/table.inc\",
-  \"external-contents\": \"${CMAKE_SOURCE_DIR}/tools/table.in\"}]}")
-add_custom_command(OUTPUT other_name.obj
-  COMMAND ${part} -ivfsoverlay ${B}/own.json -DPART=other_name -o other_name.obj)
-add_custom_command(OUTPUT libremoved.a COMMAND ${part} -DPART=removed -o removed.o
-  COMMAND ${CMAKE_AR} rcs libremoved.a removed.o COMMAND ${CMAKE_COMMAND} -E rm removed.o)
-add_custom_target(parts DEPENDS other_name.obj libremoved.a)
+add_custom_command(OUTPUT libparts.a
+  COMMAND sh ${dep}/parts.sh ${CMAKE_CXX_COMPILER} ${CMAKE_CXX_COMPILER_ID} ${B})
+add_custom_target(parts DEPENDS libparts.a)
+add_dependencies(parts headers)
 add_dependencies(T1 parts)
-target_link_libraries(T1 ${B}/at_configure.obj ${B}/other_name.obj ${B}/libremoved.a)
+target_link_libraries(T1 ${B}/libparts.a)
 set_property(TARGET T2 PROPERTY RULE_LAUNCH_COMPILE "sh ${dep}/launch.sh")
-if(B MATCHES "/own[.]stray")
-  add_custom_command(TARGET T1 POST_BUILD COMMAND ${CMAKE_COMMAND} -E touch ${B}/stray.o)
+if(B MATCHES "/migrated/")
+  target_compile_definitions(T2 PRIVATE DROPPED)
+endif()
+if(B MATCHES "/own[.]late")
+  add_custom_command(TARGET T2 POST_BUILD COMMAND gen_tool ${gen}/made.inc ${gen}/made.cpp)
+endif()
+if(B MATCHES "/own[.]rerun/")
+  file(WRITE ${B}/again.in "")
+  configure_file(${B}/again.in again.out)
+  add_custom_command(TARGET gen_tool POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E sleep 0.1 COMMAND ${CMAKE_COMMAND} -E touch ${B}/again.in)
 endif()
 "#;
 
 /// The sources and generators, by name.
-const FILES: [(&str, &str); 11] = [
+const FILES: [(&str, &str); 15] = [
     ("CMakeLists.txt", LISTS),
     (
         "tools/table.in",
@@ -267,40 +293,64 @@ const FILES: [(&str, &str); 11] = [
          int defined_elsewhere();\n\
          inline int first() { return Entry().value(); }\n}\n#endif\n",
     ),
-    ("tools/config.in", "#ifndef CONFIG_H\n#define CONFIG_H\n#define CONFIG 1\n#endif\n"),
+    (
+        "tools/config.in",
+        "#ifndef CONFIG_H\n#define CONFIG_H\n#define CONFIG 1\n\
+         #define BUILD_DIR \"@CMAKE_BINARY_DIR@\"\n#endif\n",
+    ),
+    ("tools/copied.in", "#ifndef COPIED\n#define COPIED 1\n#endif\n"),
+    (
+        "tools/gen.cpp",
+        r##"extern "C" void *fopen(const char *, const char *);
+extern "C" int fputs(const char *, void *);
+extern "C" int fclose(void *);
+static int put(const char *path, const char *text) {
+  void *f = fopen(path, "w");
+  return !f || fputs(text, f) < 0 || fclose(f);
+}
+int main(int, char **argv) {
+  return put(argv[1], "#ifndef MADE_INC\n#define MADE_INC\nnamespace legacy {\n"
+                      "class Kind {\npublic:\n  int id() const { return 2; }\n};\n"
+                      "int made();\n}\n#endif\n") ||
+         put(argv[2], "namespace legacy {\nint made() { return Kind().id(); }\n}\n");
+}
+"##,
+    ),
     (
         "lib/a.h",
         "#ifndef A_H\n#define A_H\n#include \"gen/table.inc\"\n#include \"lib/linked.h\"\n\
+         #include \"gen/copied.inc\"\n#include \"gen/made.inc\"\n\
          namespace legacy {\nint total(const Entry &e);\n}\n#endif\n",
     ),
     (
         "lib/a.cpp",
-        "#include \"lib/a.h\"\nnamespace legacy {\nint defined_elsewhere() { return 1; }\n\
+        "#include \"lib/a.h\"\n#include \"gen/made.cpp\"\n\
+         namespace legacy {\nint defined_elsewhere() { return 1; }\n\
          namespace {\nstruct Local {\n  template <class T> int pick(T) { return 0; }\n};\n\
          template <> int Local::pick<int>(int) { return 1; }\n}\n\
          int total(const Entry &e) {\n\
          \x20 return e.value() + first() + CONFIG + e.pick(1) + Local().pick(1) +\n\
-         \x20        defined_elsewhere();\n}\n}\n",
+         \x20        defined_elsewhere() + made() + COPIED;\n}\n}\n",
     ),
     (
         "lib/T1.cpp",
         "#include \"dep/report.h\"\n#include \"dep/parts.h\"\n#include \"lib/a.h\"\n\
          int main(int argc, char **argv) {\n\
-         \x20 bool ok = legacy::total(legacy::Entry()) == 10;\n\
-         \x20 return report(argc, argv, ok && parts_say(name<legacy::Entry>()));\n}\n",
+         \x20 bool ok = legacy::total(legacy::Entry()) == 13;\n\
+         \x20 return report(argc, argv, ok && parts_say(name<legacy::Entry, legacy::Kind>()));\n}\n",
     ),
     (
         "lib/T2.cpp",
         "#include \"dep/report.h\"\n#include \"lib/a.h\"\n\
          int main(int argc, char **argv) {\n\
-         \x20 return report(argc, argv, legacy::total(legacy::Entry()) == 10);\n}\n",
+         \x20 return report(argc, argv, legacy::total(legacy::Entry()) == 13);\n}\n",
     ),
     // A test binary's report, in gtest's form.
     (
         "dep/report.h",
         "#ifndef REPORT_H\n#define REPORT_H\nextern \"C\" int printf(const char *, ...);\n\
          extern \"C\" void *freopen(const char *, const char *, void *);\n\
-         extern \"C\" void *stdout;\n\
+         extern \"C\" void *stdout;\n#ifdef DROPPED\n#error the launcher drops this flag\n#endif\n\
          inline int report(int argc, char **argv, bool ok) {\n\
          \x20 for (int i = 1; i < argc; ++i) {\n\
          \x20   const char *want = \"--gtest_output=json:\", *arg = argv[i];\n\
@@ -312,31 +362,72 @@ const FILES: [(&str, &str); 11] = [
          \x20        ok ? \"\" : \", \\\"failures\\\": [{\\\"failure\\\": \\\"x\\\"}]\");\n\
          \x20 return ok ? 0 : 1;\n}\n#endif\n",
     ),
-    // Each part says which `Entry` its compile read: the generator's or the
-    // migrated one. Either compiles, so only the test's result tells.
+    // Each part says which `Entry` and which `Kind` its compile read: the
+    // generators' or the migrated ones. Either compiles, so only the test's
+    // result tells.
     (
         "dep/parts.h",
-        "#ifndef PARTS_H\n#define PARTS_H\n\
-         template <class T> const char *name() { return __PRETTY_FUNCTION__; }\n\
-         const char *at_configure();\nconst char *other_name();\nconst char *removed();\n\
-         inline bool same(const char *a, const char *b) {\n\
-         \x20 while (*a && *a == *b) ++a, ++b;\n  return *a == *b;\n}\n\
-         inline bool parts_say(const char *entry) {\n\
-         \x20 return same(at_configure(), entry) && same(other_name(), entry) &&\n\
-         \x20        same(removed(), entry);\n}\n#endif\n",
+        r"#ifndef PARTS_H
+#define PARTS_H
+template <class A, class B> const char *name() { return __PRETTY_FUNCTION__; }
+#ifdef __clang__
+#define PARTS(X) X(plain) X(by_link) X(ivfs) X(vfs) X(cc1_ivfs) X(remapped)
+#else
+#define PARTS(X) X(plain) X(by_link)
+#endif
+#define DECLARE(part) const char *part();
+PARTS(DECLARE)
+inline bool same(const char *a, const char *b) {
+  while (*a && *a == *b) ++a, ++b;
+  return *a == *b;
+}
+inline bool parts_say(const char *names) {
+#define SAYS(part) && same(part(), names)
+  return true PARTS(SAYS);
+}
+#endif
+",
     ),
     (
         "dep/part.txt",
-        "#include \"gen/table.inc\"\nnamespace legacy {}\nnamespace acme {}\n\
+        "#include \"gen/table.inc\"\n#include \"gen/made.inc\"\n\
+         namespace legacy {}\nnamespace acme {}\n\
          using namespace legacy;\nusing namespace acme;\n\
-         template <class T> const char *name() { return __PRETTY_FUNCTION__; }\n\
-         const char *PART() { return name<Entry>(); }\n",
+         template <class A, class B> const char *name() { return __PRETTY_FUNCTION__; }\n\
+         const char *PART() { return name<Entry, Kind>(); }\n",
+    ),
+    // `gen/alias.inc` is a name of the table that only the compiler's options know.
+    ("dep/alias.txt", "#include \"gen/alias.inc\"\n#include \"part.txt\"\n"),
+    // Compiles whose objects have other names and are gone after it.
+    (
+        "dep/parts.sh",
+        r#"set -e
+cxx=$1 id=$2 b=$3 dep=$(dirname "$0")
+table=$b/include/gen/table.inc alias=$b/include/gen/alias.inc
+part() {
+  name=$1 text=$2
+  shift 2
+  "$cxx" "$@" "-I$b/include" "-DPART=$name" -x c++ -c "$dep/$text" -o "$name.obj"
+}
+part plain part.txt
+mkdir -p by_link
+ln -sfn "$b/include/gen" by_link/gen
+part by_link part.txt "-I$b/by_link"
+if [ "$id" = Clang ]; then
+  echo "{\"version\": 0, \"roots\": [{\"type\": \"file\", \"name\": \"$alias\"," \
+    "\"external-contents\": \"$table\"}]}" > alias.json
+  part ivfs alias.txt -ivfsoverlay alias.json
+  part vfs alias.txt -vfsoverlay alias.json
+  part cc1_ivfs alias.txt -Xclang -ivfsoverlay -Xclang alias.json
+  part remapped alias.txt -Xclang -remap-file -Xclang "$alias;$table"
+fi
+ar rcs libparts.a *.obj
+rm *.obj
+"#,
     ),
     (
         "dep/launch.sh",
-        "for a; do\n  shift\n  case \"$a\" in -ivfsoverlay) skip=1; continue;; esac\n\
-         \x20 if [ -n \"$skip\" ]; then skip=; continue; fi\n  set -- \"$@\" \"$a\"\ndone\n\
-         exec \"$@\"\n",
+        "for a; do\n  shift\n  [ \"$a\" = -DDROPPED ] || set -- \"$@\" \"$a\"\ndone\nexec \"$@\"\n",
     ),
 ];
 
@@ -390,6 +481,12 @@ impl RealCorpus {
             .output()
             .unwrap();
         assert!(status.status.success(), "{status:?}");
+        let made = std::process::Command::new("make")
+            .arg("headers")
+            .current_dir(&layout.build)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
         let probes = Arc::new(ProbeCache::new(&clangxx).unwrap());
         Self { fx, layout, probes }
     }
@@ -452,21 +549,27 @@ fi
 
 /// WP-586 §2-§4: a target without tests that inherits its list, and one with two
 /// test binaries and no `closure_targets`, each with a read-only generated header
-/// beside the owned one.
-fn a_target_with_a_generated_header_migrates_and_builds_it(corpus: &RealCorpus) {
-    for target in ["own.child", "own.tests"] {
+/// beside the owned ones. The build writes none of the owned files, whatever
+/// makes them, and every compile reads the migrated ones, however it is spelled:
+/// the tests say so. The same with g++ for the migrated side.
+fn a_target_with_generated_files_migrates_and_builds_them(corpus: &RealCorpus) {
+    for target in ["own.child", "own.tests", "own.gxx"] {
         let (r, transcript) = corpus.run(target);
         assert!(matches!(r, Ok(true)), "{r:?}\n{transcript}");
-        // The class and `first` of the table; `total`, `Local` and the function
-        // that the table declares and `a.cpp` defines. The specializations are
-        // no units.
+        // The classes `Entry` and `Kind`, `first` and `made`; `total`, `Local` and
+        // the function that the table declares and `a.cpp` defines. The
+        // specializations are no units.
         for part in [
-            "generated: 1 owned file(s) read by the units\n  build/include/gen/table.inc (rewritten)\n",
-            "migrated: 1 generated file(s) frozen, 1 rewritten\n",
-            " moved_generated=100.0%(2/2) ",
+            "generated: 4 owned file(s) read by the units\n  build/include/gen/copied.inc\n  \
+             build/include/gen/made.cpp (rewritten)\n  build/include/gen/made.inc (rewritten)\n  \
+             build/include/gen/table.inc (rewritten)\n",
+            "migrated: 4 generated file(s) frozen, 3 rewritten\n",
+            "migrated: 1 frozen file(s) placed over configure's, 3 for rules of the build\n",
+            "migrated: stage 1, `make gen_tool`: ok",
+            " moved_generated=100.0%(4/4) ",
             " moved_hand_written=100.0%(3/3) ",
             " declared_in_both=1 ",
-            " generated_rewritten=1/1 ",
+            " generated_rewritten=3/4 ",
         ] {
             assert!(transcript.contains(part), "no{part}in {transcript}");
         }
@@ -476,17 +579,27 @@ fn a_target_with_a_generated_header_migrates_and_builds_it(corpus: &RealCorpus) 
         assert!(inventory.contains(TABLE) && !inventory.contains("config.h"), "{inventory}");
         let census = get_field(&doc, "generated_census").unwrap();
         let movers = |part| get_u64(get_field(census, part).unwrap(), "movers").unwrap();
-        assert_eq!((movers("generated"), movers("hand_written"), movers("total")), (2, 3, 5));
+        assert_eq!((movers("generated"), movers("hand_written"), movers("total")), (4, 3, 7));
         let history =
             fs::read_to_string(corpus.fx.root.join(format!("curves/{target}.jsonl"))).unwrap();
         assert!(history.contains("\"generated_census\""), "{history}");
-        // The migrated build wrote its own file again and did not compile it.
+        // The migrated files are at their paths, and the corpus keeps its own.
         let migrated = corpus.fx.root.join("target/corpus-targets").join(target).join("migrated");
         let read = |path: PathBuf| fs::read_to_string(path).unwrap();
-        let generator = read(corpus.layout.src.join("tools/table.in"));
-        assert_eq!(read(migrated.join(TABLE)), generator);
-        assert_eq!(read(corpus.layout.dir.join(TABLE)), generator);
-        assert!(read(migrated.join("tmp/frozen").join(TABLE)).contains("namespace acme"));
+        for name in REWRITTEN {
+            assert!(read(migrated.join(name)).contains("namespace acme"), "{name}");
+            assert!(!read(corpus.layout.dir.join(name)).contains("namespace acme"), "{name}");
+        }
+        // A rule of the build that reads a migrated file.
+        if target != "own.child" {
+            assert_eq!(read(migrated.join("build/derived.txt")), read(migrated.join(REWRITTEN[1])));
+        }
+        // The build writes the read-only header for itself.
+        let build = |dir: &Path| format!("#define BUILD_DIR \"{}\"", dir.join("build").display());
+        assert!(read(migrated.join(CONFIG)).contains(&build(&migrated)));
+        assert!(read(corpus.layout.dir.join(CONFIG)).contains(&build(&corpus.layout.dir)));
+        let commands = read(migrated.join("build/compile_commands.json"));
+        assert_eq!(commands.contains("/g++ "), target == "own.gxx", "{commands}");
         the_maps_have_real_paths(corpus, &transcript);
     }
 }
@@ -509,7 +622,10 @@ fn the_maps_have_real_paths(corpus: &RealCorpus, transcript: &str) {
         let inputs = slip_model::Shard::from_bytes(&shard).unwrap().inputs.unwrap();
         let paths: Vec<_> =
             inputs.iter().map(|f| PathBuf::from(OsString::from_vec(f.path.clone()))).collect();
-        assert!(paths.contains(&corpus.layout.build.join("include/ro/config.h")), "{paths:?}");
+        // The generator includes nothing.
+        if !paths.contains(&corpus.layout.src.join("tools/gen.cpp")) {
+            assert!(paths.contains(&corpus.layout.build.join("include/ro/config.h")), "{paths:?}");
+        }
         for path in paths {
             assert_eq!(fs::canonicalize(&path).unwrap(), path);
         }
@@ -519,9 +635,16 @@ fn the_maps_have_real_paths(corpus: &RealCorpus, transcript: &str) {
 /// The run of `target` ends with an error that has `part`.
 #[track_caller]
 fn fails(corpus: &RealCorpus, target: &str, part: &str) {
+    fails_with(corpus, target, &[part]);
+}
+
+#[track_caller]
+fn fails_with(corpus: &RealCorpus, target: &str, parts: &[&str]) {
     let (r, transcript) = corpus.run(target);
     let Err(Failure::Error(error)) = r else { panic!("{target}: {r:?}\n{transcript}") };
-    assert!(error.contains(part), "{target}: no `{part}` in {error}\n{transcript}");
+    for part in parts {
+        assert!(error.contains(part), "{target}: no `{part}` in {error}\n{transcript}");
+    }
 }
 
 /// WP-586 §3: a target with tests and one without refuse a patch that is not
@@ -536,18 +659,24 @@ fn a_companion_patch_at_an_offset_fails_the_run(corpus: &RealCorpus) {
     fails(corpus, "own.patched", "companion patch bench/offset.patch does not apply exactly");
 }
 
-/// WP-586 §3: every build of a run is checked. Here one leaves an object that no
-/// listed command writes.
-fn the_build_of_a_target_without_tests_is_checked(corpus: &RealCorpus) {
-    fails(corpus, "own.stray", "no listed compile command writes");
+/// WP-586 §3: without its stage the tool is newer than the files it writes.
+fn a_target_without_its_stage_fails(corpus: &RealCorpus) {
+    let parts = ["frozen-changed: build/include/gen/made.cpp (", "(found after the build of T1)"];
+    fails_with(corpus, "own.unstaged", &parts);
 }
 
-fn the_build_of_a_test_binary_is_checked(corpus: &RealCorpus) {
-    fails(corpus, "own.stray-tests", "no listed compile command writes");
+/// WP-586 §3: configure runs again inside a build and writes its own file.
+fn a_configure_step_inside_the_build_fails(corpus: &RealCorpus) {
+    let parts = ["frozen-changed: build/include/gen/table.inc (", "(found after the build of T1)"];
+    fails_with(corpus, "own.rerun", &parts);
 }
 
-fn the_build_of_a_closure_target_is_checked(corpus: &RealCorpus) {
-    fails(corpus, "own.stray-closure", "no listed compile command writes");
+/// WP-586 §3: a generator that runs only in the build of the second binary, or
+/// only in that of a closure target. The error names the build.
+fn a_generator_in_a_later_build_fails(corpus: &RealCorpus) {
+    for target in ["own.late", "own.late-closure"] {
+        fails_with(corpus, target, &["frozen-changed: ", "(found after the build of T2)"]);
+    }
 }
 
 /// WP-586 §4: after a failed fold no unit has a side, so the census is null; the
@@ -556,19 +685,19 @@ fn a_failed_fold_has_an_inventory_and_no_census(corpus: &RealCorpus) {
     let (r, transcript) = corpus.run("own.failed-fold");
     assert!(!matches!(r, Ok(true)), "{transcript}");
     let line = transcript.lines().find(|l| l.starts_with("target=")).unwrap();
-    for part in [" moved_generated=- ", " declared_in_both=- ", " generated_rewritten=1/1 "] {
+    for part in [" moved_generated=- ", " declared_in_both=- ", " generated_rewritten=3/4 "] {
         assert!(line.contains(part), "no{part}in {line}");
     }
     let doc = read_json(&targets::result_path(&corpus.fx.root, "own.failed-fold"));
     assert_eq!(get_field(&doc, "generated_census"), Some(&Value::Null));
 }
 
-/// Whole runs with the real `slip`, `cmake` and clang. They share one corpus, one
+/// Whole runs with the real `slip`, `cmake`, clang and g++. They share one corpus, one
 /// baseline and one migration of each selection, which cost far more than what
 /// each run is about; so they are the cases of one test, which names those that
 /// fail.
 #[test]
-fn whole_runs_of_targets_with_a_generated_header() {
+fn whole_runs_of_targets_with_generated_files() {
     let corpus = RealCorpus::new();
     let mut failed = Vec::new();
     macro_rules! cases {
@@ -580,12 +709,12 @@ fn whole_runs_of_targets_with_a_generated_header() {
         )*};
     }
     cases! {
-        a_target_with_a_generated_header_migrates_and_builds_it
+        a_target_with_generated_files_migrates_and_builds_them
         a_run_whose_patch_does_not_apply_exactly_fails
         a_companion_patch_at_an_offset_fails_the_run
-        the_build_of_a_target_without_tests_is_checked
-        the_build_of_a_test_binary_is_checked
-        the_build_of_a_closure_target_is_checked
+        a_target_without_its_stage_fails
+        a_configure_step_inside_the_build_fails
+        a_generator_in_a_later_build_fails
         a_failed_fold_has_an_inventory_and_no_census
     }
     assert!(failed.is_empty(), "failed cases: {}", failed.join(", "));

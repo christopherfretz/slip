@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use slip_exec::store::{Object, Store};
 use slip_model::hash::content_digest;
@@ -21,10 +21,11 @@ use slip_model::migrate::{
 };
 use slip_model::migrate_survey::{FACT_KIND_ROOT_ENTITIES, RootEntitiesFact};
 use slip_model::overlay::Overlay;
-use slip_model::{Digest, FileRef, Found, Observer, Phase, Shard, Status};
+use slip_model::{Digest, FileRef, Observer, Phase, Shard, Status};
 
 use crate::corpus::asked::Sides;
 use crate::corpus::migrate::moved_pct;
+use crate::corpus::rows::target_name;
 use crate::corpus::support_tests::{obj, u64_val};
 use crate::corpus::{Corpus, Layout};
 
@@ -91,6 +92,55 @@ pub(crate) fn check_entries(
     problems
 }
 
+/// One entry of `generated_stages` (WP-586 §1): a make call of the migrated build
+/// that comes before its builds, and the frozen files its results would make old.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stage {
+    /// The goals of the make call.
+    pub build: Vec<String>,
+    /// Files and directories under the entries of `generated`; `None`: every
+    /// file that neither configure wrote nor an earlier stage names.
+    pub files: Option<Vec<String>>,
+}
+
+/// The problems of a `generated_stages` list, by its text alone (WP-586 §1).
+/// Without `generated` the list has no effect, so an inherited one is no problem.
+pub(crate) fn check_stages(stages: &[Stage], generated: &[String]) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut named: Vec<&str> = Vec::new();
+    for (i, stage) in stages.iter().enumerate() {
+        let n = i + 1;
+        if stage.build.is_empty() {
+            problems.push(format!("stage {n} has an empty `build`"));
+        }
+        for goal in stage.build.iter().filter(|goal| !target_name(goal)) {
+            problems.push(format!("stage {n}: `{goal}` is no name of a make goal"));
+        }
+        let Some(files) = &stage.files else {
+            if n < stages.len() {
+                problems.push(format!("stage {n} has no `files`, which only the last may omit"));
+            }
+            continue;
+        };
+        if files.is_empty() {
+            problems.push(format!("stage {n} has an empty `files`"));
+        }
+        for f in files {
+            let within = generated.iter().any(|g| Path::new(f).starts_with(g));
+            if !plain(f) || (!within && !generated.is_empty()) {
+                problems.push(format!("stage {n}: `{f}` is no plain path under `generated`"));
+            }
+            for other in &named {
+                if Path::new(f).starts_with(other) || Path::new(other).starts_with(f) {
+                    problems.push(format!("stage {n}: `{f}` and `{other}`: one covers the other"));
+                }
+            }
+            named.push(f);
+        }
+    }
+    problems
+}
+
 /// `path` with every link resolved, which must be `path` itself.
 pub(crate) fn unlinked(path: &Path) -> Result<(), String> {
     let real =
@@ -99,22 +149,6 @@ pub(crate) fn unlinked(path: &Path) -> Result<(), String> {
         return Err(format!("{} goes through a symbolic link", path.display()));
     }
     Ok(())
-}
-
-/// `path` with the `.` and `..` in its text taken out, as clang looks a path up
-/// in an overlay: no link is followed.
-fn without_dots(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            part => out.push(part),
-        }
-    }
-    out
 }
 
 /// The bytes of the regular file `path`, no part of which is a link.
@@ -153,17 +187,15 @@ fn relative(root: &Path, path: &Path) -> Result<String, String> {
         .ok_or_else(|| format!("{} is no UTF-8 path under {}", path.display(), root.display()))
 }
 
-/// Refuses a corpus row whose configure arguments the frozen build would
-/// silently replace (the flags its overlay goes in) or that puts another
-/// program before the compiler, which the compilation database does not show.
+/// Refuses a corpus row that puts another program before the compiler: what it
+/// hands to the compiler, or takes from a cache in its place, no part of the run
+/// shows.
 pub(crate) fn check_configure(c: &Corpus) -> Result<(), String> {
     for (i, arg) in c.configure.iter().enumerate() {
         let alone = i > 0 && c.configure[i - 1] == "-D";
         let Some(setting) = arg.strip_prefix("-D").or(alone.then_some(arg)) else { continue };
         let name = setting.split(['=', ':']).next().unwrap_or_default();
-        let flags = name.strip_suffix("_INIT").unwrap_or(name);
-        let flags = matches!(flags, "CMAKE_C_FLAGS" | "CMAKE_CXX_FLAGS" | "CMAKE_ASM_FLAGS");
-        if flags || name.ends_with("_COMPILER_LAUNCHER") {
+        if name.ends_with("_COMPILER_LAUNCHER") {
             return Err(format!(
                 "corpus `{}` configures with `{arg}`: a target with `generated` cannot be built \
                  with it",
@@ -267,7 +299,7 @@ impl Owned {
         for o in observers {
             let main = Path::new(OsStr::from_bytes(&o.main.path));
             let unit = main.strip_prefix(&self.root).unwrap_or(main).display();
-            let (inputs, found, facts) = read_map(store, plan, o, &unit)?;
+            let (inputs, facts) = read_map(store, plan, o, &unit)?;
             blobs.extend(facts.blobs);
             for input in &inputs {
                 let Some(name) = self.name_of(&input.path)? else { continue };
@@ -286,20 +318,6 @@ impl Owned {
                     }
                 };
                 problems.entry((name, problem)).or_insert_with(|| unit.to_string());
-            }
-            for place in &found.places {
-                let input = usize::try_from(place.input).ok().and_then(|i| inputs.get(i));
-                let input = input.ok_or_else(|| format!("the round-0 map of {unit} is invalid"))?;
-                let Some(name) = self.name_of(&input.path)?.filter(|n| self.covers(n)) else {
-                    continue;
-                };
-                // The overlay of the migrated build has the file's own path only.
-                let spelled = without_dots(Path::new(OsStr::from_bytes(&place.path)));
-                if spelled != self.root.join(&name) {
-                    let problem = "the unit reaches it through a link, by which the migrated build \
-                                   would read the regenerated file";
-                    problems.entry((name, problem)).or_insert_with(|| unit.to_string());
-                }
             }
         }
         let mut problems: BTreeSet<String> = problems
@@ -360,7 +378,7 @@ fn read_map(
     plan: &Digest,
     o: &Observer,
     unit: &dyn std::fmt::Display,
-) -> Result<(Vec<FileRef>, Found, Facts), String> {
+) -> Result<(Vec<FileRef>, Facts), String> {
     let shard = store
         .read_shard(plan, Phase::Map, 0, &o.id)
         .map_err(|e| format!("the round-0 map of {unit}: {e}"))?
@@ -369,7 +387,7 @@ fn read_map(
     if shard.observer != o.id || shard.phase != Phase::Map || shard.round != 0 {
         return Err(format!("the round-0 map of {unit} is another unit's or round's"));
     }
-    let (Status::Ok | Status::Diagnosed, Some(inputs), Some(found), Some(facts)) =
+    let (Status::Ok | Status::Diagnosed, Some(inputs), Some(_), Some(facts)) =
         (shard.outcome.status, shard.inputs, shard.found, shard.facts)
     else {
         return Err(format!("the round-0 map of {unit} does not say what it reads"));
@@ -377,7 +395,7 @@ fn read_map(
     if !facts.pp_complete {
         return Err(format!("the round-0 map of {unit} stopped before the unit's end"));
     }
-    Ok((inputs, found, facts))
+    Ok((inputs, facts))
 }
 
 fn read_overlay(store: &Store, id: Digest) -> Result<Overlay, String> {

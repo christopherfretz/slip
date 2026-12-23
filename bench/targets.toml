@@ -22,12 +22,21 @@
 #                 and listed in the summary and curve line)
 #   generated     generated files the target OWNS: files and directories under
 #                 `build/`, relative to the corpus directory. The migration
-#                 rewrites them, and the judge compiles the rewritten copies
-#                 instead of the files the migrated build regenerates
+#                 rewrites them, and the migrated build has the rewritten copies
+#                 at their paths in place of what its generators write
 #                 (spec/landed/harness/WP-586.md). A run fails when a unit reads
 #                 a file under `build/` that neither this key nor `readonly`
-#                 covers, and when no unit reads an entry. `[]` (as absent) owns
-#                 none: the build regenerates every file, nothing is checked
+#                 covers, when no unit reads an entry, and when a step of the
+#                 build touches one of the files. `[]` (as absent) owns none: the
+#                 build writes every file, nothing is checked
+#   generated_stages  with `generated`: an ordered array of
+#                 `{ build = [make goals], files = [paths under `generated`] }`,
+#                 make calls before the migrated build's own. The files get a new
+#                 time after their stage, so that the tools it built are older
+#                 than what they would write and make leaves their rules alone.
+#                 The last stage may omit `files`: every file that neither
+#                 configure wrote nor an earlier stage names. A wrong list fails
+#                 the run
 #   tier          landing | daily | nightly | weekly | manual
 #   state         planned | bring-up | met | parked
 #   max_rounds    `--max-rounds` (default 8)
@@ -201,6 +210,8 @@ generated = [
     "build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
     "build/include/llvm/TargetParser/RISCVTargetParserDef.inc",
 ]
+# The generator of every file above that configure does not write.
+generated_stages = [{ build = ["llvm-min-tblgen"] }]
 tier = "landing"
 state = "planned"
 # Deferred declarators add a round per refused-opening layer.

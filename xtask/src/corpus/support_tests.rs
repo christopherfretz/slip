@@ -696,23 +696,13 @@ impl Run<'_> {
     /// Configures `side` as the corpus row says, with a file API query, and
     /// reads its codemodel.
     pub(crate) fn configure(&self, side: &Side) -> Result<BTreeMap<String, TargetInfo>, String> {
-        self.configure_with(side, &[], &self.env(&side.file("tmp"))?)
-    }
-
-    /// [`Run::configure`] with further cmake arguments after the row's, in the
-    /// environment `env`.
-    pub(crate) fn configure_with(
-        &self,
-        side: &Side,
-        more: &[String],
-        env: &BuildEnv,
-    ) -> Result<BTreeMap<String, TargetInfo>, String> {
         let layout = side.layout();
         closure::write_query(&layout.build)?;
         let args = corpus::cmake_args(self.corpus, &layout, &self.tools.cc, &self.tools.cxx);
         let log = side.file("configure.log");
+        let env = self.env(&side.file("tmp"))?;
         let status = run_to_log(
-            env.command(&self.tools.cmake).args(&args).args(more).current_dir(&layout.build),
+            env.command(&self.tools.cmake).args(&args).current_dir(&layout.build),
             "cmake",
             &log,
         )?;
@@ -728,21 +718,11 @@ impl Run<'_> {
         target: &str,
         units: &BTreeSet<String>,
     ) -> Result<Built, String> {
-        self.build_with(side, target, units, &self.env(&side.file("tmp"))?)
-    }
-
-    /// [`Run::build`] in the environment `env`.
-    pub(crate) fn build_with(
-        &self,
-        side: &Side,
-        target: &str,
-        units: &BTreeSet<String>,
-        env: &BuildEnv,
-    ) -> Result<Built, String> {
         let layout = side.layout();
         let part = file_part(target);
         let log = side.file(&format!("{part}.build.log"));
         let usage = side.file(&format!("{part}.build.time"));
+        let env = self.env(&side.file("tmp"))?;
         let start = Instant::now();
         // No `-j`: make takes its jobs from the MAKEFLAGS jobserver FIFO.
         let status = run_to_log(

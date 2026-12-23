@@ -28,7 +28,7 @@ use slip_model::migrate::Policy;
 use crate::corpus::asked::{Asked, Witness};
 use crate::corpus::build_env::{BuildEnv, Jobserver};
 use crate::corpus::closure;
-use crate::corpus::generated;
+use crate::corpus::generated::{self, Stage};
 use crate::corpus::migrate::{self, Database, Env, Failure, Options, Record, TargetRecord};
 use crate::corpus::migrate_plot::{self, HistoryPoint};
 use crate::corpus::target_tests;
@@ -70,6 +70,7 @@ const KEYS: &[&str] = &[
     "rebuilt",
     "unobserved",
     "generated",
+    "generated_stages",
     "tier",
     "state",
     "max_rounds",
@@ -127,6 +128,8 @@ pub struct Target {
     /// Generated files and directories under `build/` the target owns
     /// (WP-586 §1); empty: none, and the run is as without the key.
     pub generated: Vec<String>,
+    /// The migrated build's make calls before its builds (WP-586 §1).
+    pub generated_stages: Vec<Stage>,
     pub tier: String,
     pub state: String,
     /// Why a `parked` target is parked, and until what (both required for
@@ -472,6 +475,16 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
     for message in generated::check_entries(&generated, &owned, &readonly, &rebuilt, &unobserved) {
         problems.push(Problem::new(line_of("generated"), format!("`{name}`: {message}")));
     }
+    let generated_stages = m.keys.get("generated_stages").map_or_else(Vec::new, |e| {
+        stages(e).unwrap_or_else(|message| {
+            problems.push(Problem::new(e.line, format!("`{name}`: {message}")));
+            Vec::new()
+        })
+    });
+    for message in generated::check_stages(&generated_stages, &generated) {
+        let message = format!("`{name}`: `generated_stages`: {message}");
+        problems.push(Problem::new(line_of("generated_stages"), message));
+    }
     let mut items = |kind, subject| items(name, m, kind, subject, &mut problems);
     let (excluded, frozen, patch, expected_diff) = (
         items("excluded", "unit"),
@@ -536,6 +549,7 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
         rebuilt,
         unobserved,
         generated,
+        generated_stages,
         tier,
         state,
         why,
@@ -636,6 +650,33 @@ fn array(e: &Entry) -> Result<Vec<String>, String> {
             return Err(format!("`{}` must be an array of strings", e.key));
         }
         out.extend(s);
+    }
+    Ok(out)
+}
+
+/// A `generated_stages` value: `[{ build = [...], files = [...] }]`.
+fn stages(e: &Entry) -> Result<Vec<Stage>, String> {
+    let bad = || format!("`{}` must be an array of `{{ build = [...], files = [...] }}`", e.key);
+    let v = e.value.trim();
+    if !(v.starts_with('[') && v.ends_with(']')) {
+        return Err(bad());
+    }
+    let mut out = Vec::new();
+    for item in manifest::array_items(v) {
+        let (mut build, mut files) = (None, None);
+        for (key, value) in manifest::inline_table(item).ok_or_else(bad)? {
+            let slot = match key.as_str() {
+                "build" => &mut build,
+                "files" => &mut files,
+                _ => return Err(format!("`{}`: unknown key `{key}`", e.key)),
+            };
+            let entry = Entry { key: key.clone(), value: value.to_owned(), ..e.clone() };
+            if slot.replace(array(&entry)?).is_some() {
+                return Err(format!("`{}`: key `{key}` appears twice", e.key));
+            }
+        }
+        let build = build.ok_or_else(|| format!("`{}`: a stage without `build`", e.key))?;
+        out.push(Stage { build, files });
     }
     Ok(out)
 }
@@ -3038,6 +3079,8 @@ state = \"planned\"
             };
             assert_eq!(t.generated, expected, "{name}");
             if !expected.is_empty() {
+                let stage = Stage { build: vec!["llvm-min-tblgen".to_owned()], files: None };
+                assert_eq!(t.generated_stages, [stage], "{name}");
                 generated::check_configure(rows::find(&corpora, &t.corpus).unwrap()).unwrap();
             }
         }
@@ -3074,6 +3117,90 @@ state = \"planned\"
             let t = target(&targets, name);
             let options = migrate_options(Path::new("/repo"), t, &RunOptions::default());
             assert_eq!(options.generated, expected, "{name}");
+        }
+    }
+
+    /// WP-586 §1: `generated_stages` is inherited, replaced as a whole, and emptied
+    /// by `[]`. Without `generated` an inherited one is no problem.
+    #[test]
+    fn generated_stages_are_inherited_and_can_be_replaced_or_emptied() {
+        let child = |name: &str, base: &str, more: &str| {
+            format!("[{name}]\nbase = \"{base}\"\ntier = \"nightly\"\nstate = \"planned\"\n{more}")
+        };
+        let two = "generated = [\"build/gen\"]\ngenerated_stages = [\n    # The first tool.\n    \
+                   { build = [\"a-tool\", \"b\"], files = [\"build/gen/a\", \"build/gen/b.inc\"] },\n    \
+                   { build = [\"c\"] },\n]\n";
+        let text = registry(
+            &[
+                child("root.two", "root", two),
+                child("root.same", "root.two", ""),
+                child("root.other", "root.two", "generated_stages = [{ build = [\"d\"] }]\n"),
+                child("root.none", "root.two", "generated_stages = []\n"),
+                child("root.unowned", "root.two", "generated = []\n"),
+            ]
+            .concat(),
+        );
+        assert_eq!(problems(&text), Vec::<String>::new());
+        let targets = parse(&text).unwrap();
+        let strings = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<String>>();
+        let stage = |build: &[&str], files: Option<&[&str]>| Stage {
+            build: strings(build),
+            files: files.map(strings),
+        };
+        let two = vec![
+            stage(&["a-tool", "b"], Some(&["build/gen/a", "build/gen/b.inc"])),
+            stage(&["c"], None),
+        ];
+        for (name, expected) in [
+            ("root", Vec::new()),
+            ("root.two", two.clone()),
+            ("root.same", two.clone()),
+            ("root.other", vec![stage(&["d"], None)]),
+            ("root.none", Vec::new()),
+            ("root.unowned", two),
+        ] {
+            assert_eq!(target(&targets, name).generated_stages, expected, "{name}");
+        }
+    }
+
+    /// WP-586 §1: each rule of `generated_stages`, when the registry is loaded.
+    #[test]
+    fn the_lint_refuses_bad_generated_stages() {
+        for (stages, message) in [
+            ("\"tool\"", "must be an array of"),
+            ("[\"tool\"]", "must be an array of"),
+            ("[{ build = \"tool\" }]", "`build` must be an array of strings"),
+            ("[{ files = [\"build/g/a\"] }]", "a stage without `build`"),
+            ("[{ build = [\"t\"], goals = [\"t\"] }]", "unknown key `goals`"),
+            ("[{ build = [\"t\"], build = [\"u\"] }]", "key `build` appears twice"),
+            ("[{ build = [] }]", "stage 1 has an empty `build`"),
+            ("[{ build = [\"-j8\"] }]", "stage 1: `-j8` is no name of a make goal"),
+            ("[{ build = [\"X=1\"] }]", "stage 1: `X=1` is no name of a make goal"),
+            ("[{ build = [\"t\"], files = [] }]", "stage 1 has an empty `files`"),
+            (
+                "[{ build = [\"t\"] }, { build = [\"u\"] }]",
+                "stage 1 has no `files`, which only the",
+            ),
+            (
+                "[{ build = [\"t\"], files = [\"build/h/a\"] }]",
+                "stage 1: `build/h/a` is no plain path under `generated`",
+            ),
+            (
+                "[{ build = [\"t\"], files = [\"build/g/../g/a\"] }]",
+                "is no plain path under `generated`",
+            ),
+            (
+                "[{ build = [\"t\"], files = [\"build/g/a\"] }, \
+                  { build = [\"u\"], files = [\"build/g\"] }]",
+                "stage 2: `build/g` and `build/g/a`: one covers the other",
+            ),
+        ] {
+            let text = registry(&format!(
+                "[root.t]\nbase = \"root\"\ntier = \"nightly\"\nstate = \"planned\"\n\
+                 generated = [\"build/g\"]\ngenerated_stages = {stages}\n"
+            ));
+            let found = problems(&text);
+            assert!(found.iter().any(|p| p.contains(message)), "{stages}: {found:?}");
         }
     }
 

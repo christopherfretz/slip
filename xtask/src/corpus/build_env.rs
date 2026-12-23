@@ -80,14 +80,6 @@ impl BuildEnv {
         Ok(Self { vars })
     }
 
-    /// The environment with `edits` in clang's `CCC_OVERRIDE_OPTIONS`: every
-    /// clang driver started with it edits its own command line so. The leading
-    /// `#` keeps clang from printing the edits.
-    pub(crate) fn overriding_clang(mut self, edits: &str) -> Self {
-        self.vars.insert("CCC_OVERRIDE_OPTIONS".into(), format!("# {edits}").into());
-        self
-    }
-
     pub fn command(&self, program: &Path) -> Command {
         let mut command = Command::new(program);
         command.env_clear().envs(self.vars());

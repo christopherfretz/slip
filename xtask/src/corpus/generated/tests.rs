@@ -454,34 +454,6 @@ fn a_symbolic_link_does_not_enter_the_list() {
     assert_parts(&tree.take(&LISTS).unwrap_err(), &["corpus directory", "through a symbolic"]);
 }
 
-/// WP-586 §2: the build's overlay has a file's own path only. A unit that
-/// reaches an owned file by a link would be built with the regenerated file.
-#[test]
-fn an_owned_file_reached_through_a_link_is_an_error() {
-    let place = |tree: &Tree, spelled: &str, name: &str| {
-        let (path, name) = (tree.path(spelled), tree.path(name));
-        tree.edit(|s| {
-            let inputs = s.inputs.as_ref().unwrap();
-            let at = inputs.iter().position(|f| f.path == name.as_os_str().as_bytes()).unwrap();
-            let path = path.into_os_string().into_encoded_bytes();
-            let places = &mut s.found.as_mut().unwrap().places;
-            places.push(FoundPlace { path, input: at as u64 });
-            places.sort_by(|a, b| a.path.cmp(&b.path));
-        });
-    };
-    for spelled in ["build/include/alias/a.inc", "src/lib/link.inc"] {
-        let tree = Tree::with_unit();
-        place(&tree, spelled, OWNED);
-        tree.refused(None, &[OWNED, UNIT, "through a link"]);
-    }
-    // Clang takes `..` out of the text before it looks in the overlay.
-    let tree = Tree::with_unit();
-    place(&tree, "build/lib/../include/gen/a.inc", OWNED);
-    // The build regenerates a read-only file: any way to it is right.
-    place(&tree, "build/include/alias/config.h", READONLY);
-    tree.run(None).unwrap();
-}
-
 /// WP-586 §2: an absolute path in a frozen copy leads out of the migrated
 /// build, to the corpus's own files.
 #[test]
@@ -493,10 +465,9 @@ fn an_owned_file_that_names_the_corpus_directory_is_an_error() {
     tree.refused(None, &[&format!("{OWNED} names the corpus directory")]);
 }
 
-/// WP-586 §3: flags of the corpus's own row, which the build's would replace,
-/// and a program put before the compiler.
+/// WP-586 §3: a corpus row that puts a program before the compiler.
 #[test]
-fn a_corpus_row_with_its_own_compiler_flags_is_refused() {
+fn a_corpus_row_with_a_compiler_launcher_is_refused() {
     let tree = Tree::with_unit();
     let take = |configure: &[&str]| {
         let mut row = corpus("tiny");
@@ -504,18 +475,17 @@ fn a_corpus_row_with_its_own_compiler_flags_is_refused() {
         Owned::take(&row, &tree.layout, &strings(&LISTS), &[])
     };
     for bad in [
-        &["-DCMAKE_CXX_FLAGS=-DX"][..],
-        &["-DCMAKE_C_FLAGS:STRING=-O1"],
-        &["-GNinja", "-D", "CMAKE_ASM_FLAGS=-DX"],
-        &["-DCMAKE_CXX_FLAGS_INIT=-DX"],
-        &["-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"],
+        &["-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"][..],
+        &["-DCMAKE_C_COMPILER_LAUNCHER:STRING=ccache"],
+        &["-GNinja", "-D", "CMAKE_ASM_COMPILER_LAUNCHER=ccache"],
     ] {
         assert_parts(
             &take(bad).unwrap_err(),
             &["corpus `tiny` configures with", bad.last().unwrap()],
         );
     }
-    take(&["-DCMAKE_CXX_FLAGS_DEBUG=-g0", "-DLLVM_ENABLE_ZLIB=OFF", "CMAKE_C_FLAGS=x"]).unwrap();
+    take(&["-DCMAKE_CXX_FLAGS=-DX", "-DLLVM_ENABLE_ZLIB=OFF", "CMAKE_C_COMPILER_LAUNCHER=x"])
+        .unwrap();
 }
 
 /// WP-586 §1: without an entry nothing is looked at.
