@@ -601,10 +601,14 @@ fn what_counts(t: &mut String) {
          For other variables the front end's word is taken, and no compiler is asked. So a start\n\
          that only one compiler has can be missing: g++ runs `double d = 1.0 / 0.0;` and a\n\
          constexpr loop of more than 262144 turns, clang runs `double d = __builtin_sqrt(2.0);`.\n\
-         With GCC the count is known to be too low for one kind of code: a member of an ordinary\n\
-         class with its value in the class, as `struct S {{ F f = 1; }};`. GCC makes the variables of\n\
-         templates that this value needs also if no constructor of the class uses it, and starts\n\
-         them. This report does not see them.\n\
+         With GCC the count is known to be too low for two kinds of code, and this report does\n\
+         not see either:\n\
+         - a member of an ordinary class with its value in the class, as `struct S {{ F f = 1; }};`.\n\
+           GCC makes the variables of templates that this value needs also if no constructor of\n\
+           the class uses it, and starts them;\n\
+         - an array of objects that measure a string literal, as\n\
+           `const std::string_view names[] = {{\"a\", \"b\"}};`. g++ 13 and 14 fill it at start-up unless it\n\
+           is declared `constexpr` or `constinit`.\n\
          Functions with the attribute `constructor` or `destructor` count, except a member of a\n\
          class template that has it only on its definition outside the class."
     );

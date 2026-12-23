@@ -182,8 +182,9 @@ fn it_counts_the_units_that_the_rule_would_refuse() {
             "floating arithmetic whose result is not finite, as `1.0 / 0.0`",
             "NOT shown to be harmless",
             "names a constant that the file defines only after",
-            "With GCC the count is known to be too low for one kind of code",
+            "With GCC the count is known to be too low for two kinds of code",
             "as `struct S { F f = 1; };`",
+            "`const std::string_view names[] = {\"a\", \"b\"};`",
             "Functions with the attribute `constructor` or `destructor` count, except",
         ] {
             assert!(summary.contains(limit), "{summary}");
@@ -230,6 +231,13 @@ fn a_function_that_runs_by_itself_and_an_undeclared_constant_count() {
          struct F{ int* p; template<class T> F(T): p(&C<T>::m){} }; struct S{ F x=1; };\n"
         .to_owned();
     let used = format!("{unused}S s(){{ return {{}}; }}\n");
+    // Known to be too low with GCC: g++ 13 and 14 fill `t` at start-up,
+    // clang++ 19 does not. The same table counts for none if it is `constexpr`.
+    let table = "int f(); template<class T> struct C{ static int m; }; template<class T> int C<T>::m=f(); \
+         int* p(){ return &C<int>::m; } \
+         struct E{ int n; constexpr E(const char*): n(__builtin_is_constant_evaluated() ? 1 : 2){} }; \
+         extern const E t[]={\"a\", \"b\"};\n"
+        .to_owned();
     for standard in ["c++20", "c++23"] {
         let rows = [
             (&marked, [1, 0]),
@@ -239,6 +247,7 @@ fn a_function_that_runs_by_itself_and_an_undeclared_constant_count() {
             (&inside, [0, 0]),
             (&unused, [0, 0]),
             (&used, [1, 0]),
+            (&table, [0, 0]),
         ];
         for (text, by) in rows {
             let summary = Tree::new("rule", &[("g++", standard, text)]).count(&[]);
