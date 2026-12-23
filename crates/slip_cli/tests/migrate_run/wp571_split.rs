@@ -37,8 +37,7 @@ pub(super) fn migrate(
     migrate_at("c++20", tag, main, extra, policy, options, define)
 }
 
-/// Migrate `main` and `extra` (`define` is `-D` for every unit), then
-/// build a program from the sources and one from the published image.
+/// [`migrate_flags`] with `define` as `-D` for every unit.
 pub(super) fn migrate_at(
     standard: &str,
     tag: &str,
@@ -48,14 +47,28 @@ pub(super) fn migrate_at(
     options: &[&str],
     define: Option<&str>,
 ) -> Run {
+    let flags = [Some(format!("-std={standard}")), define.map(|text| format!("-D{text}"))];
+    let flags: Vec<_> = flags.iter().flatten().map(String::as_str).collect();
+    migrate_flags(&flags, tag, main, extra, policy, options)
+}
+
+/// Migrate `main` and `extra` (`flags` are those of every unit), then
+/// build a program from the sources and one from the published image.
+pub(super) fn migrate_flags(
+    flags: &[&str],
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    options: &[&str],
+) -> Run {
     let root = test_root(tag);
     let declared = root.join("declared.decl");
     let options: Vec<_> =
         options.iter().copied().chain(["--declared", declared.to_str().unwrap()]).collect();
     let summary = run_configured(&root, "5", main, policy, extra, &options, |db| {
         let raw = fs::read_to_string(db).unwrap();
-        let flag = define.map(|text| format!(", \"-D{text}\"")).unwrap_or_default();
-        let with = format!("\"-std={standard}\"{flag}");
+        let with = format!("\"{}\"", flags.join("\", \""));
         fs::write(db, raw.replace("\"-std=c++20\"", &with)).unwrap();
     });
     let src = root.join("src");
@@ -63,8 +76,7 @@ pub(super) fn migrate_at(
     let units: Vec<_> = units.filter(|p| Path::new(p).extension().unwrap() == "cpp").collect();
     let build = |vfs: Option<PathBuf>| {
         let mut clang = oracle::oracle().link();
-        clang.arg(format!("-std={standard}")).arg(format!("-I{}", src.display()));
-        clang.args(define.map(|text| format!("-D{text}")));
+        clang.args(flags).arg(format!("-I{}", src.display()));
         if let Some(vfs) = vfs {
             clang.arg("-ivfsoverlay").arg(vfs);
         }
