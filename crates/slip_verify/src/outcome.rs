@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::digests::{Group, Unit};
 use slip_model::keys::{Key, KeyKind};
+use slip_model::ownership::is_annotation;
 use slip_model::verdict::{
     ByOutcome, ClearedNomination, Finding, FindingKind, NotWaived, Waived, WaivedTemplate,
 };
@@ -532,13 +533,69 @@ fn facts_of<'a>(keys: &'a [KeyFacts], key: &Digest) -> Option<&'a KeyFacts> {
 /// cause the post-image's walk records for the key when it has the key
 /// indeterminate, else the pre-image's; `None` when neither walk has it
 /// (inputs that disagree). The first cause is the one the walk met first
-/// (`digest.md` §10 "Every cause is kept").
+/// (`digest.md` §10 "Every cause is kept"). In either image a cause that
+/// rejects the reader ([`not_written`]) goes before every other one, and of
+/// those an annotation ([`is_annotation`]) comes last: the report names what
+/// rejects.
 pub fn finding_cause<'a>(
     key: &Digest,
     pre: &'a [KeyFacts],
     post: &'a [KeyFacts],
 ) -> Option<&'a str> {
-    facts_of(post, key).or_else(|| facts_of(pre, key))?.causes.first().map(String::as_str)
+    let rank = |c: &&str| match (not_written(c), is_annotation(c)) {
+        (true, false) => 0,
+        (true, true) => 1,
+        (false, _) => 2,
+    };
+    let (post, pre) = (facts_of(post, key), facts_of(pre, key));
+    if post.is_some_and(|k| k.causes.is_empty()) {
+        return None;
+    }
+    let all = post.into_iter().chain(pre).flat_map(|k| &k.causes).map(String::as_str);
+    all.min_by_key(rank)
+}
+
+/// Whether `cause`, a cause of a unit as the walk prints it, says that the
+/// digest has no form for a part of the unit (`unsupported ...`): what the
+/// part names is in no digest, and no other unit speaks for it. The word
+/// decides, not the node: a cause goes when its part is written.
+pub fn not_written(cause: &str) -> bool {
+    cause.starts_with("unsupported ")
+}
+
+/// Whether the indeterminate finding `f` of the cause `cause` lacks a part
+/// that no digest has. One whose causes are annotations lacks none where the
+/// digests of both images are at hand ([`settle_annotated`]): they are
+/// compared instead.
+pub fn lacks_a_part(f: &Finding, cause: &str) -> bool {
+    not_written(cause) && !(is_annotation(cause) && f.pre.is_some() && f.post.is_some())
+}
+
+/// Gives each finding of a unit that is indeterminate in one image only, and
+/// there by annotations only, the digest of the other image's unit, and
+/// counts those that differ: their recorded part differs. Both digests are
+/// whole, so this is no answer from one image alone.
+pub fn settle_annotated(
+    findings: &mut [Finding],
+    complete: &[(Digest, Digest)],
+    pre: &[KeyFacts],
+    post: &[KeyFacts],
+) -> u64 {
+    let mut differ = 0;
+    for f in findings.iter_mut().filter(|f| f.kind == FindingKind::Indeterminate) {
+        let Some(key) = f.key else { continue };
+        let Ok(at) = complete.binary_search_by(|c| c.0.cmp(&key)) else { continue };
+        let facts = [pre, post].into_iter().filter_map(|keys| facts_of(keys, &key));
+        let causes: Vec<&String> = facts.flat_map(|k| &k.causes).collect();
+        // Every cause: another one says that the stream lacks something.
+        if causes.is_empty() || !causes.iter().all(|c| is_annotation(c)) {
+            continue;
+        }
+        let whole = complete[at].1;
+        let other = *f.pre.get_or_insert(whole) != *f.post.get_or_insert(whole);
+        differ += u64::from(other);
+    }
+    differ
 }
 
 /// The fixed words [`not_waived`] gives where no walk cause stands (§4

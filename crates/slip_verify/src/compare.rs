@@ -403,6 +403,10 @@ pub struct Comparison {
     /// digest among them that the other has not. The publication gate reads
     /// it; [`verdict`] does not.
     pub recorded_part_differs: u64,
+    /// The declared keys with one unit in each image, one indeterminate and
+    /// the other complete, ascending, each with the complete digest
+    /// ([`crate::outcome::settle_annotated`], WP-617).
+    pub complete_beside: Vec<(Digest, Digest)>,
 }
 
 /// First failed check of an attempt, read only after the decision.
@@ -1302,6 +1306,7 @@ pub fn compare_groups_full(
     // ascending: step 3 does not count them.
     let mut step4: Vec<Digest> = Vec::new();
     let mut recorded_part_differs = 0u64;
+    let mut complete_beside: Vec<(Digest, Digest)> = Vec::new();
 
     // §4 steps 1, 2, 2r and 4, over D.
     runs(
@@ -1316,6 +1321,11 @@ pub fn compare_groups_full(
             if pk.iter().chain(qk).any(|o| o.indeterminate) {
                 findings.push(indeterminate(FindingKind::Indeterminate, key, pk, qk));
                 recorded_part_differs += u64::from(recorded_differs(pk, qk));
+                if let ([p], [q]) = (pk, qk)
+                    && p.indeterminate != q.indeterminate
+                {
+                    complete_beside.push((key, if p.indeterminate { q } else { p }.digest));
+                }
                 return;
             }
             // Step 2, on the differences.
@@ -1526,6 +1536,7 @@ pub fn compare_groups_full(
         unproven,
         indeterminate_attempts,
         recorded_part_differs,
+        complete_beside,
     })
 }
 
@@ -1919,6 +1930,7 @@ pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: 
         unproven: _,
         indeterminate_attempts: _,
         recorded_part_differs: _,
+        complete_beside: _,
     } = comparison;
     let total = findings.len() as u64;
     let kind = if findings.is_empty() { VerdictKind::Verified } else { VerdictKind::Mismatch };
