@@ -70,3 +70,33 @@ fn zz_wp526_an_unwitnessed_pattern_is_verified_without_the_premise() {
     assert_eq!(listed.as_array().unwrap().len(), 1, "{patch}");
     assert_eq!(get_str(&report, "verdict"), Some("verified"), "{patch}");
 }
+
+/// §1.1 closes with "so the limit is about files that nobody names". Here the
+/// instantiation is in a branch of a.cpp, an owned file that the run reads.
+#[test]
+fn zz_wp526_an_uncompiled_branch_of_a_read_file_changes() {
+    let tag = "zz-wp526-branch";
+    let root = test_root(tag);
+    let pattern = PATTERN.replace(
+        "#define ONE",
+        "template <unsigned long N> int rep(const char (&)[N], long) { return int(N); }\n#define ONE",
+    );
+    let a = "#include \"t.h\"\nextern \"C\" int printf(const char *, ...);\n#ifndef EXT\n\
+             int a() { return 0; }\n#else\n\
+             int main() { printf(\"%d\\n\", P<long>().run()); }\n#endif\n";
+    let files = [("a.h", HEADER), ("t.h", pattern.as_str()), ("a.cpp", a)];
+    let (patch, report, _) = wp343_run_at(&root, tag, &files, &["a.cpp"], false, None);
+    let run = |vfs: bool| {
+        let exe = root.join(if vfs { "after" } else { "before" });
+        let mut link = oracle::oracle().link();
+        link.args(["-std=c++20", "-DEXT"]);
+        if vfs {
+            link.arg("-ivfsoverlay").arg(root.join("vfs.json"));
+        }
+        link.arg(root.join("src/a.cpp")).arg("-o").arg(&exe);
+        assert!(link.output().unwrap().status.success());
+        String::from_utf8(proc::built(&exe).output().unwrap().stdout).unwrap()
+    };
+    assert_eq!((run(false).as_str(), run(true).as_str()), ("24\n", "22\n"), "{patch}");
+    assert_eq!(get_str(&report, "verdict"), Some("verified"), "{patch}");
+}

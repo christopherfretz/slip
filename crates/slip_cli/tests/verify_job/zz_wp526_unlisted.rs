@@ -81,7 +81,7 @@ fn zz_wp526_lost_moves_that_the_list_does_not_have() {
     let stream = "struct O { O &operator<<(const char *) { return *this; } };\n";
     let free = "int rep(const char *, int v) { return v; }\n";
     let text = "struct V { const char *p; V(const char *s) : p(s) {} };\n\
-                template<class A> int rep(V, A v) { return int(v); }\n";
+                int rep(V, int v) { return v; }\n";
     let template = "template<class A> int rep(const char *, A v) { return int(v); }\n";
     let cases = [
         ("function-template", format!("{template}#define ONE(x) rep(#x, x)\ntemplate<class T> int f() {{ return ONE(T(legacy::v)); }}\nint u() {{ return f<int>(); }}\n")),
