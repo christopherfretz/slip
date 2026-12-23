@@ -3404,6 +3404,8 @@ mod wp557_using_shadow;
 mod wp580_using_enum;
 #[path = "migrate_run/wp630_flipped_value.rs"]
 mod wp630_flipped_value;
+#[path = "migrate_run/wp630_kept_root.rs"]
+mod wp630_kept_root;
 #[path = "migrate_run/wp630_kiln_pin.rs"]
 mod wp630_kiln_pin;
 #[path = "migrate_run/wp630_known_base.rs"]
