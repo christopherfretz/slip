@@ -28,8 +28,8 @@
 //! - the module [`written`]: a unit's names as written, from Kiln's
 //!   written-reference and declaration-extent tables (`spec/edits.md`
 //!   §9.7), whose types name Kiln's spans and declarations;
-//! - the module [`start_list`]: which variables a unit starts and in what
-//!   order, the last thing asked of a unit ([`parse_observer_then`]);
+//! - the module [`start_list`]: how the variables of a unit start,
+//!   the last thing asked of a unit ([`parse_observer_then`]);
 //! - the module [`openings`]: a namespace opening as Kiln's records tell
 //!   it (whether it is plain, written `inline`, macro names, where a paste
 //!   is admissible), failing closed where no record answers (WP-193

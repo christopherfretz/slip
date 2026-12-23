@@ -17,7 +17,7 @@ use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, TemplLinkKind};
 use slip_kiln::kiln::ast::static_init::{StaticDestruction, StaticInit};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::{Ast, DeclId};
-use slip_kiln::start_list::{StartList, StartPhase, VariableStart};
+use slip_kiln::start_list::{StartList, VariableStart};
 use slip_model::Digest;
 use slip_model::hash::tagged_digest;
 use slip_model::keys::RuleTable;
@@ -48,52 +48,6 @@ pub struct Variable {
     /// Its key as it is, and with the run's rule applied. A name in either
     /// namespace has the same second key. `None`: it has no key.
     keys: Option<[Digest; 2]>,
-    /// Its entry in the order of the start-up. `None`: the front end lists
-    /// none, as for each variable of a function.
-    place: Option<Place>,
-}
-
-/// An entry of the front end's order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Place {
-    phase: StartPhase,
-    if_used: bool,
-    /// Its position among all entries of the unit.
-    at: u64,
-}
-
-impl Place {
-    /// What it says besides the position.
-    fn mark(self) -> (StartPhase, bool) {
-        (self.phase, self.if_used)
-    }
-
-    fn encode(place: Option<Place>, e: &mut Encoder) {
-        let Some(place) = place else {
-            e.u8(0);
-            return;
-        };
-        match place.phase {
-            StartPhase::Prioritized(n) => e.u8(1).uv(u64::from(n)),
-            StartPhase::Unordered => e.u8(2),
-            StartPhase::Ordered => e.u8(3),
-            StartPhase::PerThread => e.u8(4),
-        };
-        e.bool(place.if_used).uv(place.at);
-    }
-
-    fn decode(d: &mut Decoder<'_>) -> Result<Option<Place>, Error> {
-        let bad = |d: &Decoder<'_>| Error::new(ErrorKind::Malformed, d.offset(), "start-up phase");
-        let phase = match d.u8()? {
-            0 => return Ok(None),
-            1 => StartPhase::Prioritized(u32::try_from(d.uv()?).map_err(|_| bad(d))?),
-            2 => StartPhase::Unordered,
-            3 => StartPhase::Ordered,
-            4 => StartPhase::PerThread,
-            _ => return Err(bad(d)),
-        };
-        Ok(Some(Place { phase, if_used: d.bool()?, at: d.uv()? }))
-    }
 }
 
 /// What one image of a unit starts.
@@ -116,9 +70,6 @@ pub enum Why {
     OrderSensitive,
     /// An instantiated variable starts in one image, and none in the other.
     OneImageOnly,
-    /// These start in both images, and the front end lists them in another
-    /// order or with another mark.
-    OrderChanged(Vec<String>),
     /// These are no longer constant. One that is outside a function may also
     /// have been absent from the pre-image.
     NoLongerConstant(Vec<String>),
@@ -151,7 +102,6 @@ impl StartUp {
                 for key in v.keys.iter().flatten() {
                     e.digest(key);
                 }
-                Place::encode(v.place, e);
             }
         }
     }
@@ -179,7 +129,6 @@ impl StartUp {
                         }
                     },
                     keys: if d.bool()? { Some([d.digest()?, d.digest()?]) } else { None },
-                    place: Place::decode(d)?,
                 });
             }
             Ok(out)
@@ -196,34 +145,8 @@ pub fn why(pre: &StartUp, post: &StartUp) -> Option<Why> {
     if pre.starts_instantiated() != post.starts_instantiated() {
         return Some(Why::OneImageOnly);
     }
-    let changed = order_changed(pre, post);
-    if !changed.is_empty() {
-        return Some(Why::OrderChanged(changed));
-    }
     let changed = no_longer_constant(pre, post);
     (!changed.is_empty()).then_some(Why::NoLongerConstant(changed))
-}
-
-/// The variables that start in both images, but not in the same place. The
-/// ones that one image lacks do not count: only their order among those of
-/// both images is compared.
-fn order_changed(pre: &StartUp, post: &StartUp) -> Vec<String> {
-    let mut both: Vec<(&Variable, &Variable)> = matched(&pre.starts, &post.starts)
-        .into_iter()
-        .filter_map(|(before, after)| Some((before?, after)))
-        .collect();
-    both.sort_by_key(|(_, after)| after.place.map(|p| p.at));
-    let mut last = None;
-    let mut changed: Vec<String> = Vec::new();
-    for (before, after) in both {
-        let at = before.place.map(|p| p.at);
-        if before.place.map(Place::mark) != after.place.map(Place::mark) || at < last {
-            changed.push(after.name.clone());
-        }
-        last = last.max(at);
-    }
-    changed.sort_unstable();
-    changed
 }
 
 /// The variables of `post` that run more to get their value than in `pre`.
@@ -271,16 +194,14 @@ fn matched<'a>(
 }
 
 /// The start-up of the unit `input`, from the facts that its parse recorded.
-/// They say nothing of an order, so the answer has none and [`why`] compares
-/// none. `rule` is the run's rename.
+/// `rule` is the run's rename.
 ///
 /// # Errors
 ///
 /// The parse did not record how its variables start
 /// (`slip_kiln::ParseOptions::start_up`): there is no answer.
 pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> {
-    let mut list = StartList::recorded(input.ast).map_err(|e| e.to_string())?;
-    list.order.clear();
+    let list = StartList::recorded(input.ast).map_err(|e| e.to_string())?;
     Table::of(input, rule).join(&list)
 }
 
@@ -385,8 +306,7 @@ impl Table {
     /// # Errors
     ///
     /// The list and the tree do not agree, so there is no answer: the list has
-    /// a declaration that the table does not know, two rows or two entries for
-    /// one variable, or an entry for one that cannot have any.
+    /// a declaration that the table does not know, or two rows for one variable.
     pub fn join(self, list: &StartList) -> Result<StartUp, String> {
         let entity = |d: DeclId| {
             self.by_decl.get(&d).copied().ok_or_else(|| {
@@ -402,31 +322,14 @@ impl Table {
                 return Err(format!("the start-up list has two rows for {}", name(i)));
             }
         }
-        let mut places: Vec<Option<Place>> = vec![None; self.entities.len()];
-        for (at, entry) in (0..).zip(&list.order) {
-            let Some(i) = entity(entry.decl)? else {
-                return Err("the start-up list starts the variable of a template".to_owned());
-            };
-            if self.entities[i].holds == Holds::Function {
-                return Err(format!("the start-up list starts {} of a function", name(i)));
-            }
-            let place = Place { phase: entry.phase, if_used: entry.if_used, at };
-            if places[i].replace(place).is_some() {
-                return Err(format!("the start-up list starts {} twice", name(i)));
-            }
-        }
         let mut out = StartUp::default();
-        for ((entity, fact), place) in self.entities.into_iter().zip(facts).zip(places) {
+        for (entity, fact) in self.entities.into_iter().zip(facts) {
             let (init, quiet) = fact.map_or((Init::Runs, false), read);
             let Entity { name, instantiated, keys, holds } = entity;
-            let variable = |init| Variable { name, instantiated, init, keys, place };
+            let variable = |init| Variable { name, instantiated, init, keys };
             match holds {
                 Holds::Function => out.locals.push(variable(init)),
-                // Whatever has an entry starts.
-                Holds::Unit { .. } if place.is_some() && init == Init::Constant && quiet => {
-                    out.starts.push(variable(Init::Runs));
-                }
-                Holds::Unit { counts, .. } if !counts && place.is_none() => {}
+                Holds::Unit { counts, .. } if !counts => {}
                 Holds::Unit { defined: false, .. } => out.starts.push(variable(Init::Runs)),
                 Holds::Unit { .. } if init == Init::Constant && quiet => {}
                 Holds::Unit { .. } => out.starts.push(variable(init)),

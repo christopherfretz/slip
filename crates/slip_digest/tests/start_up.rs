@@ -9,8 +9,7 @@ use slip_digest::map::{digest_unit, with_input};
 use slip_digest::start_up::{StartUp, Table, Why, start_up, why};
 use slip_digest::{Detail, Options, ReadOnly};
 use slip_kiln::kiln::ast::DeclId;
-use slip_kiln::kiln::ast::static_init::{StaticDestruction, StaticInit};
-use slip_kiln::start_list::{NoStartList, StartEntry, StartList, StartPhase, VariableStart};
+use slip_kiln::start_list::{NoStartList, StartList};
 use slip_kiln::{ParseOptions, parse_observer_then, parse_observer_with};
 use slip_model::keys::RuleTable;
 use slip_model::migrate::MigrateRule;
@@ -63,14 +62,9 @@ fn stored(read: &StartUp) -> StartUp {
     back
 }
 
-/// Parses `text` and reads its start-up, at one standard.
+/// Parses `text` and reads its start-up, at one standard. The way with a
+/// table and a list that comes after the unit gives the same answer.
 fn read_with(text: &str, standard: &str, facts: bool) -> Result<StartUp, String> {
-    Ok(read_both(text, standard, facts)?.0)
-}
-
-/// The start-up of `text` by the list that comes after the unit, and by the
-/// facts of the parse alone, which have no order.
-fn read_both(text: &str, standard: &str, facts: bool) -> Result<(StartUp, StartUp), String> {
     let (_dir, observer) = observer(text, "m.cpp", standard);
     let (options, rules) = (options(facts), rules());
     let (after, joined) = parse_observer_then(
@@ -88,9 +82,8 @@ fn read_both(text: &str, standard: &str, facts: bool) -> Result<(StartUp, StartU
     .unwrap();
     assert_eq!(shard.outcome.status, Status::Ok, "{}\n{text}", shard.outcome.message);
     assert_eq!(after.outcome.status, Status::Ok);
-    let read = read.unwrap();
-    assert_eq!(joined.as_ref().unwrap().is_ok(), read.is_ok());
-    Ok((stored(&joined.unwrap()?), stored(&read?)))
+    assert_eq!(joined.as_ref(), read.as_ref(), "{standard}\n{text}");
+    Ok(stored(&read.unwrap()?))
 }
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -110,12 +103,12 @@ fn starts(text: &str, instantiated: &[&str], ordinary: u64) {
 fn compare(pre: &str, post: Option<&str>, expected: Option<&Why>) {
     let post = post.map_or_else(|| pre.replace("legacy", "acme"), str::to_owned);
     for standard in STANDARDS {
-        let read = |text: &str| read_both(text, standard, true).unwrap();
-        let ((pre_list, pre_facts), (post_list, post_facts)) = (read(pre), read(&post));
-        let at = format!("{standard}\n{pre}\n=>\n{post}");
-        assert_eq!(why(&pre_list, &post_list).as_ref(), expected, "{at}");
-        let without_order = expected.filter(|w| !matches!(w, Why::OrderChanged(_)));
-        assert_eq!(why(&pre_facts, &post_facts).as_ref(), without_order, "{at}");
+        let read = |text: &str| read_with(text, standard, true).unwrap();
+        assert_eq!(
+            why(&read(pre), &read(&post)).as_ref(),
+            expected,
+            "{standard}\n{pre}\n=>\n{post}"
+        );
     }
 }
 
@@ -382,133 +375,48 @@ fn supplied(
     Ok(stored(&table.join(&list)?))
 }
 
-fn entry(decl: DeclId, phase: StartPhase) -> StartEntry {
-    StartEntry { decl, phase, if_used: false }
-}
-
 /// A list that does not fit the tree gives no answer, and never one with less
 /// in it.
 #[test]
 fn a_list_that_does_not_fit_the_unit_has_no_answer() {
-    const TEXT: &str = "int f(); template<class T> int v=f(); int a=f(); \
-         int u(){ static int s=f(); return s; }";
+    const TEXT: &str = "int f(); int a=f(); int u(){ return a; }";
     for standard in STANDARDS {
         let error = |edit: Edit<'_>| supplied(TEXT, standard, edit).unwrap_err();
         let unknown = "the start-up list names a declaration that is no variable of the unit";
-        assert_eq!(error(&|l, id| l.order[0].decl = id("u()")), unknown);
         assert_eq!(error(&|l, id| l.variables[0].decl = id("u()")), unknown);
         assert_eq!(
             error(&|l, _| l.variables.push(l.variables[0])),
             "the start-up list has two rows for a"
         );
-        assert_eq!(error(&|l, _| l.order.push(l.order[0])), "the start-up list starts a twice");
-        assert_eq!(
-            error(&|l, id| l.order.push(entry(id("v"), StartPhase::Ordered))),
-            "the start-up list starts the variable of a template"
-        );
-        let local = error(&|l, _| {
-            let of_u = l.variables.iter().find(|v| v.decl != l.order[0].decl).unwrap().decl;
-            l.order.push(entry(of_u, StartPhase::Ordered));
-        });
-        assert!(local.ends_with("::s of a function"), "{local}");
         assert!(supplied(TEXT, standard, |_, _| {}).is_ok());
     }
 }
 
-/// A variable without a row runs, and one that has an entry starts whatever
-/// its row says.
+/// A variable without a row runs.
 #[test]
-fn what_the_list_leaves_out_or_starts_counts_as_a_start() {
+fn what_the_list_leaves_out_counts_as_a_start() {
     const TEXT: &str = "int a=1; int b=2;";
     for standard in STANDARDS {
         let ordinary = |edit: Edit<'_>| supplied(TEXT, standard, edit).unwrap().ordinary();
         assert_eq!(ordinary(&|_, _| {}), 0);
         assert_eq!(ordinary(&|l, id| l.variables.retain(|v| v.decl != id("a"))), 1);
-        assert_eq!(ordinary(&|l, id| l.order.push(entry(id("a"), StartPhase::Ordered))), 1);
     }
 }
 
-/// A row and an entry may name any declaration of the variable.
+/// A row may name any declaration of the variable.
 #[test]
 fn any_declaration_of_a_variable_names_it() {
     const TEXT: &str = "int f(); extern int a; int a=f();";
     for standard in STANDARDS {
         let own = supplied(TEXT, standard, |_, _| {}).unwrap();
         let first = supplied(TEXT, standard, |l, id| {
-            assert_ne!(l.order[0].decl, id("a"));
+            assert_ne!(l.variables[0].decl, id("a"));
             l.variables[0].decl = id("a");
-            l.order[0].decl = id("a");
         });
         assert_eq!(first.unwrap(), own);
     }
     // Two definitions in the words of the standard, one variable.
     starts("struct S{ static constexpr int a=1; }; constexpr int S::a; int x=S::a;", &[], 0);
-}
-
-/// The order and the marks of the list are compared for what starts in both
-/// images. A variable that only one of them starts moves no other.
-#[test]
-fn another_order_or_mark_of_the_same_variables_is_a_finding() {
-    const PRE: &str = "int f(); namespace legacy{ int a=f(); int b=f(); int c=f(); }";
-    let post = PRE.replace("legacy", "acme");
-    let order =
-        |names: &[&str]| Some(Why::OrderChanged(names.iter().map(|&n| n.to_owned()).collect()));
-    for standard in STANDARDS {
-        let pre = supplied(PRE, standard, |_, _| {}).unwrap();
-        let after = |edit: Edit<'_>| why(&pre, &supplied(&post, standard, edit).unwrap());
-        assert_eq!(after(&|_, _| {}), None);
-        assert_eq!(after(&|l, _| l.order.swap(0, 1)), order(&["acme::a"]));
-        assert_eq!(after(&|l, _| l.order.rotate_right(1)), order(&["acme::a", "acme::b"]));
-        assert_eq!(
-            after(&|l, _| l.order[0].phase = StartPhase::Prioritized(200)),
-            order(&["acme::a"])
-        );
-        assert_eq!(after(&|l, _| l.order[1].if_used = true), order(&["acme::b"]));
-        // Without `b`, which is constant then, the others keep their order.
-        assert_eq!(
-            after(&|l, id| {
-                l.order.remove(1);
-                let b = l.variables.iter_mut().find(|v| v.decl == id("acme::b")).unwrap();
-                *b = VariableStart {
-                    decl: b.decl,
-                    init: StaticInit::Constant,
-                    destruction: Some(StaticDestruction::Trivial),
-                };
-            }),
-            None
-        );
-    }
-    // The priorities themselves, and the order of real parses.
-    for standard in STANDARDS {
-        let at = |n| {
-            supplied(PRE, standard, |l, _| l.order[0].phase = StartPhase::Prioritized(n)).unwrap()
-        };
-        let named = Some(Why::OrderChanged(vec!["legacy::a".to_owned()]));
-        assert_eq!(why(&at(200), &at(201)), named);
-        assert_eq!(why(&at(200), &at(200)), None);
-    }
-    compare(
-        PRE,
-        Some("int f(); namespace acme{ int b=f(); int a=f(); int c=f(); }"),
-        order(&["acme::a"]).as_ref(),
-    );
-}
-
-/// A finding that the accepted reasons name keeps its name.
-#[test]
-fn an_order_does_not_replace_an_earlier_reason() {
-    let pre = format!("{X}f(); int u(){{ return X<int>::m; }} int a=f(); int b=f();");
-    for standard in STANDARDS {
-        let read = |swap: bool| {
-            supplied(&pre, standard, |l, _| {
-                if swap {
-                    l.order.reverse();
-                }
-            })
-            .unwrap()
-        };
-        assert_eq!(why(&read(false), &read(true)), Some(Why::OrderSensitive));
-    }
 }
 
 /// What the front end refuses has no list, which is not an empty one. The
