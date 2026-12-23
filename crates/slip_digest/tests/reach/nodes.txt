@@ -3168,3 +3168,5 @@ read_elsewhere unit_already_indeterminate indeterminate/_/spelling-templated-var
 read_elsewhere unit_already_indeterminate indeterminate/_/spelling-templated-variable-template (B) main.cpp:10:49 CXXUnresolvedConstructExpr
 unaccounted unaccounted equal/_/friend-head-constraint-requires-fn (A) main.cpp:9:47 BinaryOperator
 unaccounted unaccounted equal/_/friend-head-constraint-requires-fn (B) main.cpp:9:47 BinaryOperator
+unaccounted unaccounted indeterminate/_/spelling-using-enum-splice (A) main.cpp:11:65 UnresolvedLookupExpr
+unaccounted unaccounted indeterminate/_/spelling-using-enum-splice (B) main.cpp:9:65 UnresolvedLookupExpr
