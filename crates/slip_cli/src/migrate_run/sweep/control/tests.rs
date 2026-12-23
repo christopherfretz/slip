@@ -308,6 +308,19 @@ fn answer(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named) {
     (reader, named)
 }
 
+/// An error can cause those after it, whatever ids their rows have.
+#[test]
+fn wp636_the_cause_of_a_stay_is_the_first_row_of_its_reader() {
+    let error = |text: &str| json_obj(vec![("message", Value::Str(text.into()))]);
+    for ids in [[[1; 32], [2; 32]], [[2; 32], [1; 32]]] {
+        let mut rows = compare::Rows::default();
+        for (row, text) in ids.into_iter().zip(["undeclared", "caused by it"]) {
+            rows.add(READER, Digest(row), "diagnostic", error(text));
+        }
+        assert_eq!(rows.cause(READER), "diagnostic: undeclared");
+    }
+}
+
 type Change = fn(&mut Case);
 
 /// One fact at a time, with every other in the reader's favour.
@@ -386,12 +399,44 @@ fn wp584_a_split_without_a_site_to_step_rejects_its_reader() {
     }
 }
 
+/// No edit can cure a reader if one cause leaves a unit without a digest in
+/// both images. A cause in one image only, or two different ones, can go away.
+#[test]
+fn wp636_a_reader_is_past_cure_for_the_same_cause_in_both_images() {
+    use slip_model::verdict::{Finding, FindingKind, Site as Mark, Where};
+    let finding = |kind, pre: &str, post: &str| Finding {
+        kind,
+        key: None,
+        file: Vec::new(),
+        pre: None,
+        post: None,
+        name: String::new(),
+        location: Some(Where {
+            pre: Mark { what: pre.into(), ..Mark::default() },
+            post: Mark { what: post.into(), ..Mark::default() },
+        }),
+    };
+    let (one, derived) = (FindingKind::Indeterminate, FindingKind::DerivedIndeterminate);
+    let changed = finding(FindingKind::Changed, "refers to f", "refers to f");
+    for (last, cause) in [
+        (finding(one, "a", "a"), Some("a")),
+        (finding(derived, "a", "a"), Some("a")),
+        (finding(one, "", "collision"), None),
+        (finding(derived, "a", "b"), None),
+        (finding(one, "", ""), None),
+    ] {
+        assert_eq!(compare::without_digest(&[changed.clone(), last]).as_deref(), cause);
+    }
+}
+
 fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
     let rows = BTreeMap::from([(READER.0, protocol::Readers::from([ENTITY.0]))]);
     Measured {
         frame: Frame::capture(p),
         failures: failures.iter().cloned().collect(),
         units: BTreeMap::new(),
+        around: BTreeMap::new(),
+        unverifiable: BTreeMap::new(),
         requests: requests.iter().map(|at| (at.clone(), rows.clone())).collect(),
         rows: compare::Rows::default(),
         verdict: publication::Verdict::default(),

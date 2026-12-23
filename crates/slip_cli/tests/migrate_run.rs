@@ -3425,6 +3425,9 @@ mod wp610_equal_texts;
 #[path = "migrate_run/wp636_mixed.rs"]
 mod wp636_mixed;
 
+#[path = "migrate_run/wp636_programs.rs"]
+mod wp636_programs;
+
 #[path = "migrate_run/wp636_stays.rs"]
 mod wp636_stays;
 

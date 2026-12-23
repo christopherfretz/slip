@@ -7,7 +7,7 @@
 //! the run refused are checked with Clang.
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
-use super::wp636_stays::stays;
+use super::wp636_stays::{Then, first_answer, stays};
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -643,13 +643,25 @@ fn wp584_a_class_that_moves_with_its_functions_is_published() {
 /// A STATED LIMIT, not wanted behaviour. Since C++20 the range forms of
 /// `<algorithm>` and `<iterator>` have substitutions that verify cannot
 /// account for. Every row is one of these, equal before and after. No other
-/// row stands in the way of this image (WP-619).
+/// row stands in the way of this image (WP-619). No edit is the cause, so all
+/// that the reader reads stays, and it is rejected again (WP-623).
 #[test]
 fn wp584_limit_a_substitution_in_the_standard_library_is_undecided() {
     let mut programs = all();
     programs.retain(|p| p.name == "print-conversion");
-    let ran = run("substitution", "c++23", &programs, false);
-    let rejected = ran.rejected("rejected");
+    let run = |rounds: u64, mark: &str| {
+        let tag = format!("substitution-{mark}");
+        run_within(&rounds.to_string(), &tag, "c++23", &programs, false)
+    };
+    let then = Then {
+        stop: "rejected",
+        stays: &["unaccounted substitution/unaccounted: all that u00.cpp reads: \
+            legacy::Arg00; legacy::operator<<(std::basic_ostream<char> &, const legacy::Arg00 &); \
+            legacy::right00()"],
+        value: 7,
+    };
+    let ran = first_answer("c++23", &then, |ran: &Ran| (&ran.root, &ran.summary), run);
+    let rejected = ran.rejected("budget_exhausted");
     assert_eq!(rejected.keys().collect::<Vec<_>>(), ["u00.cpp"]);
     for (reason, kind, file) in &rejected["u00.cpp"] {
         assert_eq!((*reason, *kind), ("unverified", "DerivedIndeterminate"), "{rejected:?}");

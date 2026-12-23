@@ -6,9 +6,11 @@ use super::built::{gcc, with_linker};
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at, migrate_within};
 use super::wp584_compilers::{code_at, published};
+use super::wp584_operators::write_image;
 use super::wp610_equal_texts::pinned;
 use super::*;
 use std::collections::BTreeSet;
+use std::process::Command;
 
 const STANDARDS: [&str; 2] = ["c++20", "c++23"];
 const JUDGED: &[&str] = &["--judged-control"];
@@ -29,6 +31,173 @@ pub(super) fn stays(summary: &Value) -> Vec<(Vec<&str>, &str, Vec<&str>)> {
         (units.iter().map(|u| get_str(u, "name").unwrap()).collect(), reason, mains.collect())
     });
     stays.collect()
+}
+
+/// How a run ends after its first image was rejected, in a pin.
+pub(super) struct Then<'a> {
+    pub(super) stop: &'a str,
+    /// The cause of each stay, the file it speaks of, and what stays.
+    pub(super) stays: &'a [&'a str],
+    /// What the program returns, from the sources and from the image.
+    pub(super) value: i32,
+}
+
+/// Each stay of a run in the words of [`Then`]. The printed text says the
+/// same, also if nothing is left to write.
+pub(super) fn causes(root: &Path, summary: &Value) -> Vec<String> {
+    let text = fs::read_to_string(root.join("stdout")).unwrap();
+    let said = |line: String| assert!(text.contains(&line), "no {line:?} in {text}");
+    let cause = |stay: &Value| {
+        let units = rows(stay, "units").iter();
+        let mut names: Vec<_> =
+            units.map(|u| (get_str(u, "name").unwrap(), get_str(u, "reason").unwrap())).collect();
+        names.sort_unstable();
+        let files = rows(stay, "files");
+        if files.is_empty() {
+            for (name, reason) in &names {
+                said(format!("stays {name}: {reason}\n"));
+            }
+            let units: Vec<_> = names.iter().map(|(name, why)| format!("{why}: {name}")).collect();
+            return units.join("; ");
+        }
+        let files: Vec<_> = files
+            .iter()
+            .map(|file| {
+                let of = |key| get_str(file, key).unwrap();
+                let (main, why, held) = (of("main"), of("why"), get_u64(file, "held").unwrap());
+                let all = match of("reason") {
+                    "file" => ["of ", ""],
+                    "unverifiable" => ["that ", " reads"],
+                    other => panic!("{other}"),
+                };
+                let [before, after] = all;
+                said(format!(
+                    "stays all {before}{main}{after}: {held} mover(s) held back, {why}\n"
+                ));
+                assert!(files.len() > 1 || held == names.len() as u64, "{stay:?}");
+                format!("{why}: all {before}{}{after}", main.rsplit_once('/').unwrap().1)
+            })
+            .collect();
+        let names: Vec<_> = names.into_iter().map(|(name, _)| name).collect();
+        format!("{}: {}", files.join("; "), names.join("; "))
+    };
+    rows(control(summary), "stays").iter().map(cause).collect()
+}
+
+/// Why each reader was rejected: its file, and the reason, the kind and the
+/// message of every row.
+fn rejection(unpublished: &Value) -> BTreeSet<[String; 4]> {
+    let mut all = BTreeSet::new();
+    for reader in rows(unpublished, "readers") {
+        let main = get_str(reader, "main").unwrap().rsplit_once('/').unwrap().1;
+        for row in rows(reader, "rows") {
+            let evidence = |key| get_field(row, "evidence").and_then(|e| get_str(e, key));
+            let texts = [Some(main), get_str(row, "reason"), evidence("kind"), evidence("message")];
+            all.insert(texts.map(|text| text.unwrap_or_default().to_owned()));
+        }
+    }
+    all
+}
+
+/// `run` takes a budget and a mark for its files, and `parts` gives the root
+/// and the summary. With enough judgments the run ends as `then` says. The run
+/// that is returned has only those of the first search, so it ends with that
+/// search's answer: `budget_exhausted`, and the same rejection.
+pub(super) fn first_answer<R>(
+    standard: &str,
+    then: &Then,
+    parts: fn(&R) -> (&Path, &Value),
+    run: impl Fn(u64, &str) -> R,
+) -> R {
+    let all = run(40, "stays");
+    let (root, summary) = parts(&all);
+    let stays = causes(root, summary);
+    assert_eq!(get_str(summary, "stop_reason"), Some(then.stop), "{stays:?}");
+    assert_eq!(stays, then.stays);
+    same_value(standard, root, summary, then.value);
+    let first = run(first_search(summary), "first");
+    let (_, last) = parts(&first);
+    assert_eq!(get_str(last, "stop_reason"), Some("budget_exhausted"));
+    let rejected = rejection(control(last).get("unpublished").unwrap());
+    let stay = &rows(control(summary), "stays")[0];
+    assert!(!rejected.is_empty());
+    assert_eq!(rejected, rejection(stay.get("unpublished").unwrap()));
+    first
+}
+
+/// For [`first_answer`].
+pub(super) fn parts(run: &Run) -> (&Path, &Value) {
+    (&run.root, &run.summary)
+}
+
+/// The program returns `value` from the sources and from the image, if one is
+/// published: with Clang, GCC 14, and GCC 13 where it is installed.
+pub(super) fn same_value(standard: &str, root: &Path, summary: &Value, value: i32) {
+    values(standard, root, summary, [value; 2]);
+}
+
+/// An error of GCC 13 and 14 for a source that Clang builds: a lambda as the
+/// argument of an explicit instantiation.
+const REFUSED_BY_GCC: [&str; 1] = ["definition provided for explicit instantiation"];
+
+/// The values from the sources and from the image. A source that GCC refuses
+/// is no reason to fail as long as nothing is published.
+pub(super) fn values(standard: &str, root: &Path, summary: &Value, values: [i32; 2]) {
+    let src = root.join("src");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    let published = get_str(summary, "stop_reason") == Some("refusal_free");
+    assert_eq!(patch.is_empty(), !published, "{patch}");
+    let mut dirs = vec![(src.clone(), values[0])];
+    if published {
+        let image = write_image(root, get_str(summary, "overlay").unwrap());
+        for entry in fs::read_dir(&src).unwrap() {
+            let path = entry.unwrap().path();
+            let to = image.join(path.file_name().unwrap());
+            if path.is_file() && !to.exists() {
+                fs::copy(&path, to).unwrap();
+            }
+        }
+        dirs.push((image, values[1]));
+    }
+    for (dir, value) in dirs {
+        let files = fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path());
+        let units: Vec<_> = files.filter(|p| p.extension().is_some_and(|e| e == "cpp")).collect();
+        for mut compiler in [oracle::oracle().link()].into_iter().chain(gccs()) {
+            compiler.args([&format!("-std={standard}"), "-w", "-I"]).arg(&src).args(&units);
+            let out = compiler.arg("-o").arg(root.join("prog")).output().unwrap();
+            let said = String::from_utf8_lossy(&out.stderr);
+            if !published && REFUSED_BY_GCC.iter().any(|error| said.contains(error)) {
+                let gcc = compiler.get_program() != oracle::oracle().link().get_program();
+                assert!(gcc && !out.status.success(), "{compiler:?}: {said}");
+                continue;
+            }
+            assert!(
+                out.status.success(),
+                "{compiler:?}: {said}
+{patch}"
+            );
+            let code = proc::program(root.join("prog")).status().unwrap().code();
+            assert_eq!(code, Some(value), "{compiler:?}: {patch}");
+        }
+    }
+}
+
+/// Each GCC that is there refuses the sources, with one of the errors above.
+pub(super) fn refused_by_gcc(standard: &str, root: &Path) {
+    let src = root.join("src");
+    for mut compiler in gccs() {
+        compiler.args([&format!("-std={standard}"), "-w", "-fsyntax-only", "-I"]).arg(&src);
+        let out = compiler.arg(src.join("m.cpp")).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{compiler:?}");
+        assert!(REFUSED_BY_GCC.iter().any(|error| said.contains(error)), "{compiler:?}: {said}");
+    }
+}
+
+/// GCC 14, and GCC 13 where it is installed.
+fn gccs() -> impl Iterator<Item = Command> {
+    let gcc = [gcc("the value of a run in which a unit stays"), oracle::find_subject(&["g++-13"])];
+    gcc.into_iter().flatten().map(|gcc| with_linker(&gcc))
 }
 
 /// What the search before the first stay spent. A run with this budget ends
@@ -61,7 +230,14 @@ fn is_refused(run: &Run, tag: &str, kept: &[&[&str]], reason: &str, file: &[&str
     let last = rows(control(&run.summary), "stays").last().unwrap();
     let [whole] = rows(last, "files") else { panic!("{tag}: {last:?}") };
     assert!(get_str(whole, "main").unwrap().ends_with("/m.cpp"), "{tag}: {whole:?}");
-    assert_eq!(get_u64(whole, "held"), Some(file.len() as u64), "{tag}: {whole:?}");
+    let held = file.len();
+    assert_eq!(get_u64(whole, "held"), Some(held as u64), "{tag}: {whole:?}");
+    // The printed text says it too, also if the run has nothing left to write.
+    let [main, why] = ["main", "why"].map(|key| get_str(whole, key).unwrap());
+    assert!(why.starts_with(&format!("{reason}: ")), "{tag}: {why}");
+    let line = format!("stays all of {main}: {held} mover(s) held back, {why}\n");
+    let text = fs::read_to_string(run.root.join("stdout")).unwrap();
+    assert!(text.contains(&line), "{tag}: {text}");
     let [reader] = rows(last.get("unpublished").unwrap(), "readers") else {
         panic!("{tag}: {last:?}")
     };

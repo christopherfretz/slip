@@ -80,7 +80,7 @@ pub(super) fn migrate_flags(
     migrate_limited("5", flags, tag, main, extra, policy, options)
 }
 
-fn migrate_limited(
+pub(super) fn migrate_limited(
     judge_rounds: &str,
     flags: &[&str],
     tag: &str,

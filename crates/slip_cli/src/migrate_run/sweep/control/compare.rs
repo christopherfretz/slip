@@ -41,13 +41,24 @@ fn reasons(o: &MigrationVerdict) -> String {
 
 /// The rejection rows, by reader and row identity.
 #[derive(Default)]
-pub(super) struct Rows(BTreeMap<(protocol::Digest, protocol::Digest), (&'static str, Value)>);
+pub(super) struct Rows {
+    /// By reader and row: the reason and its evidence.
+    all: BTreeMap<(protocol::Digest, protocol::Digest), (&'static str, Value)>,
+    /// The row that a reader got first. The order of the ids says nothing.
+    first: BTreeMap<protocol::Digest, protocol::Digest>,
+}
 
 impl Rows {
-    /// What rejected this reader first, in one line.
+    pub fn add(&mut self, id: Digest, row: Digest, reason: &'static str, detail: Value) {
+        self.first.entry(id.0).or_insert(row.0);
+        self.all.insert((id.0, row.0), (reason, detail));
+    }
+
+    /// What rejected this reader first, in one line. An error comes before
+    /// those that it may have caused.
     pub fn cause(&self, id: Digest) -> String {
-        let mut own = self.0.iter().filter(|((reader, _), _)| *reader == id.0);
-        let Some((_, (reason, detail))) = own.next() else { return String::new() };
+        let first = self.first.get(&id.0).and_then(|row| self.all.get(&(id.0, *row)));
+        let Some((reason, detail)) = first else { return String::new() };
         let text = |key| detail.get(key).and_then(Value::as_str);
         match text("message").or_else(|| text("kind")).or_else(|| detail.as_str()) {
             Some(text) => format!("{reason}: {text}"),
@@ -60,7 +71,7 @@ impl Rows {
 impl Rows {
     /// Each row's identity and reason, for the only reader.
     pub fn reasons(self) -> Vec<(protocol::Digest, &'static str)> {
-        self.0.into_iter().map(|((_, row), (reason, _))| (row, reason)).collect()
+        self.all.into_iter().map(|((_, row), (reason, _))| (row, reason)).collect()
     }
 }
 
@@ -70,7 +81,7 @@ pub(super) fn main_of(tracks: &[UnitTrack], id: Digest) -> Value {
 }
 
 /// The cause for which a unit has no digest in either image.
-fn without_digest(findings: &[Finding]) -> Option<String> {
+pub(super) fn without_digest(findings: &[Finding]) -> Option<String> {
     let kinds = [FindingKind::Indeterminate, FindingKind::DerivedIndeterminate];
     let findings = findings.iter().filter(|f| kinds.contains(&f.kind));
     let mut causes = findings.filter_map(|f| f.location.as_ref()).map(|at| (&at.pre, &at.post));
@@ -146,7 +157,7 @@ impl Measured {
             }
         }
         let mut listed = BTreeMap::<_, Vec<Value>>::new();
-        for (key, (reason, detail)) in &self.rows.0 {
+        for (key, (reason, detail)) in &self.rows.all {
             listed.entry(key.0).or_default().push(json_obj(vec![
                 ("row", Value::Str(Digest(key.1).to_string())),
                 ("reason", Value::Str((*reason).into())),
@@ -361,7 +372,7 @@ impl Engine<'_, '_> {
                 if !targeted {
                     reader.untargeted.insert(key.0);
                 }
-                rows.0.insert((id.0, key.0), (reason, detail));
+                rows.add(id, key, reason, detail);
             };
             if verdict.rejected.contains_key(&id) {
                 let unit = evidence.diagnosed.get(&id);
@@ -394,7 +405,7 @@ impl Engine<'_, '_> {
             if !reader.accepted && reader.rows.is_empty() {
                 let why = reasons(o);
                 let row = rows::named(&why, Digest([0; 32]));
-                rows.0.insert((id.0, row.0), ("no_verdict", Value::Str(why)));
+                rows.add(id, row, "no_verdict", Value::Str(why));
                 reader.rows.insert(row.0);
                 reader.untargeted.insert(row.0);
             }
@@ -441,7 +452,7 @@ impl Engine<'_, '_> {
                 let key = if earlier == 0 { *row } else { rows::repeat(*row, earlier) };
                 reader.rows.insert(key.0);
                 reader.untargeted.insert(key.0);
-                rows.0.insert((id.0, key.0), ("unverified", detail.clone()));
+                rows.add(id, key, "unverified", detail.clone());
             }
             let listed = listed.into_iter().map(|(_, detail)| detail).collect();
             self.stopped.insert(id, (why, listed));

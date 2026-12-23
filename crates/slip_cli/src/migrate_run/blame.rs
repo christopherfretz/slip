@@ -487,7 +487,7 @@ impl<'a> Index<'a> {
                     }
                     let offset = before(self.image, path, s.lo.into());
                     let units = self.survey.enclosing(path, offset, self.movers);
-                    (!units.is_empty()).then(|| ((path, offset), units))
+                    (!units.is_empty()).then_some(((path, offset), units))
                 })
             });
             found.extend(hit);
@@ -947,6 +947,18 @@ mod tests {
 
     fn content(bytes: &[u8]) -> Content {
         Content { size: bytes.len() as u64, content: content_digest(bytes) }
+    }
+
+    /// Each offset of the image `+aaa b cc d` in the text `a b c d`.
+    #[test]
+    fn wp636_an_offset_in_the_image_has_its_offset_before_the_edits() {
+        let (_, image, ..) = fixture();
+        for (post, pre) in
+            [(0, 0), (1, 0), (3, 0), (4, 1), (5, 2), (6, 3), (7, 4), (8, 4), (9, 5), (13, 9)]
+        {
+            assert_eq!(before(&image, PATH, post), pre, "{post}");
+        }
+        assert_eq!(before(&image, b"/src/other.h", 7), 7);
     }
 
     fn fixture() -> (Survey, Overlay, Ladders, BTreeSet<Digest>) {

@@ -88,6 +88,13 @@ impl Projection {
         Some(round)
     }
 
+    /// The report of the units that stayed, and of those that could not.
+    pub(super) fn stayed(&mut self) -> impl Iterator<Item = (String, Value)> + use<> {
+        let stays = Value::Array(std::mem::take(&mut self.trace.stays));
+        let refused = self.trace.refused_stay.take().map(|stay| ("refused_stay".into(), stay));
+        [("stays".into(), stays)].into_iter().chain(refused)
+    }
+
     /// No unit is named, so every mover of the rejected reader's own file
     /// stays. If no edit can cure the reader, only its unchanged input can
     /// excuse it: then every mover of each file that it reads stays at once.

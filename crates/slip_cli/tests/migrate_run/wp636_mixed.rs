@@ -2,10 +2,11 @@
 //! verification can accept: the digest of its own function or of the library
 //! that it includes is indeterminate, before the edits as after them.
 //!
-//! WAITS FOR WP-623. Today that one unit keeps the whole run from publishing,
-//! also if none of its files is edited. Wanted: the C++23 units are published,
-//! and every mover of the files that the C++26 unit reads stays, listed with
-//! the cause. That needs a rule for a reader whose input did not change.
+//! WAITS FOR WP-623. Every mover of the files that the C++26 unit reads stays,
+//! and the run lists the unit with the cause and the number of its movers. The
+//! unit then reads what it read before, and still it keeps the whole run from
+//! publishing. Wanted: the C++23 units are published. That needs a rule for a
+//! reader whose input did not change.
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::{report, rows};
 use super::*;
@@ -20,11 +21,11 @@ const SHARED: &str = "#pragma once\nnamespace legacy { inline int s() { return 5
 const REFLECT: &str = "#ifdef REFLECT\nstatic_assert(^^int == ^^int);\n#endif\n";
 
 /// The C++26 unit has only movers of its own, it uses one of the C++23 units,
-/// or it shares a header with one of them.
-const VARIANTS: [(&str, &str, &str); 3] = [
-    ("own", "", "7"),
-    ("uses", "#include \"a.h\"\n", "f() + 4"),
-    ("shared", "#include \"s.h\"\n", "s() + 2"),
+/// or it shares a header with one of them. Last, the movers in what it reads.
+const VARIANTS: [(&str, &str, &str, u64); 3] = [
+    ("own", "", "7", 1),
+    ("uses", "#include \"a.h\"\n", "f() + 4", 3),
+    ("shared", "#include \"s.h\"\n", "s() + 2", 2),
 ];
 
 struct Mixed {
@@ -35,7 +36,7 @@ struct Mixed {
 /// `before` and `inside` are what the C++26 unit has before its declarations
 /// and in its function. `arguments` are those of its compiler.
 fn mixed(tag: &str, variant: usize, before: &str, inside: &str, arguments: &[String]) -> Mixed {
-    let (name, include, value) = VARIANTS[variant];
+    let (name, include, value, _) = VARIANTS[variant];
     let root = test_root(&format!("wp636-mixed-{tag}-{name}"));
     let r = format!(
         "{before}{include}namespace legacy {{ inline int q() {{\n{inside}return {value}; }} }}
@@ -63,14 +64,23 @@ int r() {{ return legacy::q(); }}\n"
 }
 
 impl Mixed {
-    /// Nothing is published, no unit is named, and the C++26 unit is why.
-    /// Gives the findings of that reader.
-    fn waits(&self) -> &[Value] {
+    /// Nothing is published, and the C++26 unit is why, before and after all
+    /// that it reads stays. Gives the findings of that reader.
+    fn waits(&self, variant: usize) -> &[Value] {
         let control = report(&self.summary).get("judged_control").unwrap();
         assert_eq!(get_str(&self.summary, "stop_reason"), Some("rejected"), "{:?}", self.summary);
         assert_eq!(get_str(control, "forward_stop"), Some("nothing_to_propose"));
         assert_eq!(get_u64(control, "judgments"), Some(1));
-        assert_eq!(rows(control, "stays"), []);
+        let [stay] = rows(control, "stays") else { panic!("{control:?}") };
+        let held = VARIANTS[variant].3;
+        assert_eq!(rows(stay, "units").len() as u64, held, "{stay:?}");
+        let [file] = rows(stay, "files") else { panic!("{stay:?}") };
+        let [main, reason, why] = ["main", "reason", "why"].map(|k| get_str(file, k).unwrap());
+        assert!(main.ends_with("/r.cpp") && reason == "unverifiable", "{file:?}");
+        assert_eq!(get_u64(file, "held"), Some(held));
+        let line = format!("stays all that {main} reads: {held} mover(s) held back, {why}\n");
+        let text = fs::read_to_string(self.root.join("stdout")).unwrap();
+        assert!(text.contains(&line), "{text}");
         let patch = fs::read_to_string(self.root.join("final.patch")).unwrap_or_default();
         assert!(patch.is_empty(), "{patch}");
         let [reader] = rows(control.get("unpublished").unwrap(), "readers") else {
@@ -105,7 +115,7 @@ fn wp636_waits_for_wp623_a_reflecting_unit_keeps_the_others_from_publishing() {
     let arguments = [&*compiler, "-std=c++26", "-freflection", "-DREFLECT"].map(String::from);
     for variant in 0..VARIANTS.len() {
         let run = mixed("own-reflection", variant, "", REFLECT, &arguments);
-        let [row] = run.waits() else { panic!("{:?}", run.summary) };
+        let [row] = run.waits(variant) else { panic!("{:?}", run.summary) };
         let evidence = row.get("evidence").unwrap();
         assert_eq!(get_str(evidence, "kind"), Some("Indeterminate"));
         for image in ["pre", "post"] {
@@ -140,7 +150,7 @@ fn wp636_waits_for_wp623_a_unit_with_meta_keeps_the_others_from_publishing() {
     }
     for variant in 0..VARIANTS.len() {
         let run = mixed("meta", variant, "#include <meta>\n", "", &arguments);
-        for row in run.waits() {
+        for row in run.waits(variant) {
             let evidence = row.get("evidence").unwrap();
             assert!(get_str(evidence, "kind").unwrap().ends_with("Indeterminate"), "{evidence:?}");
             let what = ["pre", "post"].map(|i| get_str(evidence.get(i).unwrap(), "what").unwrap());

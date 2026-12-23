@@ -2,6 +2,7 @@
 //! declaration that holds the enumerators it introduces, as a using-declaration
 //! holds its names. A name found through it is respelled, and no pin names one
 //! of its shadows, which no members fact records as a unit.
+use super::wp636_stays::stays;
 use super::*;
 
 /// The ordinary run, and the run whose sites are judged by ladders.
@@ -863,8 +864,9 @@ fn wp580_a_using_enum_does_not_stop_the_run() {
 /// rejects the image, and a kept name has no subject from which a repair could make
 /// `u` stay (`no_subject`), so nothing is published. This holds for each of the four
 /// forms. Before this rule the ladders published the `using enum` form with `u`
-/// staying: the name was refused there, and a refusal names its user. Control: a
-/// dependency that does not open `acme::ext`.
+/// staying: the name was refused there, and a refusal names its user. The judged
+/// control does let `u` stay (WP-636). Control: a dependency that does not open
+/// `acme::ext`.
 #[test]
 fn wp580_limit_a_kept_name_does_not_make_its_user_stay() {
     let opened = "namespace acme { namespace ext { inline int z() { return 9; } } }\n";
@@ -892,6 +894,18 @@ fn wp580_limit_a_kept_name_does_not_make_its_user_stay() {
             if mode == "ladders" {
                 assert_eq!(run.repairs(), ["no_subject"], "{tag}: {:?}", run.summary);
             }
+        }
+        for standard in ["c++20", "c++23"] {
+            let tag = format!("captured-{form}-judged-{standard}");
+            let judged = &["--judged-control"];
+            let run = ran_with(&tag, standard, judged, opened, &source, "legacy::u()", "");
+            assert_eq!(
+                (run.stop(), &*run.patch),
+                ("base_verified", ""),
+                "{tag}: {:?}",
+                run.summary
+            );
+            assert_eq!(stays(&run.summary), [(vec!["legacy::u()"], "diagnostic", vec!["a.cpp"])]);
         }
         let tag = format!("captured-{form}-control");
         let run = ran_with(&tag, "c++20", ladders.1, elsewhere, &source, "legacy::u()", "");

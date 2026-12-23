@@ -308,8 +308,7 @@ pub(super) fn run(
         }
     };
     if let Value::Object(fields) = &mut trace {
-        fields.push(("stays".into(), Value::Array(std::mem::take(&mut p.trace.stays))));
-        fields.extend(p.trace.refused_stay.take().map(|stay| ("refused_stay".into(), stay)));
+        fields.extend(p.stayed());
     }
     let gate = (gate, refutations);
     let mut pass =
