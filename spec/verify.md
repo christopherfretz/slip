@@ -2631,6 +2631,40 @@ the difference the unit is on both sides and differs
 (`crates/slip_digest/tests/differ/_/resolved-spec-observed-both-sides`,
 `resolved-spec-addr-deferred`, `resolved-spec-addr-deferred-dtor-member`).
 
+**Known wrong: a candidate that is tried and lost.** The destination of a
+move holds a candidate that a lookup now finds, tries and does not take.
+The call and its record are the same (the routes name the selection only,
+`digest.md` §2.5), and trying the candidate instantiated a class. Where
+what that leaves behind shows in no compared unit, verify accepts the
+image, and all three modes of `slip migrate` publish it, with a changed
+value (`slip_cli` `migrate_run::lost_candidate`, C++17 to C++23):
+
+- **The definition of an entity both images declare, in one image only
+  (WP-696).** The argument above covers a unit that nothing in common
+  refers to. A friend defined in the instantiated class can define a
+  function that both images declare and refer to: the references are
+  equal, the definition is a one-sided derived unit, and it has no mark,
+  because it is emitted for the reference. Seen by the address of a weak
+  function, and by `__builtin_constant_p` of a constexpr function in a
+  function template or in an inline function (Clang only).
+- **The same instantiations in another order (WP-695).** No unit is
+  one-sided. Seen by the order of constants in a linker section, of
+  `constructor` member functions (Clang only), and of the addresses of
+  inline variables (GCC only).
+- **An instantiation only the production compiler makes (WP-695).** The
+  candidate's return type names the class and does not depend on the
+  template's parameters. The front end, as Clang, instantiates the class
+  where the candidate is declared, in both images; GCC instantiates it
+  when the candidate is tried. No unit differs, so every observer can
+  show it and is accepted: the forms above, a constant of
+  `__builtin_constant_p`, a default template argument or a constraint
+  that needs the definition, a deduced return type, the size of an array,
+  a partial specialisation declared later (GCC then rejects the image), a
+  `used` or a data weak symbol, a `constructor` function, the number of
+  entries of a section, and one variable with an initialiser that runs at
+  start-up. With a candidate that needs the class for a parameter these
+  forms are refused, as they are compared or marked.
+
 This argument assumes the front end's demand is a function of the program.
 The demand-independence test of `digest.md` §14 is what checks it.
 

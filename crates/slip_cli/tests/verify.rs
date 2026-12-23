@@ -24,6 +24,8 @@ mod proc;
 #[path = "verify/wp483_environment.rs"]
 mod wp483_environment;
 
+#[path = "verify/associated_namespace_view.rs"]
+mod associated_namespace_view;
 #[path = "verify/visit_built_root.rs"]
 mod visit_built_root;
 #[path = "verify/wp268_attributes.rs"]

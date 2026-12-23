@@ -422,10 +422,11 @@ impl Walk<'_> {
     /// (`spec/digest.md` §3.4, addenda A1 and 2). With one view key (or
     /// under no namespace rule) the reference is `write_ref`'s. Else each
     /// found declaration gives the key of the part of `ns` that held it:
-    /// a member of `ns` or of its inline namespace set, its own view; one
-    /// reached through using-directives written there, the ownership of
-    /// those directives; anything else (a using-declaration in `ns`, whose
-    /// shadow Kiln does not keep) every view key, counted. Nothing found
+    /// a member of `ns` or of its inline namespace set, its own view (of a
+    /// found shadow, the using-declaration's); one reached through
+    /// using-directives written there, the ownership of those directives;
+    /// anything else (a using-declaration in `ns` whose shadow Kiln does
+    /// not keep in this found set) every view key, counted. Nothing found
     /// (an ill-formed name, [basic.lookup.qual]) takes every view key,
     /// counted. The keys sorted, duplicates removed: one is `Ref::unit`,
     /// two `Ref::views`.
@@ -506,6 +507,14 @@ impl Walk<'_> {
     /// already shadowed by clean directives in both views.
     fn route(&mut self, table: &Table, set: &[DeclId], f: DeclId) -> (Route, Option<Cause>) {
         let ast = self.ast;
+        // The found shadow names the using-declaration that put it there:
+        // that declaration is the member.
+        if let Some(u) = ast.shadow_using(f)
+            && self.enclosing_namespace(u).is_some_and(|c| set.contains(&c))
+        {
+            let (view, cause) = self.mapped_res(u);
+            return (Route::Views(vec![view]), cause);
+        }
         let e = self.entity(ast.strip_shadow(f));
         let Some(c) = self.enclosing_namespace(e) else { return (Route::Unknown, None) };
         if set.contains(&c) {

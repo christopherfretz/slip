@@ -55,7 +55,7 @@ fn migrated(tag: &str, standard: &str, dep: &str, main: &str, policy: &str) -> V
 }
 
 /// `slip verify` on a fresh parse of the sources and on the image as files.
-fn verified(at: &str, root: &Path, declared: &Path, image: &Path) {
+pub(super) fn verified(at: &str, root: &Path, declared: &Path, image: &Path) {
     let (src, post, store) = (root.join("src"), root.join("post"), root.join("verify-store"));
     fs::create_dir_all(post.join("dep")).unwrap();
     fs::copy(image, post.join("m.cpp")).unwrap();

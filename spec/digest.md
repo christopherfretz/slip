@@ -1125,7 +1125,28 @@ written one entry per mapped scope: two namespaces a rule maps to one key
 the split alone does not change the attempt. The routes still name each
 candidate lookup found and the namespace it was found in, so a candidate
 the moved half adds changes the attempt
-(`subst_partial_match` `attempt_adl`). Region entries use the ordinal, kind
+(`subst_partial_match` `attempt_adl`).
+
+**The namespaces of a row that found nothing to select.** A row with no
+entity and no found declaration, and not built-in, records a route for
+every candidate its lookup found. Its namespaces are written as
+`spec/verify.md` §2.1 rule 2 asks, from the declaration that leads to
+them. An associated namespace with two view keys is written in the own
+view of each class or enumeration that brings it (Kiln's bringers): one
+entry per view. The scope of a route, and an inline namespace it passes,
+is named to find the route's candidate (§3.4). So a read-only file that
+opens the destination changes nothing in such a row by itself, and a
+candidate it declares there is a route of its own.
+
+A row with a selection records the routes to that selection only. A
+candidate the destination adds and that is tried and not chosen is then in
+no field, though trying it can instantiate something the program can see.
+Such a row keeps its namespaces' own views, so it still differs when
+the destination holds something that does not move: a right image is
+refused with the wrong ones (`slip_cli` `verify::associated_namespace_view`). When Kiln
+records every candidate of such a row, it can be written like the others.
+
+Region entries use the ordinal, kind
 and parameter position from `subst_region`. An entry outside the region
 refuses with `substitution/attempt-entry`. A missing failure point or a
 failed-child index without a linked key refuses with `substitution/failure`.
@@ -1773,13 +1794,15 @@ the named namespace that holds it, by its **route**, in this order:
 
 1. a member of the named namespace or of its inline namespace set: its
    own view (`mapped(e)` for a non-namespace entity, `ns_own_view(e)`
-   for a namespace);
+   for a namespace); a shadow that Kiln records as found names its
+   using-declaration, and that declaration is the member;
 2. else, reached through using-directives written in the named
    namespace or its inline set, followed transitively as
    [namespace.qual] follows them: the view of each such directive
    (`mapped(d)`, decided per inclusion), both keys if both;
-3. else the route is not known (it came through a using-declaration,
-   whose shadow Kiln does not keep in a found set): every view key, and
+3. else the route is not known (it came through a using-declaration
+   whose shadow Kiln does not keep in this found set, as in the
+   qualifier of an unresolved name): every view key, and
    the counter `digest.ref.namespace_route_unknown` counts it. The
    shadow is never guessed by searching the namespace.
 
@@ -3312,7 +3335,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  4; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  10; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -3793,6 +3816,15 @@ that scheme.
 WP-475 changes the discriminator of a content-keyed unit with operands
 (§3.3). A class that writes the key of such a member also changes its
 digest. No baseline of scheme 4 is recorded, so WP-475 retains scheme 4.
+
+WP-690 moves `scheme` to **10** (5 to 9 are taken by changes made beside
+it, so that no two of them share a number). In a failed attempt's row that
+selected nothing, a namespace with two views is written from the
+declaration that leads to it (§2.5), and a found shadow names its
+using-declaration (§3.4). The digests of an image in which the
+destination of a move also holds something that does not move can change;
+the others do not. The number changes although no baseline is recorded: two builds with
+one number would compare digests written by two rules.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.

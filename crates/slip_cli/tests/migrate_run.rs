@@ -3415,8 +3415,12 @@ mod wp553_changed;
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 
+#[path = "migrate_run/associated_namespace.rs"]
+mod associated_namespace;
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
+#[path = "migrate_run/lost_candidate.rs"]
+mod lost_candidate;
 
 /// Pin attribution belongs to the fold, including one that published no writes.
 fn fold_census(summary: &Value) -> Option<&Value> {

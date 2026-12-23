@@ -1600,6 +1600,14 @@ relocate	wp217_n3/zz_verify#1	post	derived_indeterminate bindings in the satisfa
 relocate	wp217_n3/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<other::Z>	undeclared_local; unaccounted local/numbering; unaccounted substitution/unaccounted; unaccounted key/cycle
 relocate	wp232_v4_keyless_excluded/zz_everify#1	post	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<int>	undeclared_local; unaccounted local/numbering; unaccounted substitution/unaccounted; unaccounted key/cycle
 relocate	wp232_v4_keyless_excluded/zz_everify#1	pre	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<int>	undeclared_local; unaccounted local/numbering; unaccounted substitution/unaccounted; unaccounted key/cycle
+verify	wp053-associated-selected-c++20-0#1	post	derived_indeterminate bindings in the satisfaction of C<legacy::E>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+verify	wp053-associated-selected-c++20-0#1	pre	derived_indeterminate bindings in the satisfaction of C<legacy::E>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+verify	wp053-associated-selected-c++23-0#1	post	derived_indeterminate bindings in the satisfaction of C<legacy::E>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+verify	wp053-associated-selected-c++23-0#1	pre	derived_indeterminate bindings in the satisfaction of C<legacy::E>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+verify	wp053-associated-selected-stays-c++20-0#1	post	derived_indeterminate bindings in the satisfaction of C<legacy::E>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+verify	wp053-associated-selected-stays-c++20-0#1	pre	derived_indeterminate bindings in the satisfaction of C<legacy::E>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+verify	wp053-associated-selected-stays-c++23-0#1	post	derived_indeterminate bindings in the satisfaction of C<legacy::E>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+verify	wp053-associated-selected-stays-c++23-0#1	pre	derived_indeterminate bindings in the satisfaction of C<legacy::E>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
 verify	wp053-wp268-fr1-a04#1	pre	indeterminate legacy	unaccounted AttrNode/kind; unaccounted AttrNode/a; unaccounted AttrNode/b
 verify	wp053-wp268-fr2-kr23-uncalled-fn#1	post	indeterminate legacy::a()	unaccounted AttrNode/kind; unaccounted AttrNode/a
 verify	wp053-wp268-fr2-kr23-uncalled-fn#1	pre	indeterminate legacy::a()	unaccounted AttrNode/kind; unaccounted AttrNode/a
