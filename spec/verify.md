@@ -5333,14 +5333,15 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   lambda names, in the operand unit. Not compared are a declaration nothing
   is found through, a type found through it and an overload that was not
   picked. The observer's parse fixes the value, so an image that keeps it
-  behaves the same under that compiler; no program is known whose value
-  changes there. A compiler that ranks overloads or evaluates in another way
-  can give another value (g++ 14 and clang 19 differ on
-  `requires { k({}, x); }` where an explicit default constructor is one
-  candidate), as with every difference between compilers. The same lambda in
-  a case label, an `alignas`, a bit-field width, a static assertion, a
-  `noexcept`, a template argument, a `decltype`, a `sizeof`, a new
-  expression's bound or a variable's initialiser is compared.
+  behaves the same under that compiler. **Known wrong result:** another
+  compiler can rank the overloads another way, and an image that gives
+  another value there is then published: 7 before the move, and after it 7
+  under clang 19 but 50 under g++ 14 (C++17, C++20 and C++23), where the
+  lambda asks whether `k({}, 0)` is a valid call and an explicit default
+  constructor is one candidate. The same lambda in a case label, an
+  `alignas`, a bit-field width, a static assertion, a `noexcept`, a template
+  argument, a `decltype`, a `sizeof`, a new expression's bound or a variable's
+  initialiser is compared.
   (`known_limit_a_block_scope_name_in_a_constant_array_bound_is_not_compared`.)
 
 - **A function that is indeterminate for another reason** (WP-602), such as
