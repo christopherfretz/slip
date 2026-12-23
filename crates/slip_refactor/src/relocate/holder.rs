@@ -209,14 +209,46 @@ pub(super) fn lexical_writer_of(
     }
 }
 
-/// Namespace-scope unit of the canonical writer of written reference `id`.
+/// The unit whose text writes reference `id` ([`text_unit`] of its canonical
+/// writer).
 pub(super) fn writer_unit_of(
     ast: &Ast,
     keys: &Keys<'_>,
     id: WrittenRefId,
     cache: &mut HolderCache,
 ) -> Option<DeclId> {
-    lexical_writer_of(ast, id, cache).map(|h| namespace_scope_unit(ast, keys, h))
+    lexical_writer_of(ast, id, cache).and_then(|h| text_unit(ast, keys, cache, h))
+}
+
+/// The unit whose text holds declaration `d`, or `None` when Slip knows no unit
+/// that holds the text ([`unit_holding`]; WP-569): none does, or Kiln's
+/// `closure_owner` names the namespace for a lambda that one holds. The requalifier's pins and bringer holders name
+/// units through this: a closure type can have a key, but no members fact
+/// records it (`spec/migrate.md` §2.2, kind 3).
+pub(super) fn text_unit(
+    ast: &Ast,
+    keys: &Keys<'_>,
+    cache: &mut HolderCache,
+    d: DeclId,
+) -> Option<DeclId> {
+    match unit_holding(ast, keys, cache, d) {
+        Holder::Unit(u) => Some(u),
+        Holder::Text | Holder::Outside => None,
+    }
+}
+
+/// The unit a tie or an ownership entry names for declaration `d` (WP-569): the one
+/// whose text holds it ([`text_unit`]). When Slip knows no unit that holds the text (a
+/// lambda in a `static_assert`, or one Kiln gives to the namespace), the closure itself:
+/// it has no key, so a tie to it keeps the other end where it is
+/// (`FriendTies::by_keyless_unit`) and an ownership entry names no unit.
+pub(super) fn unit_or_closure(
+    ast: &Ast,
+    keys: &Keys<'_>,
+    cache: &mut HolderCache,
+    d: DeclId,
+) -> DeclId {
+    text_unit(ast, keys, cache, d).unwrap_or_else(|| namespace_scope_unit(ast, keys, d))
 }
 
 /// Maps a single raw holder (from `enclosing`, `holders`, or `TokenLess`) to a
@@ -416,6 +448,7 @@ pub(super) fn is_friend_declarator(ast: &Ast, r: &WrittenRef) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{FileCache, unit_key};
     use super::*;
     use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 
@@ -1043,6 +1076,227 @@ template <int N = [] { return 1; }()> struct TP {};
                 );
             }
             assert_eq!(seen, [true; 3], "expected all three C++20 closure shapes to be exercised");
+        })
+        .unwrap();
+    }
+
+    /// WP-569 (`spec/landed/migrate/WP-569.md`): the unit each lambda's text is
+    /// in. A closure is never the answer. For the lambdas Kiln records as the
+    /// namespace's there is none, and no closure of theirs has a key to pin
+    /// either: a `static_assert`, which no unit holds, and an enumeration's
+    /// underlying type and an explicit instantiation's argument, which one does
+    /// (`wp569_lambdas_kiln_gives_to_the_namespace_though_a_unit_holds_them`).
+    #[test]
+    fn wp569_text_unit_is_never_a_closure() {
+        let source = "\
+namespace legacy {
+inline auto variable = [] { return 1; };
+inline auto nested = [] { return [] { return 1; }; };
+inline auto local = [] { struct Local {}; return Local(); };
+enum Enumerator { e = [] { return 1; }() };
+template <class T> concept Required = requires { [] { return T(); }(); };
+static_assert([] { return true; }());
+enum Underlying : decltype([] { return 1; }()) { u };
+template <int N> struct Q {};
+template struct Q<[] { return 1; }()>;
+}
+";
+        let expected = [
+            ("variable =", Some("legacy::variable")),
+            ("nested =", Some("legacy::nested")),
+            ("local =", Some("legacy::local")),
+            ("enum Enumerator", Some("legacy::Enumerator")),
+            ("concept Required", Some("legacy::Required")),
+            ("static_assert", None),
+            ("enum Underlying", None),
+            ("template struct Q", None),
+        ];
+        let snippet =
+            Snippet { files: &[("m.cpp", source)], main: "m.cpp", include: &[], std: "c++20" };
+        parse_with_tables(&snippet, &Extra::default(), |parsed| {
+            assert_eq!(parsed.errors, 0, "{}", parsed.diagnostics);
+            let (ast, sm) = (parsed.ast, parsed.sm);
+            let subject_path = |_| b"/src/m.cpp".to_vec();
+            let input =
+                slip_digest::Input { ast, sm, subject_path: &subject_path, inclusions: None };
+            let mut keys = Keys::new(&input);
+            let owned = slip_model::transform::Ownership {
+                owned: vec![b"/src".to_vec()],
+                readonly: vec![],
+                rebuilt: vec![],
+            };
+            let mut files = FileCache::new(&owned, &subject_path);
+            let mut cache = HolderCache::default();
+            let mut seen = [false; 8];
+            for d in ast.decls.ids() {
+                let is_local = ast.decls.get(d).kind() == DeclKind::CXXRecord
+                    && slip_digest::display_name(ast, d).ends_with("Local");
+                if ast.closure_lambda(d).is_none() && !is_local {
+                    continue;
+                }
+                let line = sm.line_col(ast.decls.get(d).loc()).unwrap().line as usize;
+                let text = source.lines().nth(line - 1).unwrap();
+                let slot = expected.iter().position(|(l, _)| text.contains(l)).unwrap();
+                seen[slot] = true;
+                let unit = text_unit(ast, &keys, &mut cache, d);
+                let name = unit.map(|u| slip_digest::display_name(ast, u));
+                assert_eq!(name.as_deref(), expected[slot].1, "{text}");
+                if let Some(u) = unit {
+                    assert_eq!(text_unit(ast, &keys, &mut cache, u), Some(u), "{text}");
+                } else {
+                    let closure = namespace_scope_unit(ast, &keys, d);
+                    assert_eq!(unit_key(ast, sm, &mut keys, &mut files, closure), None, "{text}");
+                }
+            }
+            assert_eq!(seen, [true; 8]);
+        })
+        .unwrap();
+    }
+
+    /// Forms where Kiln names the namespace for a lambda that a unit holds, and the unit
+    /// it records for a name written there: the forms tested, not every one there is.
+    /// `$` is the name and the lambda.
+    const NAMESPACE_OWNED: &[(&str, Option<&str>)] = &[
+        // An enumeration's underlying type and head.
+        ("enum E1 : Int<$>::type { e1 };", Some("E1")),
+        ("enum class E2 : Int<$>::type { e };", Some("E2")),
+        ("enum E3 : Int<$>::type;", Some("E3")),
+        ("enum class E4 : Int<$>::type;", Some("E4")),
+        ("enum class Outer::E : Int<$>::type { e };", Some("Outer")),
+        ("template <> enum class Of<int>::E : Int<$>::type { e };", Some("Of")),
+        ("enum __attribute__((aligned($))) E5 { e5 };", Some("E5")),
+        // A class head.
+        ("struct alignas($) A1 { int v; };", Some("A1")),
+        ("struct __attribute__((aligned($))) A2 { int v; };", Some("A2")),
+        ("struct [[gnu::aligned($)]] A3 { int v; };", Some("A3")),
+        ("struct alignas($) A4;", Some("A4")),
+        ("union alignas($) A5 { int v; };", Some("A5")),
+        ("struct alignas($) Outer::I { int v; };", Some("Outer")),
+        ("template <class T> struct alignas($) Of<T>::I { int v; };", Some("Of")),
+        ("template <> struct alignas($) Of<char> { int v; };", Some("Of")),
+        ("struct [[clang::annotate(\"a\", $)]] A8 { int v; };", Some("A8")),
+        ("extern \"C\" { struct alignas($) A6 { int v; }; }", Some("A6")),
+        // The arguments of an explicit specialization of a class, and those in
+        // the name of a member of one.
+        ("template <> struct Q1<$> { int v; };", Some("Q1")),
+        ("template <> struct Q2<$>;", Some("Q2")),
+        ("template <> struct Q3<$>::I { int v; };", Some("Q3")),
+        ("template <> enum class Q3<$>::E : int { e };", Some("Q3")),
+        ("template <> template <> struct Q3<$>::R<3> { int v; };", Some("Q3")),
+        // Those in the name of a member of an explicitly specialized class, defined
+        // outside it.
+        ("struct Q10<$>::I { int v; };", Some("Q10")),
+        ("enum class Q10<$>::E : int { e };", Some("Q10")),
+        ("union Q10<$>::U { int v; };", Some("Q10")),
+        ("struct Q10<$>::O::J { int v; };", Some("Q10")),
+        // An explicit instantiation, all but a function's parameters.
+        ("template struct Q4<$>;", Some("Q4")),
+        ("extern template struct Q5<$>;", Some("Q5")),
+        ("template struct Q6<$>::I;", Some("Q6")),
+        ("template struct __attribute__((annotate(\"a\", $))) Q7<1>;", Some("Q7")),
+        ("template int f1<$>();", Some("f1")),
+        ("extern template int f2<$>();", Some("f2")),
+        ("template Arg<$> f3();", Some("f3")),
+        ("template auto f4() -> Arg<$>;", Some("f4")),
+        ("template int f5<4>() noexcept($ == 4);", Some("f5")),
+        ("template __attribute__((annotate(\"a\", $))) int f6<4>();", Some("f6")),
+        ("template int Q8<$>::m();", Some("Q8")),
+        ("template int v1<$>;", Some("v1")),
+        ("extern template int v2<$>;", Some("v2")),
+        ("template Arg<$> v3<Arg<4>>;", Some("v3")),
+        ("template int Q9<$>::m;", Some("Q9")),
+        // Here the written name's record names the namespace as well.
+        ("enum : Int<$>::type { e6 };", None),
+        ("using A7 __attribute__((aligned($))) = int;", None),
+        ("static union alignas($) { int au; };", None),
+        ("enum __attribute__((aligned($))) { ue };", None),
+    ];
+
+    /// What [`NAMESPACE_OWNED`] names.
+    const NAMESPACE_OWNED_SETUP: &str = "\
+namespace legacy {
+constexpr int k() { return 4; }
+template <int N> struct Int { using type = int; };
+template <int N> struct Arg {};
+struct Outer { enum class E : int; struct I; };
+template <class T> struct Of { enum class E : int; struct I; };
+template <int N> struct Q1 {}; template <int N> struct Q2 {};
+template <int N> struct Q3 { struct I; enum class E : int; template <int M> struct R {}; };
+template <int N> struct Q4 {}; template <int N> struct Q5 {};
+template <int N> struct Q6 { struct I {}; }; template <int N> struct Q7 {};
+template <int N> struct Q8 { int m() { return N; } };
+template <int N> struct Q9 { static inline int m = N; };
+template <int N> struct Q10 {};
+template <> struct Q10<4> { struct I; enum class E : int; union U; struct O { struct J; }; };
+template <int N> int f1() { return N; }
+template <int N> int f2() { return N; }
+template <class T> T f3() { return {}; }
+template <class T> auto f4() -> T { return {}; }
+template <int N> int f5() noexcept(N == 4) { return N; }
+template <int N> int f6() { return N; }
+template <int N> inline int v1 = N;
+template <int N> inline int v2 = N;
+template <class T> inline T v3 = T();
+";
+
+    /// WP-569 (`spec/landed/migrate/WP-569.md`, "Kiln names the namespace"): in the
+    /// forms of [`NAMESPACE_OWNED`] `closure_owner` gives the namespace (or the linkage
+    /// block) for a lambda that a declaration holds. A name written beside the
+    /// lambda shows the missing answer: Kiln records that declaration as the
+    /// name's holder. In the forms with `None` the name's holder is the namespace too.
+    /// A form that fails here has got its answer: move it to
+    /// `wp569_text_unit_is_never_a_closure`, and see the `namespace_owned` tests
+    /// of `migrate_run`.
+    #[test]
+    fn wp569_lambdas_kiln_gives_to_the_namespace_though_a_unit_holds_them() {
+        let (forms, setup) = (NAMESPACE_OWNED, NAMESPACE_OWNED_SETUP);
+        let first = setup.lines().count();
+        let lines: Vec<String> =
+            forms.iter().map(|(f, _)| f.replace('$', "k() + [] { return 0; }()")).collect();
+        let source = format!("{setup}{}\n}}\n", lines.join("\n"));
+        let snippet = Snippet {
+            files: &[("m.cpp", source.as_str())],
+            main: "m.cpp",
+            include: &[],
+            std: "c++20",
+        };
+        parse_with_tables(&snippet, &Extra::default(), |parsed| {
+            assert_eq!(parsed.errors, 0, "{}", parsed.diagnostics);
+            let (ast, sm) = (parsed.ast, parsed.sm);
+            let subject_path = |_| b"/src/m.cpp".to_vec();
+            let input =
+                slip_digest::Input { ast, sm, subject_path: &subject_path, inclusions: None };
+            let keys = Keys::new(&input);
+            let mut cache = HolderCache::default();
+            let slot = |loc| (sm.line_col(loc).unwrap().line as usize).checked_sub(first + 1);
+            let mut lambdas = vec![0; forms.len()];
+            let mut names = vec![0; forms.len()];
+            for d in ast.decls.ids().filter(|&d| ast.closure_lambda(d).is_some()) {
+                let i = slot(ast.decls.get(d).loc()).unwrap();
+                lambdas[i] += 1;
+                let step = closure_owner(ast, &mut cache, d);
+                assert_eq!(step, ClosureStep::NamespaceOrBlock, "{}", lines[i]);
+                assert_eq!(text_unit(ast, &keys, &mut cache, d), None, "{}", lines[i]);
+            }
+            for (id, row) in ast.written_refs.iter() {
+                let is_k = |d| slip_digest::display_name(ast, d).starts_with("legacy::k(");
+                let Some(i) = slot(row.range.lo).filter(|_| row.entity.is_some_and(is_k)) else {
+                    continue;
+                };
+                names[i] += 1;
+                let holder = of_ref(ast, &ast.written_refs, &keys, &mut cache, id);
+                let found = match holder {
+                    Holder::Unit(u) => Some(slip_digest::display_name(ast, u)),
+                    Holder::Text | Holder::Outside => None,
+                };
+                let found = found.as_deref().map(|n| {
+                    let n = n.trim_start_matches("legacy::");
+                    &n[..n.find(['<', '(', ':']).unwrap_or(n.len())]
+                });
+                assert_eq!(found, forms[i].1, "{}: {holder:?}", lines[i]);
+            }
+            assert_eq!(lambdas, vec![1; forms.len()]);
+            assert_eq!(names, vec![1; forms.len()]);
         })
         .unwrap();
     }
