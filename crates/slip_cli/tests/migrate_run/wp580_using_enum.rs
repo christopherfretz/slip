@@ -496,3 +496,103 @@ fn wp580_limit_a_using_enum_that_stays_in_the_root_is_reported() {
     assert_eq!(get_str(&run.report, "verdict"), Some("not_verified"), "{:?}", run.report);
     assert_eq!(run.stale(), ["legacy::E", "legacy::a"], "{:?}", run.report);
 }
+
+/// Known limit, the two before it where the refused name pins the enumeration and
+/// `using enum E;` moves all the same: its text goes with the units of its own
+/// opening of the root, and one of them moves. The enumeration is in that opening,
+/// or in another. The name then has no pin in the second round (`no_unit_holder`),
+/// which freezes the observer, and nothing is published. Two controls publish
+/// `legacy::k`: `using E::a;`, which is pinned itself, and the opening whose one
+/// unit is the enumeration.
+#[test]
+fn wp580_limit_a_using_enum_that_leaves_the_block_of_its_enumeration() {
+    let (e, k) = ("enum class E { a = 4 };", "int k() { return 0; }");
+    let other = "namespace other { using legacy::a; }\n";
+    let k_alone = format!("{APART}namespace legacy {{ {k} }}");
+    let moved_k = "namespace acme { int k() { return 0; } }";
+    let block = |using: &str| format!("namespace legacy {{ {e} {using} {k} }}\n");
+    let apart = |using: &str| {
+        format!(
+            "namespace legacy {{ {e} }}\n{APART}namespace legacy {{ {using} }}\n{other}{k_alone}"
+        )
+    };
+    let [(_, using_enum), (_, using)] = INTRODUCED;
+
+    // After the freeze the counter still has the site of `apart`.
+    for (tag, source, name, cause, third) in [
+        ("block", block(using_enum) + other, "other::a", "route_unseen", None),
+        ("apart", apart(using_enum), "other::a", "route_unseen", Some(1)),
+        ("comment", block(using_enum), "legacy::/*c*/a", "comment_in_name", None),
+    ] {
+        let run = ran(&format!("leaves-{tag}"), &[], &source, &format!("{name}) + legacy::k("), "");
+        assert_eq!(run.patch, "", "{tag}");
+        assert_eq!(run.stop(), "verify_rejected", "{tag}: {:?}", run.summary);
+        assert_eq!(run.pins_added(), 1, "{tag}: {:?}", run.summary);
+        assert_eq!(run.no_unit_holder(), [None, Some(1), third], "{tag}: {:?}", run.summary);
+        assert_eq!(run.frozen(), Some((cause, 2)), "{tag}: {:?}", run.summary);
+    }
+
+    let stays_cut =
+        format!("namespace acme {{ }} namespace legacy {{ {e} {using} }} namespace acme {{ {k} }}");
+    let declaration_stays = format!(
+        "namespace acme {{ {e} }} namespace legacy {{ using ::acme::E::a; }} \
+         namespace acme {{ {k} }}"
+    );
+    let own_opening = format!("namespace legacy {{ {e} {using_enum} }}\n{k_alone}");
+    let reported = &["legacy::E", "legacy::a"][..];
+    for (tag, source, name, pins, moved, stale) in [
+        ("block", block(using) + other, "other::a", 3, stays_cut.as_str(), &[][..]),
+        ("apart", apart(using), "other::a", 3, moved_k, &[]),
+        ("comment", block(using), "legacy::/*c*/a", 1, &declaration_stays, &[]),
+        ("own-opening", own_opening, "legacy::/*c*/a", 1, moved_k, reported),
+    ] {
+        let tag = format!("leaves-{tag}-control");
+        let run = ran(&tag, &[], &source, &format!("{name}) + legacy::k("), "");
+        assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+        assert_eq!(run.pins_added(), pins, "{tag}: {:?}", run.summary);
+        assert_eq!(run.frozen(), None, "{tag}: {:?}", run.summary);
+        let user = format!("int main() {{ return static_cast<int>({name}) + acme::k(); }}");
+        assert_eq!(run.added(), [moved, &user], "{tag}: {}", run.patch);
+        let verdict = if stale.is_empty() { "verified" } else { "not_verified" };
+        assert_eq!(get_str(&run.report, "verdict"), Some(verdict), "{tag}: {:?}", run.report);
+        assert_eq!(run.stale(), stale, "{tag}: {:?}", run.report);
+    }
+}
+
+/// Known limit: when the refused name has no pin, an ordinary run publishes nothing
+/// at all, though the edits of `b.cpp` are right. Control: where verify rejects the
+/// edits instead (a using-declaration in a block), `b.cpp` is published.
+#[test]
+fn wp580_limit_a_name_with_no_pin_stops_the_other_translation_units() {
+    let block = "namespace legacy { enum class E { a = 4 }; using enum E; int k() { return 0; } }";
+    let b = "namespace legacy { int k2() { return 0; } }\nint g() { return legacy::k2(); }\n";
+    let moved = ["namespace acme { int k2() { return 0; } }", "int g() { return acme::k2(); }"];
+    for (tag, user, frozen, stop, published) in [
+        (
+            "no-pin",
+            "namespace other { using legacy::a; }\nint f() { return static_cast<int>(other::a); }",
+            ("route_unseen", 2),
+            "verify_rejected",
+            &[][..],
+        ),
+        (
+            "rejected",
+            "int f() { using legacy::a; return static_cast<int>(a); }",
+            ("verify_rejected", 1),
+            "refusal_free",
+            &moved,
+        ),
+    ] {
+        let a = format!(
+            "{block}\n{user}\nint g();\nint main() {{ return f() + legacy::k() + g(); }}\n"
+        );
+        let root = test_root(&format!("wp580-units-{tag}"));
+        let files = [("a.cpp", a.as_str()), ("b.cpp", b)];
+        let (patch, report, summary) =
+            wp343_run_at(&root, tag, &files, &["a.cpp", "b.cpp"], false, None);
+        let run = Ran { patch, report, summary };
+        assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
+        assert_eq!(run.frozen(), Some(frozen), "{tag}: {:?}", run.summary);
+        assert_eq!(run.added(), published, "{tag}: {}", run.patch);
+    }
+}
