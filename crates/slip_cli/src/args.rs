@@ -563,6 +563,8 @@ pub struct WorkerArgs {
     pub migrate_sites_dir: Option<PathBuf>,
     pub migrate_judge_sites: bool,
     pub migrate_physical: bool,
+    /// `--migrate-judged`: the plan is for the judged search.
+    pub migrate_judged: bool,
     /// `--migrate-census`: the worker also writes its refusal chains
     /// (`<observer>.chains` in the sites directory; `spec/harness.md` §6.6).
     pub migrate_census: bool,
@@ -1756,6 +1758,7 @@ fn parse_migrate_survey(args: &[OsString]) -> Result<Invocation, UsageError> {
     }))
 }
 
+#[allow(clippy::too_many_lines, reason = "flat flag parser for the worker")]
 fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
     let values = options_only_with(
         args,
@@ -1772,6 +1775,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-sites-dir",
             "--migrate-judge-sites",
             "--migrate-physical",
+            "--migrate-judged",
             "--migrate-census",
             "--verify-diagnostics-dir",
             "--verify-ladders",
@@ -1786,6 +1790,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--verify-ladders",
             "--migrate-pre",
             "--migrate-physical",
+            "--migrate-judged",
         ],
         &[],
     )?;
@@ -1827,6 +1832,12 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
     if migrate_physical && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
         return usage("`--migrate-physical` requires the migration plan and sites directory");
     }
+    let migrate_judged = values.flag("--migrate-judged");
+    if migrate_judged && !(migrate_judge_sites && migrate_physical) {
+        return usage(
+            "`--migrate-judged` requires `--migrate-judge-sites` and `--migrate-physical`",
+        );
+    }
     let migrate_census = values.flag("--migrate-census");
     if migrate_census && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
         return usage("`--migrate-census` requires the migration plan and sites directory");
@@ -1849,6 +1860,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_sites_dir,
         migrate_judge_sites,
         migrate_physical,
+        migrate_judged,
         migrate_census,
         migrate_pre: values.flag("--migrate-pre"),
         verify_ladders: values.flag("--verify-ladders"),
