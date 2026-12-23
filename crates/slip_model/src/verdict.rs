@@ -35,8 +35,8 @@ pub enum FindingKind {
     DerivedOnlyPre = 6,
     /// A derived unit marked emitted unreferenced in the post-image only.
     DerivedOnlyPost = 7,
-    /// An instantiation has a side effect whose place in the translation
-    /// unit is not known, in either image (`spec/verify.md` §4 step 1b;
+    /// An instantiation has a side effect, in either image, whose order
+    /// against what reads it is not known (`spec/verify.md` §4 step 1b;
     /// WP-631).
     SideEffectUnplaced = 8,
 }

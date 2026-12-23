@@ -289,6 +289,73 @@ template <class T> struct Inj { friend constexpr int flag(Tag) { return 1; } };
     }
 }
 
+/// KNOWN LOSS. In the second pass of `--passes 2` the image before the move is
+/// the one the first pass banked. A reader that reads no edited file keeps the
+/// finding there, because its shard is of an edited image, although the two
+/// images are the same program for it. So the gate refuses the second pass, and
+/// the edit it had found is lost. The first pass is published, and is right.
+/// With `a.cpp` that does not declare the friend both passes are banked.
+#[test]
+fn wp631_known_loss_a_second_pass_refuses_a_reader_that_does_not_change() {
+    let dep = "struct Tag { friend constexpr int flag(Tag); };
+template <class T> struct Inj { friend constexpr int flag(Tag) { return 1; } };
+";
+    let reader = "#include \"dep/inj.h\"
+extern int late; int look() { return late; }
+int early = look();
+int late = flag(Tag{});
+int z = sizeof(Inj<int>);
+int a() { return early == 0 ? 0 : 43; }
+";
+    let opens = |acme: &str| {
+        format!(
+            "namespace legacy {{ template <class T> int f(T*) {{ return 0; }} }}
+namespace legacy {{ inline int* h() {{ return nullptr; }} }}
+namespace sub {{ namespace acme {{ {acme} }}
+#include \"shared.h\"
+}}
+"
+        )
+    };
+    let (plain, other) = (opens(""), opens("int h();"));
+    let shared = "#define FUN ::legacy::f\nstatic int use() { return FUN(legacy::h()); }\n";
+    let main = "int a(); int main() { return 7 + a(); }\n";
+    let options =
+        ["--site-ladders", "--judge-rounds", "5", "--no-old-spelling-aliases", "--passes", "2"];
+    let units = ["m.cpp", "a.cpp", "m1.cpp", "b.cpp"];
+    for std in ["c++17", "c++20", "c++23"] {
+        for (name, a, second, spelled) in [
+            ("friend", reader, ("abandoned", "verify_rejected"), "::legacy::f"),
+            ("control", "int a() { return 0; }\n", ("banked", "refusal_free"), "::acme::f"),
+        ] {
+            let root = test_root(&format!("wp631-passes-{name}-{}", &std[3..]));
+            let files = [
+                ("dep/inj.h", dep),
+                ("a.cpp", a),
+                ("shared.h", shared),
+                ("m1.cpp", &plain),
+                ("b.cpp", &other),
+            ];
+            let summary = run_with_standard(&root, "", main, "", &files, &options, std);
+            let passes = get_field(&summary, "passes").and_then(Value::as_array).unwrap();
+            let ends: Vec<_> = passes
+                .iter()
+                .map(|pass| (get_str(pass, "state").unwrap(), get_str(pass, "cause").unwrap()))
+                .collect();
+            assert_eq!(ends, [("banked", "refusal_free"), second], "{name} {std}: {passes:?}");
+            let value = || exit(&root, "src", &units, oracle::oracle().link(), std);
+            let before = value();
+            let mut apply = proc::tool("patch");
+            apply.args(["-s", "-p0", "-d"]).arg(root.join("src"));
+            let status = apply.arg("-i").arg(root.join("final.patch")).status().unwrap();
+            assert!(status.success(), "{name} {std}");
+            let header = fs::read_to_string(root.join("src/shared.h")).unwrap();
+            assert!(header.contains(&format!("#define FUN {spelled}\n")), "{name} {std}\n{header}");
+            assert_eq!((before, value()), (7, 7), "{name} {std}");
+        }
+    }
+}
+
 /// The wrong program with its edit in a header, and a reader that has edits of
 /// its own beside that header. The header keeps its text, the rest moves, and
 /// the refused and the published reader still share one class, one inline

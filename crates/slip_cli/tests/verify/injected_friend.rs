@@ -411,6 +411,33 @@ fn the_finding_is_at_the_definition() {
     }
 }
 
+/// In the tree form (`--root`, `--post`) a unit whose files are the same in
+/// both trees has the finding too, inside the roots and outside them. Only the
+/// overlay form, which `migrate run` and `rename` use, leaves it out for such a
+/// unit (`spec/verify.md` §4 step 1b).
+#[test]
+fn a_unit_that_does_not_change_keeps_the_finding_in_the_tree_form() {
+    for std in ALL {
+        let f = Fixture::new(&format!("friend-tree-{}", &std[3..]));
+        f.write("dep/d.h", INJ);
+        let reader = format!("#include \"d.h\"\n{INIT}");
+        let b = "namespace legacy { struct B { int v; }; }\nint b() { return legacy::B{1}.v; }\n";
+        f.write("s/b.cpp", b);
+        f.write("post/b.cpp", &b.replace("legacy", "acme"));
+        for file in ["s/in.cpp", "post/in.cpp", "out/out.cpp"] {
+            f.write(file, &reader);
+        }
+        let outside = Fixture::text(&f.path("out/out.cpp"));
+        let entries = ["b.cpp", "in.cpp", &outside].map(|file| entry(&f, file, std));
+        let (text, report) = report(&f, &entries, &[]);
+        let name = "flag(Tag)::<injected_friend>";
+        let group = [(KIND.to_owned(), 2, name.to_owned(), CAUSE.to_owned())];
+        assert_eq!(found(&report), group, "{std}\n{text}");
+        let state = |state: &str| u64_at(&report, &format!("observers.{state}"));
+        assert_eq!((state("verified"), state("mismatch")), (1, 2), "{std}\n{text}");
+    }
+}
+
 /// The known losses are right images with clang; the ignored test below has
 /// g++ too.
 #[test]

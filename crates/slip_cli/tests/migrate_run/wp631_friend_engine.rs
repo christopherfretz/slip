@@ -121,6 +121,58 @@ fn wp631_the_engine_publishes_no_friend_that_is_defined_earlier() {
     }
 }
 
+/// The engine holds back no single file. It publishes the edits when the
+/// reader of the friend reads none of them. It publishes nothing when that
+/// reader is refused at the end. In `step` the first spelling, `acme::f`,
+/// finds a template that asks for the class, so only that image has the
+/// friend. The next spelling, `::acme::f`, does not, and is published.
+#[test]
+fn wp631_the_engine_and_a_reader_with_a_friend() {
+    let dep = &DEP[..DEP.find("namespace legacy").unwrap()];
+    let two = "int a(); int b(); int main() { return a() + b() - 1; }\n";
+    let reader = SOURCE.replace("int main()", "int a()");
+    let unread = reader.replace(E, "").replace("int x = hit(legacy::E{});", "");
+    let step = "#include \"dep/inj.h\"
+namespace legacy { inline int f(int) { return 7; } }
+namespace sub {
+namespace acme { template <class T> int f(T) { return sizeof(Inj<T>) + 49; } }
+int g() { return legacy::f(1); }
+}
+int main() { return sub::g(); }
+";
+    let unchanged = [("dep/inj.h", dep), ("a.cpp", &unread), ("b.cpp", MOVER)];
+    let reached = [("dep/inj.h", DEP), ("a.cpp", &reader), ("b.cpp", MOVER)];
+    let stepped = [("dep/inj.h", dep)];
+    for std in ["c++17", "c++20", "c++23"] {
+        for (name, main, files, units, edited, friend) in [
+            ("unchanged", two, &unchanged[..], &["a.cpp", "b.cpp", "m.cpp"][..], "b.cpp", false),
+            ("reached", two, &reached, &["a.cpp", "b.cpp", "m.cpp"], "", true),
+            ("step", step, &stepped, &["m.cpp"], "m.cpp", true),
+        ] {
+            let root = test_root(&format!("wp631-engine-{name}-{}", &std[3..]));
+            let summary = run_with_standard(&root, "", main, "", files, MODES[0].1, std);
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+            let files: Vec<_> = patch.lines().filter_map(|l| l.strip_prefix("+++ ")).collect();
+            assert_eq!(files.join(" "), edited, "{name} {std}\n{patch}");
+            let named = format!("{summary:?}").contains("effects/injected-friend");
+            assert_eq!(named, friend, "{name} {std}: {summary:?}");
+            if edited.is_empty() {
+                assert_eq!(get_str(&summary, "stop_reason"), Some("rejected"), "{name} {std}");
+                assert_eq!(kinds(&summary), ["SideEffectUnplaced"], "{name} {std}");
+                continue;
+            }
+            assert_eq!(patch.contains("return ::acme::f(1);"), name == "step", "{patch}");
+            let value = || exit(&root, "src", units, oracle::oracle().link(), std);
+            let before = value();
+            let mut apply = proc::tool("patch");
+            apply.args(["-s", "-p0", "-d"]).arg(root.join("src"));
+            let status = apply.arg("-i").arg(root.join("final.patch")).status().unwrap();
+            assert!(status.success(), "{name} {std}\n{patch}");
+            assert_eq!((before, value()), (7, 7), "{name} {std}\n{patch}");
+        }
+    }
+}
+
 /// The kind of every finding for which the engine holds a reader.
 fn kinds(summary: &Value) -> Vec<String> {
     let control = rounds_of(summary)
