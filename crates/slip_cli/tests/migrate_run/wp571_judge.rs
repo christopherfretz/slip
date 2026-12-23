@@ -216,6 +216,49 @@ fn wp571_a_reader_accepted_by_outcome_still_publishes() {
     let [("legacy::f()", Some(_))] = run.splits("direct")[..] else { panic!("{:?}", run.summary) };
 }
 
+/// What a run does today, not what it should do: one name verify has no
+/// verdict on holds back the whole image. `b.cpp` reads nothing that moves,
+/// and the image is right, as ordinary mode shows. Verify does not account
+/// for the qualifier of `p->Q::~Q()`
+/// (`unaccounted spelling/pseudo-destructor-qualifier`); WP-616 is to treat
+/// it. Without the qualifier the same program is published.
+#[test]
+fn wp571_a_reader_of_no_mover_can_hold_back_the_image() {
+    let main = "namespace legacy { int moves() { return 5; } }\n\
+                int main() { return legacy::moves(); }\n";
+    let other = "#include \"dep/q.h\"\nint other() { Q q; return gone(&q); }\n";
+    let header = |name: &str| {
+        format!(
+            "#pragma once\nstruct Q {{ int v = 1; }};\n\
+             template <class T> int gone(T *p) {{ return (p->{name}(), 7); }}\n"
+        )
+    };
+    for (name, written, published) in [("qualified", "Q::~Q", false), ("unqualified", "~T", true)] {
+        let tag = format!("wp571-no-mover-{name}");
+        let header = header(written);
+        let extra = [("b.cpp", other), ("dep/q.h", header.as_str())];
+        for (mode, options) in [("ladders", LADDERS), ("ordinary", &[])] {
+            let tag = format!("{tag}-{mode}");
+            let run = migrate(&tag, main, &extra, "", options, None);
+            assert_eq!(run.code, 5, "{tag}");
+            let last = rows(&run.summary, "rounds").last().unwrap();
+            let gate = get_field(last, "publication").unwrap();
+            let unverified = u64::from(!published);
+            assert_eq!(get_u64(gate, "unverified"), Some(unverified), "{tag}: {gate:?}");
+            if options.is_empty() || published {
+                assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+                assert!(
+                    run.patch.contains("+namespace acme { int moves()"),
+                    "{tag}: {}",
+                    run.patch
+                );
+            } else {
+                run.withheld(&tag);
+            }
+        }
+    }
+}
+
 /// The two halves of a function with C language linkage are one entity
 /// ([dcl.link]/6), so parting them is no split. Here every call names the
 /// function and the image is the same program. A call by argument-dependent

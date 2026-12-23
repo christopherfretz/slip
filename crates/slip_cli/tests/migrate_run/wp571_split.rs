@@ -16,7 +16,7 @@ const STRINGIZED: &str = "#define BOTH OPEN { void f(); } WRAP(namespace legacy 
 pub(super) const LADDERS: &[&str] = &["--site-ladders"];
 
 pub(super) struct Run {
-    root: case_scratch::Scratch,
+    pub(super) root: case_scratch::Scratch,
     pub(super) summary: Value,
     pub(super) patch: String,
     /// What both programs return.
@@ -25,9 +25,22 @@ pub(super) struct Run {
     pub(super) declared: Option<Declared>,
 }
 
+/// [`migrate_at`] C++20.
+pub(super) fn migrate(
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    options: &[&str],
+    define: Option<&str>,
+) -> Run {
+    migrate_at("c++20", tag, main, extra, policy, options, define)
+}
+
 /// Migrate `main` and `extra` (`define` is `-D` for every unit), then
 /// build a program from the sources and one from the published image.
-pub(super) fn migrate(
+pub(super) fn migrate_at(
+    standard: &str,
     tag: &str,
     main: &str,
     extra: &[(&str, &str)],
@@ -40,18 +53,17 @@ pub(super) fn migrate(
     let options: Vec<_> =
         options.iter().copied().chain(["--declared", declared.to_str().unwrap()]).collect();
     let summary = run_configured(&root, "5", main, policy, extra, &options, |db| {
-        if let Some(text) = define {
-            let raw = fs::read_to_string(db).unwrap();
-            let with = format!("\"-std=c++20\", \"-D{text}\"");
-            fs::write(db, raw.replace("\"-std=c++20\"", &with)).unwrap();
-        }
+        let raw = fs::read_to_string(db).unwrap();
+        let flag = define.map(|text| format!(", \"-D{text}\"")).unwrap_or_default();
+        let with = format!("\"-std={standard}\"{flag}");
+        fs::write(db, raw.replace("\"-std=c++20\"", &with)).unwrap();
     });
     let src = root.join("src");
     let units = extra.iter().map(|(path, _)| *path).chain(["m.cpp"]);
     let units: Vec<_> = units.filter(|p| Path::new(p).extension().unwrap() == "cpp").collect();
     let build = |vfs: Option<PathBuf>| {
         let mut clang = oracle::oracle().link();
-        clang.arg("-std=c++20").arg(format!("-I{}", src.display()));
+        clang.arg(format!("-std={standard}")).arg(format!("-I{}", src.display()));
         clang.args(define.map(|text| format!("-D{text}")));
         if let Some(vfs) = vfs {
             clang.arg("-ivfsoverlay").arg(vfs);
