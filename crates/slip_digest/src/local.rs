@@ -2405,10 +2405,11 @@ mod tests {
                 for o in owners {
                     let got = &by_owner[&o];
                     let n = super::numbering(w, o);
+                    let (types, cut) = (n.types.clone(), n.cut.is_some());
                     // An operand's local type is a unit of its own (WP-611):
                     // its number is written, its stream is not in place.
                     let (units, want): (Vec<_>, Vec<_>) =
-                        n.types.iter().partition(|&&t| super::operand_type(w, t));
+                        types.iter().partition(|&&t| super::operand_type(w, t));
                     for t in units {
                         if !out.iter().any(|u| u.entity == Some(t)) {
                             problems.push(format!("{}: no unit of {t:?}", describe(w, o)));
@@ -2417,7 +2418,7 @@ mod tests {
                     let ok = !want.is_empty()
                         && got.len().is_multiple_of(want.len())
                         && got.chunks(want.len()).all(|c| c == want.as_slice());
-                    if !ok && n.cut.is_none() {
+                    if !ok && !cut {
                         problems
                             .push(format!("{}: wrote {got:?}, numbered {want:?}", describe(w, o)));
                     }

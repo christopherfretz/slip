@@ -43,10 +43,12 @@ pub(crate) struct Held {
     /// Bodies no kept stream wrote, but for `unnumbered`: 0, or `<order>`
     /// is indeterminate (`walk::BODY_UNHELD`).
     pub unheld: u64,
-    /// Bodies no kept stream wrote inside a local type that has no number
-    /// (digest §4.3: a lambda in a template's signature, default argument
-    /// or constraint). Every unit that names such a type is
-    /// indeterminate, so what it holds is never taken for equal.
+    /// Bodies no kept stream wrote inside a local type that has no number:
+    /// a lambda in a template's signature, default argument or constraint
+    /// (digest §4.3), or in a place Kiln evaluates and keeps the value of
+    /// alone, as a constant array bound (§2.3). A unit that names such a
+    /// type is indeterminate. In the second kind of place none needs to:
+    /// the value is compared, and the body is in no unit.
     pub unnumbered: u64,
     /// Bodies more than one stream wrote.
     pub twice: u64,
@@ -289,6 +291,57 @@ mod tests {
             ],
         );
         assert_eq!(held(&out), Held { unheld: 0, unnumbered: 2, twice: 0 });
+    }
+
+    // A lambda in a constant array bound: Kiln holds its body and the array
+    // type its value, so the body is in no unit and has its own count
+    // (digest §2.2). Each program has one such lambda, but the last, whose
+    // pattern and instantiation have one each.
+    #[test]
+    fn a_body_in_a_constant_bound_is_counted_apart() {
+        for std in ["c++17", "c++20", "c++23"] {
+            for (src, unnumbered) in [
+                ("char b[([] { return 7; }())];", 1),
+                ("extern char b[([] { return 7; }())];", 1),
+                ("struct S { char b[([] { return 7; }())]; };", 1),
+                ("struct S { static char b[([] { return 7; }())]; };", 1),
+                ("using A = char[([] { return 7; }())];", 1),
+                ("int g() { char b[([] { return 7; }())]; return sizeof(b); }", 1),
+                ("int g(char (&b)[([] { return 7; }())]) { return sizeof(b); }", 1),
+                (
+                    "template<class T> int h() { T b[([] { return 7; }())]; return sizeof(b); }\n\
+                     int g() { return h<char>(); }",
+                    2,
+                ),
+            ] {
+                let ((), out) = read(src, std, |_| ());
+                assert_eq!(held(&out), Held { unnumbered, ..Held::default() }, "{std}: {src}");
+            }
+        }
+    }
+
+    // An argument list a unit writes in full, in a pattern too.
+    #[test]
+    fn a_lambda_in_an_argument_list_is_in_one_unit() {
+        const HEAD: &str = "\
+template<auto F> int call() { return F(0); }
+template<class T, auto F> concept C = F(0) == 7;
+";
+        for std in ["c++20", "c++23"] {
+            for body in [
+                "return call<[](int) { return 7; }>();",
+                "return C<int, [](int) { return 7; }>;",
+                "return C<T, [](int) { return 7; }>;",
+                "return C<T, [](int) { struct Q { int v = 7; Q() = default; \
+                 constexpr int f(int d = 3) const { return v; } }; return Q().f(); }>;",
+            ] {
+                let src = format!(
+                    "{HEAD}template<class T> int h() {{ {body} }}\nint g() {{ return h<int>(); }}"
+                );
+                let ((), out) = read(&src, std, |_| ());
+                assert_eq!(held(&out), Held::default(), "{std}: {body}");
+            }
+        }
     }
 
     // The left side is the front end's: with no unit written, every body

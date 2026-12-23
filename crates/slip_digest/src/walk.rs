@@ -1572,26 +1572,24 @@ impl<'a> Walk<'a> {
     /// ([`Walk::dropped`]). Read by `emitted::in_place` (rule 1 of the
     /// mark) and by [`Walk::hold_body`] and its siblings (WP-158).
     pub(crate) fn in_own_stream(&self) -> bool {
-        self.unit_level() && self.in_kept_stream()
+        self.unit_level() && self.unit.expr.profile.is_none() && self.in_kept_stream()
     }
 
-    /// [`Walk::in_own_stream`] without the unit level.
+    /// [`Walk::in_own_stream`] without the unit level and the profile.
     fn in_kept_stream(&self) -> bool {
-        !crate::local::numbering_mode(self)
-            && self.unit.expr.profile.is_none()
-            && !self.unit.local.detached
-            && self.dropped == 0
+        !crate::local::numbering_mode(self) && !self.unit.local.detached && self.dropped == 0
     }
 
     /// [`Walk::in_own_stream`], and not an entry of the unit's operand
     /// unit: that unit is what a lookup found, evidence for a report and
     /// not a comparison of a body (digest §2.2 "Every body is in one
     /// unit"). An expression in an argument list of the stream is walked
-    /// in full too ([`Walk::own_args`]).
+    /// in full too, also a dependent one, which is a profile there
+    /// ([`Walk::own_args`]).
     fn in_held_stream(&self) -> bool {
-        let args =
-            self.own_args && self.spelling_off == 1 && self.in_key == 0 && self.type_nesting == 0;
-        (self.unit_level() || args) && self.in_kept_stream() && self.unit.operands.writing == 0
+        let args = self.own_args && self.in_key == 0 && self.type_nesting == 0;
+        let own = self.unit_level() && self.unit.expr.profile.is_none();
+        (own || args) && self.in_kept_stream() && self.unit.operands.writing == 0
     }
 
     /// Whether what is written now goes straight into a unit stream: not

@@ -108,6 +108,16 @@ fn judge_at(standard: &str, tag: &str, rule: &str, pre: (&str, i32), post: (&str
     for (side, (text, value)) in [("pre", pre), ("post", post)] {
         let root = work.join(side);
         fs::create_dir_all(&root).unwrap();
+        // What a program has before such a line is that file, read-only
+        // if it is in `dep`.
+        let mut text = text.to_owned();
+        for header in ["dep/dep.h", "h.h"] {
+            if let Some((file, rest)) = text.split_once(&format!("// end of {header}\n")) {
+                fs::create_dir_all(root.join("dep")).unwrap();
+                fs::write(root.join(header), file).unwrap();
+                text = format!("#include \"{header}\"\n{rest}");
+            }
+        }
         fs::write(root.join("a.cpp"), text).unwrap();
         let (source, exe) = (root.join("a.cpp"), work.join(format!("{side}.out")));
         let mut clang = oracle::oracle().link();
@@ -413,6 +423,11 @@ template<auto F> int call() { return F(0); }
             "template<class T> int h() { return call<#>(); }\nint g() { return h<int>(); }",
             ("derived_changed", "h<int>()::local(0)"),
         ),
+        (
+            "concept-in-a-template",
+            "template<class T> int h() { return C<T, #> ? 7 : 50; }\nint g() { return h<int>(); }",
+            ("derived_changed", "h<int>()::<definition>"),
+        ),
     ] {
         let uses = uses.replace('#', LAMBDA);
         let [pre, post] = ["a", "b"].map(|name| {
@@ -429,6 +444,306 @@ template<auto F> int call() { return F(0); }
             let same = judge_at(standard, tag, "", (&pre, 50), (&pre, 50));
             let unheld = same.causes.iter().any(|(cause, _)| cause.contains("body-unheld"));
             assert!(!unheld, "{tag}: {same:?}");
+        }
+    }
+}
+
+/// `f(target::E{}, 0)` selects the function when its namespace is `target`.
+const MOVED: &str = "\
+namespace target { struct E { }; template<class T> char f(const T&, ...); }
+namespace NAME { int FUNCTION(const target::E&, int); }
+";
+const MOVED_RULE: &str = "\
+existing target::E
+existing template <class> char target::f(const type-parameter-0-0 &, ...)
+relocate old => :: target
+";
+const ASKS: &str = "[](int) { return sizeof(f(target::E{}, 0)) == 1 ? 7 : 50; }";
+
+/// The images of `uses`, where `#` is the lambda [`ASKS`], before and after
+/// the move of `function`: `f`, or another name for the right twin.
+fn moved(standard: &str, tag: &str, uses: &str, function: &str, values: (i32, i32)) -> Run {
+    let [pre, post] = ["old", "target"].map(|name| {
+        let head = MOVED.replace("NAME", name).replace("FUNCTION", function);
+        format!("{head}{}\nint main() {{ return g(); }}\n", uses.replace('#', ASKS))
+    });
+    let tag = format!("{tag}-{function}");
+    judge_at(standard, &tag, MOVED_RULE, (&pre, values.0), (&post, values.1))
+}
+
+/// The other places a lambda can stand in, with its value used: the user's
+/// own stream has the lambda, or the value the front end kept of it, and the
+/// user has a row of its own.
+const IN_A_PLACE: &str = "\
+int param(int x = #(0)) { return x; }
+int bound() { char b[(#(0))]; return sizeof(b); }
+struct BoundField { char b[(#(0))]; };
+int bound_type() { return sizeof(char[(#(0))]); }
+struct Width { int a : (#(0) == 7 ? 7 : 3); };
+int width() { Width k{}; k.a = 5; return k.a == 5 ? 7 : 50; }
+int aligned() { alignas(#(0) == 7 ? 8 : 64) char k[1]; return alignof(k) == 8 ? 7 : 50; }
+void except() noexcept(#(0) == 7) { }
+struct Explicit { int v; explicit(#(0) == 7) Explicit(int) : v(50) { } Explicit(long) : v(7) { } };
+int converted() { Explicit a = 0; return a.v; }
+int cased() { switch (7) { case #(0): return 7; default: return 50; } }
+int chosen() { if constexpr (#(0) == 7) return 7; else return 50; }
+int asserted() { static_assert(#(0) == 7 || #(0) == 50); return #(0); }
+int required() { return requires { requires #(0) == 7; } ? 7 : 50; }
+struct Member { int x = #(0); };
+template<class T, auto F> concept C = F(0) == 7;
+int argument() { return C<int, #> ? 7 : 50; }
+template<class T> constexpr int n = #(0);
+int pointer() { auto p = +#; return p(0); }
+template<int N> int count() { return N; }
+int value() { return count<sizeof(char[(#(0))])>(); }
+int g() {
+    int all[] = {param(), bound(), sizeof(BoundField), bound_type(), width(), aligned(),
+                 noexcept(except()) ? 7 : 50, converted(), cased(), chosen(), asserted(),
+                 required(), Member{}.x, argument(), n<int>, pointer(), value()};
+    for (int one : all) if (one != all[0]) return 1;
+    return all[0];
+}";
+
+#[test]
+fn wp611_a_lambda_in_another_place_is_its_users() {
+    for standard in ["c++20", "c++23"] {
+        let wrong = moved(standard, "in-a-place", IN_A_PLACE, "f", (7, 50));
+        assert_eq!((wrong.verdict.as_str(), wrong.tier.0), ("not_verified", 0), "{wrong:?}");
+        for user in [
+            "param(int)",
+            "bound()",
+            "BoundField::b",
+            "bound_type()",
+            "Width::a",
+            "aligned()",
+            "except()",
+            "Explicit::Explicit(int)",
+            "cased()",
+            "chosen()",
+            "asserted()",
+            "required()",
+            "Member::x",
+            "argument()",
+            "n",
+            "pointer()",
+            "value()",
+        ] {
+            let row = ("changed".to_owned(), user.to_owned());
+            assert!(wrong.findings.contains(&row), "no row {row:?}: {wrong:?}");
+        }
+        accepted("in-a-place", &moved(standard, "in-a-place", IN_A_PLACE, "k", (7, 7)));
+    }
+}
+
+/// Known loss: a lambda that is only called in an unevaluated operand. The
+/// value cannot depend on what its body calls, and the image is refused, for
+/// the body is compared as any other (`sizeof(#(0))` in an expression always
+/// was: its row is on the user). No unit is indeterminate.
+#[test]
+fn wp611_known_loss_a_lambda_called_in_an_unevaluated_operand() {
+    let uses = "int g() { decltype(#(0)) x = 7; return x; }";
+    for standard in ["c++20", "c++23"] {
+        let r = moved(standard, "unevaluated", uses, "f", (7, 7));
+        assert_eq!(r.verdict, "not_verified", "{r:?}");
+        changed(&r, "g()::local(0)");
+        assert!(r.findings.iter().all(|(kind, _)| !kind.contains("indeterminate")), "{r:?}");
+        accepted("unevaluated", &moved(standard, "unevaluated", uses, "k", (7, 7)));
+    }
+}
+
+/// Known loss: a local class in a lambda in a constant bound. The front end
+/// keeps the bound's value alone, so the closure has no number, and a
+/// member that is a unit of its own, supplied implicitly or by `= default`,
+/// is keyed under it: indeterminate. The gate does not count the rows.
+#[test]
+fn wp611_known_loss_a_defaulted_member_in_a_bound() {
+    for (tag, member) in [("bound-defaulted", "constexpr L() = default;"), ("bound-implicit", "")] {
+        let uses = format!(
+            "struct N {{ int v; constexpr N() : v(7) {{ }} }};\n\
+             int g() {{ char b[([] {{ struct L {{ N m; {member} }}; L l; return l.m.v; }}())]; \
+             return sizeof(b); }}"
+        );
+        let r = moved("c++17", tag, &uses, "k", (7, 7));
+        assert_eq!(r.verdict, "not_verified", "{tag}: {r:?}");
+        for (kind, name) in &r.findings {
+            let of_the_member =
+                name.starts_with("g()::local(?)::operator()() const::local(0)::L()");
+            assert!(kind == "derived_indeterminate" && of_the_member, "{tag}: {r:?}");
+        }
+    }
+}
+
+/// The body of a lambda in a constant bound is in no unit, for the array has
+/// the bound's value alone. What that body instantiates runs, and is compared:
+/// a variable's initialiser that the bound's lambda alone names.
+#[test]
+fn wp611_what_a_bound_instantiates_is_compared() {
+    const OUT: &str = "int out = 1;\n";
+    let named = format!(
+        "{OUT}template<class T> struct R {{ static int x; }};\n\
+         template<class T> int R<T>::x = (out = sizeof(f(T{{}}, 0)) == 1 ? 7 : 50);\n\
+         char b[([] {{ return &R<target::E>::x != nullptr ? 7 : 3; }}())];\n\
+         int g() {{ return out; }}"
+    );
+    for standard in ["c++17", "c++20", "c++23"] {
+        let wrong = moved(standard, "bound-instantiates", &named, "f", (7, 50));
+        assert_eq!((wrong.verdict.as_str(), wrong.tier.0), ("not_verified", 0), "{wrong:?}");
+        changed(&wrong, "R<target::E>::x::<definition>");
+        let right = moved(standard, "bound-instantiates", &named, "k", (7, 7));
+        accepted("bound-instantiates", &right);
+    }
+    // A lambda in the bound's lambda is the argument: it has no number, and
+    // the variable's units are indeterminate, in the right image too.
+    let nested = format!(
+        "{OUT}template<class F> struct R {{ static int x; }};\n\
+         template<class F> int R<F>::x = (out = F{{}}(0));\n\
+         char b[([] {{ auto l = #; return &R<decltype(l)>::x != nullptr ? 7 : 3; }}())];\n\
+         int g() {{ return out; }}"
+    );
+    for standard in ["c++20", "c++23"] {
+        for (function, values) in [("f", (7, 50)), ("k", (7, 7))] {
+            let r = moved(standard, "bound-nested", &nested, function, values);
+            assert_eq!(r.verdict, "not_verified", "{r:?}");
+            let row = |(kind, name): &(String, String)| {
+                kind == "derived_indeterminate" && name.ends_with("::x::<definition>")
+            };
+            assert!(r.findings.iter().any(row), "{r:?}");
+        }
+    }
+}
+
+/// A lambda in the type of an inline variable of a shared header.
+#[test]
+fn wp611_a_lambda_in_a_type_in_a_header() {
+    let uses = "inline decltype(#) shared;\ninline int through() { return shared(0); }\n\
+                // end of h.h\nint g() { return through(); }";
+    for standard in ["c++20", "c++23"] {
+        let wrong = moved(standard, "header", uses, "f", (7, 50));
+        assert_eq!((wrong.verdict.as_str(), wrong.tier.0), ("not_verified", 0), "{wrong:?}");
+        changed(&wrong, "shared::local(0)");
+        accepted("header", &moved(standard, "header", uses, "k", (7, 7)));
+    }
+}
+
+/// A directive for the moved namespace inside a lambda in a type. The
+/// destination is open in a read-only dependency already, with a better
+/// `k(char)`, which the lambda finds after the move. In `OPENED` the moved
+/// function loses to it, in `BESIDE` a global one does. `#` is the lambda.
+const OPENED: &str = "namespace NAME { constexpr int k(int) { return 7; } }\n";
+const BESIDE: &str = "\
+namespace NAME { inline int other() { return 0; } }
+constexpr int k(int) { return 7; }
+";
+
+/// The images of `uses` after `head`, whose lambda has `opens` before its
+/// call. The right twin's dependency has another name for its function.
+fn opened(standard: &str, tag: &str, (head, opens): (&str, &str), uses: &str, right: bool) -> Run {
+    let theirs = if right { "z" } else { "k" };
+    let [pre, post] = ["old", "target"].map(|name| {
+        let lambda = format!("[] {{ {opens} return k('a'); }}");
+        let program = format!("{head}{}", uses.replace('#', &lambda)).replace("NAME", name);
+        format!(
+            "namespace target {{ struct Dep {{ int v; }}; \
+             constexpr int {theirs}(char) {{ return 50; }} }}\n// end of dep/dep.h\n\
+             {program}\nint main() {{ return g(); }}\n"
+        )
+    });
+    let tag = format!("opened-{tag}-{}", if right { "right" } else { "wrong" });
+    let value = if right { 7 } else { 50 };
+    judge_at(standard, &tag, "relocate old => :: target\n", (&pre, 7), (&post, value))
+}
+
+const DIRECTIVE: &str = "using namespace NAME;";
+
+#[test]
+fn wp611_a_directive_in_a_lambda_in_a_type() {
+    const ALIAS: &str = "using L = decltype(#);\nint g() { return L{}(); }";
+    let using = (OPENED, "using NAME::k;");
+    for (tag, form, uses, owner) in [
+        ("moved", (OPENED, DIRECTIVE), ALIAS, "L"),
+        ("global", (BESIDE, DIRECTIVE), ALIAS, "L"),
+        ("declaration", using, ALIAS, "L"),
+        (
+            "member",
+            (BESIDE, DIRECTIVE),
+            "struct S { decltype(#) m; };\nint g() { return S().m(); }",
+            "S::m",
+        ),
+        (
+            "initialised-member",
+            (BESIDE, DIRECTIVE),
+            "struct S { decltype(#) m = {}; };\nint g() { return S().m(); }",
+            "S::m",
+        ),
+        (
+            "argument",
+            (BESIDE, DIRECTIVE),
+            "template<class F> struct Z { int v = F{}(); };\n\
+             int g() { return Z<decltype(#)>().v; }",
+            "g()",
+        ),
+        (
+            "return",
+            (BESIDE, DIRECTIVE),
+            "inline decltype(#) r() { return {}; }\nint g() { return r()(); }",
+            "r()",
+        ),
+        (
+            "noexcept",
+            (BESIDE, DIRECTIVE),
+            "inline void e() noexcept(decltype(#){}() == 7) { }\n\
+             int g() { return noexcept(e()) ? 7 : 50; }",
+            "e()",
+        ),
+    ] {
+        for standard in ["c++20", "c++23"] {
+            let wrong = opened(standard, tag, form, uses, false);
+            assert_eq!((wrong.verdict.as_str(), wrong.tier.0), ("not_verified", 0), "{wrong:?}");
+            changed(&wrong, &format!("{owner}::local(0)"));
+            accepted(tag, &opened(standard, tag, form, uses, true));
+        }
+    }
+}
+
+/// In a requires-expression the user's own stream has the lambda.
+#[test]
+fn wp611_a_directive_in_a_lambda_in_a_requires() {
+    let uses = "int g() { return requires { requires #() == 7; } ? 7 : 50; }";
+    for standard in ["c++20", "c++23"] {
+        let wrong = opened(standard, "requires", (BESIDE, DIRECTIVE), uses, false);
+        assert_eq!((wrong.verdict.as_str(), wrong.tier.0), ("not_verified", 0), "{wrong:?}");
+        assert!(wrong.findings.contains(&("changed".into(), "g()".into())), "{wrong:?}");
+        accepted("requires", &opened(standard, "requires", (BESIDE, DIRECTIVE), uses, true));
+    }
+}
+
+/// Known loss: where the closure has no number its user is indeterminate,
+/// so the right twin is refused with the same rows as the wrong image.
+#[test]
+fn wp611_known_loss_a_directive_in_a_lambda_without_a_number() {
+    for (tag, uses, user) in [
+        ("base", "struct D : decltype(#) { };\nint g() { return D{}(); }", "D"),
+        (
+            "alias-template",
+            "template<class T> using L = decltype(#);\nint g() { return L<int>{}(); }",
+            "g()",
+        ),
+        (
+            "constraint",
+            "template<class T> requires (#() == 7) int r(T) { return 7; }\n\
+             template<class T> int r(T) { return 50; }\nint g() { return r(0); }",
+            "r",
+        ),
+    ] {
+        for standard in ["c++20", "c++23"] {
+            for right in [false, true] {
+                let r = opened(standard, tag, (BESIDE, DIRECTIVE), uses, right);
+                assert_eq!((r.verdict.as_str(), r.tier.0), ("not_verified", 0), "{tag}: {r:?}");
+                let row = |(kind, name): &(String, String)| {
+                    kind == "indeterminate" && name.contains(user)
+                };
+                assert!(r.findings.iter().any(row), "{tag}, right {right}: {r:?}");
+            }
         }
     }
 }

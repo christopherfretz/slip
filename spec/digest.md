@@ -281,13 +281,14 @@ definition Kiln never made: see the limit of §2.3 "a friend definition
 not instantiated".
 
 **Every body is in one unit** (WP-611). Every body the front end holds
-belongs to exactly one compared unit. A *body* is what it holds for a declaration beside the declaration itself: a function's body, a
-constructor's initialisers, a parameter's default argument, a default member
-initialiser, a variable's initialiser, an enumerator's value, a lambda's
-capture initialiser; written, defaulted, implicit or instantiated, used or
-not. "The front end holds" and not "the program has": a defaulted or
-implicit body exists only when something uses it, so an unused one is in no
-arena and in no unit. Each is written by exactly one kept unit's own stream:
+belongs to exactly one compared unit, with the one class of bodies named
+below as the only exception. A *body* is what it holds for a declaration
+beside the declaration itself: a function's body, a constructor's
+initialisers, a parameter's default argument, a default member initialiser, a
+variable's initialiser, an enumerator's value, a lambda's capture
+initialiser; written, defaulted, implicit or instantiated, used or not. "The
+front end holds" and not "the program has": a defaulted or implicit body exists
+only when something uses it, so an unused one is in no arena and in no unit. Each is written by exactly one kept unit's own stream:
 
 - the unit of its entity, or that unit's `definition` or `default_argument`,
   where the entity has one (this section);
@@ -330,13 +331,24 @@ declarations that hold them (Kiln gives an instantiation its pattern's
 expression where nothing in it depends on the arguments, so one expression
 can be the body of several declarations); it is 0 over every fixture.
 
-One class of bodies has no unit and is not counted in `unheld`:
-`digest.bodies.unnumbered` counts what is inside a local type without a
-number (§4.3, "Numbering an owner": the closure of a lambda in a concept, a
-template's signature or a default template argument). No stream can name such a
-type but as indeterminate, so every unit that uses it is unequal to
-everything, and the image is refused. This is a limit and not a rare shape:
-code in C++20 and later writes lambdas in these places.
+One class of bodies has no unit: what is inside a local type without a number
+(§4.3, "Numbering an owner"). It is not in `unheld`, whose 0 says nothing about
+it; `digest.bodies.unnumbered` counts it. There are two kinds of place:
+
+- The closure of a lambda in a concept, a template's signature, a default
+  template argument, an enumerator or an alignment. A unit that names such a
+  type is indeterminate, so every unit that uses it is unequal to everything.
+  This is a limit and not a rare shape: code in C++20 and later writes lambdas
+  in these places.
+- The closure of a lambda in a constant array bound
+  (`char a[([] { return 7; }())];`, of a variable, a member, an alias, a
+  parameter or a type in an expression). Kiln holds the body, but the array
+  type keeps the bound's value alone, so no stream reaches the lambda. The value
+  is compared (§2.3 "an operand that only a type or a value holds"), and the
+  body runs during translation only, so a change in it that leaves the value
+  alone changes nothing the program does; what it instantiated has its own
+  units. The unit that has the array is **not** indeterminate, and an image is
+  accepted without this body compared.
 
 An implicit deduction guide's default argument is a placeholder without a
 source expression: overload resolution reads that it is there and never its
@@ -4059,7 +4071,7 @@ comparison of unit sets (`verify.md`).
 | `digest.emitted.unplaced` | local functions with `constructor`, `destructor` or `used` that neither way of the mark placed (§11, "What neither way placed"); always present, 0 over every fixture |
 | `digest.instantiated.unheld` | function bodies, default arguments and default member initialisers Kiln instantiated that no unit's stream holds (§2.2 "Every instantiation has a unit", WP-158); always present, 0 over every fixture |
 | `digest.bodies.unheld` | bodies the front end holds that no unit's stream wrote (§2.2 "Every body is in one unit", WP-611), but for the next row's; always present, 0 over every fixture |
-| `digest.bodies.unnumbered` | those inside a local type that has no number, whose every user is indeterminate (§4.3); always present |
+| `digest.bodies.unnumbered` | those inside a local type that has no number (§2.2, §4.3); always present |
 | `digest.bodies.twice` | bodies written more often than declarations hold them; always present, 0 over every fixture |
 | `digest.invalid.unmarked` | declarations carrying `DeclFlags::INVALID` without Kiln's `subst_failed` mark (§8, §10, WP-136); always present, 0 in every observer with no error diagnostic (a non-zero count on either the post-image or the pre-image of an accepted `ok` observer — via `digest.invalid.unmarked`, `verify.invalid.unmarked.pre`, or an `unchanged` map shard — is reported as a defect line in the run's report, `verify.md` §7.1, without panicking) |
 | `digest.groups` | groups |
