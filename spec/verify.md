@@ -2095,6 +2095,30 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    step takes the place of that row, which is neither listed nor counted.
    A `changed` row of the friend's own unit is another fact (its text
    differs) and stays.
+
+   *Limit of `slip migrate run` and `slip rename`.* An observer that has a
+   friend defined in a class template and declared outside it, with the
+   class instantiated, is refused whatever the change is, a move or a
+   rename: nothing is published or written for it, right or wrong. A rename
+   moves nothing, but a new name can make another function a candidate of a
+   call, and looking at that candidate can instantiate the class earlier
+   (`wp631_a_rename_that_instantiates_the_class_earlier`: 7 becomes 50, in
+   one program with g++ only). Right images are lost with the wrong ones
+   (`right_programs_that_the_rule_costs`,
+   `wp631_right_renames_that_the_rule_costs`). In real code no reader had
+   such a friend: 0 of 157 in the LLVM Support slice and 0 of 398 in the
+   closure of `support`, before or after the move, and 0 of 300 in a sample
+   of all of LLVM, read as it is (a friend that only an edited image
+   instantiates is not counted there). A stage that places the friend
+   instead would need a record the front end does not give: for each class
+   specialisation its place in the order of the unit's instantiations and
+   initializers, the chain of requesters up to written code, and for each
+   link whether the language demands the instantiation there or the
+   compiler may make it later. The location Kiln records
+   (`SpecInfo::point_of_instantiation`) is not enough: for two of the four
+   renames of that test it is the same for the class in both images (values
+   printed, C++17, C++20 and C++23), and for a class instantiated for a
+   candidate's parameter it is invalid.
 2. **By key.** For each other key `k`, let `P(k)` and `Q(k)` be the
    multisets of digests of that key in `Dp` and `Dq`, and let
    `R(k) = P(k) − Q(k)` and `A(k) = Q(k) − P(k)` be their differences as

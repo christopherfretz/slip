@@ -345,16 +345,23 @@ fn a_friend_that_one_image_has_alone() {
 /// The price: right images that the rule refuses, because nothing in them
 /// says that they are right. One smallest program for the 39 of [`checks`]
 /// and one for the 13 of [`initializers`]; those of [`one_sided`] that exit
-/// with 7 twice belong to it too.
-fn lost() -> [Program; 2] {
+/// with 7 twice belong to it too. The third is the move of
+/// `wp222_oracle_q1c_k_nontemplate_prior_declaration` (`slip_refactor`) with
+/// `flag` for `k`, and a `main`.
+fn lost() -> [Program; 3] {
     let main = "int main() { return 6 + flag(Tag{}); }\n";
     let check = format!("{INJ}template <class T> concept C = sizeof(Inj<T>) > 0;\n");
     let checked = format!("{E}static_assert(C<legacy::E>);\n{main}");
     let variable = format!("{INJ}template <class T> inline int size = sizeof(Inj<T>);\n");
     let named = format!("{E}int w = size<legacy::E>;\n{main}");
+    let called = "namespace legacy {\ntemplate <class T> struct Q;\nint flag(const Q<int> &);\n\
+        template <class T> struct Q { friend int flag(const Q &) { return 7; } };\n\
+        inline Q<int> a;\ninline Q<long> b;\n}\n\
+        int use() { return legacy::flag(legacy::a); }\nint main() { return use(); }\n";
     [
         program("lost-check", &check, (&checked, None), CONCEPTS, SAME, SAME),
         program("lost-initializer", &variable, (&named, None), ALL, SAME, SAME),
+        program("lost-called", "", (called, None), ALL, SAME, SAME),
     ]
 }
 
@@ -381,13 +388,18 @@ fn the_summary_names_the_reader_and_the_friend() {
     }
 }
 
+/// The known losses are right images with clang; the ignored test below has
+/// g++ too.
+#[test]
+fn the_exits_of_the_right_programs_with_clang() {
+    exits("friend-exits-lost", &[lost().into()], None);
+}
+
 /// The exits written here, with both compilers at every standard.
 #[test]
 #[ignore = "needs g++-14; run after a change of a program"]
 fn the_exits_are_those_of_the_table() {
     let gcc = oracle::find_subject(&["g++-14"]).expect("g++-14 on PATH");
-    let f = Fixture::new("friend-exits");
-    let mut wrong = Vec::new();
     let all = [
         calls(),
         one_sided(),
@@ -397,16 +409,26 @@ fn the_exits_are_those_of_the_table() {
         shapes::refused(),
         shapes::accepted(),
     ];
+    exits("friend-exits", &all, Some(&gcc));
+}
+
+/// Compiles and runs both images of each program, with clang and with `gcc`.
+fn exits(name: &str, all: &[Vec<Program>], gcc: Option<&oracle::Subject>) {
+    let f = Fixture::new(name);
+    let mut wrong = Vec::new();
     for p in all.iter().flatten() {
         for std in p.standards {
             for (compiler, want) in [("clang++", p.clang), ("g++", p.gcc)] {
+                if compiler == "g++" && gcc.is_none() {
+                    continue;
+                }
                 let run = |image: &str| {
                     let source = f.write("m.cpp", &format!("{}{image}", p.dep));
                     let exe = f.path("m");
                     let mut c = match compiler {
                         // g++ finds the linker by PATH.
                         "g++" => {
-                            let mut c = gcc.command();
+                            let mut c = gcc.unwrap().command();
                             c.env("PATH", std::env::var_os("PATH").unwrap());
                             c
                         }
