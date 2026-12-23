@@ -20,13 +20,24 @@ fn run(tag: &str, files: &[(&str, &str)], options: &[&str]) -> Given {
 
 /// What the run gives, and the pins of its first round.
 fn run_and_pins(tag: &str, files: &[(&str, &str)], options: &[&str]) -> (Given, Option<u64>) {
+    run_and_pins_at("c++20", tag, files, options)
+}
+
+/// [`run_and_pins`] at the C++ standard `standard`.
+fn run_and_pins_at(
+    standard: &str,
+    tag: &str,
+    files: &[(&str, &str)],
+    options: &[&str],
+) -> (Given, Option<u64>) {
     let mut all = vec![("dep/dep.h", DEP)];
     all.extend(files);
     let is_source = |f: &&str| Path::new(f).extension().is_some_and(|e| e == "cpp");
     let tus: Vec<&str> = files.iter().map(|f| f.0).filter(is_source).collect();
     let tag = format!("wp569-limits-{tag}");
+    let root = test_root(&format!("wp343-{tag}"));
     let (patch, report, summary) =
-        wp343_run_image(&tag, &all, &tus, false, None, options, &|_, _| ());
+        wp343_run_in(&root, &tag, &all, &tus, false, None, options, standard, &|_, _| ());
     let lines = patch
         .lines()
         .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
@@ -167,8 +178,6 @@ fn stops(tag: &str, setup: &str, body: &str, error: &str) {
 /// Without the site ladders:
 /// - a refused name inside a `using enum` declaration at namespace scope gives no
 ///   pin, and the run ends without an image, in a lambda or not;
-/// - a use through a namespace-scope `using enum E;` stops the run, from outside
-///   (`legacy::a`) or inside, in the same opening or in another;
 /// - a lambda with a refused name in a parameter's type of a deduction guide
 ///   that is no template keeps the guide, and the run is `not_verified` where the
 ///   name alone verifies;
@@ -181,17 +190,6 @@ fn wp569_a_using_enum_at_namespace_scope_and_a_deduction_guide() {
         let (run, pins) = run_and_pins(tag, &[("a.cpp", &a), OTHER], &[]);
         assert_eq!(run, gives("verify_rejected", "no image", &[]), "{tag}");
         assert_eq!(pins, Some(0), "{tag}");
-    }
-    let shadow = "is not in any members fact";
-    let scoped = "enum class E { a = 4 }; using enum E;";
-    let inside = "int g() { return static_cast<int>(a); }";
-    let reopened = "}\n// apart\n// apart\nnamespace legacy {";
-    for (tag, user) in [
-        ("use-outside", "}\nint g() { return static_cast<int>(legacy::a); }\nnamespace legacy {"),
-        ("use-inside", inside),
-        ("use-inside-reopened", &format!("{reopened} {inside}")),
-    ] {
-        stops(tag, "", &format!("{scoped} {user}"), shadow);
     }
     let argument = "template <int> struct Arg {};";
     let class = "template <class T> struct Dg { Dg(T *, int) {} };";
@@ -212,5 +210,39 @@ fn wp569_a_using_enum_at_namespace_scope_and_a_deduction_guide() {
             &guide,
             "ownership_unkeyed: made entity legacy::<deduction guide for Dg>",
         );
+    }
+}
+
+/// A use through a namespace-scope `using enum E;` stopped the ordinary run with
+/// `unit_unknown` until WP-580, which no longer pins the name the `using enum`
+/// introduces. A use from inside, in the same opening or in another, moves with
+/// the enumeration. The name in a use from outside (`legacy::a`) is held, so the
+/// enumeration and the `using enum` stay and the rest moves. Verify accepts both
+/// files of that image and has no finding, the use included. The image is
+/// `not_verified` for two stale rows, `legacy::E` of the `using enum` that stays
+/// and the `legacy::a` it introduces: they are in no kept list
+/// (`spec/landed/migrate/WP-580.md`, "Limits").
+#[test]
+fn wp569_a_use_through_a_using_enum_at_namespace_scope_does_not_stop_the_run() {
+    let scoped = "enum class E { a = 4 }; using enum E;";
+    let inside = "int g() { return static_cast<int>(a); }";
+    let outside = "}\nint g() { return static_cast<int>(legacy::a); }\nnamespace legacy {";
+    let same = format!("namespace acme {{ {scoped} {inside} }}");
+    let first = format!("namespace acme {{ {scoped} }}");
+    let second = format!("namespace acme {{ {inside} }}");
+    let reopened = format!("}}\n// apart\n// apart\nnamespace legacy {{ {inside}");
+    for (tag, user, verdict, moved, pinned) in [
+        ("use-outside", outside, "not_verified", vec!["namespace acme { }"], 1),
+        ("use-inside", inside, "verified", vec![same.as_str()], 0),
+        ("use-inside-reopened", &reopened, "verified", vec![&first, &second], 0),
+    ] {
+        let a = source("", &format!("{scoped} {user}"));
+        let lines = [&moved[..], &[UNRELATED, ELSEWHERE]].concat();
+        for standard in ["c++20", "c++23"] {
+            let tag = format!("{tag}-{standard}");
+            let (run, pins) = run_and_pins_at(standard, &tag, &[("a.cpp", &a), OTHER], &[]);
+            assert_eq!(run, gives("refusal_free", verdict, &lines), "{tag}");
+            assert_eq!(pins, Some(pinned), "{tag}");
+        }
     }
 }
