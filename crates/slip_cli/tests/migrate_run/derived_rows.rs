@@ -9,9 +9,11 @@
 //! The programs are the text files in `derived_rows/`. A program begins with
 //! `//== <name> <standard> <before> <after>`: its exit value before the move
 //! and after, `-` for an after where nothing is published, `unlinked` for a
-//! program that does not link. `//stay` lines are its lines of the policy,
+//! program that does not link. An after `<ordinary>/<ladders>` says it for
+//! each mode where the two differ. `//stay` lines are its lines of the policy,
 //! `//cause` lines say why the digest does not cover it, and `//-- <file>`
-//! begins each file of a program that has several.
+//! begins each file of a program that has several. A file `../<name>` is
+//! outside the owned tree: the migration reads it and may not edit it.
 //!
 //! All programs of one text file are the readers of one migration of
 //! `llvm::sys` to `llvm::msys`, which costs a fraction of one migration
@@ -31,12 +33,14 @@ struct Program<'a> {
     name: &'a str,
     standard: &'a str,
     before: Exit,
-    /// `None` when nothing of the program is published.
-    after: Option<Exit>,
+    /// In the ordinary mode and with site ladders; `None` when nothing of the
+    /// program is published.
+    after: [Option<Exit>; 2],
     stay: Vec<&'a str>,
     /// The causes of its `indeterminate` rows, sorted.
     causes: Vec<&'a str>,
-    /// By name in the tree: `<program>.cpp`, or `<program>_<file>`.
+    /// By path from the owned tree: `<program>.cpp`, `<program>_<file>`, or
+    /// `../<program>_<file>`.
     files: Vec<(String, String)>,
 }
 
@@ -51,7 +55,10 @@ fn programs(fixture: &str) -> Vec<Program<'_>> {
                 name,
                 standard,
                 before: exit(before),
-                after: (after != "-").then(|| exit(after)),
+                after: after
+                    .split_once('/')
+                    .map_or([after; 2], |(ordinary, ladders)| [ordinary, ladders])
+                    .map(|after| (after != "-").then(|| exit(after))),
                 stay: Vec::new(),
                 causes: Vec::new(),
                 files: Vec::new(),
@@ -65,7 +72,8 @@ fn programs(fixture: &str) -> Vec<Program<'_>> {
         } else if let Some(cause) = line.strip_prefix("//cause ") {
             program.causes.push(cause);
         } else if let Some(file) = line.strip_prefix("//-- ") {
-            program.files.push((format!("{}_{file}", program.name), String::new()));
+            let (dir, file) = file.strip_prefix("../").map_or(("", file), |f| ("../", f));
+            program.files.push((format!("{dir}{}_{file}", program.name), String::new()));
         } else {
             if program.files.is_empty() {
                 program.files.push((format!("{}.cpp", program.name), String::new()));
@@ -76,6 +84,10 @@ fn programs(fixture: &str) -> Vec<Program<'_>> {
         }
     }
     out
+}
+
+fn is_source(file: &str) -> bool {
+    Path::new(file).extension().is_some_and(|e| e == "cpp")
 }
 
 /// Compiles, links and runs every program `wanted` holds of, four at a time.
@@ -117,7 +129,7 @@ fn exit(root: &Path, program: &Program<'_>, image: Option<&Path>) -> Exit {
         clang.arg("-ivfsoverlay").arg(vfs);
     }
     for (file, _) in &program.files {
-        if file.ends_with(".cpp") {
+        if is_source(file) {
             clang.arg(root.join("src").join(file));
         }
     }
@@ -153,7 +165,7 @@ fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
         assert!(right(p), "{tag}: {} does not belong here", p.name);
         for (file, text) in &p.files {
             fs::write(src.join(file), text).unwrap();
-            if file.ends_with(".cpp") {
+            if is_source(file) {
                 let cdb = write_cdb_standard(
                     &src,
                     oracle::oracle().as_command_word(),
@@ -180,9 +192,8 @@ fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
             wrong.push(format!("{}: before the move {exit:?}", p.name));
         }
     }
-    for (mode, flags) in
-        [("ordinary", &[][..]), ("ladders", &["--site-ladders", "--judge-rounds", "20"][..])]
-    {
+    let modes = [("ordinary", &[][..]), ("ladders", &["--site-ladders", "--judge-rounds", "20"])];
+    for (i, (mode, flags)) in modes.into_iter().enumerate() {
         let at = |name: &str| root.join(format!("{mode}-{name}"));
         let mut args =
             os(&["migrate", "run", "--from", "llvm::sys", "--to", "llvm::msys", "-j", "4"]);
@@ -212,8 +223,8 @@ fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
             |p: &Program<'_>| p.files.iter().any(|(f, _)| changed.contains(&f.as_str()));
         let after = exits(&root, &programs, Some(&at("vfs.json")), published);
         for (p, exit) in programs.iter().zip(after) {
-            if exit != p.after {
-                wrong.push(format!("{}, {mode}: published {exit:?}, not {:?}", p.name, p.after));
+            if exit != p.after[i] {
+                wrong.push(format!("{}, {mode}: published {exit:?}, not {:?}", p.name, p.after[i]));
             }
         }
     }
@@ -262,17 +273,17 @@ fn causes(root: &Path, program: &Program<'_>) -> Vec<String> {
 
 /// Nothing of the program is published.
 fn kept(p: &Program<'_>) -> bool {
-    p.after.is_none()
+    p.after == [None; 2]
 }
 
 /// The program is published and does what it did.
 fn moved(p: &Program<'_>) -> bool {
-    p.after == Some(p.before)
+    p.after == [Some(p.before); 2]
 }
 
-/// The program is published and does something else: a known wrong image.
+/// What is published of the program does something else: a known wrong image.
 fn changed(p: &Program<'_>) -> bool {
-    p.after.is_some_and(|after| after != p.before)
+    !kept(p) && p.after.iter().flatten().all(|after| *after != p.before)
 }
 
 #[test]
@@ -330,4 +341,19 @@ fn known_wrong_publications() {
     check("wrong-wp611", include_str!("derived_rows/wrong_local_bodies.txt"), changed);
     check("wrong-wp616", include_str!("derived_rows/wrong_indeterminate.txt"), changed);
     check("wrong", include_str!("derived_rows/wrong_known.txt"), changed);
+}
+
+/// What the rule spares and should not: the changed `<operands>` row of a
+/// lambda in an unevaluated operand. WP-611 stops these six programs; their
+/// twins, which mean the same, still move.
+#[test]
+fn known_wrong_publications_of_unevaluated_lambdas() {
+    let fixture = include_str!("derived_rows/wrong_unevaluated_lambdas.txt");
+    check(
+        "wrong-lambda",
+        fixture,
+        |p| {
+            if p.name.contains("_same_") { moved(p) } else { changed(p) }
+        },
+    );
 }
