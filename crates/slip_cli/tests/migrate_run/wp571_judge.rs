@@ -1,5 +1,5 @@
-//! WP-571. What the gates do with an image once some image of the run split
-//! a mover, and which stale rows can stop a run (`spec/landed/migrate/WP-477.md`).
+//! WP-571. Which images a run with site ladders publishes, and which stale
+//! rows can stop one (`spec/landed/migrate/WP-477.md`). All programs are C++20.
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::rows;
 use super::wp571_split::{LADDERS, OPEN, USER, WRAP, migrate};
@@ -32,12 +32,9 @@ fn wp571_a_pinned_split_must_not_change_an_instantiation() {
         ("two", &other, &extra[..], LADDERS),
     ] {
         let run = migrate(&format!("wp571-pinned-{name}"), main, extra, "", options, None);
-        assert_eq!(run.stop(), "split_unverified", "{name}: {:?}", run.summary);
-        assert!(run.patch.is_empty(), "{name}: {}", run.patch);
-        assert!(run.side("movers").is_empty(), "{name}: {:?}", run.summary);
+        run.withheld(name);
         let [(entity, Some(_))] = run.splits("direct")[..] else { panic!("{:?}", run.summary) };
         assert!(entity.starts_with("legacy::hv("), "{name}: {entity}");
-        assert!(run.declared.is_none(), "{name}");
     }
     // The ordinary plan keeps `N` with its overload, and no image splits it.
     let run = migrate("wp571-pinned-ordinary", &main, &[], "", &[], None);
@@ -46,9 +43,160 @@ fn wp571_a_pinned_split_must_not_change_an_instantiation() {
     assert!(rows(&run.summary, "refutations").is_empty(), "{:?}", run.summary);
 }
 
+/// `hv(N)` stays in every program, `N` and `look` can move, and `look` would
+/// then call the generic overload: 9 instead of 3. What holds `hv` differs,
+/// and in most of them no image splits an entity. Verify never accepts the
+/// reader which instantiates `look`, and that alone holds the image back.
+#[test]
+fn wp571_an_overload_that_stays_must_not_change_a_call() {
+    let types = "namespace legacy { struct N { int n; }; template<class T> int hv(T) { return 9; } \
+                 template<class T> int look(T t) { return hv(t); } }\n";
+    let header = format!("#pragma once\n{types}");
+    let include = "#include \"n.h\"\n";
+    let main = "int main() { return legacy::look(legacy::N{3}); }\n";
+    let go = "int go();\nint main() { return go(); }\n";
+    let caller = "int go() { return legacy::look(legacy::N{3}); }\n";
+    let define = "#define DEF(M) namespace M { int hv(N a) { return a.n; } }\nDEF(legacy)\n";
+    // Planning keeps `hv` before any edit, since its body is stringized.
+    let planned = format!(
+        "{OPEN}{WRAP}{types}#define BOTH OPEN {{ int hv(N); }} \
+         WRAP(namespace legacy {{ int hv(N a) {{ return a.n; }} }})\nBOTH\n"
+    );
+    // Alone, the first image splits this `f`.
+    let also = BOTH.replace("BOTH", "ALSO");
+    // `m.cpp` moves its declaration and keeps its definition. `b.cpp`
+    // declares the name that stays. Only C++ linkage makes that a split.
+    let split = |linkage: &str| {
+        let main = format!(
+            "{OPEN}{include}#define BOTH(M) OPEN {{ {linkage} int hv(N); }} \
+             namespace M {{ {linkage} int hv(N a) {{ return a.n; }} }}\nBOTH(legacy)\n{go}"
+        );
+        let caller = format!(
+            "{OPEN}{include}#define ID(M) OPEN {{ {linkage} int id(); }} \
+             namespace M {{ {linkage} int hv(N); {linkage} int id() {{ return 1; }} }}\n\
+             ID(legacy)\n{caller}"
+        );
+        (main, vec![("b.cpp", caller), ("n.h", header.clone())])
+    };
+    let (c_main, c_extra) = split("extern \"C\"");
+    let (cxx_main, cxx_extra) = split("");
+    let declared = format!("{header}namespace legacy {{ int hv(N); }}\n");
+    let third = [("b.cpp", caller), ("c.cpp", define)];
+    let third = third.map(|(path, text)| (path, format!("{include}{text}")));
+    let third: Vec<_> = third.into_iter().chain([("n.h", declared)]).collect();
+    // The image has an import for the call in `USE`. The withheld run has not.
+    let alias = "namespace legacy { inline int Name() { return 0; } }\n\
+                 #define USE(acme) legacy::Name\nint item = USE(x)();\n";
+    let programs = [
+        ("planned", format!("{planned}{main}"), vec![], false),
+        ("planned-beside-both", format!("{planned}{also}{main}"), vec![], false),
+        ("c-linkage", c_main, c_extra, false),
+        ("cxx-linkage", cxx_main, cxx_extra, true),
+        ("argument", format!("{types}{define}{main}"), vec![], false),
+        (
+            "argument-declared",
+            format!("{types}namespace legacy {{ int hv(N); }}\n{define}{main}"),
+            vec![],
+            false,
+        ),
+        ("argument-third-file", format!("{include}{go}"), third, false),
+        ("argument-and-an-alias", format!("{alias}{types}{define}{main}"), vec![], false),
+    ];
+    for (name, main, extra, splits) in programs {
+        let extra: Vec<_> = extra.iter().map(|(path, text)| (*path, text.as_str())).collect();
+        for (mode, options) in [("one", LADDERS), ("two", &["--site-ladders", "--passes", "2"])] {
+            let tag = format!("wp571-stays-{name}-{mode}");
+            let run = migrate(&tag, &main, &extra, "", options, None);
+            run.withheld(&tag);
+            assert_eq!(run.code, 3, "{tag}");
+            let issues = rows(&run.summary, "refutations");
+            let found: Vec<_> = issues
+                .iter()
+                .map(|r| (get_str(r, "cause").unwrap(), get_str(r, "name").unwrap()))
+                .collect();
+            let expected: &[_] = if splits {
+                &[("split", "acme::hv(acme::N)"), ("split", "legacy::id()")]
+            } else {
+                &[]
+            };
+            assert_eq!(found, expected, "{tag}: {:?}", run.summary);
+        }
+    }
+}
+
+/// A policy keeps `k`, and with it the linkage block it shares with an
+/// overload of `operator+`. The parameter type and the calling template can
+/// move, and `add` would then call the generic overload: 1 instead of 4.
+/// Without the stay the whole program moves.
+#[test]
+fn wp571_an_overload_beside_a_policy_stay_must_not_change_a_call() {
+    let types = "namespace legacy { struct T { int q; }; \
+                 template<class X> int operator+(X, long) { return 1; } \
+                 template<class X> int add(X x) { return x + 0; } }\n";
+    let block = "namespace legacy {\nextern \"C++\" {\ninline int k() { return 0; }\n\
+                 inline int operator+(T, int) { return 4; }\n}\n}\n";
+    let main = "namespace legacy { int f() { return 0; } }\nint g();\nint main() { return g(); }\n";
+    let caller = "int g() { return legacy::add(legacy::T{0}); }\n";
+    let one = [("b.cpp", format!("{types}{block}{caller}"))];
+    let header = [
+        ("b.cpp", format!("#include \"h.h\"\n{caller}")),
+        ("h.h", format!("#pragma once\n{types}{block}")),
+    ];
+    let stay = "stay legacy::k\n";
+    for (name, extra) in [("file", &one[..]), ("header", &header[..])] {
+        let extra: Vec<_> = extra.iter().map(|(path, text)| (*path, text.as_str())).collect();
+        for (mode, options) in [("one", LADDERS), ("two", &["--site-ladders", "--passes", "2"])] {
+            let tag = format!("wp571-policy-{name}-{mode}");
+            let run = migrate(&tag, main, &extra, stay, options, None);
+            run.withheld(&tag);
+            assert_eq!(run.code, 4, "{tag}");
+        }
+        // `migrate` compares what the sources and the image return.
+        for (mode, policy, options) in
+            [("ordinary", stay, &[][..]), ("ordinary-free", "", &[]), ("free", "", LADDERS)]
+        {
+            let tag = format!("wp571-policy-{name}-{mode}");
+            let run = migrate(&tag, main, &extra, policy, options, None);
+            assert_eq!((run.stop(), run.code), ("refusal_free", 4), "{tag}: {:?}", run.summary);
+            assert!(run.patch.contains("+namespace acme { int f()"), "{tag}: {}", run.patch);
+            let moved = run.patch.contains("acme::add(acme::T{0})");
+            assert_eq!(moved, policy.is_empty(), "{tag}: {}", run.patch);
+        }
+    }
+}
+
+/// The first image moves the declaration and leaves the definition. Verify
+/// accepts both of its readers, since no file has a declaration of each
+/// side, so only the split refutes it. The two rules need each other.
+#[test]
+fn wp571_a_split_that_every_reader_accepts() {
+    let main =
+        format!("{OPEN}#define BOTH(N) OPEN {{ }} namespace N {{ void f() {{}} }}\nBOTH(legacy)\n");
+    for (name, options) in [("one", LADDERS), ("two", &["--site-ladders", "--passes", "2"])] {
+        let tag = format!("wp571-accepted-split-{name}");
+        // The image is linked. That of the split is not a program.
+        let run = migrate(&tag, &main, &[("b.cpp", USER)], "", options, None);
+        assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+        assert!(run.patch.contains("+#define OPEN namespace acme"), "{tag}: {}", run.patch);
+        assert!(!run.patch.contains("BOTH(acme)"), "{tag}: {}", run.patch);
+        assert!(run.side("movers").is_empty(), "{tag}: {:?}", run.summary);
+        let [("acme::f()", Some(_))] = run.splits("kept_via")[..] else {
+            panic!("{tag}: {:?}", run.summary)
+        };
+        // Nothing else spoke against that image.
+        assert_eq!(rows(&run.summary, "refutations").len(), 1, "{tag}: {:?}", run.summary);
+        let ladders = get_field(&rows(&run.summary, "rounds")[0], "site_ladders").unwrap();
+        let [split, repaired] = rows(ladders, "blame") else { panic!("{tag}: {ladders:?}") };
+        let [only] = rows(split, "refutations") else { panic!("{tag}: {split:?}") };
+        assert_eq!(get_str(only, "reason"), Some("split"), "{tag}");
+        assert!(rows(split, "newly_rejected").is_empty(), "{tag}: {split:?}");
+        assert!(rows(repaired, "refutations").is_empty(), "{tag}: {repaired:?}");
+    }
+}
+
 /// Verify accepts the reader of `b.cpp` by outcome: only one part of its
-/// directive pair can name both namespaces (WP-492). That is enough after
-/// a split too.
+/// directive pair can name both namespaces (WP-492). That is enough
+/// to publish.
 #[test]
 fn wp571_a_reader_accepted_by_outcome_still_publishes() {
     let main = format!("{OPEN}{BOTH}int go();\nint main() {{ legacy::f(); return go() - 3; }}\n");
@@ -68,8 +216,53 @@ fn wp571_a_reader_accepted_by_outcome_still_publishes() {
     let [("legacy::f()", Some(_))] = run.splits("direct")[..] else { panic!("{:?}", run.summary) };
 }
 
+/// What a run does today, not what it should do: one name verify has no
+/// verdict on holds back the whole image. `b.cpp` reads nothing that moves,
+/// and the image is right, as ordinary mode shows. Verify does not account
+/// for the qualifier of `p->Q::~Q()`
+/// (`unaccounted spelling/pseudo-destructor-qualifier`); WP-616 is to treat
+/// it. Without the qualifier the same program is published.
+#[test]
+fn wp571_a_reader_of_no_mover_can_hold_back_the_image() {
+    let main = "namespace legacy { int moves() { return 5; } }\n\
+                int main() { return legacy::moves(); }\n";
+    let other = "#include \"dep/q.h\"\nint other() { Q q; return gone(&q); }\n";
+    let header = |name: &str| {
+        format!(
+            "#pragma once\nstruct Q {{ int v = 1; }};\n\
+             template <class T> int gone(T *p) {{ return (p->{name}(), 7); }}\n"
+        )
+    };
+    for (name, written, published) in [("qualified", "Q::~Q", false), ("unqualified", "~T", true)] {
+        let tag = format!("wp571-no-mover-{name}");
+        let header = header(written);
+        let extra = [("b.cpp", other), ("dep/q.h", header.as_str())];
+        for (mode, options) in [("ladders", LADDERS), ("ordinary", &[])] {
+            let tag = format!("{tag}-{mode}");
+            let run = migrate(&tag, main, &extra, "", options, None);
+            assert_eq!(run.code, 5, "{tag}");
+            let last = rows(&run.summary, "rounds").last().unwrap();
+            let gate = get_field(last, "publication").unwrap();
+            let unverified = u64::from(!published);
+            assert_eq!(get_u64(gate, "unverified"), Some(unverified), "{tag}: {gate:?}");
+            if options.is_empty() || published {
+                assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+                assert!(
+                    run.patch.contains("+namespace acme { int moves()"),
+                    "{tag}: {}",
+                    run.patch
+                );
+            } else {
+                run.withheld(&tag);
+            }
+        }
+    }
+}
+
 /// The two halves of a function with C language linkage are one entity
-/// ([dcl.link]/6), so the image that parts them is the same program.
+/// ([dcl.link]/6), so parting them is no split. Here every call names the
+/// function and the image is the same program. A call by argument-dependent
+/// lookup can change: `wp571_an_overload_that_stays_must_not_change_a_call`.
 #[test]
 fn wp571_a_c_linkage_function_may_split() {
     let both = "#define BOTH(N) OPEN { extern \"C\" int f(); } \
@@ -83,6 +276,49 @@ fn wp571_a_c_linkage_function_may_split() {
     assert!(run.patch.contains("\n BOTH(legacy)"), "{}", run.patch);
     assert!(run.patch.contains("acme::f()"), "{}", run.patch);
     assert!(rows(&run.summary, "refutations").is_empty(), "{:?}", run.summary);
+}
+
+/// What a run does today, not what it should do: WP-622 is to treat this.
+/// The halves of an `inline` or `constexpr` function with C language linkage
+/// are parted like those of any other. Verify accepts every reader, and
+/// Clang builds the image to the same value. GCC 14 does not build it. It
+/// says `inline function 'int acme::hv(acme::N)' used but never defined`, and
+/// the link or the constant expression fails.
+#[test]
+fn wp571_an_inline_c_linkage_function_still_splits() {
+    let types = |kind: &str| {
+        format!(
+            "namespace legacy {{ struct N {{ int n; }}; \
+             template<class T> {kind} int hv(T) {{ return 9; }} \
+             template<class T> {kind} int look(T t) {{ return hv(t); }} }}\n"
+        )
+    };
+    let both = |kind: &str| {
+        format!(
+            "{OPEN}#define BOTH(M) OPEN {{ extern \"C\" {kind} int hv(N); }} \
+             namespace M {{ extern \"C\" {kind} int hv(N a) {{ return a.n; }} }}\nBOTH(legacy)\n"
+        )
+    };
+    let constant = format!(
+        "{}{}int a[legacy::look(legacy::N{{3}})];\nint main() {{ return sizeof(a) / sizeof(int); }}\n",
+        types("constexpr"),
+        both("constexpr")
+    );
+    let main = "#include \"n.h\"\nint go();\nint main() { return go(); }\n";
+    let header = format!("#pragma once\n{}{}", types("inline"), both("inline"));
+    let caller = "#include \"n.h\"\nint go() { return legacy::look(legacy::N{3}); }\n";
+    let extra = [("b.cpp", caller), ("n.h", header.as_str())];
+    for (name, main, extra) in [("constexpr", constant.as_str(), &[][..]), ("inline", main, &extra)]
+    {
+        let run = migrate(&format!("wp571-c-{name}"), main, extra, "", LADDERS, None);
+        assert_eq!((run.stop(), run.code), ("refusal_free", 3), "{name}: {:?}", run.summary);
+        assert!(run.patch.contains("+#define OPEN namespace acme"), "{name}: {}", run.patch);
+        assert!(run.patch.contains("\n BOTH(legacy)"), "{name}: {}", run.patch);
+        assert!(rows(&run.summary, "refutations").is_empty(), "{name}: {:?}", run.summary);
+        let last = rows(&run.summary, "rounds").last().unwrap();
+        let gate = get_field(last, "publication").unwrap();
+        assert_eq!(get_u64(gate, "unverified"), Some(0), "{name}: {gate:?}");
+    }
 }
 
 /// More rows than a reader lists, all of using-shadows, which no plan moves

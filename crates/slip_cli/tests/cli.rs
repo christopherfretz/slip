@@ -842,6 +842,31 @@ fn s7_interrupted_parse() {
     assert_eq!(record.jobs[0].shard, None);
 }
 
+/// Opens the named pipe `path` for writing once `slip` has it open for
+/// reading: the kernel completes neither open before the other. While the
+/// returned end is open and unwritten, that read does not return.
+///
+/// The interrupted commands below take their jobserver tokens before they
+/// open their input, so once this returns `slip` holds all it will ask for.
+/// Only then may a test use [`slip_exec::jobserver::status`]: it takes the
+/// idle tokens out to count them, and a `slip` that meets the pool empty at
+/// that moment goes on with fewer threads for good.
+fn open_once_read(slip: &mut Child, path: &Path) -> std::fs::File {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let pipe = path.to_owned();
+    std::thread::spawn(move || {
+        let _ = tx.send(std::fs::OpenOptions::new().write(true).open(pipe));
+    });
+    let mut opened = None;
+    wait_until(&format!("slip to read {}", path.display()), Duration::from_mins(1), || {
+        opened = rx.try_recv().ok();
+        let ended = slip.try_wait().unwrap();
+        assert!(ended.is_none(), "slip ended before it was interrupted: {ended:?}");
+        opened.is_some()
+    });
+    opened.unwrap().expect("open the pipe for writing")
+}
+
 /// WP-524: `slip plan` installs a signal handler before acquiring jobserver
 /// tokens in `build_and_publish`, so `SIGTERM` while blocked reading the
 /// compilation database returns every held FIFO token.
@@ -871,9 +896,12 @@ fn wp524_interrupted_plan_returns_jobserver_tokens() {
     let pid = slip.id();
 
     // `-j3` acquires 1 implicit token + 2 FIFO tokens before opening `cdb.json`.
-    wait_until("slip plan to hold 2 jobserver tokens", Duration::from_mins(1), || {
-        slip_exec::jobserver::status(&js_fifo).ok() == Some(2)
-    });
+    let db_writer = open_once_read(&mut slip, &db_fifo);
+    assert_eq!(
+        slip_exec::jobserver::status(&js_fifo).unwrap(),
+        2,
+        "slip plan holds 2 of the 4 jobserver tokens while it reads the database"
+    );
 
     assert!(proc::tool("kill").args(["-TERM", &pid.to_string()]).status().unwrap().success());
     let status = wait_bounded(&mut slip, Duration::from_mins(1));
@@ -884,7 +912,7 @@ fn wp524_interrupted_plan_returns_jobserver_tokens() {
         4,
         "slip plan must return all held jobserver tokens on SIGTERM"
     );
-    drop(js_rw);
+    drop((db_writer, js_rw));
 }
 
 /// WP-524: `slip declare` installs a signal handler in `enumerate::run` before
@@ -958,9 +986,12 @@ fn wp524_interrupted_declare_returns_jobserver_tokens() {
     let stderr = reader(slip.stderr.take().unwrap());
     let pid = slip.id();
 
-    wait_until("slip declare to hold 2 jobserver tokens", Duration::from_mins(1), || {
-        slip_exec::jobserver::status(&js_fifo).ok() == Some(2)
-    });
+    let shard_writer = open_once_read(&mut slip, &shard_path);
+    assert_eq!(
+        slip_exec::jobserver::status(&js_fifo).unwrap(),
+        2,
+        "slip declare holds 2 of the 4 jobserver tokens while it reads the map shard"
+    );
 
     assert!(proc::tool("kill").args(["-TERM", &pid.to_string()]).status().unwrap().success());
     let status = wait_bounded(&mut slip, Duration::from_mins(1));
@@ -971,7 +1002,7 @@ fn wp524_interrupted_declare_returns_jobserver_tokens() {
         4,
         "slip declare must return all held jobserver tokens on SIGTERM"
     );
-    drop(js_rw);
+    drop((shard_writer, js_rw));
 }
 
 // ----- the map task (spec/model.md §8.5) ----------------------------------------
