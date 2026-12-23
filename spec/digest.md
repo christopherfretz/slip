@@ -3185,10 +3185,29 @@ the pre-image walk reads `[pre_lo, pre_hi)` and the post-image walk reads
 A `StringLiteral` candidate is admitted as a **string site** (byte `2`) iff all
 five conditions hold (any failure keeps byte `0`, strict):
 
-1. **Decayed.** Operand, through parentheses only, of an `ArrayToPointerDecay`
-   written in the same stream (`decayed && by_value == 0`). A literal whose
-   array bound or object is read (`sizeof`, array initialisation, reference to
-   array, `constexpr` pointer) is strict.
+1. **Use (WP-526).** Require `by_value == 0`. The ordinary proof is an
+   operand, through parentheses only, of an `ArrayToPointerDecay` written
+   in the same stream. When there is no such decay, a dependent call
+   can instead defer observation to its instantiations. Query Kiln's
+   `stringized_literal_holders` with this literal's `ExprId` in this
+   image. Require an exact, nonempty answer and the aggregate verdict
+   `Deferred`. This proves that at least one direct holder defers use
+   and that every other holder either defers use or proves a runtime
+   decay. `LengthObserved`, `Unknown`, an inexact enumeration and a
+   missing record all fail this proof. A lambda's direct holder is its
+   call operator. No holder is inferred from a name or location.
+   Keep the proof kind in memory, distinguishing a deferred pattern
+   with a concrete decay from one with only deferred uses. Both use the
+   existing string site byte and marked content. A literal whose array
+   is read itself (`sizeof`, array initialisation, reference to array) and
+   the initializer of a `constexpr` pointer stay strict. The argument of a
+   compiler builtin that takes a pointer does not: with
+   `__builtin_object_size` or `__builtin_strlen` it has the conversion in
+   its own stream. It is accepted although its value changes when the call
+   is evaluated at run time or initializes a local `const` or a `constinit`
+   variable. As an enumerator, a case label, an array bound or the value of
+   a `constexpr` variable, the changed value is a finding (`verify.md`
+   §4.4).
 2. **Stringise origin.** Ordinary `StringKind`; walking zero or more plain
    `Origin::Arg` hops from `loc` (each with `ParamUse::Plain` at `use_tok` and
    not `ExpFlags::REGROUPED`, cycle-checked and bounded at 256 hops) reaches
