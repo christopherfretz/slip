@@ -2,7 +2,8 @@
 use super::wp438_judge::run_with_options;
 use super::*;
 
-pub(super) fn verify(root: &Path, summary: &Value, count: u64) {
+/// The exit code and the report of `slip verify` on the published overlay.
+pub(super) fn verify_report(root: &Path, summary: &Value, declared: &str) -> (i32, Value) {
     let src = root.join("src");
     let store = root.join("verify-store");
     let mut args = os(&["parse", "-j", "1"]);
@@ -22,13 +23,18 @@ pub(super) fn verify(root: &Path, summary: &Value, count: u64) {
     let report = root.join("verify.json");
     let mut args = os(&["verify", "--round", "1", "-j", "1", "--plan", plan, "--overlay", overlay]);
     for (flag, path) in
-        [("--store", store), ("--declared", root.join("declared")), ("--report", report.clone())]
+        [("--store", store), ("--declared", root.join(declared)), ("--report", report.clone())]
     {
         args.extend([flag.into(), path.into()]);
     }
     let (code, stdout, err) = run_slip_env(&args, None);
-    assert_eq!(code, 0, "{stdout}\n{err}");
-    let doc = json::parse(&fs::read(report).unwrap()).unwrap();
+    let raw = fs::read(report).unwrap_or_else(|e| panic!("{e}: {stdout}\n{err}"));
+    (code, json::parse(&raw).unwrap())
+}
+
+pub(super) fn verify(root: &Path, summary: &Value, count: u64) {
+    let (code, doc) = verify_report(root, summary, "declared");
+    assert_eq!(code, 0, "{doc:?}");
     assert_eq!(get_str(&doc, "verdict"), Some("verified"));
     assert_eq!(get_u64(doc.get("observers").unwrap(), "verified"), Some(1));
     assert_eq!(get_u64(doc.get("findings").unwrap(), "total"), Some(0));

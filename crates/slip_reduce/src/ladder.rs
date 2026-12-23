@@ -448,6 +448,18 @@ impl Ladders {
         true
     }
 
+    /// Give a previously proposed write another comparison. An atomic
+    /// group can be retried in place but cannot change one member alone.
+    pub fn retry(&mut self, site: &Site, rung: &Rung) -> bool {
+        let Some(ladder) = self.sites.get_mut(site) else { return false };
+        if self.dropped.contains_key(site) || ladder.unit.is_some() {
+            return ladder.chosen() == rung;
+        }
+        let Some(index) = ladder.rungs.iter().position(|(_, r)| r == rung) else { return false };
+        ladder.current = index;
+        true
+    }
+
     /// Undo all joined members together. No changes to subjects or pins.
     pub fn undo(&mut self, site: &Site) {
         if let Some(id) = self.sites.get(site).and_then(|l| l.unit) {
