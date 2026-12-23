@@ -183,11 +183,12 @@ int main(){ return a*10+X<int>::m; }
 
 /// The unit asks for `X<long>::m`: after the move in the lookup already, and
 /// before it only through two functions that `main` calls. `$class` stands
-/// between the two.
+/// between the two. `n` has no initializer, so it is no start to a rule either
+/// that asks ordinary variables to be declared constant.
 macro_rules! beside {
     ($class:literal) => {
         Program {
-            header: "inline int n=0; inline int next(){ return ++n; }
+            header: "inline int n; inline int next(){ return ++n; }
 template<class T> struct X{ static int m; };
 template<class T> int X<T>::m=next();
 struct F{ int* p; template<class T> F(T):p(&X<T>::m){} };
@@ -278,7 +279,8 @@ int main(){ return g1<int>(); }
 /// elements' constructor asks whether it is evaluated as a constant. A
 /// `std::string_view` table is such a one. Kiln calls the table constant, and
 /// the gate takes that for an ordinary variable, so it sees the one start
-/// `X<int>::m` in both images.
+/// `X<int>::m` in both images. When an ordinary variable has to be declared
+/// constant too, the unit is refused, with one ordinary variable.
 #[test]
 fn an_ordinary_table_that_gcc_fills_at_run_time_is_missed() {
     published("table", table!("const"));
