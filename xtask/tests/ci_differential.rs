@@ -23,7 +23,6 @@ use common::{
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::io::Write as _;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use xtask::ci::KILN_CRATES;
@@ -221,8 +220,7 @@ impl Lane {
         let space_dir = outer.join("dir with space");
         std::fs::create_dir_all(&space_dir).unwrap();
         let xtask_space = space_dir.join("xtask");
-        std::fs::copy(&xtask_real, &xtask_space).unwrap();
-        std::fs::set_permissions(&xtask_space, std::fs::Permissions::from_mode(0o755)).unwrap();
+        common::copy_executable(&xtask_real, &xtask_space).unwrap();
         let shared_target = outer.join("shared-target");
         let ws = outer.join("ws");
         std::fs::create_dir_all(ws.join(".cargo")).unwrap();

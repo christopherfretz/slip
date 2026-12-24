@@ -35,6 +35,18 @@ struct Run {
 /// `(name, source, flag)` compiled as `name.cpp` with `-std=c++17 flag`.
 fn run(label: &str, header: &str, units: &[(&str, String, &str)], stays: &str) -> Run {
     let root = test_root(&format!("wp256-{label}"));
+    let (report, patch, store) = run_in(label, &root, header, units, stays);
+    Run { report, patch, store, _root: root }
+}
+
+/// [`run`] inside an existing directory `root`.
+fn run_in(
+    label: &str,
+    root: &Path,
+    header: &str,
+    units: &[(&str, String, &str)],
+    stays: &str,
+) -> (Value, String, std::path::PathBuf) {
     fs::write(root.join("h.h"), header).unwrap();
     let mut commands = Vec::new();
     for (name, source, flag) in units {
@@ -78,7 +90,7 @@ fn run(label: &str, header: &str, units: &[(&str, String, &str)], stays: &str) -
     ]);
     for (flag, path) in [
         ("--db", db.as_path()),
-        ("--owned", root.as_ref()),
+        ("--owned", root),
         ("--policy", policy.as_path()),
         ("--store", store.as_path()),
         ("--summary", summary.as_path()),
@@ -109,7 +121,7 @@ fn run(label: &str, header: &str, units: &[(&str, String, &str)], stays: &str) -
             String::from_utf8_lossy(&out.stderr)
         );
     }
-    Run { report, patch, store, _root: root }
+    (report, patch, store)
 }
 
 fn a8(report: &Value) -> &Value {
@@ -242,12 +254,21 @@ fn a8_records_do_not_grow_with_the_reading_commands() {
     let strip = |records: &str| -> Vec<String> {
         records.lines().map(|line| line.splitn(4, ' ').nth(3).unwrap().to_owned()).collect()
     };
+    // Both runs share one scratch root with equal-length sibling directories
+    // so embedded paths have the same byte length regardless of the global
+    // scratch counter's digit width.
+    let base = test_root("wp256-linear");
+    let (two_root, three_root) = (base.join("run-2"), base.join("run-3"));
+    assert_eq!(two_root.as_os_str().len(), three_root.as_os_str().len());
+    fs::create_dir(&two_root).unwrap();
+    fs::create_dir(&three_root).unwrap();
     let (header, units) = dead_units(false);
-    let two = run("linear-2", &header, &units, stays());
+    let (two_report, _, two_store) = run_in("linear-2", &two_root, &header, &units, stays());
     let (header, units) = dead_units(true);
-    let three = run("linear-3", &header, &units, stays());
-    assert!(moved(&three.patch), "{}", three.patch);
-    let (two_records, three_records) = (hazard_records(&two.store), hazard_records(&three.store));
+    let (three_report, three_patch, three_store) =
+        run_in("linear-3", &three_root, &header, &units, stays());
+    assert!(moved(&three_patch), "{three_patch}");
+    let (two_records, three_records) = (hazard_records(&two_store), hazard_records(&three_store));
     assert!(!two_records.records.is_empty());
     assert_eq!(strip(&two_records.records), strip(&three_records.records));
     assert!(
@@ -263,7 +284,7 @@ fn a8_records_do_not_grow_with_the_reading_commands() {
         three_records.instances
     );
     for key in ["records", "record_bytes"] {
-        assert_eq!(get_field(a8(&two.report), key), get_field(a8(&three.report), key), "{key}");
+        assert_eq!(get_field(a8(&two_report), key), get_field(a8(&three_report), key), "{key}");
     }
 }
 

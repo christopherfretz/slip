@@ -1,8 +1,10 @@
 //! WP-584. Which readers an image is rejected for, and by which rows. The
 //! programs have no standard header. They give the same result as C++17, C++20
 //! and C++23, and run as C++23.
+use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
+use super::wp584_compilers::{code_at, published};
 use super::wp584_operators::judged_image;
 use super::*;
 use std::collections::BTreeMap;
@@ -310,13 +312,13 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
     }
 }
 
-/// STATED LIMIT, not wanted behaviour: a use that reaches an enumerator
-/// through a using-declaration gets no new spelling, because the owner of
-/// the name is not known to be the moving namespace. The search proposes the
-/// move all the same, and the use then does not build. `using enum` is the
-/// same (Kiln's WP-5578).
+/// A use that reaches an enumerator through a using-declaration or a `using
+/// enum` moves with it. Until Kiln's WP-5578 (pin of WP-630) the owner of such
+/// a name was not known to be the moving namespace. The use kept `legacy::a`,
+/// did not build after the move, and the image was rejected. The programs return 7
+/// before and after with GCC too.
 #[test]
-fn wp584_limit_an_enumerator_by_a_using_declaration_is_not_published() {
+fn wp584_an_enumerator_by_a_using_declaration_is_published() {
     let programs = [
         ("enum-declared", "namespace legacy { enum class E { a = 7 }; using E::a; }", "a"),
         ("enum-class", "namespace legacy { struct S { enum K { a = 7 }; }; using S::a; }", "a"),
@@ -329,16 +331,20 @@ fn wp584_limit_an_enumerator_by_a_using_declaration_is_not_published() {
         ("enum-written", "namespace legacy { enum class E { a = 7 }; using E::a; }", "E::a"),
         ("enum-unscoped", "namespace legacy { enum E { a = 7 }; using legacy::a; }", "a"),
     ];
+    let gcc = gcc("an enumerator by a using-declaration");
     for (name, declared, used) in programs {
         let main =
             format!("{declared}\nint main() {{ return static_cast<int>(legacy::{used}); }}\n");
         let run = judge(name, &main, &[]);
-        if ["enum-written", "enum-unscoped"].contains(&name) {
-            run.published();
-            continue;
+        run.published();
+        if let Some(gcc) = &gcc {
+            for file in [run.root.join("src/m.cpp"), published(&run.root)] {
+                let code = code_at(STANDARD, &run.root, with_linker(gcc), &file);
+                assert_eq!(code, Some(7), "{name}: {}", file.display());
+            }
         }
-        let row = ("diagnostic", "use of undeclared identifier 'legacy'");
-        assert_eq!(run.rejected(), BTreeMap::from([("m.cpp", vec![row])]), "{name}");
+        let moved = format!("+int main() {{ return static_cast<int>(acme::{used}); }}");
+        assert!(run.patch.contains(&moved), "{name}: {}", run.patch);
     }
 }
 
