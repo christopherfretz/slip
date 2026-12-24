@@ -7,7 +7,7 @@ use slip_model::digests::{
     AltDigests, AltGroupSum, Alternate, Digests, Group, GroupClass, SCHEME, Unit, alt_group_units,
     group_digest, tu_alt_digest, tu_digest,
 };
-use slip_model::keys::Key;
+use slip_model::keys::{Key, KeyKind, Name, Parent, Rule};
 use slip_model::names::NamesEntry;
 use slip_model::verdict::{
     Finding, FindingKind, OneSidedDerived, OneSidedSide, Verdict, VerdictKind,
@@ -2328,13 +2328,22 @@ fn after(homes: &[(&[Option<u8>], bool)]) -> PlacedEntity {
         stands_for: ns.iter().map(|n| n.map(key)).collect(),
         defines,
     });
-    PlacedEntity {
-        key: key(1),
-        class: Declared,
-        file: b"a.h".to_vec(),
-        homes: homes.collect(),
-        told: true,
-    }
+    PlacedEntity { key: key(1), class: Declared, file: b"a.h".to_vec(), homes: homes.collect() }
+}
+
+/// A declaration that moves namespace `legacy`.
+fn of_namespace() -> slip_model::declared::Declared {
+    declaring(vec![move_rule(Parent::Root, KeyKind::Namespace, "legacy", "acme")])
+}
+
+fn declaring(rules: Vec<Rule>) -> slip_model::declared::Declared {
+    slip_model::declared::Declared::new(rules, vec![], vec![], vec![]).unwrap()
+}
+
+fn move_rule(parent: Parent, kind: KeyKind, name: &str, to: &str) -> Rule {
+    let name = |n: &str| Name::Identifier(n.as_bytes().to_vec());
+    let (name, to_name) = (name(name), name(to));
+    Rule { parent, kind, name, disc: None, to_parent: parent, to_name }
 }
 
 /// spec/verify.md §4.6: one length, and at each position a namespace the
@@ -2343,7 +2352,9 @@ fn after(homes: &[(&[Option<u8>], bool)]) -> PlacedEntity {
 fn s4_6_homes_agree_position_by_position() {
     let (one, two) = (Some(1), Some(2));
     let pre = [before(&[(one, false), (two, true)])];
-    let agrees = |homes: &[(&[Option<u8>], bool)]| homes_differ(&pre, &[after(homes)]).is_empty();
+    let declared = of_namespace();
+    let agrees =
+        |homes: &[(&[Option<u8>], bool)]| homes_differ(&pre, &[after(homes)], &declared).is_empty();
     assert!(agrees(&[(&[one], false), (&[two], true)]));
     assert!(agrees(&[(&[one, Some(3)], false), (&[Some(3), two], true)]));
     // Another namespace, the global one, or none that is known.
@@ -2363,9 +2374,10 @@ fn s4_6_homes_agree_position_by_position() {
 /// namespace alone.
 #[test]
 fn s4_6_an_entity_without_a_list_is_a_global_one() {
-    assert!(homes_differ(&[], &[after(&[(&[None], true)])]).is_empty());
+    let declared = of_namespace();
+    assert!(homes_differ(&[], &[after(&[(&[None], true)])], &declared).is_empty());
     for homes in [&[(&[Some(1)][..], true)][..], &[(&[None], false), (&[Some(1)], true)]] {
-        assert_eq!(homes_differ(&[], &[after(homes)]).len(), 1);
+        assert_eq!(homes_differ(&[], &[after(homes)], &declared).len(), 1);
     }
 }
 
@@ -2375,8 +2387,10 @@ fn s4_6_an_entity_without_a_list_is_a_global_one() {
 #[test]
 fn s4_6_an_entity_that_no_line_speaks_of_may_move() {
     let (one, two) = (Some(1), Some(2));
+    let class = move_rule(Parent::Root, KeyKind::Class, "M", "N");
     let agrees = |pre: &[CEntity], homes: &[(&[Option<u8>], bool)], told| {
-        homes_differ(pre, &[PlacedEntity { told, ..after(homes) }]).is_empty()
+        let declared = if told { of_namespace() } else { declaring(vec![class.clone()]) };
+        homes_differ(pre, &[after(homes)], &declared).is_empty()
     };
     let single = [before(&[(one, true)])];
     for (pre, to) in [(&single[..], two), (&single, None), (&[], two)] {
@@ -2395,6 +2409,16 @@ fn s4_6_an_entity_that_no_line_speaks_of_may_move() {
     assert!(!agrees(&pair, &[(&[one], true)], false));
     assert!(!agrees(&pair, &[(&[Some(3)], true), (&[two], false)], false));
     assert!(!agrees(&pair, &[(&[two], true), (&[one], false)], false));
+    // A line of its own: it is kept, or a rule gives it its key.
+    let kept = declaring(vec![class.clone()]).with_kept(vec![key(1)]).unwrap();
+    assert_eq!(homes_differ(&single, &[after(&[(&[two], true)])], &kept).len(), 1);
+    let line = move_rule(Parent::CLinkage, KeyKind::Function, "f", "g");
+    let made =
+        Key { parent: line.parent, kind: line.kind, name: line.to_name.clone(), disc: None }.id();
+    let was = [CEntity { key: made, ..single[0].clone() }];
+    let is = [PlacedEntity { key: made, ..after(&[(&[two], true)]) }];
+    assert_eq!(homes_differ(&was, &is, &declaring(vec![line])).len(), 1);
+    assert!(homes_differ(&was, &is, &declaring(vec![class])).is_empty());
 }
 
 /// spec/verify.md §4.6: the finding has the entity's key and file, is one

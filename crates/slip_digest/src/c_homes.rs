@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_model::Digest;
 use slip_model::c_homes::{PlacedEntity, PlacedHome};
-use slip_model::keys::{Key, KeyKind, Rule};
+use slip_model::keys::{Key, Rule};
 
 use crate::keys::KeyRes;
 use crate::rule_use::Counting;
@@ -32,15 +32,13 @@ struct Home {
 /// Every written entity with C language linkage and its homes, ascending by
 /// key. Keys two entities share have the homes of both: their unit is
 /// indeterminate (`units::mark_collisions`). `counting` is the walk's use of
-/// its rules, `kept` is `Declared.kept`.
+/// its rules.
 pub(crate) fn collect(
     w: &mut Walk<'_>,
     written: &[Written],
     counting: Option<&Counting>,
-    kept: &[Digest],
 ) -> Vec<PlacedEntity> {
     let emptied = emptied(w);
-    let of_namespace = w.rules.rules().iter().any(|r| r.kind == KeyKind::Namespace);
     let mut out: Vec<PlacedEntity> = Vec::new();
     for u in written.iter().filter(|u| u.part.is_none() && u.view.is_none()) {
         let Some(e) = u.entity.filter(|&e| w.keyed_c_linkage(e)) else { continue };
@@ -49,15 +47,13 @@ pub(crate) fn collect(
             None => w.rules.is_empty().then_some((false, false)),
         };
         let homes = homes(w, e).iter().map(|h| placed(w, h, role, &emptied)).collect();
-        let told = of_namespace || emptied.contains(&u.key) || kept.contains(&u.key);
-        out.push(PlacedEntity { key: u.key, class: u.class, file: u.file.to_vec(), homes, told });
+        out.push(PlacedEntity { key: u.key, class: u.class, file: u.file.to_vec(), homes });
     }
     out.sort_by_key(|e| e.key);
     out.dedup_by(|next, kept| {
         let same = next.key == kept.key;
         if same {
             kept.homes.append(&mut next.homes);
-            kept.told |= next.told;
         }
         same
     });
