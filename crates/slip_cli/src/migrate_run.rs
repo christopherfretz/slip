@@ -393,6 +393,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if let Some(patch_path) = &a.patch {
             write_file_atomic(patch_path, b"")?;
         }
+        if let Some(decl_path) = &a.declared
+            && let Err(e) = fs::remove_file(decl_path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(Failure::Input(format!(
+                "migrate run: remove {}: {e}",
+                decl_path.display()
+            )));
+        }
         if let Some(vfs_path) = &a.vfs {
             match fs::remove_file(vfs_path) {
                 Ok(()) => {}

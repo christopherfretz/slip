@@ -156,6 +156,8 @@ fn partial_selection_in_judged_modes_stops_before_survey() {
             assert_eq!(get_u64(&summary, "total_commands"), Some(4));
             assert_eq!(summary.get("overlay"), Some(&Value::Null));
             assert!(rows(&summary, "rounds").is_empty(), "{summary:?}");
+            assert!(rows(&summary, "units").is_empty(), "{summary:?}");
+            assert!(rows(&summary, "changed_files").is_empty(), "{summary:?}");
         }
     }
 }
@@ -186,7 +188,7 @@ fn whole_database_with_owned_way_out_publishes_or_keeps_soundly() {
         let summary = json::parse(&fs::read(root_a.join("summary.json")).unwrap()).unwrap();
         assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{summary:?}");
         assert!(
-            fs::read_to_string(root_a.join("final.patch")).unwrap_or_default().is_empty(),
+            fs::read_to_string(root_a.join("final.patch")).unwrap().is_empty(),
             "{mode_name} a: expected no edit"
         );
         let census = summary.get("stayer_census").unwrap();
@@ -338,23 +340,34 @@ fn the_refusal_says_why_and_names_the_way_out() {
 }
 
 /// A refused partial selection overwrites any previous `--patch` with empty
-/// bytes and removes any previous `--vfs`, so `--patch` and `--vfs` never
-/// disagree with the new `overlay: null` summary.
+/// bytes and removes any previous `--vfs` and `--declared`, so the outputs
+/// never disagree with the new `overlay: null` summary.
 #[test]
 fn refused_partial_selection_clears_previous_patch_and_vfs() {
-    let root = test_root("partial-clears-outputs");
-    let (src, db) = write_four_unit_fixture(&root);
-    let (code1, out1, err1) = run_migrate(&root, &[&db], &src, &["--judged-control"]);
-    assert_eq!(code1, 0, "whole run: {out1}\n{err1}");
-    assert!(!fs::read_to_string(root.join("final.patch")).unwrap().is_empty());
-    assert!(root.join("vfs.json").is_file());
+    for (mode_name, mode_flag) in [("engine", "--judged-control"), ("ladders", "--site-ladders")] {
+        let root = test_root(&format!("partial-clears-outputs-{mode_name}"));
+        let (src, db) = write_four_unit_fixture(&root);
+        let decl = root.join("decl");
+        let decl_s = decl.to_string_lossy().into_owned();
+        let (code1, out1, err1) =
+            run_migrate(&root, &[&db], &src, &[mode_flag, "--declared", &decl_s]);
+        assert_eq!(code1, 0, "{mode_name} whole run: {out1}\n{err1}");
+        assert!(!fs::read_to_string(root.join("final.patch")).unwrap().is_empty());
+        assert!(root.join("vfs.json").is_file());
+        assert!(decl.is_file(), "{mode_name}: whole run must write declared container");
 
-    let (code2, _, err2) =
-        run_migrate(&root, &[&db], &src.join("a"), &["--judged-control", "--only", "a/"]);
-    assert_eq!(code2, 2, "partial run: {err2}");
-    assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), "");
-    assert!(!root.join("vfs.json").exists(), "old vfs.json must be removed");
-    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
-    assert_eq!(get_str(&summary, "stop_reason"), Some("incomplete_verification"));
-    assert_eq!(summary.get("overlay"), Some(&Value::Null));
+        let (code2, _, err2) = run_migrate(
+            &root,
+            &[&db],
+            &src.join("a"),
+            &[mode_flag, "--only", "a/", "--declared", &decl_s],
+        );
+        assert_eq!(code2, 2, "{mode_name} partial run: {err2}");
+        assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), "");
+        assert!(!root.join("vfs.json").exists(), "{mode_name}: old vfs.json must be removed");
+        assert!(!decl.exists(), "{mode_name}: old declared container must be removed");
+        let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+        assert_eq!(get_str(&summary, "stop_reason"), Some("incomplete_verification"));
+        assert_eq!(summary.get("overlay"), Some(&Value::Null));
+    }
 }
