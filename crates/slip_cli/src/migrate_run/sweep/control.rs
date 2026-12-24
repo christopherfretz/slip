@@ -242,6 +242,10 @@ pub(super) fn run(
     if complete && p.keep_unwritten(basis, first_id, plan, context.table, driver)? {
         return Ok(p.plan_again(basis.round, basis_id, 0, counts, judged));
     }
+    if std::env::var_os("SLIP_PLAN_ONLY").is_some() {
+        eprintln!("PLAN END round {} complete {complete}", basis.round);
+        return Err(crate::commands::Failure::Input("plan only: stopped before the judgment".into()));
+    }
     let mut engine = Engine {
         counts,
         judges: judged,
