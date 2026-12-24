@@ -1,8 +1,8 @@
 //! WP-622. Programs in which a function or variable with C language linkage
 //! has declarations in more than one place, migrated in each mode, the judged
 //! control first. What a mode publishes gives the values of the sources with
-//! Clang (no `-O`) and with GCC 13, else 14 (`-O2`); `wp622_programs/*.txt`
-//! says which modes publish. Site ladders and ordinary mode are run where they
+//! Clang (no `-O`) and with GCC 13, else 14 (`-O2`), `defaults.txt` with both;
+//! `wp622_programs/*.txt` says which modes publish. Site ladders and ordinary mode are run where they
 //! answer otherwise than the judged control, where they lost a right image, and
 //! for the known wrong programs.
 //!
@@ -11,7 +11,7 @@
 //! of them that builds the sources: GCC does not link those of `df-in-pick`,
 //! `rd-inline` and `jo-inline`, so Clang alone judges these.
 use super::wp571_split::migrate_expecting;
-use super::wp622_c_linkage::{MODES, gcc_or_none};
+use super::wp622_c_linkage::{MODES, gccs};
 
 /// The programs were run by hand as C++17, where they are valid, and as C++20
 /// too: the same results, but for `own-held-def`, whose image the ladders
@@ -82,6 +82,11 @@ fn parse(text: &str) -> Case<'_> {
 }
 
 fn check(text: &str) {
+    check_with(text, 1);
+}
+
+/// `check` with the first `compilers` of GCC 13 and GCC 14.
+fn check_with(text: &str, compilers: usize) {
     for case in text.split("=== ").skip(1).map(parse) {
         let main = case.files.iter().find(|f| f.0 == "m.cpp").unwrap().1;
         let others: Vec<_> = case.files.iter().copied().filter(|f| f.0 != "m.cpp").collect();
@@ -110,7 +115,7 @@ fn check(text: &str) {
             if judged.contains(&run.patch) {
                 continue;
             }
-            if let Some(codes) = gcc_or_none(&run, &tag, STANDARD, &units) {
+            for codes in gccs(&run, &tag, STANDARD, &units, compilers) {
                 let after = if published {
                     case.wrong.as_ref().map_or(case.gcc, |w| w.0)
                 } else {
@@ -184,9 +189,10 @@ fn wp622_programs_destination() {
 }
 
 /// Two namespaces declare the function, with default arguments of their own.
+/// The definition, or a declaration that moves, keeps its name (WP-738).
 #[test]
 fn wp622_programs_defaults() {
-    check(DEFAULTS);
+    check_with(DEFAULTS, 2);
 }
 
 /// A call that moves could take the default argument of another declaration.
