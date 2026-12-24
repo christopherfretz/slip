@@ -8,6 +8,12 @@ use super::{
 };
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
+use slip_model::migrate::{RouteKind, UnitRef};
+
+/// Holding what a kept text names takes one image for each step. A chain that
+/// is longer than this in one file ends in a hold of the whole file, as it
+/// would without the rule. The longest chain recorded on the slice is 5.
+const KEPT_LOOKUP_STEPS: u64 = 10;
 
 type Units = BTreeMap<Digest, &'static str>;
 
@@ -55,6 +61,43 @@ impl Projection {
             for at in &m.failures {
                 let named = self.refusals.named(at).filter(|key| movers.contains(key));
                 units.extend(named.map(|key| (key, "refused_name")));
+            }
+        }
+        // THROWAWAY (WP-755, third way): a recorded lookup inside a refuted
+        // range whose holder stays keeps what it found.
+        let knob = |name: &str, or: u64| {
+            std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(or)
+        };
+        let spent = self.trace.judges + result.judgments as u64;
+        let left = basis.args.judge_rounds.saturating_sub(spent);
+        if units.is_empty() && knob("T755LOOK", 1) != 0 && left > knob("T755RESERVE", 0) {
+            let stays = |key: &Digest| !movers.contains(key);
+            let cap = knob("T755CAP", KEPT_LOOKUP_STEPS);
+            let mut stepped = BTreeSet::new();
+            for at in &m.failures {
+                let (path, lo, hi, _) = super::super::coordinates(at);
+                let taken = self.trace.looked.get(path).copied().unwrap_or(0);
+                for row in table.broken(path, lo, hi, &stays) {
+                    let Some(holder) = row.holder else { continue };
+                    if matches!(holder, UnitRef::Keyed(key) if movers.contains(&key)) {
+                        continue;
+                    }
+                    for route in &row.routes {
+                        if let (RouteKind::OrdNs, UnitRef::Keyed(key)) = (&route.kind, route.found)
+                            && movers.contains(&key)
+                        {
+                            if taken >= cap {
+                                self.trace.looked_out.insert(path.to_vec());
+                                continue;
+                            }
+                            stepped.insert(path.to_vec());
+                            units.insert(key, "kept_lookup");
+                        }
+                    }
+                }
+            }
+            for path in stepped {
+                *self.trace.looked.entry(path).or_default() += 1;
             }
         }
         if units.is_empty() {
@@ -118,7 +161,13 @@ impl Projection {
     pub(super) fn stayed(&mut self) -> impl Iterator<Item = (String, Value)> + use<> {
         let stays = Value::Array(std::mem::take(&mut self.trace.stays));
         let refused = self.trace.refused_stay.take().map(|stay| ("refused_stay".into(), stay));
-        [("stays".into(), stays)].into_iter().chain(refused)
+        let steps = self.trace.looked.values().sum();
+        let out = self.trace.looked_out.len() as u64;
+        let looked = (steps > 0).then(|| {
+            let fields = vec![("steps", json_u64(steps)), ("files_at_limit", json_u64(out))];
+            ("kept_lookups".into(), json_obj(fields))
+        });
+        [("stays".into(), stays)].into_iter().chain(refused).chain(looked)
     }
 
     /// No unit is named, so every mover of the rejected reader's own file

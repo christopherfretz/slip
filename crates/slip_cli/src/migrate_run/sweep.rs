@@ -348,6 +348,9 @@ pub(super) struct Trace {
     stays: Vec<Value>,
     /// The readers for whose first error a unit stayed.
     erred: BTreeSet<Digest>,
+    /// The steps that a kept name cost in each file, and the files past the limit.
+    looked: BTreeMap<Vec<u8>, u64>,
+    looked_out: BTreeSet<Vec<u8>>,
     /// The units that were to stay, had the fold not refused that plan.
     refused_stay: Option<Value>,
     /// The movers that stay since their opening was not written, for each plan.
