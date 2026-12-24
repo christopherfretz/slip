@@ -6935,6 +6935,7 @@ compared: the fact is refused, not digested
 | `tu` | entity | out | - | the translation unit's declaration: `Parent::root` |
 | `modules` | bookkeeping | out | - | `ModuleTable` (§10.7) |
 | `odr_uses` | bookkeeping | out | - | opt-in `OdrUses` witnesses (§10.10) |
+| `lexical_lists` | location | out | - | `LexicalLists` (§10.11): restates where a class is written that an elaborated type specifier first declares; `members` of the namespace, which is read, still has the class |
 | `contract_semantic` | flag | out | - | an option of the compilation: rule above |
 | `lang_c` | flag | out | - | an option of the compilation: rule above |
 | `freestanding` | flag | out | - | an option of the compilation: rule above |
@@ -7391,6 +7392,52 @@ recording options and PCH coverage, so the digest excludes this evidence.
 | `implicit_sites` | bookkeeping | out | - | witnesses of implicit uses |
 | `marks` | bookkeeping | out | - | recording count |
 | `derived` | bookkeeping | out | - | recomputed witness cache |
+
+### 10.11 The lexical lists
+
+A class first declared by an elaborated type specifier inside another
+declaration (`struct Q *p;`) is a member of the nearest namespace or block.
+`LexicalLists` (Kiln WP-5596) restates where it is written: the class body,
+namespace part or statement around it.
+
+Leaving it out loses nothing that was read before. The lists the digest walks
+(`Ast::members`, `DeclArena::lexical_ctx`, `StmtArena::decl_stmt_decls`)
+are unchanged in C++: such a class at namespace scope is still a member of
+its namespace, and its unit is written from there. One in a block is in none
+of those lists, so its function stays indeterminate, as before
+(`indeterminate/_/local-class-by-elaborated-type`).
+
+### `kiln_ast::lexical_lists::LexicalLists`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `owners` | location | out | - | the scope each such class is written in |
+| `members` | location | out | - | those a class body or a namespace part holds |
+| `stmt_tags` | location | out | - | those a statement holds |
+| `restored` | bookkeeping | out | - | the declarations and statements module images restored |
+| `reopened` | bookkeeping | out | - | the restored classes whose body the unit's own text has |
+| `text` | bookkeeping | out | - | the result of Kiln's own check of the lists; a snapshot leaves it out |
+
+### `kiln_ast::lexical_lists::PlacedMember`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `owner` | location | out | - | the scope that lists the class |
+| `tag` | location | out | - | the class |
+| `after` | location | out | - | the member of `owner` before it |
+
+### `kiln_ast::lexical_lists::Restored`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `decls` | bookkeeping | out | - | a range of declaration ids |
+| `stmts` | bookkeeping | out | - | a range of statement ids |
 
 ## 11. Demand-driven fields
 
