@@ -474,9 +474,9 @@ impl<'a> Index<'a> {
         found.resolve()
     }
 
-    /// The units around the earliest error of a reader that has any. An error
-    /// can cause the ones after it, so they name nothing.
-    fn around(&self, unit: &crate::verify_diagnostics::UnitEvidence) -> BTreeSet<Digest> {
+    /// The units around each error of a reader that has any, in the order of
+    /// the file. An error can cause those after it.
+    fn around(&self, unit: &crate::verify_diagnostics::UnitEvidence) -> Vec<BTreeSet<Digest>> {
         let mut found = BTreeMap::new();
         for d in &unit.diagnostics {
             let kinds = [&[Kind::Subject, Kind::Caret][..], &[Kind::Frame], &[Kind::Expansion]];
@@ -495,7 +495,7 @@ impl<'a> Index<'a> {
             });
             found.extend(hit);
         }
-        found.into_values().next().unwrap_or_default()
+        found.into_values().collect()
     }
 
     /// The sidecar's operands and invocation are post-image coordinates.
@@ -693,7 +693,10 @@ pub(super) struct Round {
     pub units: BTreeMap<Digest, &'static str>,
     /// The moving declarations around what no row could attribute to a unit.
     /// Only the judged control reads them, and only if `units` names none.
+    /// Of the errors of a reader it has the first.
     pub around: BTreeMap<Digest, &'static str>,
+    /// Those around every error of a reader, by reader.
+    pub errors: BTreeMap<Digest, BTreeSet<Digest>>,
     pub tags: BTreeMap<(Digest, usize), BTreeSet<(Digest, Site)>>,
     unit_tags: BTreeMap<Digest, BTreeSet<Site>>,
     /// The sites of each reader's diagnostics and findings, by their
@@ -796,7 +799,10 @@ impl Round {
                 self.add(Some(id), "finding", target, finding_detail(f));
             }
             let near = evidence.get(&id).map(|unit| index.around(unit)).unwrap_or_default();
-            self.around.extend(near.into_iter().map(|key| (key, "diagnostic")));
+            if let Some(first) = near.first() {
+                self.around.extend(first.iter().map(|&key| (key, "diagnostic")));
+                self.errors.insert(id, near.into_iter().flatten().collect());
+            }
             for f in findings {
                 let near = survey.finding_units(f, image, movers);
                 self.around.extend(near.into_iter().map(|key| (key, "finding")));

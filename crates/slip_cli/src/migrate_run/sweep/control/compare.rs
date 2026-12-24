@@ -286,6 +286,7 @@ impl Engine<'_, '_> {
             failures: judged.blame.failures.into_keys().collect(),
             units: judged.blame.units,
             around: judged.blame.around,
+            errors: judged.blame.errors,
             unverifiable: past_cure,
             requests,
             rows,

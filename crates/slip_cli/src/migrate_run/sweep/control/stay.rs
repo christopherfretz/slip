@@ -99,8 +99,9 @@ impl Projection {
     /// stays. If no edit can cure the reader, then every mover of each file
     /// that it reads stays at once. With a real difference beside that cause
     /// its own file goes first: less can cure the difference, and what
-    /// accepts the reader then may not mind the cause. Nothing wider is ever
-    /// asked for.
+    /// accepts the reader then may not mind the cause. If all this keeps
+    /// nothing back, then every mover of all that the rejected readers read
+    /// stays. Nothing wider is ever asked for.
     fn whole_files(
         &self,
         m: &Measured,
@@ -108,23 +109,33 @@ impl Projection {
         movers: &BTreeSet<Digest>,
         tracks: &[UnitTrack],
     ) -> (Units, Vec<Whole>) {
-        let (mut units, mut files) = (Units::new(), Vec::new());
-        for track in tracks.iter().filter(|t| rejected.contains(&t.observer.0)) {
+        let read = |track: &UnitTrack| {
+            let all = track.inputs.iter().flat_map(|path| self.survey.moving(path, movers));
+            all.collect::<BTreeSet<_>>()
+        };
+        let rejected = || tracks.iter().filter(|t| rejected.contains(&t.observer.0));
+        let first = rejected().map(|track| {
             let id = track.observer;
             let own: BTreeSet<_> = self.survey.moving(&track.main_path, movers).collect();
-            let wide = m.unverifiable.get(&id).filter(|u| !u.differs || own.is_empty());
-            let (reason, why, held) = match wide {
-                Some(u) => {
-                    let all = track.inputs.iter().flat_map(|path| self.survey.moving(path, movers));
-                    ("unverifiable", u.why.clone(), all.collect())
-                }
-                None => ("file", m.rows.cause(id), own),
-            };
-            if !held.is_empty() {
-                let main = compare::main_of(tracks, id);
-                files.push(Whole { main, reason, why, held: held.len() });
+            match m.unverifiable.get(&id).filter(|u| !u.differs || own.is_empty()) {
+                Some(u) => (id, "unverifiable", u.why.clone(), read(track)),
+                None => (id, "file", m.rows.cause(id), own),
             }
-            units.extend(held.into_iter().map(|key| (key, reason)));
+        });
+        let mut held: Vec<_> = first.collect();
+        if held.iter().all(|(.., units)| units.is_empty()) {
+            let last = rejected().map(|track| {
+                let id = track.observer;
+                (id, "inputs", m.rows.cause(id), read(track))
+            });
+            held = last.collect();
+        }
+        held.retain(|(.., units)| !units.is_empty());
+        let (mut units, mut files) = (Units::new(), Vec::new());
+        for (id, reason, why, keys) in held {
+            let main = compare::main_of(tracks, id);
+            files.push(Whole { main, reason, why, held: keys.len() });
+            units.extend(keys.into_iter().map(|key| (key, reason)));
         }
         files.sort_by_key(|file| std::cmp::Reverse(file.held));
         (units, files)
