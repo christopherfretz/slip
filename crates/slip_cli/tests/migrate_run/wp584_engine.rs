@@ -344,7 +344,7 @@ int main() {{ return legacy::f() * 10 + a() + b() + c(); }}
     let first = ["a.cpp", "b.cpp"]
         .map(|main| format!("{main}: diagnostic: reference to 'acme' is ambiguous"));
     let ambiguous = "diagnostic: reference to 'acme' is ambiguous: all that";
-    let stays = format!("{ambiguous} b.cpp reads; {ambiguous} a.cpp reads: legacy::S; legacy::f()");
+    let stays = format!("{ambiguous} a.cpp reads; {ambiguous} b.cpp reads: legacy::S; legacy::f()");
     let then = Then { stop: "base_verified", stays: &[&stays], value: 19 };
     let first = [&*first[0], &*first[1]];
     let run = first_answer_of("c++23", &first, &then, parts, |rounds, mark| {
@@ -432,11 +432,12 @@ int Name0(double); using namespace legacy; int result=Name0(0.4);
             let mut expected = vec![("m.cpp".to_owned(), vec![at(0)])];
             let lost = "no member named 'Name0' in namespace 'legacy'";
             let mut first = vec![format!("m.cpp: diagnostic: {lost}")];
-            let mut kept = format!("diagnostic: {lost}: all that m.cpp reads: ");
+            let of_main = format!("diagnostic: {lost}: all that m.cpp reads");
+            let mut kept = format!("{of_main}: ");
             if n > 1 {
                 let lost = "use of undeclared identifier 'legacy'";
                 first.push(format!("others.cpp: diagnostic: {lost} x{}", n - 1));
-                kept = format!("diagnostic: {lost}: all that others.cpp reads; {kept}");
+                kept = format!("{of_main}; diagnostic: {lost}: all that others.cpp reads: ");
                 files.push(("others.cpp".into(), (1..n).map(user).collect()));
                 let mut every: Vec<_> = (1..n).map(at).collect();
                 every.sort_unstable();
@@ -574,8 +575,8 @@ namespace legacy { int spare(){return 4;} }
     ];
     let stays = [
         "diagnostic: expected namespace name: all of m.cpp: legacy::spare()",
-        "diagnostic: expected namespace name: all that m.cpp reads; \
-         diagnostic: expected namespace name: all that b.cpp reads: legacy::moving()",
+        "diagnostic: expected namespace name: all that b.cpp reads; \
+         diagnostic: expected namespace name: all that m.cpp reads: legacy::moving()",
     ];
     answered(&root, &all, &first, "base_verified", &stays);
     let (_, summary) = bounded(&all, |(root, summary)| (root, summary), run);

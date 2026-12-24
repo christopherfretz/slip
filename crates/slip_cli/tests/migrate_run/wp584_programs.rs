@@ -1084,8 +1084,8 @@ int k() { return look(legacy::N{0}); }"#)],
         ]),
         then: Then {
             stop: "base_verified",
-            stays: &["unverified: DerivedChanged: all that m.cpp reads; \
-                 unverified: DerivedChanged: all that k.cpp reads: legacy::N"],
+            stays: &["unverified: DerivedChanged: all that k.cpp reads; \
+                 unverified: DerivedChanged: all that m.cpp reads: legacy::N"],
             value: 0,
         },
     },

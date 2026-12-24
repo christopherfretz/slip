@@ -4,7 +4,7 @@
 //! and both must return the same value.
 use super::built::{gcc, with_linker};
 use super::wp463_ladders::{report, rows};
-use super::wp571_split::{Run, migrate_at, migrate_within};
+use super::wp571_split::{Run, migrate_at, migrate_limited, migrate_within};
 use super::wp584_compilers::{code_at, published};
 use super::wp584_operators::write_image;
 use super::wp610_equal_texts::pinned;
@@ -60,7 +60,7 @@ pub(super) fn causes(root: &Path, summary: &Value) -> Vec<String> {
             let units: Vec<_> = names.iter().map(|(name, why)| format!("{why}: {name}")).collect();
             return units.join("; ");
         }
-        let files: Vec<_> = files
+        let mut files: Vec<_> = files
             .iter()
             .map(|file| {
                 let of = |key| get_str(file, key).unwrap();
@@ -78,6 +78,9 @@ pub(super) fn causes(root: &Path, summary: &Value) -> Vec<String> {
                 format!("{why}: all {before}{}{after}", main.rsplit_once('/').unwrap().1)
             })
             .collect();
+        // The summary has them by the id of the reader, which has the path of
+        // the scratch in it.
+        files.sort_unstable();
         let names: Vec<_> = names.into_iter().map(|(name, _)| name).collect();
         format!("{}: {}", files.join("; "), names.join("; "))
     };
@@ -86,7 +89,8 @@ pub(super) fn causes(root: &Path, summary: &Value) -> Vec<String> {
 
 /// Why each reader was rejected, word for word, in sorted lines: its file, the
 /// reason and the message of each row, or the kind of a finding. ` x2` says
-/// that two rows have the same line.
+/// that two rows have the same line. The unit of a `split` is left out: its key
+/// has the path of the scratch in it.
 pub(super) fn rejection(unpublished: &Value) -> Vec<String> {
     let mut lines = BTreeMap::<_, usize>::new();
     for reader in rows(unpublished, "readers") {
@@ -95,7 +99,8 @@ pub(super) fn rejection(unpublished: &Value) -> Vec<String> {
             let evidence = get_field(row, "evidence");
             let key = |key| evidence.and_then(|e| get_str(e, key));
             let why = key("message").or(key("kind")).or(evidence.and_then(Value::as_str));
-            let texts = [Some(main), get_str(row, "reason"), why];
+            let reason = get_str(row, "reason");
+            let texts = [Some(main), reason, why.filter(|_| reason != Some("split"))];
             let line = texts.into_iter().flatten().collect::<Vec<_>>().join(": ");
             *lines.entry(line).or_default() += 1;
         }
@@ -135,7 +140,7 @@ fn ended(root: &Path, summary: &Value) {
     assert_eq!(get_u64(census, "movers"), Some(0), "{census:?}");
     let judgments = get_u64(control(summary), "judgments").unwrap();
     let why = rows(control(summary), "stays")[0].get("unpublished").unwrap();
-    let main = get_str(&rows(why, "readers")[0], "main").unwrap();
+    let main = rows(why, "readers").iter().map(|r| get_str(r, "main").unwrap()).min().unwrap();
     let text = read("stdout");
     let said = format!(
         "judged control: nothing to publish, {judgments} judgment(s)\nfirst rejected {main}: "
@@ -782,6 +787,17 @@ int legacy::checks = 1;\nint main() { return each(Bits{}) + 3 + checks; }\n";
             assert_eq!(run.code, 7, "{name}");
             let why = rows(control(&run.summary), "stays").last().unwrap().get("unpublished");
             assert_eq!(rejection(why.unwrap()), [lost], "{name}");
+            // With `Bits` staying no name is written, so the choice is read from
+            // a run that ends before it stays.
+            let spent = rows(control(&run.summary), "stays").iter();
+            let spent: u64 = spent.map(|stay| get_u64(stay, "judgments").unwrap()).sum();
+            let flags = [&*format!("-std={standard}")];
+            let tag = format!("wp636-pair-{name}-spent-{standard}");
+            let budget = spent.to_string();
+            let run = migrate_limited(&budget, &flags, &tag, main, &extra, stay, JUDGED);
+            assert_eq!(run.stop(), "budget_exhausted", "{name}");
+            let last = control(&run.summary).get("unpublished").unwrap();
+            assert_eq!(rejection(last), [lost], "{name}");
             let sites = rows(report(&run.summary), "sites").iter();
             let at = |s: &&Value| {
                 get_str(s, "path").unwrap().ends_with("/t.h") && get_u64(s, "lo") == Some(directive)
@@ -825,7 +841,7 @@ int main() { return legacy::unrelated(); }\n";
             assertion,
             vec![("dep/dep.h", dep), ("own.h", own), ("b.cpp", &*beside)],
             format!(
-                "{why}: all of m.cpp; {why}: all of b.cpp: \
+                "{why}: all of b.cpp; {why}: all of m.cpp: \
 legacy::elsewhere(); legacy::unrelated()"
             ),
         ),

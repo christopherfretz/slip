@@ -278,9 +278,13 @@ fn selected_by_the_last_reader(root: &Path, summary: &Value) -> (Digest, String)
     let same = |r: &Value| get_str(r, "found") == get_str(evidence, "found");
     // The judged control has it with the rejection that a stay answers.
     let stays = report(summary).get("judged_control").map(|control| rows(control, "stays"));
+    let of_run = rows(summary, "refutations");
     let named = match stays {
-        Some(stays) => rows(stays[0].get("unpublished").unwrap(), "issues"),
-        None => rows(summary, "refutations"),
+        Some(stays) => {
+            assert!(of_run.is_empty(), "{of_run:?}");
+            rows(stays[0].get("unpublished").unwrap(), "issues")
+        }
+        None => of_run,
     };
     assert!(named.iter().any(same), "{summary:?}");
     let store = Store::open(&root.join("store"), Access::Shared).unwrap();

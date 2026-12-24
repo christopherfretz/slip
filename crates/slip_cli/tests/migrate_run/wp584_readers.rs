@@ -213,10 +213,11 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
         first(tag, &main, &[("b.cpp", &other), ("r.h", LIBRARY)], "", then)
     };
     let changed = "unverified: DerivedChanged: all";
-    let lost = format!("diagnostic: {OPERANDS}: all that b.cpp reads: {REST}");
+    let of_b = format!("diagnostic: {OPERANDS}: all that b.cpp reads");
+    let lost = format!("{of_b}: {REST}");
     let row = format!("b.cpp: diagnostic: {OPERANDS}");
     let own = format!("{changed} of m.cpp: legacy::right(); legacy::show(const legacy::Arg &)");
-    let all = format!("{changed} that m.cpp reads; {lost}");
+    let all = format!("{of_b}; {changed} that m.cpp reads: {REST}");
     let stays = ["diagnostic: legacy::eq()", &own, &all];
     let both = run("blind-changed", changes, breaks, ("base_verified", &stays[..]));
     assert_eq!(rejection(both.why()), [&*row, "m.cpp: unverified: DerivedChanged"]);
@@ -237,7 +238,8 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
     let own = format!(
         "{changed} of m.cpp: legacy::eq(); legacy::right(); legacy::show(const legacy::Arg &)"
     );
-    let all = format!("{changed} that m.cpp reads; {}", lost.replace("legacy::Arg'", "Arg'"));
+    let all =
+        format!("{}; {changed} that m.cpp reads: {REST}", of_b.replace("legacy::Arg'", "Arg'"));
     let stays = [&*own, &*all];
     let alone = run("changed-only", changes, "a == b", ("base_verified", &stays[..]));
     assert_eq!(rejection(alone.why()), ["m.cpp: unverified: DerivedChanged"]);

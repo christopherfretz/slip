@@ -191,7 +191,7 @@ int main() { return EXPECT_TAKE(EXPECT_TAKE(1L)) * 10 + b() + c(); }\n";
     let stays = Stays(CHANGED, "finding: Changed: all that b.cpp reads: legacy::detail::Take(int)");
     let undeclared = "diagnostic: use of undeclared identifier 'legacy': all that";
     let all = format!(
-        "{undeclared} m.cpp reads; {undeclared} b.cpp reads; {undeclared} c.cpp reads: \
+        "{undeclared} b.cpp reads; {undeclared} c.cpp reads; {undeclared} m.cpp reads: \
          legacy::detail::Take(int); legacy::detail::Take(long)"
     );
     for (name, declared, units, end) in [
@@ -278,7 +278,7 @@ fn wp610_a_dependent_call_with_a_better_match() {
     let c = format!("{template}int c() {{ return d(1L); }}\n");
     let undeclared = "diagnostic: use of undeclared identifier 'legacy': all that";
     let all = format!(
-        "{undeclared} b.cpp reads; {undeclared} m.cpp reads; {undeclared} c.cpp reads: \
+        "{undeclared} b.cpp reads; {undeclared} c.cpp reads; {undeclared} m.cpp reads: \
          legacy::detail::Take(int); legacy::detail::Take(long)"
     );
     for (name, units, end) in [
@@ -354,7 +354,7 @@ fn wp610_a_macro_in_a_read_only_header_stays() {
             if mode == "--judged-control" {
                 let undeclared = "diagnostic: use of undeclared identifier 'legacy'";
                 let stays = format!(
-                    "{undeclared}: all that m.cpp reads; {undeclared}: all that b.cpp reads: \
+                    "{undeclared}: all that b.cpp reads; {undeclared}: all that m.cpp reads: \
                      legacy::detail::Take(int); legacy::detail::Take(long)"
                 );
                 let first = [NO_LEGACY[0], NO_LEGACY[2]];

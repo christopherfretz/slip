@@ -70,7 +70,8 @@ int main() { return CALL() + n(); }\n";
 }
 
 /// The printed text has the file that holds back most first, whichever file
-/// the run read first.
+/// the run read first. Two that hold back the same are in the order of their
+/// paths.
 #[test]
 fn wp636_the_file_that_holds_back_most_is_printed_first() {
     let header = |space: &str, count: usize| {
@@ -78,18 +79,18 @@ fn wp636_the_file_that_holds_back_most_is_printed_first() {
         let units: String = units.collect();
         format!("#pragma once\nnamespace legacy {{ namespace {space} {{ {units}}} }}\n")
     };
-    for (a, m) in [(1, 2), (2, 1)] {
+    for (a, m) in [(1, 2), (2, 1), (1, 1)] {
         let [of_a, of_m] = [header("a", a), header("m", m)];
         let main = "#include \"m.h\"\nnamespace L = legacy;\nint a();\nint n();
 int main() { return L::m::u0() + a() + n(); }\n";
         let other = "#include \"a.h\"\nnamespace L = legacy;\nint a() { return L::a::u0(); }\n";
         let extra = [("m.h", &*of_m), ("a.h", &*of_a), ("a.cpp", other), ("n.cpp", ALONE)];
-        let run = run(&format!("order-{a}"), "c++23", main, &extra, 5);
+        let run = run(&format!("order-{a}-{m}"), "c++23", main, &extra, 5);
         assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
         assert_eq!(rows(control(&run.summary), "stays").len(), 1, "{:?}", run.summary);
         let text = fs::read_to_string(run.root.join("stdout")).unwrap();
         let at = |file: &str| text.find(&format!("/{file} reads: ")).unwrap();
-        assert_eq!(at("a.cpp") < at("m.cpp"), a > m, "{text}");
+        assert_eq!(at("a.cpp") < at("m.cpp"), a >= m, "{text}");
     }
 }
 
@@ -226,7 +227,8 @@ fn wp636_the_summary_names_the_rejection_that_a_stay_answers() {
             let [reader] = rows(why, "readers") else { panic!("{stay:?}") };
             assert_eq!(get_str(reader, "main"), Some(file));
             let [row] = rows(reader, "rows") else { panic!("{reader:?}") };
-            assert_eq!(get_str(row, "row"), Some("ROW"), "{row:?}");
+            // An id with the path of the scratch in it.
+            assert!(Digest::from_hex(get_str(row, "row").unwrap()).is_some(), "{row:?}");
             assert_eq!(get_str(row, "reason"), Some("diagnostic"));
             let evidence = row.get("evidence").unwrap();
             assert_eq!(get_str(evidence, "message"), Some("expected namespace name"));

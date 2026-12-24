@@ -344,7 +344,9 @@ fn left_out<'a>(
 
 /// Name the readers that kept the image from being published. An accepted
 /// image without an edit (`unchanged`) is no publication. If it has none
-/// because of what stays, the first reader that was rejected is named.
+/// because of what stays, the first reader that was rejected is named. First
+/// is by path: the summary orders readers by an id that differs with the
+/// directory of the tree.
 pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value, unchanged: bool) {
     let Some(control) = ladders.get("judged_control") else { return };
     let field = |v: &Value, key| v.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -357,8 +359,9 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value, unchanged: bo
     let _ = writeln!(out, "judged control: {stop}, {judgments} judgment(s)");
     if nothing
         && let Some(stay) = rows(control, "stays").first()
+        && let Some(why) = stay.get("unpublished")
         && let Some(reader) =
-            stay.get("unpublished").and_then(|why| rows(why, "readers").into_iter().next())
+            rows(why, "readers").into_iter().min_by_key(|reader| field(reader, "main"))
     {
         let main = field(&reader, "main");
         // Only a whole file has its cause in words.
@@ -388,7 +391,7 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value, unchanged: bo
         files.extend(more);
     }
     let held = |file: &Value| file.get("held").and_then(Value::as_u64).unwrap_or_default();
-    files.sort_by_key(|file| std::cmp::Reverse(held(file)));
+    files.sort_by_key(|file| (std::cmp::Reverse(held(file)), field(file, "main")));
     for file in files {
         let _ = writeln!(
             out,
