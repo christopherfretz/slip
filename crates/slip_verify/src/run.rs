@@ -427,8 +427,9 @@ impl<'a> Definite<'a> {
 }
 
 /// The finding kinds the outcome tier admits, one source each. A cleared
-/// nomination accounts for one removal and one addition. Matched pending
-/// defaults account for the direct indeterminacies, and Rule S for the
+/// nomination accounts for one removal and one addition, or for one change
+/// (a namespace alias). Matched pending defaults account for the direct
+/// indeterminacies, and Rule S and the aliases (together `changes`) for the
 /// direct and derived changes. The shard stores no count of their own for
 /// the substitutions R2 to R4 waive, so they are the rest of the total.
 /// Each other source has to match its own kinds exactly. A sum alone would
@@ -437,7 +438,7 @@ impl<'a> Definite<'a> {
 fn waiver_counts_agree(
     counts: &[u64; FindingKind::COUNT],
     defaults: u64,
-    sites: u64,
+    changes: u64,
     pairs: u64,
     total: u64,
 ) -> bool {
@@ -446,11 +447,17 @@ fn waiver_counts_agree(
     n(FindingKind::Removed) == pairs
         && n(FindingKind::Added) == pairs
         && n(FindingKind::Indeterminate) == defaults
-        && n(FindingKind::Changed).checked_add(n(FindingKind::DerivedChanged)) == Some(sites)
+        && n(FindingKind::Changed).checked_add(n(FindingKind::DerivedChanged)) == Some(changes)
         && n(FindingKind::DerivedOnlyPre) == 0
         && n(FindingKind::DerivedOnlyPost) == 0
         && n(FindingKind::SideEffectUnplaced) == 0
-        && derived.checked_add(defaults).and_then(|n| waived_total(n, sites, pairs)) == Some(total)
+        && derived.checked_add(defaults).and_then(|n| waived_total(n, changes, pairs))
+            == Some(total)
+}
+
+/// The changed namespace aliases that R1 cleared.
+fn aliases(b: &ByOutcome) -> u64 {
+    b.nominations.iter().filter(|n| n.is_alias()).count() as u64
 }
 
 fn waived_total(indeterminate: u64, sites: u64, pairs: u64) -> Option<u64> {
@@ -477,7 +484,8 @@ fn by_outcome_agrees(
                 .to_owned()),
         };
     };
-    let pairs = b.nominations.len() as u64;
+    let aliases = aliases(b);
+    let pairs = b.nominations.len() as u64 - aliases;
     let defaults = b
         .waived
         .iter()
@@ -487,24 +495,27 @@ fn by_outcome_agrees(
         })
         .map_or(0, |w| w.keys);
     let sites = counter(shard, SITES_ACCEPTED_COUNTER).unwrap_or(0);
-    if !waiver_counts_agree(counts, defaults, sites, pairs, verdict.total) {
+    let agree = sites
+        .checked_add(aliases)
+        .is_some_and(|n| waiver_counts_agree(counts, defaults, n, pairs, verdict.total));
+    if !agree {
         return Err("the shard's by_outcome section disagrees with its findings by kind".into());
     }
-    if pairs > 0 {
-        let pair_kinds: BTreeMap<_, _> = b
-            .nominations
-            .iter()
-            .flat_map(|n| [(n.removed, FindingKind::Removed), (n.added, FindingKind::Added)])
-            .collect();
+    if !b.nominations.is_empty() {
+        let pair_kinds: BTreeMap<_, _> =
+            b.nominations.iter().flat_map(crate::outcome::sides_of).collect();
+        let cleared = 2 * pairs + aliases;
         for f in &verdict.findings {
             let side = f.key.and_then(|k| pair_kinds.get(&k));
-            let paired = matches!(f.kind, FindingKind::Removed | FindingKind::Added);
-            if side.copied() != paired.then_some(f.kind) {
+            // Without an accepted site every changed key is an alias of the section.
+            let paired = matches!(f.kind, FindingKind::Removed | FindingKind::Added)
+                || (f.kind == FindingKind::Changed && sites == 0);
+            if side.map_or(paired, |kind| *kind != f.kind) {
                 return Err("the shard's nomination pairs disagree with its listed findings".into());
             }
         }
-        if counter(shard, NOMINATIONS_COUNTER) != Some(2 * pairs)
-            || counter(shard, NOMINATIONS_CLEAR_COUNTER) != Some(2 * pairs)
+        if counter(shard, NOMINATIONS_COUNTER) != Some(cleared)
+            || counter(shard, NOMINATIONS_CLEAR_COUNTER) != Some(cleared)
             || counter(shard, NOMINATIONS_WITNESSED_COUNTER).unwrap_or(0) != 0
             || shard
                 .counters
@@ -2335,8 +2346,8 @@ impl Report {
             return Err("the shard's verdict was made under other rules than the run's".to_owned());
         }
         if self.scope == ChangedScope::WholeEntity
-            && s.by_outcome.is_some()
-            && counter(s, "verify.findings.changed").unwrap_or(0) != 0
+            && let Some(b) = &s.by_outcome
+            && counter(s, "verify.findings.changed").unwrap_or(0) != aliases(b)
         {
             return Err(
                 "a whole-entity declaration cannot waive a changed finding by site".to_owned()

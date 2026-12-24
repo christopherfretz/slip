@@ -1639,6 +1639,87 @@ impl DirectiveDecisions {
 }
 
 // ---------------------------------------------------------------------------
+// Per-file basis extension 24: the owned aliases the image turns to `--to` (U3)
+
+/// Per-file basis extension row kind 24 ([`AliasMoves`]): the owned namespace
+/// aliases of the file whose target the image names under `--to` (design 09 §7 U3).
+pub const BASIS_EXT_ALIASES: u64 = 24;
+
+/// An alias that names the movers' view in the image.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AliasMove {
+    /// The alias's [`AliasEntry::lo`], which every observer reports.
+    pub lo: u64,
+    /// The moving units that hold the decision (non-empty, strictly ascending by
+    /// key): with one of them staying, the alias keeps the stayers' view.
+    pub subjects: Vec<(Digest, String)>,
+}
+
+/// Per-file basis extension 24 ([`BASIS_EXT_ALIASES`]), strictly ascending by `lo`.
+/// An alias it does not list names the stayers' view, as written.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AliasMoves {
+    pub entries: Vec<AliasMove>,
+}
+
+impl AliasMoves {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.entries.is_empty() {
+            return Err("AliasMoves has no entries");
+        }
+        if self.entries.windows(2).any(|w| w[0].lo >= w[1].lo) {
+            return Err("AliasMoves entries are not strictly ascending by lo");
+        }
+        if self.entries.iter().any(|e| e.subjects.is_empty()) {
+            return Err("AliasMoves entry has no subjects");
+        }
+        if self.entries.iter().any(|e| e.subjects.windows(2).any(|w| w[0].0 >= w[1].0)) {
+            return Err("AliasMoves subjects are not strictly ascending by key");
+        }
+        Ok(())
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        debug_assert!(self.validate().is_ok());
+        let mut enc = Encoder::new();
+        enc.count(self.entries.len());
+        for e in &self.entries {
+            enc.uv(e.lo).count(e.subjects.len());
+            for (key, name) in &e.subjects {
+                enc.digest(key).str(name);
+            }
+        }
+        enc.into_bytes()
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<AliasMoves, Error> {
+        let mut d = Decoder::new(bytes);
+        let start = d.offset();
+        let n = d.count()?;
+        let mut entries: Vec<AliasMove> = Vec::with_capacity(n.min(64));
+        for _ in 0..n {
+            let lo = d.uv()?;
+            let m = d.count()?;
+            let mut subjects = Vec::with_capacity(m.min(64));
+            for _ in 0..m {
+                subjects.push((d.digest()?, d.str()?.to_owned()));
+            }
+            entries.push(AliasMove { lo, subjects });
+        }
+        d.finish()?;
+        let out = AliasMoves { entries };
+        out.validate().map_err(|why| malformed(start, why))?;
+        Ok(out)
+    }
+
+    /// The subjects of the alias at `lo`; `None` when it keeps the stayers' view.
+    pub fn at(&self, lo: u64) -> Option<&[(Digest, String)]> {
+        let i = self.entries.binary_search_by_key(&lo, |e| e.lo).ok()?;
+        Some(&self.entries[i].subjects)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Kind 22: DirectiveTableFact (one per translation unit, built in one pass)
 
 /// Macro-origin tier of a token in [`DirectiveTableFact`] (`09` §9.1).

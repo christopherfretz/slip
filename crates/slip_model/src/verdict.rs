@@ -177,6 +177,8 @@ pub struct ByOutcome {
 }
 
 /// The two finding keys for a dropped nomination and all its occurrences.
+/// Equal keys are one `changed` finding: a namespace alias, whose key is its
+/// own name, so that only its digest changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClearedNomination {
     pub removed: Digest,
@@ -185,7 +187,22 @@ pub struct ClearedNomination {
     pub sites: Vec<DirectiveSite>,
 }
 
-/// A written directive with an exact, empty Kiln witness list.
+impl ClearedNomination {
+    /// Whether this is a namespace alias.
+    #[must_use]
+    pub fn is_alias(&self) -> bool {
+        self.removed == self.added
+    }
+
+    /// The findings it covers.
+    #[must_use]
+    pub fn findings(&self) -> u64 {
+        if self.is_alias() { 1 } else { 2 }
+    }
+}
+
+/// A written directive with an exact, empty Kiln witness list, or a written
+/// alias.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DirectiveSite {
     /// Post-image subject path and physical location, one-based.
