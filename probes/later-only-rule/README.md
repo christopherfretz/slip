@@ -121,7 +121,10 @@ One image: a move that is finished and correct as far as known. Both runs refuse
   69eb598d4f **every one of the 369 files has at least one: 51901 checks counted once per file, 4 to 530 in a file, 142 in the middle.** Most frequent
   places: a miss without a place (24664 checks, 365 files), `ostream:774` `<<` (6660, 257), `iterator_concepts.h:524` and `:531` `iterator_category`
   (5729 each, 368), `string_view:166` and `:168` (2053 each, 368), `iterator_concepts.h:111` `iter_move` (1706, 358), `:295`, `:296` and `:200`
-  (about 1185 each, 360). Four files are counted from an incomplete dump, because the front end stopped on an internal check of its records.
+  (about 1185 each, 360). **Four files have a record that is known to be inconsistent**, and their counts can be too low: the front end's own
+  check of its records ("written-reference ranges") stops the dump, on 69eb598d4f and on 01fd3a0b2a. Without the dump the same rows are used unchecked.
+  `lib/Support/Path.cpp` at `Unix/Path.inc:109:17`; `lib/IR/PassTimingInfo.cpp` and `lib/IR/PassInstrumentation.cpp` at `FunctionExtras.h:364:7` (a key
+  without a place, read as incomplete); `lib/IR/PassManager.cpp` at `ilist_node.h:46:63` and `:213:7`. Slip has no special case for these places.
 - Whole headers of libstdc++ 13 and 16.1: no column gained one on this front end.
 
 ## The patches
