@@ -1353,6 +1353,8 @@ wrong_images! {
     wp622_stays_default_edited => "wp622/stays-default-edited";
     wp622_three_namespaces_moved => "wp622/three-namespaces-moved";
     wp622_three_namespaces_split => "wp622/three-namespaces-split";
+    wp622_using_declaration_of_another_function => "wp622/using-declaration-of-another-function";
+    wp622_using_declaration_of_another_function_same_default => "wp622/using-declaration-of-another-function-same-default";
     wp622_variable_joined => "wp622/variable-joined";
     wp622_variable_moved => "wp622/variable-moved";
     wp622_variable_stays => "wp622/variable-stays";
