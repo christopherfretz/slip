@@ -488,3 +488,6 @@ int main() { return sizeof(legacy::A) ? legacy::c_function(7) : 0; }
         }
     }
 }
+
+#[path = "zz_c_friends.rs"]
+mod zz_c_friends;
