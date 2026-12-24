@@ -184,3 +184,50 @@ fn wp713_each_reader_of_a_change_has_an_answer() {
     let not_compiled = Answer::NotCompiled { compiler: "clang++-19".into() };
     assert_eq!(said[&Digest([1; 32])], not_compiled);
 }
+
+/// WP-713 §1: an image by hand, whatever the front end says of it. `S` of
+/// `acme` is two types, and Clang refuses the image. g++ takes the `int` of
+/// the unnamed namespace without a message, and so calls the other `which`.
+#[test]
+fn wp713_an_image_that_only_gcc_accepts_is_compared_as_gcc_reads_it() {
+    let text = "namespace legacy { struct S { int v; }; }
+namespace acme { using namespace legacy; namespace { typedef int S; } }
+int which(legacy::S *) { return 1; }
+int which(void *) { return 2; }
+int f() { struct legacy::S *p = nullptr; return which(p); }
+";
+    let image = text.replace("struct legacy::S *p", "struct acme::S *p");
+    let stay = ["legacy::S", "which(legacy::S*)", "which(void*)", "f()"];
+    for standard in ["-std=c++17", "-std=c++20", "-std=c++23"] {
+        for (compiler, expected) in [
+            ("g++", "`call which(legacy::S*)` became `call which(void*)`"),
+            ("clang++-19", "image: does not compile: "),
+        ] {
+            let dir = scratch(&format!("only-gcc-{compiler}{standard}"));
+            let main = write(&dir, "a.cpp", text);
+            let reader = observer(1, &dir, &[compiler, standard, "a.cpp"]);
+            let judge = Judge::new(
+                dir.join("run"),
+                std::slice::from_ref(&reader),
+                &Compilers::default(),
+                Pool::none(),
+                Limits::default(),
+                0,
+                &mut |line| panic!("{line}"),
+            )
+            .unwrap();
+            let readers = [Reader { observer: &reader, inputs: Some([main.clone()].into()) }];
+            let say = |image: &str| {
+                let changed = [(main.clone(), image.as_bytes().to_vec())].into();
+                let near = [dir.to_path_buf()].into();
+                let map = |_: &Observer| Ok(functions(&[], &stay));
+                let said = judge.compare(&readers, &changed, &near, &map, &|_| 0).unwrap();
+                said[&reader.id].clone()
+            };
+            let said = say(&image);
+            assert!(why(&said).contains(expected), "{compiler} {standard}: {said:?}");
+            let same = say(&format!("{text}// changed\n"));
+            assert!(matches!(same, Answer::Same(_)), "{compiler} {standard}: {same:?}");
+        }
+    }
+}

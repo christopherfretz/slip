@@ -73,8 +73,7 @@ impl Program<'_> {
         let summary = run_configured(&root, "40", &main, "", &extra, options, |db| {
             compiled_by(db, compiler.path.to_str().unwrap());
             let raw = fs::read_to_string(db).unwrap();
-            let more: String = flags.iter().map(|flag| format!("\",\"{flag}")).collect();
-            let options = format!("-std={standard}{more}");
+            let options = [&[&*format!("-std={standard}")], flags].concat().join("\",\"");
             fs::write(db, raw.replace("-std=c++20", &options)).unwrap();
         });
         let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
@@ -264,6 +263,42 @@ int main() { return TRY(legacy::f(1000, 2000000000, 3)); }
                     assert_eq!(get_str(reader, "result"), Some("equal"), "{}", ran.at);
                 }
             }
+        }
+    }
+}
+
+/// §1: in the image `acme::S` is the class by a directive and the `int` of an
+/// unnamed namespace. Clang refuses `struct acme::S` there, and g++ takes the
+/// `int` without a message, so the call goes to the other `which`.
+///
+/// This test rests on the front end, which accepts that image too. Once it
+/// does not, verify refuses the reader first: then the two answers change, and
+/// nothing wrong is published with ladders before and after. The comparison
+/// alone has the program in `emitted::judge`, with an image written by hand.
+#[test]
+fn wp713_a_name_that_only_gcc_reads_as_another_type_is_refused() {
+    let dep = "namespace acme { namespace { typedef int S; } }\n";
+    let main = "namespace legacy {
+namespace v1 { struct S { int v; }; }
+using namespace v1;
+}
+int which(legacy::v1::S *) { return 7; }
+int which(void *) { return 50; }
+int main() { struct legacy::S *p = nullptr; return which(p); }
+";
+    let program = Program { tag: "other-type", dep, main };
+    for compiler in gccs("a class behind a name of an unnamed namespace") {
+        for standard in ["c++17", "c++20", "c++23"] {
+            for mode in LADDERS {
+                let ran = program.run(&compiler, standard, mode);
+                ran.refused(mode, "verified");
+                let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
+                let why = get_str(reader, "reason").unwrap();
+                let call = "`call which(acme::v1::S*)` became `call which(void*)`";
+                assert!(why.contains(call), "{}: {why}", ran.at);
+            }
+            // KNOWN WRONG: a run without ladders has no comparison.
+            program.run(&compiler, standard, "").published(&compiler, standard, [7, 50]);
         }
     }
 }
