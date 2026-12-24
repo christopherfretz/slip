@@ -383,8 +383,8 @@ and an image with them compares equal (known wrong, all pinned in
 `slip_cli/tests/migrate_run/one_image_addition.rs`):
 
 - a friend that names a specialisation (`friend __attribute__((constructor))
-  int probe<int>();`): Kiln makes no redeclaration, and records only that
-  there are attributes. clang++ 19 merges them into the specialisation.
+  int probe<int>();`): Kiln makes no redeclaration, and puts none of its
+  attributes on the specialisation. clang++ 19 merges them into it.
   Owner: WP-711;
 - a friend that comes after a block-scope declaration of the function: Kiln
   does not link the two, clang++ 19 and 22 do, and each is an entity of its

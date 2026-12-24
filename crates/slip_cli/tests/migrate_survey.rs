@@ -8,6 +8,8 @@
 //! - Both policy errors of `09` §3.1 exit 3 with exact stderr messages.
 //! - Both `--format text` and `--format json` (`slip.survey.v1`) are valid and deterministic.
 
+#[path = "../../../tests/common/executable.rs"]
+mod executable;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
@@ -1897,8 +1899,7 @@ fn wp255_census_counts_directive_witnesses_by_reason() {
     reason = "runs end-to-end distinct-binary worker and stale-store reuse checks"
 )]
 fn wp482_different_worker_binary_and_stale_store_are_refused() {
-    use std::io::Write as _;
-    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    use std::os::unix::fs::MetadataExt as _;
 
     use slip_exec::admission::Config;
     use slip_exec::jobserver::Pool;
@@ -1951,15 +1952,10 @@ fn wp482_different_worker_binary_and_stale_store_are_refused() {
     // 2. Create a distinct executable `slip_other` (different inode and digest:
     //    ELF ignores a trailing byte, while BLAKE3 and `(dev, ino)` both change).
     let other_path = root.join("slip_other");
-    fs::copy(&orig_path, &other_path).unwrap();
-    {
-        let mut f = fs::OpenOptions::new().append(true).open(&other_path).unwrap();
-        f.write_all(b"\0").unwrap();
-    }
-    let mut perms = fs::metadata(&other_path).unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&other_path, perms).unwrap();
-    let other_digest = slip_model::hash::content_digest(&fs::read(&other_path).unwrap());
+    let mut other_bytes = orig_bytes;
+    other_bytes.push(0);
+    executable::write_executable(&other_path, &other_bytes).unwrap();
+    let other_digest = slip_model::hash::content_digest(&other_bytes);
     assert_ne!(other_digest, orig_digest);
 
     // 3. Drive `slip_other __worker` while sending `orig_path`'s `(dev, ino, digest)`
@@ -2111,23 +2107,17 @@ fn wp482_migrate_survey_hashes_once_in_coordinator_zero_in_workers() {
 /// Kills removing the `Stale::Tool => Err(MapGateError::OtherTool { .. })` gate.
 #[test]
 fn wp482_different_worker_binary_is_refused_with_diagnostic() {
-    use std::io::Write as _;
-    use std::os::unix::fs::PermissionsExt as _;
-
     let t = KeyTree::new("wp482-other-worker-refused", &["a"]);
     let store = t.store("store");
     let other_bin = t.root.join("slip_other");
-    fs::copy(slip_bin(), &other_bin).unwrap();
-    let mut f = fs::OpenOptions::new().append(true).open(&other_bin).unwrap();
-    f.write_all(b"\0wp482-different-worker").unwrap();
-    drop(f);
-    fs::set_permissions(&other_bin, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut other_bytes = fs::read(slip_bin()).unwrap();
+    other_bytes.extend_from_slice(b"\0wp482-different-worker");
+    executable::write_executable(&other_bin, &other_bytes).unwrap();
 
     // Also exercise atomic replacement at a live path while the original inode
     // stays pinned (binary replaced on disk mid-run).
     let live_bin = t.root.join("slip_live");
-    fs::copy(slip_bin(), &live_bin).unwrap();
-    fs::set_permissions(&live_bin, fs::Permissions::from_mode(0o755)).unwrap();
+    executable::copy_executable(&slip_bin(), &live_bin).unwrap();
     let _pinned = fs::File::open(&live_bin).unwrap();
     fs::rename(&other_bin, &live_bin).unwrap();
 

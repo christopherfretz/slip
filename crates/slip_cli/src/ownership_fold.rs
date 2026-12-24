@@ -542,6 +542,19 @@ impl<'a> OwnershipFolder<'a> {
             }
             None => report.add_at(position, observer, main, verify, map),
         };
+        // The skipped includes its walk named, whatever becomes of its lists.
+        if let Some(shard) = verify {
+            match crate::migrate_run::pending::skipped_includes(self.store, shard.pending_sites) {
+                Ok(said) => {
+                    let pending = shard.ownership_pending.is_some();
+                    report.add_skipped_includes(position, main, &said, pending);
+                }
+                Err(reason) => {
+                    report.add_failed_at(position, observer, main, reason);
+                    return Ok(());
+                }
+            }
+        }
         let Some(will_fold) = report.preview_ownership(observer, verify, map) else {
             add(report);
             return Ok(());

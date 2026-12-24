@@ -49,6 +49,7 @@ use crate::spelling::{Fold, Outcome};
 pub mod acceptance;
 mod created;
 pub mod migration;
+pub mod skipped_includes;
 
 /// The report's format name (§7.1).
 const REPORT: &str = "slip.verify.v1";
@@ -1006,12 +1007,6 @@ struct CmdlineSite {
 /// (`spec/verify.md` §7.2, §9.6; WP-180 limit (iii) option (c)).
 pub const CMDLINE_SKIPPED_COUNTER: &str = "verify.ownership.cmdline_skipped_groups";
 
-/// Counter name for read-only skipped conditional groups that hold a skipped
-/// inclusion and whose only configuration input is a compiler predefine
-/// (`spec/verify.md` §2.1 limit (iii), §7.2; WP-216 round 4, operator option
-/// B, ledger row 86): counted, not refused, a lower bound until Kiln WP-3865.
-pub const PREDEFINE_SKIPPED_COUNTER: &str = "verify.ownership.predefine_skipped_includes";
-
 /// Counter name for guard and once skips of read-only files that a
 /// command-line `-D`, `-U` or forced include decided (Kiln's
 /// `Inclusion::provenance` has `CMDLINE`; `spec/verify.md` §2.1 limit (iii),
@@ -1507,9 +1502,9 @@ pub struct Report {
     /// Skipped group counts attributed to each root command-line macro name
     /// across accepted `ok` shards (WP-180 limit (iii) N-g1).
     cmdline_skipped_by_macro: BTreeMap<String, u64>,
-    /// `verify.ownership.predefine_skipped_includes` summed across accepted
-    /// `ok` shards (WP-216 round 4, option B). Does not affect the verdict.
-    predefine_skipped_includes: u64,
+    /// The skipped includes of read-only files, folded across accepted `ok`
+    /// shards (WP-242).
+    skipped_includes: Box<skipped_includes::Fold>,
     /// `verify.ownership.cmdline_once_guard_skips` summed across accepted
     /// `ok` shards (WP-247 fix round 1). Does not affect the verdict.
     cmdline_once_guard_skips: u64,
@@ -1520,9 +1515,8 @@ pub struct Report {
     token_homes: BTreeMap<u64, (Vec<u8>, bool, Vec<slip_model::TokenHomes>)>,
     /// Informational high-water counters from the cross-observer ownership fold
     /// (`verify.ownership.peak.*`, WP-150 follow-up, matching `reduce.peak.*`),
-    /// plus `verify.ownership.cmdline_skipped_groups` and
-    /// `verify.ownership.predefine_skipped_includes` and
-    /// `verify.ownership.cmdline_once_guard_skips` when non-zero.
+    /// plus `verify.ownership.cmdline_skipped_groups`, the skipped includes'
+    /// and `verify.ownership.cmdline_once_guard_skips` when non-zero.
     ownership_counters: BTreeMap<String, u64>,
     /// `Declared.files`, kept so `read_only_cuts_text` distinguishes explicit
     /// `--readonly` choices from implicit read-only cutters (WA4).
@@ -1636,7 +1630,7 @@ impl Report {
             cmdline_skipped: BTreeMap::new(),
             cmdline_skipped_groups: 0,
             cmdline_skipped_by_macro: BTreeMap::new(),
-            predefine_skipped_includes: 0,
+            skipped_includes: Box::default(),
             cmdline_once_guard_skips: 0,
             token_homes: BTreeMap::new(),
             ownership_counters: BTreeMap::new(),
@@ -2097,12 +2091,32 @@ impl Report {
         self.cmdline_skipped_groups
     }
 
-    /// Total `verify.ownership.predefine_skipped_includes` across accepted
-    /// `ok` observers of this run (`spec/verify.md` §2.1 limit (iii); WP-216
-    /// round 4, option B): read-only skipped groups that hold a skipped
-    /// inclusion and read only a compiler predefine. Counted, not refused.
-    pub fn predefine_skipped_includes(&self) -> u64 {
-        self.predefine_skipped_includes
+    /// The skipped `#include`s of read-only files that name an owned file, and
+    /// what no observer read of the rest (`spec/verify.md` §2.1 limit (iii);
+    /// WP-242), over the accepted `ok` observers of this run.
+    pub fn skipped_includes(&self) -> &skipped_includes::Fold {
+        &self.skipped_includes
+    }
+
+    /// The plan declares its closed world and left the compile of `file` out
+    /// (`why`), so no skipped include is lifted: the text names it.
+    pub fn closed_world_lacks(&mut self, file: Vec<u8>, why: String) {
+        self.skipped_includes.left_out(file, why);
+    }
+
+    /// Adds what the walk of an observer said of its skipped `#include`s (the
+    /// blob its section 52 names holds it). `pending`: no rule matched a key
+    /// there, so its cause is in section 44, which bars nothing unless a
+    /// namespace rule is declared (§9.3).
+    pub fn add_skipped_includes(
+        &mut self,
+        position: u64,
+        main: &[u8],
+        said: &slip_model::ownership::SkippedIncludes,
+        pending: bool,
+    ) {
+        let limit = pending && !self.pending_blocks;
+        self.skipped_includes.add(position, main, said, limit);
     }
 
     /// Total `verify.ownership.cmdline_once_guard_skips` across accepted
@@ -2163,9 +2177,8 @@ impl Report {
             self.ownership_counters
                 .insert(CMDLINE_SKIPPED_COUNTER.to_owned(), self.cmdline_skipped_groups);
         }
-        if self.predefine_skipped_includes > 0 {
-            self.ownership_counters
-                .insert(PREDEFINE_SKIPPED_COUNTER.to_owned(), self.predefine_skipped_includes);
+        for (name, value) in self.skipped_includes.counters() {
+            self.ownership_counters.insert(name.to_owned(), value);
         }
         if self.cmdline_once_guard_skips > 0 {
             self.ownership_counters
@@ -3141,9 +3154,8 @@ impl Report {
             };
             self.ownership_pending.insert(index, at);
         }
-        // Section 47 (WP-180 limit (iii) option (c)) and the predefine-only
-        // skipped inclusions (WP-216 round 4): informational, folded across
-        // every accepted `ok` shard (does not affect verdict).
+        // Section 47 (WP-180 limit (iii) option (c)): informational, folded
+        // across every accepted `ok` shard (does not affect verdict).
         self.fold_limit_iii(index, main, s);
         if let Some(t) = &s.token_homes {
             let verified = state == State::Verified;
@@ -4544,6 +4556,7 @@ impl Report {
                 ]),
             ));
         }
+        members.extend(self.skipped_includes.to_json().map(|v| ("skipped_includes", v)));
         if !self.read_only_cuts.is_empty() {
             members.push(("read_only_cuts", self.read_only_cuts_json()));
         }
@@ -5259,19 +5272,28 @@ impl Report {
     }
 
     /// Folds one `ok` shard's limit (iii) counts: its section 47
-    /// ([`Report::fold_cmdline_skipped`]) and its
-    /// `verify.ownership.predefine_skipped_includes` counter (WP-216 round
-    /// 4, option B; summed, informational), and its
+    /// ([`Report::fold_cmdline_skipped`]), the files it read (for the
+    /// skipped includes' unread ones, WP-242), and its
     /// `verify.ownership.cmdline_once_guard_skips` counter (WP-247 fix
     /// round 1; summed, informational).
     fn fold_limit_iii(&mut self, index: u64, main: &[u8], s: &Shard) {
         if let Some(cs) = &s.cmdline_skipped {
             self.fold_cmdline_skipped(index, main, cs);
         }
-        if let Some(n) = counter(s, PREDEFINE_SKIPPED_COUNTER).filter(|&n| n > 0) {
-            self.predefine_skipped_includes = self.predefine_skipped_includes.saturating_add(n);
-            self.ownership_counters
-                .insert(PREDEFINE_SKIPPED_COUNTER.to_owned(), self.predefine_skipped_includes);
+        if self.has_rules() {
+            for input in s.inputs.iter().flatten() {
+                let post = self
+                    .header
+                    .image
+                    .iter()
+                    .find(|(_, post)| slip_model::transform::covers(post, &input.path));
+                self.skipped_includes.add_read(match post {
+                    Some((subject, post)) => {
+                        [&subject[..], &input.path[post.len()..]].concat().into()
+                    }
+                    None => input.path[..].into(),
+                });
+            }
         }
         if let Some(n) = counter(s, CMDLINE_ONCE_GUARD_COUNTER).filter(|&n| n > 0) {
             self.cmdline_once_guard_skips = self.cmdline_once_guard_skips.saturating_add(n);
@@ -5330,21 +5352,11 @@ impl Report {
     /// option (c)): summary count line followed by up to [`TEXT_MAX`]
     /// per-site lines, then `note: cmdline skipped group: <n> more (see the
     /// report)`. Empty when none occurred. Also printed by `slip check` /
-    /// `slip rename` among their detail lines. First, when not 0, the
-    /// `verify.ownership.predefine_skipped_includes` note (WP-216 round 4,
-    /// limit (iii), ledger row 86), and the
+    /// `slip rename` among their detail lines. First the skipped includes
+    /// ([`skipped_includes::Fold::text`], WP-242), and, when not 0, the
     /// `verify.ownership.cmdline_once_guard_skips` note (WP-247 fix round 1).
     pub fn cmdline_skipped_text(&self, out: &mut String) {
-        if self.predefine_skipped_includes > 0 {
-            let _ = writeln!(
-                out,
-                "note: {PREDEFINE_SKIPPED_COUNTER} {} (predefine skipped read-only group holding \
-                 an inclusion; another standard, compiler, target or flag set may enter it, \
-                 and a -D may have decided it through a skipped definition (L1); not refused, \
-                 a lower bound until Kiln WP-3865, limit (iii))",
-                self.predefine_skipped_includes,
-            );
-        }
+        self.skipped_includes.text(out);
         if self.cmdline_once_guard_skips > 0 {
             let _ = writeln!(
                 out,
@@ -5360,7 +5372,7 @@ impl Report {
         let _ = writeln!(
             out,
             "note: {CMDLINE_SKIPPED_COUNTER} {} across {} site(s) (command-line macro skipped \
-             read-only conditional group; indeterminate where it holds an inclusion, limit (iii))",
+             read-only conditional group; not refused, limit (iii))",
             self.cmdline_skipped_groups,
             self.cmdline_skipped.len(),
         );

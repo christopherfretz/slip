@@ -3281,7 +3281,11 @@ five conditions hold (any failure keeps byte `0`, strict):
    markable edit at that body range; the pre-image claim (`verify.md` §4.4)
    then requires the name's reference in every expansion of the definition
    to have `K`, so a body token that one expansion only stringises
-   (`XSTR(CALL())`) or binds elsewhere keeps the literal strict.
+   (`XSTR(CALL())`) or binds elsewhere keeps the literal strict. For a call
+   under a namespace rule (`verify.md` §10.2 rule 6) the claim holds instead
+   if every expansion selects in the post-image what it selected in the
+   original. An expansion that selects another overload than `K` on both sides
+   holds. One that only stringises the token still keeps the literal strict.
 
 Fail-closed shapes (accepted at the cost of a `changed` finding): a span on
 `legacy::g` inside a global-qualified `::legacy::g` (only a span covering the
