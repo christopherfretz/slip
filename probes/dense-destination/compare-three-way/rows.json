@@ -1,0 +1,230 @@
+{
+ "not_verified": [
+  {
+   "observer": "0be2c8863bfa2e02bf486438f9cd8bd4397316419b4252df5b8c0180b40a3398",
+   "main": "/w/src/m.cpp",
+   "state": "mismatch",
+   "message": "",
+   "findings": 7,
+   "indeterminate": 7,
+   "listed": 7,
+   "not_waived": [
+    {
+     "rule": "r3",
+     "cause": "unaccounted substitution/row-unresolved",
+     "kind": "satisfaction",
+     "keys": 1
+    }
+   ]
+  }
+ ],
+ "causes": [
+  {
+   "cause": "unaccounted substitution/unaccounted",
+   "groups": 6,
+   "observers": 1,
+   "pre_equals_post": 6
+  },
+  {
+   "cause": "unaccounted substitution/row-unresolved",
+   "groups": 1,
+   "observers": 1,
+   "pre_equals_post": 1
+  }
+ ],
+ "findings": {
+  "total": 7,
+  "listed": 7,
+  "groups": [
+   {
+    "kind": "derived_indeterminate",
+    "key": "42e4a44d24e4e8a9b973e1a7d5d5259b96db6148b1deea876ac2ef9899cb44bb",
+    "name": "bindings in alias std::common_comparison_category_t<std::strong_ordering, std::partial_ordering>",
+    "observers": 1,
+    "first": "/w/src/m.cpp",
+    "file": "/usr/include/c++/14/compare",
+    "pre": "9d341b48b46a380a0d13e15d800123de1bf547f2fce4cb575d4a47d5ca7794a4",
+    "post": "9d341b48b46a380a0d13e15d800123de1bf547f2fce4cb575d4a47d5ca7794a4",
+    "where": {
+     "pre": {
+      "file": "/usr/include/c++/14/compare",
+      "line": 447,
+      "column": 11,
+      "node": "substitution",
+      "what": "unaccounted substitution/unaccounted"
+     },
+     "post": {
+      "file": "/usr/include/c++/14/compare",
+      "line": 447,
+      "column": 11,
+      "node": "substitution",
+      "what": "unaccounted substitution/unaccounted"
+     }
+    },
+    "cause": "unaccounted substitution/unaccounted"
+   },
+   {
+    "kind": "derived_indeterminate",
+    "key": "7f918a84356fcd416e80d32c76c178d4679b915c9f1e7d17e8f4bb3e7c2314fa",
+    "name": "bindings in the satisfaction of std::__detail::__3way_builtin_ptr_cmp<void *&, void *&>",
+    "observers": 1,
+    "first": "/w/src/m.cpp",
+    "file": "/usr/include/c++/14/compare",
+    "pre": "e1e700f29d5437653bba92be0978a487d316709807654551ae13db62d8f40df1",
+    "post": "e1e700f29d5437653bba92be0978a487d316709807654551ae13db62d8f40df1",
+    "where": {
+     "pre": {
+      "file": "/usr/include/c++/14/compare",
+      "line": 529,
+      "column": 15,
+      "node": "substitution",
+      "what": "unaccounted substitution/row-unresolved"
+     },
+     "post": {
+      "file": "/usr/include/c++/14/compare",
+      "line": 529,
+      "column": 15,
+      "node": "substitution",
+      "what": "unaccounted substitution/row-unresolved"
+     }
+    },
+    "cause": "unaccounted substitution/row-unresolved"
+   },
+   {
+    "kind": "derived_indeterminate",
+    "key": "bbcd2f160f40d5f99aeabd84767e0ddc944a032cda37f41b985aed80df3b7655",
+    "name": "bindings in the satisfaction of std::__detail::__compares_as<std::strong_ordering, std::partial_ordering>",
+    "observers": 1,
+    "first": "/w/src/m.cpp",
+    "file": "/usr/include/c++/14/compare",
+    "pre": "e53a97361a5f0a275c3c18f8d462acc53660bca7ea2f46019fba709a5726bbfa",
+    "post": "e53a97361a5f0a275c3c18f8d462acc53660bca7ea2f46019fba709a5726bbfa",
+    "where": {
+     "pre": {
+      "file": "/usr/include/c++/14/compare",
+      "line": 455,
+      "column": 15,
+      "node": "substitution",
+      "what": "unaccounted substitution/unaccounted"
+     },
+     "post": {
+      "file": "/usr/include/c++/14/compare",
+      "line": 455,
+      "column": 15,
+      "node": "substitution",
+      "what": "unaccounted substitution/unaccounted"
+     }
+    },
+    "cause": "unaccounted substitution/unaccounted"
+   },
+   {
+    "kind": "derived_indeterminate",
+    "key": "554aab68e923700caa490dcaa7f04c62abb204ddbc39bd6fc64be4d510bafb22",
+    "name": "bindings in the satisfaction of std::three_way_comparable<void *&, std::partial_ordering>",
+    "observers": 1,
+    "first": "/w/src/m.cpp",
+    "file": "/usr/include/c++/14/compare",
+    "pre": "660b7abf9ece753585694ab8921d2b2fe1c97c80e00b51969bfb95ae1b5c2328",
+    "post": "660b7abf9ece753585694ab8921d2b2fe1c97c80e00b51969bfb95ae1b5c2328",
+    "where": {
+     "pre": {
+      "file": "/usr/include/c++/14/compare",
+      "line": 461,
+      "column": 13,
+      "node": "substitution",
+      "what": "unaccounted substitution/unaccounted"
+     },
+     "post": {
+      "file": "/usr/include/c++/14/compare",
+      "line": 461,
+      "column": 13,
+      "node": "substitution",
+      "what": "unaccounted substitution/unaccounted"
+     }
+    },
+    "cause": "unaccounted substitution/unaccounted"
+   },
+   {
+    "kind": "derived_indeterminate",
+    "key": "fa5b67fbadce0e2bdab384d400a6eec5ae7d3a08b8fa02aa4d15c7ba645bb4b9",
+    "name": "bindings in the satisfaction of std::three_way_comparable<void *const &, std::partial_ordering>",
+    "observers": 1,
+    "first": "/w/src/m.cpp",
+    "file": "/usr/include/c++/14/compare",
+    "pre": "5cb8323fa417d5af756052dad78b0e6bf4e1ba5f93e157a5db1e16e84b257dc7",
+    "post": "5cb8323fa417d5af756052dad78b0e6bf4e1ba5f93e157a5db1e16e84b257dc7",
+    "where": {
+     "pre": {
+      "file": "/usr/include/c++/14/compare",
+      "line": 461,
+      "column": 13,
+      "node": "substitution",
+      "what": "unaccounted substitution/unaccounted"
+     },
+     "post": {
+      "file": "/usr/include/c++/14/compare",
+      "line": 461,
+      "column": 13,
+      "node": "substitution",
+      "what": "unaccounted substitution/unaccounted"
+     }
+    },
+    "cause": "unaccounted substitution/unaccounted"
+   },
+   {
+    "kind": "derived_indeterminate",
+    "key": "3a9c4d3ece4881c4b03a8df65d3bd101cf6b966a95e9785902e66a4183917e67",
+    "name": "bindings in the satisfaction of std::three_way_comparable_with<void *&, void *&, std::partial_ordering>",
+    "observers": 1,
+    "first": "/w/src/m.cpp",
+    "file": "/usr/include/c++/14/compare",
+    "pre": "ef4e23f392cda1da9b6944fa3393ce83ceaff2732ac3b647c453b9389f24c24e",
+    "post": "ef4e23f392cda1da9b6944fa3393ce83ceaff2732ac3b647c453b9389f24c24e",
+    "where": {
+     "pre": {
+      "file": "/usr/include/c++/14/compare",
+      "line": 471,
+      "column": 13,
+      "node": "substitution",
+      "what": "unaccounted substitution/unaccounted"
+     },
+     "post": {
+      "file": "/usr/include/c++/14/compare",
+      "line": 471,
+      "column": 13,
+      "node": "substitution",
+      "what": "unaccounted substitution/unaccounted"
+     }
+    },
+    "cause": "unaccounted substitution/unaccounted"
+   },
+   {
+    "kind": "derived_indeterminate",
+    "key": "1c75c88aa6aca7a02b3c60e9b924cd47fd98f676fa44e0b26c459071368325f5",
+    "name": "bindings in the satisfaction of template <class, class> requires three_way_comparable_with<_Tp, _Up> auto std::compare_three_way::operator()(type-parameter-0-0 &&, type-parameter-0-1 &&) const<void *&, void *&>",
+    "observers": 1,
+    "first": "/w/src/m.cpp",
+    "file": "/usr/include/c++/14/compare",
+    "pre": "0010628a11bfad89e6e196da0fc7795762eb35f885f9f3d62309f2633358b1d2",
+    "post": "0010628a11bfad89e6e196da0fc7795762eb35f885f9f3d62309f2633358b1d2",
+    "where": {
+     "pre": {
+      "file": "/usr/include/c++/14/compare",
+      "line": 549,
+      "column": 7,
+      "node": "substitution",
+      "what": "unaccounted substitution/unaccounted"
+     },
+     "post": {
+      "file": "/usr/include/c++/14/compare",
+      "line": 549,
+      "column": 7,
+      "node": "substitution",
+      "what": "unaccounted substitution/unaccounted"
+     }
+    },
+    "cause": "unaccounted substitution/unaccounted"
+   }
+  ]
+ }
+}
