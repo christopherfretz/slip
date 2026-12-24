@@ -2499,10 +2499,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     }
     Ok(if final_stop_reason == "fold_error" {
         status::FINDINGS
-    } else if exceptions.is_empty() {
-        status::OK
-    } else {
+    } else if !not_confirmed.is_empty() {
+        status::UNCONFIRMED
+    } else if !not_compiled.is_empty() {
         status::INCOMPLETE
+    } else {
+        status::OK
     })
 }
 

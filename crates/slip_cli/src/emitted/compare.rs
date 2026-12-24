@@ -342,10 +342,14 @@ fn entities<'a>(
     names.map(|name| (name.as_str(), p.entities.get(name), q.entities.get(name)))
 }
 
-/// The names of all entities that differ by more than texts and numbers.
+/// The names of all entities that differ by more than texts. A number that
+/// changed counts, also one that is the length of a text: what stays for it in
+/// a reader that is refused anyway does no harm.
 fn differing<'a>(p: &'a Emitted, q: &'a Emitted) -> impl Iterator<Item = &'a str> {
-    let same =
-        |a: Parts<'_>, b: Parts<'_>| a.zip(b).is_some_and(|(a, b)| Rest::default().add(a, b));
+    let same = |a: Parts<'_>, b: Parts<'_>| {
+        let mut rest = Rest::default();
+        a.zip(b).is_some_and(|(a, b)| rest.add(a, b)) && rest.numbers.is_empty()
+    };
     entities(p, q).filter(move |&(_, a, b)| !same(a, b)).map(|(name, ..)| name)
 }
 
