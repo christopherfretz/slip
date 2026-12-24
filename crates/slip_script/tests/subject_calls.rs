@@ -3241,5 +3241,104 @@ fn measure_llvm_null_extents() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Known limits on front-end short expression ranges (owned by the front end's
+// expression-range unit): braced temporaries as call arguments are caught as
+// non-editable by the argument extent guard; `new B<Id<21>>` without an
+// initializer and member calls on braced temporaries currently return a short
+// extent (stopped by `slip check` as `not_parsed` when edited).
+
+/// Known limit (owner: front-end expression-range unit): braced-temporary
+/// arguments (`C{C{}}`, `C{(C{})}`, `C{(C{})}.n`) are caught as having no
+/// editable extent, while controls (`C((C{}))`, aggregate `G{G{}}`,
+/// `B<Id<21>>()`, `new B<Id<21>>()`) carry their full written extent.
+#[test]
+fn known_limit_short_expr_range_arguments_and_controls() {
+    let src = "\
+template<int N> struct Id {};
+template<class T> struct B {};
+struct G { int v; };
+struct C {
+  int v = 1;
+  int n = 2;
+  C() = default;
+  C(const C&) = default;
+  int m() const { return v + 3; }
+  int g(C a) const { return v + a.v; }
+};
+int f1(C a);
+int f1n(int x);
+int f1g(G g);
+int f1b(B<Id<21>>);
+int f1p(B<Id<21>>* p);
+int f2(int a, C b);
+int f2p(int a, B<Id<21>>* p);
+int f2b(B<Id<21>>* a, B<Id<22>>* b);
+B<Id<21>>* idp(B<Id<21>>* p);
+int u(int a) {
+  int r = 0;
+  r += f1(C{C{}});
+  r += f2(a, C{(C{})});
+  r += f1n(C{(C{})}.n);
+  r += f1p(new B<Id<21>>);
+  r += f2p(a, new B<Id<21>>);
+  r += f2b(new B<Id<21>>, new B<Id<22>>);
+  r += f1p(idp(new B<Id<21>>));
+  r += C{C{}}.m();
+  r += C{(C{})}.m();
+  r += C{(C{})}.g(C{C{}});
+  r += f1(C((C{})));
+  r += f1g(G{G{}});
+  r += f1b(B<Id<21>>());
+  r += f1p(new B<Id<21>>());
+  r += C((C{})).m();
+  return r;
+}
+";
+    with(&[("main.cpp", src)], |_, s| {
+        // Braced-temporary arguments: caught by the argument guard (`None`).
+        let single_c = calls_of(s, one(s, "f1"));
+        assert_eq!(args(s, single_c[0]), vec![None]);
+        assert!(s.no_extent(s.arguments(single_c[0]).unwrap()[0]).is_some());
+        // Control `f1(C((C{})))`: full argument extent.
+        assert_eq!(args(s, single_c[1]), some(&["C((C{}))"]));
+
+        let pair_c = calls_of(s, one(s, "f2"));
+        assert_eq!(args(s, pair_c[0]), vec![Some("a".to_owned()), None]);
+
+        let member_int = calls_of(s, one(s, "f1n"));
+        assert_eq!(args(s, member_int[0]), vec![None]);
+
+        // `new B<Id<21>>` without an initializer: short extent missing final `>`.
+        let single_ptr = calls_of(s, one(s, "f1p"));
+        assert_eq!(args(s, single_ptr[0]), some(&["new B<Id<21>"]));
+        // Control `f1p(new B<Id<21>>())`: full extent.
+        assert_eq!(args(s, single_ptr[2]), some(&["new B<Id<21>>()"]));
+
+        let pair_ptr = calls_of(s, one(s, "f2p"));
+        assert_eq!(args(s, pair_ptr[0]), some(&["a", "new B<Id<21>"]));
+
+        let two_ptrs = calls_of(s, one(s, "f2b"));
+        assert_eq!(args(s, two_ptrs[0]), some(&["new B<Id<21>", "new B<Id<22>"]));
+
+        let idp_calls = calls_of(s, one(s, "idp"));
+        assert_eq!(args(s, idp_calls[0]), some(&["new B<Id<21>"]));
+
+        // Member calls on braced temporaries: short call extent; control full.
+        let m_calls = calls_of(s, one(s, "C::m"));
+        assert_eq!(ext(s, m_calls[0]).as_deref(), Some("C{}}.m()"));
+        assert_eq!(ext(s, m_calls[1]).as_deref(), Some("(C{})}.m()"));
+        assert_eq!(ext(s, m_calls[2]).as_deref(), Some("C((C{})).m()"));
+
+        let g_calls = calls_of(s, one(s, "C::g"));
+        assert_eq!(ext(s, g_calls[0]).as_deref(), Some("(C{})}.g(C{C{}})"));
+        assert_eq!(args(s, g_calls[0]), vec![None]);
+
+        // Remaining controls: aggregate `G{G{}}` and value-init `B<Id<21>>()`.
+        assert_eq!(args(s, calls_of(s, one(s, "f1g"))[0]), some(&["G{G{}}"]));
+        assert_eq!(args(s, calls_of(s, one(s, "f1b"))[0]), some(&["B<Id<21>>()"]));
+    });
+}
+
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
