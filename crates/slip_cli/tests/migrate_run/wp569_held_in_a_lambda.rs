@@ -850,11 +850,10 @@ fn ladders_in_both_forms(tag: &str, body: &str, policy: &str, lines: &[&str]) ->
 /// A right move the site ladders lose, named in `spec/landed/migrate/WP-569.md`.
 /// A tie says `make` stays, and the ladders move it all the same. That image
 /// compiles and returns the same value, but the run's declaration still says
-/// `make` stays, so verify reports a stale row for it (`kept_via`). `make` is a
-/// mover of the plan, so the row refutes it (WP-571): it is pinned, the other
-/// lines stay as they were, and image and declaration agree. The pin's cause
-/// reads `split` although nothing is split; that name is part of the limit. Without WP-571 the
-/// run published `make` moved, and `slip verify` of that image with that
+/// `make` stays. `make` is a mover of the plan, and one of its openings is not
+/// written, so it stays before that image is judged (WP-726): the other lines
+/// stay as they were, and image and declaration agree. Without WP-571 the run
+/// published `make` moved, and `slip verify` of that image with that
 /// declaration was `not_verified`. `name` is the function's name; that of the
 /// variable has no `()`.
 fn a_lost_move(tag: &str, body: &str, policy: &str, lines: &[&str], name: &str) {
@@ -864,10 +863,13 @@ fn a_lost_move(tag: &str, body: &str, policy: &str, lines: &[&str], name: &str) 
         let Some(Value::Array(rows)) = get_field(&run.summary, "refutations") else {
             panic!("{tag}: {:?}", run.summary);
         };
-        let [row] = &rows[..] else { panic!("{tag}: {rows:?}") };
-        let text = ["cause", "why", "name"].map(|key| get_str(row, key));
-        assert_eq!(text, [Some("split"), Some("kept_via"), Some(name)], "{tag}: {row:?}");
-        assert_eq!(get_str(row, "pin"), get_str(row, "entity"), "{tag}: {row:?}");
+        assert!(rows.is_empty(), "{tag}: {rows:?}");
+        let ladders = wp463_ladders::report(&run.summary);
+        let [step] = wp463_ladders::rows(ladders, "unwritten_openings") else {
+            panic!("{tag}: {ladders:?}")
+        };
+        let units = wp463_ladders::rows(step, "units");
+        assert!(units.iter().any(|u| get_str(u, "name") == Some(name)), "{tag}: {step:?}");
     }
 }
 
@@ -877,28 +879,26 @@ const MAKE: &str =
 const G: &str = "namespace legacy { inline int g() { return static_cast<int>(a); } }\n\
     int main() { return legacy::g(); }";
 const G_MOVED: &str = "namespace acme { inline int g() { return static_cast<int>(a); } }";
+const G_KEPT: &str = "namespace acme { } namespace legacy {  \
+    inline int g() { return static_cast<int>(a); } } namespace acme {  }";
 const MAIN_MOVED: &str = "int main() { return acme::g(); }";
 
-/// The using-declaration is kept by name, and `make`, which it ties, stays. The user
-/// `g` moves and names the enumerator through the using-declaration that stays. It
-/// stayed too until Kiln's WP-5578 gave the owner of such a name, an enumerator of an
-/// enumeration in a block, as the namespace of the using-declaration.
+/// The using-declaration is kept by name: `make`, which it ties, stays, and so
+/// does the user `g` beside the using-declaration.
 #[test]
 fn wp569_ladder_limit_a_kept_using_declaration() {
     let body = macro_using(MAKE, "");
-    let g = G_MOVED.replace("(a)", "(::legacy::a)");
-    a_lost_move("using", &body, "stay legacy::a\n", &[&g, MAIN_MOVED, MOVED], "acme::make()");
+    a_lost_move("using", &body, "stay legacy::a\n", &[G_KEPT, MOVED], "legacy::make()");
 }
 
 /// Everything but `make` is kept by name, and `make` stays with it.
 #[test]
 fn wp569_ladder_limit_everything_else_kept() {
     let policy = "stay legacy::FE\nstay legacy::a\nstay legacy::g\n";
-    a_lost_move("all", &macro_using(MAKE, ""), policy, &[MOVED], "acme::make()");
+    a_lost_move("all", &macro_using(MAKE, ""), policy, &[MOVED], "legacy::make()");
 }
 
-/// The using-declaration is kept by a wildcard, and `make` stays with it. `g` moves,
-/// as above.
+/// The using-declaration is kept by a wildcard, and `make` stays with it.
 #[test]
 fn wp569_ladder_limit_a_using_declaration_kept_by_a_wildcard() {
     let body = format!(
@@ -907,8 +907,8 @@ fn wp569_ladder_limit_a_using_declaration_kept_by_a_wildcard() {
          namespace legacy {{ namespace in2 {{ UE }} }}\n// apart\n// apart\n{}",
         G.replace("(a)", "(in2::a)")
     );
-    let lines = [&G_MOVED.replace("(a)", "(::legacy::in2::a)"), MAIN_MOVED, MOVED];
-    a_lost_move("wildcard", &body, "stay legacy::in2::*\n", &lines, "acme::in::make()");
+    let lines = [&G_KEPT.replace("(a)", "(in2::a)"), MOVED];
+    a_lost_move("wildcard", &body, "stay legacy::in2::*\n", &lines, "legacy::in::make()");
 }
 
 /// A name the same macro stringizes keeps nothing: it is respelled
@@ -933,9 +933,8 @@ fn wp569_a_stringized_name_beside_the_using_declaration_is_respelled() {
 
 /// `using enum FE;` beside a kept `make`: the tie keeps the declaration, whose
 /// enumerators no `kept` line can name (`spec/migrate.md` §2.2,
-/// `using_enum_unkept`), with its user on the same line and on its own. On its own the
-/// user moves since Kiln's WP-5587 and names the enumerator through the `using enum` that
-/// stays. Verify accepts the unit and has no finding, and its verdict is `not_verified`.
+/// `using_enum_unkept`), with its user on the same line and on its own. Verify
+/// accepts the unit and has no finding, and its verdict is `not_verified`.
 #[test]
 fn wp569_ladder_limit_a_using_enum_beside_a_kept_end() {
     let make = MAKE.replace("enum E", "enum class E").replace("return a;", "return E::a;");
@@ -945,11 +944,9 @@ fn wp569_ladder_limit_a_using_enum_beside_a_kept_end() {
          namespace legacy {{ UE {user} }}\nint main() {{ return legacy::g(); }}"
     );
     let apart = macro_using(MAKE, "").replace("using FE::x;", "using enum FE;");
-    let g = G_MOVED.replace("(a)", "(::legacy::a)");
-    for (tag, body, lines) in [
-        ("using-enum", &one_line, &[MOVED][..]),
-        ("using-enum-apart", &apart, &[&g, MAIN_MOVED, MOVED]),
-    ] {
+    for (tag, body, lines) in
+        [("using-enum", &one_line, &[MOVED][..]), ("using-enum-apart", &apart, &[G_KEPT, MOVED])]
+    {
         for run in ladders_in_both_forms(tag, body, "stay legacy::make\n", lines) {
             assert_eq!(run.verdict(), "not_verified", "{tag}: {:?}", run.report);
             assert_eq!(run.causes(), BTreeSet::new(), "{tag}");

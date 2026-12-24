@@ -2,6 +2,7 @@
 //! cites a recorded ladder site of the key, and without one the first opening
 //! (`spec/landed/migrate/WP-465.md`, "Repair before another judgment").
 use super::wp438_judge::run_with_options;
+use super::wp571_split::with_one_pass;
 use super::*;
 
 /// `T` is declared and defined in two openings. Each is kept for a macro line
@@ -86,10 +87,17 @@ fn wp568_a_recorded_site_is_cited_before_the_first_opening() {
 }
 
 /// The arm of the hold of `name`, and the text from the site it cites to the line's end.
-fn hold_and_cited(tag: &str, main: &str, policy: &str, name: &str) -> (String, String) {
+fn hold_and_cited(
+    tag: &str,
+    main: &str,
+    policy: &str,
+    name: &str,
+    extra: &[&str],
+) -> (String, String) {
     let root = test_root(&format!("wp568-hold-{tag}"));
     let more = [("b.cpp", "namespace legacy { int spare; }\n")];
-    let summary = run_with_options(&root, "4", main, policy, &more, &["--site-ladders"]);
+    let summary =
+        run_with_options(&root, "4", main, policy, &more, &[&["--site-ladders"], extra].concat());
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
     let causes = fs::read_to_string(root.join("store/stay-explain.1")).unwrap();
     let line = causes.lines().find(|l| l.contains(&format!("\t{name}\t"))).unwrap();
@@ -103,16 +111,27 @@ fn hold_and_cited(tag: &str, main: &str, policy: &str, name: &str) -> (String, S
 #[test]
 fn wp568_an_opening_judged_back_is_cited_before_a_later_reference() {
     let main = "#pragma GCC poison acme\nnamespace legacy { int x; }\nint *k = &legacy::x;\n";
-    let cited = hold_and_cited("back", main, "", "legacy::x");
+    let cited = hold_and_cited("back", main, "", "legacy::x", &[]);
     assert_eq!(cited, ("rung_zero".into(), "legacy { int x; }".into()));
 }
 
-/// The first unwritten opening is another one, and a reference stayed too.
+const SECOND: &str = "#define D1 int x1; int y1;\nnamespace legacy { D1 extern int x; }\n\
+    #pragma GCC poison acme\nnamespace legacy { int x; }\nint *k = &legacy::x;\n";
+
+/// The first unwritten opening is another one, and a reference stayed too. `x`
+/// stays before the first image (WP-726), and its file is not written.
 #[test]
 fn wp568_an_opening_judged_back_is_cited_before_the_first_opening() {
-    let main = "#define D1 int x1; int y1;\nnamespace legacy { D1 extern int x; }\n\
-                #pragma GCC poison acme\nnamespace legacy { int x; }\nint *k = &legacy::x;\n";
-    let cited = hold_and_cited("second", main, "stay legacy::x1\n", "legacy::x");
+    let extra = [("b.cpp", "namespace legacy { int spare; }\nint main() { return 3; }\n")];
+    let end = (&["namespace acme { int spare; }"][..], [1, 3], 3);
+    with_one_pass("wp568-second", SECOND, &extra, "stay legacy::x1\n", &["legacy::x"], end);
+}
+
+/// The same program where the opening is written and judged back.
+#[test]
+fn wp568_an_opening_judged_back_is_cited_before_the_first_opening_with_two_passes() {
+    let cited =
+        hold_and_cited("second", SECOND, "stay legacy::x1\n", "legacy::x", &["--passes", "2"]);
     assert_eq!(cited, ("rung_zero".into(), "legacy { int x; }".into()));
 }
 
@@ -123,6 +142,6 @@ fn wp568_a_refused_opening_replaces_an_earlier_own_name() {
                 namespace legacy { D1 extern int y; }\nnamespace legacy { D2 extern int y; }\n\
                 namespace legacy { int x, y; }\n";
     let policy = "stay legacy::x1\nstay legacy::x2\nstay legacy::x\n";
-    let cited = hold_and_cited("refused", main, policy, "legacy::y");
+    let cited = hold_and_cited("refused", main, policy, "legacy::y", &[]);
     assert_eq!(cited, ("stay_not_honoured".into(), "namespace legacy { int x, y; }".into()));
 }

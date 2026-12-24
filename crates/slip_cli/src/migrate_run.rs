@@ -16,6 +16,7 @@
 //! Never takes `--write`, never appears in `--help`, and refuses to start unless
 //! `SLIP_HARNESS=1` is set (naming N-D2). Contains zero new planning logic.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
@@ -583,6 +584,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // WP-404: per pin, the classes of the sites that pinned it in the round it joined
     // (`PinsByClass::key_classes`), for the stayer census.
     let mut pinned_by: BTreeMap<Digest, BTreeSet<String>> = BTreeMap::new();
+    // WP-726: the movers that stay with such a unit, and what each is tied to.
+    let mut follows: BTreeMap<Digest, Option<Digest>> = BTreeMap::new();
     let mut frozen = BTreeMap::new();
     // WP-361: the directive fallback set, by real path and offset. It only grows.
     let mut fallback: BTreeSet<(Vec<u8>, u64)> = BTreeSet::new();
@@ -625,6 +628,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // The ladder command has one logical sweep. A change to the pinned
     // input uses a fresh map round and the remaining judge budget.
     let mut sweep_replans = 0u64;
+    let mut refolded = None;
     while if a.passes > 1 {
         round - sweep_replans < a.passes
     } else {
@@ -644,27 +648,33 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         for track in &mut tracks {
             track.rounds.push(UnitRound { round, ..UnitRound::default() });
         }
-        let mut fold_opts =
-            FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
-        fold_opts.unlisted_readonly = a.unlisted_readonly;
-        fold_opts.physical_only = a.site_ladders;
-        fold_opts.judged_pins = sweep_replans != 0;
-        fold_opts.policy = policy.clone();
-        fold_opts.pins = pins.adopted.iter().copied().collect();
-        fold_opts.frozen.clone_from(&frozen);
-        fold_opts.directive_fallback = DirectiveFallback {
-            sites: fallback
-                .iter()
-                .chain(judge_driver.pair_origins())
-                .cloned()
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect(),
+        let options = |pins: &BTreeSet<Digest>, judged, driver: &judge::Driver| {
+            let mut fold_opts =
+                FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
+            fold_opts.unlisted_readonly = a.unlisted_readonly;
+            fold_opts.physical_only = a.site_ladders;
+            fold_opts.judged_pins = judged;
+            fold_opts.policy = policy.clone();
+            fold_opts.pins = pins.iter().copied().collect();
+            fold_opts.frozen.clone_from(&frozen);
+            let sites: BTreeSet<_> =
+                fallback.iter().chain(driver.pair_origins()).cloned().collect();
+            fold_opts.directive_fallback = DirectiveFallback { sites: sites.into_iter().collect() };
+            fold_opts.bringer_holders =
+                BringerHolders { units: bringer_holders.iter().copied().collect() };
+            fold_opts
         };
-        fold_opts.bringer_holders =
-            BringerHolders { units: bringer_holders.iter().copied().collect() };
-
-        let mut fold_out = match fold(survey_shards, &blob_store, &file_source, &mut fold_opts) {
+        // WP-636: the fold for a unit that stays was made before the last
+        // plan was given up.
+        let (mut fold_opts, folded) = refolded.take().map_or_else(
+            || {
+                let mut opts = options(&pins.adopted, sweep_replans != 0, &judge_driver);
+                let folded = fold(survey_shards, &blob_store, &file_source, &mut opts);
+                (opts, folded)
+            },
+            |(opts, folded)| (opts, Ok(folded)),
+        );
+        let mut fold_out = match folded {
             Ok(fo) => fo,
             Err(e) if bank.is_some() => {
                 pass_log.abandon_fold(
@@ -1060,6 +1070,17 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &a.run,
                 &projection.ladders,
             )?;
+            let next_fold = RefCell::new(None);
+            let adopted = &pins.adopted;
+            let refold = |pins: &BTreeSet<Digest>, driver: &judge::Driver| {
+                let pins = pins.union(adopted).copied().collect();
+                let mut opts = options(&pins, true, driver);
+                let folded = fold(survey_shards, &blob_store, &file_source, &mut opts);
+                let folded = folded.map_err(|e| e.to_string())?;
+                let follows = census::follows(&fold_out, &folded, &pins);
+                next_fold.replace(Some((opts, folded)));
+                Ok(follows)
+            };
             let basis = judge::Basis {
                 pass: (a.passes > 1).then_some(&file_source),
                 store: &store,
@@ -1078,6 +1099,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 fold: &fold_out,
                 retained: &retained,
                 heads: &heads,
+                refold: Some(&refold),
             };
             let mut result = match projection.run(
                 &basis,
@@ -1112,10 +1134,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                                 "site ladder: re-pinned a staying unit {key}"
                             )));
                         }
-                        pinned_by.entry(key).or_default().insert("judge".into());
+                        let why = next.trace.causes.get(&key).map_or("judge", String::as_str);
+                        pinned_by.entry(key).or_default().insert(why.into());
                     }
+                    follows.clone_from(&next.trace.follows);
                     ladder_survey = next.survey;
                     sweep_trace = next.trace;
+                    refolded = next_fold.take();
                     sweep_replans += 1;
                     continue;
                 }
@@ -1463,6 +1488,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 fold: &fold_out,
                 retained: &retained,
                 heads: &heads,
+                refold: None,
             };
             let (mut winner, metrics) = basis.run(
                 &offers,
@@ -1722,6 +1748,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 fold: &fold_out,
                 retained: &retained,
                 heads: &heads,
+                refold: None,
             };
             let mut checked = basis.publication(
                 edit_set_id,
@@ -2007,6 +2034,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             fold: &moved,
             retained: &RetainedSpellings::default(),
             heads: &HeadObligations::default(),
+            refold: None,
         };
         let mut checked =
             passes::gate(&basis, &current.overlay, &frame.declared, &mut judge_driver, err)?;
@@ -2316,6 +2344,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             &frozen,
             final_fold.as_ref(),
             &pinned_by,
+            &follows,
             unpublished.as_ref(),
             final_edit_set.as_ref().map_or(&[], |(_, set)| set.residue.as_slice()),
             &closure,
@@ -2380,8 +2409,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         gate.skipped_includes.text(&mut lines);
         let _ = out.write_all(lines.as_bytes());
     }
+    if a.site_ladders && a.passes > 1 {
+        let _ = writeln!(out, "{}", sweep::unwritten::OFF);
+    }
     for ladders in rounds.iter().filter_map(|r| r.ladder_report.as_ref()) {
-        sweep::control::text(out, ladders);
+        sweep::unwritten::text(out, ladders);
+        sweep::control::text(out, ladders, changed_files.is_empty());
     }
     if a.site_ladders
         && unpublished.is_none()
@@ -4111,6 +4144,7 @@ fn render_summary_json(
     frozen: &BTreeMap<Digest, FrozenMapFailure>,
     final_fold: Option<&FoldOutput>,
     pinned_by: &BTreeMap<Digest, BTreeSet<String>>,
+    follows: &BTreeMap<Digest, Option<Digest>>,
     unpublished: Option<&Unpublished<'_>>,
     residue: &[ResidueSite],
     closure: &ClosureCheck,
@@ -4155,7 +4189,7 @@ fn render_summary_json(
         ("sides", sides_json(final_fold, unpublished)),
         (
             "stayer_census",
-            census::summary(final_fold, unpublished, pinned_by, rounds, site_ladders),
+            census::summary(final_fold, unpublished, pinned_by, follows, rounds, site_ladders),
         ),
         // WP-407: the lost potential argument-dependent reaches of the last round (the
         // `adl_reach_lost` lines of its `stay-explain`).

@@ -39,7 +39,7 @@ use slip_model::relaxed::{CHANGED_EXPOSED, CHANGED_OWNED, UnwitnessedPattern};
 use slip_model::text_escape::escape;
 use slip_model::verdict::{
     AttemptBlame, BlameClass, ByOutcome, Finding, FindingKind, NotWaived, OneSidedDerivedSection,
-    OneSidedSide, Site, Verdict, VerdictKind, Where,
+    OneSidedSide, Site, Verdict, VerdictKind, Waived, Where,
 };
 use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
 
@@ -429,7 +429,10 @@ fn by_outcome_agrees(
     let defaults = b
         .waived
         .iter()
-        .find(|w| w.cause == crate::outcome::DEFAULT_PENDING && w.kind == "default_argument")
+        .find(|w| {
+            w.cause == crate::outcome::DEFAULT_PENDING && w.kind == "default_argument"
+                || w.cause == crate::outcome::EQUAL_DIRECT
+        })
         .map_or(0, |w| w.keys);
     let sites = counter(shard, SITES_ACCEPTED_COUNTER).unwrap_or(0);
     if !waiver_counts_agree(counts, defaults, sites, pairs, verdict.total) {
@@ -3625,6 +3628,15 @@ impl Report {
                 waiver.map_or_else(|| self.patterns.participants[&pos].0, |w| w.observer)
             })
             .collect()
+    }
+
+    /// THROWAWAY. The readers accepted because all their undecided rows are
+    /// equal in both images: each with its rows by cause and kind.
+    pub fn equal_rows(&self) -> impl Iterator<Item = (Digest, &[Waived])> {
+        self.by_outcome
+            .values()
+            .map(|row| (row.observer, row.section.waived.as_slice()))
+            .filter(|(_, w)| w.iter().any(|w| w.cause.starts_with(crate::outcome::EQUAL_ROWS)))
     }
 
     fn outcome_observers(&self) -> OutcomeObservers<'_> {
