@@ -231,7 +231,9 @@ fn of_scheme_before(shard: &[u8]) -> Vec<u8> {
 }
 
 /// A store that an older slip wrote does not say whether an image has such a
-/// friend. It is refused, never read as an image without one.
+/// friend (before scheme 5), or lacks marks of definitions that are emitted
+/// unreferenced (before scheme 6, WP-609). It is refused, never read as an
+/// image without them.
 #[test]
 fn an_older_store_is_not_an_image_without_the_friend() {
     let f = Fixture::new("friend-older-store");

@@ -307,7 +307,7 @@ fn entity_again(w: &mut Walk<'_>, u: &Written, e: DeclId, operands: bool) -> Rec
     let outside = crate::units::outside_only(w, e);
     let from = if outside { u.read.unwrap_or(e) } else { crate::units::read_decl(w, e) };
     let saved = w.take_unit();
-    w.unit.local.holder = Some(e);
+    crate::local::begin_unit(w, e);
     if operands {
         crate::operands::begin(w, e, Some(from));
     }

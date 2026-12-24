@@ -49,6 +49,7 @@ use crate::spelling::{Fold, Outcome};
 pub mod acceptance;
 mod created;
 pub mod migration;
+pub mod skipped_includes;
 
 /// The report's format name (§7.1).
 const REPORT: &str = "slip.verify.v1";
@@ -344,33 +345,85 @@ fn rowless(shard: &Shard, rule: u64) -> u64 {
     counter(shard, &format!("{}.{rule}", RuleUse::UNLISTED_ROWLESS)).unwrap_or(0)
 }
 
-/// The kinds of a direct finding: `changed`, `removed` and `added`, units
-/// of the program itself, and `side_effect_unplaced` (WP-631), whose effect
-/// on the program nothing in the image places.
-const DIRECT: [FindingKind; 4] = [
-    FindingKind::Changed,
-    FindingKind::Removed,
-    FindingKind::Added,
-    FindingKind::SideEffectUnplaced,
-];
-
-/// The [`DIRECT`] findings of a verdict: not derived and not indeterminate
-/// (WP-250's publication gate).
-fn direct_findings(counts: &[u64; FindingKind::COUNT]) -> u64 {
-    DIRECT.into_iter().map(|kind| counts[kind_index(kind)]).sum()
+/// The *definite* findings of a `mismatch` verdict: the one list of what
+/// rejects its reader at the publication gate, unless Kiln clears it as a
+/// dropped nomination (`spec/migrate.md` §8; WP-250, WP-609). The gate, its
+/// repairs and the ladders' blame all read this.
+///
+/// A definite finding says that something changed: a `changed`, `removed`
+/// or `added` unit, and a derived one: `derived_changed`, `derived_only_pre`
+/// or `derived_only_post`. The front end instantiated a derived unit from a
+/// pattern that itself compares equal, so it is the only witness that a
+/// dependent use selects another entity, or that an instantiation that runs
+/// or is emitted without a call starts or stops. No derived unit is left
+/// out: an operand or a substitution names what an answer was made of.
+///
+/// A `side_effect_unplaced` finding (WP-631) is definite too: nothing in the
+/// image places its effect on the program. No tier waives it.
+///
+/// An indeterminate finding says that something was not recorded, which is
+/// evidence and no rejection: the image is published, and the summary names
+/// the reader as not verified. It is definite only where the part that was
+/// recorded differs, or a definition that a program can miss is in one image
+/// only ([`RECORDED_PART_COUNTER`]).
+struct Definite<'a> {
+    /// How many there are, listed or not.
+    count: u64,
+    findings: &'a [Finding],
+    /// Its indeterminate findings whose recorded part differs, listed or not.
+    recorded: u64,
+    /// Whether the shard's own tier waived its derived and indeterminate
+    /// findings (section 49). The tier alone, not the run's: an unparsed
+    /// reader elsewhere can void the run's outcome, and says nothing about
+    /// this shard.
+    waived: bool,
 }
 
-/// The keys of a `mismatch` observer's listed direct findings
-/// ([`DIRECT`]; WP-264). Only these can make the gate revert the
-/// unit that holds the key (`spec/migrate.md` §8 step 2). An
-/// `indeterminate` or derived finding never does, so a reader whose only
-/// finding on that unit is one of them stays frozen.
-fn migration_finding_keys(findings: &[Finding]) -> impl Iterator<Item = Digest> + '_ {
-    findings.iter().filter(|f| direct_kind(f.kind)).filter_map(|f| f.key)
-}
+impl<'a> Definite<'a> {
+    fn of(shard: Option<&Shard>, verdict: &'a Verdict, counts: &[u64; FindingKind::COUNT]) -> Self {
+        let mut definite = Self {
+            count: 0,
+            findings: &verdict.findings,
+            recorded: shard.and_then(|s| counter(s, RECORDED_PART_COUNTER)).unwrap_or(0),
+            waived: shard.is_some_and(|s| s.by_outcome.is_some()),
+        };
+        if definite.waived {
+            definite.recorded = 0;
+        }
+        definite.count = BY_KIND
+            .into_iter()
+            .filter(|&(kind, _)| definite.holds(kind))
+            .map(|(kind, _)| counts[kind_index(kind)])
+            .sum::<u64>()
+            + definite.recorded;
+        definite
+    }
 
-fn direct_kind(kind: FindingKind) -> bool {
-    DIRECT.contains(&kind)
+    /// The listed ones. The verdict does not say which of its indeterminate
+    /// findings are the counted ones. So one that has the same digest in both
+    /// images is left out, and any other is listed: also one with a digest in
+    /// one image only, which is a definition that stands there alone or a unit
+    /// that the other image records completely, and one without a digest, which
+    /// stands for several such units in each image. That can list a unit too
+    /// many, and rejects nothing, for `count` decides that.
+    fn listed(&self) -> impl Iterator<Item = &'a Finding> + '_ {
+        let equal = |f: &Finding| f.pre.is_some() && f.pre == f.post;
+        let differs = move |f: &Finding| self.recorded > 0 && f.kind.has_cause() && !equal(f);
+        self.findings.iter().filter(move |f| self.holds(f.kind) || differs(f))
+    }
+
+    fn holds(&self, kind: FindingKind) -> bool {
+        match kind {
+            FindingKind::Changed
+            | FindingKind::Removed
+            | FindingKind::Added
+            | FindingKind::SideEffectUnplaced => true,
+            FindingKind::DerivedChanged
+            | FindingKind::DerivedOnlyPre
+            | FindingKind::DerivedOnlyPost => !self.waived,
+            FindingKind::Indeterminate | FindingKind::DerivedIndeterminate => false,
+        }
+    }
 }
 
 /// The finding kinds the outcome tier admits, one source each. A cleared
@@ -825,15 +878,18 @@ struct NotVerified {
     findings: u64,
     indeterminate: u64,
     listed: u64,
-    /// Of `findings`, the `changed`, `removed` and `added` ones: a unit of
-    /// the program itself, not derived and not indeterminate (WP-250).
-    direct: u64,
-    /// Of `direct`, the differences on a nomination: a key whose every
+    /// Of `findings`, the definite ones ([`Definite`]; WP-250, WP-609).
+    definite: u64,
+    /// Its indeterminate findings whose recorded part differs.
+    recorded: u64,
+    /// With D-1 verdicts, the listed findings that have a cause, by cause.
+    causes: BTreeMap<String, u64>,
+    /// Of `definite`, the differences on a nomination: a key whose every
     /// unit is a using-directive or a namespace alias (counter
     /// `verify.findings.nominations`). R1 checks a dropped pair separately.
     nominations: u64,
     /// Of `nominations`, the dropped nominations Kiln clears (counter
-    /// `verify.findings.nominations_clear`, WP-255): a mismatch whose direct
+    /// `verify.findings.nominations_clear`, WP-255): a mismatch whose definite
     /// findings are all of them is not a definite rejection.
     nominations_clear: u64,
     /// When the tier refused the observer: what each rule did not waive,
@@ -1006,12 +1062,6 @@ struct CmdlineSite {
 /// (`spec/verify.md` §7.2, §9.6; WP-180 limit (iii) option (c)).
 pub const CMDLINE_SKIPPED_COUNTER: &str = "verify.ownership.cmdline_skipped_groups";
 
-/// Counter name for read-only skipped conditional groups that hold a skipped
-/// inclusion and whose only configuration input is a compiler predefine
-/// (`spec/verify.md` §2.1 limit (iii), §7.2; WP-216 round 4, operator option
-/// B, ledger row 86): counted, not refused, a lower bound until Kiln WP-3865.
-pub const PREDEFINE_SKIPPED_COUNTER: &str = "verify.ownership.predefine_skipped_includes";
-
 /// Counter name for guard and once skips of read-only files that a
 /// command-line `-D`, `-U` or forced include decided (Kiln's
 /// `Inclusion::provenance` has `CMDLINE`; `spec/verify.md` §2.1 limit (iii),
@@ -1040,6 +1090,13 @@ pub const SITES_ACCEPTED_COUNTER: &str = "verify.sites.accepted";
 /// hold a declared site and that Rule S did not accept, by reason
 /// (`verify.sites.refused.<reason>`); written only when not 0.
 pub const SITES_REFUSED_PREFIX: &str = "verify.sites.refused.";
+
+/// §7.2 (WP-609): of a shard's indeterminate findings, those whose recorded
+/// part differs between the images, or of which one image alone has an
+/// emitted definition
+/// ([`crate::compare::Comparison::recorded_part_differs`]), listed or not;
+/// written only when not 0.
+pub const RECORDED_PART_COUNTER: &str = "verify.findings.recorded_part_differs";
 
 /// §7.2 (WP-255): of the nominations, the findings of dropped nominations
 /// (`outcome::dropped_directives`) whose post-image directives Kiln answers
@@ -1378,11 +1435,11 @@ pub struct Report {
     /// D-1 keeps independent states in plan order, including accepted observers.
     migration_observers: Option<BTreeMap<u64, migration::ObserverRow>>,
     /// With D-1 verdicts: the keys of each `mismatch` observer's listed
-    /// direct findings (`changed`, `removed`, `added`), by observer (WP-264).
+    /// definite findings ([`Definite`]), by observer (WP-264).
     migration_findings: BTreeMap<Digest, BTreeSet<Digest>>,
     /// With them, too: its listed `side_effect_unplaced` findings (WP-631).
     migration_unplaced: BTreeMap<Digest, BTreeSet<migration::Unplaced>>,
-    /// Exact direct findings for the ladder judge only. The ordinary
+    /// Exact definite findings for the ladder judge only. The ordinary
     /// migration gate needs just their keys.
     ladder_findings: Option<BTreeMap<Digest, Vec<Finding>>>,
     states: [u64; 7],
@@ -1507,9 +1564,9 @@ pub struct Report {
     /// Skipped group counts attributed to each root command-line macro name
     /// across accepted `ok` shards (WP-180 limit (iii) N-g1).
     cmdline_skipped_by_macro: BTreeMap<String, u64>,
-    /// `verify.ownership.predefine_skipped_includes` summed across accepted
-    /// `ok` shards (WP-216 round 4, option B). Does not affect the verdict.
-    predefine_skipped_includes: u64,
+    /// The skipped includes of read-only files, folded across accepted `ok`
+    /// shards (WP-242).
+    skipped_includes: Box<skipped_includes::Fold>,
     /// `verify.ownership.cmdline_once_guard_skips` summed across accepted
     /// `ok` shards (WP-247 fix round 1). Does not affect the verdict.
     cmdline_once_guard_skips: u64,
@@ -1520,9 +1577,8 @@ pub struct Report {
     token_homes: BTreeMap<u64, (Vec<u8>, bool, Vec<slip_model::TokenHomes>)>,
     /// Informational high-water counters from the cross-observer ownership fold
     /// (`verify.ownership.peak.*`, WP-150 follow-up, matching `reduce.peak.*`),
-    /// plus `verify.ownership.cmdline_skipped_groups` and
-    /// `verify.ownership.predefine_skipped_includes` and
-    /// `verify.ownership.cmdline_once_guard_skips` when non-zero.
+    /// plus `verify.ownership.cmdline_skipped_groups`, the skipped includes'
+    /// and `verify.ownership.cmdline_once_guard_skips` when non-zero.
     ownership_counters: BTreeMap<String, u64>,
     /// `Declared.files`, kept so `read_only_cuts_text` distinguishes explicit
     /// `--readonly` choices from implicit read-only cutters (WA4).
@@ -1636,7 +1692,7 @@ impl Report {
             cmdline_skipped: BTreeMap::new(),
             cmdline_skipped_groups: 0,
             cmdline_skipped_by_macro: BTreeMap::new(),
-            predefine_skipped_includes: 0,
+            skipped_includes: Box::default(),
             cmdline_once_guard_skips: 0,
             token_homes: BTreeMap::new(),
             ownership_counters: BTreeMap::new(),
@@ -1976,7 +2032,9 @@ impl Report {
                 findings: 0,
                 indeterminate: 0,
                 listed: 0,
-                direct: 0,
+                definite: 0,
+                recorded: 0,
+                causes: BTreeMap::new(),
                 nominations: 0,
                 nominations_clear: 0,
                 consequence: 0,
@@ -2097,12 +2155,32 @@ impl Report {
         self.cmdline_skipped_groups
     }
 
-    /// Total `verify.ownership.predefine_skipped_includes` across accepted
-    /// `ok` observers of this run (`spec/verify.md` §2.1 limit (iii); WP-216
-    /// round 4, option B): read-only skipped groups that hold a skipped
-    /// inclusion and read only a compiler predefine. Counted, not refused.
-    pub fn predefine_skipped_includes(&self) -> u64 {
-        self.predefine_skipped_includes
+    /// The skipped `#include`s of read-only files that name an owned file, and
+    /// what no observer read of the rest (`spec/verify.md` §2.1 limit (iii);
+    /// WP-242), over the accepted `ok` observers of this run.
+    pub fn skipped_includes(&self) -> &skipped_includes::Fold {
+        &self.skipped_includes
+    }
+
+    /// The plan declares its closed world and left the compile of `file` out
+    /// (`why`), so no skipped include is lifted: the text names it.
+    pub fn closed_world_lacks(&mut self, file: Vec<u8>, why: String) {
+        self.skipped_includes.left_out(file, why);
+    }
+
+    /// Adds what the walk of an observer said of its skipped `#include`s (the
+    /// blob its section 52 names holds it). `pending`: no rule matched a key
+    /// there, so its cause is in section 44, which bars nothing unless a
+    /// namespace rule is declared (§9.3).
+    pub fn add_skipped_includes(
+        &mut self,
+        position: u64,
+        main: &[u8],
+        said: &slip_model::ownership::SkippedIncludes,
+        pending: bool,
+    ) {
+        let limit = pending && !self.pending_blocks;
+        self.skipped_includes.add(position, main, said, limit);
     }
 
     /// Total `verify.ownership.cmdline_once_guard_skips` across accepted
@@ -2163,9 +2241,8 @@ impl Report {
             self.ownership_counters
                 .insert(CMDLINE_SKIPPED_COUNTER.to_owned(), self.cmdline_skipped_groups);
         }
-        if self.predefine_skipped_includes > 0 {
-            self.ownership_counters
-                .insert(PREDEFINE_SKIPPED_COUNTER.to_owned(), self.predefine_skipped_includes);
+        for (name, value) in self.skipped_includes.counters() {
+            self.ownership_counters.insert(name.to_owned(), value);
         }
         if self.cmdline_once_guard_skips > 0 {
             self.ownership_counters
@@ -2665,7 +2742,9 @@ impl Report {
             self.fold_read_only_cuts_affected(cuts, pending.then_some(index));
         }
         let (mut findings, mut indeterminate, mut listed) = (0, 0, 0);
-        let (mut direct, mut nominations, mut nominations_clear) = (0, 0, 0);
+        let (mut definite, mut recorded) = (0, 0);
+        let mut by_cause = BTreeMap::<String, u64>::new();
+        let (mut nominations, mut nominations_clear) = (0, 0);
         let (mut kinds, mut tier_refused) = ([0; FindingKind::COUNT], None);
         let (mut consequence, mut consequence_only) = (0, false);
         let mut not_waived = Vec::new();
@@ -2688,7 +2767,8 @@ impl Report {
                 indeterminate = counts[kind_index(FindingKind::Indeterminate)]
                     + counts[kind_index(FindingKind::DerivedIndeterminate)];
                 listed = verdict.findings.len() as u64 + strict;
-                direct = direct_findings(&counts);
+                let rejects = Definite::of(ours, verdict, &counts);
+                (definite, recorded) = (rejects.count, rejects.recorded);
                 kinds = counts;
                 tier_refused = ours.and_then(tier_refusal);
                 nominations = ours.and_then(|s| counter(s, NOMINATIONS_COUNTER)).unwrap_or(0);
@@ -2724,6 +2804,10 @@ impl Report {
                 }
                 for (f, cause) in verdict.findings.iter().zip(causes) {
                     if f.kind.has_cause() {
+                        if self.migration_observers.is_some() {
+                            let name = cause.unwrap_or(migration::NO_CAUSE).to_owned();
+                            *by_cause.entry(name).or_default() += 1;
+                        }
                         let row = self.cause_rows.entry(cause.map(str::to_owned)).or_default();
                         if row.last != Some(index) {
                             row.observers += 1;
@@ -2742,10 +2826,13 @@ impl Report {
                     row.keys = row.keys.saturating_add(n.keys);
                 }
                 if self.migration_observers.is_some() {
+                    let definite = Definite::of(ours, verdict, &counts);
+                    // WP-264: only these can make the gate revert the unit
+                    // that holds the key (`spec/migrate.md` §8 step 2).
                     self.migration_findings
                         .entry(*observer)
                         .or_default()
-                        .extend(migration_finding_keys(&verdict.findings));
+                        .extend(definite.listed().filter_map(|f| f.key));
                     for (f, cause) in verdict.findings.iter().zip(finding_causes(ours, verdict)) {
                         if f.kind == FindingKind::SideEffectUnplaced {
                             self.migration_unplaced.entry(*observer).or_default().insert(
@@ -2757,9 +2844,7 @@ impl Report {
                         }
                     }
                     if let Some(by_reader) = &mut self.ladder_findings {
-                        by_reader.entry(*observer).or_default().extend(
-                            verdict.findings.iter().filter(|f| direct_kind(f.kind)).cloned(),
-                        );
+                        by_reader.entry(*observer).or_default().extend(definite.listed().cloned());
                     }
                 }
             }
@@ -2786,7 +2871,9 @@ impl Report {
                 findings,
                 indeterminate,
                 listed,
-                direct,
+                definite,
+                recorded,
+                causes: by_cause,
                 nominations,
                 nominations_clear,
                 not_waived,
@@ -2857,7 +2944,9 @@ impl Report {
                 findings: 0,
                 indeterminate: 0,
                 listed: 0,
-                direct: 0,
+                definite: 0,
+                recorded: 0,
+                causes: BTreeMap::new(),
                 nominations: 0,
                 nominations_clear: 0,
                 consequence: 0,
@@ -3141,9 +3230,8 @@ impl Report {
             };
             self.ownership_pending.insert(index, at);
         }
-        // Section 47 (WP-180 limit (iii) option (c)) and the predefine-only
-        // skipped inclusions (WP-216 round 4): informational, folded across
-        // every accepted `ok` shard (does not affect verdict).
+        // Section 47 (WP-180 limit (iii) option (c)): informational, folded
+        // across every accepted `ok` shard (does not affect verdict).
         self.fold_limit_iii(index, main, s);
         if let Some(t) = &s.token_homes {
             let verified = state == State::Verified;
@@ -4544,6 +4632,7 @@ impl Report {
                 ]),
             ));
         }
+        members.extend(self.skipped_includes.to_json().map(|v| ("skipped_includes", v)));
         if !self.read_only_cuts.is_empty() {
             members.push(("read_only_cuts", self.read_only_cuts_json()));
         }
@@ -5259,19 +5348,28 @@ impl Report {
     }
 
     /// Folds one `ok` shard's limit (iii) counts: its section 47
-    /// ([`Report::fold_cmdline_skipped`]) and its
-    /// `verify.ownership.predefine_skipped_includes` counter (WP-216 round
-    /// 4, option B; summed, informational), and its
+    /// ([`Report::fold_cmdline_skipped`]), the files it read (for the
+    /// skipped includes' unread ones, WP-242), and its
     /// `verify.ownership.cmdline_once_guard_skips` counter (WP-247 fix
     /// round 1; summed, informational).
     fn fold_limit_iii(&mut self, index: u64, main: &[u8], s: &Shard) {
         if let Some(cs) = &s.cmdline_skipped {
             self.fold_cmdline_skipped(index, main, cs);
         }
-        if let Some(n) = counter(s, PREDEFINE_SKIPPED_COUNTER).filter(|&n| n > 0) {
-            self.predefine_skipped_includes = self.predefine_skipped_includes.saturating_add(n);
-            self.ownership_counters
-                .insert(PREDEFINE_SKIPPED_COUNTER.to_owned(), self.predefine_skipped_includes);
+        if self.has_rules() {
+            for input in s.inputs.iter().flatten() {
+                let post = self
+                    .header
+                    .image
+                    .iter()
+                    .find(|(_, post)| slip_model::transform::covers(post, &input.path));
+                self.skipped_includes.add_read(match post {
+                    Some((subject, post)) => {
+                        [&subject[..], &input.path[post.len()..]].concat().into()
+                    }
+                    None => input.path[..].into(),
+                });
+            }
         }
         if let Some(n) = counter(s, CMDLINE_ONCE_GUARD_COUNTER).filter(|&n| n > 0) {
             self.cmdline_once_guard_skips = self.cmdline_once_guard_skips.saturating_add(n);
@@ -5330,21 +5428,11 @@ impl Report {
     /// option (c)): summary count line followed by up to [`TEXT_MAX`]
     /// per-site lines, then `note: cmdline skipped group: <n> more (see the
     /// report)`. Empty when none occurred. Also printed by `slip check` /
-    /// `slip rename` among their detail lines. First, when not 0, the
-    /// `verify.ownership.predefine_skipped_includes` note (WP-216 round 4,
-    /// limit (iii), ledger row 86), and the
+    /// `slip rename` among their detail lines. First the skipped includes
+    /// ([`skipped_includes::Fold::text`], WP-242), and, when not 0, the
     /// `verify.ownership.cmdline_once_guard_skips` note (WP-247 fix round 1).
     pub fn cmdline_skipped_text(&self, out: &mut String) {
-        if self.predefine_skipped_includes > 0 {
-            let _ = writeln!(
-                out,
-                "note: {PREDEFINE_SKIPPED_COUNTER} {} (predefine skipped read-only group holding \
-                 an inclusion; another standard, compiler, target or flag set may enter it, \
-                 and a -D may have decided it through a skipped definition (L1); not refused, \
-                 a lower bound until Kiln WP-3865, limit (iii))",
-                self.predefine_skipped_includes,
-            );
-        }
+        self.skipped_includes.text(out);
         if self.cmdline_once_guard_skips > 0 {
             let _ = writeln!(
                 out,
@@ -5360,7 +5448,7 @@ impl Report {
         let _ = writeln!(
             out,
             "note: {CMDLINE_SKIPPED_COUNTER} {} across {} site(s) (command-line macro skipped \
-             read-only conditional group; indeterminate where it holds an inclusion, limit (iii))",
+             read-only conditional group; not refused, limit (iii))",
             self.cmdline_skipped_groups,
             self.cmdline_skipped.len(),
         );
@@ -6305,35 +6393,60 @@ mod tests {
         }
     }
 
-    /// WP-264 (r2 F5): only direct findings name a unit for the gate's
-    /// revert. A mismatch reader whose only finding on the brought unit is
-    /// indeterminate or derived gives no key, so it is frozen, not reverted.
+    /// The gate's one predicate (WP-264, WP-609): a finding that says
+    /// something changed names its key and counts, an indeterminate one does
+    /// neither, and a derived one that the shard's own tier waived neither.
     #[test]
-    fn wp264_migration_finding_keys_are_direct_findings_only() {
+    fn definite_findings_say_that_something_changed() {
         let digest = |b: u8| Digest([b; 32]);
-        let direct = [
-            FindingKind::Changed,
-            FindingKind::Removed,
-            FindingKind::Added,
-            FindingKind::SideEffectUnplaced,
-        ];
-        let other = [
-            FindingKind::Indeterminate,
-            FindingKind::DerivedChanged,
-            FindingKind::DerivedIndeterminate,
-            FindingKind::DerivedOnlyPre,
-            FindingKind::DerivedOnlyPost,
-        ];
-        for kind in other {
-            let only = [finding(kind, Some(digest(7)))];
-            assert_eq!(migration_finding_keys(&only).count(), 0, "{kind:?} names no unit");
+        for (kind, _) in BY_KIND {
+            let derived = matches!(
+                kind,
+                FindingKind::DerivedChanged
+                    | FindingKind::DerivedOnlyPre
+                    | FindingKind::DerivedOnlyPost
+            );
+            let findings = [
+                finding(kind, Some(digest(1))),
+                finding(FindingKind::Indeterminate, Some(digest(7))),
+                finding(FindingKind::DerivedIndeterminate, Some(digest(8))),
+            ];
+            for waived in [false, true] {
+                let row = Definite { count: 0, findings: &findings, recorded: 0, waived };
+                let keys: Vec<_> = row.listed().filter_map(|f| f.key).collect();
+                let undecided =
+                    matches!(kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate);
+                let named = !(undecided || derived && waived);
+                assert_eq!(keys, if named { vec![digest(1)] } else { vec![] }, "{kind:?}");
+            }
         }
-        for kind in direct {
-            let mut findings = vec![finding(kind, Some(digest(1)))];
-            findings.extend(other.iter().map(|&k| finding(k, Some(digest(7)))));
-            findings.push(finding(FindingKind::Indeterminate, None));
-            let keys: Vec<Digest> = migration_finding_keys(&findings).collect();
-            assert_eq!(keys, vec![digest(1)], "{kind:?} names its unit, nothing else does");
+    }
+
+    /// WP-609: where the verdict counts a recorded part that differs, the
+    /// indeterminate findings that can be the counted one are listed.
+    #[test]
+    fn a_recorded_part_that_differs_lists_its_unit() {
+        let digest = |b: u8| Digest([b; 32]);
+        for kind in [FindingKind::Indeterminate, FindingKind::DerivedIndeterminate] {
+            let of = |key, pre: Option<u8>, post: Option<u8>| Finding {
+                pre: pre.map(digest),
+                post: post.map(digest),
+                ..finding(kind, Some(digest(key)))
+            };
+            let findings = [
+                of(1, Some(8), Some(9)),
+                of(2, Some(8), Some(8)),
+                of(3, Some(8), None),
+                of(4, None, Some(8)),
+                of(5, None, None),
+            ];
+            for (recorded, expected) in [(0, &[][..]), (1, &[1, 3, 4, 5])] {
+                let row =
+                    Definite { count: recorded, findings: &findings, recorded, waived: false };
+                let keys: Vec<_> = row.listed().filter_map(|f| f.key).collect();
+                let expected: Vec<_> = expected.iter().copied().map(digest).collect();
+                assert_eq!(keys, expected, "{kind:?} {recorded}");
+            }
         }
     }
 }

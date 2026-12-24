@@ -177,6 +177,72 @@ fn wp218_k6_tu_standard_headers_not_refused() {
     }
 }
 
+/// Every body the front end holds is in exactly one unit, over the common
+/// standard headers and what a program makes of them (`spec/digest.md` §2.2
+/// "Every body is in at least one unit", §13): the fixtures count 0 too, but have
+/// few of the library's templates.
+#[test]
+fn wp611_every_body_of_the_standard_headers_is_in_one_unit() {
+    const USES: &str = "\
+struct S { std::string s; std::vector<int> v; bool operator<(const S& o) const { return s < o.s; } };
+int use() {
+    struct L { S s; L() = default; L(const L&) = default; L& operator=(L&&) = default; };
+    std::vector<L> all(2);
+    all.push_back(L());
+    std::map<S, int> m;
+    m[S()] = 1;
+    std::unordered_map<std::string, std::unique_ptr<L>> u;
+    u.emplace(\"a\", std::make_unique<L>());
+    std::sort(all.begin(), all.end(), [](const L& a, const L& b) { return a.s < b.s; });
+    std::function<int(int)> f = [&m](int i) { return i + int(m.size()); };
+    std::variant<int, std::string> w = std::string(\"b\");
+    std::optional<L> o = all.front();
+    std::ostringstream out;
+    out << f(1) << std::visit([](const auto& x) { return sizeof(x); }, w) << o->s.s;
+    std::thread([] {}).join();
+    std::array a{1, 2, 3};
+    return std::accumulate(a.begin(), a.end(), std::get<0>(std::tuple(1, 2L)));
+}
+";
+    let headers: String = [
+        "algorithm",
+        "any",
+        "array",
+        "atomic",
+        "bitset",
+        "chrono",
+        "deque",
+        "functional",
+        "iostream",
+        "list",
+        "map",
+        "memory",
+        "numeric",
+        "optional",
+        "set",
+        "sstream",
+        "string",
+        "thread",
+        "tuple",
+        "unordered_map",
+        "variant",
+        "vector",
+    ]
+    .iter()
+    .flat_map(|h| ["#include <", h, ">\n"])
+    .collect();
+    for std in ["c++17", "c++20", "c++23"] {
+        let (_scratch, out) =
+            digest_main(&format!("wp611-{std}"), std, false, &format!("{headers}{USES}"));
+        let units = out.digests.groups.iter().flat_map(|g| g.units.iter().flatten()).count();
+        assert!(units > 5000, "{std}: the standard headers were digested: {units}");
+        for name in ["digest.bodies.unheld", "digest.bodies.twice"] {
+            let counter = out.counters.iter().find(|c| c.name == name).expect("always present");
+            assert_eq!(counter.value, 0, "{std}: {name}");
+        }
+    }
+}
+
 // spec/harness.md §11.5: this crate's work directories follow the rule.
 #[test]
 fn s11_5_work_root() {
