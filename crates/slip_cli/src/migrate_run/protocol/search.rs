@@ -246,9 +246,6 @@ impl<D: Driver> Search<'_, D> {
         };
         compare(&control.judgment, &judgment, false, &mut trial);
         let better = trial.regressed.is_empty() && !trial.improved.is_empty();
-        if self.contradicted {
-            self.out.forward_stop = "judgments_disagreed";
-        }
         if better && !self.contradicted {
             self.out.states.push(State::Pass);
             self.observe(&judgment);
@@ -256,8 +253,18 @@ impl<D: Driver> Search<'_, D> {
             self.advertised = advertised;
             replace(control, image, id, judgment);
         } else {
-            trial.declined = Some("last_resort");
-            self.out.ledger.decline(&batch, "last_resort");
+            let why = if self.contradicted {
+                self.out.forward_stop = "judgments_disagreed";
+                self.out.forward_stop
+            } else {
+                "last_resort"
+            };
+            trial.declined = Some(why);
+            self.out.ledger.decline(&batch, why);
+        }
+        // As for any other trial that took the last judgment.
+        if self.spent() && !self.contradicted {
+            self.out.forward_stop = "budget";
         }
         self.out.generations.push(Generation {
             control: Some(control.id),

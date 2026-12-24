@@ -1890,6 +1890,7 @@ fn the_last_units_cost_nothing_where_they_cannot_help() {
         let readers = two_readers(0).into_keys().collect();
         let out = run(&mut lab, first, readers, budget).unwrap();
         assert_eq!((out.judgments, lab.asked_last), (judgments, asked));
+        assert_eq!((out.stop, out.forward_stop), (Stop::BudgetExhausted, "budget"));
     }
 
     for odd in [Some(Odd::Refused), Some(Odd::OtherPlan), None] {
