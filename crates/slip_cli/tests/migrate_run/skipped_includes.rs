@@ -17,6 +17,8 @@ use slip_model::Shard;
 mod groups;
 #[path = "skipped_includes/other_language.rs"]
 mod other_language;
+#[path = "skipped_includes/zz_flip.rs"]
+mod zz_flip;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const ENGINE: [&str; 3] = ["--judged-control", "--judge-rounds", "40"];
