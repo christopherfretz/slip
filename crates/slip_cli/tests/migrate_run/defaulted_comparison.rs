@@ -9,6 +9,7 @@
 //! The exit values were the same with g++-14 and with clang++-19. The other
 //! forms of `<=>` are in `verify_wrong_images/wp611.rs`.
 
+use super::wp636_stays::refused_an_image;
 use super::*;
 
 const COMPARES: &str = "int g() { using namespace fb; using namespace legacy; struct L { E e; \
@@ -153,6 +154,9 @@ fn run(case: &Case, standard: &str, mode: &str, options: &[&str]) -> (Option<i32
     let (code, out, err) = run_slip_env(&args, Some("1"));
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     let stop = get_str(&summary, "stop_reason").unwrap().to_owned();
+    if mode == "engine" && stop != MOVED.1 {
+        refused_an_image(&format!("{} {standard}", case.name), &summary);
+    }
     assert_eq!(code, i32::from(stop == "fold_error"), "{}: {out}\n{err}", case.name);
     let patch = fs::read_to_string(root.join("patch")).unwrap_or_default();
     let after =

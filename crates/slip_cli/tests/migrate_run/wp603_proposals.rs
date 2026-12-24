@@ -445,7 +445,7 @@ namespace llvm { namespace detail { inline int Take(long e) { return int(e); } }
         )],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "read-only-competitor",
@@ -911,7 +911,7 @@ template <class T> struct V { int n = 0; void fail(const char *) { n = 9; } void
 "#)],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "better-overload-uninstantiated",
@@ -953,7 +953,7 @@ template <class T> struct V { int n = 0; void fail(const char *) { n = 9; } void
 "#)],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "using-declaration",
@@ -975,7 +975,7 @@ template <class T> struct V { int n = 0; void fail(const char *) { n = 9; } void
 "#)],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "variable",
@@ -1021,7 +1021,7 @@ int g() { llvm::V<long> v; v.verify(1); return v.n; }
 "#)],
         policy: "",
         judged: 2,
-        end: Rejected(&["k.cpp: finding: Changed"]),
+        end: Rejected(&["k.cpp: finding: Changed", "k.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "rooted-only",
@@ -1036,7 +1036,7 @@ int main() { return w::call(1); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "rooted-only-uninstantiated",
@@ -1066,7 +1066,7 @@ int main() { return call(1); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "macro-named-like-the-new-root-uninstantiated",
@@ -1368,7 +1368,7 @@ int main() { return w::call(1) + more(); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "nested-macros",
@@ -1384,7 +1384,7 @@ int main() { return w::call(1); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "pasted-token",
@@ -1399,7 +1399,7 @@ int main() { return w::call(1); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "stringized-token",
@@ -1415,7 +1415,7 @@ int main() { return w::call(1); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "used-twice",
@@ -1429,7 +1429,7 @@ int main() { return w::call(1); }
         extra: &[],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
 ];
 
@@ -1809,7 +1809,7 @@ int main() { return w::call(1); }
         extra: &[],
         policy: "",
         judged: 1,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged x2"]),
     },
     Case {
         name: "row-in-a-trailing-return-type",
@@ -1837,7 +1837,7 @@ int main() { return call(1); }
         extra: &[],
         policy: "",
         judged: 1,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "literal-as-an-array",
@@ -1961,7 +1961,7 @@ int other() { return llvm::free_one(2); }
 ")],
         policy: "",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Changed"]),
+        end: Rejected(&["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged"]),
     },
     Case {
         name: "stringized-argument",

@@ -114,6 +114,14 @@ pub(super) fn first_rejection(summary: &Value) -> Vec<String> {
     rejection(rows(control(summary), "stays")[0].get("unpublished").unwrap())
 }
 
+/// The run refused an image before anything stayed. Its end alone does not say
+/// so: a run that has nothing to move ends `base_verified` too.
+pub(super) fn refused_an_image(tag: &str, summary: &Value) {
+    let first = rows(control(summary), "stays").first();
+    let refused = first.map(|stay| rejection(stay.get("unpublished").unwrap()));
+    assert!(refused.is_some_and(|rows| !rows.is_empty()), "{tag}: {summary:?}");
+}
+
 /// A run that went on after a rejection: `first` has the rows of that one, and
 /// `stop` and `stays` are as in [`Then`].
 pub(super) fn answered(root: &Path, summary: &Value, first: &[&str], stop: &str, stays: &[&str]) {

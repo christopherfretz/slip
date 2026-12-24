@@ -3,6 +3,7 @@
 use super::built::{gcc, with_linker};
 use super::wp584_compilers::code_at;
 use super::wp630_kiln_pin::{ENGINE, LADDERS, refused, run, stale};
+use super::wp636_stays::refused_an_image;
 use super::*;
 use std::io::Write as _;
 
@@ -273,6 +274,7 @@ fn wp630_a_qualifier_that_a_dependent_base_can_hide_stays_as_written() {
                 let value = [vec![4; gcc.len()], vec![clang]].concat();
                 if form == "written" {
                     assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
+                    refused_an_image(&tag, &summary);
                     assert!(values.iter().all(|row| *row == value), "{tag}: {values:?}");
                     continue;
                 }
@@ -360,6 +362,9 @@ fn wp630_a_qualifier_that_a_dependent_base_can_hide_is_not_respelled() {
                     assert_eq!(values[0], row(before), "{tag}");
                     if mode == "engine" || member == "legacy" {
                         assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
+                        if mode == "engine" {
+                            refused_an_image(&tag, &summary);
+                        }
                         continue;
                     }
                     assert_eq!(stop, Some("refusal_free"), "{tag}");
@@ -433,6 +438,7 @@ fn wp630_known_loss_a_harmless_dependent_base_keeps_the_file() {
                 assert!(patch.contains("l.acme::B::m()"), "{tag}: {patch}");
             } else {
                 assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
+                refused_an_image(&tag, &summary);
             }
         }
     }

@@ -271,8 +271,12 @@ int other() { return g<legacy::Box<int>>(); }\n",
         "",
     ];
     for standard in STANDARDS {
-        let stays = "legacy::Box; legacy::detail::Take; legacy::detail::Take";
-        rejected("b.cpp", stays, &run("dependent", standard, &header, units, true));
+        // The conversions of the call in the template are a row of their own.
+        let first = ["b.cpp: finding: Changed", "b.cpp: finding: DerivedChanged"];
+        let stays = "finding: Changed: all that b.cpp reads: \
+                     legacy::Box; legacy::detail::Take; legacy::detail::Take";
+        let engine = run("dependent", standard, &header, units, true);
+        answered(&engine.root, &engine.summary, &first, "base_verified", &[stays]);
         let run = run("dependent", standard, &header, units, false);
         assert_eq!(run.stop(), "refusal_free", "{standard}: {:?}", run.summary);
         assert!(!run.patch.contains("+#define"), "{standard}: {}", run.patch);

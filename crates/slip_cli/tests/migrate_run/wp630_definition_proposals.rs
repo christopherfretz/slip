@@ -2,6 +2,7 @@
 //! the template's definition finds, what the proposal is good for, and where it is wrong.
 use super::wp630_kiln_pin::{ENGINE, LADDERS, refused, rejected, run, stale};
 use super::wp630_known_base::{both_gcc, migrated_with};
+use super::wp636_stays::refused_an_image;
 use super::*;
 use std::io::Write as _;
 
@@ -254,6 +255,9 @@ fn wp630_known_loss_the_ladders_publish_nothing_for_some_macro_bodies() {
             let (patch, _, summary) = run(&tag, standard, options, source, "");
             let stop = get_str(&summary, "stop_reason");
             assert_eq!((stop, patch.as_str()), (Some(end), ""), "{tag}");
+            if mode == "engine" {
+                refused_an_image(&tag, &summary);
+            }
         }
     }
 }
@@ -317,6 +321,9 @@ fn wp630_a_known_base_behind_a_written_using_directive_gets_no_proposal() {
                 let (patch, _, summary) = run(&tag, standard, options, &source, "");
                 let stop = get_str(&summary, "stop_reason");
                 assert_eq!((stop, patch.as_str()), (Some(end), ""), "{tag}");
+                if mode == "engine" {
+                    refused_an_image(&tag, &summary);
+                }
             }
         }
     }

@@ -111,8 +111,10 @@ namespace legacy { inline bool operator<(const ext::G &a, const ext::G &b) { ret
     let local =
         "struct L { ext::G g; std::weak_ordering operator<=>(const L &) const = default; };";
     let main = [EQUAL, less, &function(local, "L{{1}} < L{{2}} ? 0 : 40"), CALL].concat();
-    let operators = format!("{OPERATOR}; legacy::operator<(const ext::G &, const ext::G &)");
-    not_parted("two-operators", &main, &[], &[F, &operators], 4);
+    let operators = "finding: DerivedChanged: all of m.cpp: \
+         legacy::operator<(const ext::G &, const ext::G &); \
+         legacy::operator==(const ext::G &, const ext::G &)";
+    not_parted("two-operators", &main, &[], &[F, operators], 4);
 }
 
 #[test]
@@ -219,8 +221,9 @@ inline std::strong_ordering operator<=>(const ext::G &a, const ext::G &b) { retu
 /// stays and the operator moves, or the other way round. The comparison of the
 /// instantiation would then take the library's template, and the program would
 /// return 44. The front end finds the operator that the sources have, so its
-/// row differs and the image is refused. The ordinary run keeps the two
-/// together and moves something else.
+/// row differs and the image is refused. Where the operator stays (`operator`)
+/// the engine then lets the template stay with it and publishes the rest. The
+/// ordinary run keeps the two together and moves something else.
 #[test]
 fn wp636_a_class_template_is_not_parted_from_the_operator_of_its_comparison() {
     const EQUAL: &str = "bool operator==(const N &) const = default;";
@@ -265,9 +268,10 @@ fn wp636_a_class_template_is_not_parted_from_the_operator_of_its_comparison() {
             "{head}namespace legacy {{ {class}\nusing M = N<ext::G>;\n\
              int f() {{ return {size} + ({compare} ? 40 : 0); }} }}\n{CALL}"
         );
+        let engine = if name == "operator" { "refusal_free" } else { "base_verified" };
         for standard in ["c++20", "c++23"] {
             for (mode, options, stop) in [
-                ("engine", &["--judged-control"][..], "base_verified"),
+                ("engine", &["--judged-control"][..], engine),
                 ("ladders", &["--site-ladders"], "base_verified"),
                 ("ordinary", &[], "refusal_free"),
             ] {
@@ -276,6 +280,12 @@ fn wp636_a_class_template_is_not_parted_from_the_operator_of_its_comparison() {
                 let run = migrate_at(standard, &tag, &main, &extra, "", options, None);
                 same_value(standard, &run.root, &run.summary, 4);
                 assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
+                if (name, mode) == ("operator", "engine") {
+                    let operator = "finding: legacy::operator==(const ext::G &, const ext::G &)";
+                    let stays = [operator, "finding: legacy::N"];
+                    assert_eq!(causes(&run.root, &run.summary), stays, "{tag}");
+                    assert!(run.patch.contains("+using M = ::legacy::N<ext::G>;"), "{tag}");
+                }
             }
         }
     }

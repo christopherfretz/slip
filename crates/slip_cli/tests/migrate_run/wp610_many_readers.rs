@@ -328,8 +328,11 @@ fn wp610_a_dependent_call_with_a_better_match() {
         "{undeclared} b.cpp reads; {undeclared} c.cpp reads; {undeclared} m.cpp reads: \
          legacy::detail::Take(int); legacy::detail::Take(long)"
     );
+    // The conversions of the call in the template are rows of their own.
+    let changed = ["b.cpp: finding: Changed", "b.cpp: finding: DerivedChanged x2"];
+    let dependent = Stays(COMPARED, &changed, BOTH_STAY);
     for (name, units, outcome) in [
-        ("dependent", [MAIN, &*b, "int c() { return EXPECT_TAKE(1L); }\n"], TAKE_STAYS),
+        ("dependent", [MAIN, &*b, "int c() { return EXPECT_TAKE(1L); }\n"], dependent),
         ("only-dependent", [&main, &b, &c], Stays(NOT_WRITTEN, NO_LEGACY, &all)),
     ] {
         Program { name, header: &format!("{STR}{TWO}"), units, outcome }.check();

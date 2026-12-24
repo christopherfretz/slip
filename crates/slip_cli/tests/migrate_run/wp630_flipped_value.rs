@@ -11,6 +11,7 @@ use super::built::with_linker;
 use super::wp584_compilers::code_at;
 use super::wp630_kiln_pin::{ENGINE, LADDERS};
 use super::wp630_known_base::{both_gcc, migrated_with};
+use super::wp636_stays::refused_an_image;
 use super::*;
 
 /// `slip verify` of the program with every `legacy` replaced by `acme`: the verdict, the
@@ -105,6 +106,9 @@ fn nothing_is_published(
                     migrated_with(&gcc, &tag, standard, options, source, dependency);
                 assert_eq!(patch, "", "{tag}: published");
                 assert_eq!(get_str(&summary, "stop_reason"), Some(end), "{tag}");
+                if mode == "engine" {
+                    refused_an_image(&tag, &summary);
+                }
                 assert_eq!(values[0], row(before), "{tag}");
             }
             let (verdict, findings, values) = hand_image(&gcc, &tag, standard, source, dependency);

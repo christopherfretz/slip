@@ -4,7 +4,7 @@
 //! in the ordinary mode and with the site ladders.
 
 use super::wp571_split::{LADDERS, migrate_at};
-use super::wp636_stays::{causes, same_value};
+use super::wp636_stays::{causes, refused_an_image, same_value};
 use super::*;
 
 #[path = "definitions_without_a_row.rs"]
@@ -797,6 +797,7 @@ fn the_judged_engine_refuses_a_definition_of_one_image() {
             // Nothing is published, so the value is that of the program itself.
             let end = (run.stop(), &run.patch[..], run.code);
             assert_eq!(end, (stop, "", value), "{tag}");
+            refused_an_image(&tag, &run.summary);
         }
     }
 }
