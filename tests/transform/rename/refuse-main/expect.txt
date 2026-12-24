@@ -1,5 +1,6 @@
 plan <id>
 observers 1
+closed_world true
 excluded not_a_compile 0
 excluded unsupported_language 0
 excluded unsupported_flag 0
