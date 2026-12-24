@@ -1242,6 +1242,7 @@ impl Walk<'_> {
                 _ => return false,
             }
             if self.has_name_token(d)
+                && !self.using_at_namespace_scope(d)
                 && let Some(f) = self.buffer_of(self.sm.spelling_loc(loc))
                 && self.file_read_only(f)
             {
@@ -1262,7 +1263,8 @@ impl Walk<'_> {
     /// owned file, and its name token, if it has one, is not spelled in a
     /// read-only file (a dependency macro's body that spells the name). A
     /// name spelled in no file (made by `##`, in scratch space) is decided
-    /// by the expansion location alone.
+    /// by the expansion location alone, and so is a using-declaration at
+    /// namespace scope, whoever spells its name.
     ///
     /// A rebuilt file answers as an owned one (WP-118), except that a
     /// declaration of an entity with C language linkage that lies in a
@@ -1271,12 +1273,27 @@ impl Walk<'_> {
     /// file (R2.2, per declaration).
     pub(crate) fn in_owned_file(&mut self, d: DeclId) -> bool {
         let [expansion, spelling] = self.ats_of(d);
-        if !matches!(expansion, Some(At::Clear { .. })) || spelling == Some(At::ReadOnly) {
+        if !matches!(expansion, Some(At::Clear { .. }))
+            || (spelling == Some(At::ReadOnly) && !self.using_at_namespace_scope(d))
+        {
             return false;
         }
         let lies =
             [expansion, spelling].iter().any(|a| matches!(a, Some(At::Clear { own: Some(_), .. })));
         !(lies && self.c_linkage_entity(d))
+    }
+
+    /// `d` is a using-declaration at namespace scope, or a shadow of one
+    /// (WP-783). It declares no entity and has no linkage, so no binary
+    /// holds the name that it spells.
+    fn using_at_namespace_scope(&self, d: DeclId) -> bool {
+        let n = self.ast.decls.get(d);
+        matches!(n.kind(), DeclKind::Using | DeclKind::UsingShadow)
+            && n.ctx().is_some_and(|c| {
+                let scope = self.ast.redecl_context(c);
+                let kind = self.ast.decls.get(scope).kind();
+                matches!(kind, DeclKind::Namespace | DeclKind::TranslationUnit)
+            })
     }
 
     /// Where `d` is: its expansion location, and its name token's
