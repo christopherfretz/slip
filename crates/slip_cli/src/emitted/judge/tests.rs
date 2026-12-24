@@ -1,5 +1,8 @@
 use std::path::Path;
 
+use slip_model::keys::KeyKind;
+
+use super::super::names::Entity;
 use super::super::tests::{functions, observer, scratch, script, write};
 use super::*;
 
@@ -244,6 +247,99 @@ int f() { struct legacy::S *p = nullptr; return which(p); }
             assert!(why(&said).contains(expected), "{compiler} {standard}: {said:?}");
             let same = answer(&format!("{text}// changed\n"));
             assert!(matches!(same, Answer::Same(_)), "{compiler} {standard}: {same:?}");
+        }
+    }
+}
+
+/// WP-713 §1: the front end models Clang, and the build is g++. In the image,
+/// written by hand, the `Arg` of the friend is `acme::Arg` for Clang, as in the
+/// source. g++ looks it up from `legacy`, takes the global one and so
+/// befriends another `h`: `acme::Text` keeps `s` from `h(acme::Arg)`, which
+/// returns 9 and not 7. Verify has only Clang's answer, so the comparison has
+/// to refuse the image by itself, and with Clang it has nothing to refuse.
+#[test]
+fn wp713_a_friend_that_gcc_looks_up_elsewhere_is_compared_as_the_build_reads_it() {
+    let dep = "namespace legacy {
+template <class V> concept Reads = requires { typename V::T().s; };
+template <class V> int h(V) { if constexpr (Reads<V>) return typename V::T().s; else return 9; }
+}
+";
+    let text = "#include \"dep/dep.h\"
+#define ARG Arg
+struct Arg { int v; };
+inline int f(ARG a) { return a.v; }
+namespace legacy { class Text; class Arg { public: typedef Text T; };
+class Text { friend int h<>(ARG); int s; public: Text() : s(7) {} }; }
+int main() { return f({7}) == 7 ? legacy::h(legacy::Arg()) : 1; }
+";
+    let wrong = text
+        .replace("namespace legacy", "namespace acme")
+        .replace("friend int h", "friend int legacy::h")
+        .replace("legacy::Arg()", "acme::Arg()");
+    let right = wrong.replace("h<>(ARG)", "h<>(acme::ARG)");
+    let entity = |display: &'static str, kind, moved| {
+        let path = display.split('(').next().unwrap();
+        Entity { kind, path, display, moved }
+    };
+    let names = || {
+        let moved = ["legacy::Arg", "legacy::Text"].map(|n| entity(n, KeyKind::Class, true));
+        let stay = [
+            entity("legacy::h(V)", KeyKind::FunctionTemplate, false),
+            entity("f(Arg)", KeyKind::Function, false),
+            entity("main()", KeyKind::Function, false),
+        ];
+        Moved::new("legacy", "acme", moved.into_iter().chain(stay))
+    };
+    let old = find_program("g++-13".as_ref(), Path::new("/")).map(|_| "g++-13");
+    for compiler in ["g++", "clang++-19"].into_iter().chain(old) {
+        for standard in ["-std=c++20", "-std=c++23"] {
+            let at = format!("{compiler} {standard}");
+            let dir = scratch(&format!("friend-{compiler}{standard}"));
+            let read = write(&dir, "dep/dep.h", dep);
+            let main = write(&dir, "a.cpp", text);
+            let returns = |text: &str| {
+                let own = dir.join("built");
+                write(&own, "dep/dep.h", dep);
+                let file = write(&own, "a.cpp", text);
+                let mut build = process::command(compiler);
+                build.args([standard, "-w", "-o"]).arg(own.join("a")).arg(file);
+                assert!(build.status().unwrap().success(), "{at}: {text}");
+                process::command(own.join("a")).status().unwrap().code()
+            };
+            let gcc = compiler != "clang++-19";
+            assert_eq!([text, &right].map(returns), [Some(7); 2], "{at}");
+            assert_eq!(returns(&wrong), Some(if gcc { 9 } else { 7 }), "{at}");
+            let reader = observer(1, &dir, &[compiler, standard, "a.cpp"]);
+            let judge = Judge::new(
+                dir.join("run"),
+                std::slice::from_ref(&reader),
+                &Compilers::default(),
+                Pool::none(),
+                Limits::default(),
+                0,
+                &mut |line| panic!("{line}"),
+            )
+            .unwrap();
+            let listed = [main.clone(), read].into();
+            let readers = [Reader { observer: &reader, inputs: Some(listed) }];
+            let answer = |image: &str| {
+                let changed = [(main.clone(), image.as_bytes().to_vec())].into();
+                let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
+                let map = |_: &Observer, _: &BTreeSet<PathBuf>| Ok(names());
+                let said = judge.compare(&readers, &changed, &near, &map, &|_| 0).unwrap();
+                said[&reader.id].clone()
+            };
+            let same = answer(&right);
+            assert!(matches!(same, Answer::Same(_)), "{at}: {same:?}");
+            let said = answer(&wrong);
+            if gcc {
+                let Answer::Refused { why, first, .. } = &said else { panic!("{at}: {said:?}") };
+                // `h` calls the constructor in the source, and returns 9 in the image.
+                assert_eq!(first.as_deref(), Some("acme::Text::Text(){C2}"), "{at}");
+                assert!(why.ends_with("only the source emits it"), "{at}: {why}");
+            } else {
+                assert!(matches!(said, Answer::Same(_)), "{at}: {said:?}");
+            }
         }
     }
 }
