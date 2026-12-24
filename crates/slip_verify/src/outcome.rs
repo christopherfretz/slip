@@ -283,13 +283,103 @@ pub fn by_outcome(
     by_outcome_with_nominations(findings, pre, post, relaxed, attempts, &[])
 }
 
+/// THROWAWAY. The first word of each waived cause of a reader that
+/// [`equal_rows`] accepts.
+pub const EQUAL_ROWS: &str = "equal-rows";
+/// THROWAWAY. Its waived cause that counts the direct findings.
+pub const EQUAL_DIRECT: &str = "equal-rows direct";
+
+/// THROWAWAY. The one rule of this tool: a reader that rules R1 to R5
+/// refuse is accepted when every finding is an indeterminate row that is
+/// equal in both images: undecided in both, the same unit kinds, the same
+/// causes in the same order, and the same units (digests, flags, count).
+/// Any other finding refuses it: a direct or derived difference, a cleared
+/// nomination, a row of one image only. R5's counters still have to be 0.
+fn equal_rows(findings: &[Finding], pre: &Image<'_>, post: &Image<'_>) -> Option<ByOutcome> {
+    for image in [pre, post] {
+        for name in PRECONDITIONS {
+            if image.counters.iter().find(|c| c.name == name).map(|c| c.value) != Some(0) {
+                return None;
+            }
+        }
+    }
+    let mut keys = BTreeSet::new();
+    let mut census: BTreeMap<(String, String), u64> = BTreeMap::new();
+    let mut templates: BTreeMap<String, u64> = BTreeMap::new();
+    for f in findings {
+        let direct = match f.kind {
+            FindingKind::Indeterminate => true,
+            FindingKind::DerivedIndeterminate => false,
+            _ => return None,
+        };
+        let key = f.key.filter(|&k| keys.insert(k))?;
+        let (p, q) = (facts_of(pre.keys, &key)?, facts_of(post.keys, &key)?);
+        let same = p.kinds == q.kinds
+            && p.causes == q.causes
+            && p.subst_kind == q.subst_kind
+            && p.pending_defaults == q.pending_defaults;
+        if !same || q.causes.is_empty() || !same_units(&key, pre.groups, post.groups) {
+            return None;
+        }
+        let kind = if q.subst_kind.is_empty() {
+            q.kinds.iter().map(|k| format!("{k:?}")).collect::<Vec<_>>().join("+")
+        } else {
+            q.subst_kind.clone()
+        };
+        let causes: BTreeSet<&String> = q.causes.iter().collect();
+        for c in causes {
+            let cause = clip(&format!("{EQUAL_ROWS}: {c}"));
+            *census.entry((cause, clip(&kind))).or_insert(0) += 1;
+        }
+        if direct {
+            *census.entry((EQUAL_DIRECT.into(), "indeterminate".into())).or_insert(0) += 1;
+        }
+        *templates.entry(clip(&q.template)).or_insert(0) += 1;
+    }
+    // Each undecided key of a walk has to be one of the findings.
+    if [pre, post].iter().any(|image| image.keys.iter().any(|k| !keys.contains(&k.key))) {
+        return None;
+    }
+    let waived = census.into_iter().map(|((cause, kind), keys)| Waived { cause, kind, keys });
+    let mut top: Vec<WaivedTemplate> =
+        templates.into_iter().map(|(name, keys)| WaivedTemplate { name, keys }).collect();
+    top.sort_by(|a, b| b.keys.cmp(&a.keys).then_with(|| a.name.cmp(&b.name)));
+    let more = top.len().saturating_sub(ByOutcome::TEMPLATES_MAX) as u64;
+    top.truncate(ByOutcome::TEMPLATES_MAX);
+    Some(ByOutcome {
+        keys: findings.len() as u64,
+        waived: waived.collect(),
+        templates: top,
+        templates_more: more,
+        nominations: Vec::new(),
+    })
+}
+
+/// Rules R1 to R5, and after their refusal the throwaway [`equal_rows`].
+///
+/// # Errors
+///
+/// The first of R1 to R5 that fails ([`Refused`]).
+pub fn by_outcome_with_nominations(
+    findings: &[Finding],
+    pre: &Image<'_>,
+    post: &Image<'_>,
+    relaxed: usize,
+    attempts: &[Digest],
+    nominations: &[ClearedNomination],
+) -> Result<ByOutcome, Refused> {
+    by_rules(findings, pre, post, relaxed, attempts, nominations).or_else(|why| {
+        if findings.is_empty() { None } else { equal_rows(findings, pre, post) }.ok_or(why)
+    })
+}
+
 /// Like [`by_outcome`], with R1's pairs matched by the digest walk and
 /// cleared by Kiln in this observer's post-image.
 ///
 /// # Errors
 ///
 /// The first rule that fails ([`Refused`]).
-pub fn by_outcome_with_nominations(
+fn by_rules(
     findings: &[Finding],
     pre: &Image<'_>,
     post: &Image<'_>,
