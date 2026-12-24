@@ -1196,7 +1196,9 @@ fn declared_in_dependency(
 /// namespace that declares its entity. A definition cannot ([class.friend]/6),
 /// an operator name is not respelled, a name made by a macro belongs to every
 /// expansion, and an inline namespace the text does not name is not spelled.
-/// A C function that another scope declares too has a second name there.
+/// A C function that another scope declares too has a second name there. A
+/// function that is first declared at block scope gets no verdict from the
+/// judge, so an image that respells it is refused with every reader of it.
 /// `names` is the unit's written friend names, collected at the first question.
 /// An instantiated friend has the location of the written one.
 fn qualifiable_friend(
@@ -1221,6 +1223,9 @@ fn qualifiable_friend(
             .collect()
     });
     let Some(&(entity, name)) = names.get(&ast.decls.get(d).loc()) else { return false };
+    if is_block_scope_namespace_member(ast, ast.entity_key(entity)) {
+        return false;
+    }
     let home = ast.enclosing_namespace(entity);
     let elsewhere = ast.redecls_of(ast.entity_key(entity)).any(|r| {
         ast.decls.get(r).misc().friend() == FriendKind::None && ast.enclosing_namespace(r) != home

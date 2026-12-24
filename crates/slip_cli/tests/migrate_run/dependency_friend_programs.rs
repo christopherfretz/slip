@@ -381,6 +381,63 @@ fn a_friend_that_the_dependency_declares_at_block_scope_keeps_its_class() {
     }
 }
 
+/// What declares the function first decides: a function that is first declared
+/// at block scope gets no verdict from the judge, so the class stays and the
+/// rest is published. It is the same if an owned file has that declaration.
+#[test]
+fn a_friend_that_is_first_declared_at_block_scope_keeps_its_class() {
+    let call = "inline int call() { int g(); return g(); }";
+    let block = &*format!("namespace legacy {{ {call} int g(); }}\n");
+    let defines = &*format!("namespace legacy {{ {call} inline int g() {{ return 7; }} }}\n");
+    let c = &*format!("namespace legacy {{ extern \"C\" {{ {call} int g(); }} }}\n");
+    let declares = "namespace legacy { int g(); }\n";
+    let owned = &*format!("namespace legacy {{ {call} }}\n#include \"dep/dep.h\"\n");
+    let include = "#include \"dep/dep.h\"\n";
+    let reads = "int legacy::g() { return A{}.v; }\n";
+    let returns = "int legacy::g() { return 7; }\n";
+    let moves = Moves("friend int legacy::g();");
+    for (tag, dep, before, definition, end) in [
+        ("block-first", block, include, returns, Stays),
+        ("block-first-reads", block, include, reads, Stays),
+        ("block-first-defined", defines, include, "", Stays),
+        ("block-first-c", c, include, reads, Stays),
+        ("block-first-owned", declares, owned, returns, Stays),
+        ("block-second", block, &format!("{declares}{include}"), returns, moves),
+    ] {
+        let main = format!(
+            "{before}{CLASS}{definition}int main() {{ return sizeof(legacy::A) ? legacy::call() : 0; }}\n"
+        );
+        for standard in STANDARDS {
+            check_main(standard, tag, dep, &main, &[], [end; 3]);
+        }
+    }
+}
+
+/// Known limit: `m.cpp` sees the declaration at block scope first and `r.cpp`
+/// does not. The class stays for the sake of `m.cpp`, and `--judged-control`
+/// and `--site-ladders` publish nothing, as before the friend's path if the
+/// header declares the function too.
+#[test]
+fn known_limit_one_reader_with_the_declaration_at_block_scope_first() {
+    let dep = "namespace legacy { inline int call() { int g(); return g(); } int g(); }\n";
+    let header =
+        format!("#pragma once\n#include \"dep/two.h\"\nnamespace legacy {{ int g(); }}\n{CLASS}");
+    let reader = "#include \"a.h\"\nint r() { return sizeof(legacy::A) + legacy::g(); }\n";
+    let main = "#include \"a.h\"
+int legacy::g() { return 7; }
+int main() { return sizeof(legacy::A) ? legacy::call() : 0; }
+";
+    let files = [
+        ("a.h", &*header),
+        ("dep/two.h", "#pragma once\nnamespace legacy { int g(); }\n"),
+        ("r.cpp", reader),
+    ];
+    let ends = [Nothing("gate_rejected"), Nothing("verify_rejected"), Stays];
+    for standard in STANDARDS {
+        check(standard, "block-first-in-one", dep, main, &files, ends);
+    }
+}
+
 /// Known limit: behind a nearer name `--judged-control` publishes nothing for a
 /// friend function template, and for a friend function whose owned definition
 /// reads the member itself. The error of the first path is at that read, not
