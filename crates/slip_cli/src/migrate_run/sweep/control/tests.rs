@@ -497,7 +497,7 @@ fn next_plan(
         };
         let basis = Basis { refold: Some(&refold), ..*basis };
         let (table, driver) = (Physical::default(), Driver::default());
-        p.stay(result, &BTreeSet::from([UNIT]), &table, &basis, &driver).is_some()
+        p.stay(result, &BTreeSet::from([UNIT]), &table, &basis, &driver, 1).is_some()
     });
     (again, asked.into_inner())
 }

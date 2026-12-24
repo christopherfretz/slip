@@ -3,7 +3,9 @@
 //! published nothing. Now that unit stays, and all others move, in the same
 //! file, in the files that share a header with it, and in those that use it.
 use super::wp571_split::migrate_at;
-use super::wp636_stays::{same_value, stays};
+use super::wp584_operators::write_image;
+use super::wp636_stays::{gccs, same_value, stays};
+use super::*;
 
 const K: &str = "#pragma once
 namespace legacy { inline int k() { return 4; } struct T { int v = 0; }; }\n";
@@ -134,6 +136,50 @@ fn wp636_one_unit_stays_and_the_other_files_move() {
             assert_eq!(*units, [p.stays], "{tag}");
             assert_eq!(run.side("movers").len(), p.movers, "{tag}");
             same_value(standard, &run.root, &run.summary, p.value);
+        }
+    }
+}
+
+/// STATED LIMIT, not wanted behaviour, and older than the stays. `f` stays,
+/// and the name in its attribute is written qualified. Clang takes that, GCC
+/// wants an identifier there, so the image does not build with GCC. The same
+/// text is written without the engine if a policy line keeps `f`.
+#[test]
+fn wp636_limit_a_name_in_a_cleanup_attribute_is_written_qualified() {
+    let dep = "#pragma once
+namespace legacy { struct B { char c[4]; }; }
+namespace acme { struct B { char c[5]; }; }
+#define SIZE() ((int)sizeof(B))
+";
+    let main = "#include \"dep/dep.h\"
+int seen = 0;
+void done(int *) { seen = 40; }
+namespace legacy { void done(int *) { seen = 1; }
+int f() { { __attribute__((cleanup(done))) int x = 0; } return SIZE() + seen; } }
+int main() { return legacy::f(); }
+";
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (mode, policy, options) in
+            [("engine", "", &["--judged-control"][..]), ("policy", "stay legacy::f\n", &[])]
+        {
+            let tag = format!("wp636-cleanup-{mode}-{standard}");
+            // This builds both with Clang and compares what they return.
+            let run =
+                migrate_at(standard, &tag, main, &[("dep/dep.h", dep)], policy, options, None);
+            assert_eq!(run.side("movers").len(), 1, "{mode}: {:?}", run.summary);
+            assert!(run.patch.contains("cleanup(::acme::done)"), "{mode}: {}", run.patch);
+            let src = run.root.join("src");
+            let image = write_image(&run.root, get_str(&run.summary, "overlay").unwrap());
+            for (dir, builds) in [(&src, true), (&image, false)] {
+                for mut gcc in gccs() {
+                    gcc.args([&format!("-std={standard}"), "-w", "-fsyntax-only", "-I"]).arg(&src);
+                    let out = gcc.arg(dir.join("m.cpp")).output().unwrap();
+                    let said = String::from_utf8_lossy(&out.stderr);
+                    assert_eq!(out.status.success(), builds, "{gcc:?}: {said}");
+                    let error = "cleanup argument not an identifier";
+                    assert_eq!(said.contains(error), !builds, "{gcc:?}: {said}");
+                }
+            }
         }
     }
 }

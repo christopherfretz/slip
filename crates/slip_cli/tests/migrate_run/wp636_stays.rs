@@ -274,7 +274,7 @@ pub(super) fn refused_by_gcc(standard: &str, root: &Path) {
 }
 
 /// GCC 14, and GCC 13 where it is installed.
-fn gccs() -> impl Iterator<Item = Command> {
+pub(super) fn gccs() -> impl Iterator<Item = Command> {
     let gcc = [gcc("the value of a run in which a unit stays"), oracle::find_subject(&["g++-13"])];
     gcc.into_iter().flatten().map(|gcc| with_linker(&gcc))
 }
@@ -808,13 +808,12 @@ int legacy::checks = 1;\nint main() { return each(Bits{}) + 3 + checks; }\n";
             let why = rows(control(&run.summary), "stays").last().unwrap().get("unpublished");
             assert_eq!(rejection(why.unwrap()), [lost], "{name}");
             // With `Bits` staying no name is written, so the choice is read from
-            // a run that ends before it stays.
-            let spent = rows(control(&run.summary), "stays").iter();
-            let spent: u64 = spent.map(|stay| get_u64(stay, "judgments").unwrap()).sum();
+            // a run that ends before it stays: one judgment, and the policy keeps
+            // what stayed before.
             let flags = [&*format!("-std={standard}")];
             let tag = format!("wp636-pair-{name}-spent-{standard}");
-            let budget = spent.to_string();
-            let run = migrate_limited(&budget, &flags, &tag, main, &extra, stay, JUDGED);
+            let stay = if stay.is_empty() { "stay legacy::Q\n" } else { stay };
+            let run = migrate_limited("1", &flags, &tag, main, &extra, stay, JUDGED);
             assert_eq!(run.stop(), "budget_exhausted", "{name}");
             let why = control(&run.summary).get("unpublished").unwrap();
             assert_eq!(rejection(why), [lost], "{name}");
