@@ -364,8 +364,8 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value) {
         if files.is_empty() { (rows(stay, "units"), files) } else { (Vec::new(), files) }
     };
     let whole = |file: &Value| match &*field(file, "reason") {
-        "unverifiable" => format!("all that {} reads", field(file, "main")),
-        _ => format!("all of {}", field(file, "main")),
+        "file" => format!("all of {}", field(file, "main")),
+        _ => format!("all that {} reads", field(file, "main")),
     };
     let mut files = Vec::new();
     for stay in rows(control, "stays") {

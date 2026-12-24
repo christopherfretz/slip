@@ -454,6 +454,35 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
     }
 }
 
+/// The next plan starts at the image that was rejected. A trial after it that
+/// was refused leaves no pin and no spelling to that plan or to the report.
+#[test]
+fn wp636_a_refused_trial_leaves_nothing_to_the_next_plan() {
+    let (unit, pinned, tried) = (Digest([2; 32]), Digest([3; 32]), Digest([4; 32]));
+    let mut p = projection();
+    p.pins.insert(pinned);
+    let units = BTreeMap::from([(unit, "finding")]);
+    let m = Measured { units, ..measured(&p, &[], &[]) };
+    let control = p.ladders.clone();
+    assert!(p.ladders.advance(&at(10)));
+    p.pins.insert(tried);
+    let asked = std::cell::RefCell::new(BTreeSet::new());
+    with_basis("wp636-next-plan", |basis| {
+        let refold = |pins: &BTreeSet<Digest>, _: &Driver| {
+            asked.borrow_mut().clone_from(pins);
+            Ok(())
+        };
+        let basis = Basis { refold: Some(&refold), ..*basis };
+        let (table, driver) = (Physical::default(), Driver::default());
+        let none = protocol::Readers::new();
+        let movers = BTreeSet::from([unit, tried]);
+        assert!(p.stay((&m, 1), &none, &movers, &table, &basis, &driver).is_some());
+    });
+    let kept = BTreeSet::from([unit, pinned]);
+    assert_eq!((&p.pins, asked.into_inner()), (&kept, kept.clone()));
+    assert_eq!(p.ladders, control);
+}
+
 /// The spellings that `wanted` offers, by site.
 fn offered(engine: &mut Engine<'_, '_>, m: &Measured, ledger: &protocol::Ledger) -> Vec<Vec<Rung>> {
     let wanted = engine.wanted(m, ledger);

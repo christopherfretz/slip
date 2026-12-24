@@ -96,8 +96,8 @@ impl Survey {
         Ok(())
     }
 
-    /// The smallest moving declarations of `path` around an offset before
-    /// the edits.
+    /// The smallest declarations of `path` around an offset before the edits,
+    /// if they move.
     pub fn enclosing(
         &self,
         path: &[u8],
@@ -975,6 +975,87 @@ mod tests {
             assert_eq!(before(&image, PATH, post), pre, "{post}");
         }
         assert_eq!(before(&image, b"/src/other.h", 7), 7);
+    }
+
+    const OUTER: Digest = Digest([4; 32]);
+    const INNER: Digest = Digest([5; 32]);
+
+    /// `OUTER` is all of `a b c d`, and `INNER` is the `b` in it.
+    fn nested(survey: &mut Survey) -> BTreeSet<Digest> {
+        let members = [(0, 7, OUTER), (2, 3, INNER)];
+        let members = members.map(|(lo, hi, key)| MemberUnit { lo, hi, key });
+        survey.members.insert(PATH.to_vec(), BTreeSet::from(members));
+        BTreeSet::from([OUTER, INNER])
+    }
+
+    /// Of the declarations around a place the smallest is named, and only if
+    /// it moves.
+    #[test]
+    fn wp636_the_smallest_declaration_around_a_place_is_named() {
+        let (mut survey, ..) = fixture();
+        let movers = nested(&mut survey);
+        let at = |offset, movers: &_| Vec::from_iter(survey.enclosing(PATH, offset, movers));
+        assert_eq!([0, 1, 2, 3, 6].map(|i| at(i, &movers)[0]), [OUTER, OUTER, INNER, OUTER, OUTER]);
+        assert!([0, 2, 6].iter().all(|&i| at(i, &movers).len() == 1));
+        assert!(at(7, &movers).is_empty());
+        assert!(at(2, &BTreeSet::from([OUTER])).is_empty());
+    }
+
+    /// A finding names its unit, or what is around its place before the edits
+    /// and around its place after them.
+    #[test]
+    fn wp636_a_finding_names_what_is_around_both_its_places() {
+        let (mut survey, image, ..) = fixture();
+        let movers = nested(&mut survey);
+        // The `b` is at 2 before the edits and at 5 after them.
+        let near = |kind, key, places: [Option<u64>; 2]| {
+            let [pre, post] = places.map(|offset| Mark {
+                file: PATH.to_vec(),
+                source: offset.map(|offset| SourcePoint {
+                    buffer: content(PRE),
+                    offset,
+                    spelled: None,
+                }),
+                ..Mark::default()
+            });
+            let found = Finding {
+                kind,
+                key,
+                file: vec![],
+                pre: None,
+                post: None,
+                name: String::new(),
+                location: Some(Where { pre, post }),
+            };
+            Vec::from_iter(survey.finding_units(&found, &image, &movers))
+        };
+        let changed = FindingKind::Changed;
+        assert_eq!(near(changed, None, [Some(2), None]), [INNER]);
+        assert_eq!(near(changed, None, [None, Some(5)]), [INNER]);
+        assert_eq!(near(changed, None, [Some(0), Some(5)]), [OUTER, INNER]);
+        assert_eq!(near(changed, None, [Some(2), Some(1)]), [OUTER, INNER]);
+        assert_eq!(near(changed, Some(OUTER), [Some(2), Some(5)]), [OUTER]);
+        assert!(near(changed, None, [None, None]).is_empty());
+        assert!(near(FindingKind::Indeterminate, None, [Some(2), Some(5)]).is_empty());
+    }
+
+    /// What is around the errors, in the order of the file and not of the
+    /// messages. A file that is not the one in the image names nothing: its
+    /// offsets are those of another text.
+    #[test]
+    fn wp636_an_error_names_what_is_around_it_in_the_judged_text() {
+        let (mut survey, image, ladders, _) = fixture();
+        let movers = nested(&mut survey);
+        let around = |diagnostics| {
+            let index = Index::new(&survey, &image, &ladders, &movers);
+            let found = index.around(&UnitEvidence { diagnostics, ..UnitEvidence::default() });
+            found.into_iter().map(Vec::from_iter).collect::<Vec<_>>()
+        };
+        let [b, d] = [5, 10].map(|lo| diag(&[(Kind::Caret, lo)]));
+        assert_eq!(around(vec![d.clone(), b.clone()]), [[INNER], [OUTER]]);
+        let mut stale = b;
+        stale.sites[0].file.content = content_digest(PRE);
+        assert_eq!(around(vec![stale, d]), [[OUTER]]);
     }
 
     fn fixture() -> (Survey, Overlay, Ladders, BTreeSet<Digest>) {

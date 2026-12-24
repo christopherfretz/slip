@@ -67,7 +67,7 @@ pub(super) fn causes(root: &Path, summary: &Value) -> Vec<String> {
                 let (main, why, held) = (of("main"), of("why"), get_u64(file, "held").unwrap());
                 let all = match of("reason") {
                     "file" => ["of ", ""],
-                    "unverifiable" => ["that ", " reads"],
+                    "unverifiable" | "inputs" => ["that ", " reads"],
                     other => panic!("{other}"),
                 };
                 let [before, after] = all;

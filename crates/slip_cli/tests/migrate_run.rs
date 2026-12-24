@@ -3436,6 +3436,9 @@ mod wp636_found_apart;
 #[path = "migrate_run/wp636_library.rs"]
 mod wp636_library;
 
+#[path = "migrate_run/wp636_local_comparisons.rs"]
+mod wp636_local_comparisons;
+
 #[path = "migrate_run/wp636_mixed.rs"]
 mod wp636_mixed;
 
@@ -3444,6 +3447,9 @@ mod wp636_programs;
 
 #[path = "migrate_run/wp636_proposals.rs"]
 mod wp636_proposals;
+
+#[path = "migrate_run/wp636_rejected_readers.rs"]
+mod wp636_rejected_readers;
 
 #[path = "migrate_run/wp636_stays.rs"]
 mod wp636_stays;

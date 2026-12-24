@@ -139,7 +139,6 @@ impl Projection {
             files.push(Whole { main, reason, why, held: keys.len() });
             units.extend(keys.into_iter().map(|key| (key, reason)));
         }
-        files.sort_by_key(|file| std::cmp::Reverse(file.held));
         (units, files)
     }
 }
