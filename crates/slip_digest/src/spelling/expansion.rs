@@ -116,6 +116,8 @@ pub fn compare_expansion_claims(
 type Selections = BTreeMap<Expansion, (Digest, usize)>;
 
 fn compare(before: Option<&Selections>, after: Option<&Selections>) -> Spelling {
+    // An answer that is `Ok` is never empty (`selections`), so `before` is
+    // empty only without an answer, and then `after` has one that fails here.
     let empty = Selections::new();
     let before = before.unwrap_or(&empty);
     let after = after.unwrap_or(&empty);
@@ -237,8 +239,10 @@ fn image(
 ) -> ExpansionClaims {
     let unit = check.unit;
     let input = check.input;
-    // The jobs parse with both records if a body has an edit. Without them
-    // there are no names to read, and no call answers.
+    // Without an edit there is nothing to look for. The jobs parse with both
+    // records if a body has an edit. Without them there are no names to read,
+    // and no call answers. `map::with_input` makes the input from this unit, so
+    // the tree and the source manager are the same.
     if edits.is_empty()
         || !written::recorded(unit)
         || !std::ptr::eq(unit.ast(), input.ast)
@@ -269,6 +273,8 @@ fn image(
             }
             let answer: &mut Answers = answers.entry(m.claim_id).or_default();
             let Some(r) = reference else {
+                // In plain text the call has no expansion to compare. The jobs
+                // keep only the edits of a body (`body_edits`).
                 answer.invalid = true;
                 answer.participates |= role == Role::Expr && fr.tier == ranges::Tier::MacroBody;
                 continue;
@@ -333,7 +339,11 @@ fn image(
 // A reader may call only a sibling overload of the sampled witness. Prove
 // that witness is a real declaration of the same name and owner in this
 // parse. Never infer membership from a spelling or the selected key alone.
-// The callers have asked for the kind of the declaration.
+// The callers have asked for the kind of the declaration. An explicit
+// specialisation has the kind of a function too, and another kind of key. The
+// owner of its key is its template, and no family has such an owner:
+// `written::origin` gives the template for a call. So the comparison of the
+// owners refuses it.
 fn function(key: &Key) -> bool {
     matches!(key.name, Name::Identifier(_)) && matches!(key.parent, Parent::Root | Parent::Unit(_))
 }
@@ -343,6 +353,10 @@ fn witness(check: &mut Check<'_, '_>, origin: DeclId, family: &Key, want: Digest
     let name = decls.get(origin).name();
     decls.ids().any(|d| {
         let decl = decls.get(d);
+        // A type can have the name and the owner of the function that hides it.
+        // The name is asked here to save keys. The key has the same name, and
+        // with the name and the owner of the family it passes `function` as the
+        // family did.
         matches!(decl.kind(), DeclKind::Function | DeclKind::FunctionTemplate)
             && decl.name() == name
             && check

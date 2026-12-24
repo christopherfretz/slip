@@ -395,7 +395,7 @@ fn finds(pre: &str, post: &str, why: &str, entity: &str) {
 }
 
 /// `found` is the key that the failure names. If the original has no answer,
-/// that is the key selected there, whatever the image selects.
+/// that is the key selected there. In both programs the image has one.
 #[test]
 fn wp709_a_failure_of_the_original_names_the_key_selected_there() {
     // The image selects `n::f(int)`.
@@ -415,6 +415,48 @@ fn wp709_a_failure_of_the_original_names_the_key_selected_there() {
     );
     let post = moved(&pre).replace("«long»", "«int»");
     finds(&pre, &post, "ambiguous deliveries", "n::f(long)");
+}
+
+/// Neither side has an answer: the original has two families, and in the image
+/// the new expansion in `s` selects nothing. The failure of the original wins.
+#[test]
+fn wp709_two_failures_name_the_key_of_the_original() {
+    let pre = "namespace «n» { namespace m { int f(long); } using m::f; int f(int); }
+#define C(v) «n::f»(v)
+#define S(x) #x
+#define X(x) S(x)
+int a = C(1);
+int b = C(1L);
+const char* s = X(C(3));
+";
+    finds(pre, &moved(pre), "different overload family", "n::m::f(long)");
+}
+
+/// `n::f` is a function that hides a type of the same name and owner. The type
+/// is no overload, so a call says nothing for an obligation with its key.
+#[test]
+fn wp709_a_hidden_type_is_no_witness_of_the_family() {
+    for declared in ["struct f { int x; };", "enum f { x };", "union f { int x; };"] {
+        let pre = format!(
+            "namespace «n» {{ {declared} int f(int); }}\n#define C(v) «n::f»(v)\nint a = C(1);\n"
+        );
+        for std in STANDARDS {
+            let got = run_at(std, &pre, &moved(&pre), "n::f", "n::f", vec![]);
+            failure(got, "witness outside overload family");
+        }
+    }
+}
+
+/// The call is in no macro body, so there is no expansion to compare.
+#[test]
+fn wp709_a_dependent_call_in_the_text_has_no_comparison() {
+    let pre = "namespace «n» { int f(int); int f(long); }
+template <class T> int g(T v) { return «n::f»(v); }
+int a = g(1);
+";
+    for std in STANDARDS {
+        assert_eq!(run_at(std, pre, &moved(pre), INT, "n::f", vec![]), None);
+    }
 }
 
 /// If the original has an answer, `found` is what the expansion selects now.
