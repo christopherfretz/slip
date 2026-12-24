@@ -355,9 +355,13 @@ fn runs_or_used(w: &Walk<'_>, f: DeclId) -> bool {
 }
 
 /// Function `f` has one of those attributes, or an assembler label (WP-609:
-/// a declaration of another name may have the same). Both say something of
-/// `f` only where `f` has a definition: a block-scope declaration with one
-/// just names a function that is elsewhere.
+/// a declaration of another name may have the same). For a block-scope
+/// declaration a label counts only where `f` has a definition here: else it
+/// names a function that is elsewhere. One of the attributes counts without
+/// it: the definition can inherit it although the front end does not join the
+/// two, as where a friend declaration comes between them. That refuses a move
+/// too many where no definition inherits it: the function is defined in
+/// another file or nowhere.
 fn attributed(w: &Walk<'_>, f: DeclId) -> bool {
     runs_or_used(w, f) || w.ast.inherited_attr(f, AttrKind::ASM_LABEL).is_some()
 }
@@ -457,7 +461,7 @@ fn hosts<'w>(w: &'w mut Walk<'_>) -> &'w HashSet<DeclId> {
             if ast.decls.function(d).is_none()
                 || !w.is_local(d)
                 || !attributed(w, d)
-                || crate::units::defining_decl(w, d).is_none()
+                || (!runs_or_used(w, d) && crate::units::defining_decl(w, d).is_none())
             {
                 continue;
             }

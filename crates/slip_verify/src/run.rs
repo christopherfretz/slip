@@ -402,10 +402,12 @@ impl<'a> Definite<'a> {
     /// findings are the counted ones. So one that has the same digest in both
     /// images is left out, and any other is listed: also one with a digest in
     /// one image only, which is a definition that stands there alone or a unit
-    /// that the other image records completely. That can list a unit too many,
-    /// and rejects nothing, for `count` decides that.
+    /// that the other image records completely, and one without a digest, which
+    /// stands for several such units in each image. That can list a unit too
+    /// many, and rejects nothing, for `count` decides that.
     fn listed(&self) -> impl Iterator<Item = &'a Finding> + '_ {
-        let differs = |f: &&Finding| self.recorded > 0 && f.kind.has_cause() && f.pre != f.post;
+        let equal = |f: &Finding| f.pre.is_some() && f.pre == f.post;
+        let differs = move |f: &Finding| self.recorded > 0 && f.kind.has_cause() && !equal(f);
         self.findings.iter().filter(move |f| self.holds(f.kind) || differs(f))
     }
 
@@ -6424,8 +6426,9 @@ mod tests {
                 of(2, Some(8), Some(8)),
                 of(3, Some(8), None),
                 of(4, None, Some(8)),
+                of(5, None, None),
             ];
-            for (recorded, expected) in [(0, &[][..]), (1, &[1, 3, 4])] {
+            for (recorded, expected) in [(0, &[][..]), (1, &[1, 3, 4, 5])] {
                 let row =
                     Definite { count: recorded, findings: &findings, recorded, waived: false };
                 let keys: Vec<_> = row.listed().filter_map(|f| f.key).collect();
