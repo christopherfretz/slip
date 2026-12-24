@@ -275,6 +275,52 @@ fn wp630_definition_only_routes_offer_and_never_certify() {
     }
 }
 
+/// WP-630. A record can be complete and ambiguous (Kiln's `DefOnlyRoutes::ambiguous`):
+/// two using-directives find a class template each, both are listed, and the unit is
+/// ill-formed. Such a record names no declaration, and the judge gets nothing to try.
+/// Without the second directive it does. A run never comes so far, since the fold accepts
+/// no unit with an error. C++20.
+#[test]
+fn wp630_an_ambiguous_definition_only_record_gives_no_proposal() {
+    const SOURCE: &str = "namespace legacy {\n\
+                          namespace a { template <class> struct TB { int m() { return 1; } }; }\n\
+                          namespace b { template <class> struct TB { int m() { return 2; } }; }\n\
+                          using namespace a;\n#ifdef BOTH\nusing namespace b;\n#endif\n}\n\
+                          template <class T> struct A {};\n\
+                          template <class T> struct C : A<T>, legacy::a::TB<int> {\n\
+                          int g() { return this->legacy::TB<int>::m(); }\n};\n";
+    let c = Case {
+        name: "wp630-ambiguous-record",
+        files: &[("a.cpp", SOURCE)],
+        readonly: None,
+        policy: "",
+        mains: &["a.cpp"],
+        patch_a: None,
+        from: "legacy",
+        rebuilt: None,
+        plants: &[],
+        wraps: Wraps::Wired,
+        whole: false,
+        decline: &[],
+    };
+    let at = u32::try_from(SOURCE.find("legacy::TB<int>::m").unwrap()).unwrap();
+    for (arguments, record, offered) in [
+        (&[][..], "dependent-base/yes", true),
+        (&["-DBOTH"], "dependent-base/yes complete-ambiguous", false),
+    ] {
+        let seen = run_with_arguments(&c, true, arguments).pop().unwrap();
+        let records: Vec<_> = seen
+            .rows
+            .iter()
+            .filter_map(|row| Some((row.text.as_str(), row.facts.split_once(" only=")?.1)))
+            .collect();
+        assert_eq!(records, [("legacy", "dependent-base/yes"), ("legacy::TB", record)]);
+        let claims = seen.claims.unwrap();
+        let site = claims.judge_sites.iter().find(|s| s.lo == at);
+        assert_eq!(site.is_some(), offered, "{arguments:?}: {:#?}", claims.judge_sites);
+    }
+}
+
 /// WP-630. What Kiln says of the object of a member access (`spec/ast.md` §18.16.9), as
 /// the proposal rule reads it: why a specialization can look the qualifier up again, and
 /// whether the object's class has a dependent base. A member class of the template and
@@ -922,7 +968,8 @@ fn facts(unit: &Unit<'_>, id: WrittenRefId) -> String {
     let sel: String =
         wr.routes(id).iter().map(|rt| if wr.route_selected(id, rt) { '*' } else { '.' }).collect();
     let only = wr.def_only_routes(id).map_or_else(String::new, |set| {
-        format!(" only={}/{}", set.site.name(), set.object_dependent_base.name())
+        let ambiguous = if set.complete && set.ambiguous { " complete-ambiguous" } else { "" };
+        format!(" only={}/{}{ambiguous}", set.site.name(), set.object_dependent_base.name())
     });
     format!(
         "dep={} routes={:?}{routes:?} sel={sel} def={def:?} found={} entity={} udir={}{only}",
@@ -973,6 +1020,12 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
 }
 
 fn run_with_judge_sites(c: &Case<'_>, collect_judge_sites: bool) -> Vec<Seen> {
+    run_with_arguments(c, collect_judge_sites, &[])
+}
+
+/// [`run_with_judge_sites`], where only the parse of round 1 has `arguments`. The fold
+/// accepts no unit with an error, so a test of one brings the error in here.
+fn run_with_arguments(c: &Case<'_>, collect_judge_sites: bool, arguments: &[&str]) -> Vec<Seen> {
     let file_pairs: Vec<(&str, &[u8])> = c.files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
     let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(&tree_parent, c.name, &file_pairs).unwrap();
@@ -1023,8 +1076,9 @@ fn run_with_judge_sites(c: &Case<'_>, collect_judge_sites: bool) -> Vec<Seen> {
     let fixture = std::sync::Arc::new((tree, tree_parent));
 
     let mut out = Vec::new();
-    for obs in &observers {
-        let obs_c = obs.clone();
+    let arguments = [&[inc.as_str()], arguments].concat();
+    for main in c.mains {
+        let obs_c = fixture.0.observer(main, "c++20", &arguments);
         let own_c = ownership.clone();
         let basis_c = basis.clone();
         let from_c = from.clone();

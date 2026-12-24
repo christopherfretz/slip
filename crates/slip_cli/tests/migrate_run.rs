@@ -3402,6 +3402,8 @@ mod wp557_using_shadow;
 
 #[path = "migrate_run/wp580_using_enum.rs"]
 mod wp580_using_enum;
+#[path = "migrate_run/wp630_block_scope.rs"]
+mod wp630_block_scope;
 #[path = "migrate_run/wp630_flipped_value.rs"]
 mod wp630_flipped_value;
 #[path = "migrate_run/wp630_kept_root.rs"]
