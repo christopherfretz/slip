@@ -20,6 +20,8 @@ pub(super) struct Measured {
     pub units: BTreeMap<Digest, &'static str>,
     /// Those around what a rejection names, and why.
     pub around: BTreeMap<Digest, &'static str>,
+    /// Where the errors and findings of each rejected reader lie.
+    pub places: BTreeMap<Digest, blame::Places>,
     /// The readers that no edit can cure.
     pub unverifiable: BTreeMap<Digest, Unverifiable>,
     /// The rows of each rejected reader that name a site.
@@ -286,6 +288,7 @@ impl Engine<'_, '_> {
             failures: judged.blame.failures.into_keys().collect(),
             units: judged.blame.units,
             around: judged.blame.around,
+            places: judged.blame.places,
             unverifiable: past_cure,
             requests,
             rows,

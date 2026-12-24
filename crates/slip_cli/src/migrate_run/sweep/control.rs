@@ -16,6 +16,7 @@ mod compare;
 mod prepare;
 mod proposals;
 mod rows;
+mod shared;
 mod stay;
 use compare::Measured;
 use image::{Declare, Refused};
@@ -362,6 +363,16 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value) {
     };
     let whole = |file: &Value| match &*field(file, "reason") {
         "unverifiable" => format!("all that {} reads", field(file, "main")),
+        "shared_text" => {
+            let at = file.get("place").cloned().unwrap_or(Value::Null);
+            let lo = at.get("lo").and_then(Value::as_u64).unwrap_or_default();
+            format!(
+                "what the text at {}:{lo} serves (read by {} and {})",
+                field(&at, "path"),
+                field(file, "main"),
+                field(file, "other")
+            )
+        }
         _ => format!("all of {}", field(file, "main")),
     };
     let mut files = Vec::new();

@@ -24,7 +24,20 @@ use crate::commands::{Failure, Result};
 use crate::transform::store::StoreBlobs;
 use crate::verify_diagnostics::{Diagnostic, Diagnostics as Evidence, Kind};
 
+/// Places in files, as offsets before the edits.
+pub(super) type Places = BTreeSet<(Vec<u8>, u64)>;
 type DirectivePaths = BTreeMap<(Vec<u8>, u64), BTreeSet<Vec<Vec<u8>>>>;
+
+/// What a using-directive is there for, over all its readers.
+#[derive(Default)]
+pub(super) struct Served {
+    /// The units that a reader found through it.
+    pub reached: BTreeSet<Digest>,
+    /// The nominee's other units, as many as the survey recorded.
+    pub others: BTreeSet<Digest>,
+    /// Where one in a function body ends.
+    pub end: Option<u64>,
+}
 
 /// Facts from the adopted survey, including unchanged files omitted from
 /// the overlay. A declaration note can name a unit even when its name
@@ -33,6 +46,7 @@ type DirectivePaths = BTreeMap<(Vec<u8>, u64), BTreeSet<Vec<Vec<u8>>>>;
 pub(super) struct Survey {
     pub stringized: BTreeMap<(Vec<u8>, u64), BTreeSet<Site>>,
     pub directives: DirectivePaths,
+    pub served: BTreeMap<(Vec<u8>, u64), Served>,
     pub alias_slots: BTreeSet<Site>,
     /// The judged search alone also places a finding where its token was
     /// written, inside a macro's argument or body.
@@ -45,6 +59,8 @@ pub(super) struct Survey {
     /// declaration delivered by a definition. All in base coordinates.
     pub deliveries: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, Digest)>>,
     seen: BTreeSet<Digest>,
+    /// The blobs of each file, one for each way to read it.
+    pub blobs: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
     pub(super) openings: BTreeSet<Site>,
     files: BTreeMap<Vec<u8>, Content>,
     members: BTreeMap<Vec<u8>, BTreeSet<MemberUnit>>,
@@ -68,14 +84,18 @@ impl Survey {
             let bytes = StoreBlobs(store).get(id).map_err(|e| Failure::Input(e.to_string()))?;
             let malformed = |e: slip_model::wire::Error| Failure::Input(e.to_string());
             let blob = FactBlob::from_bytes(&bytes).map_err(malformed)?;
+            self.blobs.entry(blob.file.clone()).or_default().insert(id);
             if let Some(row) = blob.row(slip_model::migrate::FACT_KIND_DIRECTIVES) {
                 let fact =
                     slip_model::migrate::DirectivesFact::from_bytes(row).map_err(malformed)?;
                 for d in fact.entries {
-                    self.directives
-                        .entry((blob.file.clone(), d.file_offset))
-                        .or_default()
-                        .insert(d.nominated);
+                    let at = (blob.file.clone(), d.file_offset);
+                    let served = self.served.entry(at.clone()).or_default();
+                    served.reached.extend(d.reached);
+                    served.end = served.end.or(d.block_end);
+                    let samples = [d.before_sample, d.before_nested_sample, d.after_sample];
+                    served.others.extend(samples.into_iter().flatten());
+                    self.directives.entry(at).or_default().insert(d.nominated);
                 }
             }
             if let Some(row) = blob.row(FACT_KIND_MEMBERS) {
@@ -124,6 +144,17 @@ impl Survey {
         members
             .flat_map(|m| [m.key, local_unit_key(&m.key, path)])
             .filter(|key| movers.contains(key))
+    }
+
+    /// The movers among these units. One that is local to its file moves
+    /// under a key of its own.
+    pub fn moved(&self, units: &BTreeSet<Digest>, movers: &BTreeSet<Digest>) -> BTreeSet<Digest> {
+        let members =
+            self.members.iter().flat_map(|(path, all)| all.iter().map(move |m| (path, m)));
+        let local = members
+            .filter(|(_, m)| units.contains(&m.key))
+            .map(|(path, m)| local_unit_key(&m.key, path));
+        units.iter().copied().chain(local).filter(|key| movers.contains(key)).collect()
     }
 
     /// The units that a finding of a reader names or lies in. A finding that
@@ -498,6 +529,32 @@ impl<'a> Index<'a> {
         found.into_values().next().unwrap_or_default()
     }
 
+    /// The place of each error and of both sides of each finding.
+    fn places(
+        &self,
+        unit: Option<&crate::verify_diagnostics::UnitEvidence>,
+        findings: &[Finding],
+    ) -> Places {
+        let errors = unit.into_iter().flat_map(|unit| &unit.diagnostics).flat_map(|d| &d.sites);
+        let errors = errors.filter(|s| matches!(s.kind, Kind::Subject | Kind::Caret));
+        let errors = errors.map(|s| {
+            let known = Content { size: s.file.size, content: s.file.content };
+            (&s.file.path, known, u64::from(s.lo), true)
+        });
+        let marks = findings.iter().filter_map(|f| f.location.as_ref());
+        let marks = marks.flat_map(|at| [(&at.pre, false), (&at.post, true)]);
+        let marks = marks
+            .filter_map(|(mark, post)| mark.source.map(|s| (&mark.file, s.buffer, s.offset, post)));
+        let known = errors
+            .chain(marks)
+            .filter(|&(path, content, _, post)| self.content(path, post) == Some(content));
+        let places = known.map(|(path, _, offset, post)| {
+            let offset = if post { before(self.image, path, offset) } else { offset };
+            (path.clone(), offset)
+        });
+        places.collect()
+    }
+
     /// The sidecar's operands and invocation are post-image coordinates.
     /// A body delivery mapped to a call is not itself a write in the call.
     fn expansion(&self, d: &Diagnostic) -> Option<(&'static str, BTreeSet<Site>)> {
@@ -700,6 +757,9 @@ pub(super) struct Round {
     /// index in the evidence.
     pub diagnostic_sites: BTreeMap<(Digest, usize), BTreeSet<Site>>,
     pub finding_sites: BTreeMap<(Digest, usize), Site>,
+    /// Where the errors and findings of each reader lie, by file and offset
+    /// before the edits.
+    pub places: BTreeMap<Digest, Places>,
     pub unattributed: BTreeSet<Digest>,
     pub(super) no_verdict: BTreeSet<Digest>,
     unplaced: BTreeSet<&'static str>,
@@ -795,6 +855,7 @@ impl Round {
                 }
                 self.add(Some(id), "finding", target, finding_detail(f));
             }
+            self.places.insert(id, index.places(evidence.get(&id), findings));
             let near = evidence.get(&id).map(|unit| index.around(unit)).unwrap_or_default();
             self.around.extend(near.into_iter().map(|key| (key, "diagnostic")));
             for f in findings {

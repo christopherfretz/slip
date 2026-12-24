@@ -1094,7 +1094,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 fold: &fold_out,
                 retained: &retained,
                 heads: &heads,
-                refold: Some(&refold),
+                refold: Some((&refold, survey_shards)),
             };
             let mut result = match projection.run(
                 &basis,

@@ -301,8 +301,9 @@ pub(super) struct Basis<'a> {
     pub fold: &'a super::FoldOutput,
     pub retained: &'a RetainedSpellings,
     pub heads: &'a HeadObligations,
-    /// None where no unit can be asked to stay.
-    pub refold: Option<&'a Refold<'a>>,
+    /// The next plan, and the surveys that it is made from, one for each of
+    /// `tracks`. None where no unit can be asked to stay.
+    pub refold: Option<(&'a Refold<'a>, &'a crate::survey_key::KeyedShards<'a>)>,
 }
 
 impl Basis<'_> {
