@@ -164,7 +164,9 @@ fn check(mode: &str, flags: &[&str]) {
         .arg(root.join("patch"))
         .output()
         .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    // A run that lost a reader says so in its status.
+    let code = if mode == "control" || mode.starts_with("pending_") { 0 } else { 4 };
+    assert_eq!(output.status.code(), Some(code), "{}", String::from_utf8_lossy(&output.stderr));
     let result = json::parse(&fs::read(root.join("summary")).unwrap()).unwrap();
     let patch = fs::read_to_string(root.join("patch")).unwrap();
     let rounds = result.get("rounds").unwrap().as_array().unwrap();

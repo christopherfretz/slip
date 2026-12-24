@@ -872,7 +872,7 @@ fn wp758_only_a_panic_is_a_panicked_failure() {
     let f = Fixture::new("typed-failure");
     f.write("main.cpp", "int x = ;\n");
     let o = f.observer(".", &["c++", "main.cpp"]);
-    let parse = |o: &Observer, f: fn(&Unit<'_>) -> usize| {
+    let parse = |o: &Observer, f: fn(&Unit<'_>) -> u32| {
         parse_observer_typed(o, Phase::Map, 3, ParseOptions::default(), f, None)
     };
     let panicked = parse(&o, |_| panic!("boom")).unwrap_err();
