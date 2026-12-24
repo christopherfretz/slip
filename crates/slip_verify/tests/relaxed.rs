@@ -1625,8 +1625,13 @@ fn wp782_a_class_and_its_assertions_are_accepted_together_or_not_at_all() {
         side[0] = group(GroupClass::Declared, b"/a.h", units);
     };
     type Break<'a> = (&'a str, &'a dyn Fn(&mut Listed), Vec<(FindingKind, Digest)>);
-    let rows: [Break<'_>; 14] = [
+    let rows: [Break<'_>; 15] = [
         ("open world", &|l| l.closed_world = false, refused()),
+        (
+            "no site of the assertion differs",
+            &|l| l.relaxed[1][1].sites = l.relaxed[0][1].sites.clone(),
+            refused(),
+        ),
         ("another relaxed digest", &|l| l.relaxed[1][1].relaxed = d(0x77), refused()),
         ("the class has another", &|l| l.relaxed[1][0].relaxed = d(0x77), refused()),
         (

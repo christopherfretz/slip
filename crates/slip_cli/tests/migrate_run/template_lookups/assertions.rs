@@ -118,7 +118,8 @@ fn refuses(program: &Program, name: &str, standard: &str, options: &[&str], valu
     let ran = program.ran_in(name, standard, options);
     let at = format!("{name} {standard} {options:?}");
     assert!(ran.patch.is_empty(), "{at}: {}", ran.patch);
-    assert_eq!(ran.stop(), "base_verified", "{at}");
+    let stop = if options.starts_with(ENGINE) { "rejected" } else { "base_verified" };
+    assert_eq!(ran.stop(), stop, "{at}");
     assert_eq!(ran.before, vec![value; ran.before.len()], "{at}");
 }
 
