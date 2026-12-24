@@ -36,6 +36,8 @@ use super::holder::{
 };
 use super::{FileCache, FriendTies, NsCache, is_synthetic_or_invalid, unit_key_why};
 
+pub(super) mod unresolved;
+
 /// Maximum macro-argument unwrapping steps (mirrors `slip_kiln::sites::MAX_STEPS`).
 const MAX_MACRO_STEPS: usize = 1 << 16;
 

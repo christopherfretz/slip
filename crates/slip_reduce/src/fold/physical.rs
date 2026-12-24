@@ -7,7 +7,8 @@ use crate::ladder::Range;
 use slip_model::Digest;
 use slip_model::designator::Designator;
 use slip_model::edits::TokenRange;
-use slip_model::migrate::{BarrierKind, HoldClass, HoldRow, ReadingFact};
+use slip_model::migrate::unresolved::UnresolvedAdl;
+use slip_model::migrate::{BarrierKind, HoldClass, HoldRoute, HoldRow, ReadingFact, RouteKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 type ByExtent<T> = BTreeMap<Vec<u8>, BTreeMap<(u64, u64), T>>;
@@ -47,6 +48,9 @@ pub struct Physical {
     pub root_closes: BTreeMap<Vec<u8>, BTreeMap<u64, (u64, u64)>>,
     pub names: BTreeMap<Digest, (Vec<Vec<u8>>, Designator)>,
     pub lookups: BTreeMap<Vec<u8>, BTreeMap<u64, Vec<HoldRow>>>,
+    /// Lookups without a chosen function, by the place of what they find. No
+    /// rule of the plan reads them: only [`Physical::apart`] does.
+    unresolved: Vec<(Vec<u8>, HoldRow)>,
 }
 
 /// One member extent, regardless of observer count or template expansion
@@ -321,6 +325,14 @@ impl Physical {
             .filter(move |row| !row_is_alive(row, stays))
     }
 
+    pub(super) fn record_unresolved(&mut self, rows: BTreeSet<(Vec<u8>, UnresolvedAdl)>) {
+        self.unresolved.extend(rows.into_iter().map(|(file, r)| {
+            let kind = RouteKind::AdlNs { bringers: r.bringers.into_iter().collect() };
+            let routes = vec![HoldRoute { found: r.found, kind }];
+            (file, HoldRow { class: HoldClass::HDep, site: r.site, holder: None, routes })
+        }));
+    }
+
     /// Every recorded lookup that a plan breaks, with its file and position:
     /// what it finds and what brings it there are on different sides.
     pub fn apart<'a>(
@@ -330,7 +342,8 @@ impl Physical {
         let rows = self.lookups.iter().flat_map(|(path, at)| {
             at.iter().flat_map(move |(&site, rows)| rows.iter().map(move |r| (&**path, site, r)))
         });
-        rows.filter(move |(_, _, row)| !row_is_alive(row, stays))
+        let unresolved = self.unresolved.iter().map(|(path, row)| (&**path, row.site, row));
+        rows.chain(unresolved).filter(move |(_, _, row)| !row_is_alive(row, stays))
     }
 
     /// The units that have to stay for a broken lookup to hold again: the

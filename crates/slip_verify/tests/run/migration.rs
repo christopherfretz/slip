@@ -897,6 +897,7 @@ fn wp465_ladder_findings_retain_direct_keys_and_both_locations_only_on_request()
 
     let at = |column| Site {
         source: None,
+        refs: vec![],
         file: FILE.to_vec(),
         line: 1,
         column,

@@ -79,7 +79,7 @@ pub struct Site {
     pub source: Option<SourcePoint>,
     /// The entities that only this image's units of the key refer to, carried
     /// like `source`. Read for the image after the edits.
-    pub refs: Vec<crate::Digest>,
+    pub refs: Vec<Digest>,
     /// Subject path; empty if unknown.
     pub file: Vec<u8>,
     /// 1-based; 0 with `column` 0 if the node has no location.
