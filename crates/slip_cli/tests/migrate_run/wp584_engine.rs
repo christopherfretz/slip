@@ -4,9 +4,10 @@
 use super::built::{gcc, judged_texts, with_linker};
 use super::wp438_judge::{run_configured, run_with_standard};
 use super::wp463_ladders::{report, rows};
-use super::wp571_split::{LADDERS, Run, migrate_at};
+use super::wp571_split::{LADDERS, Run, migrate_at, migrate_within};
 use super::wp584_compilers::code_at;
 use super::wp584_operators::write_image;
+use super::wp636_stays::{Then, causes, first_answer, first_search, parts, stays};
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control"];
@@ -205,6 +206,12 @@ fn wp584_a_merge_with_a_function_that_stays_is_held_back_by_the_gate() {
         let run = migrate(tag, main, &extra, "", mode);
         assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
         if mode == JUDGED {
+            // `hook` stays, and nothing is left to write.
+            assert_eq!(run.stop(), "base_verified", "{:?}", run.summary);
+            let hook = (vec!["legacy::hook(int)"], "ownership_merge", vec![]);
+            assert_eq!(stays(&run.summary), [hook]);
+            let run = migrate_within(1, "wp584-merge-first", main, &extra, "", mode, None);
+            assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
             let c = control(&run.summary);
             assert_eq!((run.stop(), get_u64(c, "judgments")), ("gate_rejected", Some(1)));
             assert!(rejected(&run.summary).is_empty(), "{c:?}");
@@ -336,19 +343,31 @@ int main() {{ return legacy::f() * 10 + a() + b() + c(); }}
 /// No image is published, and the control has no step left. The rejected
 /// readers are returned.
 fn ends_rejected(tag: &str, main: &str, extra: &[(&str, &str)], policy: &str) -> Rejected {
+    let (_, summary) = no_image("40", tag, main, extra, policy);
+    let c = control(&summary);
+    assert_eq!(get_str(c, "stop"), Some("rejected"), "{tag}: {c:?}");
+    assert_eq!(get_str(c, "forward_stop"), Some("nothing_to_propose"), "{tag}");
+    assert_eq!(get_u64(&summary, "pins_added"), Some(0), "{tag}");
+    rejected(&summary)
+}
+
+/// Runs the control, which publishes nothing.
+fn no_image(
+    rounds: &str,
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+) -> (case_scratch::Scratch, Value) {
     let root = test_root(tag);
     let generated = root.join("src/gen.inc");
     let rebuilt = ["--judged-control", "--rebuilt", generated.to_str().unwrap()];
     let has = extra.iter().any(|(path, _)| *path == "gen.inc");
     let options = if has { &rebuilt[..] } else { JUDGED };
-    let summary = run_with_standard(&root, "", main, policy, extra, options, "c++23");
-    let c = control(&summary);
-    assert_eq!(get_str(c, "stop"), Some("rejected"), "{tag}: {c:?}");
-    assert_eq!(get_str(c, "forward_stop"), Some("nothing_to_propose"), "{tag}");
-    assert_eq!(get_u64(&summary, "pins_added"), Some(0), "{tag}");
+    let summary = run_with_standard(&root, rounds, main, policy, extra, options, "c++23");
     assert_eq!(summary.get("overlay"), Some(&Value::Null), "{tag}");
     assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), "", "{tag}");
-    rejected(&summary)
+    (root, summary)
 }
 
 /// The macro's parameter is the new namespace's name, so its body cannot
@@ -438,7 +457,9 @@ using namespace acme;
     assert_eq!(main_files(&left), ["m.cpp"], "{left:?}");
 }
 
-/// The control neither splits an opening nor adds an anchor for a directive.
+/// The control has no step that splits an opening or adds an anchor for a
+/// directive. In the first program the struct stays, and only then its opening
+/// is split.
 #[test]
 fn wp584_a_program_that_needs_a_repair_ends_rejected() {
     // The struct cannot take the name of the alias, and the function beside
@@ -452,8 +473,14 @@ int main() { return legacy::other(); }
         let site = vec![(file.to_owned(), lo)];
         vec![("diagnostic".to_owned(), site)]
     };
-    let left = ends_rejected("wp584-wrap", wrap, &[], "");
-    assert_eq!(left, [("m.cpp".to_owned(), row("m.cpp", lo))]);
+    let run = |rounds, mark: &str| {
+        migrate_within(rounds, &format!("wp584-wrap-{mark}"), wrap, &[], "", JUDGED, None)
+    };
+    let then = Then { stop: "refusal_free", stays: &["diagnostic: legacy::S"], value: 0 };
+    let run = first_answer("c++23", &then, parts, run);
+    assert_eq!(get_u64(&run.summary, "pins_added"), Some(0));
+    assert!(run.patch.is_empty(), "{}", run.patch);
+    assert_eq!(rejected(&run.summary), [("m.cpp".to_owned(), row("m.cpp", lo))]);
 
     // The directive of the shared header may keep `legacy`, which two of its
     // readers do not know any more, or name `acme`, which makes the call in
@@ -476,7 +503,49 @@ int x(){return 1;}
 namespace legacy { int spare(){return 4;} }
 ";
     let lo = shared.rfind("legacy").unwrap() as u64;
-    let left = ends_rejected("wp584-anchor", main, &extra, "");
+    // What m.cpp itself declares stays, which does not help: `moving` is in the
+    // header.
+    let (root, all) = no_image("40", "wp584-anchor", main, &extra, "");
+    assert_eq!(get_str(&all, "stop_reason"), Some("rejected"));
+    let stays = ["diagnostic: expected namespace name: all of m.cpp: legacy::spare()"];
+    assert_eq!(causes(&root, &all), stays);
+    let rounds = first_search(&all).to_string();
+    let (_, summary) = no_image(&rounds, "wp584-anchor-first", main, &extra, "");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("budget_exhausted"));
+    assert_eq!(get_u64(&summary, "pins_added"), Some(0));
+    let left = rejected(&summary);
     let expected = ["b.cpp", "m.cpp"].map(|main| (main.to_owned(), row("shared.h", lo)));
     assert_eq!(left, expected);
+}
+
+/// The plan moves `make(int)`, and the image keeps it, because a macro writes
+/// a using-declaration that names its type. The set that `legacy::make(t)`
+/// may name is read again for that image, so the call is refuted too. No pin
+/// and no withdrawal takes part.
+#[test]
+fn wp584_a_call_of_a_definition_that_stays_is_read_again() {
+    let main = "#define UE(x) using FE::x;
+namespace legacy {
+inline auto make(int = 0) { enum E { a = 7 }; return a; }
+inline int make(const char *) { return 50; }
+using FE = decltype(make());
+}
+namespace legacy { UE(a) }
+template <class T> auto u(T t) { return legacy::make(t); }
+namespace legacy { inline int g() { return a; } }
+int main() { return legacy::g() + u(0) - 7; }
+";
+    let policy = "stay legacy::FE\nstay legacy::a\nstay legacy::g\n";
+    let stays =
+        &["split: legacy::make(int)", "finding: Changed: all of m.cpp: legacy::make(const char *)"];
+    let then = Then { stop: "base_verified", stays, value: 7 };
+    let run = first_answer("c++23", &then, parts, |rounds, mark| {
+        let tag = format!("wp584-read-again-{mark}");
+        migrate_within(rounds, &tag, main, &[], policy, JUDGED, None)
+    });
+    assert!(run.patch.is_empty(), "{}", run.patch);
+    let [(_, rows)] = &rejected(&run.summary)[..] else { panic!("{:?}", run.summary) };
+    let call = main.find("legacy::make(t)").unwrap() as u64;
+    let binding: Vec<_> = rows.iter().filter(|(reason, _)| reason == "binding").collect();
+    assert_eq!(binding, [&("binding".to_owned(), vec![("m.cpp".to_owned(), call)])], "{rows:?}");
 }

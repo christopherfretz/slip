@@ -11,10 +11,11 @@ use slip_exec::store::Store;
 
 use slip_model::json::Value;
 use slip_model::migrate::{
-    FACT_KIND_MEMBERS, FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit, MembersFact, RootEntitiesFact,
+    FACT_KIND_MEMBERS, FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit, MembersFact,
+    RootEntitiesFact, local_unit_key,
 };
 use slip_model::overlay::{Content, Overlay};
-use slip_model::verdict::{Finding, Site as Mark};
+use slip_model::verdict::{Finding, FindingKind, Site as Mark};
 use slip_model::{Digest, Shard};
 use slip_reduce::ladder::{Ladders, Site};
 
@@ -95,6 +96,60 @@ impl Survey {
         Ok(())
     }
 
+    /// The smallest moving declarations of `path` around an offset before
+    /// the edits. A unit that is local to the file moves under a key of its own.
+    pub fn enclosing(
+        &self,
+        path: &[u8],
+        offset: u64,
+        movers: &BTreeSet<Digest>,
+    ) -> BTreeSet<Digest> {
+        let around = |m: &&MemberUnit| (m.lo..m.hi).contains(&offset);
+        let members = || self.members.get(path).into_iter().flatten().filter(around);
+        let least = members().map(|m| m.hi - m.lo).min();
+        members()
+            .filter(|m| Some(m.hi - m.lo) == least)
+            .flat_map(|m| [m.key, local_unit_key(&m.key, path)])
+            .filter(|key| movers.contains(key))
+            .collect()
+    }
+
+    /// The moving declarations of a file.
+    pub fn moving<'a>(
+        &'a self,
+        path: &'a [u8],
+        movers: &'a BTreeSet<Digest>,
+    ) -> impl Iterator<Item = Digest> + 'a {
+        let members = self.members.get(path).into_iter().flatten();
+        members
+            .flat_map(|m| [m.key, local_unit_key(&m.key, path)])
+            .filter(|key| movers.contains(key))
+    }
+
+    /// The units that a finding of a reader names or lies in. A finding that
+    /// one image cannot decide names none: no choice of ours caused it.
+    pub fn finding_units(
+        &self,
+        f: &Finding,
+        image: &Overlay,
+        movers: &BTreeSet<Digest>,
+    ) -> BTreeSet<Digest> {
+        if matches!(f.kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate) {
+            return BTreeSet::new();
+        }
+        if let Some(unit) = f.key.and_then(|k| self.unit(k)).filter(|k| movers.contains(k)) {
+            return BTreeSet::from([unit]);
+        }
+        let Some(at) = &f.location else { return BTreeSet::new() };
+        let marks = [(&at.post, true), (&at.pre, false)].into_iter();
+        let marks = marks.filter_map(|(mark, post)| Some((&mark.file, mark.source?.offset, post)));
+        let units = marks.map(|(path, offset, post)| {
+            let offset = if post { before(image, path, offset) } else { offset };
+            self.enclosing(path, offset, movers)
+        });
+        units.flatten().collect()
+    }
+
     #[cfg(test)]
     pub(super) fn with_units(pairs: &[(Digest, Digest)]) -> Self {
         let mut survey = Self::default();
@@ -107,6 +162,19 @@ impl Survey {
     pub fn unit(&self, key: Digest) -> Option<Digest> {
         let Some(units) = self.units.get(&key) else { return Some(key) };
         (units.len() == 1).then(|| *units.first().unwrap())
+    }
+}
+
+/// The offset before the edits of one in the image. All of a written span is
+/// at its start.
+fn before(image: &Overlay, path: &[u8], offset: u64) -> u64 {
+    let Some(i) = image.find(path) else { return offset };
+    let spans = &image.files[i].spans;
+    let i = spans.partition_point(|span| span.post_hi <= offset);
+    match spans.get(i) {
+        Some(span) if span.post_lo <= offset => span.pre_lo,
+        _ if i > 0 => spans[i - 1].pre_hi + (offset - spans[i - 1].post_hi),
+        _ => offset,
     }
 }
 
@@ -406,6 +474,30 @@ impl<'a> Index<'a> {
         found.resolve()
     }
 
+    /// The units around the earliest error of a reader that has any. An error
+    /// can cause the ones after it, so they name nothing.
+    fn around(&self, unit: &crate::verify_diagnostics::UnitEvidence) -> BTreeSet<Digest> {
+        let mut found = BTreeMap::new();
+        for d in &unit.diagnostics {
+            let kinds = [&[Kind::Subject, Kind::Caret][..], &[Kind::Frame], &[Kind::Expansion]];
+            let hit = kinds.into_iter().find_map(|kinds| {
+                let mut sites = d.sites.iter().filter(|s| kinds.contains(&s.kind));
+                sites.find_map(|s| {
+                    let path = &s.file.path;
+                    let known = Some(Content { size: s.file.size, content: s.file.content });
+                    if self.content(path, true) != known {
+                        return None;
+                    }
+                    let offset = before(self.image, path, s.lo.into());
+                    let units = self.survey.enclosing(path, offset, self.movers);
+                    (!units.is_empty()).then_some(((path, offset), units))
+                })
+            });
+            found.extend(hit);
+        }
+        found.into_values().next().unwrap_or_default()
+    }
+
     /// The sidecar's operands and invocation are post-image coordinates.
     /// A body delivery mapped to a call is not itself a write in the call.
     fn expansion(&self, d: &Diagnostic) -> Option<(&'static str, BTreeSet<Site>)> {
@@ -599,6 +691,9 @@ pub(super) struct Round {
     pub splits: BTreeMap<Site, BTreeSet<directives::Split>>,
     pub failures: BTreeMap<Site, &'static str>,
     pub units: BTreeMap<Digest, &'static str>,
+    /// The moving declarations around what no row could attribute to a unit.
+    /// Only the judged control reads them, and only if `units` names none.
+    pub around: BTreeMap<Digest, &'static str>,
     pub tags: BTreeMap<(Digest, usize), BTreeSet<(Digest, Site)>>,
     unit_tags: BTreeMap<Digest, BTreeSet<Site>>,
     /// The sites of each reader's diagnostics and findings, by their
@@ -699,6 +794,12 @@ impl Round {
                     self.finding_sites.insert((id, i), at.clone());
                 }
                 self.add(Some(id), "finding", target, finding_detail(f));
+            }
+            let near = evidence.get(&id).map(|unit| index.around(unit)).unwrap_or_default();
+            self.around.extend(near.into_iter().map(|key| (key, "diagnostic")));
+            for f in findings {
+                let near = survey.finding_units(f, image, movers);
+                self.around.extend(near.into_iter().map(|key| (key, "finding")));
             }
             if self.rows.len() == before {
                 self.add(Some(id), "rejected_reader", Target::Unattributed, Value::Null);
@@ -858,6 +959,18 @@ mod tests {
 
     fn content(bytes: &[u8]) -> Content {
         Content { size: bytes.len() as u64, content: content_digest(bytes) }
+    }
+
+    /// Each offset of the image `+aaa b cc d` in the text `a b c d`.
+    #[test]
+    fn wp636_an_offset_in_the_image_has_its_offset_before_the_edits() {
+        let (_, image, ..) = fixture();
+        for (post, pre) in
+            [(0, 0), (1, 0), (3, 0), (4, 1), (5, 2), (6, 3), (7, 4), (8, 4), (9, 5), (13, 9)]
+        {
+            assert_eq!(before(&image, PATH, post), pre, "{post}");
+        }
+        assert_eq!(before(&image, b"/src/other.h", 7), 7);
     }
 
     fn fixture() -> (Survey, Overlay, Ladders, BTreeSet<Digest>) {

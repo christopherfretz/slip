@@ -55,6 +55,21 @@ pub(super) fn migrate_at(
     run
 }
 
+/// [`migrate_at`] C++23 with `judge_rounds` judgments.
+pub(super) fn migrate_within(
+    judge_rounds: u64,
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    options: &[&str],
+    define: Option<&str>,
+) -> Run {
+    let define = define.map(|text| format!("-D{text}"));
+    let flags: Vec<_> = ["-std=c++23"].into_iter().chain(define.as_deref()).collect();
+    migrate_limited(&judge_rounds.to_string(), &flags, tag, main, extra, policy, options)
+}
+
 /// As [`migrate_at`], returning what each program returned and wrote.
 pub(super) fn migrate_values(
     standard: &str,
@@ -67,7 +82,7 @@ pub(super) fn migrate_values(
 ) -> (Run, [(i32, String); 2]) {
     let flags = [Some(format!("-std={standard}")), define.map(|text| format!("-D{text}"))];
     let flags: Vec<_> = flags.iter().flatten().map(String::as_str).collect();
-    values_with(&flags, tag, main, extra, policy, (options, 0))
+    values_with("5", &flags, tag, main, extra, policy, (options, 0))
 }
 
 /// As [`migrate_at`], with `flags` as those of every unit.
@@ -79,7 +94,19 @@ pub(super) fn migrate_flags(
     policy: &str,
     options: &[&str],
 ) -> Run {
-    migrate_expecting(flags, tag, main, extra, policy, (options, 0))
+    migrate_limited("5", flags, tag, main, extra, policy, options)
+}
+
+pub(super) fn migrate_limited(
+    judge_rounds: &str,
+    flags: &[&str],
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    options: &[&str],
+) -> Run {
+    limited_expecting(judge_rounds, flags, tag, main, extra, policy, (options, 0))
 }
 
 /// As [`migrate_flags`], for a run that ends with exit code `exit`.
@@ -89,14 +116,28 @@ pub(super) fn migrate_expecting(
     main: &str,
     extra: &[(&str, &str)],
     policy: &str,
-    (options, exit): (&[&str], i32),
+    options: (&[&str], i32),
 ) -> Run {
-    let (run, [before, after]) = values_with(flags, tag, main, extra, policy, (options, exit));
+    limited_expecting("5", flags, tag, main, extra, policy, options)
+}
+
+fn limited_expecting(
+    judge_rounds: &str,
+    flags: &[&str],
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    options: (&[&str], i32),
+) -> Run {
+    let (run, [before, after]) =
+        values_with(judge_rounds, flags, tag, main, extra, policy, options);
     assert_eq!(before.0, after.0, "{tag}: {}", run.patch);
     run
 }
 
 fn values_with(
+    judge_rounds: &str,
     flags: &[&str],
     tag: &str,
     main: &str,
@@ -108,7 +149,7 @@ fn values_with(
     let declared = root.join("declared.decl");
     let options: Vec<_> =
         options.iter().copied().chain(["--declared", declared.to_str().unwrap()]).collect();
-    let summary = run_expecting(&root, "5", main, policy, extra, (&options, exit), |db| {
+    let summary = run_expecting(&root, judge_rounds, main, policy, extra, (&options, exit), |db| {
         let raw = fs::read_to_string(db).unwrap();
         let with = format!("\"{}\"", flags.join("\", \""));
         fs::write(db, raw.replace("\"-std=c++20\"", &with)).unwrap();

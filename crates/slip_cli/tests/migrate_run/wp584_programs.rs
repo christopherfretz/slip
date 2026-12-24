@@ -1,11 +1,13 @@
 //! WP-584. Programs whose wrong images build, or fail only at the link. The
 //! judged control publishes an image that keeps the program's value, or none.
 use super::wp463_ladders::{report, rows};
+use super::wp571_split::{Run, migrate_within};
 use super::wp584_control::migrate;
+use super::wp636_stays::{Then, causes, first_answer, parts, same_value};
 use super::*;
 
-/// How the run ends. `migrate` links and runs the program before the run and
-/// from the published image, and both must return the same value.
+/// How the first search ends. `migrate` links and runs the program before the
+/// run and from the published image, and both must return the same value.
 enum End {
     Published,
     /// Nothing is published, and only verify's answer stands in the way.
@@ -20,34 +22,50 @@ struct Case {
     main: &'static str,
     extra: &'static [(&'static str, &'static str)],
     policy: &'static str,
-    end: End,
+    first: End,
+    /// What stays after that, and how the run ends then (WP-636).
+    then: Then<'static>,
 }
 
 fn check(family: &str, cases: &[Case]) {
-    for Case { name, main, extra, policy, end } in cases {
-        let tag = format!("wp584-{family}-{name}");
-        let run = migrate(&tag, main, extra, policy, &["--judged-control"], None);
-        let c = report(&run.summary).get("judged_control").unwrap();
-        assert_eq!(get_u64(&run.summary, "pins_added"), Some(0), "{tag}");
-        assert!(rows(&run.summary, "frozen_observers").is_empty(), "{tag}");
-        let alone = !rows(c, "stopped_by_verify_alone").is_empty();
-        if let Published = end {
-            assert_eq!(run.stop(), "refusal_free", "{tag}: {c:?}");
-            assert!(!run.patch.is_empty() && !alone, "{tag}: {c:?}");
+    for Case { name, main, extra, policy, first, then } in cases {
+        let run = |rounds, mark: &str| {
+            let tag = format!("wp584-{family}-{name}-{mark}");
+            migrate_within(rounds, &tag, main, extra, policy, &["--judged-control"], None)
+        };
+        let tag = format!("{family}-{name}");
+        if !then.stays.is_empty() {
+            let run = first_answer("c++23", then, parts, run);
+            ends(&tag, &run, "budget_exhausted", first);
             continue;
         }
-        assert_eq!(run.stop(), "rejected", "{tag}: {c:?}");
-        assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
-        let readers = rows(c.get("unpublished").unwrap(), "readers");
-        let reasons: Vec<_> = readers
-            .iter()
-            .flat_map(|reader| rows(reader, "rows"))
-            .map(|row| get_str(row, "reason").unwrap())
-            .collect();
-        let expected = if let Row(reason) = end { reason } else { "unverified" };
-        assert!(reasons.contains(&expected), "{tag}: {reasons:?}");
-        assert_eq!(alone, matches!(end, Unverified), "{tag}: {reasons:?}");
+        let run = run(5, "only");
+        assert!(causes(&run.root, &run.summary).is_empty(), "{tag}: {:?}", run.summary);
+        same_value("c++23", &run.root, &run.summary, then.value);
+        ends(&tag, &run, then.stop, first);
     }
+}
+
+fn ends(tag: &str, run: &Run, stop: &str, end: &End) {
+    let c = report(&run.summary).get("judged_control").unwrap();
+    assert!(rows(&run.summary, "frozen_observers").is_empty(), "{tag}");
+    let alone = !rows(c, "stopped_by_verify_alone").is_empty();
+    if let Published = end {
+        assert_eq!(run.stop(), "refusal_free", "{tag}: {c:?}");
+        assert!(!run.patch.is_empty() && !alone, "{tag}: {c:?}");
+        return;
+    }
+    assert_eq!(run.stop(), stop, "{tag}: {c:?}");
+    assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
+    let readers = rows(c.get("unpublished").unwrap(), "readers");
+    let reasons: Vec<_> = readers
+        .iter()
+        .flat_map(|reader| rows(reader, "rows"))
+        .map(|row| get_str(row, "reason").unwrap())
+        .collect();
+    let expected = if let Row(reason) = end { reason } else { "unverified" };
+    assert!(reasons.contains(&expected), "{tag}: {reasons:?}");
+    assert_eq!(alone, matches!(end, Unverified), "{tag}: {reasons:?}");
 }
 
 const LOOKUP: &[Case] = &[
@@ -60,7 +78,12 @@ int main() { return legacy::call(legacy::A{}); }",
         extra: &[],
         policy: "stay legacy::call
 stay legacy::f(legacy::A)",
-        end: Row("finding"),
+        first: Row("finding"),
+        then: Then {
+            stop: "base_verified",
+            stays: &["finding: Changed: all of m.cpp: legacy::A; legacy::f(void *)"],
+            value: 9,
+        },
     },
     Case {
         name: "requires-equal-answers",
@@ -71,7 +94,12 @@ int main() { return legacy::call(legacy::A{}); }",
         extra: &[],
         policy: "stay legacy::call
 stay legacy::f(legacy::A)",
-        end: Row("finding"),
+        first: Row("finding"),
+        then: Then {
+            stop: "base_verified",
+            stays: &["finding: Changed: all of m.cpp: legacy::A; legacy::f(void *)"],
+            value: 9,
+        },
     },
     Case {
         name: "requires-type-stays",
@@ -82,7 +110,12 @@ int main() { return legacy::call(legacy::A{}); }",
         extra: &[],
         policy: "stay legacy::call
 stay legacy::A",
-        end: Row("finding"),
+        first: Row("finding"),
+        then: Then {
+            stop: "base_verified",
+            stays: &["finding: Changed: all of m.cpp: legacy::f(legacy::A); legacy::f(void *)"],
+            value: 9,
+        },
     },
     Case {
         name: "requires-overload-stays",
@@ -92,7 +125,15 @@ namespace legacy { inline int f(A) { return 1; } }
 int main() { return legacy::call(legacy::A{}); }",
         extra: &[],
         policy: "stay legacy::f(legacy::A)",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "unverified: DerivedChanged: \
+                 all of m.cpp: legacy::A; legacy::call; legacy::f(void *)",
+            ],
+            value: 9,
+        },
     },
     Case {
         name: "requires-all-move",
@@ -102,7 +143,12 @@ namespace legacy { inline int f(A) { return 1; } }
 int main() { return legacy::call(legacy::A{}); }",
         extra: &[],
         policy: "",
-        end: Published,
+        first: Published,
+        then: Then {
+            stop: "refusal_free",
+            stays: &[],
+            value: 9,
+        },
     },
     Case {
         name: "requires-general-overload-stays",
@@ -113,7 +159,12 @@ int main() { return legacy::call(legacy::A{}); }",
         extra: &[],
         policy: "stay legacy::call
 stay legacy::f(void*)",
-        end: Published,
+        first: Published,
+        then: Then {
+            stop: "refusal_free",
+            stays: &[],
+            value: 9,
+        },
     },
     Case {
         name: "concept",
@@ -124,7 +175,12 @@ int main() { return legacy::call(legacy::A{}); }",
         extra: &[],
         policy: "stay legacy::call
 stay legacy::f(legacy::A)",
-        end: Row("finding"),
+        first: Row("finding"),
+        then: Then {
+            stop: "base_verified",
+            stays: &["finding: Changed: all of m.cpp: legacy::A; legacy::C; legacy::f(void *)"],
+            value: 9,
+        },
     },
     Case {
         name: "concept-stays",
@@ -136,7 +192,12 @@ int main() { return legacy::call(legacy::A{}); }",
         policy: "stay legacy::call
 stay legacy::f(legacy::A)
 stay legacy::C",
-        end: Row("finding"),
+        first: Row("finding"),
+        then: Then {
+            stop: "base_verified",
+            stays: &["finding: Changed: all of m.cpp: legacy::A; legacy::f(void *)"],
+            value: 9,
+        },
     },
     Case {
         name: "return-type",
@@ -148,7 +209,12 @@ int main() { return legacy::call(legacy::A{}); }",
         policy: "stay legacy::call
 stay legacy::f(legacy::A)
 stay legacy::call_",
-        end: Row("finding"),
+        first: Row("finding"),
+        then: Then {
+            stop: "base_verified",
+            stays: &["finding: Changed: all of m.cpp: legacy::A; legacy::f(void *)"],
+            value: 9,
+        },
     },
     Case {
         name: "noexcept",
@@ -159,7 +225,12 @@ int main() { return legacy::call(legacy::A{}); }",
         extra: &[],
         policy: "stay legacy::call
 stay legacy::f(legacy::A)",
-        end: Row("finding"),
+        first: Row("finding"),
+        then: Then {
+            stop: "base_verified",
+            stays: &["finding: Changed: all of m.cpp: legacy::A; legacy::f(...)"],
+            value: 9,
+        },
     },
     Case {
         name: "noexcept-type-stays",
@@ -170,7 +241,15 @@ int main() { return legacy::call(legacy::A{}); }",
         extra: &[],
         policy: "stay legacy::call
 stay legacy::A",
-        end: Row("diagnostic"),
+        first: Row("diagnostic"),
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "diagnostic: use of undeclared identifier 'f': \
+                 all of m.cpp: legacy::f(...); legacy::f(legacy::A)",
+            ],
+            value: 9,
+        },
     },
     Case {
         name: "sizeof",
@@ -181,7 +260,15 @@ int main() { return legacy::call(legacy::A{}); }",
         extra: &[],
         policy: "stay legacy::call
 stay legacy::A",
-        end: Row("diagnostic"),
+        first: Row("diagnostic"),
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "diagnostic: use of undeclared identifier 'f': \
+                 all of m.cpp: legacy::Big; legacy::f(...); legacy::f(legacy::A)",
+            ],
+            value: 9,
+        },
     },
     Case {
         name: "operator",
@@ -194,7 +281,12 @@ int main() { return legacy::call(legacy::A{}); }",
 stay legacy::A
 stay legacy::B
 stay legacy::operator+(legacy::B, int)",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &["unverified: DerivedChanged: all of m.cpp: legacy::operator+(legacy::A, int)"],
+            value: 9,
+        },
     },
     Case {
         name: "other-namespace",
@@ -204,7 +296,14 @@ namespace legacy { inline int swp(A&, A&) { return 9; } }
 int main() { return g::call(legacy::A{1}); }",
         extra: &[],
         policy: "stay legacy::A",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "unverified: DerivedChanged: all of m.cpp: legacy::swp(legacy::A &, legacy::A &)",
+            ],
+            value: 9,
+        },
     },
     Case {
         name: "other-namespace-overload-stays",
@@ -214,7 +313,12 @@ namespace legacy { inline int swp(A&, A&) { return 9; } }
 int main() { return g::call(legacy::A{1}); }",
         extra: &[],
         policy: "stay legacy::swp",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &["unverified: DerivedChanged: all of m.cpp: legacy::A"],
+            value: 9,
+        },
     },
     Case {
         name: "other-namespace-requires",
@@ -224,7 +328,14 @@ namespace legacy { inline int swp(A&, A&) { return 9; } }
 int main() { return g::call(legacy::A{1}); }",
         extra: &[],
         policy: "stay legacy::A",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "unverified: DerivedChanged: all of m.cpp: legacy::swp(legacy::A &, legacy::A &)",
+            ],
+            value: 9,
+        },
     },
     Case {
         name: "other-namespace-requires-overload-stays",
@@ -234,7 +345,12 @@ namespace legacy { inline int swp(A&, A&) { return 9; } }
 int main() { return g::call(legacy::A{1}); }",
         extra: &[],
         policy: "stay legacy::swp",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &["unverified: DerivedChanged: all of m.cpp: legacy::A"],
+            value: 9,
+        },
     },
     Case {
         name: "template-in-header",
@@ -247,7 +363,12 @@ namespace legacy { struct A { int n; }; }
 namespace g { template<class T> int call(T a) { if constexpr (requires { swp(a, a); }) return 9; else return 4; } }"), ("k.cpp", "namespace legacy { int z() { return 0; } }
 int k() { return legacy::z(); }")],
         policy: "stay legacy::swp",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "rejected",
+            stays: &[],
+            value: 9,
+        },
     },
     Case {
         name: "template-in-read-only-header",
@@ -257,7 +378,12 @@ int main() { return g::call(legacy::A{1}); }"#,
         extra: &[("dep/h.h", "#pragma once
 namespace g { template<class T> int call(T a) { if constexpr (requires { swp(a, a); }) return 9; else return 4; } }")],
         policy: "stay legacy::swp",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &["unverified: DerivedChanged: all of m.cpp: legacy::A"],
+            value: 9,
+        },
     },
     Case {
         name: "range-for",
@@ -266,7 +392,12 @@ namespace legacy { template<class T> int call(T t) { int s=0; for (int i : t) s+
 int main() { return legacy::call(legacy::A{}); }",
         extra: &[],
         policy: "stay legacy::call",
-        end: Published,
+        first: Published,
+        then: Then {
+            stop: "refusal_free",
+            stays: &[],
+            value: 4,
+        },
     },
 ];
 
@@ -295,7 +426,12 @@ namespace legacy { int unrelated() { return 0; } }"#,
 namespace acme { extern "C" int cf(int, int = 3); }"#,
         )],
         policy: "",
-        end: Row("finding"),
+        first: Row("finding"),
+        then: Then {
+            stop: "rejected",
+            stays: &["unverified: DerivedChanged: all of m.cpp: legacy::unrelated()"],
+            value: 4,
+        },
     },
     Case {
         name: "default-argument-noexcept",
@@ -313,7 +449,12 @@ namespace legacy { int unrelated() { return 0; } }"#,
 namespace acme { extern "C" int cf(int, int = 3) noexcept(true); }"#,
         )],
         policy: "",
-        end: Row("finding"),
+        first: Row("finding"),
+        then: Then {
+            stop: "rejected",
+            stays: &["unverified: DerivedChanged: all of m.cpp: legacy::unrelated()"],
+            value: 4,
+        },
     },
     Case {
         name: "default-argument-two-files",
@@ -339,7 +480,8 @@ namespace legacy { extern "C" int cf(int x, int y) { return x + y; } int z() { r
             ),
         ],
         policy: "",
-        end: Row("finding"),
+        first: Row("finding"),
+        then: Then { stop: "rejected", stays: &[], value: 4 },
     },
     Case {
         name: "overload-stays",
@@ -359,7 +501,14 @@ namespace legacy { int unrelated() { return 0; } }"#,
 namespace legacy { inline long h(long) { return 7; } }",
         )],
         policy: "",
-        end: Row("finding"),
+        first: Row("finding"),
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "finding: Changed: all of m.cpp: legacy::h; legacy::h(int); legacy::unrelated()",
+            ],
+            value: 8,
+        },
     },
     Case {
         name: "overload-stays-two-files",
@@ -382,7 +531,14 @@ namespace legacy { inline long h(long) { return 7; } }",
             ("k.cpp", "namespace legacy { int k() { return 0; } }"),
         ],
         policy: "",
-        end: Row("finding"),
+        first: Row("finding"),
+        then: Then {
+            stop: "refusal_free",
+            stays: &[
+                "finding: Changed: all of m.cpp: legacy::h; legacy::h(int); legacy::unrelated()",
+            ],
+            value: 8,
+        },
     },
     Case {
         name: "overload-stays-unqualified",
@@ -398,7 +554,16 @@ int main() { return legacy::go(); }"#,
 namespace legacy { inline long h(long) { return 7; } }",
         )],
         policy: "",
-        end: Row("finding"),
+        first: Row("finding"),
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "finding: legacy::go()",
+                "finding: Changed: \
+all of m.cpp: legacy::call; legacy::call(int (*)(int), int); legacy::h(int)",
+            ],
+            value: 8,
+        },
     },
     Case {
         name: "no-read-only-overload-used",
@@ -413,7 +578,8 @@ int main() { return pick(legacy::h) ; }"#,
 namespace legacy { inline long h(long) { return 7; } }",
         )],
         policy: "",
-        end: Published,
+        first: Published,
+        then: Then { stop: "refusal_free", stays: &[], value: 8 },
     },
 ];
 
@@ -437,7 +603,15 @@ int main() { return legacy::go() - 2 - g(); }",
 T(legacy)
 int g() { return legacy::f(); }")],
         policy: "",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "unverified: Indeterminate: \
+                 all of m.cpp: legacy::(anonymous namespace)::f(); legacy::go()",
+            ],
+            value: 0,
+        },
     },
     Case {
         name: "through-a-header",
@@ -453,7 +627,15 @@ int main() { return legacy::go() - 3 - g(); }"#,
 T(legacy)
 int g() { return legacy::f(); }"#)],
         policy: "",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "unverified: Indeterminate: \
+                 all of m.cpp: legacy::(anonymous namespace)::f(); legacy::go()",
+            ],
+            value: 0,
+        },
     },
     Case {
         name: "static-function",
@@ -467,7 +649,15 @@ int main() { return legacy::go() - 2 - g(); }",
 T(legacy)
 int g() { return legacy::f(); }")],
         policy: "",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "spelling: legacy::go()",
+                "unverified: Indeterminate: all of m.cpp: legacy::f()",
+            ],
+            value: 0,
+        },
     },
     Case {
         name: "function-template",
@@ -481,7 +671,15 @@ int main() { return legacy::go() - 2 - g(); }",
 T(legacy)
 int g() { return legacy::f(1); }")],
         policy: "",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "unverified: Indeterminate: \
+                 all of m.cpp: legacy::(anonymous namespace)::f; legacy::go()",
+            ],
+            value: 0,
+        },
     },
     Case {
         name: "variable",
@@ -495,7 +693,15 @@ int main() { return legacy::go() - 2 - g(); }",
 T(legacy)
 int g() { return legacy::v; }")],
         policy: "",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "unverified: Indeterminate: \
+                 all of m.cpp: legacy::(anonymous namespace)::v; legacy::go()",
+            ],
+            value: 0,
+        },
     },
     Case {
         name: "three-files",
@@ -510,7 +716,15 @@ T(legacy)
 int g() { return legacy::f(); }"), ("c.cpp", "namespace legacy { namespace { int f() { return 0; } } }
 int h() { return legacy::f(); }")],
         policy: "",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "refusal_free",
+            stays: &[
+                "unverified: Indeterminate: \
+                 all of m.cpp: legacy::(anonymous namespace)::f(); legacy::go()",
+            ],
+            value: 0,
+        },
     },
     Case {
         name: "class",
@@ -524,7 +738,15 @@ int main() { return legacy::go() - 2 - g(); }",
 T(legacy)
 int g() { return legacy::S{}.n; }")],
         policy: "",
-        end: Row("diagnostic"),
+        first: Row("diagnostic"),
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "diagnostic: legacy::go()",
+                "unverified: Indeterminate: all of m.cpp: legacy::(anonymous namespace)::S",
+            ],
+            value: 0,
+        },
     },
     Case {
         name: "no-other-file",
@@ -536,7 +758,15 @@ int g();
 int main() { return legacy::go() - 3 ; }",
         extra: &[],
         policy: "",
-        end: Row("split"),
+        first: Row("split"),
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "split: legacy::(anonymous namespace)::f()",
+                "diagnostic: legacy::go()",
+            ],
+            value: 0,
+        },
     },
     Case {
         name: "other-name",
@@ -550,7 +780,15 @@ int main() { return legacy::go() - 2 - g(); }",
 T(legacy)
 int g() { return legacy::f2(); }")],
         policy: "",
-        end: Row("split"),
+        first: Row("split"),
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "split: legacy::(anonymous namespace)::f()",
+                "diagnostic: legacy::go()",
+            ],
+            value: 0,
+        },
     },
     Case {
         name: "other-file-moves",
@@ -563,7 +801,15 @@ int main() { return legacy::go() - 2 - g(); }",
         extra: &[("b.cpp", "namespace legacy { namespace { int f() { return 1; } } }
 int g() { return legacy::f(); }")],
         policy: "",
-        end: Row("split"),
+        first: Row("split"),
+        then: Then {
+            stop: "refusal_free",
+            stays: &[
+                "split: legacy::(anonymous namespace)::f()",
+                "diagnostic: legacy::go()",
+            ],
+            value: 0,
+        },
     },
     Case {
         name: "policy-stayer",
@@ -576,7 +822,17 @@ int main() { return legacy::go() - 2 - g(); }",
         extra: &[("b.cpp", "namespace legacy { namespace { int f() { return 1; } } int keep() { return f(); } }
 int g() { return legacy::keep(); }")],
         policy: "stay legacy::keep",
-        end: Row("split"),
+        first: Row("split"),
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "split: legacy::(anonymous namespace)::f()",
+                "diagnostic: legacy::go()",
+                "diagnostic: use of undeclared identifier 'f': \
+                 all of b.cpp: legacy::(anonymous namespace)::f()",
+            ],
+            value: 0,
+        },
     },
 ];
 
@@ -598,7 +854,15 @@ BOTH(legacy)
 int main() { return legacy::look(legacy::N{3}) - 3; }",
         extra: &[],
         policy: "",
-        end: Row("split"),
+        first: Row("split"),
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "split: legacy::hv(legacy::N)",
+                "unverified: DerivedChanged: all of m.cpp: legacy::N; legacy::hv; legacy::look",
+            ],
+            value: 0,
+        },
     },
     Case {
         name: "two-files",
@@ -609,7 +873,15 @@ BOTH(legacy)
 int main() { return legacy::look(legacy::N{3}) - 3; }",
         extra: &[("k.cpp", "namespace legacy { int z() { return 0; } }")],
         policy: "",
-        end: Row("split"),
+        first: Row("split"),
+        then: Then {
+            stop: "refusal_free",
+            stays: &[
+                "split: legacy::hv(legacy::N)",
+                "unverified: DerivedChanged: all of m.cpp: legacy::N; legacy::hv; legacy::look",
+            ],
+            value: 0,
+        },
     },
     Case {
         name: "global-template",
@@ -622,7 +894,15 @@ BOTH(legacy)
 int main() { return look(legacy::N{3}) - 3; }",
         extra: &[],
         policy: "",
-        end: Row("split"),
+        first: Row("split"),
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "split: legacy::hv(legacy::N)",
+                "unverified: DerivedChanged: all of m.cpp: legacy::N",
+            ],
+            value: 0,
+        },
     },
     Case {
         name: "requires",
@@ -634,7 +914,15 @@ BOTH(legacy)
 int main() { return look(legacy::N{3}) - 3; }",
         extra: &[],
         policy: "",
-        end: Row("split"),
+        first: Row("split"),
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "split: legacy::hv(legacy::N)",
+                "unverified: DerivedChanged: all of m.cpp: legacy::N",
+            ],
+            value: 0,
+        },
     },
     Case {
         name: "function-pointer",
@@ -645,7 +933,12 @@ BOTH(legacy)
 int main() { return legacy::look(legacy::N{3}) - 3; }",
         extra: &[],
         policy: "",
-        end: Row("split"),
+        first: Row("split"),
+        then: Then {
+            stop: "refusal_free",
+            stays: &["split: legacy::hv(legacy::N)"],
+            value: 6,
+        },
     },
 ];
 
@@ -665,7 +958,14 @@ WRAP(namespace legacy { int hv(N a) { return a.n; } })
 int main() { return legacy::look(legacy::N{3}) - 3; }",
         extra: &[],
         policy: "",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "unverified: DerivedChanged: all of m.cpp: legacy::N; legacy::hv; legacy::look",
+            ],
+            value: 0,
+        },
     },
     Case {
         name: "global-template",
@@ -677,7 +977,12 @@ WRAP(namespace legacy { int hv(N a) { return a.n; } })
 int main() { return look(legacy::N{3})-3; }",
         extra: &[],
         policy: "",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &["unverified: DerivedChanged: all of m.cpp: legacy::N"],
+            value: 0,
+        },
     },
     Case {
         name: "operator",
@@ -690,7 +995,12 @@ WRAP(namespace legacy { int operator+(N a, N) { return a.n; } })
 int main() { return look(legacy::N{3})-3; }",
         extra: &[],
         policy: "",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &["unverified: DerivedChanged: all of m.cpp: legacy::N"],
+            value: 0,
+        },
     },
     Case {
         name: "requires",
@@ -701,7 +1011,12 @@ WRAP(namespace legacy { int hv(N a) { return a.n; } })
 int main() { return look(legacy::N{3})-3; }",
         extra: &[],
         policy: "",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &["unverified: DerivedChanged: all of m.cpp: legacy::N"],
+            value: 0,
+        },
     },
     Case {
         name: "base-class",
@@ -714,7 +1029,12 @@ WRAP(namespace legacy { int hv(N a) { return a.n; } })
 int main() { return look(x::D{{3}})-3; }",
         extra: &[],
         policy: "",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &["unverified: DerivedChanged: all of m.cpp: legacy::N"],
+            value: 0,
+        },
     },
     Case {
         name: "template-argument",
@@ -727,7 +1047,12 @@ WRAP(namespace legacy { int hv(Box<N> a) { return a.t.n; } })
 int main() { return look(Box<legacy::N>{{3}})-3; }",
         extra: &[],
         policy: "",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &["unverified: DerivedChanged: all of m.cpp: legacy::N"],
+            value: 0,
+        },
     },
     Case {
         name: "two-files",
@@ -742,7 +1067,12 @@ template<class T> int look(T t) { return hv(t); }
 namespace legacy { struct N { int n; }; int hv(N); }"), ("k.cpp", r#"#include "h.h"
 int k() { return look(legacy::N{0}); }"#)],
         policy: "",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "rejected",
+            stays: &[],
+            value: 0,
+        },
     },
     Case {
         name: "no-template",
@@ -753,7 +1083,12 @@ WRAP(namespace legacy { int hv(N a) { return a.n; } })
 int main() { return hv(legacy::N{3})-3; }",
         extra: &[],
         policy: "",
-        end: Row("finding"),
+        first: Row("finding"),
+        then: Then {
+            stop: "base_verified",
+            stays: &["finding: Changed: all of m.cpp: legacy::N"],
+            value: 0,
+        },
     },
     Case {
         name: "hidden-friend",
@@ -764,7 +1099,12 @@ namespace legacy { struct N { int n; friend int hv(N a) { return a.n; } }; }
 int main() { return look(legacy::N{3})-3; }",
         extra: &[],
         policy: "",
-        end: Published,
+        first: Published,
+        then: Then {
+            stop: "refusal_free",
+            stays: &[],
+            value: 0,
+        },
     },
 ];
 
@@ -788,7 +1128,15 @@ int main() { return legacy::go() - 2 - g(); }",
 T(legacy)
 int g() { return legacy::S{}.n; }")],
         policy: "",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &[
+                "unverified: Indeterminate: \
+                 all of m.cpp: legacy::(anonymous namespace)::S; legacy::go()",
+            ],
+            value: 0,
+        },
     },
     Case {
         name: "unused-static-function",
@@ -802,7 +1150,12 @@ int main() { return legacy::go() - 2 - g(); }",
 T(legacy)
 int g() { return legacy::f(); }")],
         policy: "",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &["unverified: Indeterminate: all of m.cpp: legacy::f(); legacy::go()"],
+            value: 0,
+        },
     },
     Case {
         name: "requires-equal-answers",
@@ -813,7 +1166,12 @@ WRAP(namespace legacy { int hv(N a) { return a.n; } })
 int main() { return look(legacy::N{3})-3; }",
         extra: &[],
         policy: "",
-        end: Unverified,
+        first: Unverified,
+        then: Then {
+            stop: "base_verified",
+            stays: &["unverified: DerivedChanged: all of m.cpp: legacy::N"],
+            value: 0,
+        },
     },
 ];
 

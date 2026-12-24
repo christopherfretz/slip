@@ -4,6 +4,7 @@ use super::*;
 use crate::migrate_run::{UnitTrack, issues};
 use crate::verify_diagnostics::Evidence;
 use slip_model::Phase;
+use slip_model::verdict::{Finding, FindingKind};
 use slip_verify::run::migration::{CandidateReading, MigrationVerdict};
 
 pub(super) type Requests = BTreeMap<Site, BTreeMap<protocol::Digest, protocol::Readers>>;
@@ -15,6 +16,12 @@ pub(super) type Answers = BTreeMap<protocol::Digest, protocol::Reader>;
 pub(super) struct Measured {
     pub frame: Frame,
     pub failures: BTreeSet<Site>,
+    /// The moving units that a rejection names without a site, and why.
+    pub units: BTreeMap<Digest, &'static str>,
+    /// Those around what a rejection names, and why.
+    pub around: BTreeMap<Digest, &'static str>,
+    /// The readers that no edit can cure.
+    pub unverifiable: BTreeMap<Digest, Unverifiable>,
     /// The rows of each rejected reader that name a site.
     pub requests: Requests,
     pub rows: Rows,
@@ -33,13 +40,37 @@ fn reasons(o: &MigrationVerdict) -> String {
 
 /// The rejection rows, by reader and row identity.
 #[derive(Default)]
-pub(super) struct Rows(BTreeMap<(protocol::Digest, protocol::Digest), (&'static str, Value)>);
+pub(super) struct Rows {
+    /// By reader and row: the reason and its evidence.
+    all: BTreeMap<(protocol::Digest, protocol::Digest), (&'static str, Value)>,
+    /// The row that a reader got first. The order of the ids says nothing.
+    first: BTreeMap<protocol::Digest, protocol::Digest>,
+}
+
+impl Rows {
+    pub fn add(&mut self, id: Digest, row: Digest, reason: &'static str, detail: Value) {
+        self.first.entry(id.0).or_insert(row.0);
+        self.all.insert((id.0, row.0), (reason, detail));
+    }
+
+    /// What rejected this reader first, in one line. An error comes before
+    /// those that it may have caused.
+    pub fn cause(&self, id: Digest) -> String {
+        let first = self.first.get(&id.0).and_then(|row| self.all.get(&(id.0, *row)));
+        let Some((reason, detail)) = first else { return String::new() };
+        let text = |key| detail.get(key).and_then(Value::as_str);
+        match text("message").or_else(|| text("kind")).or_else(|| detail.as_str()) {
+            Some(text) => format!("{reason}: {text}"),
+            None => (*reason).into(),
+        }
+    }
+}
 
 #[cfg(test)]
 impl Rows {
     /// Each row's identity and reason, for the only reader.
     pub fn reasons(self) -> Vec<(protocol::Digest, &'static str)> {
-        self.0.into_iter().map(|((_, row), (reason, _))| (row, reason)).collect()
+        self.all.into_iter().map(|((_, row), (reason, _))| (row, reason)).collect()
     }
 }
 
@@ -48,10 +79,31 @@ pub(super) fn main_of(tracks: &[UnitTrack], id: Digest) -> Value {
     track.map_or(Value::Null, |t| Value::Str(String::from_utf8_lossy(&t.main_path).into_owned()))
 }
 
+/// Why no edit can cure a reader.
+#[derive(Debug, PartialEq)]
+pub(super) struct Unverifiable {
+    /// The named cause for which something in the reader has no digest.
+    pub why: String,
+    /// The reader has a real difference too. That one can be cured by less.
+    pub differs: bool,
+}
+
+/// `findings` are all rows of the reader, the derived ones too. A cause that is
+/// the same in both images is not the edits' doing.
+pub(super) fn unverifiable(findings: &[Finding]) -> Option<Unverifiable> {
+    let kinds = [FindingKind::Indeterminate, FindingKind::DerivedIndeterminate];
+    let differs = findings.iter().any(|f| !kinds.contains(&f.kind));
+    let open = findings.iter().filter(|f| kinds.contains(&f.kind));
+    let mut causes = open.filter_map(|f| f.location.as_ref()).map(|at| (&at.pre, &at.post));
+    let (_, same) = causes.find(|(pre, post)| !pre.what.is_empty() && pre.what == post.what)?;
+    let why = &same.what;
+    Some(Unverifiable { why: why.clone(), differs })
+}
+
 impl Basis<'_> {
     /// All findings of a reader in one round, as the judge wrote them. The
     /// report names a reader only with those that reject it by themselves.
-    fn findings(&self, round: u64, id: Digest) -> Result<Vec<slip_model::verdict::Finding>> {
+    fn findings(&self, round: u64, id: Digest) -> Result<Vec<Finding>> {
         let bytes = self
             .store
             .read_shard(&self.plan_id, Phase::Verify, round, &id)
@@ -116,7 +168,7 @@ impl Measured {
             }
         }
         let mut listed = BTreeMap::<_, Vec<Value>>::new();
-        for (key, (reason, detail)) in &self.rows.0 {
+        for (key, (reason, detail)) in &self.rows.all {
             listed.entry(key.0).or_default().push(json_obj(vec![
                 ("row", Value::Str(Digest(key.1).to_string())),
                 ("reason", Value::Str((*reason).into())),
@@ -195,7 +247,14 @@ impl Engine<'_, '_> {
         let held_back_by = &judged.verdict.held_back_by;
         self.driver.record(overlay_id, judged.publishes(), held_back_by);
         let mut readers = self.answers(&compared, &judged, &mut requests, &mut rows);
-        self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
+        let near = &mut judged.blame.around;
+        let mut past_cure = BTreeMap::new();
+        for id in judged.verdict.rejected.keys() {
+            let why = unverifiable(&self.basis.findings(round, *id)?);
+            past_cure.extend(why.map(|why| (*id, why)));
+        }
+        let found = (near, &mut past_cure);
+        self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows, found)?;
         #[cfg(test)]
         self.fault(only.is_some(), &mut readers);
         // The search drops a reader that it did not ask for. The gate folds
@@ -225,6 +284,9 @@ impl Engine<'_, '_> {
         let evidence = Measured {
             frame: Frame::capture(self.p),
             failures: judged.blame.failures.into_keys().collect(),
+            units: judged.blame.units,
+            around: judged.blame.around,
+            unverifiable: past_cure,
             requests,
             rows,
             refutations: judged.blame.refutations,
@@ -323,7 +385,7 @@ impl Engine<'_, '_> {
                 if !targeted {
                     reader.untargeted.insert(key.0);
                 }
-                rows.0.insert((id.0, key.0), (reason, detail));
+                rows.add(id, key, reason, detail);
             };
             if verdict.rejected.contains_key(&id) {
                 let unit = evidence.diagnosed.get(&id);
@@ -356,7 +418,7 @@ impl Engine<'_, '_> {
             if !reader.accepted && reader.rows.is_empty() {
                 let why = reasons(o);
                 let row = rows::named(&why, Digest([0; 32]));
-                rows.0.insert((id.0, row.0), ("no_verdict", Value::Str(why)));
+                rows.add(id, row, "no_verdict", Value::Str(why));
                 reader.rows.insert(row.0);
                 reader.untargeted.insert(row.0);
             }
@@ -374,6 +436,10 @@ impl Engine<'_, '_> {
         verdict: &publication::Verdict,
         answers: &mut Answers,
         rows: &mut Rows,
+        (around, past_cure): (
+            &mut BTreeMap<Digest, &'static str>,
+            &mut BTreeMap<Digest, Unverifiable>,
+        ),
     ) -> Result<()> {
         let unaccepted = &verdict.unaccepted;
         for o in image.checked.observers.iter().filter(|o| unaccepted.contains(&o.observer)) {
@@ -382,6 +448,11 @@ impl Engine<'_, '_> {
             reader.accepted = false;
             let why = reasons(o);
             let found = self.basis.findings(image.round, id)?;
+            past_cure.extend(unverifiable(&found).map(|why| (id, why)));
+            for f in &found {
+                let near = self.p.survey.finding_units(f, image.overlay, &self.movers);
+                around.extend(near.into_iter().map(|key| (key, "unverified")));
+            }
             let mut listed: Vec<_> = found
                 .iter()
                 .map(|f| (rows::finding(f, image.overlay), blame::finding_detail(f)))
@@ -394,7 +465,7 @@ impl Engine<'_, '_> {
                 let key = if earlier == 0 { *row } else { rows::repeat(*row, earlier) };
                 reader.rows.insert(key.0);
                 reader.untargeted.insert(key.0);
-                rows.0.insert((id.0, key.0), ("unverified", detail.clone()));
+                rows.add(id, key, "unverified", detail.clone());
             }
             let listed = listed.into_iter().map(|(_, detail)| detail).collect();
             self.stopped.insert(id, (why, listed));

@@ -3437,6 +3437,24 @@ mod wp610_equal_texts;
 #[path = "migrate_run/wp610_many_readers.rs"]
 mod wp610_many_readers;
 
+#[path = "migrate_run/wp636_found_apart.rs"]
+mod wp636_found_apart;
+
+#[path = "migrate_run/wp636_library.rs"]
+mod wp636_library;
+
+#[path = "migrate_run/wp636_mixed.rs"]
+mod wp636_mixed;
+
+#[path = "migrate_run/wp636_programs.rs"]
+mod wp636_programs;
+
+#[path = "migrate_run/wp636_proposals.rs"]
+mod wp636_proposals;
+
+#[path = "migrate_run/wp636_stays.rs"]
+mod wp636_stays;
+
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 

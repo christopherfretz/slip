@@ -336,6 +336,10 @@ pub(super) struct Trace {
     replans: Vec<Value>,
     repairs: Vec<Value>,
     terminal_resets: BTreeMap<Site, Rung>,
+    /// The units that the judged control kept back, for its report.
+    stays: Vec<Value>,
+    /// The units that were to stay, had the fold not refused that plan.
+    refused_stay: Option<Value>,
     blame: Vec<Value>,
     evidence: Vec<Value>,
     history: BTreeMap<Site, Vec<(u64, usize, &'static str)>>,
@@ -942,6 +946,31 @@ impl Projection {
         ]));
     }
 
+    /// Ask for a new plan in which every pin of this one stays.
+    fn plan_again(
+        mut self,
+        map_round: u64,
+        basis_id: Digest,
+        round: u64,
+        counts: Counts,
+        judges: u64,
+    ) -> Outcome {
+        self.replan(map_round, basis_id, round);
+        self.trace.counts = counts;
+        self.trace.judges = judges;
+        self.trace.blame = self.blame;
+        self.trace.steps = self.steps;
+        self.trace.explain = self.explain;
+        self.trace.evidence = self.evidence;
+        self.trace.history = self.history;
+        self.trace.repairs = self.trials.records;
+        Outcome::Replan(Box::new(Replan {
+            survey: self.survey,
+            pins: self.pins,
+            trace: self.trace,
+        }))
+    }
+
     fn undo_pinned<'a>(
         &mut self,
         round: u64,
@@ -1257,9 +1286,8 @@ impl Projection {
         err: &mut dyn Write,
     ) -> Result<Outcome> {
         if basis.args.judged_control {
-            let pass =
-                control::run(self, basis, first_id, offers, plan, context, &declare, driver, err)?;
-            return Ok(Outcome::Done(pass));
+            let ids = (first_id, basis_id);
+            return control::run(self, basis, ids, offers, plan, context, &declare, driver, err);
         }
         let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
         let mut previous_stays = BTreeSet::new();
@@ -1298,21 +1326,8 @@ impl Projection {
                     self.pins.remove(&key);
                 }
                 self.trace.ledger.audit.remove_unjudged();
-                self.replan(basis.round, basis_id, round);
-                self.trace.counts = counts;
-                self.trace.judges = judges;
-                self.trace.blame = self.blame;
-                self.trace.steps = self.steps;
-                self.trace.explain = self.explain;
-                self.trace.evidence = self.evidence;
-                self.trace.history = self.history;
-                self.trace.repairs = self.trials.records;
                 self.trace.refutations = refutations;
-                return Ok(Outcome::Replan(Box::new(Replan {
-                    survey: self.survey,
-                    pins: self.pins,
-                    trace: self.trace,
-                })));
+                return Ok(self.plan_again(basis.round, basis_id, round, counts, judges));
             }
             if !complete {
                 break;

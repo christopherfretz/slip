@@ -5,12 +5,18 @@ use crate::migrate_run::judge::tests::with_basis;
 use crate::migrate_run::judge_sites::tests::stale_reader;
 use crate::migrate_run::{UnitRound, UnitTrack, issues};
 use crate::verify_diagnostics::Evidence;
-use slip_model::edits::Side;
+use slip_model::FileRef;
+use slip_model::edits::{Reason, Side};
+use slip_model::editset::{Cause, Refusal, SetState};
+use slip_model::hash::content_digest;
+use slip_model::keys::{KeyKind, Name, Parent, Rule};
 use slip_model::migrate::MigrateRule;
+use slip_model::transform::Ownership;
 use slip_reduce::ladder::{Insertion, Piece, Proposal};
 use slip_refactor::relocate::requalify::PAIR_ORDER;
 use slip_verify::run::migration::{CandidateReading, CandidateSite, PhysicalSite};
 use std::collections::VecDeque;
+use std::os::unix::ffi::OsStringExt as _;
 
 const ENTITY: Digest = Digest([1; 32]);
 /// The one reader of `publication_tests::checked`.
@@ -119,33 +125,101 @@ fn wp584_steps_that_fit_take_one_question() {
 fn with_engine<R>(
     tracks: &[UnitTrack],
     movers: &[Digest],
-    mut p: Projection,
+    p: Projection,
     test: impl FnOnce(&mut Engine<'_, '_>) -> R,
 ) -> R {
     let fold = fold_with_movers(movers);
     with_basis("wp584-engine", |basis| {
-        test(&mut Engine {
-            p: &mut p,
-            basis: &Basis { tracks, fold: &fold, ..*basis },
-            offers: &Offers::default(),
-            context: Context {
-                table: &Physical::default(),
-                rule: &MigrateRule::parse("legacy", "acme").unwrap(),
-            },
-            declare: &|_, _| panic!("no image is built"),
-            driver: &mut Driver::default(),
-            err: &mut Vec::new(),
-            movers: movers.iter().copied().collect(),
-            counts: Counts::default(),
-            judges: 0,
-            steps: BTreeMap::new(),
-            written: BTreeSet::new(),
-            inputs: BTreeMap::new(),
-            unavailable: BTreeMap::new(),
-            stopped: BTreeMap::new(),
-            outside: BTreeSet::new(),
-        })
+        let basis = Basis { tracks, fold: &fold, ..*basis };
+        with_engine_over(&basis, movers, p, &|_, _| panic!("no image is built"), test)
     })
+}
+
+fn with_engine_over<R>(
+    basis: &Basis<'_>,
+    movers: &[Digest],
+    mut p: Projection,
+    declare: &Declare<'_>,
+    test: impl FnOnce(&mut Engine<'_, '_>) -> R,
+) -> R {
+    test(&mut Engine {
+        p: &mut p,
+        basis,
+        offers: &Offers::default(),
+        context: Context {
+            table: &Physical::default(),
+            rule: &MigrateRule::parse("legacy", "acme").unwrap(),
+        },
+        declare,
+        driver: &mut Driver::default(),
+        err: &mut Vec::new(),
+        movers: movers.iter().copied().collect(),
+        counts: Counts::default(),
+        judges: 0,
+        budget: 0,
+        steps: BTreeMap::new(),
+        written: BTreeSet::new(),
+        inputs: BTreeMap::new(),
+        unavailable: BTreeMap::new(),
+        stopped: BTreeMap::new(),
+        outside: BTreeSet::new(),
+    })
+}
+
+/// WP-636. Two images with the same text are two images if other units stay
+/// in them, so an answer for one is none for the other.
+#[test]
+fn wp636_two_staying_sets_with_one_text_have_two_ids() {
+    let units = [Digest([1; 32]), Digest([2; 32])];
+    let rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"legacy".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"acme".to_vec()),
+    };
+    let files = Ownership { owned: vec![b"/".to_vec()], readonly: vec![], rebuilt: vec![] };
+    let ids = with_basis("wp636-ids", |basis| {
+        // The set without an edit: both images are the sources.
+        let mut ordinary = EditSet::original_image(basis.plan_id, basis.ordinary.transform);
+        let (text, path) = (b"int n;\n", basis.store.root().join("n.cpp"));
+        std::fs::write(&path, text).unwrap();
+        ordinary.files = vec![FileRef {
+            path: path.into_os_string().into_vec(),
+            size: text.len() as u64,
+            content: content_digest(text),
+        }];
+        ordinary.state = SetState::Refused;
+        ordinary.refusals = vec![Refusal {
+            cause: Cause::NoEdit,
+            file: None,
+            lo: 0,
+            hi: 0,
+            reason: Reason::None,
+            subject: None,
+            display: None,
+            macro_site: None,
+            other: None,
+            observers: 0,
+            first: vec![],
+        }];
+        units.map(|unit| {
+            let fold = fold_with_movers(&[unit]);
+            let basis = Basis { fold: &fold, ordinary: &ordinary, ..*basis };
+            let kept = |applied: &BTreeSet<Digest>, _: &BTreeSet<Digest>| {
+                let kept = applied.iter().copied().collect();
+                let declared = Declared::new(vec![rule.clone()], vec![], vec![], vec![]).unwrap();
+                Ok(declared.with_kept(kept).unwrap().with_files(Some(files.clone())))
+            };
+            with_engine_over(&basis, &[unit], projection(), &kept, |engine| {
+                engine.prepare(Some(ENTITY)).unwrap().map_err(|e| e.why).unwrap().id
+            })
+        })
+    });
+    assert_eq!((ids[0].plan, ids[0].overlay), (ids[1].plan, ids[1].overlay));
+    assert_ne!(ids[0].declared, ids[1].declared);
+    assert_ne!(ids[0], ids[1]);
 }
 
 fn paths(files: &[&str]) -> BTreeSet<Vec<u8>> {
@@ -235,6 +309,19 @@ fn answer(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named) {
     (reader, named)
 }
 
+/// An error can cause those after it, whatever ids their rows have.
+#[test]
+fn wp636_the_cause_of_a_stay_is_the_first_row_of_its_reader() {
+    let error = |text: &str| json_obj(vec![("message", Value::Str(text.into()))]);
+    for ids in [[[1; 32], [2; 32]], [[2; 32], [1; 32]]] {
+        let mut rows = compare::Rows::default();
+        for (row, text) in ids.into_iter().zip(["undeclared", "caused by it"]) {
+            rows.add(READER, Digest(row), "diagnostic", error(text));
+        }
+        assert_eq!(rows.cause(READER), "diagnostic: undeclared");
+    }
+}
+
 type Change = fn(&mut Case);
 
 /// One fact at a time, with every other in the reader's favour.
@@ -313,11 +400,49 @@ fn wp584_a_split_without_a_site_to_step_rejects_its_reader() {
     }
 }
 
+/// No edit can cure a reader if one cause leaves a unit without a digest in
+/// both images. A cause in one image only, or two different ones, can go away.
+#[test]
+fn wp636_a_reader_is_past_cure_for_the_same_cause_in_both_images() {
+    use slip_model::verdict::{Finding, FindingKind, Site as Mark, Where};
+    let finding = |kind, pre: &str, post: &str| Finding {
+        kind,
+        key: None,
+        file: Vec::new(),
+        pre: None,
+        post: None,
+        name: String::new(),
+        location: Some(Where {
+            pre: Mark { what: pre.into(), ..Mark::default() },
+            post: Mark { what: post.into(), ..Mark::default() },
+        }),
+    };
+    let (one, derived) = (FindingKind::Indeterminate, FindingKind::DerivedIndeterminate);
+    let past = |findings: &[Finding]| compare::unverifiable(findings).map(|u| (u.why, u.differs));
+    for (last, cause) in [
+        (finding(one, "a", "a"), Some("a")),
+        (finding(derived, "a", "a"), Some("a")),
+        (finding(one, "", "collision"), None),
+        (finding(derived, "a", "b"), None),
+        (finding(one, "", ""), None),
+    ] {
+        let cause = |differs| cause.map(|why: &str| (why.to_owned(), differs));
+        assert_eq!(past(std::slice::from_ref(&last)), cause(false));
+        // A real difference, of a derived row too, is not lost.
+        for kind in [FindingKind::Changed, FindingKind::DerivedChanged] {
+            assert_eq!(past(&[finding(kind, "", ""), last.clone()]), cause(true));
+        }
+    }
+}
+
 fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
     let rows = BTreeMap::from([(READER.0, protocol::Readers::from([ENTITY.0]))]);
     Measured {
         frame: Frame::capture(p),
         failures: failures.iter().cloned().collect(),
+        units: BTreeMap::new(),
+        around: BTreeMap::new(),
+        unverifiable: BTreeMap::new(),
         requests: requests.iter().map(|at| (at.clone(), rows.clone())).collect(),
         rows: compare::Rows::default(),
         verdict: publication::Verdict::default(),
