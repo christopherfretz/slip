@@ -20,6 +20,9 @@ slip_digest.workspace = true
 slip_script.workspace = true
 slip_refactor.workspace = true
 
+[dev-dependencies]
+kiln_driver.workspace = true
+
 [lints]
 workspace = true
 

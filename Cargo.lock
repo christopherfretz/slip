@@ -205,6 +205,7 @@ dependencies = [
 name = "slip_cli"
 version = "0.0.0"
 dependencies = [
+ "kiln_driver",
  "slip_apply",
  "slip_cdb",
  "slip_digest",

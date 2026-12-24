@@ -59,7 +59,7 @@ pub(super) fn run_configured(
     run_fixture(root, limit, source, policy, additional, (options, "c++20"), configure)
 }
 
-fn run_fixture(
+pub(super) fn run_fixture(
     root: &Path,
     limit: &str,
     source: &str,

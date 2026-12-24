@@ -3,12 +3,15 @@
 //! nothing about the move. Its rows stay in the report. The programs have no
 //! standard header, and a program returns 7 unless a test says otherwise.
 use super::built::{gcc, with_linker};
-use super::wp438_judge::run_with_standard;
+use super::wp438_judge::run_fixture;
 use super::wp463_ladders::{report, rows};
-use super::wp584_compilers::code_at;
 use super::wp584_operators::write_image;
 use super::wp610_keys::{FIRST, SECOND, TWICE, reader};
 use super::*;
+use slip_exec::store::{Access, Object, Store};
+use slip_model::hash::content_digest;
+use slip_model::{Digest, Overlay};
+use std::process::Command;
 
 const ALL: &[&str] = &["c++17", "c++20", "c++23"];
 /// A lambda in an unevaluated operand is C++20.
@@ -16,40 +19,92 @@ const LAMBDA: &[&str] = &["c++20", "c++23"];
 
 type Files<'a> = &'a [(&'a str, &'a str)];
 
-struct Judged {
+/// The first file is `m.cpp`. In an option, `{dir}` is the directory of the
+/// sources.
+#[derive(Clone, Copy, Default)]
+struct Program<'a> {
+    files: Files<'a>,
+    /// Symbolic links: the name, and where it leads.
+    links: Files<'a>,
+    /// The options that the command of a unit has besides.
+    flags: &'a [(&'a str, &'a [&'a str])],
+    /// The units besides the `.cpp` files, which no program here is built of.
+    units: &'a [&'a str],
+}
+
+impl Program<'_> {
+    fn units(&self) -> impl Iterator<Item = &str> {
+        self.files.iter().map(|f| f.0).filter(|f| f.ends_with(".cpp"))
+    }
+
+    fn flags(&self, unit: &str, dir: &Path) -> impl Iterator<Item = String> {
+        let flags = self.flags.iter().filter(move |f| f.0 == unit).flat_map(|f| f.1);
+        flags.map(move |flag| flag.replace("{dir}", dir.to_str().unwrap()))
+    }
+}
+
+struct Judged<'a> {
     root: case_scratch::Scratch,
     summary: Value,
+    standard: &'a str,
+    program: Program<'a>,
 }
 
-/// Runs the judged control at `standard` over `files`, the first of which is
-/// `m.cpp`.
-fn judge(tag: &str, standard: &str, files: Files<'_>, options: &[&str]) -> Judged {
-    judge_in(test_root(&format!("wp623-{tag}-{standard}")), standard, files, options)
+/// Runs the judged control over `files` in the closed world.
+fn judge<'a>(tag: &str, standard: &'a str, files: Files<'a>, options: &[&str]) -> Judged<'a> {
+    judge_program(tag, standard, Program { files, ..Program::default() }, options)
 }
 
-fn judge_in(
-    root: case_scratch::Scratch,
-    standard: &str,
-    files: Files<'_>,
+fn judge_program<'a>(
+    tag: &str,
+    standard: &'a str,
+    program: Program<'a>,
     options: &[&str],
-) -> Judged {
-    let options = [&["--judged-control"], options].concat();
-    let (main, extra) = files.split_first().unwrap();
-    let summary = run_with_standard(&root, "40", main.1, "", extra, &options, standard);
-    Judged { root, summary }
+) -> Judged<'a> {
+    let root = test_root(&format!("wp623-{tag}-{standard}"));
+    let options = [&["--judged-control", "--closed-world"], options].concat();
+    let summary = run_program(&root, standard, program, &options);
+    Judged { root, summary, standard, program }
+}
+
+fn run_program(root: &Path, standard: &str, program: Program<'_>, options: &[&str]) -> Value {
+    let src = root.join("src");
+    for (name, to) in program.links {
+        fs::create_dir_all(&src).unwrap();
+        std::os::unix::fs::symlink(to, src.join(name)).unwrap();
+    }
+    let (main, extra) = program.files.split_first().unwrap();
+    run_fixture(root, "40", main.1, "", extra, (options, standard), |cdb| {
+        let mut text = fs::read_to_string(cdb).unwrap();
+        for unit in program.units() {
+            let own = format!("\"-c\", \"{}\"", src.join(unit).display());
+            let flags: String =
+                program.flags(unit, &src).map(|flag| format!("\"{flag}\", ")).collect();
+            text = text.replace(&own, &format!("{flags}{own}"));
+        }
+        for unit in program.units {
+            let first = text.lines().nth(1).unwrap().trim_end_matches(',').to_owned();
+            text = text.replacen(&first, &format!("{first},\n{}", first.replace("m.cpp", unit)), 1);
+        }
+        fs::write(cdb, text).unwrap();
+    })
 }
 
 fn main_name(reader: &Value) -> &str {
     get_str(reader, "main").unwrap().rsplit('/').next().unwrap()
 }
 
-impl Judged {
+impl Judged<'_> {
     fn control(&self) -> &Value {
         report(&self.summary).get("judged_control").unwrap()
     }
 
     fn stop(&self) -> &str {
         get_str(&self.summary, "stop_reason").unwrap()
+    }
+
+    fn published(&self) {
+        assert_eq!(self.stop(), "refusal_free", "{}: {:?}", self.standard, self.control());
     }
 
     /// How many readers are `unchanged`, and those of them with rows.
@@ -70,50 +125,78 @@ impl Judged {
     }
 
     /// Writes out the sources in the image that the run judged last.
-    fn post(&self, files: Files<'_>) -> PathBuf {
+    fn post(&self) -> PathBuf {
         let last = rows(report(&self.summary), "blame").last().unwrap();
         let image = write_image(&self.root, get_str(last, "overlay").unwrap());
         let post = self.root.join("post");
-        for (path, _) in files {
+        // A file outside the sources is not of the image.
+        for (path, _) in self.program.files.iter().filter(|f| !f.0.starts_with("..")) {
             let to = post.join(path);
             fs::create_dir_all(to.parent().unwrap()).unwrap();
             let edited = image.join(to.file_name().unwrap());
             let from = if edited.exists() { edited } else { self.root.join("src").join(path) };
             fs::copy(from, to).unwrap();
         }
+        for (name, to) in self.program.links {
+            std::os::unix::fs::symlink(to, post.join(name)).unwrap();
+        }
         post
     }
 
     /// The program returns `before` as it was and `after` in that image, with
     /// Clang and `with_gcc` also with GCC.
-    fn values(
+    fn values(&self, (before, after): (i32, i32), with_gcc: bool) {
+        self.post();
+        self.linked(&[], with_gcc, |tree, code| {
+            let value = if tree == "src" { before } else { after };
+            assert_eq!(code, Ok(value), "{tree} at {}: {:?}", self.standard, self.summary);
+        });
+    }
+
+    /// Builds both trees, each unit with its own options, and gives what each
+    /// program returns, or the linker's message.
+    fn linked(
         &self,
-        standard: &str,
-        files: Files<'_>,
-        (before, after): (i32, i32),
+        link: &[&str],
         with_gcc: bool,
+        mut check: impl FnMut(&str, Result<i32, String>),
     ) {
-        self.post(files);
         let gcc = with_gcc.then(|| gcc("the images of WP-623")).flatten();
-        for (tree, value) in [("src", before), ("post", after)] {
+        let standard = format!("-std={}", self.standard);
+        let object = self.root.join("unit.o");
+        for tree in ["src", "post"] {
             let dir = self.root.join(tree);
-            let units: Vec<_> = files
-                .iter()
-                .map(|f| f.0)
-                .filter(|f| Path::new(f).extension().is_some_and(|e| e == "cpp"))
-                .map(|f| dir.join(f))
-                .collect();
-            let (first, others) = units.split_first().unwrap();
-            let compilers = [Some(oracle::oracle().link()), gcc.as_ref().map(with_linker)];
-            for mut compiler in compilers.into_iter().flatten() {
-                compiler.arg("-I").arg(&dir).args(others);
-                let code = code_at(standard, &self.root, compiler, first);
-                assert_eq!(code, Some(value), "{tree} at {standard}: {:?}", self.summary);
+            let clang: &dyn Fn() -> Command = &|| oracle::oracle().link();
+            let gcc = gcc.as_ref().map(|gcc| move || with_linker(gcc));
+            let gcc = gcc.as_ref().map(|gcc| gcc as &dyn Fn() -> Command);
+            for compiler in [Some(clang), gcc].into_iter().flatten() {
+                let mut objects = Vec::new();
+                for (i, unit) in self.program.units().enumerate() {
+                    let to = object.with_extension(format!("{i}.o"));
+                    let mut compile = compiler();
+                    compile.current_dir(&dir).args([&standard, "-w", "-I."]);
+                    compile.args(self.program.flags(unit, &dir)).args(["-c", unit, "-o"]).arg(&to);
+                    let out = compile.output().unwrap();
+                    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+                    objects.push(to);
+                }
+                let program = self.root.join("prog");
+                let out = compiler().args(objects).args(link).arg("-o").arg(&program).output();
+                let out = out.unwrap();
+                let code = if out.status.success() {
+                    Ok(proc::program(program).status().unwrap().code().unwrap())
+                } else {
+                    Err(String::from_utf8_lossy(&out.stderr).into_owned())
+                };
+                check(tree, code);
             }
         }
     }
 }
 
+/// A line that no digest decides: each comparison of a reader with it is a
+/// mismatch.
+const UNDECIDED: &str = "static_assert([] { return 4; }() == 4);\n";
 /// `legacy::moves` moves in `m.cpp`, and nothing else does.
 const MOVES: &str = "namespace legacy { int moves() { return 7; } }\nint other();\n\
                      int main() { return legacy::moves() + other(); }\n";
@@ -129,7 +212,7 @@ fn wp623_a_reader_that_no_edit_reaches_does_not_stop_the_run() {
     let gone = "#include \"dep/dep.h\"\nint gone() { Q q; return gone(&q); }\n";
     let programs = [
         ("gone", ALL, true, gone),
-        ("lambda-assert", ALL, true, "static_assert([] { return 4; }() == 4);\n"),
+        ("lambda-assert", ALL, true, UNDECIDED),
         ("lambda-enum", LAMBDA, true, "enum E : decltype([] { return 4; }()) { e };\n"),
         // GCC does not compile this line.
         (
@@ -144,10 +227,10 @@ fn wp623_a_reader_that_no_edit_reaches_does_not_stop_the_run() {
         let files = [("m.cpp", MOVES), ("b.cpp", &b), ("dep/dep.h", GONE)];
         for standard in standards {
             let run = judge(name, standard, &files, &[]);
-            assert_eq!(run.stop(), "refusal_free", "{name} {standard}: {:?}", run.control());
+            run.published();
             assert_eq!(run.unchanged(), (1, vec!["b.cpp"]), "{name} {standard}");
             assert!(rows(run.control(), "unverified").is_empty());
-            run.values(standard, &files, (7, 7), gcc);
+            run.values((7, 7), gcc);
         }
     }
 }
@@ -188,18 +271,19 @@ fn wp623_each_undecided_part_of_an_unedited_reader() {
         let files = [("m.cpp", &main[..]), ("apart.cpp", apart)];
         for standard in standards {
             let run = judge(name, standard, &files, &[]);
-            assert_eq!(run.stop(), "refusal_free", "{name} {standard}: {:?}", run.control());
+            run.published();
             let listed = if undecided { vec!["m.cpp"] } else { vec![] };
             assert_eq!(run.unchanged(), (1, listed), "{name} {standard}");
-            run.values(standard, &files, (7, 7), true);
+            run.values((7, 7), true);
         }
     }
 }
 
 /// `b.cpp` is not edited itself, but a header is that it includes, by its
-/// name or by a link to it. In `order`, a value depends on which namespace
+/// name, through a link or by another path. A value depends on which namespace
 /// the header declares a type in. It is judged, and the undecided part
-/// rejects it.
+/// rejects it. A hard link needs no program: a run refuses an image that would
+/// edit one file under two names (`spec/edits.md` §7.1).
 #[test]
 fn wp623_a_reader_of_an_edited_header_is_judged() {
     let order = format!(
@@ -214,34 +298,19 @@ namespace acme {{ constexpr int hit(const K<long> &) {{ return 1; }} }}
     let uses = "#pragma once\n#include \"dep/dep.h\"\nnamespace legacy { struct E { int v; }; }\n\
                 static_assert(sizeof(hit(legacy::E{})) != 0);\n";
     let main = "int other();\nint main() { return other(); }\n";
-    let b = "int *first = &St<int>::v;\nint *second = &St<long>::v;\n\
-             int other() { Q q; return gone(&q) - 7 + n; }\n";
-    let b = format!("#include \"h.h\"\n{b}");
-    let files = [("m.cpp", main), ("dep/dep.h", &order), ("h.h", uses), ("b.cpp", &b)];
-    for standard in ALL {
-        let run = judge("order", standard, &files, &[]);
-        assert_eq!(run.rejected(), ["b.cpp"], "{standard}");
-        assert_eq!(run.unchanged(), (1, vec![]), "{standard}");
-        run.values(standard, &files, (7, 50), true);
-    }
-}
-
-/// A hard link needs no program: a run refuses an image that would edit one
-/// file under two names (`spec/edits.md` §7.1).
-#[test]
-fn wp623_a_reader_of_an_edited_header_through_a_link_is_judged() {
-    let header = "#pragma once\nnamespace legacy { inline int moves() { return 7; } }\n";
-    let main = "#include \"h.h\"\nint other();\nint main() { return legacy::moves() + other(); }\n";
-    let b = "#include \"link.h\"\nstatic_assert([] { return 4; }() == 4);\n\
-             int other() { return 0; }\n";
-    let files = [("m.cpp", main), ("h.h", header), ("b.cpp", b)];
-    for standard in ALL {
-        let root = test_root(&format!("wp623-link-{standard}"));
-        fs::create_dir_all(root.join("src")).unwrap();
-        std::os::unix::fs::symlink("h.h", root.join("src/link.h")).unwrap();
-        let run = judge_in(root, standard, &files, &[]);
-        assert_eq!(run.rejected(), ["b.cpp"], "{standard}");
-        assert_eq!(run.unchanged(), (0, vec![]), "{standard}");
+    for (tag, name) in [("order", "h.h"), ("link", "link.h"), ("path", "dep/../h.h")] {
+        let b = format!(
+            "#include \"{name}\"\nint *first = &St<int>::v;\nint *second = &St<long>::v;\n\
+             int other() {{ Q q; return gone(&q) - 7 + n; }}\n"
+        );
+        let files = [("m.cpp", main), ("dep/dep.h", &order), ("h.h", uses), ("b.cpp", &b)];
+        let program = Program { files: &files, links: &[("link.h", "h.h")], ..Program::default() };
+        for standard in ALL {
+            let run = judge_program(tag, standard, program, &[]);
+            assert_eq!(run.rejected(), ["b.cpp"], "{name} {standard}");
+            assert_eq!(run.unchanged(), (1, vec![]), "{name} {standard}");
+            run.values((7, 50), true);
+        }
     }
 }
 
@@ -259,7 +328,7 @@ fn wp623_the_same_header_in_an_edited_reader_is_judged() {
         let run = judge("both", standard, &files, &[]);
         assert_eq!(run.rejected(), ["b.cpp"], "{standard}");
         assert_eq!(run.unchanged(), (1, vec!["c.cpp"]), "{standard}");
-        run.values(standard, &files, (7, 7), true);
+        run.values((7, 7), true);
     }
 }
 
@@ -291,16 +360,17 @@ fn wp623_the_rule_holds_with_passes() {
     for standard in ALL {
         let run = judge("passes", standard, &files, &["--passes", "3"]);
         assert_eq!(run.unchanged(), (1, vec!["c.cpp"]), "{standard}");
-        run.values(standard, &files, (7, 7), true);
+        run.values((7, 7), true);
     }
 }
 
-/// The images of a run with two passes that gain, read from its store: the
-/// first leaves `c.cpp` alone, and the second edits the header it includes.
-/// Verify compares each with the original, so only the first is `unchanged`
-/// for `c.cpp`. The judged control has no program whose second pass gains.
+/// An image of two passes is compared with the sources, not with the image of
+/// the first. `c.cpp` includes `fun.h`, which only the second pass of an
+/// ordinary run edits: its first image does not have the file, and in its
+/// last its base is the source. The judged control edits it in one pass and
+/// judges `c.cpp`. No program is known whose second pass gains there.
 #[test]
-fn wp623_a_reader_that_only_the_second_pass_edits_is_compared() {
+fn wp623_a_reader_that_only_the_second_pass_edits_is_judged() {
     let defs = "namespace legacy { struct Arg { int v; }; \
                 template <class T> int f(T *, Arg *a = nullptr) { return a ? a->v : 5; } }\n";
     let (fun, calls) = TWICE.split_once('\n').unwrap();
@@ -309,69 +379,333 @@ fn wp623_a_reader_that_only_the_second_pass_edits_is_compared() {
                 int main() { return sub::use() * 10 + third() + other(); }\n";
     let main = reader(FIRST, main);
     let b = reader(SECOND, "int other() { return 1 + sub::use(); }\n");
-    let c = "#include \"fun.h\"\nint third() { return 1; }\n";
-    let files =
-        [("b.cpp", &b[..]), ("c.cpp", c), ("defs.h", defs), ("shared.h", &shared), ("fun.h", &fun)];
+    let c = format!("#include \"fun.h\"\n{UNDECIDED}int third() {{ return 1; }}\n");
+    let files = [
+        ("m.cpp", &main[..]),
+        ("b.cpp", &b),
+        ("c.cpp", &c),
+        ("defs.h", defs),
+        ("shared.h", &shared),
+        ("fun.h", &fun),
+    ];
     for standard in ALL {
         let root = test_root(&format!("wp623-second-{standard}"));
-        let options = ["--site-ladders", "--passes", "3"];
-        let summary = run_with_standard(&root, "40", &main, "", &files, &options, standard);
+        let options = ["--site-ladders", "--closed-world", "--passes", "2"];
+        // An ordinary run publishes nothing with the undecided line.
+        let mut decided = files;
+        decided[2].1 = "#include \"fun.h\"\nint third() { return 1; }\n";
+        let program = Program { files: &decided, ..Program::default() };
+        let summary = run_program(&root, standard, program, &options);
         let states = rows(&summary, "passes").iter().map(|p| get_str(p, "state").unwrap());
-        assert_eq!(states.collect::<Vec<_>>(), ["banked", "banked", "no_advance"], "{standard}");
-
+        assert_eq!(states.collect::<Vec<_>>(), ["banked", "banked"], "{standard}");
         let first = get_field(&rows(&summary, "rounds")[0], "site_ladders").unwrap();
         let first = rows(first, "blame").last().unwrap();
         let images = [first, &summary].map(|of| get_str(of, "overlay").unwrap());
-        let (src, store) = (root.join("src"), root.join("store"));
-        let plan = get_str(&summary, "plan").unwrap();
-        let mut parse = os(&["parse", "--plan", plan, "-j", "1", "--owned"]);
-        parse.extend([src.clone().into(), "--store".into(), store.clone().into()]);
-        let (code, out, err) = run_slip_env(&parse, None);
-        assert_eq!(code, 0, "{standard}: {out}{err}");
-        for (image, state) in images.into_iter().zip(["unchanged", "verified"]) {
-            let mut verify = os(&["verify", "--plan", plan, "-j", "1", "--only", "c.cpp"]);
-            verify.extend(os(&["--overlay", image, "--store"]));
-            verify.push(store.clone().into());
-            let (_, out, err) = run_slip_env(&verify, None);
-            let line = format!("observer {state} 1");
-            assert!(out.lines().any(|l| l == line), "{standard} {state}: {out}{err}");
+        let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+        let bases = images.iter().map(|image| {
+            let id = Digest::from_hex(image).unwrap();
+            let overlay = store.read_object(Object::Overlay, &id).unwrap().unwrap();
+            let files = Overlay::from_bytes(&overlay).unwrap().files;
+            let edited = files.iter().find(|f| f.path.ends_with(b"/fun.h"))?;
+            Some(edited.pre.content)
+        });
+        let source = content_digest(fun.as_bytes());
+        assert_eq!(bases.collect::<Vec<_>>(), [None, Some(source)], "{standard}");
+
+        let run = judge("second-judged", standard, &files, &["--passes", "2"]);
+        assert_eq!(run.rejected(), ["c.cpp"], "{standard}");
+        assert_eq!(run.unchanged(), (0, vec![]), "{standard}");
+        run.values((57, 57), true);
+    }
+}
+
+/// More rows than the report lists: it says how many it leaves out. A function
+/// has two.
+#[test]
+fn wp623_the_rows_that_the_report_leaves_out_are_counted() {
+    let part = |i| format!("template <class T> int h{i}(T *p) {{ return (p->Q::~Q(), 7); }}\n");
+    let parts: String = (0..35).map(part).collect();
+    let b = format!("struct Q {{ int v; }};\n{parts}int other() {{ return 0; }}\n");
+    let files = [("m.cpp", MOVES), ("b.cpp", &b)];
+    for standard in ALL {
+        let run = judge("rows", standard, &files, &[]);
+        run.published();
+        let [reader] = rows(run.control(), "overruled") else { panic!("{:?}", run.control()) };
+        assert_eq!(rows(reader, "rows").len(), 64, "{standard}");
+        assert_eq!(get_u64(reader, "omitted"), Some(6), "{standard}");
+        let text = fs::read_to_string(run.root.join("stdout")).unwrap();
+        assert!(text.contains("b.cpp rows=70\n"), "{standard}: {text}");
+    }
+}
+
+/// Defines `legacy::moved`, which moves, and edits `h.h`.
+const MOVED: &str = "#include \"h.h\"\nnamespace legacy { int moved() { return 0; } }\n";
+const MOVED_H: &str = "#pragma once\nnamespace legacy { inline int zero() { return 0; } }\n";
+
+/// `main`, which adds up what the function `f_<name>` of each reader returns,
+/// and the units: each is `first`, then its text.
+fn readers(first: &str, texts: &[(&str, &str)]) -> (String, Vec<(String, String)>) {
+    let names = || texts.iter().map(|t| t.0);
+    let declared: String = names().map(|n| format!("int f_{n}();\n")).collect();
+    let calls: String = names().map(|n| format!(" + f_{n}()")).collect();
+    let main = format!("{MOVED}{declared}int main() {{ return legacy::zero(){calls}; }}\n");
+    let units = texts.iter().map(|(n, text)| (format!("{n}.cpp"), format!("{first}{text}")));
+    (main, units.collect())
+}
+
+/// Every form of text for the assembler or the linker that the front end
+/// records. Each reader returns 1 while the name `_ZN6legacy5movedEv`, or the
+/// text `legacy` in `h.h`, is there. `same` and `resolver` name what stays.
+/// The first line of the unit is undecided.
+const TEXTS: [(&str, &str); 8] = [
+    (
+        "label",
+        "__attribute__((weak)) int alias() __asm__(\"_ZN6legacy5movedEv\");\n\
+         int f_label() { return alias ? 1 : 0; }\n",
+    ),
+    (
+        "weakref",
+        "static int alias() __attribute__((weakref(\"_ZN6legacy5movedEv\")));\n\
+         int f_weakref() { return alias ? 1 : 0; }\n",
+    ),
+    (
+        "redefined",
+        "#pragma redefine_extname alias _ZN6legacy5movedEv\n\
+         extern \"C\" __attribute__((weak)) int alias();\n\
+         int f_redefined() { return alias ? 1 : 0; }\n",
+    ),
+    (
+        "declaration",
+        "asm(\".weak _ZN6legacy5movedEv\\n.data\\n.globl in_asm\\n\
+         in_asm: .quad _ZN6legacy5movedEv\\n.text\");\nextern \"C\" long in_asm;\n\
+         int f_declaration() { return in_asm ? 1 : 0; }\n",
+    ),
+    (
+        "statement",
+        "extern \"C\" long in_body;\nint f_statement() {\n\
+         __asm__(\".weak _ZN6legacy5movedEv\\n.pushsection .data\\n.globl in_body\\n\
+         in_body: .quad _ZN6legacy5movedEv\\n.popsection\");\nreturn in_body ? 1 : 0; }\n",
+    ),
+    (
+        "included",
+        "asm(\".data\\n.globl from\\nfrom: .incbin \\\"h.h\\\"\\n.globl to\\nto:\\n.text\");\n\
+         extern \"C\" char from[], to[];\nint f_included() {\n\
+         for (char *p = from; p + 2 < to; ++p)\n\
+         if (p[0] == 'l' && p[1] == 'e' && p[2] == 'g') return 1;\nreturn 0; }\n",
+    ),
+    (
+        "same",
+        "extern \"C\" int target() { return 0; }\nint al() __attribute__((alias(\"target\")));\n\
+         int f_same() { return al(); }\n",
+    ),
+    (
+        "resolver",
+        "extern \"C\" int impl() { return 0; }\nextern \"C\" int (*pick())() { return impl; }\n\
+         int chosen() __attribute__((ifunc(\"pick\")));\nint f_resolver() { return chosen(); }\n",
+    ),
+];
+
+/// The front end does not resolve such text, so the run cannot say that the
+/// move does not reach its reader. An undecided line rejects it, as without
+/// the rule. The values show why: without the rule for text, the image would
+/// be published.
+#[test]
+fn wp623_a_reader_with_text_for_the_assembler_or_the_linker_is_judged() {
+    let (main, units) = readers(UNDECIDED, &TEXTS);
+    let mut files = vec![("m.cpp", &main[..]), ("h.h", MOVED_H)];
+    files.extend(units.iter().map(|(n, text)| (&n[..], &text[..])));
+    let flags: [(&str, &[&str]); 1] = [("included.cpp", &["-Wa,-I{dir}"])];
+    let program = Program { files: &files, flags: &flags, ..Program::default() };
+    for standard in ALL {
+        let run = judge_program("texts", standard, program, &[]);
+        let mut rejected = run.rejected();
+        rejected.sort_unstable();
+        let mut all: Vec<_> = units.iter().map(|u| &u.0[..]).collect();
+        all.sort_unstable();
+        assert_eq!(rejected, all, "{standard}");
+        assert_eq!(run.unchanged(), (0, vec![]), "{standard}");
+        run.values((6, 0), true);
+    }
+}
+
+/// `#pragma weak a = b` is an alias too. GCC mangles `b` in another way than
+/// Clang and does not link this program.
+#[test]
+fn wp623_a_reader_with_a_weak_alias_pragma_is_judged() {
+    let b = format!(
+        "{UNDECIDED}extern \"C\" int target() {{ return 0; }}\n#pragma weak again = target\n\
+         int again();\nint other() {{ return again(); }}\n"
+    );
+    let files = [("m.cpp", MOVES), ("b.cpp", &b)];
+    for standard in ALL {
+        let run = judge("weak-pragma", standard, &files, &[]);
+        assert_eq!(run.rejected(), ["b.cpp"], "{standard}");
+        run.values((7, 7), false);
+    }
+}
+
+/// The headers of the C library have asm labels of their own. They do not
+/// count, or a reader of `<cstring>` would never be `unchanged`.
+#[test]
+fn wp623_a_reader_of_a_standard_header_is_unchanged() {
+    let b = format!(
+        "#include <cstring>\n{UNDECIDED}int other() {{ return int(std::strlen(\"\")); }}\n"
+    );
+    let files = [("m.cpp", MOVES), ("b.cpp", &b)];
+    for standard in ALL {
+        let run = judge("standard-header", standard, &files, &[]);
+        run.published();
+        assert_eq!(run.unchanged(), (1, vec!["b.cpp"]), "{standard}");
+        run.values((7, 7), true);
+    }
+}
+
+/// STATED LIMIT, known wrong, not wanted behaviour. Nothing records these uses
+/// of the old linkage name: a string for `dlsym`, a linker option, and an asm
+/// label in a header that is a system header by `-isystem` or by its pragma.
+/// Each reader is `unchanged`, with an undecided line or without, and the
+/// published program returns 3 less. A main without the rule rejects the
+/// readers with an undecided line, and publishes the others as here. WP-600 is
+/// to list such names.
+#[test]
+fn known_wrong_wp623_an_old_linkage_name_that_no_record_has_is_not_seen() {
+    let label = "__attribute__((weak)) int alias() __asm__(\"_ZN6legacy5movedEv\");\n";
+    let pragma = format!("#pragma GCC system_header\n{label}");
+    let texts = [
+        (
+            "opened",
+            "extern \"C\" void *dlsym(void *, const char *);\n\
+             int f_opened() { return dlsym(nullptr, \"_ZN6legacy5movedEv\") ? 1 : 0; }\n",
+        ),
+        ("option", "#include <label.h>\nint f_option() { return alias ? 1 : 0; }\n"),
+        ("pragma", "#include \"dep/pragma.h\"\nint f_pragma() { return alias ? 1 : 0; }\n"),
+        (
+            "linked",
+            "extern \"C\" __attribute__((weak)) int by_option();\n\
+             int f_linked() { return by_option ? 1 : 0; }\n",
+        ),
+    ];
+    let flags: [(&str, &[&str]); 1] = [("option.cpp", &["-isystem", "{dir}/dep"])];
+    for (tag, first) in [("undecided", UNDECIDED), ("decided", "")] {
+        let (main, units) = readers(first, &texts);
+        let mut files = vec![("m.cpp", &main[..]), ("h.h", MOVED_H)];
+        files.extend([("dep/label.h", label), ("dep/pragma.h", &pragma)]);
+        files.extend(units.iter().map(|(n, text)| (&n[..], &text[..])));
+        let program = Program { files: &files, flags: &flags, ..Program::default() };
+        for standard in ALL {
+            let run = judge_program(&format!("known-wrong-{tag}"), standard, program, &[]);
+            run.published();
+            let (unchanged, mut listed) = run.unchanged();
+            listed.sort_unstable();
+            assert_eq!(unchanged, 4, "{tag} {standard}");
+            let all = ["linked.cpp", "opened.cpp", "option.cpp", "pragma.cpp"];
+            assert_eq!(listed, if first.is_empty() { &[][..] } else { &all }, "{tag} {standard}");
+            run.post();
+            run.linked(&["-rdynamic"], true, |tree, code| {
+                assert_eq!(code, Ok(if tree == "src" { 3 } else { 0 }), "{tag} {standard} {tree}");
+            });
+            // With the option, the sources give 4 and the image does not link.
+            let option = ["-rdynamic", "-Wl,--defsym=by_option=_ZN6legacy5movedEv"];
+            run.linked(&option, true, |tree, code| match code {
+                Ok(code) => assert_eq!((tree, code), ("src", 4), "{tag} {standard}"),
+                Err(message) => {
+                    assert_eq!(tree, "post", "{tag} {standard}: {message}");
+                    assert!(message.contains("_ZN6legacy5movedEv"), "{message}");
+                }
+            });
         }
     }
 }
 
-/// STATED LIMIT, known wrong, not wanted behaviour. A name that reaches the
-/// linker as text is not seen: `b.cpp` binds to the old linkage name of what
-/// moves. WP-600 is to list such names in the report of a run. With the
-/// undecided part, `b.cpp` was rejected by accident before WP-623. With a
-/// strong symbol the image does not link.
+/// The response files of a command are inputs of its reader. The run edits
+/// `x.rsp`, which `m.cpp` includes. `direct` names it, `nested` and `below`
+/// name one that names it, always from the directory of the command, and
+/// `linked` names a link to it. No edit reaches `other.rsp`.
 #[test]
-fn wp623_limit_an_old_linkage_name_written_as_text_is_not_seen() {
-    let main = "namespace legacy { int moved() { return 1; } }\nint other();\n\
-                int main() { return other(); }\n";
-    let label = "int alias() __asm__(\"_ZN6legacy5movedEv\");\n";
-    let weak = format!("__attribute__((weak)) {label}int other() {{ return alias ? 8 : 50; }}\n");
-    let undecided = format!("static_assert([] {{ return 4; }}() == 4);\n{weak}");
-    let strong = format!("{label}int other() {{ return alias() ? 8 : 50; }}\n");
-    let programs =
-        [("weak-undecided", &undecided, true), ("weak", &weak, false), ("strong", &strong, false)];
-    for (name, b, listed) in programs {
-        let files = [("m.cpp", main), ("b.cpp", b)];
-        for standard in ALL {
-            let run = judge(&format!("label-{name}"), standard, &files, &[]);
-            assert_eq!(run.stop(), "refusal_free", "{name} {standard}");
-            let listed = if listed { vec!["b.cpp"] } else { vec![] };
-            assert_eq!(run.unchanged(), (1, listed), "{name} {standard}");
-            if name != "strong" {
-                run.values(standard, &files, (8, 50), true);
-                continue;
+fn wp623_a_reader_whose_response_file_is_edited_is_judged() {
+    let main = "namespace legacy { inline int f() { return 7; } }
+struct S { S &operator-(int) { return *this; } S &operator=(int) { return *this; } };
+int DLEG;
+int f_direct(), f_nested(), f_below(), f_linked(), f_other();
+int main() { S s; int DLEG = 0;
+(s
+#include \"x.rsp\"
+);
+return f_direct() + f_nested() + f_below() + f_linked() + f_other(); }
+";
+    let unit = |name: &str| {
+        format!(
+            "{UNDECIDED}#define T(x) #x\n#define V(x) T(x)\n\
+             int f_{name}() {{ return V(LEG)[0] == 'l' ? 1 : 0; }}\n"
+        )
+    };
+    let [direct, nested, below, linked, other] =
+        ["direct", "nested", "below", "linked", "other"].map(unit);
+    let files = [
+        ("m.cpp", main),
+        ("x.rsp", "-DLEG=legacy::f()\n"),
+        ("../outer.rsp", "-DOUTER @x.rsp\n"),
+        ("../deep.rsp", "@../outer.rsp\n"),
+        ("../other.rsp", "-DLEG=last\n"),
+        ("direct.cpp", &direct),
+        ("nested.cpp", &nested),
+        ("below.cpp", &below),
+        ("linked.cpp", &linked),
+        ("other.cpp", &other),
+    ];
+    let flags: [(&str, &[&str]); 5] = [
+        ("direct.cpp", &["@{dir}/x.rsp"]),
+        ("nested.cpp", &["@../outer.rsp"]),
+        ("below.cpp", &["@../deep.rsp"]),
+        ("linked.cpp", &["@link.rsp"]),
+        ("other.cpp", &["@../other.rsp"]),
+    ];
+    let program =
+        Program { files: &files, links: &[("link.rsp", "x.rsp")], flags: &flags, units: &[] };
+    for standard in ALL {
+        let run = judge_program("response", standard, program, &[]);
+        let mut rejected = run.rejected();
+        rejected.sort_unstable();
+        assert_eq!(rejected, ["below.cpp", "direct.cpp", "linked.cpp", "nested.cpp"], "{standard}");
+        assert_eq!(run.unchanged(), (1, vec!["other.cpp"]), "{standard}");
+        run.values((5, 1), true);
+    }
+}
+
+/// `b.cpp` imports a module file that was made from the sources, and the run
+/// edits `m.cppm` itself or a header of it. The run makes no module file anew,
+/// so its parse of `b.cpp` ends with an error: the reader is not compared, and
+/// nothing is published. A module is C++20.
+#[test]
+fn wp623_a_reader_of_a_module_whose_source_is_edited_stops_the_run() {
+    let header = "#pragma once\nnamespace legacy { inline int g() { return 7; } }\n";
+    let own = "export module M;\nnamespace legacy { inline int f() { return 7; } }\n\
+               export inline int from() { return legacy::f(); }\n";
+    let included = "module;\n#include \"h.h\"\nexport module M;\n\
+                    export inline int from() { return legacy::g(); }\n";
+    let main = "#include \"h.h\"\nint other();\nint main() { return legacy::g() + other(); }\n";
+    let flags: [(&str, &[&str]); 1] = [("b.cpp", &["-fmodule-file=M={dir}/../M.pcm"])];
+    for (tag, interface, edited) in [("own", own, "m.cppm"), ("included", included, "h.h")] {
+        for (line, standard) in [(UNDECIDED, "c++20"), ("", "c++20"), (UNDECIDED, "c++23")] {
+            let b = format!("import M;\n{line}int other() {{ return from() - 7; }}\n");
+            let files = [("m.cpp", main), ("h.h", header), ("m.cppm", interface), ("b.cpp", &b)];
+            let root = test_root(&format!("wp623-module-{tag}-{}-{standard}", line.len()));
+            let src = root.join("src");
+            fs::create_dir_all(&src).unwrap();
+            for (name, text) in files {
+                fs::write(src.join(name), text).unwrap();
             }
-            let post = run.post(&files);
-            let mut clang = oracle::oracle().link();
-            clang.arg(format!("-std={standard}")).args([post.join("m.cpp"), post.join("b.cpp")]);
-            let out = clang.arg("-o").arg(run.root.join("prog")).output().unwrap();
-            let err = String::from_utf8_lossy(&out.stderr);
-            assert!(!out.status.success(), "{standard}");
-            assert!(err.contains("undefined symbol: legacy::moved()"), "{standard}: {err}");
+            module_file::precompile(standard, &[], &src.join("m.cppm"), &root.join("M.pcm"));
+            let program = Program { files: &files, flags: &flags, units: &["m.cppm"], links: &[] };
+            let options = ["--judged-control", "--closed-world"];
+            let summary = run_program(&root, standard, program, &options);
+            let run = Judged { root, summary, standard, program };
+            assert_eq!(run.rejected(), ["b.cpp"], "{tag} {standard}");
+            let said = format!("{:?}", run.control());
+            assert!(
+                said.contains(&format!("the overlay replaces or removes '{edited}'")),
+                "{said}"
+            );
         }
     }
 }

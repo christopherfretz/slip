@@ -9,7 +9,7 @@ use slip_cdb::normalise::{
     ACTIONS, KEPT_SEPARATE, LAUNCHERS, NOT_SOURCE_EXTENSIONS, Normalised, REMOVED_ALONE,
     REMOVED_SEPARATE, normalise,
 };
-use slip_cdb::rsp::{MAX_DEPTH, expand};
+use slip_cdb::rsp::{MAX_DEPTH, expand, expand_with_files};
 use slip_cdb::split::split_command;
 use slip_model::Reason;
 
@@ -837,6 +837,21 @@ fn s4_gnu_rules_apply_in_files() {
 fn s4_argv0_not_expanded() {
     let t = TempDir::new("rsp");
     assert_eq!(expanded(&t, &["@cc", "x.c"]), ["@cc", "x.c"]);
+}
+
+/// WP-623: the files that gave the words, at every depth, in the order read.
+#[test]
+fn s4_the_files_that_were_read() {
+    let t = TempDir::new("rsp");
+    t.write("sub/outer.rsp", "@inner.rsp -DA @sub/../last.rsp");
+    t.write("inner.rsp", "");
+    t.write("last.rsp", "-DB");
+    let absolute = format!("@{}", t.abs("last.rsp"));
+    let args = strings(&["@cc", "@sub/outer.rsp", "x.c", "@", &absolute]);
+    let (words, files) = expand_with_files(t.path(), &args).unwrap();
+    assert_eq!(words, expand(t.path(), &args).unwrap());
+    let read = ["sub/outer.rsp", "inner.rsp", "sub/../last.rsp", "last.rsp"];
+    assert_eq!(files, read.map(|f| t.path().join(f)));
 }
 
 #[test]

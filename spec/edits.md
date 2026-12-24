@@ -2493,12 +2493,7 @@ whether that observer has an entity a rule renames. With no rules, an
 observer that read no overlay file is `unchanged` and gets no job
 (`verify.md` §5.5).
 
-An overlay entry whose `post` is its `pre` edits nothing. The trusted base
-does not count it as an overlay file here (`verify.md` §5.5, WP-623). The
-coordinator does, so without rules a reader of the file gets a job.
-
-When such an observer has a job, with rules or because the command gives
-every observer one, the trusted base decides its state by
+With rules, the trusted base decides such an observer's state by
 **Rule U** (`verify.md` §5.5): the coordinator gives the report, with
 the job's shard, the observer's map shard from the same read that gave
 the content id its verdict is checked against
@@ -2528,6 +2523,9 @@ overlay creates no file (§7.1): an overlay file with no identity is a
 path that finds nothing, which a lookup that failed in the pre-image
 (an `#include` or `__has_include` probed and not found) could find in
 the post-image, so then no observer is unchanged (`verify.md` §5.5 (b)).
+In a migration, an entry whose `post` is its `pre` edits nothing, and the
+response files of the command are inputs too
+(`spec/landed/migrate/WP-623.md` §2).
 
 ("Open questions": a trusted filter of keys in the map shard would let
 most observers that read no overlay file skip the job.)
@@ -4149,7 +4147,6 @@ tier <strict|by_outcome|not_accepted>: strict <n>, by_outcome <n>, not_accepted 
 agreement: stale <n>, unused rules <n>
 identical: unchanged <n>, rule matched <n>, walks differ <n>       Rule U (verify.md §5.5); omitted when the first two are 0
 walks differ <main file>                  one per observer of the third count, in plan order
-overruled <main file>                     one per unchanged observer whose own comparison said `mismatch` (verify.md §5.5, WP-623)
 ownership: conflicts <n>, unkeyable <n> (folded <n> observer(s))   omitted when both are 0 (WP-150)
 ownership pending: <n> observer(s)        omitted when 0 (WP-180 re-check e, N-E2); only under a namespace rule (verify.md §9.3, WP-290)
                                           then the `rebuilt`, `unused rebuilt`, `rebuilt file` and `hint:` lines of verify.md §9.4

@@ -59,3 +59,57 @@ fn files_of(o: &Observer, databases: &[Result<Vec<Result<Entry, Defect>>, String
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use slip_model::{Command, Configuration, FileRef, Language, Origin};
+
+    use super::*;
+
+    /// A run whose database was written again since the plan has no answer for
+    /// any reader, and neither has a reader whose response file is gone.
+    #[test]
+    fn wp623_files_that_are_not_the_plans_are_not_known() {
+        let root = std::env::temp_dir().join(format!("slip-wp623-files-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let [db, rsp] = ["db.json", "x.rsp"].map(|name| root.join(name));
+        let dir = root.display();
+        let entry = |words: &str| {
+            format!(
+                "{{\"directory\": \"{dir}\", \"file\": \"a.cpp\", \"command\": \"cc {words} a.cpp\"}}"
+            )
+        };
+        let text = format!("[{}, {}, {}]", entry(""), entry("@x.rsp"), entry("@gone.rsp"));
+        std::fs::write(&rsp, "-DX").unwrap();
+        std::fs::write(&db, &text).unwrap();
+        let path = db.as_os_str().as_bytes().to_vec();
+        let database =
+            FileRef { path, size: text.len() as u64, content: content_digest(text.as_bytes()) };
+        let observer = |entry: u64| Observer {
+            id: Digest([entry as u8; 32]),
+            command: Command { directory: vec![], argv: vec![], env: vec![] },
+            language: Language::Cxx,
+            cost_hint: 0,
+            main: database.clone(),
+            origins: vec![Origin { configuration: 0, entry }],
+        };
+        let plan = Plan {
+            tool_slip: String::new(),
+            tool_kiln: String::new(),
+            closed_world: true,
+            configurations: vec![Configuration { name: "c".into(), database: database.clone() }],
+            observers: (0..3).map(observer).collect(),
+            excluded: vec![],
+        };
+        let [none, named, gone] = [0, 1, 2].map(|i| plan.observers[i].id);
+        let of = |id| CommandFiles::default().of(&plan, &id).cloned();
+        assert_eq!(of(none), None);
+        assert_eq!(of(named), Some(Ok(vec![rsp.as_os_str().as_bytes().to_vec()])));
+        assert!(of(gone).unwrap().unwrap_err().contains("gone.rsp"));
+        std::fs::write(&db, format!("{text}\n")).unwrap();
+        for id in [none, named, gone] {
+            assert!(of(id).unwrap().unwrap_err().contains("is not the plan's any more"));
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
