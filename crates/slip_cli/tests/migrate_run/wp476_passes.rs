@@ -990,6 +990,7 @@ fn shifted_opener(tag: &str, world: &[&str]) {
     // c.cpp skips through the read-only chain. Its opener is already
     // shifted for pass 2, but the flat gate projects it from T(0).
     let root = test_root(tag);
+    let declared = root.join("declared");
     let hook = "#ifdef WRITE_HOOK
 namespace legacy { inline int hook(){return 2;} }
 #endif
@@ -1018,7 +1019,12 @@ namespace legacy { inline int hook(){return 2;} }
                 ("dep/d.h", "#include \"../hook.h\"\n"),
                 ("dep/nested.h", "// dependency\n"),
             ],
-            &[options, world, &["--no-old-spelling-aliases"]].concat(),
+            &[
+                options,
+                world,
+                &["--no-old-spelling-aliases", "--declared", declared.to_str().unwrap()],
+            ]
+            .concat(),
         )
     };
     let one = run(&["--site-ladders"]);
@@ -1043,8 +1049,15 @@ namespace legacy { inline int hook(){return 2;} }
         gate.iter().filter(|(key, _)| key != published).cloned().collect::<Vec<_>>()
     };
     assert_eq!(judged(first), judged(original));
-    for (round, names) in [(original, &["/c.cpp"][..]), (first, &[]), (second, &["/c.cpp"])] {
-        let readers = rows(round.get("publication").unwrap(), published);
+    // The skipped group is pending for c.cpp in the open world only. The closed
+    // world lets the group through and verifies c.cpp.
+    let last: &[&str] = if world.is_empty() { &[] } else { &["/c.cpp"] };
+    for (round, names) in [(original, last), (first, &[]), (second, last)] {
+        let gate = round.get("publication").unwrap();
+        if world.is_empty() {
+            assert_eq!(get_u64(gate, "unverified"), Some(0), "{gate:?}");
+        }
+        let readers = rows(gate, published);
         assert_eq!(readers.len(), names.len(), "{readers:?}");
         for (reader, name) in readers.iter().zip(names) {
             assert!(get_str(reader, "main").unwrap().ends_with(name), "{reader:?}");
@@ -1064,6 +1077,19 @@ namespace legacy { inline int hook(){return 2;} }
         assert!(get_str(place, "file").unwrap().ends_with("/hook.h"));
         assert_eq!(get_u64(place, "line"), Some(4));
         assert!(rows(summary, "refutations").is_empty());
+    }
+    if world.is_empty() {
+        // An empty list must not come from a missing reader: `slip verify`
+        // accepts the published image in all three, c.cpp among them.
+        let mains = rows(&result, "units").iter().map(|u| get_str(u, "main_path").unwrap());
+        let mut mains: Vec<_> = mains.map(|main| main.rsplit('/').next().unwrap()).collect();
+        mains.sort_unstable();
+        assert_eq!(mains, ["b.cpp", "c.cpp", "m.cpp"]);
+        assert_eq!(get_field(unit(&result, "/c.cpp"), "frozen"), Some(&Value::Bool(false)));
+        let (code, report) = wp512_created::verify_report(&root, &result, "declared");
+        assert_eq!((code, get_str(&report, "verdict")), (0, Some("verified")), "{report:?}");
+        let observers = report.get("observers").unwrap();
+        assert_eq!(get_u64(observers, "verified"), Some(3), "{observers:?}");
     }
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+#define FUN ::acme::f"));
