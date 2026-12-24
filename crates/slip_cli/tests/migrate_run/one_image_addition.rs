@@ -7,8 +7,10 @@ use super::one_image_definition::{
     ENGINE, LADDERS, ORDINARY, Program, STANDARDS, compilers, migrate, program, right,
     verify_report,
 };
+use super::wp571_split::migrate_at;
 use super::wp584_compilers::published;
 use super::*;
+use crate::built::{gcc, with_linker};
 
 /// What Clang 19 and what each GCC gives for an image: a value, or no
 /// program.
@@ -137,5 +139,69 @@ template <class T> struct K {{ friend {attribute} int S<T>::f(); }};\n"
         );
         let p = program(name, &dep, "int main() { return S<int>().f(); }\n");
         refused(&p, "S<int>::f()", SEVEN, [LADDERS.2, None]);
+    }
+}
+
+/// Two readers select different overloads by one macro text, so it is one
+/// proposal and each reader's selection is the right one (WP-610). In the
+/// second reader the text tries a candidate that completes `K<int>`. What the
+/// friend does to `probe` there is a finding on another unit than the call,
+/// and it refuses the text for both readers. A friend that adds nothing does
+/// not.
+#[test]
+fn equal_texts_do_not_admit_what_an_instantiation_changes() {
+    let header = "#pragma once
+namespace legacy { namespace detail {
+inline int take(int) { return 3; }
+inline int take(long) { return 4; }
+} }
+#define TAKE(E) legacy::detail::take(E)\n";
+    let main = "#include \"t.h\"\nint other();\nint main() { return TAKE(1) + other(); }\n";
+    let candidate = "namespace acme { namespace detail { int take(const K<int> &); } }\n";
+    let constructor = "__attribute__((constructor)) int probe();";
+    let weak = "extern \"C\" __attribute__((weak)) int probe();";
+    let started = "int probe() { n = 50; return 1; }\nint other() { return TAKE(1L) + n - 7; }\n";
+    let asks = "int other() { int (*volatile p)() = probe; return TAKE(1L) + (p ? 43 : 0); }\n";
+    for (name, first, friend, unit, after) in [
+        ("adds", "int probe();", constructor, started, Some(50)),
+        ("defines", weak, "int probe() { return 1; }", asks, Some(50)),
+        ("nothing", "int probe();", "int probe();", started, None),
+    ] {
+        let dep = format!(
+            "#pragma once\ninline int n = 7;\n{first}\n\
+             template <class T> struct K {{ K(T); friend {friend} }};\n{candidate}"
+        );
+        let unit = format!("#include \"dep/d.h\"\n#include \"t.h\"\n{unit}");
+        let extra = [("dep/d.h", &*dep), ("t.h", header), ("b.cpp", &unit)];
+        for standard in STANDARDS {
+            for (mode, options) in [(ENGINE.0, ENGINE.1), (LADDERS.0, LADDERS.1)] {
+                let at = format!("one-text-{name}-{mode}-{standard}");
+                let run = migrate_at(standard, &at, main, &extra, "", options, None);
+                assert_eq!(run.code, 7, "{at}");
+                let rewritten = run.patch.contains("+#define TAKE(E) ::acme::detail::take(E)");
+                assert_eq!(rewritten, after.is_none(), "{at}: {}\n{:?}", run.patch, run.summary);
+                if mode == ENGINE.0 {
+                    let stop = if after.is_none() { "refusal_free" } else { "rejected" };
+                    assert_eq!(run.stop(), stop, "{at}: {:?}", run.summary);
+                }
+                // What the refused text gives.
+                let Some(after) = after else { continue };
+                let moved = run.root.join("moved");
+                fs::create_dir_all(moved.join("dep")).unwrap();
+                let file = |name: &str, text: &str| {
+                    fs::write(moved.join(name), text.replace("legacy", "acme")).unwrap();
+                };
+                file("m.cpp", main);
+                extra.iter().for_each(|(name, text)| file(name, text));
+                let Some(gcc) = gcc("one text for two readers") else { continue };
+                let mut build = with_linker(&gcc);
+                build.arg(format!("-std={standard}")).args(["-w", "-I"]).arg(&moved);
+                let units = ["m.cpp", "b.cpp"].map(|unit| moved.join(unit));
+                let out = build.args(units).arg("-o").arg(moved.join("prog")).output().unwrap();
+                assert!(out.status.success(), "{at}: {}", String::from_utf8_lossy(&out.stderr));
+                let code = proc::program(moved.join("prog")).status().unwrap().code();
+                assert_eq!(code, Some(after), "{at}");
+            }
+        }
     }
 }

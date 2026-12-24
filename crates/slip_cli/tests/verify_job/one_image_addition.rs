@@ -152,3 +152,17 @@ fn what_two_instantiations_add_is_added_once() {
     p.dep.push_str("constexpr int z = sizeof(K<char>);\n");
     right(&[p]);
 }
+
+/// A block-scope using-declaration writes the entity that it names (WP-602),
+/// not its declarations: the friend's is one more in one image, which is no
+/// difference, and what it adds is found in the unit of `probe`.
+#[test]
+fn a_block_scope_using_declaration_names_the_function_in_both_images() {
+    let constructor = "__attribute__((constructor)) int probe();";
+    let named = "int probe() { n = 50; return 1; }
+int read() { using ::probe; return sizeof(probe()) == sizeof(int) ? n : 0; }
+int main() { return read(); }\n";
+    let using = |name, text| friend(name, "int probe();", text, named);
+    wrong("probe()", &[(using("using-adds", constructor), RIGHT, WRONG)]);
+    right(&[using("using-plain", "int probe();")]);
+}

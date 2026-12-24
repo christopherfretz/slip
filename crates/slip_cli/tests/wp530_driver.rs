@@ -12,6 +12,8 @@ use app::{
     verify_diagnostics, verify_job, verify_sites, version_line, worker,
 };
 
+#[path = "../../../tests/common/built.rs"]
+mod built;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
@@ -26,7 +28,7 @@ use slip_model::{
     json::{self, Value},
 };
 
-const CASES: [(&str, &str); 13] = [
+const CASES: [(&str, &str); 14] = [
     ("wp530_unreconciled_pass_publishes_the_first_bank", "abandon"),
     ("wp530_second_frame_rebuild_carries_or_refuses_the_forwarder", "rebuild"),
     ("wp530_replay_drops_the_first_pass_forwarder", "drop"),
@@ -37,6 +39,7 @@ const CASES: [(&str, &str); 13] = [
     ("wp571_the_last_gate_knows_a_mover_the_report_lacks", "unplaced"),
     ("wp571_a_replay_declares_what_it_left_behind", "declared"),
     ("wp571_an_unedited_replay_keeps_every_mover", "unedited"),
+    ("wp610_the_last_gate_knows_a_mover_whose_key_changed", "key"),
     ("wp584_the_accepted_steps_are_those_of_the_control", "audit"),
     ("wp584_a_reader_that_answers_twice_in_two_ways_ends_the_run", "disagree"),
     ("wp584_a_reader_that_rejects_what_it_cannot_see_ends_the_run", "no_difference"),
@@ -66,6 +69,7 @@ fn main() -> ExitCode {
                 "repair" => check_repair(),
                 "declared" => check_declared(),
                 "unedited" => check_unedited(),
+                "key" => check_key(),
                 "audit" => check_audit(),
                 "disagree" => check_fault("1", "reader_retry_disagreed"),
                 "no_difference" => check_fault("2", "regression_without_difference"),
@@ -136,8 +140,9 @@ fn verify(root: &Path, summary: &Value) {
     let src = root.join("src");
     let post = root.join("post");
     fs::create_dir(&post).unwrap();
-    for name in ["m.cpp", "b.cpp"] {
-        fs::copy(src.join(name), post.join(name)).unwrap();
+    for file in fs::read_dir(&src).unwrap() {
+        let file = file.unwrap();
+        fs::copy(file.path(), post.join(file.file_name())).unwrap();
     }
     for file in Overlay::from_bytes(&raw).unwrap().files {
         let name = file.path.rsplit(|&b| b == b'/').next().unwrap();
@@ -163,13 +168,20 @@ fn verify(root: &Path, summary: &Value) {
     assert!(out.lines().any(|l| l == "verdict verified"), "{out}");
 }
 
-/// The replay drops the write of the opening of `operator+`, but keeps the
-/// spelling of its parameters. The function stays, and DECL says so.
+/// The replay drops the write of the opening of `operator+`, and takes the
+/// next spelling of the call in its body. The function stays, and DECL says
+/// so.
 fn check_declared() {
-    let root = run_case("drop");
+    let body = ADL.replace("return 3", "return legacy::one() + 2");
+    let second = format!("#include \"one.h\"\n{body}");
+    let one = "namespace legacy { inline int one() { return 1; } }\n";
+    let files = [("m.cpp", WRAP), ("b.cpp", &second), ("one.h", one)];
+    let case = [("WP530_CASE", "drop")];
+    let (root, _) = run_files("drop", &case, &files, "stay legacy::T\n", "c++20", &LADDERS);
     let summary = summary(&root);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(patch.contains("+namespace legacy { int operator+(::legacy::T"), "{patch}");
+    let written = "+namespace legacy { int operator+(T,T) { return ::acme::one() + 2; } }";
+    assert!(patch.contains(written), "{patch}");
     let [replay] = rows(&summary, "replays") else { panic!("{summary:?}") };
     assert_eq!(field(replay, "action"), "step_back");
     let census = summary.get("stayer_census").unwrap();
@@ -256,10 +268,50 @@ fn check_repair() {
     assert!(!patch.lines().any(edited), "{patch}");
 }
 
+/// The first pass moves `Arg` and changes the key of `f`. The second moves
+/// `f`, and its image has lost the edit of the second declaration. The last
+/// gate has to name `f` by its key in the sources, and only `f` stays.
+fn check_key() {
+    let shared = "namespace legacy { struct Arg { int v; }; }
+namespace legacy { template<class T> int f(T*, Arg* a = nullptr){ return a ? a->v : 5; } }
+namespace legacy { inline int* h(){ return nullptr; } }
+namespace sub { namespace acme {
+#ifdef B
+int h();
+#endif
+}
+#define FUN ::legacy::f
+static int use(){ return FUN(legacy::h()); }
+}\n";
+    let main = "#include \"s.h\"\nint main(){ return sub::use() + (legacy::h() ? 1 : 0); }
+namespace legacy { template<class T> int f(T*, Arg*); }\n";
+    let other = "#define B\n#include \"s.h\"\nint b(){ return sub::use(); }\n";
+    let files = [("m.cpp", main), ("b.cpp", other), ("s.h", shared)];
+    let from = main.rfind("namespace").unwrap().to_string();
+    let options = ["--site-ladders", "--judge-rounds", "10", "--passes", "2"];
+    for standard in ["c++17", "c++20", "c++23"] {
+        let lose = [("WP571_LOSE", &*from)];
+        let (root, _) = run_files("key", &lose, &files, "", standard, &options);
+        let summary = summary(&root);
+        assert_eq!(field(&summary, "stop_reason"), "refusal_free", "{standard}");
+        let states: Vec<_> = rows(&summary, "passes").iter().map(|p| field(p, "state")).collect();
+        assert_eq!(states, ["banked", "banked"], "{standard}");
+        let actions: Vec<_> =
+            rows(&summary, "replays").iter().map(|r| field(r, "action")).collect();
+        assert_eq!(actions, ["step_back", "step_back"], "{standard}");
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert!(patch.contains("+namespace acme { struct Arg"), "{patch}");
+        assert!(!patch.contains("+namespace acme { template"), "{patch}");
+        verify(&root, &summary);
+    }
+}
+
 /// `acme::` is ambiguous at both names. The step of the header's name cures
 /// a.cpp and b.cpp, but c.cpp cannot read it: after its `C`, `::acme::S` is
 /// one name. So that trial is refused, and the step of the other name is
-/// tried alone.
+/// tried alone. Each name has two proposals with the text `acme::`, for two
+/// entities. Equal texts are one candidate (WP-610), so no judgment is of a
+/// text that was judged before.
 fn check_audit() {
     let types = "#pragma once
 namespace legacy { struct S { int v; }; inline int f() { return 1; } }
@@ -283,16 +335,19 @@ using namespace other;
         ("u.h", shared),
     ];
     let options = ["--judged-control", "--judge-rounds", "40"];
-    let (root, stderr) = run_files("audit", &[("WP584_AUDIT", "1")], &files, "", &options);
+    let (root, stderr) = run_files("audit", &[("WP584_AUDIT", "1")], &files, "", "c++20", &options);
     let summary = summary(&root);
     let control = judged(&summary);
     assert_eq!(field(control, "stop"), "rejected");
     let mut states: Vec<_> = rows(control, "units").iter().map(|u| field(u, "state")).collect();
     states.sort_unstable();
-    assert_eq!(states, ["accepted", "accepted", "refuted", "withdrawn"], "{control:?}");
+    assert_eq!(states, ["accepted", "refuted"], "{control:?}");
     let audits: Vec<_> = stderr.lines().filter(|l| l.starts_with("audited")).collect();
     let after = |steps, judged| format!("audited {steps} step(s) after {judged} judgment(s)");
-    assert_eq!(audits, [after(0, 1), after(2, 2), after(2, 4), after(2, 4)], "{stderr}");
+    assert_eq!(audits, [after(0, 1), after(1, 3), after(1, 3)], "{stderr}");
+    let sites = [("m.cpp", "return ", "f()"), ("u.h", "TYPE ", "S::*")];
+    let texts = [["acme::", "acme::"], ["::acme::", "::acme::"], ["::acme::", "acme::"]];
+    assert_eq!(built::judged_texts(&root, control, sites), texts, "{control:?}");
 }
 
 fn judged(summary: &Value) -> &Value {
@@ -310,7 +365,7 @@ int g(){return legacy::k();}
 ";
     let files = [("m.cpp", main), ("b.cpp", "int main() {}\n")];
     let faults = [("WP584_AUDIT", "1"), ("WP584_FAULT", times)];
-    let (root, _) = run_files(stop, &faults, &files, "", &["--judged-control"]);
+    let (root, _) = run_files(stop, &faults, &files, "", "c++20", &["--judged-control"]);
     let summary = summary(&root);
     let control = judged(&summary);
     assert_eq!((field(&summary, "stop_reason"), field(control, "stop")), (stop, stop));
@@ -326,7 +381,7 @@ fn run_with(
     options: &[&str],
 ) -> case_scratch::Scratch {
     let files = [("m.cpp", main), ("b.cpp", ADL)];
-    run_files(case, &[variable], &files, "stay legacy::T\n", options).0
+    run_files(case, &[variable], &files, "stay legacy::T\n", "c++20", options).0
 }
 
 /// The directory of the run, and what it wrote to standard error.
@@ -335,6 +390,7 @@ fn run_files(
     variables: &[(&str, &str)],
     files: &[(&str, &str)],
     policy: &str,
+    standard: &str,
     options: &[&str],
 ) -> (case_scratch::Scratch, String) {
     let root = case_scratch::Scratch::in_test_root_or_temp(&format!("wp530-{case}"))
@@ -351,7 +407,7 @@ fn run_files(
     let dir = src.display();
     let units = files.iter().filter(|(name, _)| name.contains(".cpp"));
     let db: Vec<_> = units.map(|(file, _)| format!(
-        r#"{{"directory":"{dir}","file":"{dir}/{file}","arguments":["{cc}","-std=c++20","-c","{dir}/{file}"]}}"#
+        r#"{{"directory":"{dir}","file":"{dir}/{file}","arguments":["{cc}","-std={standard}","-c","{dir}/{file}"]}}"#
     )).collect();
     fs::write(root.join("compile_commands.json"), format!("[{}]", db.join(","))).unwrap();
     let output = proc::program(env::current_exe().unwrap())
@@ -449,7 +505,9 @@ fn check(mode: &str) {
         assert!(cause.contains("no unit of the pre-images has a unit id"), "{cause}");
         assert!(rows(&summary, "created_units").iter().any(|r| cause.contains(field(r, "unit"))));
     } else {
-        let (two, next) = bank(second, "stepped_back");
+        // Before WP-610 the last gate refused the second image of `rebuild`.
+        let state = if mode == "drop" { "stepped_back" } else { "banked" };
+        let (two, next) = bank(second, state);
         assert_eq!(two.base, Some(id(first, "image")));
         assert_eq!(next.created(), initial.created());
     }
@@ -458,11 +516,8 @@ fn check(mode: &str) {
         assert!(rows(replay, "refuted").iter().any(|r| r.get("pass") == Some(&Value::Int(1))
             && r.get("site").unwrap().get("slot").and_then(Value::as_str) == Some("After/2")));
         assert!(rows(replay, "dropped").iter().any(|r| r.get("pass") == Some(&Value::Int(2))));
-        assert!(
-            patch.contains("+namespace legacy { int operator+(::legacy::T,::legacy::T)"),
-            "{patch}"
-        );
-        assert!(!patch.contains(IMPORT), "{patch}");
+        // Each spelling of this reader had one text, which the gate refuted.
+        assert!(!patch.contains("b.cpp") && !patch.contains(IMPORT), "{patch}");
         assert!(declared.created().is_empty());
         assert!(summary.get("created_units").is_none());
     } else {
@@ -478,5 +533,10 @@ fn check(mode: &str) {
             .collect();
         reported.sort_unstable();
         assert_eq!(reported, initial.created());
+    }
+    if mode == "rebuild" {
+        assert!(rows(&summary, "replays").is_empty());
+        verify(&root, &summary);
+        built::same_value(&root, field(&summary, "overlay"), &["m.cpp", "b.cpp"], "sum()", 3);
     }
 }

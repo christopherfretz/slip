@@ -1,2 +1,5 @@
 added use()
 defined g(int)
+# The instantiated class defines a friend that is declared elsewhere too,
+# so that friend has a unit of its own, which is indeterminate (digest §2.1a).
+indeterminate-b g(int)::<injected_friend>

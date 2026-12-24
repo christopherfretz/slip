@@ -273,6 +273,7 @@ fn part(key: u8, digest: u8, owner: u8, e: u32) -> Written {
         resolved: None,
         default_argument: None,
         substitution: None,
+        nominee: None,
     }));
     u.entity = <slip_kiln::kiln::ast::DeclId as slip_kiln::kiln::ast::RawId>::from_raw(e);
     u
@@ -1030,7 +1031,7 @@ fn wp475_equal_operand_keys_still_check_kind_and_digest() {
     }
 }
 
-/// The names of the units with flag bit 4, and what
+/// The names of the units with flag bit 5, and what
 /// `Output::defining_instantiations` says of their units `definition`.
 fn defined_by(src: &str) -> (Vec<String>, Vec<String>) {
     use slip_model::digests::Unit;

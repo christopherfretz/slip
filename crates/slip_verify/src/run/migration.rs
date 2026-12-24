@@ -410,11 +410,20 @@ impl MigrationReport {
     }
 }
 
+/// One listed `side_effect_unplaced` finding of a rejected reader (WP-631):
+/// what the finding is about, and its cause.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Unplaced {
+    pub name: String,
+    pub cause: String,
+}
+
 /// The publication gate's reading of a report (WP-250).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DefiniteRejections {
     /// Readers whose post-image did not parse, or with a changed, removed or
-    /// added unit other than a dropped nomination Kiln clears. Derived and
+    /// added unit other than a dropped nomination Kiln clears, or with a
+    /// side effect nothing places (WP-631). Derived and
     /// indeterminate findings are evidence, not a rejection.
     pub rejected: BTreeSet<Digest>,
     /// Readers whose only direct findings are dropped nominations Kiln
@@ -526,6 +535,12 @@ impl Report {
     /// rejection names when its post-image parsed.
     pub fn migration_finding_keys(&self) -> BTreeMap<Digest, BTreeSet<Digest>> {
         self.migration_findings.clone()
+    }
+
+    /// By reader: its listed `side_effect_unplaced` findings (WP-631). A
+    /// reader without one has no entry.
+    pub fn migration_unplaced(&self) -> BTreeMap<Digest, BTreeSet<Unplaced>> {
+        self.migration_unplaced.clone()
     }
 
     /// The overlay files each reader read with its bound post-image content.

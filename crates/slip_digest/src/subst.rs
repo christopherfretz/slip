@@ -459,6 +459,7 @@ fn sentinel(
                 root: true,
                 what: Some(what),
             }),
+            nominee: None,
         })),
         cold: Written::make_cold(Causes::of(cause), None),
     }
@@ -596,6 +597,7 @@ fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
                 root: owner.is_none(),
                 what: None,
             }),
+            nominee: None,
         })),
         cold: Written::make_cold(causes, None),
     }

@@ -17,9 +17,9 @@ use slip_model::digests::{
 use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
-    Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, ChangedSite,
-    RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE,
-    SCOPED_STAYER, SiteKind, pattern_digest, set_payload_digest_checked,
+    Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING,
+    ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING,
+    SCOPED_RULE, SCOPED_STAYER, SiteKind, pattern_digest, set_payload_digest_checked,
 };
 use slip_model::transform::Ownership;
 use slip_model::verdict::{
@@ -103,7 +103,8 @@ impl Exemptions {
             | FindingKind::DerivedChanged
             | FindingKind::DerivedOnlyPre
             | FindingKind::DerivedOnlyPost
-            | FindingKind::DerivedIndeterminate => None,
+            | FindingKind::DerivedIndeterminate
+            | FindingKind::SideEffectUnplaced => None,
         }
     }
 }
@@ -305,6 +306,10 @@ pub struct RelaxedStats {
     pub patterns: u64,
     /// `verify.relaxed.strings`: accepted pairs with at least one changed string site.
     pub strings: u64,
+    /// Changed string sites accepted on Kiln's deferred pattern proof.
+    pub deferred_strings: u64,
+    /// Of those, how many had no concrete holder in this command.
+    pub unwitnessed_strings: u64,
     /// `verify.relaxed.refused`: pairs where both units had a `RelaxedUnit` yet
     /// step 2r did not accept them.
     pub refused: u64,
@@ -557,7 +562,7 @@ fn check_groups(groups: &[&Group], post: bool) -> Result<(), CompareError> {
         if units.windows(2).any(|w| (w[0].key, w[0].digest) >= (w[1].key, w[1].digest)) {
             return Err(CompareError::UnitsNotAscending { class, file: file(), post });
         }
-        if units.iter().any(|u| u.flags & !Unit::FLAGS != 0) {
+        if units.iter().any(|u| !u.flags_allowed(class)) {
             return Err(CompareError::BadFlags { class, file: file(), post });
         }
         if u64::try_from(units.len()).ok() != Some(g.count) {
@@ -599,8 +604,10 @@ struct Occ<'a> {
     operand: bool,
     /// The unit records a failed or rejected substitution attempt (WP-318).
     substitution_attempt: bool,
+    /// The unit says an instantiation defines a friend (flag bit 4, WP-631).
+    injected_friend: bool,
     /// An instantiation of another entity defines the unit's entity (flag
-    /// bit 4, WP-696).
+    /// bit 5, WP-696).
     instantiation_defined: bool,
     class: GroupClass,
     file: &'a [u8],
@@ -631,6 +638,7 @@ impl<'a> Multisets<'a> {
             emitted: u.is_emitted(),
             operand: u.is_operand(),
             substitution_attempt: u.is_substitution_attempt(),
+            injected_friend: u.is_injected_friend(),
             instantiation_defined: u.is_instantiation_defined(),
             class,
             file,
@@ -1142,14 +1150,17 @@ fn site_passes(
         // G-str holds for any edit with a claim on the edited name, with or
         // without a namespace rule (`m4-trusted-base-gaps.md` §4.2, §5.1;
         // WP-285): no step of its argument reads a rule.
-        SiteKind::String => {
+        SiteKind::String | SiteKind::DeferredString | SiteKind::UnwitnessedString => {
             if pre_s.marks.is_empty() || pre_s.marks != post_s.marks {
                 return None;
             }
             if !pre_s.marks.iter().all(|&c| (cx.claim_holds)(c)) {
                 return None;
             }
-            Some(SitePass::Changed(0))
+            if pre_s.kind == SiteKind::String {
+                return Some(SitePass::Changed(0));
+            }
+            Some(SitePass::Changed(CHANGED_STRING | if owned { CHANGED_OWNED } else { 0 }))
         }
     }
 }
@@ -1193,6 +1204,8 @@ fn try_step_2r(
     }
     let mut changed: Vec<ChangedSite> = Vec::new();
     let mut strings: u64 = 0;
+    let mut deferred = 0;
+    let mut unwitnessed = 0;
     let mut set_payloads: Vec<(Digest, Digest)> = Vec::new();
     let owned = cx
         .closed_world
@@ -1207,8 +1220,17 @@ fn try_step_2r(
             if let SitePass::Changed(flags) = differs {
                 changed.push(ChangedSite { index: idx as u64, rows: post_s.rows, flags });
             }
-        } else if matches!(differs, SitePass::Changed(_)) {
+        } else if let SitePass::Changed(flags) = differs {
             strings += 1;
+            // A literal its own stream decays needs no instantiation. One a
+            // pattern defers does: it is residue until some observer of the
+            // run shows a decay (§9.3).
+            if flags & CHANGED_STRING != 0 {
+                let rows = u64::from(pre_s.kind == SiteKind::DeferredString);
+                deferred += 1;
+                unwitnessed += 1 - rows;
+                changed.push(ChangedSite { index: idx as u64, rows, flags });
+            }
         }
     }
     let file = first_file(pk, |o| o.differs)
@@ -1222,11 +1244,14 @@ fn try_step_2r(
     let raw_name = if pre_u.name.is_empty() { &post_u.name } else { &pre_u.name };
     let name = clip_name(raw_name);
     stats.accepted += 1;
-    if !changed.is_empty() {
+    if changed.iter().any(|c| !c.is_string()) {
         stats.patterns += 1;
     }
     if strings > 0 {
+        // A later, refused site must not leave an acceptance note behind.
         stats.strings += 1;
+        stats.deferred_strings += deferred;
+        stats.unwitnessed_strings += unwitnessed;
     }
     Ok(Some(Accepted {
         class,
@@ -1291,13 +1316,23 @@ pub fn compare_groups_full(
     // ascending: step 3 does not count them.
     let mut step4: Vec<Digest> = Vec::new();
 
-    // §4 steps 1, 2, 2r and 4, over D.
+    // The keys of step 1b's findings, ascending.
+    let mut injected: Vec<Digest> = Vec::new();
+
+    // §4 steps 1b, 1, 2, 2r and 4, over D.
     runs(
         &before.declared,
         &after.declared,
         |o| o.key,
         |key, pk, qk| {
             if step2r_err.is_some() {
+                return;
+            }
+            // Step 1b: an instantiation defines this friend, in either image.
+            // No exemption, no step 2r and no tier admits it.
+            if pk.iter().chain(qk).any(|o| o.injected_friend) {
+                injected.push(key);
+                findings.push(indeterminate(FindingKind::SideEffectUnplaced, key, pk, qk));
                 return;
             }
             // Step 1: an indeterminate unit on either side; no exemption applies.
@@ -1372,6 +1407,15 @@ pub fn compare_groups_full(
     );
     if let Some(e) = step2r_err {
         return Err(e);
+    }
+
+    // Step 1b: a friend that only one image has is one finding, step 1b's.
+    if !injected.is_empty() {
+        findings.retain(|f| {
+            let one_sided = matches!(f.kind, FindingKind::Removed | FindingKind::Added);
+            let row = f.key.filter(|_| one_sided).map(|k| Key::injected_friend(k).id());
+            row.is_none_or(|k| injected.binary_search(&k).is_err())
+        });
     }
 
     // §4 step 3 and 2r, over V. No exemption applies to a derived key.

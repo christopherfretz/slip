@@ -352,6 +352,28 @@ fn wp047_demand_refuses_other_derived_lines() {
     assert!(e.contains("DerivedRemoved(\"g<int>()\")"), "{e}");
 }
 
+/// `demand` and `equal` read the lines of flagged units: one no line names
+/// fails the test, and so does a line that names none.
+#[test]
+fn wp631_demand_and_equal_name_their_indeterminate_units() {
+    let sides = |rel: &str| {
+        let dir = common::manifest().join("tests").join(rel);
+        [Side::A, Side::B].map(|s| common::digest_side(&dir, s).unwrap())
+    };
+    let friend = "g(int)::<injected_friend>";
+    let [a, b] = sides("demand/_/friend-non-template-defined-in-class-template");
+    let line = |name: &str| Expect::IndeterminateB(name.to_owned());
+    judge_demand(&set(&[added("use()"), line(friend)]), false, &a, &b).unwrap();
+    let e = judge_demand(&set(&[added("use()")]), false, &a, &b).unwrap_err();
+    assert!(e.contains(&format!("side B: indeterminate {friend}")), "{e}");
+    let two = set(&[added("use()"), line(friend), line("use()")]);
+    let e = judge_demand(&two, false, &a, &b).unwrap_err();
+    assert_eq!(e, "side B: `indeterminate use()` names no unit flagged");
+    let [a, b] = sides("equal/_/friend-declared-and-defined-by-instantiations");
+    let e = judge_equal(&a, &b).unwrap_err();
+    assert!(e.lines().all(|l| l.contains("indeterminate j(long)::<injected_friend>")), "{e}");
+}
+
 /// WP-696: exactly the `defined` lines gain the mark on B.
 #[test]
 fn a_demand_test_names_what_an_instantiation_defines() {
@@ -383,7 +405,7 @@ fn wp047_equal_one_sided_derived() {
     assert!(e.lines().any(|l| l == "only in A: g<int>()"), "{e}");
 }
 
-/// `equal` reads no line and `indeterminate` only `indeterminate` lines:
+/// `equal` reads no line of a difference and `indeterminate` only `indeterminate` lines:
 /// any other line, and the directive, is an error naming it. The
 /// functions are the ones the runners call.
 #[test]

@@ -5,8 +5,9 @@
 //! verifies through the publication gate, which rejects only direct findings
 //! and failed parses; a derived finding does not stop it. It publishes these
 //! programs, and `slip verify` refuses its image.
+use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
-use super::wp584_compilers::{code_at, gcc, published, with_linker};
+use super::wp584_compilers::{code_at, published};
 use super::*;
 use std::io::Write as _;
 use std::process::Command;
@@ -56,7 +57,7 @@ pub(super) fn compilers() -> Vec<Command> {
         let said = "\n*** SKIPPED: WP-696, the GCC 13 part. No g++-13 on PATH. ***\n";
         std::io::stderr().write_all(said.as_bytes()).unwrap();
     }
-    let gccs = gcc().into_iter().chain(old);
+    let gccs = gcc("a definition in one image only").into_iter().chain(old);
     [oracle::oracle().link()].into_iter().chain(gccs.map(|gcc| with_linker(&gcc))).collect()
 }
 

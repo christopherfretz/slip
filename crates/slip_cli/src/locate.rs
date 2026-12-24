@@ -529,7 +529,9 @@ fn place(f: &Finding, key: &Digest, pre: Option<&Side>, post: &Side) -> Option<W
             }
             Some(Where { pre: Site::default(), post: post_site })
         }
-        FindingKind::Indeterminate | FindingKind::DerivedIndeterminate => {
+        FindingKind::Indeterminate
+        | FindingKind::DerivedIndeterminate
+        | FindingKind::SideEffectUnplaced => {
             let side = |s: Option<&Side>| -> Option<Site> {
                 let Some(s) = s else { return Some(Site::default()) };
                 if !s.units_of(key).iter().any(|u| u.indeterminate) {
