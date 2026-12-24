@@ -184,7 +184,7 @@ fn wp652_limit_an_instantiated_template_of_a_header_stops_the_run() {
 }
 
 /// The kind, node and text of each row that the engine's last judgment refuses a reader for.
-fn refused_rows(summary: &Value) -> Vec<[&str; 3]> {
+pub(super) fn refused_rows(summary: &Value) -> Vec<[&str; 3]> {
     let ladders = get_field(rounds_of(summary).last().unwrap(), "site_ladders").unwrap();
     let control = get_field(ladders, "judged_control").unwrap();
     let unpublished = get_field(control, "unpublished").unwrap();
@@ -192,14 +192,11 @@ fn refused_rows(summary: &Value) -> Vec<[&str; 3]> {
     let mut rows: Vec<_> = readers
         .iter()
         .flat_map(|reader| get_field(reader, "rows").and_then(Value::as_array).unwrap())
-        .filter_map(|row| get_field(row, "evidence"))
-        .map(|evidence| {
-            let pre = get_field(evidence, "pre").unwrap();
-            [
-                get_str(evidence, "kind").unwrap(),
-                get_str(pre, "node").unwrap(),
-                get_str(pre, "what").unwrap(),
-            ]
+        .filter_map(|row| {
+            let evidence = get_field(row, "evidence")?;
+            // A name that is bound to another entity has no evidence of this kind.
+            let pre = get_field(evidence, "pre")?;
+            Some([get_str(evidence, "kind")?, get_str(pre, "node")?, get_str(pre, "what")?])
         })
         .collect();
     rows.sort_unstable();
