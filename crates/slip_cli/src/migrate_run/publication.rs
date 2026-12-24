@@ -11,7 +11,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::fmt::Write as _;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -24,7 +23,7 @@ use slip_model::migrate::StaySetPart;
 use slip_model::overlay::Overlay;
 use slip_reduce::fold::FrozenMapFailure;
 use slip_verify::run::Report;
-use slip_verify::run::acceptance::{Acceptance, Reason, Tier};
+use slip_verify::run::acceptance::{Acceptance, NotCompared, Tier};
 use slip_verify::run::migration::{JudgeInput, MigrationReport, MigrationTier, Unplaced};
 use slip_verify::run::skipped_includes::Fold;
 use slip_verify::run::template_lookups;
@@ -137,34 +136,27 @@ pub(super) struct Verdict {
 }
 
 /// The readers of tier `provisional` (`spec/verify.md` §7.4) with their main
-/// files, and why they are: the first reader that was not compared.
+/// files, and what they wait for. Each reader that was not compared is itself
+/// not accepted, so the run stops for that one.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Provisional {
     pub readers: BTreeMap<Digest, Vec<u8>>,
-    cause: Option<Reason>,
+    /// How many readers of the image are of tier `not_accepted`. These are
+    /// more than the definite rejections of [`Verdict::rejected`].
+    not_accepted: usize,
+    not_compared: Vec<NotCompared>,
 }
 
 impl Provisional {
-    /// How a run stops whose last image was refused and has such readers.
-    pub const STOP: &str = "provisional_readers";
-
-    /// Whether `stop` says no more than that the last image was refused.
-    pub fn explains(stop: &str) -> bool {
-        const REFUSED: [&str; 5] = [
-            "rejected",
-            "gate_rejected",
-            "verify_rejected",
-            "reader_not_accepted",
-            "incomplete_verification",
-        ];
-        REFUSED.contains(&stop)
-    }
-
-    fn of(acceptance: &Acceptance) -> Self {
-        let mut out = Self::default();
+    fn of(acceptance: &Acceptance, report: &Report) -> Self {
+        let not_accepted = acceptance.observers.iter().filter(|o| o.tier == Tier::NotAccepted);
+        let mut out = Self {
+            readers: BTreeMap::new(),
+            not_accepted: not_accepted.count(),
+            not_compared: report.not_compared().collect(),
+        };
         for o in acceptance.observers.iter().filter(|o| o.tier == Tier::Provisional) {
             out.readers.insert(o.observer, o.main.clone());
-            out.cause = out.cause.or_else(|| o.reasons.last().cloned());
         }
         out
     }
@@ -174,26 +166,38 @@ impl Provisional {
     }
 
     pub fn json(&self) -> super::Value {
-        super::json_obj(vec![
+        use super::{Value, json_obj, json_u64};
+        let text = |s: &str| Value::Str(s.to_owned());
+        let not_compared = self.not_compared.iter().map(|r| {
+            json_obj(vec![
+                ("observer", Value::Str(r.observer.to_string())),
+                ("main", text(&String::from_utf8_lossy(&r.main))),
+                ("state", text(r.state.name())),
+            ])
+        });
+        json_obj(vec![
+            ("count", json_u64(self.readers.len() as u64)),
+            ("tier_not_accepted", json_u64(self.not_accepted as u64)),
             ("readers", super::main_rows(&self.readers)),
-            ("cause", self.cause.as_ref().map_or(super::Value::Null, Reason::to_json)),
+            ("not_compared", Value::Array(not_compared.collect())),
         ])
     }
 
-    /// The line printed for a run that stops with [`Self::STOP`].
+    /// The line printed for a run whose last image has such readers.
     pub fn line(&self) -> String {
         let text = String::from_utf8_lossy;
         let first = self.readers.values().min().map(|main| text(main));
-        let mut line = format!(
-            "provisional: {} reader(s), the first {}, accepted only once every command is compared",
+        let not_compared = self.not_compared.iter();
+        let not_compared: Vec<_> =
+            not_compared.map(|r| format!("{} ({})", text(&r.main), r.state.name())).collect();
+        format!(
+            "provisional: {} reader(s), the first {}, accepted only once every command is \
+             compared; {} reader(s) not accepted; not compared: {}",
             self.readers.len(),
-            first.unwrap_or_default()
-        );
-        if let Some(Reason::ClosedWorldIncomplete { n, first: Some(first) }) = &self.cause {
-            let (main, state) = (text(&first.main), first.state.name());
-            let _ = write!(line, "; {n} not compared, the first {main} ({state})");
-        }
-        line
+            first.unwrap_or_default(),
+            self.not_accepted,
+            not_compared.join(", ")
+        )
     }
 }
 
@@ -315,7 +319,7 @@ impl Basis<'_> {
             report: None,
             strict_names: false,
             strict_strings: false,
-            strict_patterns: !self.closed_world(driver),
+            strict_patterns: !driver.whole_pre_image,
             harness_selection: None,
             run: self.args.run.clone(),
         };
@@ -390,7 +394,7 @@ pub(super) fn verdict_of(
         .collect();
     let (missing, complete) = report.migration_coverage();
     let acceptance = report.acceptance();
-    let provisional = Provisional::of(&acceptance);
+    let provisional = Provisional::of(&acceptance, report);
     let unaccepted = acceptance.observers.iter().filter(|o| o.tier == Tier::NotAccepted);
     let unaccepted = unaccepted.map(|o| o.observer).collect();
     let unverified = checked

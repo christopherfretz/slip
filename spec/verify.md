@@ -5225,7 +5225,9 @@ Per observer, in plan order, a **tier** with its **reasons**:
   comparison requested the closed world and is not complete: an observer of
   the plan was not selected or not compared. That one may hold the
   instantiation that refutes the site, so the observer is not accepted; and
-  nothing it holds is refused, so it is not `not_accepted` either. An
+  nothing it holds is refused, so it is not `not_accepted` either. It exists
+  only beside an observer that was not compared (`closed_world_complete`), and
+  that one holds the run back by itself. An
   observer without a `premise` site has the tier that the open-world
   comparison gives it, and one with a finding outside the tier of §4 step 5
   is `not_accepted` for that finding.

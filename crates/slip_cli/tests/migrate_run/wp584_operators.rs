@@ -487,8 +487,8 @@ impl Ran {
     }
 
     /// The rows of each rejected reader as `(reason, kind, file)`, by unit.
-    fn rejected(&self, stop: &str) -> BTreeMap<String, BTreeSet<(&str, &str, &str)>> {
-        assert_eq!(get_str(&self.summary, "stop_reason"), Some(stop), "{:?}", self.control());
+    fn rejected(&self) -> BTreeMap<String, BTreeSet<(&str, &str, &str)>> {
+        assert_eq!(get_str(&self.summary, "stop_reason"), Some("rejected"), "{:?}", self.control());
         assert!(self.patch.is_empty(), "{}", self.patch);
         let readers = rows(self.control().get("unpublished").unwrap(), "readers");
         let row = |r| {
@@ -504,12 +504,17 @@ impl Ran {
     }
 
     /// The units whose acceptance rests on a closed world that is not whole.
-    fn provisional(&self) -> BTreeSet<String> {
+    /// The record counts them, and the readers that are not accepted.
+    fn provisional(&self) -> (BTreeSet<String>, u64) {
         let last = rows(&self.summary, "rounds").last().unwrap();
-        let named = last.get("publication").unwrap().get("provisional");
-        let readers = named.map_or(&[][..], |p| rows(p, "readers"));
+        let Some(named) = last.get("publication").unwrap().get("provisional") else {
+            return (BTreeSet::new(), 0);
+        };
         let name = |r| Path::new(get_str(r, "main").unwrap()).file_name().unwrap().to_owned();
-        readers.iter().map(|r| name(r).into_string().unwrap()).collect()
+        let readers = rows(named, "readers").iter();
+        let readers: BTreeSet<_> = readers.map(|r| name(r).into_string().unwrap()).collect();
+        assert_eq!(get_u64(named, "count"), Some(readers.len() as u64));
+        (readers, get_u64(named, "tier_not_accepted").unwrap())
     }
 }
 
@@ -546,8 +551,9 @@ fn refused(standard: &str, programs: &[Program]) {
         .filter(|(_, p)| p.row == Pattern { same_answer: true })
         .map(|(i, _)| unit(i))
         .collect();
-    let rejected = ran.rejected(if same.is_empty() { "rejected" } else { "provisional_readers" });
-    assert_eq!(ran.provisional(), same, "{standard}");
+    let rejected = ran.rejected();
+    let not_accepted = if same.is_empty() { 0 } else { rejected.len() as u64 };
+    assert_eq!(ran.provisional(), (same.clone(), not_accepted), "{standard}");
     let image = judged_image(&ran.root, &ran.summary);
     let mut wrong = String::new();
     for (i, p) in programs.iter().enumerate() {
@@ -632,7 +638,7 @@ fn wp584_limit_a_substitution_in_the_standard_library_is_undecided() {
     let mut programs = all();
     programs.retain(|p| p.name == "print-conversion");
     let ran = run("substitution", "c++23", &programs, false);
-    let rejected = ran.rejected("rejected");
+    let rejected = ran.rejected();
     assert_eq!(rejected.keys().collect::<Vec<_>>(), ["u00.cpp"]);
     for (reason, kind, file) in &rejected["u00.cpp"] {
         assert_eq!((*reason, *kind), ("unverified", "DerivedIndeterminate"), "{rejected:?}");

@@ -404,14 +404,19 @@ impl Acceptance {
 }
 
 impl Report {
-    /// The observers of the plan that were not compared.
-    fn closed_world_incomplete(&self) -> Reason {
-        let mut rows = self.not_verified.values().filter_map(|nv| {
+    /// The selected observers that were not compared, in plan order.
+    pub fn not_compared(&self) -> impl Iterator<Item = NotCompared> + '_ {
+        self.not_verified.values().filter_map(|nv| {
             let state = nv.independent.as_ref().map_or(nv.state, |(state, _)| *state);
             let compared = matches!(state, State::Verified | State::Unchanged | State::Mismatch);
             let main = nv.main.clone();
             (!compared).then_some(NotCompared { observer: nv.observer, main, state })
-        });
+        })
+    }
+
+    /// The observers of the plan that were not compared.
+    fn closed_world_incomplete(&self) -> Reason {
+        let mut rows = self.not_compared();
         let first = rows.next();
         let not_selected = self.header.plan_observers.saturating_sub(self.selected);
         let n = not_selected + u64::from(first.is_some()) + rows.count() as u64;

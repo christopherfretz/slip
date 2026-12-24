@@ -242,9 +242,10 @@ inline os &operator<<(os &o, int v) { o.n += v; return o; }
     }
 }
 
-/// The reader that breaks cannot be repaired. The engine publishes nothing
-/// and names the provisional reader and the one it waits for. The other modes
-/// leave a template in the old namespace, after which every reader parses.
+/// The reader that breaks cannot be repaired. The engine publishes nothing,
+/// stops for that reader, and names it and the provisional one. The other
+/// modes leave a template in the old namespace, after which every reader
+/// parses. `wp477_worker_loss` has a reader that is lost.
 #[test]
 fn wp730_a_run_that_ends_with_provisional_readers_publishes_nothing() {
     let files = [&[("m.cpp", USER), OWN, OS][..], &LOST].concat();
@@ -255,25 +256,26 @@ fn wp730_a_run_that_ends_with_provisional_readers_publishes_nothing() {
                 ran.publishes(14);
                 continue;
             }
-            ran.withholds("provisional_readers");
+            ran.withholds("rejected");
             assert_eq!(get_str(&ran.summary, "plan_state"), Some("incomplete"));
             let round = rows(&ran.summary, "rounds").last().unwrap();
-            assert_eq!(get_str(round, "stop_reason"), Some("provisional_readers"));
+            assert_eq!(get_str(round, "stop_reason"), Some("rejected"));
             assert_eq!(ran.refused(), [("b.cpp".to_owned(), BTreeSet::from(["diagnostic"]))]);
             let provisional = ran.provisional().unwrap();
             let [reader] = rows(provisional, "readers") else { panic!("{provisional:?}") };
             assert_eq!(file(reader), "m.cpp");
-            let cause = provisional.get("cause").unwrap();
-            assert_eq!(get_str(cause, "reason"), Some("closed_world_incomplete"));
-            assert_eq!((file(cause), get_u64(cause, "n")), ("b.cpp".to_owned(), Some(1)));
-            assert_eq!(get_str(cause, "state"), Some("not_parsed"));
+            assert_eq!(get_u64(provisional, "count"), Some(1));
+            assert_eq!(get_u64(provisional, "tier_not_accepted"), Some(1));
+            let [other] = rows(provisional, "not_compared") else { panic!("{provisional:?}") };
+            assert_eq!(file(other), "b.cpp");
+            assert_eq!(get_str(other, "state"), Some("not_parsed"));
             let line = ran.stdout.lines().find(|l| l.starts_with("provisional: ")).unwrap();
             assert!(line.starts_with("provisional: 1 reader(s), the first "), "{line}");
-            assert!(
-                line.contains("/m.cpp, accepted only once every command is compared"),
-                "{line}"
-            );
-            assert!(line.ends_with("/b.cpp (not_parsed)"), "{line}");
+            let waits = "/m.cpp, accepted only once every command is compared; \
+                         1 reader(s) not accepted; not compared: ";
+            let (_, others) = line.split_once(waits).unwrap_or_else(|| panic!("{line}"));
+            assert!(others.ends_with("/b.cpp (not_parsed)"), "{line}");
+            assert!(!others.contains(", "), "{line}");
         }
     }
 }
@@ -352,6 +354,12 @@ int main() { return legacy::run() + g(); }
             ran.withholds("rejected");
             assert_eq!(ran.refused(), [("b.cpp".to_owned(), BTreeSet::from(["diagnostic"]))]);
             assert!(ran.provisional().is_none(), "{:?}", ran.summary);
+            assert!(!ran.stdout.contains("provisional"), "{}", ran.stdout);
+            assert!(!ran.stdout.contains("rest on the closed world"), "{}", ran.stdout);
+            // The run as a whole still names the reader that does not parse.
+            let gate = rows(&ran.summary, "rounds").last().unwrap().get("publication").unwrap();
+            let [broken] = rows(gate, "rejected") else { panic!("{gate:?}") };
+            assert_eq!(file(broken), "b.cpp");
         }
     }
 }

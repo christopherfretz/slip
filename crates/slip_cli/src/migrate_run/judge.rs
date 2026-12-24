@@ -48,9 +48,12 @@ pub(super) struct Driver {
     /// Readers whose pre-image map job published no shard, once it ran.
     pre_unpublished: Option<BTreeSet<Digest>>,
     /// No reader lacked a usable pre-image when this was last asked. Verify
-    /// can then compare every reader, and the run's closed world is the
-    /// premise of the comparison ([`Basis::closed_world`]).
-    whole_pre_image: bool,
+    /// can then compare every reader, and reads a template by the
+    /// instantiations of the whole database where the run's closed world holds
+    /// (`spec/verify.md` §7.4). A reader whose post-image does not parse is
+    /// known only to the report, which then calls provisional the readers that
+    /// needed this.
+    pub whole_pre_image: bool,
     pending_pairs: judge_pairs::Pairs,
     /// Whether the run publishes only an image of which verify accepts every
     /// reader: with ladders always, else once some image split a mover.
@@ -571,15 +574,6 @@ impl Basis<'_> {
         Ok((None, counts))
     }
 
-    /// Whether a comparison may read a template by the instantiations of the
-    /// whole database (`spec/verify.md` §7.4): the run's closed world holds
-    /// and every reader can be compared. A reader whose post-image does not
-    /// parse is known only to the report, which then calls provisional the
-    /// readers that needed this.
-    pub(super) fn closed_world(&self, driver: &Driver) -> bool {
-        self.world.holds() && driver.whole_pre_image
-    }
-
     /// Compare one exact image. Both migration drivers use this boundary.
     pub(super) fn compare(
         &self,
@@ -605,7 +599,7 @@ impl Basis<'_> {
             report: None,
             strict_names: false,
             strict_strings: false,
-            strict_patterns: !self.closed_world(driver),
+            strict_patterns: !driver.whole_pre_image,
             harness_selection: None,
             run: self.args.run.clone(),
         };

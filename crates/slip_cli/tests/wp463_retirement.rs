@@ -195,7 +195,7 @@ fn main() -> ExitCode {
                 max_jobs: a.worker_jobs,
             };
             let mut verify = VerifyTask::new(a.findings, a.locate);
-            verify.configure_diagnostics(&a);
+            verify.configure(&a);
             let worker = Probe { verify, mode, diagnostics: diagnostics.clone() };
             serve(worker, &options, std::io::stdin(), std::io::stdout()).unwrap();
             return ExitCode::SUCCESS;

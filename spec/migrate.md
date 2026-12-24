@@ -121,16 +121,17 @@ that does not parse may hold another. The search repairs the reader that does
 not parse and compares again.
 
 - An image with a provisional reader is published in no mode.
-- A run whose last image was refused and has one stops with
-  `provisional_readers`. A limit or a fault that ended the run keeps its own
-  name.
-- `publication.provisional` of the round has the `readers` and the `cause`:
-  the reason `closed_world_incomplete` with the number `n` of readers that
-  were not compared, and the `observer`, `main` and `state` of the first. The
-  run prints the same:
+- The run has no stop reason of its own for it: a provisional reader exists
+  only beside a reader that was not compared, and that one holds the image
+  back by itself (`rejected`, `incomplete_verification`).
+- `publication.provisional` of the round has the `count` and the `readers`,
+  the number `tier_not_accepted` of readers of tier `not_accepted` (more than
+  the definite rejections in `publication.rejected`), and `not_compared`: the
+  `observer`, `main` and `state` of each reader that was not compared. The run
+  prints them:
 
 ```
-provisional: <n> reader(s), the first <main file>, accepted only once every command is compared; <n> not compared, the first <main file> (<state>)
+provisional: <n> reader(s), the first <main file>, accepted only once every command is compared; <n> reader(s) not accepted; not compared: <main file> (<state>)[, ...]
 ```
 
 **What rests on the premise** (WP-730). The run says how many definitions of

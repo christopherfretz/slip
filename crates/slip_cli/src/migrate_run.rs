@@ -2133,19 +2133,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
         }
     }
-    // The last image waits for a reader that was not compared. A stop that
-    // only says the image was refused becomes that one; a limit or a fault
-    // that ended the search stays, and the record names the readers.
+    // The last image also waits for a reader that was not compared. The stop
+    // is for that one; the readers that wait are named beside it.
     let published = final_edit_set.as_ref().is_some_and(|(_, set)| set.state == SetState::Accepted);
     let provisional = |r: &RoundSummary| r.publication.as_ref().map(|g| g.provisional.clone());
     let provisional = rounds.last().and_then(provisional).filter(|p| !published && !p.is_empty());
-    if provisional.is_some()
-        && publication::Provisional::explains(&final_stop_reason)
-        && let Some(last) = rounds.last_mut()
-    {
-        publication::Provisional::STOP.clone_into(&mut final_stop_reason);
-        last.stop_reason.clone_from(&final_stop_reason);
-    }
     let plan_metrics = PhaseMetrics { wall_ns: elapsed_ns(plan_start), peaks: plan_peaks };
 
     // ----- Phase 3: final overlay, patch, VFS overlay, DECL, summary ---------

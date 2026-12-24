@@ -1667,6 +1667,12 @@ impl Report {
         self.pattern_premise = PatternPremise { declared, requested, strict };
     }
 
+    /// Whether the comparison had the closed world: every observer of the
+    /// plan was selected and compared. A `provisional` observer thus exists
+    /// only beside one that was not, and that one is never accepted: where all
+    /// are selected it holds the run back by itself. `spec/verify.md` §7.4
+    /// says so, and `migrate run` has no stop reason for provisional readers
+    /// because of it.
     fn closed_world_complete(&self) -> bool {
         self.pattern_premise.requested
             && self.selected > 0
