@@ -2894,9 +2894,9 @@ fn rq_row_class_x_inexact() {
 ///   §2.4, `unseen`): `keep`;
 /// - a leader naming a namespace alias of the root (`L::f`, the alias at file
 ///   scope, `Out`) is a step, not the anchor (RQ-14 amended): `L` is `Prefix`,
-///   the walk enters what `L` denotes as written (`S`: its target passes through
-///   the root's name, design 253r §2.1), and the anchor `f` needs `M`: the
-///   direct spelling `spell_m legacy`;
+///   the walk enters what `L` denotes in the image (`M`: only movers are found
+///   through it, so its target is respelled), and the anchor `f` needs `M`:
+///   `keep`;
 /// - control: `legacy::f` starts at the root's name: `reroot`.
 #[test]
 fn rq_side_text_leader_rules() {
@@ -2924,7 +2924,7 @@ fn rq_side_text_leader_rules() {
     }
     assert_eq!(s.row(3, "L").proposal, Proposal::Prefix, "{d}");
     let lf = s.row(3, "L::f");
-    assert_eq!((lf.class, lf.proposal_text.as_str()), (RowClass::N, "spell_m legacy"), "{d}");
+    assert_eq!((lf.class, lf.proposal_text.as_str()), (RowClass::N, "keep"), "{d}");
     assert_eq!(s.row(3, "legacy::f").proposal_text, "reroot", "{d}");
 }
 
@@ -3172,15 +3172,13 @@ fn rq_name_prefix_rows_have_no_site() {
 ///   `x` has a route set (Kiln K-g, WP-4163 `3d7493648`; before it, an exposed
 ///   step from `M`, design 253r2 §2.4, §3, and `unseen`): `L` denotes `M` and
 ///   the name is `reroot`;
-/// - terminal, `namespace Q = legacy::L` (a name with no anchor whose walk has a
-///   `need`): the same, `reroot`, class D;
-/// - leader, `NA::f()`: `NA` denotes, as written, a target through the root's
-///   name (`S`), so the found member (`M`) is spelled directly: `spell_m legacy`
-///   (253r §6 erratum, WP-253 FR1 ruling 1); `NA::L::y()` goes through `L`
-///   (`M`) after the view `S`: dead, spelled directly, `spell_m legacy::x`;
-///   `Q::y()` goes through `Q`, whose own target `legacy::L` is dead as written
-///   (the shape of `a1`, design 253r2 §3): `unseen` (`alias_dead`). Before K-g
-///   both were `unseen` (`step_multi`).
+/// - terminal, `namespace Q = legacy::L` and `namespace NA = legacy`, class D:
+///   only movers are found through them, so each target is respelled
+///   (design 09 U3): `spell_m`;
+/// - leader, `NA::f()`, `Q::y()` and `NA::L::y()`: the alias denotes the movers'
+///   view in the image, so each name is `keep`. With a part that stays the alias
+///   is kept and a mover is spelled directly: `rq_alias_split_target_respells_mover`,
+///   `rq_alias_of_moving_alias_not_keep`.
 ///
 /// The alias rows are `Prefix`; `x` (the target of `L`) is a name with no anchor
 /// and no `need` (`Prefix`, class D). `m4.rq.names_namespace` counts the rows
@@ -3209,19 +3207,15 @@ fn rq_name_anchor_alias() {
     );
     assert_eq!(
         name_rows(&s, 3, &["legacy", "legacy::L"]),
-        // Kiln K-g (WP-4163): `reroot` (`unseen` before).
-        [("prefix", RowClass::N, false), ("reroot", RowClass::D, true)],
+        // The alias names the movers' view, so its target is respelled.
+        [("prefix", RowClass::N, false), ("spell_m", RowClass::D, true)],
         "{d}"
     );
-    for (text, want, cause) in [
-        ("NA::f", "spell_m legacy", None),
-        ("Q::y", "unseen", Some("alias_dead")),
-        ("NA::L::y", "spell_m legacy::x", None),
-    ] {
+    for text in ["NA::f", "Q::y", "NA::L::y"] {
         let r = s.row(4, text);
         assert_eq!(
             (r.class, r.proposal_text.as_str(), r.site, r.unseen),
-            (RowClass::N, want, true, cause),
+            (RowClass::N, "keep", true, None),
             "{text}: {d}"
         );
     }
@@ -3381,8 +3375,9 @@ fn rq_name_template_argument_is_its_own_name() {
 }
 
 /// RQ-14: a name that ends in a namespace (a using-directive's or an alias's
-/// target) has no anchor: every row is a `Prefix`, the terminal is class D
-/// (decided by the fold), and there is no site.
+/// target) has no anchor: the terminal is class D (decided by the fold). A
+/// directive's rows are each a `Prefix` with no site. An alias's target is a site
+/// where the alias names the movers' view.
 #[test]
 fn rq_name_terminal_namespace_is_d() {
     let s = one(
@@ -3395,17 +3390,19 @@ fn rq_name_terminal_namespace_is_d() {
         "",
     );
     let d = dump(&s);
-    for (line, texts, role) in [
-        (2, &["legacy", "legacy::a"][..], "using-directive"),
-        (3, &["legacy", "legacy::a"][..], "ns-alias"),
-        (4, &["a"][..], "using-directive"),
-    ] {
+    for (line, texts, role) in
+        [(2, &["legacy", "legacy::a"][..], "using-directive"), (4, &["a"][..], "using-directive")]
+    {
         let rows = name_rows(&s, line, texts);
         assert!(rows.iter().all(|&(p, _, site)| p == "prefix" && !site), "{d}");
         let t = s.row(line, texts[texts.len() - 1]);
         assert_eq!((t.role, t.class), (role, RowClass::D), "{d}");
     }
-    assert!(s.sites.is_empty(), "{d}");
+    // Nothing stays in `legacy::a`, so the alias's target is respelled (design 09 U3).
+    let target = s.row(3, "legacy::a");
+    assert_eq!((target.role, target.class), ("ns-alias", RowClass::D), "{d}");
+    assert_eq!((target.proposal_text.as_str(), target.site), ("spell_m legacy::a", true), "{d}");
+    assert_eq!(s.sites.len(), 1, "{d}");
     assert_eq!(s.counters["m4.rq.names"], 3, "{d}");
 }
 
@@ -4092,8 +4089,8 @@ fn rq_alias_split_target_respells_mover() {
 /// relative target, `L = a`. Its target `a` has a route set (Kiln K-g, WP-4163
 /// `3d7493648`), so `L` denotes `M`: `L` needs `M`, `g` needs `M`: `reroot`
 /// (clang 19 accepts `acme::L::g()`). Before K-g, `a` was an exposed step from
-/// `M` and the name `unseen` (`step_multi`, passed through `denotes`). Variant: `L2 = ::legacy::a` is rooted, so it denotes `S` as
-/// written and the moving `g` is spelled directly, `spell_m legacy::a`.
+/// `M` and the name `unseen` (`step_multi`, passed through `denotes`). Variant: `L2 = ::legacy::a` is rooted, and its target is
+/// respelled because nothing in `a` stays, so it denotes `M` as well: `reroot`.
 #[test]
 fn rq_alias_in_moving_opening_reroots() {
     let files = [(
@@ -4105,13 +4102,13 @@ fn rq_alias_in_moving_opening_reroots() {
     assert_eq!(s.row(2, "legacy::L").proposal, Proposal::Prefix, "{d}");
     let g = s.row(2, "legacy::L::g");
     assert_eq!((g.proposal_text.as_str(), g.unseen), ("reroot", None), "{d}");
-    assert_eq!(s.row(3, "legacy::L2::g").proposal_text, "spell_m legacy::a", "{d}");
+    assert_eq!(s.row(3, "legacy::L2::g").proposal_text, "reroot", "{d}");
 }
 
 /// Design 253r §6 (mutant W7): a block-scope alias is a step, not the anchor, so
 /// the name is class N at its anchor `ga` (as an anchor, the local alias would
 /// make it class L with no site): `D::ga()` with `namespace D = legacy::a;` in a
-/// function at file scope is `spell_m legacy::a`.
+/// function at file scope is `keep`, because `D` names the movers' view.
 #[test]
 fn rq_alias_block_scope_tail_mover() {
     let files = [(
@@ -4122,11 +4119,7 @@ fn rq_alias_block_scope_tail_mover() {
     let d = dump(&s);
     assert_eq!(s.row(4, "D").proposal, Proposal::Prefix, "{d}");
     let ga = s.row(4, "D::ga");
-    assert_eq!(
-        (ga.proposal_text.as_str(), ga.class, ga.site),
-        ("spell_m legacy::a", RowClass::N, true),
-        "{d}"
-    );
+    assert_eq!((ga.proposal_text.as_str(), ga.class, ga.site), ("keep", RowClass::N, true), "{d}");
 }
 
 /// Design 253r §3, review-253 F4 (the libc++ ABI-namespace shape): `lib.h`
@@ -4478,7 +4471,8 @@ fn rq_walk_route_declaration_variants() {
             "v2-alias-staying-relative",
             "namespace legacy { namespace a { inline int g() { return 1; } } }\nnamespace legacy { namespace L = a; inline int s() { return 0; } }\nint u() { return legacy::L::g(); }\n",
             "stay legacy::s\nstay legacy::L\n",
-            &[(3, "legacy::L::g", "spell_m legacy::a")],
+            // `L` stays, and its target is respelled.
+            &[(3, "legacy::L::g", "keep")],
         ),
         (
             "v3-alias-chain",
@@ -4786,10 +4780,10 @@ fn rq_step_two_declarations_not_keep() {
 /// walk is dead is `unseen` (`alias_dead`) in every position. `L3 =
 /// ::legacy::L` in a staying opening (an alias at `S` naming an alias at `M`);
 /// a block-scope `D = legacy::L` at file scope; `L2 = L1` in a moving opening,
-/// `L1 = ::legacy::a` (the target `L1` has a route set, Kiln K-g, WP-4163: it
-/// denotes `S`, so `spell_m legacy::a`; `unseen` before, an exposed step). Control: `L = ::legacy::a` in a
-/// moving opening denotes `S` as written, so the moving `gm` is spelled
-/// directly (`spell_m legacy::a`), not rerooted.
+/// `L1 = ::legacy::a` (nothing in `a` stays, so `L1` is respelled and denotes `M`:
+/// `reroot`). Controls: `L = ::legacy::a` in a moving opening, the same; and `R =
+/// ::legacy::a` through which a stayer is found too, which denotes `S` as written,
+/// so the moving `gm` is spelled directly (`spell_m legacy::a`), not rerooted.
 #[test]
 fn rq_denotes_dead_target_positions() {
     let base = "namespace legacy { namespace a { inline int ga() { return 0; } } }\nnamespace legacy { namespace a { inline int gm() { return 1; } } namespace L = a; }\n";
@@ -4799,7 +4793,10 @@ fn rq_denotes_dead_target_positions() {
     let block = format!("{base}int u() {{ namespace D = legacy::L; return D::ga(); }}\n");
     let chain = "namespace legacy { namespace a { inline int gm() { return 1; } } namespace L1 = ::legacy::a; namespace L2 = L1; }\nint u() { return legacy::L2::gm(); }\n";
     let rooted = "namespace legacy { namespace a { inline int gm() { return 1; } } namespace L = ::legacy::a; }\nint u() { return legacy::L::gm(); }\n";
-    let cases: [(&str, &str, &str, u32, &str, &str); 4] = [
+    let mixed = format!(
+        "{base}namespace legacy {{ namespace R = ::legacy::a; }}\nint u() {{ return legacy::R::ga() + legacy::R::gm(); }}\n"
+    );
+    let cases: [(&str, &str, &str, u32, &str, &str); 5] = [
         (
             "rq-dead-s-names-m",
             &s_names_m,
@@ -4809,9 +4806,16 @@ fn rq_denotes_dead_target_positions() {
             "unseen",
         ),
         ("rq-dead-block", &block, "stay legacy::a::ga\n", 3, "D::ga", "unseen"),
-        // Kiln K-g (WP-4163): `spell_m legacy::a` (`unseen` before).
-        ("rq-dead-chain", chain, "", 2, "legacy::L2::gm", "spell_m legacy::a"),
-        ("rq-dead-rooted-control", rooted, "", 2, "legacy::L::gm", "spell_m legacy::a"),
+        ("rq-dead-chain", chain, "", 2, "legacy::L2::gm", "reroot"),
+        ("rq-dead-rooted-control", rooted, "", 2, "legacy::L::gm", "reroot"),
+        (
+            "rq-dead-rooted-mixed",
+            &mixed,
+            "stay legacy::a::ga\n",
+            4,
+            "legacy::R::gm",
+            "spell_m legacy::a",
+        ),
     ];
     for (name, text, policy, line, row, want) in cases {
         let s = one(name, &[("a.cpp", text)], None, policy);
@@ -5389,12 +5393,13 @@ fn rq_route_unqualified_udir_held_caller_keeps() {
 /// for a dead target. `L = q::a` in a moving opening, `q::a` found by
 /// qualified lookup in `q` through two written directives (proof `qp_pre`):
 /// from `M` the target walk is `unseen` (`step_paths`, exposure (b)), so
-/// `L::gm` is `unseen` (`step_paths`), not `alias_dead`.
+/// `L::gm` is `unseen` (`step_paths`), not `alias_dead`. `L::ka` stays, so the
+/// alias is kept.
 #[test]
 fn rq_denotes_unseen_target_passes_its_cause() {
     let files = [(
         "a.cpp",
-        "namespace legacy { namespace b { namespace a { inline int ka() { return 7; } } } }\nnamespace legacy {\nnamespace b { namespace a { inline int gm() { return 1; } } }\nnamespace q { using namespace b; using namespace ::legacy::b; }\nnamespace L = q::a;\ninline int h() { return L::gm(); }\n}\nint main() { return legacy::h(); }\n",
+        "namespace legacy { namespace b { namespace a { inline int ka() { return 7; } } } }\nnamespace legacy {\nnamespace b { namespace a { inline int gm() { return 1; } } }\nnamespace q { using namespace b; using namespace ::legacy::b; }\nnamespace L = q::a;\ninline int h() { return L::gm() + L::ka(); }\n}\nint main() { return legacy::h(); }\n",
     )];
     let s = one("rq-denotes-cause", &files, None, "stay legacy::b::a::ka\n");
     let d = dump(&s);
@@ -7178,12 +7183,13 @@ fn rq_t1_claim_raised_keep_stringized_is_noted() {
 /// (`crossing`) and the union of the refusals' pins (§11.8, §11.9). (Before
 /// WP-374 the first landing went through a `##` operand, `e + e##_t`; Kiln's
 /// fates make that paste edge the site's, `rq_t1_claim_site_guard_beside_own_refusal`.)
+/// The alias is kept because `legacy::inner::w`, which it reaches, stays.
 #[test]
 fn rq_t1_claim_refusals_union_their_pins() {
     let c = t1_claim(
         "rq-t1-refusals-union",
-        "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\n#define V(...) (0 __VA_OPT__(+ __VA_ARGS__))\n#define BOTH(x) inline int f1() { return V(x); } namespace other { inline int f2() { return V(x); } }\nBOTH(legacy::v)\nint main() { return f1() * 10 + other::f2() == 12 ? 0 : 1; }\n",
-        "",
+        "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; inline int w = 0; } }\nnamespace other { namespace legacy = ::legacy::inner; inline int k() { return legacy::w; } }\n#define V(...) (0 __VA_OPT__(+ __VA_ARGS__))\n#define BOTH(x) inline int f1() { return V(x); } namespace other { inline int f2() { return V(x); } }\nBOTH(legacy::v)\nint main() { return f1() * 10 + other::f2() == 12 ? 0 : 1; }\n",
+        "stay legacy::inner::w\n",
         "legacy::v",
     );
     assert_eq!((c.stance, c.reason, c.votes), (Stance::Refuse, Reason::Crossing, 2), "{c:?}");
@@ -7196,12 +7202,13 @@ fn rq_t1_claim_refusals_union_their_pins() {
 /// refusal is named (it writes nothing either way), and the site's guard is a
 /// cause too (it would refuse the edit the landing's cure leaves): both causes
 /// are noted and the refusal is pinned by the union over every landing.
+/// The alias is kept because `legacy::inner::w`, which it reaches, stays.
 #[test]
 fn rq_t1_claim_site_guard_beside_own_refusal() {
     let c = t1_claim(
         "rq-t1-site-and-own",
-        "namespace legacy { inline int v = 1; inline int v_t = 3; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\n#define P(e) (e + e##_t)\n#define V(...) (0 __VA_OPT__(+ __VA_ARGS__))\n#define BOTH(x) inline int f1() { return P(x); } namespace other { inline int f2() { return V(x); } }\nBOTH(legacy::v)\nint main() { return f1() * 10 + other::f2() == 42 ? 0 : 1; }\n",
-        "",
+        "namespace legacy { inline int v = 1; inline int v_t = 3; namespace inner { inline int v = 2; inline int w = 0; } }\nnamespace other { namespace legacy = ::legacy::inner; inline int k() { return legacy::w; } }\n#define P(e) (e + e##_t)\n#define V(...) (0 __VA_OPT__(+ __VA_ARGS__))\n#define BOTH(x) inline int f1() { return P(x); } namespace other { inline int f2() { return V(x); } }\nBOTH(legacy::v)\nint main() { return f1() * 10 + other::f2() == 42 ? 0 : 1; }\n",
+        "stay legacy::inner::w\n",
         "legacy::v",
     );
     assert_eq!((c.stance, c.reason, c.votes), (Stance::Refuse, Reason::Crossing, 2), "{c:?}");
@@ -7214,8 +7221,8 @@ fn rq_t1_claim_site_guard_beside_own_refusal() {
 /// are each counted once.
 #[test]
 fn rq_t1_claim_site_guard_beside_own_refusal_counted() {
-    let src = "namespace legacy { inline int v = 1; inline int v_t = 3; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\n#define P(e) (e + e##_t)\n#define V(...) (0 __VA_OPT__(+ __VA_ARGS__))\n#define BOTH(x) inline int f1() { return P(x); } namespace other { inline int f2() { return V(x); } }\nBOTH(legacy::v)\nint main() { return f1() * 10 + other::f2() == 42 ? 0 : 1; }\n";
-    let s = one("rq-t1-site-and-own-counted", &[("m.cpp", src)], None, "");
+    let src = "namespace legacy { inline int v = 1; inline int v_t = 3; namespace inner { inline int v = 2; inline int w = 0; } }\nnamespace other { namespace legacy = ::legacy::inner; inline int k() { return legacy::w; } }\n#define P(e) (e + e##_t)\n#define V(...) (0 __VA_OPT__(+ __VA_ARGS__))\n#define BOTH(x) inline int f1() { return P(x); } namespace other { inline int f2() { return V(x); } }\nBOTH(legacy::v)\nint main() { return f1() * 10 + other::f2() == 42 ? 0 : 1; }\n";
+    let s = one("rq-t1-site-and-own-counted", &[("m.cpp", src)], None, "stay legacy::inner::w\n");
     let c = s.claim("m.cpp", "legacy::v");
     assert_eq!(c.pins, ["legacy::inner::v", "legacy::v"], "{c:?}");
     let counters = s.claim_counters();
@@ -7388,6 +7395,7 @@ fn rq_t1_claim_tier0_local_beside_tier1_edit_refuses() {
 /// Both readings move, to two texts: the site refuses `uses_disagree`, pinned
 /// by the union of both readings' pins, `votes` 2. Before WP-375 the map
 /// failed ("two names write different text").
+/// The alias is kept because `legacy::inner::w`, which it reaches, stays.
 #[test]
 fn rq_claim_tier0_twice_two_texts_refuse_uses_disagree() {
     let s = one(
@@ -7396,11 +7404,11 @@ fn rq_claim_tier0_twice_two_texts_refuse_uses_disagree() {
             ("body.inc", "inline int g() { return legacy::v; }\n"),
             (
                 "m.cpp",
-                "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\nnamespace other {\n#include \"body.inc\"\n}\n#include \"body.inc\"\nint main() { return other::g() * 10 + g() == 21 ? 0 : 1; }\n",
+                "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; inline int w = 0; } }\nnamespace other { namespace legacy = ::legacy::inner; inline int k() { return legacy::w; } }\nnamespace other {\n#include \"body.inc\"\n}\n#include \"body.inc\"\nint main() { return other::g() * 10 + g() == 21 ? 0 : 1; }\n",
             ),
         ],
         None,
-        "",
+        "stay legacy::inner::w\n",
     );
     let c = s.claim("body.inc", "legacy::v");
     assert_eq!(

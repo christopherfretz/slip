@@ -694,16 +694,16 @@ fn wp394_nested_rule_inline_from_is_renamed_in_place() {
     );
 }
 
-/// WP-394 (the `nested-*` family; follow-ups, not nested shapes): two shapes the
-/// plan finishes refusal-free with an image clang rejects, and the same under
-/// the root rule (`legacy => acme`) as under the nested one. Both fail closed:
-/// `slip verify` rejects the image (`not_parsed`, "expected namespace name").
-/// Pinned so that the flip is seen when the plan stops writing them.
+/// WP-394 (the `nested-*` family; follow-ups, not nested shapes), the same under
+/// the root rule (`legacy => acme`) as under the nested one.
 /// - An alias chain (`namespace L = outer::legacy; namespace M = L;`) to a
-///   namespace that moves whole: each use is respelled through the new name,
-///   and the alias is kept, naming a namespace that no longer exists (U3
-///   retargets no alias whose target is `--from` itself).
-/// - A using-directive for `--from` in one unit while another unit declares
+///   namespace that moves whole: `L` is respelled (U3), `M` and each use keep their
+///   text, and clang accepts the image. The alias was kept before, naming a
+///   namespace that no longer exists.
+/// - A shape the plan finishes refusal-free with an image clang rejects. It fails
+///   closed: `slip verify` rejects the image (`not_parsed`, "expected namespace
+///   name"). Pinned so that the flip is seen when the plan stops writing it. A
+///   using-directive for `--from` in one unit while another unit declares
 ///   the destination already: the directive is kept and the uses through it are
 ///   respelled, so the kept directive names nothing.
 #[test]
@@ -726,7 +726,11 @@ fn wp394_known_fail_closed_shapes_alias_to_moved_and_directive_beside_destinatio
              using namespace {parent}legacy;\nint w() {{ return g(); }}\n"
         );
         for (tag, files, kept) in [
-            ("alias", vec![("a.cpp", alias.as_str())], format!("namespace L = {parent}legacy;")),
+            (
+                "alias",
+                vec![("a.cpp", alias.as_str())],
+                format!("namespace L = {parent}acme;\nnamespace M = L;\n"),
+            ),
             (
                 "directive",
                 vec![("a.cpp", dest.as_str()), ("b.cpp", directive.as_str())],
@@ -740,10 +744,15 @@ fn wp394_known_fail_closed_shapes_alias_to_moved_and_directive_beside_destinatio
             let main = files.last().unwrap().0;
             let text = post(&lp, main);
             assert!(
-                text.contains(&kept) && text.contains(&format!("::{parent}acme::")),
+                text.contains(&kept)
+                    && (tag == "alias" || text.contains(&format!("::{parent}acme::"))),
                 "{name}: {text}"
             );
             let (_scratch, _tree, compiled) = compile(&name, &image, None);
+            if tag == "alias" {
+                compiled.unwrap();
+                continue;
+            }
             let err = compiled.unwrap_err();
             assert!(err.contains("expected namespace name"), "{name}: {err}");
         }
