@@ -1960,6 +1960,16 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             | DeclKind::UnresolvedUsingValue
             | DeclKind::UnresolvedUsingTypename => {
                 crate::own_spelling::using_qualifier(self.w, s, d);
+                // In a block the unit holds what it names (`write_nominee`);
+                // elsewhere its shadows are units of their own.
+                if self.w.is_local(d) && !crate::local::has_shadow_units(self.w, d) {
+                    if kind == DeclKind::Using {
+                        let targets = crate::local::using_targets(ast, d);
+                        self.write_tree_refs_sorted(s, &targets);
+                    } else {
+                        crate::local::dependent_nominee(self.w, s, d);
+                    }
+                }
             }
             DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => {}
             DeclKind::Friend => {

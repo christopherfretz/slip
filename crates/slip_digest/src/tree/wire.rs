@@ -1,9 +1,9 @@
 //! Canonical binary serialisation and decoding of [`Spine`] (`spec/digest.md`,
 //! WP-185).
 //!
-//! Format (version 4):
+//! Format (version 5):
 //! ```text
-//! Spine      := version: u8 (= 4)
+//! Spine      := version: u8 (= 5)
 //!               owner:   opt<digest>                    // the tree's entity key
 //!               tree:    u8                             // 0 = entity, 1 = definition
 //!               places:  list<(offset: uv, len: uv)>    // strictly ascending
@@ -54,8 +54,9 @@ use super::sl2::Sl2;
 /// `DeclStmt` folds in its shared specifiers (fix round 5, WE-E1b). 4: the
 /// spine carries its tree's identity (owner, kind), which `a_root` binds,
 /// and an extent's bits say whether a bound was scanned (fix round
-/// 6, SF-F1 and `spec/digest.md` §15.5 rule (g)).
-pub const SPINE_WIRE_VERSION: u8 = 4;
+/// 6, SF-F1 and `spec/digest.md` §15.5 rule (g)). 5: a using-declaration in
+/// a block holds what it names, as its unit does (WP-622).
+pub const SPINE_WIRE_VERSION: u8 = 5;
 
 /// An extent's bits on the wire.
 const EXTENT_MACRO: u8 = 1;
