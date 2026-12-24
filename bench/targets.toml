@@ -20,6 +20,23 @@
 #                 corpus directory; `unobserved` names owned paths outside the
 #                 configurations this compile database observes (left untouched
 #                 and listed in the summary and curve line)
+#   generated     generated files the target OWNS: files and directories under
+#                 `build/`, relative to the corpus directory. The migration
+#                 rewrites them, and the migrated build has the rewritten copies
+#                 at their paths in place of what its generators write
+#                 (spec/landed/harness/WP-586.md). A run fails when a unit reads
+#                 a file under `build/` that neither this key nor `readonly`
+#                 covers, when no unit reads an entry, and when a step of the
+#                 build touches one of the files. `[]` (as absent) owns none: the
+#                 build writes every file, nothing is checked
+#   generated_stages  with `generated`: an ordered array of
+#                 `{ build = [make goals], files = [paths under `generated`] }`,
+#                 make calls before the migrated build's own. The files get a new
+#                 time after their stage, so that the tools it built are older
+#                 than what they would write and make leaves their rules alone.
+#                 The last stage may omit `files`: every file that neither
+#                 configure wrote nor an earlier stage names. A wrong list fails
+#                 the run
 #   tier          landing | daily | nightly | weekly | manual
 #   state         planned | bring-up | met | parked
 #   max_rounds    `--max-rounds` (default 8)
@@ -157,6 +174,44 @@ unobserved = [
     "src/third-party/unittest/googletest/src/gtest_main.cc",
 ]
 rebuilt = ["build"]
+# The 31 files under build/ that the units of SupportTests + LLVMCore read: the
+# dependencies `clang -M` prints for the closure's 402 compile commands on a
+# configured and generated corpus. No unit reads another file under build/.
+generated = [
+    "build/include/llvm/Config/AsmParsers.def",
+    "build/include/llvm/Config/AsmPrinters.def",
+    "build/include/llvm/Config/Disassemblers.def",
+    "build/include/llvm/Config/TargetMCAs.def",
+    "build/include/llvm/Config/Targets.def",
+    "build/include/llvm/Config/abi-breaking.h",
+    "build/include/llvm/Config/config.h",
+    "build/include/llvm/Config/llvm-config.h",
+    "build/include/llvm/IR/Attributes.inc",
+    "build/include/llvm/IR/IntrinsicEnums.inc",
+    "build/include/llvm/IR/IntrinsicImpl.inc",
+    "build/include/llvm/IR/IntrinsicsAArch64.h",
+    "build/include/llvm/IR/IntrinsicsAMDGPU.h",
+    "build/include/llvm/IR/IntrinsicsARM.h",
+    "build/include/llvm/IR/IntrinsicsBPF.h",
+    "build/include/llvm/IR/IntrinsicsDirectX.h",
+    "build/include/llvm/IR/IntrinsicsHexagon.h",
+    "build/include/llvm/IR/IntrinsicsLoongArch.h",
+    "build/include/llvm/IR/IntrinsicsMips.h",
+    "build/include/llvm/IR/IntrinsicsNVPTX.h",
+    "build/include/llvm/IR/IntrinsicsPowerPC.h",
+    "build/include/llvm/IR/IntrinsicsR600.h",
+    "build/include/llvm/IR/IntrinsicsRISCV.h",
+    "build/include/llvm/IR/IntrinsicsS390.h",
+    "build/include/llvm/IR/IntrinsicsSPIRV.h",
+    "build/include/llvm/IR/IntrinsicsVE.h",
+    "build/include/llvm/IR/IntrinsicsWebAssembly.h",
+    "build/include/llvm/IR/IntrinsicsX86.h",
+    "build/include/llvm/IR/IntrinsicsXCore.h",
+    "build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+    "build/include/llvm/TargetParser/RISCVTargetParserDef.inc",
+]
+# The generator of every file above that configure does not write.
+generated_stages = [{ build = ["llvm-min-tblgen"] }]
 tier = "landing"
 state = "planned"
 # Deferred declarators add a round per refused-opening layer.
@@ -169,6 +224,7 @@ closure_targets = []
 owned = ["src/llvm", "src/third-party/unittest"]
 readonly = []
 unobserved = []
+generated = []                    # not measured for this closure
 tier = "daily"
 state = "parked"
 why = "narrowed at fan-out"
@@ -181,6 +237,7 @@ closure_targets = []
 owned = ["src/llvm", "src/third-party/unittest"]
 readonly = []
 unobserved = []
+generated = []                    # not measured for this closure
 tier = "daily"
 state = "parked"
 why = "narrowed at fan-out"
@@ -192,6 +249,7 @@ closure_targets = []
 owned = ["src/llvm", "src/third-party/unittest"]
 readonly = []
 unobserved = []
+generated = []                    # not measured for this closure
 tests = [
     "DemangleTests",
     "BitstreamTests",
@@ -221,6 +279,7 @@ closure_targets = []
 owned = ["src/llvm", "src/third-party/unittest"]
 readonly = []
 unobserved = []
+generated = []                    # not measured for this closure
 tests = [
     "ObjectTests",
     "ObjectYAMLTests",
@@ -240,6 +299,7 @@ closure_targets = []
 owned = ["src/llvm", "src/third-party/unittest"]
 readonly = []
 unobserved = []
+generated = []                    # not measured for this closure
 tests = [
     "DebugInfoGSYMTests",
     "DebugInfoPDBTests",
@@ -259,6 +319,7 @@ closure_targets = []
 owned = ["src/llvm", "src/third-party/unittest"]
 readonly = []
 unobserved = []
+generated = []                    # not measured for this closure
 tests = ["BitcodeTests", "LinkerTests", "VectorizeTests", "FuzzMutateTests", "IPOTests"]
 tier = "weekly"
 state = "parked"
@@ -271,6 +332,7 @@ closure_targets = []
 owned = ["src/llvm", "src/third-party/unittest"]
 readonly = []
 unobserved = []
+generated = []                    # not measured for this closure
 tests = [
     "IRTests",
     "AnalysisTests",
@@ -292,6 +354,7 @@ closure_targets = []
 owned = ["src/llvm", "src/third-party/unittest"]
 readonly = []
 unobserved = []
+generated = []                    # not measured for this closure
 tests = [
     "CodeGenTests",
     "GlobalISelTests",
@@ -344,11 +407,34 @@ owned = [
 ]
 readonly = ["src/llvm", "src/third-party", "build/include/llvm/Config", "build/include/llvm/Support"]
 unobserved = ["src/llvm/lib/TargetParser/Windows"]
+generated = [
+    "build/include/llvm/TargetParser/AArch64TargetParserDef.inc",
+    "build/include/llvm/TargetParser/RISCVTargetParserDef.inc",
+]
 tier = "nightly"
 state = "planned"
 
+# B2 on a larger target: only LLVM's IR library migrates. The harness runs `slip`
+# with `--placement-assumptions`, and the target's figures are counted with it:
+# 2 openings that hold a mover and a stayer cannot be split. Without the flag
+# they are 81 (docs/wp/WP-724.md).
+[ir.dependency-stays]
+base = "lib-ir-slice"
+readonly = [
+    "src/llvm",
+    "src/third-party",
+    "build/include/llvm/CodeGen",
+    "build/include/llvm/Config",
+    "build/include/llvm/Frontend",
+    "build/include/llvm/Support",
+    "build/include/llvm/TargetParser",
+]
+tier = "manual"
+state = "planned"
+
 # B3-B6 are migration shapes on the [support] closure and intentionally inherit
-# its `closure_targets = ["LLVMCore"]` and narrowed `owned`/`readonly`/`unobserved`.
+# its `closure_targets = ["LLVMCore"]`, its narrowed `owned`/`readonly`/`unobserved`
+# and its `generated`.
 [support.stay-sys]                # B3: a sub-namespace stays
 base = "support"
 policy = "bench/policies/stay-sys.policy"

@@ -28,6 +28,7 @@ use slip_model::migrate::Policy;
 use crate::corpus::asked::{Asked, Witness};
 use crate::corpus::build_env::{BuildEnv, Jobserver};
 use crate::corpus::closure;
+use crate::corpus::generated::{self, Stage};
 use crate::corpus::migrate::{self, Database, Env, Failure, Options, Record, TargetRecord};
 use crate::corpus::migrate_plot::{self, HistoryPoint};
 use crate::corpus::target_tests;
@@ -68,6 +69,8 @@ const KEYS: &[&str] = &[
     "readonly",
     "rebuilt",
     "unobserved",
+    "generated",
+    "generated_stages",
     "tier",
     "state",
     "max_rounds",
@@ -122,6 +125,11 @@ pub struct Target {
     pub readonly: Vec<String>,
     pub rebuilt: Vec<String>,
     pub unobserved: Vec<String>,
+    /// Generated files and directories under `build/` the target owns
+    /// (WP-586 §1); empty: none, and the run is as without the key.
+    pub generated: Vec<String>,
+    /// The migrated build's make calls before its builds (WP-586 §1).
+    pub generated_stages: Vec<Stage>,
     pub tier: String,
     pub state: String,
     /// Why a `parked` target is parked, and until what (both required for
@@ -381,7 +389,7 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
             })
         })
     };
-    let (tests, closure_targets, only, owned, readonly, rebuilt, unobserved, moved, stayed) = (
+    let (tests, closure_targets, only, owned, readonly, rebuilt, unobserved, generated) = (
         list("tests"),
         list("closure_targets"),
         list("only"),
@@ -389,9 +397,9 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
         list("readonly"),
         list("rebuilt"),
         list("unobserved"),
-        list("moved"),
-        list("stayed"),
+        list("generated"),
     );
+    let (moved, stayed) = (list("moved"), list("stayed"));
     let mut count = |key: &str| -> Option<u64> {
         let e = m.keys.get(key)?;
         integer(e).map_err(|msg| problems.push(Problem::new(e.line, msg))).ok()
@@ -464,6 +472,19 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
                 .push(Problem::new(line_of(key), format!("`{name}`: `{key}` must be positive")));
         }
     }
+    for message in generated::check_entries(&generated, &owned, &readonly, &rebuilt, &unobserved) {
+        problems.push(Problem::new(line_of("generated"), format!("`{name}`: {message}")));
+    }
+    let generated_stages = m.keys.get("generated_stages").map_or_else(Vec::new, |e| {
+        stages(e).unwrap_or_else(|message| {
+            problems.push(Problem::new(e.line, format!("`{name}`: {message}")));
+            Vec::new()
+        })
+    });
+    for message in generated::check_stages(&generated_stages, &generated) {
+        let message = format!("`{name}`: `generated_stages`: {message}");
+        problems.push(Problem::new(line_of("generated_stages"), message));
+    }
     let mut items = |kind, subject| items(name, m, kind, subject, &mut problems);
     let (excluded, frozen, patch, expected_diff) = (
         items("excluded", "unit"),
@@ -527,6 +548,8 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
         readonly,
         rebuilt,
         unobserved,
+        generated,
+        generated_stages,
         tier,
         state,
         why,
@@ -627,6 +650,33 @@ fn array(e: &Entry) -> Result<Vec<String>, String> {
             return Err(format!("`{}` must be an array of strings", e.key));
         }
         out.extend(s);
+    }
+    Ok(out)
+}
+
+/// A `generated_stages` value: `[{ build = [...], files = [...] }]`.
+fn stages(e: &Entry) -> Result<Vec<Stage>, String> {
+    let bad = || format!("`{}` must be an array of `{{ build = [...], files = [...] }}`", e.key);
+    let v = e.value.trim();
+    if !(v.starts_with('[') && v.ends_with(']')) {
+        return Err(bad());
+    }
+    let mut out = Vec::new();
+    for item in manifest::array_items(v) {
+        let (mut build, mut files) = (None, None);
+        for (key, value) in manifest::inline_table(item).ok_or_else(bad)? {
+            let slot = match key.as_str() {
+                "build" => &mut build,
+                "files" => &mut files,
+                _ => return Err(format!("`{}`: unknown key `{key}`", e.key)),
+            };
+            let entry = Entry { key: key.clone(), value: value.to_owned(), ..e.clone() };
+            if slot.replace(array(&entry)?).is_some() {
+                return Err(format!("`{}`: key `{key}` appears twice", e.key));
+            }
+        }
+        let build = build.ok_or_else(|| format!("`{}`: a stage without `build`", e.key))?;
+        out.push(Stage { build, files });
     }
     Ok(out)
 }
@@ -1107,6 +1157,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         readonly: paths(&t.readonly),
         rebuilt: paths(&t.rebuilt),
         unobserved: paths(&t.unobserved),
+        generated: t.generated.clone(),
         only: t.only.clone(),
         closed_world: t.corpus == "llvm" && t.excluded.is_empty(),
         assert_flatten_i4: o.assert_flatten_i4,
@@ -1288,6 +1339,24 @@ fn movement_fields(point: &Value, put: &mut impl FnMut(&'static str, Option<Stri
     }
 }
 
+/// The fields of a target with a `generated` key (WP-586 §4): the moved share
+/// of the units only its generated files declare and of the others, how many
+/// units both kinds of file declare, and how many of its generated files the
+/// migration rewrote.
+fn generated_fields(point: &Value, put: &mut impl FnMut(&'static str, Option<String>)) {
+    let Some(inventory) = point.get("generated_inventory") else { return };
+    let census = point.get("generated_census");
+    let share =
+        |k| census?.get(k).and_then(migrate::movement).map(|(m, s)| migrate::moved_text(m, s));
+    put("moved_generated", share("generated"));
+    put("moved_hand_written", share("hand_written"));
+    let both = census.and_then(|c| c.get("declared_in_both")).and_then(Value::as_u64);
+    put("declared_in_both", both.map(|n| n.to_string()));
+    let files = |k| inventory.get(k).and_then(Value::as_array).map(<[Value]>::len);
+    let counts = files("rewritten").zip(files("inputs"));
+    put("generated_rewritten", counts.map(|(r, n)| format!("{r}/{n}")));
+}
+
 fn ladder_fields(point: &Value, put: &mut impl FnMut(&'static str, Option<String>)) {
     if let Some(Value::Bool(enabled)) = point.get("site_ladders") {
         put("site_ladders", Some(enabled.to_string()));
@@ -1350,6 +1419,7 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     put("movers", r1.zip(fin).map(|(a, b)| format!("{a}->{b}")));
     put("moved", moved_pct(r1, fin).map(|p| format!("{p:.1}%")));
     movement_fields(point, &mut put);
+    generated_fields(point, &mut put);
     if let Some(count) = num(point, "unobserved_count") {
         put("unobserved", Some(count.to_string()));
     }
@@ -2263,6 +2333,7 @@ mod tests {
         for name in [
             "support",
             "tp.dependency-stays",
+            "ir.dependency-stays",
             "support.stay-sys",
             "support.stay-vocab",
             "support.rename-sys",
@@ -2329,6 +2400,7 @@ mod tests {
             "passes",
             "codegen",
             "tp.dependency-stays",
+            "ir.dependency-stays",
         ] {
             assert!(target(&targets, name).closure_targets.is_empty(), "{name}");
         }
@@ -2685,6 +2757,50 @@ state = \"planned\"
         );
     }
 
+    /// WP-724, spec/harness.md §6.6.1 and spec/edits.md §2.1: only LLVM's IR
+    /// library migrates, and what is generated from it is rebuilt.
+    #[test]
+    fn ir_dependency_stays_owns_the_ir_library_and_nothing_else() {
+        use slip_model::transform::{FileClass, Ownership};
+
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let targets = parse(&fs::read_to_string(repo.join(REGISTRY)).unwrap()).unwrap();
+        let (slice, stays) =
+            (target(&targets, "lib-ir-slice"), target(&targets, "ir.dependency-stays"));
+        assert_eq!(stays.owned, slice.owned);
+        assert_eq!(stays.only, slice.only);
+        assert!(slice.readonly.is_empty() && slice.unobserved.is_empty(), "the slice is as it was");
+
+        let opts = migrate_options(repo, stays, &RunOptions::default());
+        let layout = Layout::new(Path::new("/corpus"), &stays.corpus);
+        let (owned, readonly, rebuilt) =
+            migrate::resolve_ownership(&stays.corpus, &layout, &opts).unwrap();
+        let bytes = |paths: Vec<PathBuf>| {
+            let mut bytes: Vec<Vec<u8>> =
+                paths.iter().map(|path| path.as_os_str().as_encoded_bytes().to_vec()).collect();
+            bytes.sort();
+            bytes
+        };
+        let files =
+            Ownership { owned: bytes(owned), readonly: bytes(readonly), rebuilt: bytes(rebuilt) };
+        files.validate().unwrap();
+        for (file, class) in [
+            ("src/llvm/include/llvm/IR/Value.h", FileClass::Owned),
+            ("src/llvm/lib/IR/Value.cpp", FileClass::Owned),
+            ("build/include/llvm/IR/IntrinsicEnums.inc", FileClass::Rebuilt),
+            ("src/llvm/include/llvm/ADT/DenseMap.h", FileClass::ReadOnly),
+            ("src/llvm/include/llvm/IRReader/IRReader.h", FileClass::ReadOnly),
+            ("src/llvm/include/llvm/Support/Casting.h", FileClass::ReadOnly),
+            ("src/llvm/include/llvm-c/Core.h", FileClass::ReadOnly),
+            ("src/llvm/lib/Support/APInt.cpp", FileClass::ReadOnly),
+            ("build/include/llvm/CodeGen/GenVT.inc", FileClass::ReadOnly),
+            ("build/include/llvm/Config/llvm-config.h", FileClass::ReadOnly),
+        ] {
+            let path = layout.dir.join(file);
+            assert_eq!(files.class(path.as_os_str().as_encoded_bytes()), class, "{file}");
+        }
+    }
+
     #[test]
     fn the_filtered_database_keeps_closure_entries_byte_for_byte() {
         let src = Path::new("/c/tiny/src");
@@ -2927,5 +3043,286 @@ state = \"planned\"
         .unwrap();
         let l_off = line(&off_point, None);
         assert!(l_off.contains("assumptions=off(1 excluded, 0 unselected, 0 failed)"), "{l_off}");
+    }
+
+    fn support_generated() -> Vec<String> {
+        let config = [
+            "AsmParsers.def",
+            "AsmPrinters.def",
+            "Disassemblers.def",
+            "TargetMCAs.def",
+            "Targets.def",
+            "abi-breaking.h",
+            "config.h",
+            "llvm-config.h",
+        ];
+        let targets = [
+            "AArch64",
+            "AMDGPU",
+            "ARM",
+            "BPF",
+            "DirectX",
+            "Hexagon",
+            "LoongArch",
+            "Mips",
+            "NVPTX",
+            "PowerPC",
+            "R600",
+            "RISCV",
+            "S390",
+            "SPIRV",
+            "VE",
+            "WebAssembly",
+            "X86",
+            "XCore",
+        ];
+        let ir = ["Attributes", "IntrinsicEnums", "IntrinsicImpl"].map(|f| format!("IR/{f}.inc"));
+        let config = config.iter().map(|f| format!("Config/{f}"));
+        let targets = targets.iter().map(|t| format!("IR/Intrinsics{t}.h"));
+        let parser = ["AArch64", "RISCV"].map(|t| format!("TargetParser/{t}TargetParserDef.inc"));
+        config
+            .chain(ir)
+            .chain(targets)
+            .chain(parser)
+            .map(|f| format!("build/include/llvm/{f}"))
+            .collect()
+    }
+
+    /// WP-586 §1: what each target of the real registry owns under `build/`,
+    /// after inheritance, and that its corpus can be built with it.
+    #[test]
+    fn the_registry_s_targets_own_these_generated_files() {
+        let repo = crate::repo_root();
+        let targets = load(&repo).unwrap();
+        let corpora = rows::load(&repo).unwrap();
+        let support = support_generated();
+        assert_eq!(support.len(), 31);
+        let none = [
+            "lib-support-slice",
+            "lib-ir-slice",
+            "ir.dependency-stays",
+            "adt",
+            "ir-small",
+            "leaves",
+            "object",
+            "debuginfo",
+            "analysis",
+            "passes",
+            "codegen",
+            "object.rename-yaml",
+        ];
+        let all = [
+            "support",
+            "support.dependents-stay",
+            "support.stay-sys",
+            "support.stay-vocab",
+            "support.only-sys",
+            "support.rename-sys",
+        ];
+        for t in &targets {
+            let name = t.name.as_str();
+            let expected: &[String] = if none.contains(&name) {
+                &[]
+            } else if all.contains(&name) {
+                &support
+            } else {
+                assert_eq!(name, "tp.dependency-stays", "a target without an expected list");
+                &support[29..]
+            };
+            assert_eq!(t.generated, expected, "{name}");
+            if !expected.is_empty() {
+                let stage = Stage { build: vec!["llvm-min-tblgen".to_owned()], files: None };
+                assert_eq!(t.generated_stages, [stage], "{name}");
+                generated::check_configure(rows::find(&corpora, &t.corpus).unwrap()).unwrap();
+            }
+        }
+        assert_eq!(targets.len(), none.len() + all.len() + 1);
+    }
+
+    /// WP-586 §1: `generated` is inherited, replaced as a whole, and emptied by
+    /// `[]`; the run's options have the effective list.
+    #[test]
+    fn generated_is_inherited_and_can_be_replaced_or_emptied() {
+        let child = |name: &str, base: &str, more: &str| {
+            format!("[{name}]\nbase = \"{base}\"\ntier = \"nightly\"\nstate = \"planned\"\n{more}")
+        };
+        let text = registry(
+            &[
+                child("root.own", "root", "generated = [\"build/a.inc\", \"build/gen\"]\n"),
+                child("root.same", "root.own", ""),
+                child("root.other", "root.own", "generated = [\"build/b.inc\"]\n"),
+                child("root.none", "root.own", "generated = []\n"),
+                child("root.none.child", "root.none", ""),
+            ]
+            .concat(),
+        );
+        assert_eq!(problems(&text), Vec::<String>::new());
+        let targets = parse(&text).unwrap();
+        for (name, expected) in [
+            ("root", &[][..]),
+            ("root.own", &["build/a.inc", "build/gen"]),
+            ("root.same", &["build/a.inc", "build/gen"]),
+            ("root.other", &["build/b.inc"]),
+            ("root.none", &[]),
+            ("root.none.child", &[]),
+        ] {
+            let t = target(&targets, name);
+            let options = migrate_options(Path::new("/repo"), t, &RunOptions::default());
+            assert_eq!(options.generated, expected, "{name}");
+        }
+    }
+
+    /// WP-586 §1: `generated_stages` is inherited, replaced as a whole, and emptied
+    /// by `[]`. Without `generated` an inherited one is no problem.
+    #[test]
+    fn generated_stages_are_inherited_and_can_be_replaced_or_emptied() {
+        let child = |name: &str, base: &str, more: &str| {
+            format!("[{name}]\nbase = \"{base}\"\ntier = \"nightly\"\nstate = \"planned\"\n{more}")
+        };
+        let two = "generated = [\"build/gen\"]\ngenerated_stages = [\n    # The first tool.\n    \
+                   { build = [\"a-tool\", \"b\"], files = [\"build/gen/a\", \"build/gen/b.inc\"] },\n    \
+                   { build = [\"c\"] },\n]\n";
+        let text = registry(
+            &[
+                child("root.two", "root", two),
+                child("root.same", "root.two", ""),
+                child("root.other", "root.two", "generated_stages = [{ build = [\"d\"] }]\n"),
+                child("root.none", "root.two", "generated_stages = []\n"),
+                child("root.unowned", "root.two", "generated = []\n"),
+            ]
+            .concat(),
+        );
+        assert_eq!(problems(&text), Vec::<String>::new());
+        let targets = parse(&text).unwrap();
+        let strings = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<String>>();
+        let stage = |build: &[&str], files: Option<&[&str]>| Stage {
+            build: strings(build),
+            files: files.map(strings),
+        };
+        let two = vec![
+            stage(&["a-tool", "b"], Some(&["build/gen/a", "build/gen/b.inc"])),
+            stage(&["c"], None),
+        ];
+        for (name, expected) in [
+            ("root", Vec::new()),
+            ("root.two", two.clone()),
+            ("root.same", two.clone()),
+            ("root.other", vec![stage(&["d"], None)]),
+            ("root.none", Vec::new()),
+            ("root.unowned", two),
+        ] {
+            assert_eq!(target(&targets, name).generated_stages, expected, "{name}");
+        }
+    }
+
+    /// WP-586 §1: each rule of `generated_stages`, when the registry is loaded.
+    #[test]
+    fn the_lint_refuses_bad_generated_stages() {
+        for (stages, message) in [
+            ("\"tool\"", "must be an array of"),
+            ("[\"tool\"]", "must be an array of"),
+            ("[{ build = \"tool\" }]", "`build` must be an array of strings"),
+            ("[{ files = [\"build/g/a\"] }]", "a stage without `build`"),
+            ("[{ build = [\"t\"], goals = [\"t\"] }]", "unknown key `goals`"),
+            ("[{ build = [\"t\"], build = [\"u\"] }]", "key `build` appears twice"),
+            ("[{ build = [] }]", "stage 1 has an empty `build`"),
+            ("[{ build = [\"-j8\"] }]", "stage 1: `-j8` is no name of a make goal"),
+            ("[{ build = [\"X=1\"] }]", "stage 1: `X=1` is no name of a make goal"),
+            ("[{ build = [\"t\"], files = [] }]", "stage 1 has an empty `files`"),
+            (
+                "[{ build = [\"t\"] }, { build = [\"u\"] }]",
+                "stage 1 has no `files`, which only the",
+            ),
+            (
+                "[{ build = [\"t\"], files = [\"build/h/a\"] }]",
+                "stage 1: `build/h/a` is no plain path under `generated`",
+            ),
+            (
+                "[{ build = [\"t\"], files = [\"build/g/../g/a\"] }]",
+                "is no plain path under `generated`",
+            ),
+            (
+                "[{ build = [\"t\"], files = [\"build/g/a\"] }, \
+                  { build = [\"u\"], files = [\"build/g\"] }]",
+                "stage 2: `build/g` and `build/g/a`: one covers the other",
+            ),
+        ] {
+            let text = registry(&format!(
+                "[root.t]\nbase = \"root\"\ntier = \"nightly\"\nstate = \"planned\"\n\
+                 generated = [\"build/g\"]\ngenerated_stages = {stages}\n"
+            ));
+            let found = problems(&text);
+            assert!(found.iter().any(|p| p.contains(message)), "{stages}: {found:?}");
+        }
+    }
+
+    /// WP-586 §1: each rule of the key, when the registry is loaded. An
+    /// inherited list is checked against the child's own lists.
+    #[test]
+    fn the_lint_refuses_a_bad_generated_list() {
+        let refused = |keys: &str, message: &str| {
+            let text = registry(&format!(
+                "[root.t]\nbase = \"root\"\ntier = \"nightly\"\nstate = \"planned\"\n{keys}"
+            ));
+            let found = problems(&text);
+            assert!(found.iter().any(|p| p.contains(message)), "{keys}: {found:?}");
+        };
+        for bad in [
+            "build/../src/a.h",
+            "/build/a.inc",
+            "build/./a.inc",
+            ".",
+            "build",
+            "build/",
+            "build/gen/",
+            "build//a.inc",
+            "src/a.h",
+            "builds/a.inc",
+            "",
+        ] {
+            refused(&format!("generated = [\"{bad}\"]\n"), "is not a plain path under `build/`");
+        }
+        refused("generated = \"build/a\"\n", "`generated` must be an array of strings");
+        for twice in
+            ["\"build/g\", \"build/g\"", "\"build/g/a\", \"build/g\"", "\"build/g\", \"build/g/a\""]
+        {
+            refused(&format!("generated = [{twice}]\n"), "one covers the other");
+        }
+        for (key, list) in [
+            ("readonly", "build/include"),
+            ("readonly", "build/include/"),
+            ("readonly", "build/include/g.inc"),
+            ("unobserved", "build/include/g.inc"),
+            ("rebuilt", "build/include/g.inc"),
+        ] {
+            refused(
+                &format!("generated = [\"build/include/g.inc\"]\n{key} = [\"{list}\"]\n"),
+                &format!("`generated` lists `build/include/g.inc`, and `{key}` lists `{list}`"),
+            );
+        }
+        refused(
+            "generated = [\"build/gen\"]\nreadonly = [\"build/gen/a.inc\"]\n",
+            "`generated` lists `build/gen`, and `readonly` lists `build/gen/a.inc`",
+        );
+        refused(
+            "generated = [\"build/g\"]\nowned = [\"build/lib\"]\n",
+            "a target owns files under `build/` by `generated`",
+        );
+        refused(
+            "generated = [\"build/g\"]\nreadonly = [\"src/../build\"]\n",
+            "`readonly`: `src/../build` is not a plain path",
+        );
+
+        let base = "[root.b]\nbase = \"root\"\ntier = \"nightly\"\nstate = \"planned\"\n\
+                    generated = [\"build/include/g.inc\"]\nrebuilt = [\"build\"]\n\
+                    readonly = [\"build/include/g.inc.d\", \"build/lib\"]\n";
+        assert_eq!(problems(&registry(base)), Vec::<String>::new());
+        let child = "[root.b.c]\nbase = \"root.b\"\ntier = \"nightly\"\nstate = \"planned\"\n\
+                     readonly = [\"build\"]\n";
+        let found = problems(&registry(&format!("{base}{child}")));
+        assert!(
+            found.iter().any(|p| p.contains("`root.b.c`") && p.contains("and `readonly` lists")),
+            "{found:?}"
+        );
     }
 }

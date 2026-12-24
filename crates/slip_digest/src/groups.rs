@@ -195,6 +195,7 @@ fn unit_flags(u: &Written) -> u64 {
     // step 3 reads one on one side only against its parent.
     match u.kind {
         KeyKind::Operands => flags | Unit::OPERAND,
+        KeyKind::InjectedFriend => flags | Unit::INJECTED_FRIEND,
         KeyKind::Substitution if u.substitution().is_some_and(|s| s.attempt) => {
             flags | Unit::SUBSTITUTION_ATTEMPT
         }
