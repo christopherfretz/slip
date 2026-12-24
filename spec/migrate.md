@@ -864,7 +864,8 @@ declaration row of `decl_extents` under `from` in an owned file that is its
 own namespace-scope unit and has a unit key must have that key among the
 TU's recorded members or `outside`. A friend declaration of an entity
 that a read-only file declares is excepted: the entity stays, and the friend
-is a part of its class (WP-718). It catches, for example, an owned header
+is a part of its class (WP-718). The other owned declarations of the entity
+are checked, whether they come before the friend or after it. It catches, for example, an owned header
 included inside a read-only file's `namespace legacy { #include "y.h" }`:
 `y.h`'s units are under `from`, written in an owned file, and inside no
 opening of an owned file. The fold's mover check (§4.3) stays as the second

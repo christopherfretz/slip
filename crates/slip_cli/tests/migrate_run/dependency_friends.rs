@@ -3,22 +3,22 @@
 //! stays, so the friend is written with the path of the old namespace. Left as
 //! it is, it would name a new entity of the new namespace.
 use super::wp463_ladders::rows;
-use super::wp571_split::{LADDERS, Run, migrate_at};
+use super::wp571_split::{self, LADDERS, Run};
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
-const ENGINE: &[&str] = &["--judged-control"];
-const MODES: [&[&str]; 3] = [ENGINE, LADDERS, &[]];
+pub(super) const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
+pub(super) const ENGINE: &[&str] = &["--judged-control"];
+pub(super) const MODES: [&[&str]; 3] = [ENGINE, LADDERS, &[]];
 /// Moves whatever becomes of the class.
 const OTHER: &str = "namespace legacy { struct Other { int v = 7; }; }
 int other() { return legacy::Other{}.v; }
 ";
-const OTHER_IMAGE: &str = "namespace acme { struct Other { int v = 7; }; }";
+pub(super) const OTHER_IMAGE: &str = "namespace acme { struct Other { int v = 7; }; }";
 
 /// Migrates `files` beside the read-only `dep/dep.h` and `other.cpp`. The
 /// sources and the image return 7 with Clang and with each GCC of the host.
-fn migrate(
+pub(super) fn migrate(
     standard: &str,
     tag: &str,
     dep: &str,
@@ -26,11 +26,24 @@ fn migrate(
     files: &[(&str, &str)],
     options: &[&str],
 ) -> Run {
+    migrate_expecting(standard, tag, dep, main, files, (options, 0))
+}
+
+/// The same for a run that ends with exit code `exit`.
+pub(super) fn migrate_expecting(
+    standard: &str,
+    tag: &str,
+    dep: &str,
+    main: &str,
+    files: &[(&str, &str)],
+    (options, exit): (&[&str], i32),
+) -> Run {
     let tag = format!("dependency-friends-{tag}-{standard}{}", options.concat());
     let dep = format!("#pragma once\n{dep}");
     let mut all = vec![("dep/dep.h", &*dep), ("other.cpp", OTHER)];
     all.extend(files);
-    let run = migrate_at(standard, &tag, main, &all, "", options, None);
+    let flag = format!("-std={standard}");
+    let run = wp571_split::migrate_expecting(&[&flag], &tag, main, &all, "", (options, exit));
     assert_eq!(run.code, 7, "{tag}: {}", run.patch);
     let units: Vec<_> = all
         .iter()
@@ -72,14 +85,17 @@ fn image(run: &Run) -> PathBuf {
     image
 }
 
-/// What the program of `m.cpp` and `units` in `src` returns with GCC 13, where
-/// the host has it, and with `g++`. Both must build it and agree.
+/// What the program of `m.cpp` and `units` in `src` returns with GCC 13 and with
+/// `g++`. Both must build it and agree. A host without GCC 13 says so.
 fn by_gcc(root: &Path, standard: &str, src: &Path, units: &[&str]) -> i32 {
     let thirteen = oracle::find_subject(&["g++-13"]).map(|gcc| {
         let mut gcc = gcc.command();
         gcc.env("PATH", std::env::var_os("PATH").unwrap());
         gcc
     });
+    if thirteen.is_none() {
+        eprintln!("SKIP {}, GCC 13 half: no g++-13 on PATH", root.display());
+    }
     let codes = thirteen.into_iter().chain([proc::program("g++")]).map(|mut gcc| {
         let program = root.join("by-gcc");
         gcc.arg(format!("-std={standard}")).arg("-w").arg("-I").arg(src);
@@ -94,12 +110,12 @@ fn by_gcc(root: &Path, standard: &str, src: &Path, units: &[&str]) -> i32 {
 }
 
 /// The changed files of the image.
-fn changed(run: &Run) -> Vec<&str> {
+pub(super) fn changed(run: &Run) -> Vec<&str> {
     let files = run.patch.lines().filter_map(|l| l.strip_prefix("+++ "));
     files.map(|l| l.split('\t').next().unwrap()).collect()
 }
 
-fn assert_writes(run: &Run, tag: &str, lines: &[&str]) {
+pub(super) fn assert_writes(run: &Run, tag: &str, lines: &[&str]) {
     assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
     for line in lines {
         let written = run.patch.lines().any(|l| l.strip_prefix('+') == Some(line));
@@ -108,7 +124,7 @@ fn assert_writes(run: &Run, tag: &str, lines: &[&str]) {
 }
 
 /// The class with the friend stays, and the other file is published.
-fn assert_class_stays(run: &Run, tag: &str) {
+pub(super) fn assert_class_stays(run: &Run, tag: &str) {
     assert_writes(run, tag, &[OTHER_IMAGE]);
     let changed = changed(run);
     assert!(changed.len() == 1 && changed[0].ends_with("other.cpp"), "{tag}: {}", run.patch);
