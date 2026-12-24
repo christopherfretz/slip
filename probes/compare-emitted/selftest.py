@@ -2,15 +2,49 @@
 """python3 selftest.py <slip> <gcc install dir> [compiler ...]: every wrong image of programs.py must read `differs`, every right one `equal`."""
 import json, os, shutil, subprocess, sys, tempfile
 import compare
+import pair
+import walk
 from programs import P
 
 slip, gcc, ccs = os.path.abspath(sys.argv[1]), '--gcc-install-dir=' + sys.argv[2], sys.argv[3:] or ['g++-13']
 env = {**{k: v for k, v in os.environ.items() if k not in ('MAKEFLAGS', 'CARGO_MAKEFLAGS')}, 'SLIP_HARNESS': '1'}
 bad = 0
+
+# symbols that no demangler reads: renamed only where every name in them can be placed
+for sym, stay, want in (('_Z1fILDmtyN6legacy1TEEEiv', (), '_Z1fILDmtyN4acme1TEEEiv'),  # legacy::T, moves
+                        ('_Z1fILDmtyN6legacy1TEEEiv', ('legacy::T',), '_Z1fILDmtyN6legacy1TEEEiv'),  # stays
+                        ('_Z1fILDmtyN5other6legacy1TEEEiv', (), None),  # another namespace of that name
+                        ('_Z1fILDmta6legacy1A_3OutEEiv', ('legacy::A',), '_Z1fILDmta6legacy1A_3OutEEiv'),  # an alias that stays
+                        ('_Z1fILDmta6legacy1A_3OutEEiv', (), '_Z1fILDmta4acme1A_3OutEEiv')):  # an alias that moves
+    unknown = set()
+    got = pair.All('legacy', 'acme', stay).rename(sym, unknown)
+    got = None if unknown else got
+    if got != want:
+        bad += 1
+        print('symbol', sym, 'staying', stay, 'gives', got, 'not', want, '  <-- WRONG')
+
+# the alignment of data is compared; a file that emits nothing of what moved says so
+A = 'namespace legacy { template <class T> struct V { alignas(8) static char c[8]; }; template <class T> alignas(8) char V<T>::c[8]; void *p() { return V<int>::c; } }\n'
+for cc in ccs:
+    d = tempfile.mkdtemp()
+    for text, image, want, some in ((A, A.replace('legacy', 'acme'), 'equal', True), (A, A.replace('legacy', 'acme').replace('alignas(8)', 'alignas(64)'), 'differs', True),
+                                    ('#include <vector>\nnamespace legacy { struct S { int a; }; }\n', '#include <vector>\nnamespace acme { struct S { int a; }; }\n', 'equal', False)):
+        open(d + '/a.cpp', 'w').write(text)
+        open(d + '/b.cpp', 'w').write(image)
+        v, i = pair.pair(d + '/a.cpp', d + '/b.cpp', pair.All('legacy', 'acme'), cc, ['-std=c++20', *[gcc][:'clang' in cc]])
+        ok = v == want and bool(i.get('naming_moved')) == some
+        bad += not ok
+        print(cc, 'pair', want, 'naming a moved entity:', i.get('naming_moved'), '' if ok else f'  <-- WRONG: {v} {i}')
+    shutil.rmtree(d)
+
+bad += walk.run(ccs)
+
 for std in ('c++17', 'c++20', 'c++23'):
-    for name, (dep, src, wrong, right, lib) in P.items():
+    for name, (dep, src, wrong, right, lib, *least) in P.items():
+        if least and int(std[-2:]) < least[0]:
+            continue
         W = tempfile.mkdtemp()
-        for k, t in (('src', src), ('wrong', wrong), ('right', right or '')):
+        for k, t in (('src', src), ('wrong', wrong or ''), ('right', right or '')):
             os.makedirs(f'{W}/{k}/own')
             os.makedirs(f'{W}/{k}/dep')
             open(f'{W}/{k}/dep/d.h', 'w').write('#pragma once\n' + dep)
@@ -46,7 +80,7 @@ for std in ('c++17', 'c++20', 'c++23'):
             for opt in ('-O0', '-O2'):
                 out = []
                 for k, want in (('wrong', 'differs'), ('right', 'equal')):
-                    if k == 'right' and right is None:
+                    if (right if k == 'right' else wrong) is None:
                         continue
                     v = compare.unit((e, cc, [(f'{W}/src', f'{W}/{k}')], [opt, *[gcc][:'clang' in cc]]))
                     val = []

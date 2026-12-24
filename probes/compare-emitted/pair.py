@@ -10,6 +10,7 @@ import compare
 class All(compare.Moved):
     def __init__(self, a, b, stay=()):
         self.a, self.b, self.keep, self.stay = a, b, set(stay), sorted(stay)
+        self.hidden = {re.sub(r'[(<].*', '', q).rsplit('::', 1)[-1] for q in stay}
         self.pat = re.compile(r'(?<![\w:])(?:::)?' + re.escape(a) + '::')
 
     def decide(self, text, i):
@@ -29,7 +30,7 @@ class All(compare.Moved):
 def pair(before, after, moved, cc, flags):
     t = []
     for w, f in (('before', before), ('after', after)):
-        r = subprocess.run([cc, '-w', *flags, '-S', f, '-o', '-'], capture_output=True, text=True, errors='replace')
+        r = subprocess.run([cc, '-w', *(['-fno-verbose-asm'] if 'clang' in cc else []), *flags, '-S', f, '-o', '-'], capture_output=True, text=True, errors='replace')
         if r.returncode:
             return f'{w} does not compile', {'error': [l for l in r.stderr.split('\n') if 'error' in l][:3]}
         t.append(r.stdout)

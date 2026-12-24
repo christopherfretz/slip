@@ -1,6 +1,8 @@
 """Small programs for `python3 selftest.py`. P[name] = (read-only header, owned file, wrong image, right image or None, rest of the
 program). In every wrong image a name goes from an entity that stays in `legacy` to the destination's own entity of the same name,
 or an entity that moves takes the name of one the destination has."""
+import re
+
 P = {}
 H = 'namespace legacy { %s }\nnamespace acme { %s }\n'
 
@@ -36,3 +38,126 @@ add('overload with a class, of a name that moves', 'int h(const X &);', 'int h(c
 for n, d, own, use, lib in (('two functions become one', 'int g(int);', 'int g(int) { return 7; } ', 'int f() { return ::acme::g(1); }', 'namespace acme { __attribute__((weak)) int g(int) { return 1; } }\n'),
                             ('two variables become one', 'extern int g;', 'int g = 7; ', 'int f() { return ::acme::g; }', 'namespace acme { extern int g; __attribute__((weak)) int g = 1; }\n')):
     add(n, '', d, own, use, None, lib)
+# Start-up order: `hit` of the destination is a candidate only after the move, and trying it makes K<char> and with it St<char>::v first.
+O = '''inline int first = 0;
+inline int say(int size) { if (!first) first = size; return 7; }
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = say(sizeof(T));
+template <class T> struct K { static constexpr int *p = &St<T>::v; char c[p ? 1 : 2]; };
+template <class T> concept C = !requires (T t) { hit(t); };
+'''
+Q = 'namespace legacy { struct E { int v; }; }\nstatic_assert(C<legacy::E>);\nint *pa = &St<long>::v;\nint z = sizeof(K<char>);\nint main() { return first; }\n'
+P['start-up order of two instantiated variables'] = (O + 'namespace acme { int hit(const K<char> &); }\n', Q, Q.replace('legacy', 'acme'), None, '', 20)
+P['start-up order, nothing to find in the destination'] = (O, Q, None, Q.replace('legacy', 'acme'), '', 20)
+T = 'namespace legacy { enum E { a = 1, b = 2 }; template <class T> E operator&(T x, T y) { return E(int(x) & int(y)); } template <class T> bool operator<(T x, T y) { return int(x) < int(y); } }\nint main() { return legacy::operator&<legacy::E>(legacy::a, legacy::b) + legacy::operator< <legacy::E>(legacy::a, legacy::b); }\n'
+P['template operators'] = ('', T, None, T.replace('legacy', 'acme'), '')
+# The next five change the order of two initialisers through a call that is never emitted. `verify` with equal rows accepts the first,
+# and the engine published the other four. Each has its control: the same program, nothing in the destination.
+for n, (dep, src) in {
+    'a conversion tried by a failed requirement': ('''template <class T, class U> struct dep_s { using type = U; };
+template <class T, class U> using dep_t = typename dep_s<T, U>::type;
+template <class T> T &&dv();
+template <bool B> struct bt { using type = int; static constexpr bool value = true; };
+inline int n = 7;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> struct K { static constexpr int *p = &St<dep_t<T, long>>::v; char c[p ? 1 : 2]; };
+template <class T> struct K0 { char c[1]; };
+template <class T> constexpr bool empty() { return __is_empty(T); }
+template <class T> struct Em { static constexpr bool value = empty<T>(); };
+template <class T> concept C = !Em<T>::value && !requires (T t) { hit(t); };
+namespace legacy {  }
+namespace acme { int hit(const K<int>&); }
+''', '''namespace legacy { struct E { int v; }; }
+static_assert(C<legacy::E>);
+int *pa = &St<int>::v; int *pb = &St<long>::v; int z = sizeof(K<int>);
+int main() { return n; }
+'''),
+    'a constraint on a constructor template': ('''template <class T, class U> struct dep_s { using type = U; };
+template <class T, class U> using dep_t = typename dep_s<T, U>::type;
+template <class T> T &&dv();
+template <bool B> struct bt { using type = int; static constexpr bool value = true; };
+inline int n = 7;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> struct K { static constexpr int *p = &St<dep_t<T, long>>::v; char c[p ? 1 : 2]; };
+template <class T> struct K0 { char c[1]; };
+template <class T> struct S1 { };
+template <class T> constexpr bool empty() { return __is_empty(T); }
+template <class T> struct Em { static constexpr bool value = empty<T>(); };
+template <class T> struct Bx { };
+int hit(...); int hit(const Bx<int>&);
+template <class U> constexpr int VI = sizeof(hit(dv<U>()));
+struct Mm { Mm(); template <class U> requires (VI<U> == 77) Mm(const U&); };
+template <class T> concept C = !requires (T t) { Mm(t); };
+namespace legacy { }
+namespace acme { int hit(const K<int>&); }
+''', '''namespace legacy { struct E { int v; }; }
+static_assert(C<legacy::E>);
+int *pa = &St<int>::v; int *pb = &St<long>::v; int z = sizeof(K<int>);
+int main() { return n; }
+'''),
+    'an unevaluated call beside the constraint': ('''template <class T, class U> struct dep_s { using type = U; };
+template <class T, class U> using dep_t = typename dep_s<T, U>::type;
+template <class T> T &&dv();
+template <bool B> struct bt { using type = int; static constexpr bool value = true; };
+inline int n = 7;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> struct K { static constexpr int *p = &St<dep_t<T, long>>::v; char c[p ? 1 : 2]; };
+template <class T> struct K0 { char c[1]; };
+template <class T> struct S1 { };
+template <class T> constexpr bool empty() { return __is_empty(T); }
+template <class T> struct Em { static constexpr bool value = empty<T>(); };
+template <class T> struct Bx { };
+int hit(...); int hit(const Bx<int>&);
+namespace legacy { }
+namespace acme { int hit(const K<int>&); }
+''', '''namespace legacy { struct E { int v; }; }
+inline int q = sizeof(hit(legacy::E{}));
+template <class T> concept C = sizeof(T) == 4;
+static_assert(C<legacy::E>);
+int *pa = &St<int>::v; int *pb = &St<long>::v; int z = sizeof(K<int>);
+int main() { return n; }
+'''),
+    'a requirement in a return type, static member': ('''template <class T, class U> struct dep_s { using type = U; };
+template <class T, class U> using dep_t = typename dep_s<T, U>::type;
+template <class T> T &&dv();
+template <bool B> struct bt { using type = int; static constexpr bool value = true; };
+inline int n = 7;
+template <class T> struct St { static int v; };
+template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> struct K { static constexpr int *p = &St<dep_t<T, long>>::v; char c[p ? 1 : 2]; };
+template <class T> struct Bx { };
+int hit(...); int hit(const Bx<int>&);
+template <class T> auto q(T) -> bt<(requires (T t) { hit(t); })>;
+template <class T> concept C = requires (T t) { q(t); };
+namespace legacy { }
+namespace acme { inline constexpr int hit(const K<int>&) { return 1; } }
+''', '''namespace legacy { struct E { int v; }; }
+static_assert(C<legacy::E>);
+int *pa = &St<int>::v; int *pb = &St<long>::v; int z = sizeof(K<int>);
+int main() { return n; }
+'''),
+    'a requirement in a return type, variable template': ('''template <class T, class U> struct dep_s { using type = U; };
+template <class T, class U> using dep_t = typename dep_s<T, U>::type;
+template <class T> T &&dv();
+template <bool B> struct bt { using type = int; static constexpr bool value = true; };
+inline int n = 7;
+template <class T> int vt = (n = sizeof(T) == 4 ? 50 : 7);
+template <class T> auto touch() { return &vt<T>; }
+template <class T> struct K { char c[sizeof(touch<dep_t<T, long>>())]; };
+template <class T> struct Bx { };
+int hit(...); int hit(const Bx<int>&);
+template <class T> auto q(T) -> bt<(requires (T t) { hit(t); })>;
+template <class T> concept C = requires (T t) { q(t); };
+namespace legacy { }
+namespace acme { inline constexpr int hit(const K<int>&) { return 1; } }
+''', '''namespace legacy { struct E { int v; }; }
+static_assert(C<legacy::E>);
+int *pa = &vt<int>; int *pb = &vt<long>; int z = sizeof(K<int>);
+int main() { return n; }
+'''),
+}.items():
+    P[n] = (dep, src, src.replace('legacy', 'acme'), None, '', 20)
+    P[n + ', nothing in the destination'] = (re.sub(r'namespace acme \{.*\}\n', '', dep), src, None, src.replace('legacy', 'acme'), '', 20)
