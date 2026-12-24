@@ -1,0 +1,38 @@
+Compare what a compiler emits for the source and for the image of a namespace move, one compile command at a time.
+
+0. Name the library: --gcc-install-dir=/usr/lib/gcc/<triple>/13 belongs in every command of the database that slip reads. Without it slip,
+   like clang, reads the NEWEST libstdc++ on the machine, and g++-13 reads its own: then slip and the compiler judge two libraries. compare.py
+   takes the same directory as --gcc-install-dir (given to clang, checked for g++) and prints compiler and library first; quote both.
+1. Image: copy the source tree (and the build directory, if it holds generated headers that changed) and apply the run's patch to the copy.
+2. Entity map, from the run that made the patch: the file of `slip migrate run --summary <summary.json>`. Its `sides.movers` holds the unit
+   ids of what moved. Names for the ids: bash units.sh <slip> <`plan` of summary.json> <--store of that run> <compile_commands.json> > units.txt
+   (`slip units --plan <plan> --store <store> --fields`; column 1 is the id). Use the slip binary that made the run: another refuses the plan (a release build: a
+   debug one needs many minutes for this).
+3. python3 compare.py --db compile_commands.json --tree <source>=<image> [--tree <build>=<image build>] --summary summary.json \
+       --units units.txt --cc g++-13 --gcc-install-dir <dir> [--flag=-std=gnu++23] [--only <part of a path>] [--jobs 8] [--out details.json]
+   Every command keeps its own flags (without -o, -c, -W*, -g*). --flag adds one to both compiles. Exit code 0: all equal.
+4. Output, a line per command: `equal`; `differs` + the first emitted function or variable that differs; `undecided` + a name the entity map
+   cannot place; `source/image does not compile` + the error; `not compiled` (assembly files). --out: all differing names, the differing lines
+   of the first one, and the strings that changed with the names (type and function names; the unit still reads `equal` when that is all).
+5. The script stops when a unit of the run has no line in units.txt: ask for all commands of the run, also when --only compares a few.
+6. One program without a run of slip: pair.py (its first lines say how). There YOU name what stays, with --stay.
+7. Check of the script itself: python3 selftest.py <slip> <dir> g++-13. Needs: Python 3.9, binutils (c++filt), the compiler, clang++-19
+   as the command name in the self-test.
+
+What `equal` does not see
+- What this compiler, at these flags, does not emit: constants nobody uses, static assertions, templates nobody instantiates, discarded
+  `if constexpr` branches, inline functions nobody calls. -O0 and -O2 can answer differently: g++ resolves some late calls differently.
+- Other configurations: another macro setting, target, standard or library is another run.
+- Units outside the database, the linking of units, and which definition the linker keeps when a new one meets the destination's.
+- Line numbers and debug information (-g is dropped).
+What `differs` can report although the program is right: the length of a type or function name folded into a number; at -O3, an instruction
+order that follows the names.
+
+Not tested yet: a large tree whose new root already holds other code. Only the 15 small programs of selftest.py have such a destination.
+
+Measured: LLVM's Support, ADT, Demangle and Config moved to a new root, patch planned at C++17; every command's own flags (-O3 -DNDEBUG)
+- C++17, g++-13, libstdc++ 13: 157 of 157 units equal, 5,391 emitted entities
+- C++17, g++-14, libstdc++ 14: 157 of 157 units equal, 5,811 emitted entities
+- gnu++23, g++-13, libstdc++ 13: 157 of 157 units equal, 5,453 emitted entities
+These three runs used the version before the last fix (symbols that no demangler reads are renamed in their mangled form); that fix
+matters at -O0 only so far, and the runs are being repeated with this version.
