@@ -72,10 +72,12 @@ fn each_form_moves_whatever_a_reader_sees_of_the_dependency() {
                 format!("legacy::{n}({a}())"),
             ),
         };
-        dep += &format!("namespace legacy {{ {definition} }}\n");
-        header += &format!(
-            "namespace legacy {{ {ahead}\nclass A{n} {{ {friend} int v = 7; public: A{n}() {{ }} }}; }}\n"
-        );
+        writeln!(dep, "namespace legacy {{ {definition} }}").unwrap();
+        writeln!(
+            header,
+            "namespace legacy {{ {ahead}\nclass A{n} {{ {friend} int v = 7; public: A{n}() {{ }} }}; }}"
+        )
+        .unwrap();
         sum.push(call);
     }
     let sum = format!("({} == 49 ? 7 : 8)", sum.join(" + "));
@@ -212,6 +214,22 @@ fn a_class_stays_if_one_of_its_friend_lines_is_a_macros() {
         .replace("once\n", "once\n#define BEFRIEND(x) friend class x\n");
     let files = [("a.h", &*header), ("lacks.cpp", LACKS)];
     check("macro", &storage("legacy"), &format!("{BEFORE}{USE}"), &files, [Stays; 3]);
+}
+
+/// The dependency's class befriends the template before the owned header declares it.
+/// The template has a declaration that is no friend, but Kiln's chain of `Storage<A>`
+/// has none before the friend line.
+#[test]
+fn a_template_that_the_dependency_only_befriends_is_found_by_its_own_declarations() {
+    let dep = "namespace legacy { struct D { template <class V> friend class Storage; }; }\n";
+    let header = header(AHEAD, FRIEND);
+    let main = format!("{BEFORE}{}{USE}", storage("legacy"));
+    for (tag, files) in [
+        ("only-befriended-one", &[("a.h", &*header)][..]),
+        ("only-befriended-two", &[("a.h", &*header), ("lacks.cpp", LACKS)][..]),
+    ] {
+        check(tag, dep, &main, files, [Moves(MOVED); 3]);
+    }
 }
 
 /// The befriended template is an owned one that no dependency declares. It

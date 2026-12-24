@@ -498,6 +498,14 @@ struct PathReader {
 
 /// The reasons why the class stays with its friend, over `readers`.
 fn class_with_a_path_friend(readers: &[PathReader]) -> Option<Vec<StayReason>> {
+    class_with_a_pinned_path_friend(readers, false)
+}
+
+/// The same with a friend that stays for another reason, if `pinned`.
+fn class_with_a_pinned_path_friend(
+    readers: &[PathReader],
+    pinned: bool,
+) -> Option<Vec<StayReason>> {
     let (class, friend) = (d(1), d(2));
     let entity = |key, kind, dependency, name: &str| OwnershipEntry {
         key,
@@ -531,6 +539,9 @@ fn class_with_a_path_friend(readers: &[PathReader]) -> Option<Vec<StayReason>> {
         items.push((d(at), Some(make_shard(d(at), true, vec![blob]))));
     }
     let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    if pinned {
+        opts.pins = vec![friend];
+    }
     let out = fold(&VecShards { items }, &store, &NoFiles, &mut opts).unwrap();
     if readers.iter().any(|reader| reader.dependency) {
         assert_eq!(out.stay_set.get(&friend), Some(&[StayReason::S1Dependency][..]));
@@ -570,16 +581,12 @@ fn wp739_a_store_without_the_annotation_keeps_the_class() {
 /// another reason keeps its class, whatever the annotation says.
 #[test]
 fn wp739_an_owned_friend_that_stays_keeps_its_class() {
-    let (class, friend) = (d(1), d(2));
-    let link = PrimariesFact { links: vec![PrimaryLink { dependent: friend, primary: class }] };
-    let mut store = BTreeMap::new();
-    let rows = vec![members_row(&[class, friend]), link.into_row(), link.into_path_friends_row()];
-    let blob = put_blob(&mut store, &FactBlob::new(b"/src/text.h".to_vec(), rows));
-    let items = vec![(d(0x10), Some(make_shard(d(0x10), true, vec![blob])))];
-    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
-    opts.pins = vec![friend];
-    let out = fold(&VecShards { items }, &store, &NoFiles, &mut opts).unwrap();
-    assert_eq!(out.stay_set.get(&class), Some(&[StayReason::S7Primary][..]));
+    let owned = PathReader { dependency: false, path: true };
+    let stays = Some(vec![StayReason::S7Primary]);
+    assert_eq!(class_with_a_pinned_path_friend(&[owned], true), stays);
+    assert_eq!(class_with_a_pinned_path_friend(&[owned, owned], true), stays);
+    // Without the other reason nothing stays.
+    assert_eq!(class_with_a_pinned_path_friend(&[owned], false), None);
 }
 
 #[test]
