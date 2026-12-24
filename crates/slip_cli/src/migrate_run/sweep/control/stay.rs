@@ -15,6 +15,12 @@ use slip_model::migrate::{RouteKind, UnitRef};
 /// would without the rule. The longest chain recorded on the slice is 5.
 const KEPT_LOOKUP_STEPS: u64 = 10;
 
+/// One chain can cross many files, so the steps also end for all files once
+/// this share of the round budget is used (one part in so many). The whole-file
+/// hold needs the rest: 2 rounds are the least that works on a chain through 5
+/// or 45 files, and the real slice had used 11 images without an end.
+const KEPT_LOOKUP_SHARE: u64 = 2;
+
 type Units = BTreeMap<Digest, &'static str>;
 
 /// A reader for which every mover of a file stays, or of all it reads.
@@ -69,8 +75,8 @@ impl Projection {
             std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(or)
         };
         let spent = self.trace.judges + result.judgments as u64;
-        let left = basis.args.judge_rounds.saturating_sub(spent);
-        if units.is_empty() && knob("T755LOOK", 1) != 0 && left > knob("T755RESERVE", 0) {
+        let late = spent * knob("T755SHARE", KEPT_LOOKUP_SHARE) >= basis.args.judge_rounds;
+        if units.is_empty() && knob("T755LOOK", 1) != 0 {
             let stays = |key: &Digest| !movers.contains(key);
             let cap = knob("T755CAP", KEPT_LOOKUP_STEPS);
             let mut stepped = BTreeSet::new();
@@ -86,8 +92,9 @@ impl Projection {
                         if let (RouteKind::OrdNs, UnitRef::Keyed(key)) = (&route.kind, route.found)
                             && movers.contains(&key)
                         {
-                            if taken >= cap {
-                                self.trace.looked_out.insert(path.to_vec());
+                            if late || taken >= cap {
+                                let out = &mut self.trace.looked_out;
+                                out.entry(path.to_vec()).or_insert(late);
                                 continue;
                             }
                             stepped.insert(path.to_vec());
@@ -162,9 +169,13 @@ impl Projection {
         let stays = Value::Array(std::mem::take(&mut self.trace.stays));
         let refused = self.trace.refused_stay.take().map(|stay| ("refused_stay".into(), stay));
         let steps = self.trace.looked.values().sum();
-        let out = self.trace.looked_out.len() as u64;
+        let out = |late| self.trace.looked_out.values().filter(|&&l| l == late).count() as u64;
         let looked = (steps > 0).then(|| {
-            let fields = vec![("steps", json_u64(steps)), ("files_at_limit", json_u64(out))];
+            let fields = vec![
+                ("steps", json_u64(steps)),
+                ("files_at_limit", json_u64(out(false))),
+                ("files_at_run_limit", json_u64(out(true))),
+            ];
             ("kept_lookups".into(), json_obj(fields))
         });
         [("stays".into(), stays)].into_iter().chain(refused).chain(looked)

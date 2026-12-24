@@ -350,7 +350,8 @@ pub(super) struct Trace {
     erred: BTreeSet<Digest>,
     /// The steps that a kept name cost in each file, and the files past the limit.
     looked: BTreeMap<Vec<u8>, u64>,
-    looked_out: BTreeSet<Vec<u8>>,
+    /// `true` for a file that the share of the whole run stopped.
+    looked_out: BTreeMap<Vec<u8>, bool>,
     /// The units that were to stay, had the fold not refused that plan.
     refused_stay: Option<Value>,
     /// The movers that stay since their opening was not written, for each plan.
