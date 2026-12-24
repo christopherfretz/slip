@@ -519,7 +519,7 @@ fn wp730_an_instantiation_that_selects_another_operator_is_refused() {
             assert!(ran.before.iter().all(|v| v == before), "{name}: {:?}", ran.before);
             let moved = program.moved(name, standard);
             assert!(moved.iter().all(|v| v == after), "{name}: {moved:?}");
-            let rows = rows.iter().map(|r| r.to_string()).collect();
+            let rows = rows.iter().map(ToString::to_string).collect();
             assert_eq!(ran.refusing(), [("m.cpp".to_owned(), rows)], "{name} {standard}");
         }
     }
@@ -766,7 +766,7 @@ fn wp730_the_run_names_the_lookups_that_no_instantiation_uses() {
                 let found = found.get("names").unwrap().as_array().unwrap().iter();
                 assert_eq!(found.map(|n| n.as_str().unwrap()).collect::<Vec<_>>(), names);
                 if !names.is_empty() {
-                    text += &format!("; {words} {}", names.join(", "));
+                    text = format!("{text}; {words} {}", names.join(", "));
                 }
             }
             want.push(text);

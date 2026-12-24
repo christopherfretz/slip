@@ -2,7 +2,7 @@
 //! instantiation of the command uses it (WP-730; `spec/verify.md` §9.3).
 //! Nothing compared what such a site selects, so the report names its line
 //! and the declarations that it lost and gained. No verdict reads any of it.
-use slip_digest::{Input, display_name};
+use crate::{Input, display_name};
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::source::Loc;
 use slip_model::relaxed::{

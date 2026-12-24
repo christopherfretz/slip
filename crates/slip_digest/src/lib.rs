@@ -250,6 +250,7 @@ mod own_lists;
 mod own_spelling;
 mod owned;
 mod owned_lists;
+pub mod pattern_lookups;
 mod pure;
 pub mod query;
 pub mod reach;

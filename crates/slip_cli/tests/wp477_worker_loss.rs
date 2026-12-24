@@ -19,6 +19,7 @@ use std::env;
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt as _;
+use std::path::Path;
 use std::process::ExitCode;
 
 const OWNED_MACRO: &str = "unsupported ownership/skipped-group-reads-owned-macro";
@@ -177,6 +178,15 @@ fn check_premise(gate: &Value, (state, ordinary): (&str, bool), stdout: &str) {
     assert!(line.ends_with(&format!("/c.cpp ({state})")), "{line}");
 }
 
+fn write_database(src: &Path, units: [&str; 3]) {
+    let cc = oracle::oracle().as_command_word().display();
+    let db = units.map(|file| {
+        let dir = src.display();
+        format!(r#"{{"directory":"{dir}","file":"{dir}/{file}","arguments":["{cc}","-std=c++20","-c","{dir}/{file}"]}}"#)
+    });
+    fs::write(src.join("compile_commands.json"), format!("[{}]", db.join(","))).unwrap();
+}
+
 fn check(mode: &str, flags: &[&str]) {
     let root =
         scratch::Scratch::in_test_root_or_temp("wp477-loss").unwrap().canonicalized().unwrap();
@@ -202,13 +212,8 @@ fn check(mode: &str, flags: &[&str]) {
             fs::write(src.join(file), text).unwrap();
         }
     }
-    let cc = oracle::oracle().as_command_word().display();
     let units = ["m.cpp", "b.cpp", "c.cpp"];
-    let db = units.map(|file| {
-        let dir = src.display();
-        format!(r#"{{"directory":"{dir}","file":"{dir}/{file}","arguments":["{cc}","-std=c++20","-c","{dir}/{file}"]}}"#)
-    });
-    fs::write(src.join("compile_commands.json"), format!("[{}]", db.join(","))).unwrap();
+    write_database(&src, units);
     let output = proc::program(env::current_exe().unwrap())
         .env("SLIP_HARNESS", "1")
         .env("WP477_LOSS", mode)

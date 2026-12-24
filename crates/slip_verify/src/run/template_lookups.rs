@@ -167,7 +167,7 @@ mod tests {
     /// of the readers; another lookup of the same template stays open.
     #[test]
     fn a_lookup_that_some_reader_compares_is_not_listed() {
-        let mut readers = vec![
+        let mut readers = [
             (0, accepted(1, "one", &[(0, 0), (3, 0)])),
             (1, accepted(1, "one", &[(0, 2), (3, 0)])),
             (2, accepted(2, "two", &[(0, 0)])),
@@ -175,7 +175,9 @@ mod tests {
         ];
         for _ in 0..2 {
             let mut fold = Fold::default();
-            readers.iter().for_each(|(at, a)| fold.add(*at, a));
+            for (at, a) in &readers {
+                fold.add(*at, a);
+            }
             assert_eq!(fold.counts(), (1, 1));
             let mut out = String::new();
             fold.text(&World::default(), &mut out);

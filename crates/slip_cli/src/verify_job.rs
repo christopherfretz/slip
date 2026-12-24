@@ -17,7 +17,6 @@
 //! post-image does not parse), or the job's `Err`.
 
 mod expansions;
-mod pattern_lookups;
 mod pre_cache;
 
 use std::collections::{BTreeMap, HashSet};
@@ -34,7 +33,7 @@ use slip_digest::spelling::{
 use slip_digest::{
     Detail, MarkableEdit, NamesUnit, NominationWitnesses, Options, Output, ReadOnly, ReadOnlyFiles,
     Relax, RelaxScope, RelaxSide, RelaxTables, digest, digest_post, digest_relaxed,
-    markable_edits_from_overlay,
+    markable_edits_from_overlay, pattern_lookups,
 };
 use slip_exec::store::Store;
 use slip_exec::worker::Job;

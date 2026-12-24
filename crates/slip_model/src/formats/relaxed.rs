@@ -226,15 +226,15 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(Vec<Accepted>, Offsets)> {
         Ok(Accepted { class, key, relaxed, pattern, changed, strings, file, name, uninstantiated })
     })?;
     if d.remaining() != 0 {
-        let list = d.offset();
-        let mut last = 0;
+        let start = d.offset();
+        let mut previous = 0;
         let rows = dec_list(d, None, |d| {
             let at = d.offset();
             let i = d.count()?;
-            if i < last || i >= entries.len() {
+            if i < previous || i >= entries.len() {
                 return Err(malformed(at, "an uninstantiated site names no entry, or is late"));
             }
-            last = i;
+            previous = i;
             let index = d.uv()?;
             let line = d.uv()?;
             let mut declarations = || {
@@ -247,7 +247,7 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(Vec<Accepted>, Offsets)> {
             Ok(())
         })?;
         if rows.is_empty() {
-            return Err(malformed(list, "empty list of uninstantiated sites"));
+            return Err(malformed(start, "empty list of uninstantiated sites"));
         }
     }
     Ok((entries, Offsets { section, entries: entry_offsets }))
@@ -324,18 +324,27 @@ fn read_uninstantiated(v: &Value, at: &At<'_>) -> JResult<Vec<Uninstantiated>> {
 
 pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<Vec<Accepted>> {
     read_list(v, at, |v, at| {
-        const FIELDS: [&str; 8] =
-            ["class", "key", "relaxed", "pattern", "changed", "strings", "file", "name"];
-        let ([class, key, relaxed, pattern, changed, strings, file, name], uninstantiated) =
-            if v.get(UNINSTANTIATED).is_some() {
-                let [a, b, c, d, e, f, g, h] = FIELDS;
-                let [a, b, c, d, e, f, g, h, rows] =
-                    read_record(v, at, [a, b, c, d, e, f, g, h, UNINSTANTIATED])?;
-                let rows = read_uninstantiated(rows, &at.key(UNINSTANTIATED))?;
-                ([a, b, c, d, e, f, g, h], rows)
-            } else {
-                (read_record(v, at, FIELDS)?, Vec::new())
-            };
+        const FIELDS: [&str; 9] = [
+            "class",
+            "key",
+            "relaxed",
+            "pattern",
+            "changed",
+            "strings",
+            "file",
+            "name",
+            UNINSTANTIATED,
+        ];
+        let mut uninstantiated = Vec::new();
+        let fields = if v.get(UNINSTANTIATED).is_some() {
+            let [fields @ .., rows] = read_record(v, at, FIELDS)?;
+            uninstantiated = read_uninstantiated(rows, &at.key(UNINSTANTIATED))?;
+            fields
+        } else {
+            let [fields @ .., _] = FIELDS;
+            read_record(v, at, fields)?
+        };
+        let [class, key, relaxed, pattern, changed, strings, file, name] = fields;
         let changed = read_list(changed, &at.key("changed"), |v, at| {
             let [index, rows, flags] = read_record(v, at, ["index", "rows", "flags"])?;
             Ok(ChangedSite {

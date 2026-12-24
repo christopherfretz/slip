@@ -596,7 +596,9 @@ fn wp730_the_list_of_uninstantiated_sites_has_one_form() {
     let row = |entry| [entry, 4, 0, 0, 0, 0, 0];
     let tail = |rows: &[u8]| {
         let mut tail = vec![rows.len() as u8];
-        rows.iter().for_each(|&r| tail.extend(row(r)));
+        for &r in rows {
+            tail.extend(row(r));
+        }
         tail
     };
     assert!(bytes(&entries, &[]).is_ok());
