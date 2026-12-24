@@ -43,7 +43,7 @@ fn program(space: &str, scope: &str) -> String {
         .unwrap();
         write!(sum, " + {space}::of_{kind}()").unwrap();
     }
-    write!(text, "int main() {{ return (0{sum}) / {}; }}\n", KINDS.len()).unwrap();
+    writeln!(text, "int main() {{ return (0{sum}) / {}; }}", KINDS.len()).unwrap();
     text
 }
 

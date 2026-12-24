@@ -9,6 +9,8 @@
 //! -freflection`: 7 before the move, and 7 after it for each published image.
 //! Where `g++-16` is not installed the programs are not run, which the test
 //! prints, and what is published and why is checked all the same.
+use std::fmt::Write as _;
+
 use super::super::wp584_compilers::published;
 use super::*;
 
@@ -185,16 +187,16 @@ fn qualified(from: &str, forms: &[&str], places: &[&str], inside: bool, argument
         // `::ns::Class` is the class of the first form.
         if !(form.starts_with("::") && forms.len() > 1) {
             let global = form.trim_start_matches("::");
-            heads += &format!("template <> constexpr int Q<{argument}::{global}> = 7;\n");
+            writeln!(heads, "template <> constexpr int Q<{argument}::{global}> = 7;").unwrap();
         }
         let ty = format!("K<{argument}{form}>");
         if places.contains(&"parameter") {
-            uses += &format!("inline int h{n}({ty} k) {{ return k.get(); }}\n");
-            sum += &format!(" + {scope}h{n}({{}})");
+            writeln!(uses, "inline int h{n}({ty} k) {{ return k.get(); }}").unwrap();
+            write!(sum, " + {scope}h{n}({{}})").unwrap();
         }
         if places.contains(&"variable") {
-            uses += &format!("inline {ty} v{n};\n");
-            sum += &format!(" + {scope}v{n}.get()");
+            writeln!(uses, "inline {ty} v{n};").unwrap();
+            write!(sum, " + {scope}v{n}.get()").unwrap();
         }
     }
     let (open, close) = if inside { ("namespace legacy {\n", "}\n") } else { ("", "") };
@@ -366,8 +368,8 @@ const DECLARATIONS: [&str; 11] = [
 fn reflects(declared: &str, operands: &[&str]) -> String {
     let (mut heads, mut sum) = (String::new(), String::from("0"));
     for operand in operands {
-        heads += &format!("template <> constexpr int Q<^^{operand}> = 7;\n");
-        sum += &format!(" + X<^^{operand}>::v + V<^^{operand}> + f<^^{operand}>()");
+        writeln!(heads, "template <> constexpr int Q<^^{operand}> = 7;").unwrap();
+        write!(sum, " + X<^^{operand}>::v + V<^^{operand}> + f<^^{operand}>()").unwrap();
     }
     format!(
         "namespace legacy {{\n{declared}{TAKE}{heads}inline int all() {{ return {sum}; }}\n}}\n\

@@ -357,9 +357,9 @@ pub(crate) fn write_reflect_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
         s.indeterminate(Cause::Unsupported("ExprNode/CXXReflectExpr.a-name"));
         return;
     }
-    let r = ast.exprs.reflect_operand(e);
-    variant(s, reflectee::row(&r), reflectee_name(&r));
-    let Reflectee::Type(q) = r else {
+    let operand = ast.exprs.reflect_operand(e);
+    variant(s, reflectee::row(&operand), reflectee_name(&operand));
+    let Reflectee::Type(q) = operand else {
         s.indeterminate(Cause::Unaccounted("ExprNode/CXXReflectExpr.a"));
         return;
     };
