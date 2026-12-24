@@ -159,3 +159,6 @@ fn trait_builtin_constrained_ctor_publishes_right_twin_and_preserves_shadowed_va
         }
     }
 }
+
+#[path = "zz_shadowed_constraint_publishes.rs"]
+mod zz_shadowed_constraint_publishes;

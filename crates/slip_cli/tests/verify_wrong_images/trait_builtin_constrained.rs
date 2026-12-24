@@ -966,3 +966,6 @@ fn trait_builtin_migration_forms_reject_wrong_and_accept_right_twin() {
         }
     }
 }
+
+#[path = "zz_requires_typename_template_id.rs"]
+mod zz_requires_typename_template_id;
