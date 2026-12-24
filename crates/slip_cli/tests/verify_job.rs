@@ -6285,6 +6285,8 @@ mod default_argument_uses;
 mod one_image_addition;
 #[path = "verify_job/one_image_definition.rs"]
 mod one_image_definition;
+#[path = "verify_job/zz_friend_of_specialisation.rs"]
+mod zz_friend_of_specialisation;
 
 #[path = "verify_job/wp493.rs"]
 mod wp493;
