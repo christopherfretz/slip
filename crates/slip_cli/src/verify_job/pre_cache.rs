@@ -307,6 +307,7 @@ mod tests {
                         compare_groups(&[], &[], &Exemptions::from_declared(&self.params.declared));
                     Some(Ok((
                         super::super::PreImage {
+                            body_answers: std::collections::BTreeMap::new(),
                             digests: self.pre.shard.digests.clone().unwrap(),
                             directives: super::super::Directives::new(),
                             keys: Vec::new(),

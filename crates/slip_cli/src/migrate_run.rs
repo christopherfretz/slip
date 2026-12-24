@@ -1165,10 +1165,17 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                             // Only original units have cover records in T(0).
                             let units = prior.map(passes::Creations::units).unwrap_or_default();
                             cumulative.stay_set.kept.retain(|k| !units.contains(k));
+                            let first = |k| bank.as_ref().map_or(k, |b| b.first_key(k));
+                            cumulative.stay_set.kept.iter_mut().for_each(|k| *k = first(*k));
+                            cumulative.stay_set.kept.sort_unstable();
                             cumulative
                                 .stay_set
                                 .local_kept
                                 .retain(|l| !units.contains(&local_unit_key(&l.key, &l.file)));
+                            for l in &mut cumulative.stay_set.local_kept {
+                                l.key = first(l.key);
+                            }
+                            cumulative.stay_set.local_kept.sort();
                             #[cfg(test)]
                             if pass == 2 && std::env::var("WP530_CASE").as_deref() == Ok("abandon")
                             {
@@ -1181,7 +1188,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                                 &cumulative,
                                 &store,
                                 &strict_surveys,
-                                &stays.difference(&units).copied().collect(),
+                                &stays.difference(&units).map(|&k| first(k)).collect(),
                                 &creations.keys(),
                             )?;
                             Ok((creations, declared))
@@ -1241,6 +1248,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                             verify,
                             local_id,
                             *lines,
+                            &result.renamed,
                         )?);
                         frames.push(passes::Frame {
                             map_round: round,
@@ -1386,7 +1394,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 sweep_pins = keys;
             }
             if let Some(prior) = &final_fold {
-                passes::include_movers(&mut reported, prior);
+                let last = frames.last().expect("earlier pass");
+                passes::include_movers(&mut reported, prior, last, &mut pinned_by);
                 reported.residents.clone_from(&prior.residents);
                 // The written-declaration denominator stays in T(0) coordinates.
                 reported.physical.clone_from(&prior.physical);
@@ -2197,6 +2206,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             publish_files(
                 edit_set,
                 final_fold.as_ref(),
+                &frames,
                 &vfs_entries,
                 a.vfs.as_deref(),
                 declared,
@@ -3846,6 +3856,7 @@ fn format_vfs_overlay(files: &[(Vec<u8>, PathBuf)]) -> Result<String> {
 fn publish_files(
     set: &EditSet,
     final_fold: Option<&FoldOutput>,
+    frames: &[passes::Frame],
     entries: &[(Vec<u8>, PathBuf)],
     vfs: Option<&Path>,
     declared: Option<(&PathBuf, Declared)>,
@@ -3857,7 +3868,7 @@ fn publish_files(
                 "migrate run: internal error: published edits without a final fold".into(),
             )
         })?;
-        check_mover_writes(&fold.mover_units, set)?;
+        check_mover_writes(&fold.mover_units, set, frames)?;
     }
     patch()?;
     if let Some(path) = vfs {
@@ -4674,7 +4685,7 @@ mod tests {
         let mut fold = issues::tests::fold_with_movers(&[first]);
         fold.mover_units.push(content_digest(b"unwritten"));
         let mut written = false;
-        let result = publish_files(&set, Some(&fold), &entries, None, None, || {
+        let result = publish_files(&set, Some(&fold), &[], &entries, None, None, || {
             written = true;
             Ok(())
         });
@@ -4683,7 +4694,7 @@ mod tests {
             matches!(result, Err(Failure::Input(e)) if e.contains("2 reported movers, 1 covered by final writes"))
         );
         fold.mover_units.pop();
-        publish_files(&set, Some(&fold), &entries, None, None, || {
+        publish_files(&set, Some(&fold), &[], &entries, None, None, || {
             written = true;
             Ok(())
         })
@@ -4695,11 +4706,12 @@ mod tests {
     fn wp496_changed_files_require_a_final_fold() {
         let set = publication::tests::golden_set();
         let entries = [(b"/a.cpp".to_vec(), PathBuf::from("/post"))];
-        let result = publish_files(&set, None, &entries, None, None, || panic!("unchecked patch"));
+        let result =
+            publish_files(&set, None, &[], &entries, None, None, || panic!("unchecked patch"));
         assert!(
             matches!(result, Err(Failure::Input(e)) if e.contains("published edits without a final fold"))
         );
-        publish_files(&set, None, &[], None, None, || Ok(())).unwrap();
+        publish_files(&set, None, &[], &[], None, None, || Ok(())).unwrap();
     }
 
     pub(super) fn track() -> UnitTrack {

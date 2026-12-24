@@ -444,6 +444,7 @@ fn collect_ladder(
             .and_then(|(s, id)| crate::verify_diagnostics::read_placement(s.dir, s.plan, id))
             .map(|p| {
                 evidence.created.extend(p.created);
+                evidence.renamed.extend(p.renamed);
                 p.sides.into_iter().collect()
             });
         evidence.observe(sides);
