@@ -12,6 +12,8 @@
 #[path = "common/ci_support.rs"]
 mod ci_support;
 mod common;
+#[path = "corpus_migrate/generated.rs"]
+mod generated;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;

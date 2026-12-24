@@ -357,10 +357,11 @@ needs no map.
   key follows the pattern member's, and a rule that matches the member
   itself makes its key indeterminate (`tests/rules/instantiated/`).
   And a part of a unit: a rule of kind `resolved`, `default_argument`,
-  `substitution` or `operands` is refused (`RULE_ON_PART`): its key's
-  parent is its owner's mapped key, and its name a property, a
+  `substitution`, `operands` or `nominee` is refused (`RULE_ON_PART`): its
+  key's parent is its owner's mapped key, and its name a property, a
   parameter index, a substitution's kind (`spec/digest.md` §2.5,
-  WP-267) or `operands`, which no edit renames apart from the owner.
+  WP-267), `operands` or an ordinal, which no edit renames apart from the
+  owner.
 - **No rule moves an entity into or out of the unnamed namespace by
   renaming a namespace.** A rule of kind `namespace` whose `name` is the
   unnamed namespace's and whose `to_name` is not, or the reverse, is
@@ -2338,7 +2339,13 @@ The observer is **verified** when there is no finding.
      nominee, moved enclosing namespace, second candidate, missing
      occurrence or unresolved identity fails. A `changed` finding,
      namespace alias or unpaired directive has no exception. Block-scope
-     directives are part of their function's digest.
+     directives are part of their function's digest: one whose namespace has
+     another key makes the function `changed`, or its nominee unit
+     (`digest-kinds.md` §11.12) where the function is indeterminate, and
+     neither tier accepts that. Some closures have no nominee unit, or one
+     that is indeterminate; a change there has no such finding (§8). The old
+     namespace and the one it moves to have one key, so a directive at the
+     other of the two is no finding (§8).
 
      WP-250 and WP-255 still count nomination findings independently
      (§7.2). For the publication gate, `changed` using-directives and
@@ -3178,7 +3185,12 @@ space, ownership has no effect there). When the range is a body range (tier
 `PpRecord::expansions_of`), each through Kiln's `Origin::Body` of an
 expansion of that definition: an expansion whose copy of the name is not a
 resolved reference with `K` (it is stringised only, or names another entity)
-keeps the claim from holding. Under a namespace rule the exact-range check is
+keeps the claim from holding. **If §10.2 rule 6 decides the claim, that
+answer replaces both sides:** the claim holds iff the rule says *holds*, and
+neither `held` nor the pre check is asked. The rule has read both parses.
+One text in a `#define` can then stand in the literals for a different
+overload at each expansion, if each selects what it selected before.
+Under a namespace rule the exact-range check is
 one-sided: *pre* requires an exact single-name range, while *post* uses
 §10.2's `held` (any answering reference ending at `hi`), so extra tokens before
 the name in the post range are caught on the substituted copy by `stream'`
@@ -4567,6 +4579,7 @@ form the walk makes (`crates/slip_digest/src/names.rs`):
 | a template parameter object | its scope and `<template_param_object>` |
 | a `default_argument` unit (digest-kinds §11.4) | its function's or field's name and `::<default_argument n>`, `n` the parameter's index: `X<int>::f(int)::<default_argument 0>` |
 | a resolved unit (digest-kinds §11.1) | its owner's name and `::<` the property `>`, with its discriminator after a space: `S::<key_function>`, `f(int)::<default_immediates 0>`, `X<int>::f(int)::<default_argument 0>::<default_immediates>` |
+| a nominee unit (`digest-kinds.md` §11.12) | the name of the unit that holds the declaration, and `::<K n>`, `K` the declaration's kind (`using_directive`, `namespace_alias`, `using_declaration`, `using_enum`) and `n` its ordinal: `g(int)::<using_directive 0>` |
 | an operand unit (`digest.md` §2.4) | its parent's name, as its parent's unit is named, and `::<operands>`: `v::<operands>`, `S<N::A>::<definition>::<operands>`, `M::<friend It<type-parameter-0-0, 0>>::<operands>` |
 | the order unit | `<order>` |
 
@@ -4647,6 +4660,7 @@ RefAt := offset: uv, len: uv          a digest field of the stream (32 bytes) wh
   trace and their findings no `where` (counted:
   `verify.traces.panicked`, §7.2, and not in `verify.traces.unstable`).
 - A content-keyed unit and the order unit have the first mark only.
+- A nominee unit (`digest-kinds.md` §11.12) is traced at its declaration.
 - An operand unit (`digest.md` §2.4) is traced as its parent's stream
   is, with the parent's numbering: its first mark at its parent's
   place, then a mark at each operand's expression where the operand
@@ -5431,6 +5445,136 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   member: that it no longer nominates into the part the rule leaves is
   the rule's consequence, not a finding (`digest.md` §3.4, "the same
   enclosing namespace entity"; `tests/rules/views/a3-f4-edit-b`).
+
+- **A block-scope declaration at the old namespace or the new one**
+  (WP-602). A using-directive or a namespace alias at block scope refers to
+  its namespace as one entity (`digest-kinds.md` §2.4), and under the rule the
+  old namespace and the one it moves to have one key. The image can hold both:
+  a member stays, the old one is left empty, or a dependency opens it. A
+  declaration that names the one where it should name the other has no finding
+  of its own. What it names is a means; a reference found through it that
+  changed is a finding wherever the lookup is recorded. A run may keep the old
+  name for the members that stay or take the new one for those that moved, and
+  it writes no second directive in a block. A namespace that is neither is a
+  finding. At namespace scope the declaration must name each part that holds
+  something (`digest.md` §3.4).
+  (`a_block_scope_directive_may_name_either_half_of_a_split_namespace`,
+  `a_use_of_an_alias_left_at_a_split_namespace_is_compared`.)
+
+  **Known wrong result.** The operator that a local class's explicitly
+  defaulted comparison picks is in no finding. If it is found through the
+  directive and the directive names the other of the two, the comparison can
+  pick another operator, and an image with other behaviour is `verified`.
+  This holds for each comparison, `==`, `!=`, `<` and the others, and `<=>`,
+  also one synthesised from `==` and `<`. The ordinary mode and site ladders
+  both publish such images. WP-611 is to cure this.
+  (`known_wrong_a_directive_at_the_other_half_can_rebind_a_defaulted_comparison`,
+  `known_wrong_a_directive_at_the_other_half_can_rebind_any_defaulted_comparison`,
+  `known_wrong_a_directive_that_leaves_what_leads_to_an_operator_has_no_finding`,
+  `known_wrong_a_directive_left_at_the_old_namespace_rebinds_a_defaulted_comparison`.)
+
+- **A block-scope directive into a namespace that a dependency also opens**
+  (WP-602). A lost move, never a wrong result. A read-only header that opens
+  the destination namespace keeps its part there, so that namespace has two
+  keys in the image: the rule's, which is the old name's, for the part that
+  moved, and its own for the dependency's part. A using-directive or a
+  namespace alias at block scope writes one reference, the own key. The
+  original wrote the old name's key. When the edit redirects such a
+  declaration to the destination, its function is `changed` although the
+  image is right, also when nothing is found through the declaration.
+  Neither tier accepts it. At namespace scope the declaration's unit has
+  alternates for this (`digest.md` §3.4); a function's unit has none.
+
+  What is lost is more than the function. The ordinary loop and site ladders
+  freeze each compile command that sees it, with everything the command would
+  have moved. When it is defined in a header, that is every command that
+  includes the header and the dependency's. A run whose loop has no such
+  fallback, as the judged search has none, publishes nothing at all because
+  of one such function. WP-613 is to cure this.
+  (`lost_move_*` in `migrate_run/block_scope_names.rs`,
+  `rules/views/b1-block-scope`.)
+
+- **A function that is indeterminate for another reason** (WP-602), such as
+  one with an array of variable bound (`VariableArray`). Verify answers
+  `not_verified` for a right image and a wrong one alike. Its block-scope
+  declarations are still compared, each in a nominee unit
+  (`digest-kinds.md` §11.12), and one that names another entity is
+  `changed`, but for the closures of the next entry. What else is found in the
+  function has no finding that decides: an operator picked through the other
+  half of a split namespace leaves the `indeterminate` rows alone, as the right
+  image does. The publication gate (`migrate.md`) does not reject on those;
+  WP-609 is to count them, and WP-644 to record the bound. A run with site
+  ladders publishes neither image, because verify does not accept the reader
+  (WP-571).
+  (`a_block_scope_declaration_of_an_indeterminate_function_has_a_finding`,
+  `an_operator_rebound_beside_an_array_of_variable_bound_is_indeterminate_only`.)
+  Where the edit rebinds an operator in the bound itself, the bound can become
+  a constant. The function is then determinate in the image, and the nominee
+  unit it had before is `removed`.
+  (`a_directive_that_rebinds_an_array_bound_is_rejected`.)
+
+- **A block-scope declaration in a closure that no deciding unit holds**
+  (WP-602). Known wrong results; the images were accepted, or published,
+  before WP-602 too.
+
+  A closure in a type at namespace scope, or in a base or a member's type of a
+  local class, has no nominee unit when its unit's stream does not meet it
+  (`digest-kinds.md` §11.12). Verify answers `not_verified` for the right image
+  and for one whose directive names another namespace, and no finding is on the
+  directive. When the closure is called through the type, the wrong image can
+  return another value. The gate on findings rejects neither `indeterminate`
+  rows nor `derived_changed`.
+
+  Two assertions of one namespace that differ at most inside their lambdas have
+  one key for both. Their nominee units collide and are `indeterminate`, in the
+  right image as in the wrong one.
+  (`known_wrong_a_directive_in_some_closures_is_not_told_from_the_right_one`, for
+  both.)
+
+  What a run publishes depends on its mode, and on which namespace moves.
+
+  - *The ordinary mode* publishes the wrong image when the namespace that holds
+    the closure moves. The declaration in it is not edited, and finds the
+    destination's `sys` or `E` in place of the one it found before. No finding
+    says so. This holds for a using-directive, a namespace alias, a
+    using-declaration and a `using enum`, and for the two assertions. It was so
+    before WP-602.
+    (`known_wrong_a_moved_closure_of_a_type_is_published_by_the_ordinary_mode`,
+    `known_wrong_a_moved_closure_a_type_measures_is_published_by_the_ordinary_mode`.)
+    When instead the namespace that the directive names moves, the ordinary
+    mode leaves the tests' programs as they are.
+  - *Site ladders* publish none of these wrong images. For a using-directive,
+    as in the tests' programs, a ladder run publishes nothing when verify does
+    not accept a reader (WP-571). That is not a finding: the right images are
+    withheld for the same reason, a known loss, and nothing names the
+    directive. For a `using enum`, and for some uses of an alias or a
+    using-declaration, the run rejects the step and the program stays as it is,
+    as before WP-571.
+  - *The judged engine* (`--judged-control`) publishes none of the tests'
+    programs, right or wrong, whichever namespace moves. It stops with
+    `rejected`, because it needs an accepted verdict for every reader too.
+    (`the_engine_withholds_an_undecided_*`.)
+  (`a_directive_in_a_closure_of_a_type_is_withheld_right_or_wrong`,
+  `a_directive_in_a_closure_measured_by_a_type_is_withheld_right_or_wrong`,
+  `a_directive_in_a_repeated_assertion_is_withheld_right_or_wrong`.)
+
+  A member using-declaration of a local class is compared by its shadow units.
+  In a lambda the shadows are no units, and nothing else holds what the
+  declaration names. An image where it names another base is `verified`, and a
+  defaulted comparison that uses it can give another value.
+  (`known_wrong_a_member_using_declaration_in_a_lambda_may_name_another_base`.)
+
+- **A lambda in the dependent qualifier of a block-scope using-declaration**
+  (WP-602), such as `using sys::V<T, [] { return 1; }()>::m;`. A loss. The
+  qualifier is written (`digest-kinds.md` §2.4), but the function's numbering
+  of its local types does not find the closure in it (`undeclared_local`,
+  `digest.md` §4.3). So the function and its nominee unit are `indeterminate`,
+  and the right image is `not_verified`. Before WP-602 nothing was written and
+  the right image was `verified`, as was the wrong one. The ordinary mode still
+  publishes the right image; site ladders withhold it, because verify does not
+  accept the reader (WP-571).
+  (`a_lambda_in_a_dependent_qualifier_leaves_the_function_indeterminate`,
+  `lost_move_a_lambda_in_a_dependent_qualifier_is_published_by_the_ordinary_mode_alone`.)
 
 - **Which namespaces declare an entity with C language linkage** (WP-220
   fix round 4, design 220r2 §1). A C-linkage entity is a member of every
@@ -7196,7 +7340,8 @@ file is in the parse's `inputs`:
    list: the name range of the reference in **every expansion** of that
    definition, so each expansion's reference answers an obligation there,
    and one with another key, or an unresolved name in one expansion,
-   fails it (rule 5). A definition never expanded in the observer gives
+   fails it (rule 5). For a call under a namespace rule, rule 6 decides
+   instead. A definition never expanded in the observer gives
    no reference, and its obligation is not seen. A reference
    whose name has no such range takes no part. Neither does one whose
    range lies in a file Kiln re-encoded when it loaded it (invalid
@@ -7239,16 +7384,116 @@ file is in the parse's `inputs`:
      use, in the replacement list of a definition the observer never
      expands, or in a name the table does not record.
 
+   Rule 6 replaces this answer for a call in a replacement list.
+
    An answer covers the names the table records at the range, and no
    other: a use of the same bytes that Kiln does not record, or records
    with no name range, cannot make the obligation fail (§10.7, the named
    hole).
+6. **Calls in a replacement list, under a namespace rule** (WP-549,
+   WP-610). An edit in a `#define` has one text and its obligation one key,
+   `K`, but each expansion can select another overload. So the observer
+   compares, expansion by expansion, what its parse of the original
+   selected with what its parse of the post-image selects. The result
+   replaces the answer of rule 5. `K` decides only what (c) says.
+
+   **When.** All of these hold:
+   - the run has a namespace rule;
+   - the obligation is the only one whose range is the post range of a
+     replacement, with text on both sides (a **markable** edit; an
+     insertion is none), and this observer requires of it no written role,
+     or the role expression name (D-1, below);
+   - the end of the edit's post range is in the replacement list of a
+     definition of the post-image parse, or this cannot be excluded: the
+     preprocessing record is not whole, or a definition that may be in that
+     file has no bytes;
+   - a **call answers** in one of the two parses. That is a reference with
+     the role expression name to a function or function template, whose
+     whole written name, qualifier included, is exactly the edit's range in
+     that parse, at tier 2; or an expression name without a referent at tier
+     2 that ends where the range ends and does not start before it.
+
+   Otherwise rules 2 to 5 decide. The rule is not limited to macros that
+   make a string, and not to sites where two readers differ.
+
+   **(a) What a parse selects.** The expected expansions are all expansions
+   (Kiln's `PpRecord::expansions_of`) of every definition whose replacement
+   list holds the end of the range. A header read twice gives two such
+   definitions. The parse has an answer only if
+   - the preprocessing record is whole and every definition that may hold
+     the range has bytes;
+   - each expected expansion gives at least one call that answers. A call
+     belongs to the expansion that Kiln's `Origin::Body` names for its first
+     token;
+   - all calls of one expansion select one function. There is more than one
+     if an argument is delivered several times, and their number counts;
+   - that function's origin (rule 4) has a key: in the original under no
+     rule, with every file read-only, and in the post-image under the run's
+     rules and ownership, as in rule 4. Both are keys of the original;
+   - no other name of rule 1 is at the place: none that ends where the range
+     ends, does not start before it and is not such a call. Examples are a
+     dependent name, a name in another role, an entity of another kind, and
+     a written name that is longer or shorter than the range;
+   - at least one expansion is expected.
+
+   **(b) Which expansion is the same.** An expansion is known by its place:
+   from the inner one out to the one written in a file, the place of the
+   macro name that invokes it and the place of the `#` of its definition.
+   Each place is a file and the byte range of the token, with the places of
+   the `#include`s through which the file was read. The places of the
+   original are carried to the post-image over the spans of the overlay. A
+   parse has no answer if a place is inside an edit, in a file that changed
+   and has no spans, in a file without a subject path or that Kiln
+   re-encoded, or in no file, and none if two expected expansions have the
+   same places. The order of the expansions, their number and their text
+   identify nothing.
+
+   **(c) One overload family.** In the original, all selected functions must
+   have an identifier as their name, and have that name and the owner in
+   common. The owner is the global scope or an entity with a key; a function
+   with C linkage has none. `K` must be the key of a member of this family:
+   an expansion of this observer selects it, or this parse declares a
+   function or function template of that name and owner with that key. A
+   spelling alone proves nothing. The post-image needs no such check,
+   because it has to select the same keys. This check refuses a right image
+   if the observer does not declare the function with key `K`
+   (`spec/landed/migrate/WP-610.md`, Limits).
+
+   **(d) The answer.** The obligation
+   - **holds** if both parses have the same expansions, at least one, and
+     each selects the same key in the post-image as in the original, with
+     the same number of calls;
+   - **fails** in every other case: a parse in which a call answers has no
+     answer by (a) to (c), an expansion exists on one side only, or it
+     selects another key or has another number of calls. This is so also if
+     the new selection is `K`, and if every other expansion agrees.
+
+   `found` (§10.4) is the key that the expansion selects now, if (a) to (d)
+   name one. If they name none and rule 5 had found a key that is not `K`,
+   that key stays, with both reasons in `name`.
+
+   **(e) The parse of the original.** It is the one of §5.2 step 4, of the
+   base with its overlay if the run has one. If the sums are equal (step 3)
+   there is no such parse, so if a call answers in the post-image the job
+   makes one for this rule alone. Its inputs must be those of the map shard.
+   If they are not, or it does not parse, the observer is unverifiable
+   (`pre-image: macro expansion inputs no longer match the map`). If the
+   sums are equal and no call answers in the post-image, rules 2 to 5 decide.
+   They also stay the answer of an observer that is unverifiable before the
+   parse of the original.
+
+   **(f) What it gates.** The answer is the observer's row in the
+   `spellings` section, judged over the run as in §10.3, and it is the
+   string claim of the edit for both sides (§4.4).
 
 A name in a macro argument that is substituted twice gives two
 references with one name range; each must have the key. So does a name
 in a replacement list, once per expansion of its definition (tier 2):
-`#define CALL(x) legacy::f(x)` expanded in three functions gives three
-references with the one range of `f` in the `#define`.
+`#define SIZE() sizeof(legacy::S)` expanded in three functions gives three
+references with the one range of `S` in the `#define`. For a call under a
+namespace rule each reference must instead select what it selected before
+(rule 6): if `f` has overloads, `#define CALL(x) legacy::f(x)` can select
+another one in each of three functions, and no single key is right for all.
 
 A failed obligation does not change the observer's `Verdict` (§6): the
 comparison is of digests and stays what it is. It is recorded beside the
@@ -7370,9 +7615,11 @@ Span   := first: uv, count: uv       count at least 1
 Failed := index: uv
           found: opt<KeyId>          the key, under the rules, of the origin of the first answering reference
                                      in unit order that does not have the obligation's key; absent if it has none,
-                                     or if the first that fails is an unresolved name (§10.2 rule 1)
+                                     or if the first that fails is an unresolved name (§10.2 rule 1);
+                                     for an expansion, as §10.2 rule 6 says
           name:  str                 that entity as a person would write it (§6.1), or, for an unresolved name,
-                                     `<unresolved name: dependent>` or `<unresolved name: resolution failed>`;
+                                     `<unresolved name: dependent>` or `<unresolved name: resolution failed>`,
+                                     or the place of the expansion and what is wrong with it (rule 6);
                                      for the report only
 ```
 
@@ -7528,7 +7775,9 @@ obligation pass on its word.
 
 For a name written as a spelled piece: in every observer that resolves
 the name where the piece landed, it denotes the entity whose key the
-piece carries, and at least one observer resolves it. It does not show
+piece carries, and at least one observer resolves it. For a call in a
+replacement list under a namespace rule it shows that each expansion selects
+the function it selected in the original (§10.2 rule 6). It does not show
 that the edit was right to name that entity, and it shows nothing about
 a literal piece, a copy, or a name the front end does not record a
 reference for (a declaration's own name). Those are judged by the

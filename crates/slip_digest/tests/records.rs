@@ -137,6 +137,12 @@ fn check(recs: &[Record], out: &Output) -> Result<(), String> {
         if !unit {
             return Err(format!("no unit of {} in class {:?} with flag {flag}", r.name, r.class));
         }
+        // A nominee unit is a part too, of its function's class.
+        if r.kind == KeyKind::Nominee
+            && (r.designator.is_some() || r.tu_local || r.unit_id != Some(r.id))
+        {
+            return Err(format!("the nominee unit {} is named: {r:?}", r.name));
+        }
         // A part unit (`resolved`, `default_argument`, `operands`) is a derived unit
         // whatever its owner is (`spec/digest.md` §2.2), with no designator and its key
         // for unit id (review of P-b, F3: so `slip units --name` lists none, as the
@@ -188,6 +194,62 @@ fn records_of_a_snippet() {
     assert_eq!(order.key, Some(want));
     assert_eq!((order.kind, order.class), (KeyKind::Order, GroupClass::Tu));
     assert!(recs.iter().all(|r| r.key.is_some()), "no fallback key here");
+}
+
+// digest-kinds §11.12: a nominee unit is a part of its function's unit. It
+// has no designator and its own key for unit id, so `slip units --name g(int)`
+// lists the function alone; also under a function with internal linkage.
+#[test]
+fn a_nominee_unit_is_no_entity_of_its_functions_name() {
+    let src = "namespace sys { int f(); }\n\
+               void g(int n) { int a[n]; using namespace sys; }\n\
+               static void h(int n) { int a[n]; using namespace sys; }\n";
+    let (recs, out) = snippet(src, &RuleTable::empty());
+    check(&recs, &out).unwrap();
+    for (function, tu_local) in [("g(int)", false), ("h(int)", true)] {
+        let f = named(&recs, function);
+        assert!(f.designator.is_some() && f.indeterminate, "{f:?}");
+        assert_eq!(f.tu_local, tu_local, "{f:?}");
+        let n = named(&recs, &format!("{function}::<using_directive 0>"));
+        assert_eq!(n.kind, KeyKind::Nominee);
+        assert_eq!(n.key.as_ref().unwrap().parent, Parent::Unit(f.id));
+        assert_eq!((n.designator.as_ref(), n.tu_local), (None, false), "{n:?}");
+        assert_eq!(n.unit_id, Some(n.id), "{n:?}");
+    }
+}
+
+// digest §3.4, §12: two functions that a rule gives one key are one
+// collision. Their nominee units share a key because of it, and are not
+// counted again.
+#[test]
+fn nominee_units_of_colliding_functions_are_not_counted() {
+    let g = |named: &str, more: &str| {
+        format!("void g(int n) {{ int a[n]; using namespace {named}; {more}}}")
+    };
+    let src = format!(
+        "namespace p {{ int f(); }}\nnamespace q {{ int f(); }}\n\
+         namespace old {{ {} }}\nnamespace fresh {{ {} }}\n",
+        g("p", ""),
+        g("q", "int b; ")
+    );
+    let rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: ident("fresh"),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: ident("old"),
+    };
+    let (recs, out) = snippet(&src, &RuleTable::new(vec![rule]).unwrap());
+    check(&recs, &out).unwrap();
+    let functions = ["old::g(int)", "fresh::g(int)"].map(|f| named(&recs, f).id);
+    assert_eq!(functions[0], functions[1]);
+    let nominees = ["old::g(int)", "fresh::g(int)"]
+        .map(|f| named(&recs, &format!("{f}::<using_directive 0>")).clone());
+    assert_eq!(nominees[0].id, nominees[1].id);
+    assert!(nominees.iter().all(|n| n.indeterminate), "{nominees:?}");
+    let count = out.counters.iter().find(|c| c.name == "digest.collisions").unwrap();
+    assert_eq!(count.value, 1, "{:?}", out.counters);
 }
 
 // §2.3: two entities of one name, of two kinds (a class and the alias of

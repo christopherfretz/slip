@@ -346,7 +346,7 @@ fn valid_target(s: &str) -> bool {
     }
 }
 
-fn target_name(s: &str) -> bool {
+pub(crate) fn target_name(s: &str) -> bool {
     !s.is_empty()
         && !s.starts_with('-')
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.+".contains(&b))

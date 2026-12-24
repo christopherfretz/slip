@@ -583,6 +583,7 @@ impl Walk<'_> {
                     | KeyKind::DefaultArgument
                     | KeyKind::Substitution
                     | KeyKind::Operands
+                    | KeyKind::Nominee
                     | KeyKind::InjectedFriend
             )
         {
@@ -595,7 +596,7 @@ impl Walk<'_> {
     /// The `KeyKind` entity `e` has, structurally without forming its key.
     /// Called only when `key_namespace(e)` is `Some`, so specialisations
     /// and non-unit roles are already excluded.
-    fn key_kind_of(&self, e: DeclId) -> Option<KeyKind> {
+    pub(crate) fn key_kind_of(&self, e: DeclId) -> Option<KeyKind> {
         let r = self.representative(e);
         match info(self.ast.decls.get(r).kind()).role {
             Role::Entity(KeyKind::Variable) if self.ast.decls.is_decomposition(r) => {

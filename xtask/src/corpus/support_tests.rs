@@ -630,7 +630,7 @@ pub(crate) struct Run<'a> {
 }
 
 impl Run<'_> {
-    fn env(&self, tmp: &Path) -> Result<BuildEnv, String> {
+    pub(crate) fn env(&self, tmp: &Path) -> Result<BuildEnv, String> {
         fs::create_dir_all(tmp).map_err(|e| format!("cannot create {}: {e}", tmp.display()))?;
         BuildEnv::new(&self.path, tmp, &self.jobs)
     }
