@@ -642,6 +642,7 @@ mod tests {
                 after_sample: Vec::new(),
                 has_more_after: false,
                 after_unkeyed: false,
+                block_end: None,
             }],
         }
         .into_row();
@@ -944,6 +945,7 @@ mod tests {
                     after_sample: Vec::new(),
                     has_more_after: false,
                     after_unkeyed: false,
+                    block_end: None,
                 }],
             }
             .into_row();

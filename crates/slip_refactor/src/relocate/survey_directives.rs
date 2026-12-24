@@ -717,6 +717,9 @@ pub(super) fn collect(
         let (before_nested_sample, has_more_before_nested, before_nested_unkeyed) =
             prior.nested.before(sm, loc);
         let (after_sample, has_more_after, after_unkeyed) = prior.after(sm, loc);
+        let block_end = matches!(scope, DirectiveScope::Block { .. })
+            .then(|| written_end(unit, d, file_offset))
+            .flatten();
 
         dirs_by_file.entry(file).or_default().entry((file_offset, unit_pos)).or_insert(
             DirectiveEntry {
@@ -736,6 +739,7 @@ pub(super) fn collect(
                 after_sample,
                 has_more_after,
                 after_unkeyed,
+                block_end,
             },
         );
     }
@@ -1144,6 +1148,18 @@ fn collect_raw_directive_tokens(
     }
 
     raw_tokens
+}
+
+/// The offset past the `;` of a directive written at `lo` in its file.
+fn written_end(unit: &Unit<'_>, d: DeclId, lo: u64) -> Option<u64> {
+    let (extent, sm) = (unit.ast().decl_extents.get(d)?, unit.sm());
+    let semi = extent.semi()?.lo;
+    if extent.full.lo.is_macro() || semi.is_macro() {
+        return None;
+    }
+    let (file, start) = sm.offset_of(extent.full.lo)?;
+    let (last, end) = sm.offset_of(semi)?;
+    (file == last && u64::from(start) == lo && start < end).then_some(u64::from(end) + 1)
 }
 
 /// Classifies the scope of a `UsingDirective`, walking through transparent

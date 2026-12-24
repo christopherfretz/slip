@@ -1451,6 +1451,7 @@ DirectivesFact := entries: list<DirectiveEntry>,  non-empty; strictly ascending 
                   before_nested: DirectiveBeforeNested[entries.len()]  one per entry in order
                   witnesses: DirectiveWitnessRecord[entries.len()]  one per entry in order
                   after: DirectiveAfterMembers[entries.len()]  one per entry in order
+                  block_ends: list<(entry: uv, block_end: uv)>  non-empty or omitted; entry strictly ascending
 DirectiveEntry := file_offset: uv, unit_pos: uv, scope: DirectiveScope,
                   nominated: list<bytes>, reached: list<digest>,
                   reached_unkeyed: bool,
@@ -1472,6 +1473,16 @@ reason := not_using_directive = 1 | not_recorded = 2 | unrecorded_source = 3
 ```
 
 Each `has_more` flag requires its sample to hold eight keys.
+
+`block_ends` has the offset past the `;` of each directive in a function body
+that is written in its file (WP-590). The physical survey has the extent of
+the other directives, but it lists only those with a key, and one in a block
+has none. The entry is the index in `entries` of a directive in a block, and
+its end follows its `file_offset`. It is read from the front end's extent of the
+declaration (`decl_extents`: the start of `full`, and `semi`), and it is left
+out if one of the two is in a macro or in another file. It is a record for
+the judged control and no gate: no decision of the fold reads it. A file
+without such a directive has the bytes that it had before.
 
 `witnesses` is Kiln's answer for the directive (Kiln `spec/ast.md`
 §18.16.7), with every declaration under `--from` as the moved set

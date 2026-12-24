@@ -1020,6 +1020,16 @@ pub struct DirectiveEntry {
     pub has_more_after: bool,
     /// A later keyless member in or below `nominated`.
     pub after_unkeyed: bool,
+    /// The offset past the `;` of a directive in a function body that is
+    /// written in its file (WP-590). The physical survey has the others.
+    pub block_end: Option<u64>,
+}
+
+impl DirectiveEntry {
+    fn ends_block_directive(&self) -> bool {
+        matches!(self.scope, DirectiveScope::Block { .. })
+            && self.block_end.is_some_and(|end| end > self.file_offset)
+    }
 }
 
 /// Why Kiln's witness list of a using-directive cannot be exact (WP-255): Kiln's
@@ -1228,6 +1238,9 @@ impl DirectivesFact {
             validate_nested_directive_sample(&e.before_nested_sample, e.has_more_before_nested)?;
             e.witnesses.validate()?;
             validate_after_directive_sample(&e.after_sample, e.has_more_after)?;
+            if e.block_end.is_some() && !e.ends_block_directive() {
+                return Err("DirectiveEntry block_end is not the end of a directive in a block");
+            }
             if i > 0
                 && (self.entries[i - 1].file_offset, self.entries[i - 1].unit_pos)
                     >= (e.file_offset, e.unit_pos)
@@ -1274,6 +1287,14 @@ impl DirectivesFact {
             encode_digests(&mut enc, &e.after_sample);
             encode_bool(&mut enc, e.has_more_after);
             encode_bool(&mut enc, e.after_unkeyed);
+        }
+        let ends = self.entries.iter().enumerate();
+        let ends: Vec<_> = ends.filter_map(|(i, e)| Some((i, e.block_end?))).collect();
+        if !ends.is_empty() {
+            enc.count(ends.len());
+            for (i, end) in ends {
+                enc.uv(i as u64).uv(end);
+            }
         }
         enc.into_bytes()
     }
@@ -1354,6 +1375,7 @@ impl DirectivesFact {
                 after_sample: Vec::new(),
                 has_more_after: false,
                 after_unkeyed: false,
+                block_end: None,
             });
         }
         decode_directive_trailers(&mut d, &mut entries)?;
@@ -1418,6 +1440,31 @@ fn decode_directive_trailers(
         entry.after_sample = after_sample;
         entry.has_more_after = has_more_after;
         entry.after_unkeyed = decode_bool(d)?;
+    }
+    if d.remaining() == 0 {
+        return Ok(());
+    }
+    // An empty list is omitted, so its count is never zero.
+    let at = d.offset();
+    let ends = d.count()?;
+    if ends == 0 {
+        return Err(malformed(at, "DirectivesFact has an empty list of block ends"));
+    }
+    let mut next = 0;
+    for _ in 0..ends {
+        let at = d.offset();
+        let i = d.uv()?;
+        let end = d.uv()?;
+        let entry = usize::try_from(i).ok().filter(|_| i >= next).and_then(|i| entries.get_mut(i));
+        let Some(entry) = entry else {
+            return Err(malformed(at, "DirectivesFact block ends are not strictly ascending"));
+        };
+        entry.block_end = Some(end);
+        if !entry.ends_block_directive() {
+            let what = "DirectiveEntry block_end is not the end of a directive in a block";
+            return Err(malformed(at, what));
+        }
+        next = i + 1;
     }
     Ok(())
 }

@@ -187,6 +187,7 @@ fn sample_directives() -> DirectivesFact {
                 after_sample: vec![d(12)],
                 has_more_after: false,
                 after_unkeyed: true,
+                block_end: None,
             },
             DirectiveEntry {
                 file_offset: 40,
@@ -210,6 +211,7 @@ fn sample_directives() -> DirectivesFact {
                 after_sample: (13..=20u8).map(d).collect(),
                 has_more_after: true,
                 after_unkeyed: false,
+                block_end: Some(63),
             },
         ],
     }
