@@ -25,7 +25,7 @@ fn unwritten(summary: &Value) -> Vec<Vec<&str>> {
     let steps = match report(summary).get("unwritten_openings").unwrap() {
         // More than one pass: the rule is off.
         Value::Null => &[],
-        steps => &steps.as_array().unwrap()[..],
+        steps => steps.as_array().unwrap(),
     };
     let steps = steps.iter();
     let names = |step| {
@@ -630,8 +630,8 @@ int main() { return legacy::g(); }\n";
             assert_eq!(right.code, value, "{name}");
             let stayed = stays(&right.summary);
             let kept: Vec<_> = stayed.iter().map(|stay| &stay.0[..]).collect();
-            let all = kept.iter().copied().flatten();
-            assert_eq!(BTreeSet::from_iter(all), BTreeSet::from_iter(&units), "{name}");
+            let all: BTreeSet<_> = kept.iter().copied().flatten().copied().collect();
+            assert_eq!(all, units.iter().copied().collect(), "{name}");
             let why: Vec<_> = stayed.iter().map(|stay| (stay.1, &stay.2[..])).collect();
             let (opening, judged) = (("opening", &[][..]), ("diagnostic", &["m.cpp"][..]));
             let expected = match name {

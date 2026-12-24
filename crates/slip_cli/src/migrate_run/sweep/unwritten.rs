@@ -45,6 +45,14 @@ impl Refusals {
     }
 }
 
+impl Trace {
+    /// The plans in which movers stay for an opening that is not written. Null
+    /// if the rule is off.
+    pub(super) fn unwritten(&self) -> Value {
+        if self.unwritten_off { Value::Null } else { Value::Array(self.unwritten.clone()) }
+    }
+}
+
 impl Projection {
     /// Pin each mover that the first image moves in one opening and leaves in
     /// another. False if there is none, or if the fold refuses the plan in

@@ -195,6 +195,21 @@ impl protocol::Driver for Engine<'_, '_> {
 }
 
 impl Engine<'_, '_> {
+    /// Search from the image of the first edit set, if there is one.
+    fn start(
+        &mut self,
+        complete: bool,
+        first_id: Digest,
+    ) -> Result<std::result::Result<protocol::Outcome<Prepared, Measured>, Refused>> {
+        if !complete {
+            return Ok(Err("incomplete_verification".into()));
+        }
+        match self.prepare(Some(first_id))? {
+            Ok(first) => self.search(first).map(Ok),
+            Err(why) => Ok(Err(why)),
+        }
+    }
+
     fn search(&mut self, first: Prepared) -> Result<protocol::Outcome<Prepared, Measured>> {
         let readers = self.basis.selected.iter().map(|o| o.id.0).collect();
         let result = protocol::run(self, first, readers, self.budget)?;
@@ -246,15 +261,7 @@ pub(super) fn run(
         stopped: BTreeMap::new(),
         outside: BTreeSet::new(),
     };
-    let first = if complete {
-        engine.prepare(Some(first_id))?
-    } else {
-        Err("incomplete_verification".into())
-    };
-    let searched = match first {
-        Ok(first) => Ok(engine.search(first)?),
-        Err(why) => Err(why),
-    };
+    let searched = engine.start(complete, first_id)?;
     let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;
     if let Ok(result) = &searched
         && judges < basis.args.judge_rounds

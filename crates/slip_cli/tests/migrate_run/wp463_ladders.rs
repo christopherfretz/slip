@@ -222,6 +222,14 @@ fn check_tag_declares(source: &str, result: &Value) {
     }
 }
 
+/// The units of openings that are not written stay before the first pin.
+fn check_pins_added(class: &str, summary: &Value) {
+    let result = report(summary);
+    let unwritten = rows(result, "unwritten_openings").iter().map(|step| rows(step, "units").len());
+    let added = rows(result, "pins").len() + unwritten.sum::<usize>();
+    assert_eq!(get_u64(summary, "pins_added"), Some(added as u64), "{class}");
+}
+
 #[test]
 fn wp463_former_refusals_are_sites() {
     let cases = [
@@ -284,10 +292,7 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
         assert!(get_u64(result, "judge_rounds").is_some_and(|n| (1..=3).contains(&n)));
         let pins = rows(result, "pins");
         check_opening_pins(class, source, &summary);
-        // Units of openings that are not written stay before the first pin.
-        let unwritten = rows(result, "unwritten_openings").iter().map(|s| rows(s, "units").len());
-        let added = pins.len() + unwritten.sum::<usize>();
-        assert_eq!(get_u64(&summary, "pins_added"), Some(added as u64), "{class}");
+        check_pins_added(class, &summary);
         if class == "tag_declares" {
             check_tag_declares(source, result);
         }

@@ -1266,13 +1266,7 @@ impl Projection {
             ("withdrawal", self.withdrawal.json()),
             ("step_back_rounds", json_u64(self.steps)),
             ("replans", Value::Array(self.trace.replans.clone())),
-            (
-                "unwritten_openings",
-                match self.trace.unwritten_off {
-                    true => Value::Null,
-                    false => Value::Array(self.trace.unwritten.clone()),
-                },
-            ),
+            ("unwritten_openings", self.trace.unwritten()),
             ("counts", map_to_json(&counts)),
             ("no_candidate_by_class", map_to_json(&no_candidate)),
             ("hard_pin_no_candidate_by_class", map_to_json(&hard)),

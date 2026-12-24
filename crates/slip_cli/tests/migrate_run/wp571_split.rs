@@ -37,9 +37,9 @@ pub(super) fn with_one_pass(
             let stop = if written.is_empty() { "base_verified" } else { "refusal_free" };
             assert_eq!((run.stop(), run.code), (stop, code), "{tag}: {:?}", run.summary);
             let ladders = wp463_ladders::report(&run.summary);
-            let [step] = rows(ladders, "unwritten_openings") else { panic!("{tag}: {ladders:?}") };
+            let [plan] = rows(ladders, "unwritten_openings") else { panic!("{tag}: {ladders:?}") };
             let mut names: Vec<_> =
-                rows(step, "units").iter().map(|u| get_str(u, "name").unwrap()).collect();
+                rows(plan, "units").iter().map(|u| get_str(u, "name").unwrap()).collect();
             names.sort_unstable();
             assert_eq!(names, stay, "{tag}");
             assert!(rows(&run.summary, "refutations").is_empty(), "{tag}: {:?}", run.summary);
