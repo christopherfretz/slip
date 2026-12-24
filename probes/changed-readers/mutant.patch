@@ -1,0 +1,170 @@
+diff --git a/crates/slip_cli/src/migrate_run/judge.rs b/crates/slip_cli/src/migrate_run/judge.rs
+index 80f90f9..1308a94 100644
+--- a/crates/slip_cli/src/migrate_run/judge.rs
++++ b/crates/slip_cli/src/migrate_run/judge.rs
+@@ -588,7 +588,7 @@ impl Basis<'_> {
+             report: None,
+             strict_names: false,
+             strict_strings: false,
+-            strict_patterns: true,
++            strict_patterns: std::env::var_os("SLIP_T_PREMISE").is_none(),
+             harness_selection: None,
+             run: self.args.run.clone(),
+         };
+diff --git a/crates/slip_cli/src/migrate_run/publication.rs b/crates/slip_cli/src/migrate_run/publication.rs
+index 9b0392d..5729aa4 100644
+--- a/crates/slip_cli/src/migrate_run/publication.rs
++++ b/crates/slip_cli/src/migrate_run/publication.rs
+@@ -234,7 +234,7 @@ impl Basis<'_> {
+             report: None,
+             strict_names: false,
+             strict_strings: false,
+-            strict_patterns: true,
++            strict_patterns: std::env::var_os("SLIP_T_PREMISE").is_none(),
+             harness_selection: None,
+             run: self.args.run.clone(),
+         };
+diff --git a/crates/slip_cli/src/verify_cmd.rs b/crates/slip_cli/src/verify_cmd.rs
+index 5ddb627..d25bea7 100644
+--- a/crates/slip_cli/src/verify_cmd.rs
++++ b/crates/slip_cli/src/verify_cmd.rs
+@@ -163,7 +163,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
+         (&declared, declared_id),
+         &image,
+         &selected,
+-        0,
++        std::env::var("SLIP_T_PRE").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
+         migration,
+         None,
+         None,
+@@ -260,7 +260,7 @@ pub(crate) fn verify_pass(
+ ) -> Result<(pool::Summary, Report)> {
+     let closed_world = plan.closed_world
+         && !a.strict_patterns
+-        && selected.len() == plan.observers.len()
++        && (std::env::var_os("SLIP_T_SINGLE").is_some() || selected.len() == plan.observers.len())
+         && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile);
+     let tokens = commands::token_pool(a.run.jobs);
+     let mut options = commands::pool_options(&a.run, tokens.jobs(), err);
+diff --git a/crates/slip_digest/src/owned.rs b/crates/slip_digest/src/owned.rs
+index 2a2bb02..7102ce9 100644
+--- a/crates/slip_digest/src/owned.rs
++++ b/crates/slip_digest/src/owned.rs
+@@ -1845,6 +1845,9 @@ impl Walk<'_> {
+         }
+         first.owned = first.owned.or(self.inclusion_hit(&mut walk, inc, row_sites, tainted));
+         self.count_cmdline_skips(inc, first.owned);
++        if std::env::var_os("SLIP_T_SKIP").is_some() {
++            return;
++        }
+         if let Some(loc) = first.owned {
+             self.owned_state.pending.push(SKIPPED_GROUP_READS_OWNED_MACRO);
+             self.record_skipped_group_opener(loc);
+diff --git a/crates/slip_digest/src/stmt.rs b/crates/slip_digest/src/stmt.rs
+index e0b98dc..122baf3 100644
+--- a/crates/slip_digest/src/stmt.rs
++++ b/crates/slip_digest/src/stmt.rs
+@@ -374,7 +374,9 @@ fn range_for(w: &mut Walk<'_>, s: &mut Stream, st: StmtId) -> StmtId {
+         .map(|id| w.ast.templates.oper_lookups.candidates(id).iter().map(|c| c.decl).collect());
+     s.opt(oper_decls.is_some());
+     if let Some(decls) = oper_decls {
+-        w.write_refs_sorted(s, &decls);
++        if std::env::var_os("SLIP_T_FOR").is_none() {
++            w.write_refs_sorted(s, &decls);
++        }
+     }
+     body
+ }
+diff --git a/crates/slip_verify/src/compare.rs b/crates/slip_verify/src/compare.rs
+index 3257b09..96f540c 100644
+--- a/crates/slip_verify/src/compare.rs
++++ b/crates/slip_verify/src/compare.rs
+@@ -1156,6 +1156,32 @@ fn site_passes(
+     }
+ }
+ 
++fn t_trace(line: &str) {
++    use std::io::Write as _;
++    if let Some(p) = std::env::var_os("SLIP_T_FILE") {
++        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
++            let _ = f.write_all(format!("{line}\n").as_bytes());
++        }
++    }
++}
++
++fn t_sites(key: Digest, name: &str, pre: &RelaxedUnit, post: &RelaxedUnit, file: &[u8], owned: bool, sel: bool) -> String {
++    use std::fmt::Write as _;
++    let mut o = format!("{key}\t{name}\t{}\towned={owned}\trelaxed_equal={sel}\tsites={}/{}", String::from_utf8_lossy(file), pre.sites.len(), post.sites.len());
++    for (i, (a, b)) in pre.sites.iter().zip(&post.sites).enumerate() {
++        if a.payload == b.payload { continue; }
++        let _ = write!(o, "\tsite {i} {:?} keep={}/{} rows={}/{} main={}/{} hider={}/{} clear={}/{}", a.kind, a.keep, b.keep, a.rows, b.rows, a.main, b.main, a.hider, b.hider, a.clear, b.clear);
++        for (tag, has, lacks) in [("lost", a, b), ("gained", b, a)] {
++            for e in &has.elems {
++                if !lacks.elems.iter().any(|x| x.ref_bytes == e.ref_bytes) {
++                    let _ = write!(o, " {tag}:{}:{}", e.scoped, e.key.map_or("-".to_owned(), |k| k.to_string()));
++                }
++            }
++        }
++    }
++    o
++}
++
+ /// Step 2r (`spec/verify.md` §4 step 2r) for one non-indeterminate key `key`
+ /// with differing strict digests in `pk` and `qk`.
+ #[allow(clippy::too_many_arguments)]
+@@ -1170,6 +1196,9 @@ fn try_step_2r(
+     stats: &mut RelaxedStats,
+ ) -> Result<Option<Accepted>, CompareError> {
+     let (r, a) = diffs;
++    if pk.len() != 1 || qk.len() != 1 || r.len() != 1 || a.len() != 1 || alt_keys.binary_search(&key).is_ok() {
++        t_trace(&format!("{key}\tMULTI {} {} {} {}", pk.len(), qk.len(), r.len(), a.len()));
++    }
+     // Exactly one unit per side (multiplicity 1 in both images, and in R(k) / A(k)).
+     if pk.len() != 1 || qk.len() != 1 || r.len() != 1 || a.len() != 1 {
+         return Ok(None);
+@@ -1183,11 +1212,20 @@ fn try_step_2r(
+     }
+     let class = pk[0].class;
+     let Some(pre_u) = find_relaxed(cx.pre, class, key, pk[0].digest) else {
++        t_trace(&format!("{key}\tNO_RELAXED_PRE"));
+         return Ok(None);
+     };
+     let Some(post_u) = find_relaxed(cx.post, class, key, qk[0].digest) else {
++        t_trace(&format!("{key}\tNO_RELAXED_POST"));
+         return Ok(None);
+     };
++    let mut owned = cx
++        .closed_world
++        .is_some_and(|files| files.is_owned(pk[0].file) && files.is_owned(qk[0].file));
++    t_trace(&t_sites(key, &pre_u.name, pre_u, post_u, pk[0].file, owned, pre_u.relaxed == post_u.relaxed));
++    if std::env::var_os("SLIP_T_RO").is_some() && cx.closed_world.is_some() {
++        owned = true;
++    }
+     // Both units have a RelaxedUnit; from here, a refusal counts in `verify.relaxed.refused`.
+     if pre_u.relaxed != post_u.relaxed || pre_u.sites.len() != post_u.sites.len() {
+         stats.refused += 1;
+@@ -1198,9 +1236,6 @@ fn try_step_2r(
+     let mut deferred = 0;
+     let mut unwitnessed = 0;
+     let mut set_payloads: Vec<(Digest, Digest)> = Vec::new();
+-    let owned = cx
+-        .closed_world
+-        .is_some_and(|files| files.is_owned(pk[0].file) && files.is_owned(qk[0].file));
+     for (idx, (pre_s, post_s)) in pre_u.sites.iter().zip(&post_u.sites).enumerate() {
+         let Some(differs) = site_passes(pre_s, post_s, cx, exemptions, owned) else {
+             stats.refused += 1;
+diff --git a/crates/slip_verify/src/run.rs b/crates/slip_verify/src/run.rs
+index b2a014d..a0bfff7 100644
+--- a/crates/slip_verify/src/run.rs
++++ b/crates/slip_verify/src/run.rs
+@@ -1666,8 +1666,8 @@ impl Report {
+     fn closed_world_complete(&self) -> bool {
+         self.pattern_premise.requested
+             && self.selected > 0
+-            && self.selected == self.header.plan_observers
+-            && self.selected == self.compared
++            && (std::env::var_os("SLIP_T_SINGLE").is_some()
++                || (self.selected == self.header.plan_observers && self.selected == self.compared))
+     }
+ 
+     fn pattern_residue(&self) -> &BTreeMap<u64, PatternResidue> {
