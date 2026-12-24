@@ -108,7 +108,16 @@ fn wp631_the_engine_publishes_no_friend_that_is_defined_earlier() {
                 }
                 if mode == "engine" {
                     assert_eq!(get_str(&summary, "stop_reason"), Some("rejected"), "{}", p.name);
-                    assert_eq!(kinds(&summary), ["SideEffectUnplaced"], "{} {std}", p.name);
+                    let mut kinds = kinds(&summary);
+                    kinds.sort();
+                    // Where the built-in asks, the image after the move alone
+                    // has the friend, which is a row too (WP-609).
+                    let row: &[&str] = if p.name.ends_with("_builtin") {
+                        &["DerivedOnlyPost", "SideEffectUnplaced"]
+                    } else {
+                        &["SideEffectUnplaced"]
+                    };
+                    assert_eq!(kinds, row, "{} {std}", p.name);
                 }
                 if refused(&summary, mode) == 1 {
                     refused_for_it.push(p.name);

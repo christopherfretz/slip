@@ -115,7 +115,13 @@ fn disagree(tag: &str, main: &str, dep: &str, gcc: Option<&oracle::Subject>, by_
             let rows: Vec<_> = readers.iter().flat_map(|r| rows(r, "rows")).collect();
             let kind = |r| get_str(get_field(r, "evidence").unwrap(), "kind");
             assert!(!rows.is_empty(), "{at}");
-            assert!(rows.iter().all(|r| kind(r) == Some("Changed")), "{at}: {rows:?}");
+            assert!(rows.iter().any(|r| kind(r) == Some("Changed")), "{at}: {rows:?}");
+            // The generic lambda with the constraint is not recorded completely,
+            // and its recorded part differs.
+            let known = [Some("Changed"), Some("DerivedIndeterminate")];
+            assert!(rows.iter().all(|r| known.contains(&kind(r))), "{at}: {rows:?}");
+            let finding = |r: &&Value| get_str(r, "reason") == Some("finding");
+            assert!(rows.iter().all(finding), "{at}: {rows:?}");
         } else {
             let ladders = !mode.is_empty();
             assert_eq!(stop, if ladders { "base_verified" } else { "verify_rejected" }, "{at}");

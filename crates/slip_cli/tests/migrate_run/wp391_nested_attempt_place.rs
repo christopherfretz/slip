@@ -12,14 +12,19 @@
 //! deduction (through the alias `is_detected<HasF, int>`, which succeeded
 //! and is lost with it): each is proven with it, and none is a finding.
 //!
-//! The operand units of the alias templates (`HasF::<operands>`,
-//! `is_detected::<operands>`) stay `derived_changed`: proving them needs
-//! Kiln's record of which substitution made them (a later pin).
+//! A KNOWN LOST MOVE (WP-609). The operand units of the alias templates
+//! (`HasF::<operands>`, `is_detected::<operands>`) are written by an
+//! instantiation that only the pre-image makes. No record says which
+//! substitution asked for it, so they stay `derived_changed` and the file
+//! keeps its text, although the image is right. WP-575 is to read that record;
+//! then this test publishes again. The rows by name:
+//! `tests/wrong-images/wp391/a1-nested-attempts-left`.
 //!
 //! The observer is compiled by the oracle `clang++-19`, from which Kiln
 //! infers `-fclang-compat=19`. At 22, `h(int)` is a perfect match and `h`
 //! is never deduced (`slip_digest`'s
 //! `nested_attempts_are_linked_to_the_key_they_were_made_in`).
+use super::wp463_ladders::rows;
 use super::*;
 
 #[test]
@@ -45,23 +50,21 @@ stay legacy::HasF
 stay legacy::h(int)
 stay legacy::use()
 ";
-    let r = wp390_line_neutral::run("wp391-nested-attempt", pre, policy);
-    assert_eq!(r.codes, (0, 0), "{}", r.post);
-    assert_eq!(get_str(&r.report, "verdict"), Some("not_verified"), "{:?}", r.report);
-    let Some(Value::Array(groups)) =
-        get_field(&r.report, "findings").and_then(|f| get_field(f, "groups"))
-    else {
-        panic!("no findings: {:?}", r.report)
-    };
-    let changed: Vec<&str> = groups
+    let root = test_root("wp391-nested-attempt");
+    let summary = wp438_judge::run_with_options(&root, "6", pre, policy, &[], &[]);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{summary:?}");
+    let [frozen] = rows(&summary, "frozen_observers") else { panic!("{summary:?}") };
+    assert_eq!(get_str(frozen, "cause"), Some("verify_rejected"));
+    let rejected: Vec<_> = rounds_of(&summary)
         .iter()
-        .filter(|g| get_str(g, "kind") == Some("derived_changed"))
-        .map(|g| get_str(g, "name").unwrap())
+        .filter_map(|r| get_field(r, "publication"))
+        .flat_map(|p| rows(p, "rejected"))
         .collect();
-    assert_eq!(
-        changed,
-        ["legacy::HasF::<operands>", "legacy::is_detected::<operands>"],
-        "{:?}",
-        r.report
-    );
+    let [reader] = rejected[..] else { panic!("{summary:?}") };
+    // The attempts are proven (WP-391), and the two operand units are left.
+    let findings = get_field(reader, "findings").unwrap();
+    assert_eq!(get_u64(findings, "derived_changed"), Some(2), "{findings:?}");
+    assert_eq!(get_field(findings, "changed"), None);
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+    assert_eq!(clang_runs_fixture(&root.join("src/m.cpp"), &root.join("pre"), None), 0);
 }

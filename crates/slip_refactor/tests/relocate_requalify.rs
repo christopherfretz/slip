@@ -29,7 +29,8 @@ use slip_refactor::relocate::blocks::{MigrateClaimBuilder, plan_blocks};
 use slip_refactor::relocate::requalify::rejected::{SPELL_NOTE, SpellRejected};
 use slip_refactor::relocate::requalify::{
     BodySite, Cause, ContestTally, Judge, JudgeAction, JudgeCertificate, JudgeRung, JudgeSite,
-    Proposal, RefusedRoot, RowClass, Side, World, census_unit, survey_unit, write_claims_declining,
+    PostReason, Proposal, RefusedRoot, RowClass, Side, World, census_unit, survey_unit,
+    write_claims_declining,
 };
 use slip_refactor::relocate::{BlobSink, extract_facts, publish_facts};
 
@@ -224,6 +225,171 @@ fn judge_sidecar_uses_exact_owned_plain_sites_without_changing_claims() {
     assert_eq!(keep.candidates[0].expected, exact.candidates[0].expected);
     let body = u32::try_from(SOURCE.rfind("legacy::v").unwrap()).unwrap();
     assert!(offered(body, body + 9).is_none());
+}
+
+/// WP-630. What a template's definition finds for a name that a specialization can look
+/// up again gives the judge something to try, unless a base of the object can hide the
+/// name: the class of `n` has a base `T`, and the class of `t` is not known at all. The
+/// claim stays the refusal it is without a judge, with the same pins, and no candidate
+/// has the plan's certificate.
+#[test]
+fn wp630_definition_only_routes_offer_and_never_certify() {
+    const SOURCE: &str = "namespace legacy { struct B { int m() { return 4; } }; }\n\
+                          template <class T> struct A {};\n\
+                          template <class T> struct C : A<T>, legacy::B {\n\
+                          int g() { return this->legacy::B::m(); }\n};\n\
+                          template <class T> int f(T) {\n\
+                          struct L : legacy::B {} l;\nreturn l.legacy::B::m();\n}\n\
+                          template <class T> int k(T) {\n\
+                          struct N : T, legacy::B {} n;\nreturn n.legacy::B::m();\n}\n\
+                          template <class T> int h(T t) { return t.legacy::B::m(); }\n";
+    let c = Case {
+        name: "wp630-definition-only",
+        files: &[("a.cpp", SOURCE)],
+        readonly: None,
+        policy: "",
+        mains: &["a.cpp"],
+        patch_a: None,
+        from: "legacy",
+        rebuilt: None,
+        plants: &[],
+        wraps: Wraps::Wired,
+        whole: false,
+        decline: &[],
+    };
+    let mut seen = run_with_judge_sites(&c, true);
+    let claims = seen.pop().unwrap().claims.unwrap();
+    for (written, offered) in [("this->", true), ("l.", true), ("n.", false), ("t.", false)] {
+        let at = SOURCE.find(&format!("{written}legacy::B::m")).unwrap() + written.len();
+        let site = u32::try_from(at).unwrap();
+        let site = claims.judge_sites.iter().find(|s| (s.lo, s.hi) == (site, site + 9));
+        assert_eq!(site.is_some(), offered, "{written}: {:#?}", claims.judge_sites);
+        let Some(site) = site else { continue };
+        assert_eq!(site.original, Stance::Refuse, "{written}");
+        let replaced = JudgeAction::Replace(b"acme::B".to_vec());
+        assert!(site.candidates.iter().any(|c| c.action == replaced), "{written}: {site:#?}");
+        for candidate in &site.candidates {
+            let judged = JudgeCertificate::Post(PostReason::DefinitionOnlyRoutes);
+            assert_eq!(candidate.check, judged, "{written}: {site:#?}");
+        }
+    }
+}
+
+/// WP-630. A record can be complete and ambiguous (Kiln's `DefOnlyRoutes::ambiguous`):
+/// two using-directives, or two inline namespaces, find a class template each, both are
+/// listed, and the unit is ill-formed. Such a record names no declaration, and the judge
+/// gets nothing to try. Without the second one it does. A run never comes so far, since
+/// the fold accepts no unit with an error. C++20.
+#[test]
+fn wp630_an_ambiguous_definition_only_record_gives_no_proposal() {
+    const DIRECTIVES: &str = "namespace legacy {\n\
+                              namespace a { template <class> struct TB { int m() { return 1; } }; }\n\
+                              namespace b { template <class> struct TB { int m() { return 2; } }; }\n\
+                              using namespace a;\n#ifdef BOTH\nusing namespace b;\n#endif\n}\n";
+    const INLINE: &str = "namespace legacy {\n\
+                          inline namespace a { template <class> struct TB { int m() { return 1; } }; }\n\
+                          #ifdef BOTH\ninline\n#endif\n\
+                          namespace b { template <class> struct TB { int m() { return 2; } }; }\n}\n";
+    for (name, namespaces) in
+        [("wp630-ambiguous-directives", DIRECTIVES), ("wp630-ambiguous-inline", INLINE)]
+    {
+        ambiguous_record(name, namespaces);
+    }
+}
+
+fn ambiguous_record(name: &str, namespaces: &str) {
+    let source = format!(
+        "{namespaces}template <class T> struct A {{}};\n\
+         template <class T> struct C : A<T>, legacy::a::TB<int> {{\n\
+         int g() {{ return this->legacy::TB<int>::m(); }}\n}};\n"
+    );
+    let c = Case {
+        name,
+        files: &[("a.cpp", &source)],
+        readonly: None,
+        policy: "",
+        mains: &["a.cpp"],
+        patch_a: None,
+        from: "legacy",
+        rebuilt: None,
+        plants: &[],
+        wraps: Wraps::Wired,
+        whole: false,
+        decline: &[],
+    };
+    let at = u32::try_from(source.find("legacy::TB<int>::m").unwrap()).unwrap();
+    for (arguments, record, offered) in [
+        (&[][..], "dependent-base/yes", true),
+        (&["-DBOTH"], "dependent-base/yes complete-ambiguous", false),
+    ] {
+        let seen = run_with_arguments(&c, true, arguments).pop().unwrap();
+        let records: Vec<_> = seen
+            .rows
+            .iter()
+            .filter_map(|row| Some((row.text.as_str(), row.facts.split_once(" only=")?.1)))
+            .collect();
+        assert_eq!(records, [("legacy", "dependent-base/yes"), ("legacy::TB", record)], "{name}");
+        let claims = seen.claims.unwrap();
+        let site = claims.judge_sites.iter().find(|s| s.lo == at);
+        assert_eq!(site.is_some(), offered, "{name}: {arguments:?}: {:#?}", claims.judge_sites);
+    }
+}
+
+/// WP-630. What Kiln says of the object of a member access (`spec/ast.md` §18.16.9), as
+/// the proposal rule reads it: why a specialization can look the qualifier up again, and
+/// whether the object's class has a dependent base. A member class of the template and
+/// the template itself count as one. An undefined class is not known. C++20.
+#[test]
+fn wp630_what_kiln_says_of_the_objects_bases() {
+    const LINES: [(&str, &str); 18] = [
+        ("namespace legacy { struct B { int m() { return 4; } }; }", ""),
+        ("struct Z {};", ""),
+        ("template <class T> struct O : T, legacy::B {", ""),
+        (
+            "struct P {}; struct Q : legacy::B {}; struct R : P, legacy::B {}; struct S; struct N;",
+            "",
+        ),
+        ("int g() { return this->legacy::B::m(); }", "dependent-base/yes"),
+        ("int q(Q *q) { return q->legacy::B::m(); }", "templated-class/no"),
+        ("int r(R *r) { return r->legacy::B::m(); }", "templated-class/yes"),
+        ("int s(S *s) { return s->legacy::B::m(); }", "templated-class/unknown"),
+        ("int n(N *n);", ""),
+        ("};", ""),
+        ("template <class T> struct O<T>::N : O<T> {};", ""),
+        (
+            "template <class T> int O<T>::n(N *n) { return n->legacy::B::m(); }",
+            "templated-class/yes",
+        ),
+        (
+            "template <class T> int a(T) { struct L : T, legacy::B {} l; return l.legacy::B::m(); }",
+            "templated-class/yes",
+        ),
+        (
+            "template <class T> int b(T) { struct L : legacy::B {} l; return l.legacy::B::m(); }",
+            "templated-class/no",
+        ),
+        (
+            "template <class T> int c(T) { struct L : Z, legacy::B {} l; return l.legacy::B::m(); }",
+            "templated-class/no",
+        ),
+        ("template <class T> int d(T t) { return t.legacy::B::m(); }", "dependent-object/unknown"),
+        (
+            "template <class T> int e(T) { O<T> o; return o.legacy::B::m(); }",
+            "dependent-object/unknown",
+        ),
+        ("template <class T> struct O<T>::S : legacy::B {};", ""),
+    ];
+    let source = LINES.map(|(text, _)| format!("{text}\n")).concat();
+    let seen = one("wp630-objects", &[("a.cpp", &source)], None, "");
+    let mut said = vec![String::new(); LINES.len()];
+    for row in &seen.rows {
+        if let Some((_, only)) = row.facts.split_once(" only=") {
+            only.clone_into(&mut said[row.line as usize - 1]);
+        }
+    }
+    for ((text, expected), said) in LINES.iter().zip(said) {
+        assert_eq!(said, *expected, "{text}");
+    }
 }
 
 impl Seen {
@@ -565,6 +731,7 @@ fn claims_of(
         write(&mut plain)?;
         assert!(plain.take_judge_sites().is_empty());
         b.enable_judge_sites();
+        b.enable_site_ladders();
         Some(plain.finish(transform))
     } else {
         None
@@ -814,8 +981,12 @@ fn facts(unit: &Unit<'_>, id: WrittenRefId) -> String {
         .unwrap_or_default();
     let sel: String =
         wr.routes(id).iter().map(|rt| if wr.route_selected(id, rt) { '*' } else { '.' }).collect();
+    let only = wr.def_only_routes(id).map_or_else(String::new, |set| {
+        let ambiguous = if set.complete && set.ambiguous { " complete-ambiguous" } else { "" };
+        format!(" only={}/{}{ambiguous}", set.site.name(), set.object_dependent_base.name())
+    });
     format!(
-        "dep={} routes={:?}{routes:?} sel={sel} def={def:?} found={} entity={} udir={}",
+        "dep={} routes={:?}{routes:?} sel={sel} def={def:?} found={} entity={} udir={}{only}",
         r.flags & REF_DEPENDENT != 0,
         wr.route_state(id),
         name(r.found),
@@ -863,6 +1034,12 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
 }
 
 fn run_with_judge_sites(c: &Case<'_>, collect_judge_sites: bool) -> Vec<Seen> {
+    run_with_arguments(c, collect_judge_sites, &[])
+}
+
+/// [`run_with_judge_sites`], where only the parse of round 1 has `arguments`. The fold
+/// accepts no unit with an error, so a test of one brings the error in here.
+fn run_with_arguments(c: &Case<'_>, collect_judge_sites: bool, arguments: &[&str]) -> Vec<Seen> {
     let file_pairs: Vec<(&str, &[u8])> = c.files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
     let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(&tree_parent, c.name, &file_pairs).unwrap();
@@ -913,8 +1090,9 @@ fn run_with_judge_sites(c: &Case<'_>, collect_judge_sites: bool) -> Vec<Seen> {
     let fixture = std::sync::Arc::new((tree, tree_parent));
 
     let mut out = Vec::new();
-    for obs in &observers {
-        let obs_c = obs.clone();
+    let arguments = [&[inc.as_str()], arguments].concat();
+    for main in c.mains {
+        let obs_c = fixture.0.observer(main, "c++20", &arguments);
         let own_c = ownership.clone();
         let basis_c = basis.clone();
         let from_c = from.clone();

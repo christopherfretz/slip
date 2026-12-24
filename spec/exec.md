@@ -427,35 +427,109 @@ record (`transform.<round>.<ns>.run`) as a phase's.
 
 ## 3. Jobserver
 
-`slip_exec::jobserver` is a GNU make jobserver client. Its behaviour is
-Kiln's (`kiln/spec/harness.md` "Jobserver"), from which the implementation is
-ported, with these names:
+`slip_exec::jobserver` is a GNU make jobserver client. It is ported from
+Kiln's (`kiln/spec/harness.md` "Jobserver") and differs from it as this
+section says.
 
-- **Honoured**: `MAKEFLAGS` containing `--jobserver-auth=fifo:<path>` (the
-  last such word wins). The fifo is opened read+write. A token is one byte
-  read from it; the same byte is written back on release.
+- **Forms.** `MAKEFLAGS` announces a jobserver with a `--jobserver-auth=`
+  word (the last one wins) or, without one, a `--jobserver-fds=` word. The
+  form `--jobserver-auth=fifo:<path>` is supported. The descriptor forms
+  (`--jobserver-auth=R,W`, `--jobserver-fds=R,W`) and every other value are
+  not: a process that does not hand its descriptors on on purpose loses them,
+  so they reach a child only by luck.
+- **The path** names a fifo or a character device. The device is the slave
+  side of a pseudo-terminal in raw mode whose master the server holds; a
+  server uses one to see each slot that comes back. The path is opened
+  read+write, with `O_NOCTTY` (a session leader without a controlling
+  terminal does not acquire this one), `O_NONBLOCK` and `O_CLOEXEC`. No
+  terminal setting is read or changed: raw mode is the server's part.
+- **A token** is one byte read from the path. Its value means nothing.
+  Exactly that byte is written back on release, in a write of its own.
 - **The implicit token.** The process owns one token that is not in the pool:
-  one job may run without reading the fifo; every further concurrent job
+  one job may run without reading the path; every further concurrent job
   holds one pool byte for as long as it runs.
 - **`-j N`** is an upper bound on concurrent jobs (default: the number of
   cores available to the process). The pool can only lower it.
+- **Threads of the process's own** are jobs too. Work that a command does on
+  several threads itself (hashing main files, reading map shards, reduce) takes
+  the tokens that can be had without waiting, at most `-j` of them, and
+  uses one thread for each, at least one. They go back when that work ends.
+  `migrate run` without `-j` reduces on one thread. No result depends on the
+  number of threads. A measuring aid, not an option: when
+  `SLIP_REDUCE_THREADS` names a directory, `migrate run` appends the number of
+  threads of each reduce to a file there; what cannot be written is dropped.
 - **Release** is by `Drop`, on every path: normal completion, error, panic,
   a job killed by a cap or a timeout.
-- **Fallback.** With no `MAKEFLAGS`, the descriptor forms
-  (`--jobserver-auth=R,W`), a path that is not a fifo or cannot be opened, or
-  a later fifo I/O error: acquisition becomes free, and `-j` alone bounds
-  parallelism. A warning is printed for a fifo that was named and cannot be
-  used, and for a later fifo I/O error (§3.1); none without `MAKEFLAGS` or
-  for the descriptor forms.
+- **No jobserver announced** (no `MAKEFLAGS`, or none of the words above):
+  acquisition is free, and `-j` alone bounds parallelism. This is the only
+  case in which it is. A run that must not use the jobserver of its
+  environment is started without the word.
+- **An announced jobserver that cannot be used** (another form, a path that
+  is neither a fifo nor a character device, an open that fails): one warning
+  that names the word and the reason, and only the implicit token can be
+  had, so one job runs at a time.
+- **Strict.** With `SLIP_JOBSERVER_STRICT` set (not empty, not `0`), such a
+  jobserver is an error instead. `slip` and `cargo xtask` open the path once
+  to find out, before any work, and exit with status 3 and 1. The internal
+  worker (§5), which has no jobserver, does not look, nor do the `cargo xtask`
+  commands that run no jobs: `help`, `jobserver`, and the internal `ci-env`
+  and `fscheck-reader`, which are children of a command that has looked.
+- **A jobserver that fails later**: end of file or `EIO` (the server ended,
+  or hung the terminal up), or any other error of a read or a write. One
+  warning. Nothing is read any more. The jobs that run finish. A new job
+  gets only the implicit token, never the token of a job that just ended,
+  so the run goes on one job at a time. Bytes held when the server ended
+  are dropped; there is nobody left to give them to.
+- **Exit.** When the last user of a pool is gone, every byte the process read
+  has been written back, including one that arrives at that moment for a
+  request nobody waits for any more (§3.1). This holds for a normal exit and
+  an early error exit; §7 has the interrupted one.
 - **Inspection.** `status(fifo)` counts idle tokens without blocking (read
   until the fifo would block, write the same bytes back); `refill(fifo, n)`
   tops the pool up to `n` idle tokens and is only correct while no client
-  holds tokens.
+  holds tokens. Both act on a fifo only. For a character device they are an
+  error that names the host's own status command as the source: its server
+  counts the slots, and would take a byte of theirs for a returned one.
 
 A token is acquired by a helper thread and handed to the scheduler over a
 channel, so the scheduler never blocks in a read and can stop waiting when a
 job finishes (the implicit token becoming free) or the run is cancelled. A
 byte read after the scheduler stopped wanting it is written straight back.
+
+**Limits.**
+
+- A process killed by `SIGKILL` takes the bytes it holds with it. A fifo's
+  pool is smaller from then on; a server behind a terminal can count them.
+  GNU make 4.4.1 does the same when `SIGTERM` ends it.
+- A fifo whose server is gone looks like one whose slots are all in use:
+  the run goes on with the slots that come back.
+- The value of a byte is kept by Slip, not by every client: GNU make writes
+  `+` for each byte it read. A server cannot tell the slots apart by value.
+- A character device that is no jobserver is not recognised as such.
+  `/dev/null` reads as a server that has ended. `/dev/zero` hands out tokens
+  without end, and then `-j` bounds the run.
+- The terminal must not be the controlling terminal of Slip's session. If it
+  is, and Slip is in a background process group, a read stops the process
+  with `SIGTTIN` until it is continued, as it does any program; in an
+  orphaned process group, or with `SIGTTIN` ignored, the read is an `EIO`,
+  which counts as the end of the server.
+- **On a terminal, clients that wait in a blocking read go first.** Linux lets
+  such a client hold the terminal's read lock while it waits, and refuses
+  every read that does not block. `cargo` waits that way while it compiles
+  (not while it runs tests or a program). Slip waits in `poll`. So a
+  Slip started beside a compiling `cargo` in one build may run on its implicit
+  token alone until that `cargo` ends. Measured with jobs of 5 ms at a load of
+  70 to 120, 7 repetitions of 3 or 4 s (3 to 6 with a blocking read): beside
+  one blocking reader and 1 slot Slip got 0.01 to 0.24 of the jobs (0.50 with
+  a blocking read), beside four and 2 slots 0.03 to 0.12 (0.2), with waits up
+  to seconds. Beside GNU make it got 0.36 to 0.48, and three Slip clients
+  share evenly. On a fifo there is no such difference. This holds between the
+  clients of one server, so inside one build, whose slots bound the total
+  either way. Slip keeps its implicit token and goes on one job at a time; no
+  slot is lost and no job runs without one.
+- Unix only. Elsewhere every announced jobserver cannot be used. Tested on
+  Linux; where the system's `poll` does not support a character device
+  (macOS, for devices that are not terminals), that device counts as failed.
 
 ### 3.1 Requests and release
 
@@ -463,25 +537,42 @@ byte read after the scheduler stopped wanting it is written straight back.
   passed to `deliver` exactly once. That happens on the caller's thread if
   the implicit token is free or acquisition is free, on the helper thread
   after a read, or on the thread dropping another token, which hands the
-  token straight to the oldest waiter. `deliver` must not block. Dropping
-  the `Request` before delivery abandons it, and a byte read for it later
-  is written straight back. A token delivered into a channel nobody reads
-  any more is released when the channel drops it. `acquire` is a request
-  served over a private channel.
+  token straight to the oldest waiter (after a failure, only the implicit
+  one). `deliver` must not block. Dropping the `Request` before delivery
+  abandons it, and a byte read for it later is written straight back. A token
+  delivered into a channel nobody reads any more is released when the
+  channel drops it. `acquire` is a request served over a private channel.
 - **`try_acquire`** takes the implicit token, a free token when acquisition
-  is free, or one byte read with `O_NONBLOCK` from a second descriptor.
-  Otherwise it returns `None` and never blocks. Where `O_NONBLOCK`'s value is
-  not known for the platform, it only ever gets the implicit or a free token.
-- **Fallback warnings** are printed once per pool (a later fifo error), and
-  once per `from_makeflags` call that names a fifo it cannot use. Every
-  message on these paths ignores write errors.
+  is free, or a byte that is there at this moment. Otherwise it returns
+  `None` and never blocks.
+- **Waiting.** The helper waits in `poll`, for the path and for a pipe of its
+  own, and reads only when a byte is there. Another client may have been
+  faster; the read does not block, and the helper waits again after 1 ms (on
+  a terminal `poll` can go on reporting a byte that a client in a blocking
+  read is about to take). Ending the
+  helper closes the other end of the pipe. A wait never ends in a read that
+  nobody can interrupt, and nothing is read once the end was asked for.
+- **The end of a pool.** When the last `Pool` clone and `Request` are
+  dropped, the helper is ended, and the drop waits until the helper holds no
+  byte: neither one it has just read nor a token it is handing to a receiver
+  that may be gone. A token already in a channel is not waited for; it is
+  released with the channel. The wait has a bound of 10 s. After it, one
+  warning names the jobserver and says that a slot the helper holds is lost,
+  and the drop returns. Only a machine that does not run the thread, or a
+  `deliver` that blocks, can reach the bound.
+- **A byte that cannot be written back** while the server is there is
+  counted, and their number is one warning at the end of the pool. A write
+  into a full pool waits at most 2 s for room. The exit status does not
+  change.
+- **Warnings** are printed once per process for one jobserver, with the first
+  reason. Every message on these paths ignores write errors.
 - **`release_all`** (per pool, or for every pool of the process) writes back
   every byte held by live tokens, including tokens delivered but not
-  received. It then serves pending requests free tokens and marks the pool
-  released: later drops return nothing and later acquisitions are free. It
-  waits up to 200 ms for a helper read in flight to put its byte back.
-- The helper thread ends once only it still refers to the pool (checked
-  every second while idle), after `release_all`, or on a fifo error.
+  received, ends the helper as above, and marks the pool released: later
+  drops return nothing, nothing is read any more, and only the implicit token
+  can still be had.
+- The helper thread ends with the pool, after `release_all`, or when the
+  jobserver fails.
 
 ### 3.2 Interface
 
@@ -490,6 +581,11 @@ byte read after the scheduler stopped wanting it is written straight back.
 ```rust
 pub const DEFAULT_FIFO: &str = "/run/slip/jobserver.fifo";
 pub const DEFAULT_POOL_SIZE: usize = 8;
+pub const STRICT_VAR: &str = "SLIP_JOBSERVER_STRICT";
+pub struct Unusable { pub word: String, pub reason: String }      // Display: the warning's first half
+pub fn announced(flags: &str) -> Result<Option<PathBuf>, Unusable>;   // "Forms"; opens nothing
+pub fn warn_unusable(e: &Unusable);               // for a caller that only passes the jobserver on
+pub fn check_strict() -> Result<(), String>;      // "Strict"
 pub fn fifo_from_makeflags(flags: &str) -> Option<PathBuf>;
 pub fn default_fifo() -> PathBuf;                 // MAKEFLAGS fifo:, else $SLIP_JOBSERVER_FIFO, else DEFAULT_FIFO
 pub fn resolve_fifo(makeflags: Option<&str>, fifo_var: Option<PathBuf>) -> PathBuf;
@@ -500,13 +596,13 @@ pub fn available_cores() -> usize;
 #[derive(Clone)] pub struct Pool;                 // clones share the connection
 impl Pool {
     pub fn none() -> Pool;
-    pub fn from_env() -> Pool;                    // MAKEFLAGS, with the fallback of §3
+    pub fn from_env() -> Pool;                    // MAKEFLAGS
     pub fn from_makeflags(flags: &str) -> Pool;
     pub fn from_fifo(path: &Path) -> io::Result<Pool>;
     pub fn with_jobs(self, jobs: usize) -> Pool;  // -j, at least 1; default available_cores()
     pub fn jobs(&self) -> usize;
-    pub fn describe(&self) -> Option<String>;     // "fifo:<path>"
-    pub fn is_free(&self) -> bool;
+    pub fn describe(&self) -> Option<String>;     // "fifo:<path>", or that it is unusable
+    pub fn is_free(&self) -> bool;                // no jobserver announced
     pub fn acquire(&self) -> Token;               // blocking
     pub fn try_acquire(&self) -> Option<Token>;   // never blocks
     pub fn request(&self, deliver: impl FnOnce(Token) + Send + 'static) -> Request;
@@ -1137,9 +1233,10 @@ first ends the process at once, after killing the children and returning the
 tokens. The process ends at the latest 15 s after the first signal. No write
 to standard error on these paths may panic or block the exit.
 
-`SIGKILL` cannot be handled: tokens held are lost (restore with
-`cargo xtask jobserver refill`) and the store keeps a stale lock and `tmp/`
-entries (its own and its workers'), which the next run clears (§2).
+`SIGKILL` cannot be handled: tokens held are lost (those of a fifo are
+restored with `cargo xtask jobserver refill`; behind a character device they
+are the server's to restore, §3 "Inspection") and the store keeps a stale lock
+and `tmp/` entries (its own and its workers'), which the next run clears (§2).
 
 A worker does not handle signals; it dies with its process group.
 
@@ -2125,12 +2222,24 @@ to standard output, exiting with status 0.
 
 ## Tests
 
-- `crates/slip_exec/tests/jobserver.rs` — §3, §3.1 against fifos made by
-  the tests (never the host pool): `MAKEFLAGS` parsing, the defaults,
-  fallback, `-j`, pool + implicit bound, a freed implicit token waking a
-  waiter, release on drop, error and panic, `try_acquire`, channel
-  requests, abandoned requests, `release_all` exactly once, `status` and
-  `refill`.
+- `crates/slip_exec/tests/jobserver.rs` — §3, §3.1 against fifos and
+  pseudo-terminals made by the tests (never the host pool): `MAKEFLAGS`
+  parsing, the defaults, no jobserver and an unusable one, `-j`, pool +
+  implicit bound on both transports, a freed implicit token waking a waiter,
+  release on drop, error and panic, `try_acquire`, channel requests,
+  abandoned requests, `release_all` exactly once, a server that ends, other
+  character devices, `status` and `refill` and their refusal of a character
+  device. `crates/slip_exec/src/jobserver/tests.rs` has the end of a pool at
+  the moments a test from outside cannot hit, and the wait after a read in
+  vain.
+- `crates/slip_cli/tests/jobserver.rs` — §3 through whole `slip parse` runs
+  on both transports: every slot back after each of 420 runs, early error
+  exits included; the jobs at once; `SIGKILL`, `SIGTERM` and `SIGINT` while
+  slots are held; a server that ends during a run; an unusable jobserver,
+  plain and strict; other character devices; the controlling terminal, and
+  the `SIGTTIN` of a background process group; the reduce threads and the
+  jobs of `migrate run` with `-j 8` beside 2 slots, and its patch with and
+  without `-j`.
 - `crates/slip_exec/tests/process.rs` — §4, §4.1: the process group, a kill
   reaching grandchildren, kill reasons, timeout, the rss cap on fake
   samples, `/proc` sampling, the wrapper's transparency and the cap, a zero
