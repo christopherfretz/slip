@@ -1,0 +1,56 @@
+--- own/function.h
++++ own/function.h
+@@ -1,13 +1,13 @@
+ #pragma once
+ #include "traits.h"
+-namespace legacy {
+-class Function {
++namespace acme {
++} namespace legacy { class Function {
+   friend class ListTraits<Function>;
+   Module *parent = nullptr;
+ 
+ public:
+   Module *getParent() { return parent; }
+-};
++}; } namespace acme {
+ // Tied to nothing: it can move.
+ struct Loose {
+   int n = 1;
+--- own/main.cpp
++++ own/main.cpp
+@@ -3,6 +3,6 @@
+   legacy::Module m;
+   legacy::Function f;
+   legacy::ListTraits<legacy::Function>().add(&m, &f);
+-  legacy::Loose l;
++  acme::Loose l;
+   return m.roll() + f.getParent()->size() + l.n; // 12 + 1 + 1
+ }
+--- own/traits.h
++++ own/traits.h
+@@ -1,17 +1,17 @@
+ #pragma once
+-namespace legacy {
+-class Function;
+-class Module;
++namespace acme {
++} namespace legacy { class Function;
++class Module; } namespace acme {
+ template <class T> struct Parent {};
+-template <> struct Parent<Function> { using type = Module; };
++template <> struct Parent<::legacy::Function> { using type = ::legacy::Module; };
+ // The list traits: reads the private lists of the owner and the private link of the node.
+-template <class T> class ListTraits {
+-  using Owner = typename Parent<T>::type;
++} namespace legacy { template <class T> class ListTraits {
++  using Owner = typename ::acme::Parent<T>::type;
+ 
+ public:
+   void add(Owner *o, T *t) {
+     t->parent = o;
+     o->functions += 1;
+   }
+-};
++}; } namespace acme {
+ } // namespace legacy
