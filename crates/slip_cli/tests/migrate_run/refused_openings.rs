@@ -18,10 +18,12 @@ const ENGINE: &[&str] = &["--judged-control", "--judge-rounds", "40"];
 const ASSUME: &str = "--placement-assumptions";
 
 /// Read-only. It declares `Fn` and the primary `Info`, so a definition of `Fn`
-/// and a specialization of `Info` stay.
+/// and a specialization of `Info` stay. `number` needs the `Fn` of this
+/// namespace to be complete.
 const DEP: &str = "#pragma once
 namespace legacy {
 class Fn;
+template <class T = Fn> int number() { return T().n; }
 template <class T> struct Info { static int id() { return 1; } };
 }
 #define WRAP(ty, ref) inline ty *unwrap(ref p) { return reinterpret_cast<ty *>(p); }
@@ -30,6 +32,9 @@ typedef struct Opaque *Ref;
 const FN: &str = "class Fn {\npublic:\n  int n = 2;\n};\n";
 const MASK: &str = "class Mask {\npublic:\n  int bits = 1;\n};\n";
 const SPECIAL: &str = "template <> struct Info<Mask> { static int id() { return 2; } };\n";
+/// `SPECIAL` as it is published.
+const SPECIALIZED: &str =
+    "template <> struct Info<::acme::Mask> { static int id() { return 2; } };\n";
 /// Its friend declaration names a class that stays.
 const TIED: &str = "class Tied {\n  friend class Fn;\npublic:\n  int t = 1;\n};\n";
 /// A table whose default for one macro expands another. Kiln records what the
@@ -58,11 +63,25 @@ const LISTED: &str = "#define ITEM(C) class C;\n#include \"list.def\"\n";
 
 type Files = Vec<(&'static str, String)>;
 
+fn includes(after_table: bool) -> String {
+    let table = if after_table { "#include \"kind.h\"\n" } else { "" };
+    format!("#pragma once\n#include \"dep.h\"\n{table}")
+}
+
+/// The published `a.h`: its opening is split round `stays`, and what stood
+/// before and after it is in the new namespace.
+fn split(after_table: bool, [before, stays, after]: [&str; 3]) -> Option<String> {
+    let (includes, stays) = (includes(after_table), stays.trim_end());
+    Some(format!(
+        "{includes}namespace acme {{\n{before}}} namespace legacy {{ {stays} }} \
+         namespace acme {{\n{after}}}\n"
+    ))
+}
+
 /// `a.h` holds `body` in one opening. `after_table` puts the table before it.
 fn header(body: &str, after_table: bool) -> Files {
-    let table = if after_table { "#include \"kind.h\"\n" } else { "" };
-    let a = format!("#pragma once\n#include \"dep.h\"\n{table}namespace legacy {{\n{body}}}\n");
-    let mut files = vec![("a.h", a)];
+    let includes = includes(after_table);
+    let mut files = vec![("a.h", format!("{includes}namespace legacy {{\n{body}}}\n"))];
     if body.contains("list.def") {
         files.push(("list.def", LIST.into()));
     }
@@ -72,9 +91,18 @@ fn header(body: &str, after_table: bool) -> Files {
     files
 }
 
-/// `Mask` is named from three other owned files. The program returns 3.
+/// `Mask` is named from three other owned files. The program returns 3, and 2 of
+/// it come from a definition that has to stay where the dependency looks for it.
+/// What a macro writes has no value. There the text of `a.h` is the only check.
 fn used(body: &str, after_table: bool) -> Files {
     let mut files = header(body, after_table);
+    let stays = if body.contains(FN) {
+        "legacy::number()"
+    } else if body.contains(SPECIAL) {
+        "legacy::Info<legacy::Mask>::id()"
+    } else {
+        "2"
+    };
     files.extend([
         (
             "b.h",
@@ -91,8 +119,8 @@ inline int read(const Mask &m) { return m.bits; }\n}\nint outside(const legacy::
             "#include \"b.h\"\n#include \"c.h\"
 int outside(const legacy::Mask &m) { return m.bits; }
 int legacy::size(const Mask &m) { return m.bits; }
-int main() { legacy::Mask m; return legacy::read(m) + outside(m) + legacy::size(m); }\n"
-                .into(),
+int main() { legacy::Mask m; return legacy::read(m) * outside(m) * legacy::size(m) + STAYS; }\n"
+                .replace("STAYS", stays),
         ),
     ]);
     files
@@ -144,15 +172,34 @@ impl Ran {
         names
     }
 
-    /// The openings of a file that keep their text because a stayer is in them.
-    fn refused(&self) -> Vec<String> {
+    /// The first round's places of `class`: the file and the byte range in it.
+    fn places(&self, class: &str) -> Vec<(&str, std::ops::Range<usize>)> {
         let ladders = &wp463_ladders::rows(&self.summary, "rounds")[0];
         let ladders = ladders.get("site_ladders").unwrap();
-        let refused = wp463_ladders::rows(ladders, "sites").iter().filter(|site| {
-            let classes = wp463_ladders::rows(site, "classes");
-            classes.contains(&Value::Str("stay_not_honoured".into()))
+        let places = wp463_ladders::rows(ladders, "sites").iter().filter(|site| {
+            wp463_ladders::rows(site, "classes").contains(&Value::Str(class.into()))
         });
-        refused.map(|s| get_str(s, "path").unwrap().rsplit('/').next().unwrap().into()).collect()
+        let at = |site, end| usize::try_from(get_u64(site, end).unwrap()).unwrap();
+        places
+            .map(|site| {
+                let name = get_str(site, "path").unwrap().rsplit('/').next().unwrap();
+                (name, at(site, "lo")..at(site, "hi"))
+            })
+            .collect()
+    }
+
+    /// The openings of a file that keep their text because a stayer is in them.
+    fn refused(&self) -> Vec<&str> {
+        self.places("stay_not_honoured").into_iter().map(|place| place.0).collect()
+    }
+
+    /// The engine's first image, after a run whose one judgment rejected it and
+    /// left nothing to propose.
+    fn only_image(&self) -> &str {
+        let control = wp463_ladders::report(&self.summary).get("judged_control").unwrap();
+        assert_eq!(get_str(control, "forward_stop"), Some("nothing_to_propose"));
+        assert_eq!(get_u64(control, "judgments"), Some(1));
+        get_str(control.get("control").unwrap(), "overlay").unwrap()
     }
 }
 
@@ -228,10 +275,7 @@ fn refused(tag: &str, files: &Files, extra: &[&str], [file, names]: [&str; 2], o
         assert_eq!(engine.stop(), "rejected", "{tag} {standard}");
         assert_eq!(engine.published(files), [""; 0], "{tag} {standard}");
         assert_eq!(engine.refused(), ["a.h"], "{tag} {standard}");
-        let control = wp463_ladders::report(&engine.summary).get("judged_control").unwrap();
-        assert_eq!(get_str(control, "forward_stop"), Some("nothing_to_propose"), "{tag}");
-        assert_eq!(get_u64(control, "judgments"), Some(1), "{tag} {standard}");
-        let first = get_str(control.get("control").unwrap(), "overlay").unwrap();
+        let first = engine.only_image();
         assert_eq!(engine.text(first, "a.h"), None, "{tag} {standard}");
         let text = engine.text(first, file).unwrap();
         assert!(text.contains(names), "{tag} {standard}: {text}");
@@ -245,14 +289,16 @@ fn refused(tag: &str, files: &Files, extra: &[&str], [file, names]: [&str; 2], o
     }
 }
 
-/// Every mode publishes these files.
-fn published(tag: &str, files: &Files, extra: &[&str], changed: &[&str]) {
+/// Every mode publishes these files, and `a` is the new text of `a.h`.
+fn published(tag: &str, files: &Files, extra: &[&str], changed: &[&str], a: Option<String>) {
     let gcc = gcc("the value of an image with a split opening");
     for standard in STANDARDS {
         for mode in [ENGINE, LADDERS, ORDINARY] {
             let run = run(tag, files, standard, &[mode, extra].concat(), gcc.as_ref());
             assert_eq!(run.stop(), "refusal_free", "{tag} {standard} {mode:?}");
             assert_eq!(run.published(files), changed, "{tag} {standard} {mode:?}");
+            let overlay = get_str(&run.summary, "overlay").unwrap();
+            assert_eq!(run.text(overlay, "a.h"), a, "{tag} {standard} {mode:?}");
         }
     }
 }
@@ -265,9 +311,13 @@ const ALL: [&str; 4] = ["a.h", "b.h", "c.h", "m.cpp"];
 /// befriends one that stays.
 #[test]
 fn an_opening_is_split_round_each_kind_of_stayer() {
-    published("split-declared", &used(&[FN, MASK].concat(), false), &[], &ALL);
-    published("split-special", &used(&[MASK, SPECIAL].concat(), false), &[], &ALL);
-    published("split-friend", &used(&[TIED, FN, MASK].concat(), false), &[], &ALL);
+    let a = |parts| split(false, parts);
+    let (declared, special) = ([FN, MASK].concat(), [MASK, SPECIAL].concat());
+    published("split-declared", &used(&declared, false), &[], &ALL, a(["", FN, MASK]));
+    published("split-special", &used(&special, false), &[], &ALL, a([MASK, SPECIALIZED, ""]));
+    let tied = [TIED, FN].concat();
+    let files = used(&[&tied, MASK].concat(), false);
+    published("split-friend", &files, &[], &ALL, a(["", &tied, MASK]));
 }
 
 /// The table before the opening makes Kiln refuse the cut
@@ -292,9 +342,15 @@ fn limit_a_stayer_written_by_a_macro_after_a_table_ends_the_search() {
 #[test]
 fn the_placement_assumptions_allow_the_cut_after_a_table() {
     let all = ["a.h", "b.h", "c.h", "kind.h", "m.cpp"];
-    published("assumed-declared", &used(&[FN, MASK].concat(), true), &[ASSUME], &all);
-    published("assumed-special", &used(&[MASK, SPECIAL].concat(), true), &[ASSUME], &all);
-    published("assumed-macro", &used(&[MASK, "WRAP(Fn, Ref)\n"].concat(), true), &[ASSUME], &all);
+    let a = |parts| split(true, parts);
+    let wrap = "WRAP(Fn, Ref)\n";
+    for (tag, body, a) in [
+        ("assumed-declared", [FN, MASK], a(["", FN, MASK])),
+        ("assumed-special", [MASK, SPECIAL], a([MASK, SPECIALIZED, ""])),
+        ("assumed-macro", [MASK, wrap], a([MASK, wrap, ""])),
+    ] {
+        published(tag, &used(&body.concat(), true), &[ASSUME], &all, a);
+    }
 }
 
 /// One directive in the opening writes a declaration that stays and one that
@@ -317,8 +373,9 @@ fn limit_a_class_that_only_a_friend_declaration_names_ends_the_search() {
     for (tag, extra) in [("friend-only", &[][..]), ("friend-only-assumed", &[ASSUME])] {
         refused(tag, &files, extra, NAMED, ("refusal_free", &[]));
     }
-    let declared = used(&["class Ghost;\n", &tied, FN, MASK].concat(), false);
-    published("friend-declared", &declared, &[], &ALL);
+    let stays = ["class Ghost;\n", &tied, FN].concat();
+    let declared = used(&[&stays, MASK].concat(), false);
+    published("friend-declared", &declared, &[], &ALL, split(false, ["", &stays, MASK]));
 }
 
 /// The opening of `m.cpp` holds no stayer and is renamed, while the class whose
@@ -334,8 +391,10 @@ fn limit_the_members_of_a_class_in_a_refused_opening_are_written_in_the_new_name
 
 /// A macro's argument names a class that stays: at namespace scope, where it
 /// needs a qualifier after the move, and in a member of a class derived from
-/// it, where it needs none. One text could serve both, `::legacy::Value`, and
-/// the readings are refused for being unequal. Written out, `get` moves.
+/// it, where it needs none. One text could serve both, `::legacy::Fn`, and the
+/// readings are refused for being unequal (`uses_disagree`). The first image
+/// then has the old argument in the new namespace, where nothing declares `Fn`.
+/// Written out, `get` moves.
 #[test]
 fn limit_a_macro_argument_read_in_two_scopes_ends_the_search() {
     let files = |get: &str| -> Files {
@@ -350,8 +409,13 @@ class User : public Fn {{\npublic:\n  Fn *get();\n}};\n{get}\n}}\n"
         vec![("a.h", a.into()), ("u.h", u), ("m.cpp", main.into())]
     };
     let written = files("inline Fn *User::get() { Fn *p = this; return p; }");
-    published("argument-written", &written, &[], &["m.cpp", "u.h"]);
+    published("argument-written", &written, &[], &["m.cpp", "u.h"], None);
     let files = files("GET(User, Fn)");
+    let old = &files[1].1;
+    let argument = old.find("Fn)").unwrap();
+    let first = old
+        .replace("namespace legacy", "namespace acme")
+        .replace("public Fn", "public ::legacy::Fn");
     let gcc = gcc("a program with a macro argument read in two scopes");
     for standard in STANDARDS {
         for (mode, stop) in
@@ -360,6 +424,16 @@ class User : public Fn {{\npublic:\n  Fn *get();\n}};\n{get}\n}}\n"
             let run = run("argument", &files, standard, mode, gcc.as_ref());
             assert_eq!(run.stop(), stop, "{standard} {mode:?}");
             assert_eq!(run.published(&files), [""; 0], "{standard} {mode:?}");
+            if mode == ENGINE {
+                let place = ("u.h", argument..argument + 2);
+                assert_eq!(run.places("uses_disagree"), [place], "{standard}");
+                let image = run.text(run.only_image(), "u.h");
+                assert_eq!(image.as_ref(), Some(&first), "{standard}");
+            } else if mode == ORDINARY {
+                let round = &wp463_ladders::rows(&run.summary, "rounds")[0];
+                let refused = round.get("sites_by_reason").unwrap();
+                assert_eq!(get_u64(refused, "uses_disagree"), Some(1), "{standard}");
+            }
         }
     }
 }
