@@ -98,8 +98,9 @@ Two forms are known, both tested
 
 With the outside unit in the run, the first form is a finding of that
 unit and the edit is refused. A unit in an owned directory that the run
-does not read stops `migrate run` (`closure_gap`), unless `--unobserved`
-names it. Such a unit is outside the run, and can change in the same way.
+does not read stops `migrate run` (`closure_gap`), unless it has no
+command in the compilation database and `--unobserved` names it. Such a
+unit is outside the run, and can change in the same way.
 
 ## 2. Declared changes
 
@@ -2775,10 +2776,16 @@ still covers every row but the literal's own, so the selections in
 that holder must agree between the two images. A compiler builtin that
 reads the literal through a pointer (`__builtin_object_size`,
 `__builtin_strlen`) leaves a string site. It is accepted although its
-value changes when the call is evaluated at run time or initializes a
-local `const` or a `constinit` variable. As an enumerator, a case label,
-an array bound or the value of a `constexpr` variable, the changed value
-is a finding (§4.4). What reads the literal's array itself (`sizeof`, a
+value changes when the call is evaluated at run time, or initializes a
+variable that is not a constant. A constant here is a `constexpr`
+variable, or a `static` or namespace-scope `const` variable of integral
+or enumeration type that is neither `volatile` nor `thread_local` and
+whose initializer is a constant expression (one that calls
+`__builtin_object_size` with type 0 or 2 on the literal is not). As an enumerator, a case
+label, an array bound or the value of a constant, the changed value is a
+finding, in a template for each instantiation. In a template that no
+unit of the run instantiates it can be accepted, and is not listed. What reads the
+literal's array itself (`sizeof`, a
 reference to the array, a template deducing `N`, an array initialised from
 it, a literal as a template argument) leaves no string site: the literal is then a
 `changed` row of a holder step 2r does not accept, and the attempt

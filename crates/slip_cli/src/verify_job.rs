@@ -399,7 +399,8 @@ fn compare_live(
     }
     // Step 3: the sums, and the namespaces of the C-linkage entities, which
     // no sum holds (§4.6): the group of one that differs is compared too.
-    let differ = homes_differ(pre.shard.c_homes.as_deref().unwrap_or_default(), &c_homes);
+    let differ =
+        homes_differ(pre.shard.c_homes.as_deref().unwrap_or_default(), &c_homes, &params.declared);
     let mut g = match at_sums(pre_digests, &post.digests) {
         AtSums::Equal if !differ.is_empty() => Vec::new(),
         AtSums::Equal if unmappable => return unverifiable_now(post, "unmappable_place"),

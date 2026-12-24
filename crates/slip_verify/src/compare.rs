@@ -15,7 +15,7 @@ use slip_model::declared::Declared;
 use slip_model::digests::{
     self, Alternate, Digests, Group, GroupClass, Unit, group_digest, tu_alt_digest, tu_digest,
 };
-use slip_model::keys::Key;
+use slip_model::keys::{Key, KeyKind, Parent, Rule};
 use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
     Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING,
@@ -183,14 +183,30 @@ fn group_id(g: &Group) -> (GroupClass, &[u8]) {
 /// namespaces declare than in the pre-image (§4.6, WP-622). `pre` is the map
 /// shard's section, `post` what the verify walk found, each ascending by key.
 /// An entity `pre` does not have is declared in the global namespace alone,
-/// or not at all: [`homes_changed`] tells the two apart. One that the
-/// declaration says nothing of (`told`) may have moved, if one namespace
-/// declares it before and one after.
-pub fn homes_differ<'t>(pre: &[CEntity], post: &'t [PlacedEntity]) -> Vec<&'t PlacedEntity> {
+/// or not at all: [`homes_changed`] tells the two apart. One that `declared`
+/// says nothing of may have moved, if one namespace declares it before and
+/// one after: there is no rule for a namespace, and none that gives the
+/// entity its key, and it is not kept.
+pub fn homes_differ<'t>(
+    pre: &[CEntity],
+    post: &'t [PlacedEntity],
+    declared: &Declared,
+) -> Vec<&'t PlacedEntity> {
+    let rules = declared.rules().rules();
+    let of_namespace = rules.iter().any(|r| r.kind == KeyKind::Namespace);
+    let produced = |r: &Rule| {
+        let (parent, name) = (r.to_parent, r.to_name.clone());
+        Key { parent, kind: r.kind, name, disc: r.disc }.id()
+    };
+    let told = |key: &Digest| {
+        of_namespace
+            || declared.kept().binary_search(key).is_ok()
+            || rules.iter().any(|r| r.to_parent == Parent::CLinkage && produced(r) == *key)
+    };
     let agrees = |entity: &&PlacedEntity| {
         let after = &entity.homes;
         let moved = |known: bool| {
-            !entity.told && known && matches!(&after[..], [h] if !h.stands_for.is_empty())
+            known && matches!(&after[..], [h] if !h.stands_for.is_empty()) && !told(&entity.key)
         };
         let Ok(i) = pre.binary_search_by_key(&entity.key, |e| e.key) else {
             return moved(true) || after.iter().all(|h| h.stands_for.contains(&None));
