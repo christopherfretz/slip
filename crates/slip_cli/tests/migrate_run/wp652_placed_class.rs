@@ -1,0 +1,362 @@
+//! WP-652 (`docs/wp/WP-652.md`): a class that an elaborated type specifier first declares,
+//! `struct Y *p`, has its digest at the place where it is written. The harmful twins, where
+//! the destination has a class of that name, are in `wp734_block_class.rs`.
+use super::built::with_linker;
+use super::wp630_kiln_pin::{ENGINE, LADDERS};
+use super::wp630_known_base::both_gcc;
+use super::*;
+
+const CXX: [&str; 3] = ["c++17", "c++20", "c++23"];
+const MODES: [(&str, &[&str]); 3] = [("engine", ENGINE), ("ladders", LADDERS), ("ordinary", &[])];
+
+/// What moves, in a file that names no such class. The program returns 4.
+const MOVES: &str = "namespace legacy { int f() { return 4; } int k() { return 0; } }\n\
+                     int main() { return legacy::f() + legacy::k(); }\n";
+
+/// One run: its patch, the report of verify, its summary, and the values of the program and of
+/// its image. A row has Clang's value and those of each GCC.
+struct Run {
+    patch: String,
+    report: Value,
+    summary: Value,
+    values: Vec<Vec<i32>>,
+}
+
+/// Migrates `files`. Those in `dep/` are read-only.
+fn migrated(tag: &str, standard: &str, options: &[&str], files: &[(&str, &str)]) -> Run {
+    let values = std::cell::RefCell::new(Vec::new());
+    let units: Vec<_> =
+        files.iter().map(|f| f.0).filter(|p| Path::new(p).extension().unwrap() == "cpp").collect();
+    let root = test_root(&format!("wp652-{tag}"));
+    let gcc = both_gcc();
+    let build = |src: &Path, own: &Path| {
+        let compilers = std::iter::once(oracle::oracle().link())
+            .chain(gcc.iter().map(with_linker))
+            .map(|mut compiler| {
+                let program = root.join("program");
+                compiler.args(["-w", &format!("-std={standard}"), "-I"]).arg(src);
+                compiler.args(units.iter().map(|unit| own.join(unit)));
+                let built = compiler.arg("-o").arg(&program).output().unwrap();
+                assert!(
+                    built.status.success(),
+                    "{tag}: {}",
+                    String::from_utf8_lossy(&built.stderr)
+                );
+                proc::program(program).status().unwrap().code().unwrap()
+            });
+        values.borrow_mut().push(compilers.collect());
+    };
+    let (patch, report, summary) = wp343_run_standard(
+        &root,
+        tag,
+        standard,
+        files,
+        &units,
+        false,
+        None,
+        options,
+        &|src, vfs| {
+            build(src, src);
+            if !vfs.exists() {
+                return;
+            }
+            // GCC has no overlay. It reads a copy of the files that the run changed, and finds
+            // the headers of the dependency in `src`.
+            let image = root.join("image");
+            fs::create_dir_all(&image).unwrap();
+            for (path, _) in files.iter().filter(|(path, _)| !path.starts_with("dep/")) {
+                fs::copy(src.join(path), image.join(path)).unwrap();
+            }
+            let overlay = json::parse(&fs::read(vfs).unwrap()).unwrap();
+            let roots = get_field(&overlay, "roots").and_then(Value::as_array).unwrap();
+            for entry in roots
+                .iter()
+                .flat_map(|dir| get_field(dir, "contents").and_then(Value::as_array).unwrap())
+            {
+                let contents = get_str(entry, "external-contents").unwrap();
+                fs::copy(contents, image.join(get_str(entry, "name").unwrap())).unwrap();
+            }
+            build(src, &image);
+        },
+    );
+    Run { patch, report, summary, values: values.into_inner() }
+}
+
+/// The run publishes, verify accepts the image, and each compiler gives `before` and `after`.
+fn publishes(tag: &str, run: &Run, [before, after]: [i32; 2]) {
+    assert_eq!(get_str(&run.summary, "stop_reason"), Some("refusal_free"), "{tag}");
+    assert!(run.patch.contains("+namespace acme"), "{tag}: {}", run.patch);
+    wp343_verified(tag, &run.report, &run.patch);
+    let row = |value| vec![value; run.values[0].len()];
+    assert_eq!(run.values, [row(before), row(after)], "{tag}");
+}
+
+/// One harmless line in code that no move touches cost the engine and the site ladders the
+/// whole run: the function around it had no digest, so its reader was refused. Now all three
+/// modes publish. `Y` stands at each kind of place. The engine runs at C++17, C++20 and
+/// C++23, and so does the first form in all modes. The rest runs at C++23.
+#[test]
+fn wp652_a_class_that_a_block_declares_elsewhere_does_not_stop_the_run() {
+    let elsewhere = |body: &str| format!("namespace other {{ int o() {{ {body} }} }}\n");
+    for (form, body) in [
+        ("declaration", "struct Y *p = nullptr; return p ? 1 : 0;"),
+        ("cast", "return (struct Y *)0 == 0;"),
+        ("condition", "if (struct Y *p = nullptr) return 1; return 0;"),
+        ("local-class", "struct L { struct Y *p; } l{}; return l.p ? 1 : 0;"),
+        ("lambda", "auto l = [](struct Y *p) { return p ? 1 : 0; }; return l(nullptr);"),
+        ("handler", "try { return 1; } catch (struct Y **) { return 0; }"),
+        ("block-function", "int g(struct Y *); return 0;"),
+    ] {
+        let source = elsewhere(body);
+        for (mode, options) in MODES {
+            for standard in CXX {
+                if standard != "c++23" && mode != "engine" && form != "declaration" {
+                    continue;
+                }
+                let tag = format!("elsewhere-{form}-{mode}-{standard}");
+                let run =
+                    migrated(&tag, standard, options, &[("a.cpp", MOVES), ("b.cpp", &source)]);
+                publishes(&tag, &run, [4, 4]);
+            }
+        }
+    }
+}
+
+/// The same line in an inline function or an unused function template of a read-only header,
+/// and in a function that moves.
+#[test]
+fn wp652_a_class_that_a_block_declares_in_a_header_or_a_mover_moves() {
+    let header =
+        "namespace other { inline int o() { struct Y *p = nullptr; return p ? 1 : 0; } }\n";
+    let template = header.replace("inline int o()", "template <class T> int o(T)");
+    let with_header = format!("#include \"dep/dep.h\"\n{MOVES}");
+    let mover = MOVES.replace("return 4;", "struct Y *p = nullptr; return p ? 1 : 4;");
+    for (form, source, dependency) in [
+        ("header", &with_header, header),
+        ("template", &with_header, &template),
+        ("mover", &mover, ""),
+    ] {
+        for (mode, options) in MODES {
+            for standard in CXX {
+                if standard != "c++23" && mode != "engine" {
+                    continue;
+                }
+                let tag = format!("{form}-{mode}-{standard}");
+                let files = [("a.cpp", source.as_str()), ("dep/dep.h", dependency)];
+                publishes(&tag, &migrated(&tag, standard, options, &files), [4, 4]);
+            }
+        }
+    }
+}
+
+/// LIMIT, to turn when the front end lists the classes of an instantiated body. `other::o` is
+/// instantiated here, so its definition uses a `Y` that no list has. It stays indeterminate,
+/// `undeclared_local`, the engine and the site ladders publish nothing, and the program is as
+/// it was. The template itself has a digest (the test before this one).
+#[test]
+fn wp652_limit_an_instantiated_template_of_a_header_stops_the_run() {
+    let header = "namespace other { template <class T> int o(T) { struct Y *p = nullptr; return p ? 1 : 0; } }\n";
+    let source =
+        format!("#include \"dep/dep.h\"\n{}", MOVES.replace("return 0;", "return other::o(1);"));
+    for standard in CXX {
+        for (mode, options, stop) in
+            [("engine", ENGINE, "rejected"), ("ladders", LADDERS, "reader_not_accepted")]
+        {
+            let tag = format!("instantiated-{mode}-{standard}");
+            let run =
+                migrated(&tag, standard, options, &[("a.cpp", &source), ("dep/dep.h", header)]);
+            assert_eq!(get_str(&run.summary, "stop_reason"), Some(stop), "{tag}");
+            assert_eq!(run.patch, "", "{tag}");
+            assert!(
+                run.values.iter().flatten().all(|value| *value == 4),
+                "{tag}: {:?}",
+                run.values
+            );
+            if mode == "engine" {
+                assert_eq!(
+                    refused_rows(&run.summary),
+                    [["DerivedIndeterminate", "resolved", "undeclared_local"]],
+                    "{tag}"
+                );
+            }
+        }
+    }
+}
+
+/// The kind, node and text of each row that the engine's last judgment refuses a reader for.
+fn refused_rows(summary: &Value) -> Vec<[&str; 3]> {
+    let ladders = get_field(rounds_of(summary).last().unwrap(), "site_ladders").unwrap();
+    let control = get_field(ladders, "judged_control").unwrap();
+    let unpublished = get_field(control, "unpublished").unwrap();
+    let readers = get_field(unpublished, "readers").and_then(Value::as_array).unwrap();
+    let mut rows: Vec<_> = readers
+        .iter()
+        .flat_map(|reader| get_field(reader, "rows").and_then(Value::as_array).unwrap())
+        .filter_map(|row| get_field(row, "evidence"))
+        .map(|evidence| {
+            let pre = get_field(evidence, "pre").unwrap();
+            [
+                get_str(evidence, "kind").unwrap(),
+                get_str(pre, "node").unwrap(),
+                get_str(pre, "what").unwrap(),
+            ]
+        })
+        .collect();
+    rows.sort_unstable();
+    rows.dedup();
+    rows
+}
+
+/// The instantiated body declares `E`, and nothing in its digest meets the class: the array's
+/// type holds only the bound. After the move the array names the destination's `E`. The
+/// definition is the same in both images, and the TEMPLATE has the row that refuses the image.
+/// Here both are pointers, so the value would be the same.
+#[test]
+fn wp652_a_class_that_an_instantiation_does_not_show_is_refused_on_its_template() {
+    let dependency = "namespace acme { struct E { char c[3]; }; }\n";
+    let source = "#include \"dep/dep.h\"\n\
+                  namespace legacy { template <class T> int o(T) { int a[sizeof(struct E *)] = {}; return a[0] + 4; } }\n\
+                  int main() { return legacy::o(1); }\n";
+    for standard in CXX {
+        let tag = format!("bound-{standard}");
+        let run = migrated(&tag, standard, ENGINE, &[("a.cpp", source), ("dep/dep.h", dependency)]);
+        assert_eq!(get_str(&run.summary, "stop_reason"), Some("rejected"), "{tag}");
+        assert_eq!(run.patch, "", "{tag}");
+        assert_eq!(refused_rows(&run.summary), [["Changed", "DeclStmt", ""]], "{tag}");
+    }
+}
+
+/// LIMIT (WP-720): a function that a block of a moving function declares. The class in its
+/// parameter no longer stops the fold (`unit_unknown`), and the run then ends where the same
+/// program with `int g(int)` ends: such a function is counted as a mover, and no write covers
+/// it.
+#[test]
+fn wp652_limit_a_block_function_of_a_mover_stops_at_the_count_of_movers() {
+    for parameter in ["struct Y *", "int"] {
+        let source = MOVES.replace("return 4;", &format!("int g({parameter}); return 4;"));
+        for standard in CXX {
+            for (mode, options) in MODES {
+                let (code, err) = stopped(
+                    &format!("block-function-{}-{mode}-{standard}", parameter.len()),
+                    standard,
+                    options,
+                    &source,
+                );
+                assert_eq!(code, 3, "{err}");
+                assert!(err.contains("reported movers, "), "{parameter} {mode} {standard}: {err}");
+            }
+        }
+    }
+}
+
+/// LIMIT (WP-720, WP-640): a class body outside its namespace declares a class of the namespace
+/// that no opening has. That is no question of the digest. The fold stops the run. Behind this
+/// stop stands a second one: the unit is in no `members` fact.
+#[test]
+fn wp652_limit_a_class_body_outside_its_namespace_stops_the_fold() {
+    let source = "namespace legacy { struct A { struct N; }; }\n\
+                  struct legacy::A::N { struct Y *p; int k; };\n\
+                  namespace legacy { inline int f() { A::N n{}; return n.p ? 1 : 4; } }\n\
+                  int main() { return legacy::f(); }\n";
+    for standard in CXX {
+        for (mode, options) in MODES {
+            let (code, err) =
+                stopped(&format!("outside-{mode}-{standard}"), standard, options, source);
+            assert_eq!(code, 1, "{mode} {standard}: {err}");
+            let said = "unit_unknown: unit legacy::Y under --from is declared in owned file";
+            assert!(err.contains(said), "{mode} {standard}: {err}");
+        }
+    }
+}
+
+/// The exit code and the errors of a run that ends before it has an image.
+fn stopped(tag: &str, standard: &str, options: &[&str], source: &str) -> (i32, String) {
+    let root = test_root(&format!("wp652-{tag}"));
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("a.cpp"), source).unwrap();
+    let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &["a.cpp"], standard);
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    let patch = root.join("final.patch");
+    for (flag, path) in [
+        ("--db", &cdb),
+        ("--owned", &src),
+        ("--store", &root.join("store")),
+        ("--patch", &patch),
+        ("--relative-to", &src),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    args.extend(os(options));
+    let (code, _, err) = run_slip_env(&args, Some("1"));
+    assert!(fs::read(&patch).unwrap_or_default().is_empty(), "{tag}: {err}");
+    (code, err)
+}
+
+/// KNOWN LIMIT, not a wanted result: "Stringised macro arguments read at run time"
+/// (`spec/verify.md` §8). `CHECK` passes the text of its argument to a function that reads it.
+/// The move writes `acme::` into the argument, so the text and the value change, 0 to 5, and to
+/// 10 with two such calls. A run may respell such an argument, and verify NAMES each function
+/// with a changed literal.
+///
+/// The control has no class of a block and always ended like this. In the other six the class
+/// had no digest, which hid the limit from the engine and the site ladders: they published
+/// nothing.
+#[test]
+fn wp652_limit_a_stringized_argument_read_at_run_time_beside_a_class_of_a_block() {
+    let dependency = "namespace legacy::detail {\ninline int fixed() { return 0; }\n}\n\
+                      using namespace legacy;\nusing namespace detail;\n";
+    let main = |body: &str| format!("int main() {{ {body} }}\n");
+    let call = "CHECK(detail::f(detail::S{}))";
+    let declared = format!("struct Q *p = nullptr; return {call} + (p != nullptr);");
+    let text = format!("inline int text() {{ {declared} }}\n");
+    for (form, functions, after) in [
+        ("control", main(&format!("return {call};")), 5),
+        ("function", main(&declared), 5),
+        ("header", "#include \"text.h\"\nint main() { return text(); }\n".to_owned(), 5),
+        (
+            "beside",
+            format!("int text() {{ {declared} }}\nint main() {{ return {call} + text(); }}\n"),
+            10,
+        ),
+        ("cast", main(&format!("return {call} + ((struct Q *)0 != 0);")), 5),
+        ("condition", main(&format!("if (struct Q *p = nullptr) return 9; return {call};")), 5),
+        ("parameter", main(&format!("void g(struct P *); return {call};")), 5),
+    ] {
+        let source = format!(
+            "#include \"dep/dep.h\"\n#define CHECK(e) check((e), #e)\n\
+             namespace legacy::detail {{\nstruct S {{}};\ninline int f(S) {{ return 0; }}\n}}\n\
+             inline int check(int v, const char *s) {{ return s[0] == 'd' ? v : v + 5; }}\n\
+             {functions}"
+        );
+        let names: &[&str] = match form {
+            "header" => &["text()"],
+            "beside" => &["main()", "text()"],
+            _ => &["main()"],
+        };
+        for (mode, options) in MODES {
+            for standard in CXX {
+                if standard != "c++23" && mode != "engine" {
+                    continue;
+                }
+                let tag = format!("string-{form}-{mode}-{standard}");
+                let files = [("a.cpp", &source[..]), ("text.h", &text), ("dep/dep.h", dependency)];
+                let run = migrated(&tag, standard, options, &files);
+                publishes(&tag, &run, [0, after]);
+                // The rule that accepts the literal is the one for a stringised argument.
+                let strings = get_field(&run.report, "strings").unwrap_or_else(|| panic!("{tag}"));
+                let listed = get_field(strings, "listed").and_then(Value::as_array).unwrap();
+                let mut listed: Vec<_> = listed
+                    .iter()
+                    .map(|entry| {
+                        (get_str(entry, "name").unwrap(), get_u64(entry, "count").unwrap())
+                    })
+                    .collect();
+                listed.sort_unstable();
+                let expected: Vec<_> = names.iter().map(|name| (*name, 1)).collect();
+                assert_eq!(listed, expected, "{tag}: {strings:?}");
+                assert_eq!(get_u64(strings, "changed"), Some(names.len() as u64), "{tag}");
+            }
+        }
+    }
+}
