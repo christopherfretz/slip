@@ -8,8 +8,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_digest::{Detail, Input, Options, ReadOnly};
-use slip_kiln::kiln::ast::DeclId;
-use slip_kiln::kiln::ast::written_refs::RefLookup;
 use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 use slip_model::keys::RuleTable;
 
@@ -840,18 +838,11 @@ fn assert_frontend_has_two_differing_readings_at_one_offset(
     header: &str,
     main: &str,
 ) {
-    #[derive(PartialEq, Eq, PartialOrd, Ord, Debug)]
-    struct Reading {
-        entity: Option<DeclId>,
-        found: Option<DeclId>,
-        def_set: Vec<DeclId>,
-        how: RefLookup,
-    }
     let files = [("twice.inc", header), ("m.cpp", main)];
     let snippet = Snippet { files: &files, main: "m.cpp", include: &[""], std: standard };
     let extra = Extra { args: &[], target: None, ..Default::default() };
     let (distinct_at_same_offset, errors) = parse_with_tables(&snippet, &extra, |p| {
-        let mut by_offset: BTreeMap<(usize, u32), Vec<(_, u32, Reading)>> = BTreeMap::new();
+        let mut by_offset: BTreeMap<(usize, u32), Vec<_>> = BTreeMap::new();
         for (id, row) in p.ast.written_refs.iter() {
             let loc = p.sm.expansion_loc(row.range.lo);
             let Some((fid, off)) = p.sm.offset_of(loc) else { continue };
@@ -867,7 +858,7 @@ fn assert_frontend_has_two_differing_readings_at_one_offset(
                 .found_at_definition(id)
                 .map(|fs| fs.decls.iter().map(|d| d.decl).collect::<Vec<_>>())
                 .unwrap_or_default();
-            let reading = Reading { entity: row.entity, found: row.found, def_set, how: row.how };
+            let reading = (row.entity, row.found, def_set, row.how);
             by_offset.entry((fid.index(), off)).or_default().push((loc, inc_off, reading));
         }
         let found = by_offset.into_iter().any(|(_, entries)| {
