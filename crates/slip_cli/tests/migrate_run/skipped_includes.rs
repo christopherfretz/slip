@@ -1343,8 +1343,10 @@ fn a_skipped_include_that_stops_nothing_leaves_the_readers_other_cause() {
             .unwrap();
         let [reader] = first else { panic!("{what}: {first:?}") };
         let rows = reader.get("rows").and_then(Value::as_array).unwrap().iter();
+        // Not verify alone: the gate refuses the reader for its changed rows.
         let mut rows: Vec<_> = rows
             .map(|row| {
+                assert_eq!(get_str(row, "reason"), Some("finding"), "{what}");
                 let row = row.get("evidence").unwrap();
                 let said = row.get("post").and_then(|p| get_str(p, "what")).unwrap();
                 let file = get_str(row, "file").unwrap().rsplit('/').next().unwrap();

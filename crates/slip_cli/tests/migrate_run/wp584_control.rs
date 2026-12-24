@@ -369,7 +369,10 @@ namespace legacy { namespace sys { int moved() { return 2; } } }
         let run = first_answer_of("c++23", &first, &then, parts, |rounds, mark| {
             run(rounds, &format!("{name}-{mark}"), &main)
         });
-        held_back(&run.summary, &run.patch, "/m.cpp", SPENT);
+        // Neither the missing plan nor a compiler error names a site.
+        let left = held_back(&run.summary, &run.patch, "/m.cpp", SPENT);
+        assert_eq!(left.iter().filter(|row| **row == ("map_failed", false)).count(), 1, "{left:?}");
+        assert!(left.contains(&("diagnostic", false)), "{name}: {left:?}");
         assert_eq!(steps(control_at(&run.summary, "budget")), ["accepted"], "{name}");
     }
     let Run { summary, patch, .. } = &run(20, "twin", "int g() { return legacy::sys::f(); }\n");

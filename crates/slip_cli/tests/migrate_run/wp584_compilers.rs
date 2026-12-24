@@ -16,7 +16,7 @@
 use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
-use super::wp636_stays::causes;
+use super::wp636_stays::{causes, first_rejection};
 use super::*;
 use std::process::Command;
 
@@ -119,6 +119,13 @@ fn disagree(tag: &str, main: &str, dep: &str, gcc: Option<&oracle::Subject>, by_
             let rows: Vec<_> = readers.iter().flat_map(|r| rows(r, "rows")).collect();
             let kind = |r| get_str(get_field(r, "evidence").unwrap(), "kind");
             assert!(!rows.is_empty(), "{at}");
+            // The generic lambda with the constraint is not recorded completely,
+            // and its recorded part differs.
+            let first = first_rejection(&summary);
+            let changed = |row: &String| row.starts_with("m.cpp: finding: Changed");
+            let open = |row: &String| row.starts_with("m.cpp: finding: DerivedIndeterminate");
+            assert!(first.iter().any(changed), "{at}: {first:?}");
+            assert!(first.iter().all(|row| changed(row) || open(row)), "{at}: {first:?}");
             // `f` stays for the finding, and the lambda is still undecided (WP-636).
             assert_eq!(causes(&root, &summary), ["finding: Changed: all of m.cpp: legacy::f()"]);
             assert!(rows.iter().all(|r| kind(r) == Some("DerivedIndeterminate")), "{rows:?}");

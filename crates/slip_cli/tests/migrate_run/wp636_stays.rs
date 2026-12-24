@@ -110,7 +110,7 @@ pub(super) fn rejection(unpublished: &Value) -> Vec<String> {
 }
 
 /// The rejection that the first stay of a run answers.
-fn first_rejection(summary: &Value) -> Vec<String> {
+pub(super) fn first_rejection(summary: &Value) -> Vec<String> {
     rejection(rows(control(summary), "stays")[0].get("unpublished").unwrap())
 }
 

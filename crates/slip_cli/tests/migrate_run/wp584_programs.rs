@@ -54,6 +54,7 @@ fn check(family: &str, cases: &[Case]) {
 
 fn ends(tag: &str, run: &Run, stop: &str, end: &End) {
     let c = report(&run.summary).get("judged_control").unwrap();
+    assert_eq!(get_u64(&run.summary, "pins_added"), Some(0), "{tag}");
     assert!(rows(&run.summary, "frozen_observers").is_empty(), "{tag}");
     let alone = !rows(c, "stopped_by_verify_alone").is_empty();
     if let Published = end {
