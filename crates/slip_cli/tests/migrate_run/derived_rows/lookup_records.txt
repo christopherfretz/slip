@@ -15,7 +15,7 @@ int a() { return llvm::sys::w_independent::spare(); }
 int a();
 int g() { return h(llvm::msys::w_independent::E{}) + a() - 3; }
 int main() { return g(); }
-//== satisfied_value_tmpl_same_20 c++20 7 7/held
+//== satisfied_value_tmpl_same_20 c++20 7 7/held/-
 //stay llvm::sys::satisfied_value_tmpl_same_20::keep
 //-- fwd.h
 namespace llvm::msys { namespace satisfied_value_tmpl_same_20 { struct E { }; } }
@@ -41,7 +41,7 @@ BOTH
 namespace llvm::sys { namespace satisfied_value_tmpl_same_23 { int probe(const msys::satisfied_value_tmpl_same_23::E&); template<class T> int h() { return C<T> ? 50 : 7; } int g() { return h<msys::satisfied_value_tmpl_same_23::E>(); } } }
 void llvm::sys::satisfied_value_tmpl_same_23::keep() { }
 int main() { return llvm::sys::satisfied_value_tmpl_same_23::g(); }
-//== satisfied_if_same_20 c++20 7 7/held
+//== satisfied_if_same_20 c++20 7 7/held/-
 //stay llvm::sys::satisfied_if_same_20::keep
 //-- fwd.h
 namespace llvm::msys { namespace satisfied_if_same_20 { struct E { }; } }
@@ -67,7 +67,7 @@ BOTH
 namespace llvm::sys { namespace satisfied_if_same_23 { int probe(const msys::satisfied_if_same_23::E&); template<class T> int h() { if constexpr (C<T>) return 50; else return 7; } int g() { return h<msys::satisfied_if_same_23::E>(); } } }
 void llvm::sys::satisfied_if_same_23::keep() { }
 int main() { return llvm::sys::satisfied_if_same_23::g(); }
-//== satisfied_variable_same_20 c++20 7 7/held
+//== satisfied_variable_same_20 c++20 7 7/held/-
 //stay llvm::sys::satisfied_variable_same_20::keep
 //-- fwd.h
 namespace llvm::msys { namespace satisfied_variable_same_20 { struct E { }; } }
@@ -93,7 +93,7 @@ BOTH
 namespace llvm::sys { namespace satisfied_variable_same_23 { int probe(const msys::satisfied_variable_same_23::E&); template<class T> constexpr int v = C<T> ? 50 : 7; int g() { return v<msys::satisfied_variable_same_23::E>; } } }
 void llvm::sys::satisfied_variable_same_23::keep() { }
 int main() { return llvm::sys::satisfied_variable_same_23::g(); }
-//== satisfied_nested_same_20 c++20 7 7/held
+//== satisfied_nested_same_20 c++20 7 7/held/-
 //stay llvm::sys::satisfied_nested_same_20::keep
 //-- fwd.h
 namespace llvm::msys { namespace satisfied_nested_same_20 { struct E { }; } }

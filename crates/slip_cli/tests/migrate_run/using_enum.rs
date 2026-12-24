@@ -258,9 +258,9 @@ fn rejected(summary: &Value) -> Vec<&Value> {
 }
 
 /// The lambda is in an alias template, so it has no row that says it changed
-/// (`local/closure-owner`, `operands/dependent-body`; a precise row is
-/// WP-611's). The part of the alias template that is recorded differs, and the
-/// publication gate rejects for that (WP-609): the image finds the
+/// (`local/closure-owner`, `operands/dependent-body`): it has no number, and so
+/// no unit (WP-643). The part of the alias template that is recorded differs,
+/// and the publication gate rejects for that (WP-609): the image finds the
 /// destination's enumeration, 50 for 7. The `using enum` has a row of its own
 /// besides (WP-602), `return int(E::a);` in its place has none. The programs
 /// return 7 with g++-14 and with clang++-19.
@@ -295,8 +295,11 @@ fn a_using_enum_in_a_lambda_of_an_alias_template_is_refused() {
 /// run holds it and its user, plans no edit, and the publication gate has
 /// nothing to reject. In a member function's parameter and in the return type
 /// of a plain function the image was published, 50 for 7, until the gate
-/// rejects it (WP-609); a precise row is WP-611's. Each program returns 7 with
-/// g++-14 and with clang++-19.
+/// rejects it (WP-609). In the return type the changed row is on the lambda's
+/// own unit (WP-611). In the parameter's type that unit is indeterminate, for
+/// the function's key needs the lambda's and the lambda's the function's
+/// (`key/cycle`, WP-643), and the recorded part differs. Each program returns 7
+/// with g++-14 and with clang++-19.
 #[test]
 fn a_lambda_in_a_free_functions_signature_is_refused_by_an_ordinary_run() {
     let dep = "namespace acme { enum class E { a = 50 }; }\n";

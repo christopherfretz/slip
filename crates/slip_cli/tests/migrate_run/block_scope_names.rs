@@ -2,7 +2,11 @@
 //! its function (`spec/digest-kinds.md` §2.4; WP-602): a run does not publish
 //! one that names another entity, and still publishes the right ones. The
 //! exceptions are the tests called `known_wrong_*` and `lost_move_*`.
+use slip_model::Shard;
+
+use super::derived_rows::rejecting;
 use super::wp329_retained_spelling::verify;
+use super::wp463_ladders::{report, rows};
 use super::*;
 
 #[path = "../common/block_scope_closures.rs"]
@@ -200,6 +204,34 @@ impl Ran {
                 assert_eq!(self.image(name), *text, "{tag} {name}");
             }
         }
+    }
+
+    /// The rows for which the judged engine publishes nothing: why, and the kind
+    /// of finding.
+    fn engine_rows(&self) -> Vec<(&str, &str)> {
+        let control = report(&self.summary).get("judged_control").unwrap();
+        let readers = rows(control.get("unpublished").unwrap(), "readers");
+        let row = |r| {
+            let kind = get_field(r, "evidence").and_then(|e| get_str(e, "kind"));
+            (get_str(r, "reason").unwrap(), kind.unwrap_or_default())
+        };
+        readers.iter().flat_map(|reader| rows(reader, "rows")).map(row).collect()
+    }
+
+    /// Of each reader that the run gave up, the first row that verify rejected
+    /// it for.
+    fn rejecting(&self) -> Vec<String> {
+        let store = Store::open(&self.root.join("store"), Access::Shared).unwrap();
+        let plan = Digest::from_hex(get_str(&self.summary, "plan").unwrap()).unwrap();
+        let frozen = self.summary.get("frozen_observers").unwrap().as_array().unwrap();
+        let row = |reader: &Value| {
+            let observer = Digest::from_hex(get_str(reader, "observer").unwrap()).unwrap();
+            (0..100u64).find_map(|n| {
+                let shard = store.read_shard(&plan, Phase::Verify, (1 << 63) + n, &observer);
+                rejecting(&Shard::from_bytes(&shard.unwrap()?).unwrap())
+            })
+        };
+        frozen.iter().filter_map(row).collect()
     }
 
     fn frozen(&self) -> Vec<&str> {
@@ -463,42 +495,66 @@ fn a_directive_that_rebinds_an_array_bound_is_not_published() {
     }
 }
 
-/// KNOWN WRONG RESULTS of site ladders and of verify, not wanted behaviour
-/// (`spec/verify.md` §8, WP-602; WP-611 is to cure them). `operator==` moves,
-/// the directive stays at the old namespace, which a member that stays or a
-/// dependency keeps, and the local class's explicitly defaulted comparison
-/// picks the template. `==` stands here for all of them
-/// (`known_wrong_a_directive_at_the_other_half_can_rebind_any_defaulted_comparison`
-/// in `verify_wrong_images`). The image returns 50 and verifies. Site ladders
-/// published it before WP-602 too.
+/// `operator==` moves, the directive stays at the old namespace, which a
+/// member that stays or a dependency keeps, and the local class's explicitly
+/// defaulted comparison would pick the template: the image would return 50.
+/// The unit of the comparison's body says so (WP-611), and nothing is
+/// published. `==` stands here for all of them
+/// (`a_directive_at_the_other_half_that_rebinds_any_defaulted_comparison_is_rejected`
+/// in `verify_wrong_images`).
 #[test]
-fn known_wrong_a_directive_left_at_the_old_namespace_rebinds_a_defaulted_comparison() {
-    let program = |include: &str, stayer: &str| {
-        format!(
+fn a_directive_left_at_the_old_namespace_does_not_rebind_a_defaulted_comparison() {
+    const PICKED: &str = "derived_changed g()::local(0)::operator==(const L &) const::<definition>";
+    // The program, and the image that would be wrong.
+    let programs = |include: &str, stayer: &str| {
+        let equal = "inline bool operator==(E, E) { return true; }";
+        [
+            format!("namespace sys {{ {equal} {stayer} }}"),
+            format!("namespace msys {{ {equal} }} namespace sys {{ {stayer} }}"),
+        ]
+        .map(|namespaces| format!(
             "{include}struct E {{ int v; }};\n\
              namespace fb {{ template<class T> bool operator==(const T&, const T&) {{ return false; }} }}\n\
-             namespace llvm {{ namespace sys {{ inline bool operator==(E, E) {{ return true; }} {stayer}}} }}\n\
+             namespace llvm {{ {namespaces} }}\n\
              int g() {{ using namespace fb; using namespace llvm::sys; \
              struct L {{ E e; bool operator==(const L&) const = default; }}; \
              return L{{}} == L{{}} ? 7 : 50; }}\n\
              int main() {{ return g(); }}\n"
-        )
+        ))
     };
-    let stays = program("", "int s() { return 4; } ");
-    let read = program("#include \"dep.h\"\n", "");
+    let stays = programs("", "int s() { return 4; }");
+    let read = programs("#include \"dep.h\"\n", "");
     let dep = "#pragma once\nnamespace llvm { namespace sys { struct Dep { }; } }\n";
-    let split = [("m.cpp", stays.as_str())];
-    let beside = [("dep.h", dep), ("m.cpp", read.as_str())];
-    for (tag, files, policy, movers) in [
-        ("split-eq", &split[..], Some("stay llvm::sys::s\n"), (1, 1)),
-        ("dependency-eq", &beside[..], None, (1, 0)),
-    ] {
+    let split = stays.each_ref().map(|text| [("dep.h", "#pragma once\n"), ("m.cpp", text)]);
+    let beside = read.each_ref().map(|text| [("dep.h", dep), ("m.cpp", text)]);
+    for (tag, [files, wrong], policy) in
+        [("split-eq", split, Some("stay llvm::sys::s\n")), ("dependency-eq", beside, None)]
+    {
+        let files = &files[..];
         for standard in ["c++20", "c++23"] {
-            run_in(standard, 7, tag, LL, files, policy, false).assert_unmoved(files, tag);
-            let ran = run_in(standard, 50, tag, LL, files, policy, true);
-            assert!(ran.published(), "{tag} {standard}");
-            assert_eq!(ran.movers(), movers, "{tag} {standard}");
-            assert_eq!(ran.verified(), 0, "{tag} {standard}");
+            for (mode, options) in [
+                ("ordinary", &[][..]),
+                ("ladders", &["--site-ladders", "--judge-rounds", "20"][..]),
+                ENGINE,
+            ] {
+                let ran = run_mode(standard, tag, LL, files, policy, (mode, options));
+                let tag = format!("{tag} {standard} {mode}");
+                assert_eq!(value(&ran.root, standard, files, false), 7, "{tag}");
+                ran.assert_unmoved(files, &tag);
+                match mode {
+                    "ladders" => assert_eq!(ran.rejecting(), [PICKED], "{tag}"),
+                    "engine" => {
+                        assert_eq!(ran.stop(), "rejected", "{tag}");
+                        assert!(
+                            ran.engine_rows().contains(&("finding", "DerivedChanged")),
+                            "{tag}"
+                        );
+                    }
+                    _ => assert_eq!(ran.stop(), "refusal_free", "{tag}"),
+                }
+                fs::write(place(&ran.root, "m.cpp"), wrong[1].1).unwrap();
+                assert_eq!(value(&ran.root, standard, files, false), 50, "{tag}: the wrong image");
+            }
         }
     }
 }

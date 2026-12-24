@@ -5,7 +5,7 @@ lambda means another entity, so the only row is `derived_changed` on the
 `<operands>` unit of the entity that has the lambda. The image returns 50 for 7
 in the `_other_` twins. In each `_same_` twin the header has another name in
 place of `k`, and the program moves.
-//== decl_other_20 c++20 7 - derived_changed L::<operands>
+//== decl_other_20 c++20 7 - derived_changed L::local(0)
 //-- ../dep.h
 namespace llvm::msys { namespace decl_other_20 { template <class T> inline int k(T, char) { return 50; } } }
 //-- m.cpp
@@ -14,7 +14,7 @@ namespace llvm::sys { namespace decl_other_20 { struct Arg {}; inline int k(Arg,
 using L = decltype([] { return k(llvm::sys::decl_other_20::Arg{}, 'a'); });
 int g() { return L{}(); }
 int main() { return g(); }
-//== decl_other_23 c++23 7 - derived_changed L::<operands>
+//== decl_other_23 c++23 7 - derived_changed L::local(0)
 //-- ../dep.h
 namespace llvm::msys { namespace decl_other_23 { template <class T> inline int k(T, char) { return 50; } } }
 //-- m.cpp
@@ -41,7 +41,7 @@ namespace llvm::sys { namespace decl_same_23 { struct Arg {}; inline int k(Arg, 
 using L = decltype([] { return k(llvm::sys::decl_same_23::Arg{}, 'a'); });
 int g() { return L{}(); }
 int main() { return g(); }
-//== member_other_20 c++20 7 - derived_changed S::m::<operands>
+//== member_other_20 c++20 7 - derived_changed S::m::local(0)
 //-- ../dep.h
 namespace llvm::msys { namespace member_other_20 { template <class T> inline int k(T, char) { return 50; } } }
 //-- m.cpp
@@ -50,7 +50,7 @@ namespace llvm::sys { namespace member_other_20 { struct Arg {}; inline int k(Ar
 struct S { decltype([] { return k(llvm::sys::member_other_20::Arg{}, 'a'); }) m; };
 int g() { return S{}.m(); }
 int main() { return g(); }
-//== member_other_23 c++23 7 - derived_changed S::m::<operands>
+//== member_other_23 c++23 7 - derived_changed S::m::local(0)
 //-- ../dep.h
 namespace llvm::msys { namespace member_other_23 { template <class T> inline int k(T, char) { return 50; } } }
 //-- m.cpp

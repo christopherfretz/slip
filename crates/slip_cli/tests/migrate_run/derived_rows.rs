@@ -348,7 +348,7 @@ impl Run {
 }
 
 /// The first row of a verdict that says that something changed.
-fn rejecting(shard: &Shard) -> Option<String> {
+pub(super) fn rejecting(shard: &Shard) -> Option<String> {
     let verdict = shard.verdict.as_ref()?;
     assert_eq!(verdict.findings.len() as u64, verdict.total, "the shard has not every row");
     let first = |wanted: fn(FindingKind) -> bool| {
@@ -405,6 +405,18 @@ fn at_one_standard<'a>(programs: &[Program<'a>]) -> Vec<Program<'a>> {
 /// result.
 fn check(tag: &str, fixture: &str, right: impl Fn(&Program<'_>) -> bool) {
     let programs = programs(fixture);
+    check_with(tag, &programs, &at_one_standard(&programs), right);
+}
+
+/// As [`check`], of the programs that are `wanted` and the controls.
+fn check_some(
+    tag: &str,
+    fixture: &str,
+    wanted: impl Fn(&Program<'_>) -> bool,
+    right: impl Fn(&Program<'_>) -> bool,
+) {
+    let mut programs = programs(fixture);
+    programs.retain(|p| p.name.starts_with("control_") || wanted(p));
     check_with(tag, &programs, &at_one_standard(&programs), right);
 }
 
@@ -486,18 +498,22 @@ fn check_with(
     assert!(wrong.is_empty(), "{tag}: {} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
 
-/// The causes of the `indeterminate` rows that verify gives a program of one
-/// file when nothing in it changes.
+/// The causes of the `indeterminate` rows that verify gives a program when
+/// nothing in it changes. It has one `.cpp` file.
 fn causes(root: &Path, program: &Program<'_>) -> Vec<String> {
     let root = root.join(format!("cause-{}", program.name));
-    let [(file, text)] = &program.files[..] else { panic!("{}: several files", program.name) };
     let (pre, post) = (root.join("pre"), root.join("post"));
-    for tree in [&pre, &post] {
+    let src = pre.join("src");
+    for tree in [&src, &post.join("src")] {
         fs::create_dir_all(tree).unwrap();
-        fs::write(tree.join(file), text).unwrap();
+        for (file, text) in &program.files {
+            fs::write(tree.join(file), text).unwrap();
+        }
     }
-    let db =
-        write_cdb_standard(&pre, oracle::oracle().as_command_word(), &[file], program.standard);
+    let main: Vec<_> =
+        program.files.iter().map(|(file, _)| file.as_str()).filter(|f| is_source(f)).collect();
+    assert_eq!(main.len(), 1, "{}: {main:?}", program.name);
+    let db = write_cdb_standard(&src, oracle::oracle().as_command_word(), &main, program.standard);
     let slip = |command: &[&str], paths: &[(&str, &Path)]| {
         let mut args = os(command);
         args.extend(paths.iter().flat_map(|(flag, path)| [flag.into(), path.into()]));
@@ -505,7 +521,7 @@ fn causes(root: &Path, program: &Program<'_>) -> Vec<String> {
     };
     let store = root.join("store");
     let (code, out, err) =
-        slip(&["parse", "-j", "1"], &[("--db", &db), ("--owned", &pre), ("--store", &store)]);
+        slip(&["parse", "-j", "1"], &[("--db", &db), ("--owned", &src), ("--store", &store)]);
     assert_eq!(code, 0, "{}: {out}\n{err}", program.name);
     let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).expect("a plan");
     let report = root.join("report.json");
@@ -514,6 +530,8 @@ fn causes(root: &Path, program: &Program<'_>) -> Vec<String> {
         &[("--root", &pre), ("--post", &post), ("--store", &store), ("--report", &report)],
     );
     let report = json::parse(&fs::read(report).unwrap()).unwrap();
+    let observers = get_field(&report, "observers").unwrap();
+    assert_eq!(get_u64(observers, "unverifiable"), Some(0), "{}", program.name);
     let groups = get_field(get_field(&report, "findings").unwrap(), "groups").unwrap();
     let Value::Array(groups) = groups else { panic!("the groups are a list") };
     let mut causes: Vec<_> = groups
@@ -552,6 +570,18 @@ fn passed(p: &Program<'_>) -> bool {
 /// What is published of the program does something else: a known wrong image.
 fn changed(p: &Program<'_>) -> bool {
     p.after.iter().all(|after| matches!(after, After::Published(exit) if *exit != p.before))
+}
+
+/// As [`changed`], and the site ladders and the engine hold it, where verify
+/// does not accept it.
+fn changed_without_ladders(p: &Program<'_>) -> bool {
+    matches!(p.after, [After::Published(exit), After::Held, After::Held] if exit != p.before)
+}
+
+/// The gate does not reject the program, but verify does not accept it, so the
+/// site ladders and the engine hold it.
+fn held(p: &Program<'_>) -> bool {
+    p.after == [After::Published(p.before), After::Held, After::Held]
 }
 
 /// Some of the program stays, and nothing of it means anything else.
@@ -614,6 +644,175 @@ fn an_attempt_whose_holder_has_no_unit_rejects() {
     });
 }
 
+/// The row is on the unit WP-611 gives such a body (`spec/digest.md` §2.2).
+/// Without that unit the change is in an operand unit, or in no row.
+#[test]
+fn a_body_of_a_local_type_rejects() {
+    check("local-bodies", include_str!("derived_rows/local_bodies.txt"), kept);
+}
+
+#[test]
+fn a_body_of_a_local_type_that_keeps_its_meaning_moves() {
+    check("local-right", include_str!("derived_rows/local_bodies_right.txt"), moved);
+}
+
+/// The same in a function template.
+#[test]
+fn a_body_of_a_local_type_in_a_template_rejects() {
+    let fixture = include_str!("derived_rows/local_bodies_in_templates.txt");
+    check(
+        "local-templates",
+        fixture,
+        |p| {
+            if p.name.contains("_same_") { moved(p) } else { kept(p) }
+        },
+    );
+}
+
+/// The programs `form` of `front_end_errors.txt`: the compiler builds them, the
+/// front end reports `error`, and nothing is published.
+fn front_end_error(form: &str, error: &str) {
+    let programs = programs(include_str!("derived_rows/front_end_errors.txt"));
+    let programs: Vec<_> = programs
+        .iter()
+        .filter(|p| p.name.rsplit_once('_').is_some_and(|(name, _)| name == form))
+        .collect();
+    assert_eq!(programs.len(), 2, "C++20 and C++23");
+    for p in programs {
+        let root = test_root(&format!("wp611-front-end-{}", p.name));
+        let src = root.join("src");
+        fs::create_dir(&src).unwrap();
+        let (file, text) = &p.files[0];
+        fs::write(src.join(file), text).unwrap();
+        assert_eq!(exit(&root, p, None), p.before, "{}", p.name);
+        let db = write_cdb_standard(&src, oracle::oracle().as_command_word(), &[file], p.standard);
+        let patch = root.join("patch");
+        let mut args = os(&["migrate", "run", "--from", "llvm::sys", "--to", "llvm::msys"]);
+        for (flag, path) in [
+            ("--db", &db),
+            ("--owned", &src),
+            ("--store", &root.join("store")),
+            ("--patch", &patch),
+            ("--declared", &root.join("declared")),
+            ("--summary", &root.join("summary.json")),
+        ] {
+            args.extend([flag.into(), path.into()]);
+        }
+        let (code, out, err) = run_slip_env(&args, Some("1"));
+        assert_eq!(code, 1, "{}: {out}\n{err}", p.name);
+        assert!(err.contains(error), "{}: {err}", p.name);
+        let text = fs::read_to_string(&patch).unwrap_or_default();
+        assert!(text.is_empty(), "{}: {text}", p.name);
+    }
+}
+
+#[test]
+fn known_front_end_error_of_a_lambda_in_the_signature_of_a_member_template() {
+    front_end_error("member_lambda", "no viable overloaded operator[]");
+}
+
+#[test]
+fn known_front_end_error_of_a_defaulted_unequal() {
+    front_end_error(
+        "unequal_of_a_base",
+        "cannot be compared because its 'operator!=' is implicitly deleted",
+    );
+}
+
+const LAMBDA_DIRECTIVES: &str = include_str!("derived_rows/lambda_directives.txt");
+const DEFAULTED_IN_TYPES: &str = include_str!("derived_rows/defaulted_in_types.txt");
+
+/// The lambda finds the destination by a directive or a using-declaration.
+#[test]
+fn a_directive_in_a_lambda_in_a_type_rejects() {
+    check_some("directives", LAMBDA_DIRECTIVES, |p| !is_same(p), kept);
+}
+
+fn is_same(p: &Program<'_>) -> bool {
+    p.name.contains("_same_")
+}
+
+/// RIGHT PROGRAMS LOST. A dependency opens the destination already, so the
+/// directive names another namespace after the move (`changed
+/// <...>::<using_directive 0>`), though the program means the same. The loss
+/// is WP-602's, and WP-613 is to cure it. A using-declaration's twin moves.
+#[test]
+fn known_lost_right_programs_with_a_directive_into_an_opened_namespace() {
+    let of_a_directive =
+        |p: &Program<'_>| kept(p) && p.why.iter().all(|why| why.ends_with("::<using_directive 0>"));
+    let declares = |p: &Program<'_>| p.name.starts_with("open_declaration_");
+    check_some("lost-directives", LAMBDA_DIRECTIVES, is_same, |p| {
+        if declares(p) { moved(p) } else { of_a_directive(p) }
+    });
+    check_some("lost-defaulted", DEFAULTED_IN_TYPES, is_same, of_a_directive);
+}
+
+/// The array bound beside the directive is a constant in one image only, so the
+/// lambda's own row is incomplete and rejects nothing. The row of what the
+/// directive names does.
+#[test]
+fn a_directive_beside_an_array_bound_in_a_lambda_in_a_type_rejects() {
+    let fixture = include_str!("derived_rows/directives_beside_bounds.txt");
+    check("bounds", fixture, |p| {
+        let unpublished = |after: &After| matches!(after, After::Kept | After::Held);
+        if p.name.contains("_same_") {
+            return passed(p);
+        }
+        p.after[0] == After::Kept && p.after.iter().all(unpublished)
+    });
+}
+
+/// `digest/body-unheld` alone does not reject (`spec/digest.md` §2.2). The body
+/// of a failed attempt is in no unit; other rows stop what it changes.
+#[test]
+fn a_lambda_that_decides_whether_a_substitution_fails_rejects() {
+    let twins = |p: &Program<'_>| if p.name.contains("_same_") { passed(p) } else { kept(p) };
+    check("failed", include_str!("derived_rows/failed_substitutions.txt"), twins);
+    let fixture = include_str!("derived_rows/failed_substitutions_unnamed.txt");
+    check("failed-unnamed", fixture, twins);
+    let fixture = include_str!("derived_rows/failed_substitutions_in_templates.txt");
+    check("failed-templates", fixture, twins);
+}
+
+/// The digest goes over declarations and expressions, not over extents.
+#[test]
+fn an_expression_without_an_extent_in_a_signature_rejects() {
+    let fixture = include_str!("derived_rows/signature_extents.txt");
+    check("extents", fixture, |p| if p.name.contains("_same_") { passed(p) } else { kept(p) });
+}
+
+/// What such a lambda declares: a comparison that is defaulted. The directive's
+/// row comes first; `verify_wrong_images` has the row of the comparison's body.
+#[test]
+fn a_defaulted_comparison_in_a_lambda_in_a_type_rejects() {
+    check_some("defaulted", DEFAULTED_IN_TYPES, |p| !is_same(p), kept);
+}
+
+/// The programs `_same_` of a fixture move, and nothing of them is
+/// incomplete; the others stay.
+fn check_complete(tag: &str, fixture: &str) {
+    let same = |p: &Program<'_>| p.name.contains("_same_");
+    check(tag, fixture, |p| if same(p) { moved(p) } else { kept(p) });
+    let root = test_root(&format!("wp609-{tag}-causes"));
+    for p in programs(fixture).iter().filter(|p| same(p)) {
+        assert_eq!(causes(&root, p), Vec::<String>::new(), "{}", p.name);
+    }
+}
+
+/// The constructor call that Kiln adds to an instantiated variable: the class
+/// says what it does, and the call makes no unit incomplete.
+#[test]
+fn an_initialiser_added_on_use_is_compared_in_its_class() {
+    check_complete("added", include_str!("derived_rows/added_initialisers.txt"));
+}
+
+/// What is left of a defaulted comparison that only an unevaluated operand
+/// uses makes no unit incomplete either.
+#[test]
+fn a_dropped_body_of_a_comparison_makes_nothing_incomplete() {
+    check_complete("dropped", include_str!("derived_rows/dropped_comparisons.txt"));
+}
+
 /// Published wrong by the site ladders only, before WP-609.
 #[test]
 fn programs_of_the_standard_library_keep_their_meaning_and_move() {
@@ -649,6 +848,24 @@ fn an_order_unit_that_is_not_complete_does_not_reject() {
     }
 }
 
+/// Known lost (WP-681): the `_same_` programs would mean the same after the
+/// move, and one such header holds every file that includes it. The variable is
+/// in no unit, for nothing the front end records says that the operand of a
+/// `decltype` or `typeof` that declares it is not evaluated. When the front end
+/// does, the `_same_` programs move and their causes go; the others stay
+/// refused.
+#[test]
+fn known_lost_statement_expressions_in_types() {
+    let fixture = include_str!("derived_rows/statement_expressions.txt");
+    let same = |p: &Program<'_>| p.name.contains("_same_");
+    check("statement", fixture, |p| if same(p) { held(p) } else { kept(p) });
+    let root = test_root("wp611-statement-causes");
+    for p in programs(fixture).iter().filter(|p| same(p) || p.name.starts_with("control_")) {
+        assert_eq!(p.causes.is_empty(), !same(p), "{}", p.name);
+        assert_eq!(causes(&root, p), p.causes, "{}", p.name);
+    }
+}
+
 /// The value is equal by chance, and the image is refused all the same.
 #[test]
 fn a_call_that_resolves_to_another_function_rejects() {
@@ -670,16 +887,35 @@ fn a_template_outside_that_finds_more_is_refused() {
     check("outside", include_str!("derived_rows/outside_same_name.txt"), kept);
 }
 
-/// Images that no row stops, in any of the three modes: 16 programs, each at
-/// its own standard with the engine too. WP-611 is to stop the bodies of local
-/// classes; the strings are a stated limit of verify.
+/// The row of the lambda's directive rejects, which names a namespace that a
+/// dependency has opened (WP-602), or the recorded part of the type that holds
+/// the lambda, where the directive is outside it.
+#[test]
+fn a_directive_beside_a_defaulted_comparison_in_a_template_rejects() {
+    check("comparisons", include_str!("derived_rows/comparisons_in_templates.txt"), kept);
+}
+
+/// Images that no row stops: the ten strings, in any of the three modes and at
+/// their own standard with the engine too, are a stated limit of verify; the
+/// default argument of a second declaration with C linkage is in no unit
+/// (ordinary mode only, no owner).
 #[test]
 fn known_wrong_publications() {
-    let local = programs(include_str!("derived_rows/wrong_local_bodies.txt"));
     let strings = programs(include_str!("derived_rows/documented_strings.txt"));
-    assert_eq!((local.len(), strings.len()), (6, 10));
-    check_with("wrong-wp611", &local, &local, changed);
+    assert_eq!(strings.len(), 10);
     check_with("documented", &strings, &strings, changed);
+    let fixture = programs(include_str!("derived_rows/c_linkage_defaults.txt"));
+    check_with("c-linkage", &fixture, &fixture, changed_without_ladders);
+}
+
+/// The defaulted comparison of a class template would take another operator, and
+/// the row of its body rejects. Site ladders and the engine run these at their
+/// own standard too.
+#[test]
+fn a_defaulted_comparison_of_a_class_template_rejects() {
+    let text = include_str!("derived_rows/comparisons_in_class_templates.txt");
+    let fixture = programs(text);
+    check_with("class-template", &fixture, &fixture, kept);
 }
 
 /// Argument-dependent lookup alone finds the other function, so that no row but

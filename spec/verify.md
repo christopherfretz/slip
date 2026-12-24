@@ -2144,6 +2144,28 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    its multiplicity. No exemption applies to a derived key, so `changed`
    on a key does not prevent `derived_changed`, and `removed` or
    `created` does not prevent `derived_only_pre` or `derived_only_post`.
+
+   **A body without a unit of its own** (WP-611). Every body the front end
+   holds, written, defaulted, implicit or instantiated, is compared in
+   at least one unit (`digest.md` §2.2 "Every body is in at least one unit", which
+   names the four shapes that are compared more than once): its
+   entity's, or that unit's `definition` or `default_argument`; and where
+   the entity has no unit, the nearest one around it. So a written member
+   of a local class or closure is compared in the unit of the function,
+   variable or template that holds the class, and a changed selection in it
+   is a `changed` (or, in an instantiation, `derived_changed`) finding
+   there. A member of a local class that the front end supplies, implicitly
+   or by `= default` on its first declaration, has a derived unit under the
+   class; the finding is `derived_changed` on its `definition`, for example
+   `g()::local(0)::L()::<definition>` when a defaulted constructor selects
+   another constructor of a member. A lambda in a written type or a
+   template argument is a derived unit under its user too, and the finding
+   is `derived_changed` on the closure, `g()::local(0)`, or on the member the
+   front end supplies in it. The user's `<operands>` row beside it, when there
+   is one, is a finding of its own. A body
+   in no unit makes `<order>`
+   indeterminate (`digest/body-unheld`), and the reader is not verified.
+   That cause alone does not reject at the publication gate (`migrate.md` §8).
    The mark is read on derived units only: a declared unit that carries
    it (the walk marks declared and derived units alike) changes nothing
    in steps 1, 2 and 4.
@@ -5417,17 +5439,17 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   (`a_block_scope_directive_may_name_either_half_of_a_split_namespace`,
   `a_use_of_an_alias_left_at_a_split_namespace_is_compared`.)
 
-  **Known wrong result.** The operator that a local class's explicitly
-  defaulted comparison picks is in no finding. If it is found through the
+  The operator that a local class's explicitly defaulted comparison picks is
+  such a reference, though no text names it. If it is found through the
   directive and the directive names the other of the two, the comparison can
-  pick another operator, and an image with other behaviour is `verified`.
-  This holds for each comparison, `==`, `!=`, `<` and the others, and `<=>`,
-  also one synthesised from `==` and `<`. The ordinary mode and site ladders
-  both publish such images. WP-611 is to cure this.
-  (`known_wrong_a_directive_at_the_other_half_can_rebind_a_defaulted_comparison`,
-  `known_wrong_a_directive_at_the_other_half_can_rebind_any_defaulted_comparison`,
-  `known_wrong_a_directive_that_leaves_what_leads_to_an_operator_has_no_finding`,
-  `known_wrong_a_directive_left_at_the_old_namespace_rebinds_a_defaulted_comparison`.)
+  pick another operator. The unit of the comparison's body is then
+  `derived_changed` (WP-611, `digest.md` §2.2), and no run publishes the
+  image. This holds for each comparison, `==`, `!=`, `<` and the others, and
+  `<=>`, also one synthesised from `==` and `<`.
+  (`a_directive_at_the_other_half_that_rebinds_a_defaulted_comparison_is_rejected`,
+  `a_directive_at_the_other_half_that_rebinds_any_defaulted_comparison_is_rejected`,
+  `a_directive_that_leaves_what_leads_to_an_operator_is_rejected`,
+  `a_directive_left_at_the_old_namespace_does_not_rebind_a_defaulted_comparison`.)
 
 - **A block-scope directive into a namespace that a dependency also opens**
   (WP-602). A lost move, never a wrong result. A read-only header that opens
@@ -5446,8 +5468,11 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   have moved. When it is defined in a header, that is every command that
   includes the header and the dependency's. A run whose loop has no such
   fallback, as the judged search has none, publishes nothing at all because
-  of one such function. WP-613 is to cure this.
+  of one such function. WP-613 is to cure this. A directive in a lambda in a
+  type costs its user the same way.
   (`lost_move_*` in `migrate_run/block_scope_names.rs`,
+  `known_lost_right_programs_with_a_directive_into_an_opened_namespace`,
+  `wp611_known_loss_a_directive_into_a_namespace_that_a_dependency_opens`,
   `rules/views/b1-block-scope`.)
 
 - **A function that is indeterminate for another reason** (WP-602), such as
@@ -5521,9 +5546,10 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
 
   A member using-declaration of a local class is compared by its shadow units.
   In a lambda the shadows are no units, and nothing else holds what the
-  declaration names. An image where it names another base is `verified`, and a
-  defaulted comparison that uses it can give another value.
-  (`known_wrong_a_member_using_declaration_in_a_lambda_may_name_another_base`.)
+  declaration names. An image where it names another base is `verified` while
+  nothing uses the declaration, and does the same. A defaulted comparison that
+  uses it has a unit for its body, which is `derived_changed` (WP-611).
+  (`a_member_using_declaration_in_a_lambda_that_changes_a_defaulted_comparison_is_rejected`.)
 
 - **A lambda in the dependent qualifier of a block-scope using-declaration**
   (WP-602), such as `using sys::V<T, [] { return 1; }()>::m;`. A loss. The

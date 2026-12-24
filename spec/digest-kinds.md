@@ -7423,7 +7423,7 @@ The numbers are Slip's own and are never reused.
 | 5 | `dtor_delete` | a virtual destructor | `ref`: `ColdDeclData` `dtor_delete`; then `child?`: `dtor_delete_this` |
 | 6 | `inherited_constructor` | an inheriting constructor | `ref`: `inheriting_ctor`; then `ref`: `inherited_ctor` |
 | 7 | `default_immediates` | a function, a field or a `default_argument` unit | `count`, then `value` for each (§11.4) |
-| 8 | `definition` | an entity of the definition class, or one whose definition an instantiation added outside its class (§11.9) | the rows §11.9 lists, in its order |
+| 8 | `definition` | an entity of the definition class, one whose definition an instantiation added outside its class, or a variable whose own unit leaves its out-of-line definition out (§11.9) | the rows §11.9 lists, in its order |
 
 A resolved unit `default_immediates` has a discriminator: the index of
 the parameter as `uv`, absent for a field. A discriminator is encoded as
@@ -7812,7 +7812,7 @@ in the resolved unit `definition` (§11.1):
 |---|---|
 | every entity with a `SpecInfo` | `SpecInfo` `from`, `from_args` |
 | a function | its parameters (`FunctionData` `params`), as the own unit writes them, so that the body's local entities are numbered in this stream; `FunctionData` `body`; `ColdDeclData` `ctor_inits`; one flag word: `FnSpec` `0-implicit-inline` (clear if any declaration is `inline`), `0-has-contracts`, `0-is-coroutine`, `0-escalated`; `ColdDeclData` `contracts` of the defining declaration (a count, then each as `child`); the attributes of kinds `WEAK` and `PRAGMA_CLANG_SECTION` on the declarations made by instantiation: per declaration, first to last in chain order, a list of its nodes of those kinds in stored order, not inherited; the non-empty lists, preceded by their count, each a count then its nodes as the own unit writes them (§10.1); and, when the pattern's declared return type holds a placeholder, `DeclNode` `ty-type` and one flag word: `FnSpec` `0-return-deduced` |
-| a variable | `VarData` `init` and `VarSpec` `0-init-style` when the pattern has an initialiser, else absent and `C` (see below); one flag word: `0-inline`, `0-inline-implied`; and, when the pattern's declared type holds a placeholder or the own unit's type (of the earliest written declaration) is an array of unknown bound, `DeclNode` `ty-type` of the defining declaration |
+| a variable | `VarData` `init` and `VarSpec` `0-init-style` when the declaration that holds them is no instantiation or the pattern has an initialiser, else absent and `C` (see below); one flag word: `0-inline`, `0-inline-implied`; and, when the pattern's declared type holds a placeholder or the own unit's type (of the earliest written declaration) is an array of unknown bound, `DeclNode` `ty-type` of the defining declaration |
 | a class | `RecordData` `members-fields`, `members-virtual`, `members-other`, `bases`, `members-virtual-overrides` (§5.5, WP-207), `defn`; `ColdDeclData` `friends`, `record_pack`; every attribute on the declarations made by instantiation, as for a function, then their annotations (`AnnotArena` `of_decl`) |
 | an enumeration | `EnumData` `members`, `int_type`, `promotion_type`; one flag word: `flags-fixed`, `flags-complete` |
 
@@ -7851,7 +7851,21 @@ holds the definition at the end of the translation unit.
   `Sema::is_var_definition`), else the one that holds an initialiser (an
   in-class `static const int x = 1;` of an instantiation, whose
   initialiser Kiln substitutes on use, `subst_static_member_init`).
-  When the pattern has no initialiser, the variable is default-initialised
+  A declaration in source can be in the class with no pattern to ask, for what is
+  around it is an instantiation: a member of a partial specialisation written for
+  an implicit specialisation (`template<> template<class U> struct
+  P<long>::B<U*> { static constexpr int w = sizeof(U); };`), or a variable
+  template's partial specialisation of that kind. Its `init` and `0-init-style`
+  are written (`templ::made_by_instantiation` is false of it).
+  A member of a class specialised in its class and defined outside
+  (`int O<char>::I<int>::s = 7;`) is not in the class, for the class around it is
+  an explicit specialisation; but an instantiation made the member, and its own
+  unit leaves the definition out as one that an instantiation made. It has a
+  `definition`, read from that declaration, and its `init` is written. When the
+  initialiser is in the class (`static constexpr int c = 7;`, then
+  `constexpr int O<char>::I<int>::c;` outside), the member's own unit writes it, and
+  the `init` of `definition` is absent and its `0-init-style` `C`: the body is not written twice.
+  When an instantiation's pattern has no initialiser, the variable is default-initialised
   and Kiln adds that initialisation (a constructor call for a class
   type) only when it instantiates the definition, on use
   (`kiln_sema/src/templ/var.rs:212-221`, `instantiate_var_spec_init`).
@@ -7860,7 +7874,8 @@ holds the definition at the end of the translation unit.
   constructor default-initialisation calls is a function of the
   variable's type, which the own unit holds, and of the units of that
   type's class; two programs whose default-initialisations differ
-  differ in one of those units.
+  differ in one of those units. `definition` is its holder in the count of
+  bodies (`digest.md` §2.2).
 - A class or an enumeration: `Ast::definition`, recorded when the
   definition begins (`begin_record_definition`,
   `begin_enum_definition`, `kiln_ast/src/builder.rs:585`, `:665`).
@@ -8115,7 +8130,11 @@ in the stream it stands in. That stream does not always decide: the finding
 of an indeterminate unit is `indeterminate` whatever else differs in it, and
 a closure in a type, a template argument or a `noexcept` is in no stream of
 its unit, or only in that of the operand unit. There the declaration has a
-**nominee unit** (WP-602). A unit that is not derived has one for
+**nominee unit** (WP-602). A closure that is a derived unit of its own
+(`digest.md` §4.3 "A local type in an operand", WP-611) has none, and what
+stands in it counts here as held by the unit that declares the closure: the
+closure's own finding is `derived_indeterminate` where an image makes it
+indeterminate, which rejects nothing. A unit that is not derived has one for
 
 - each such declaration it holds, if it is indeterminate;
 - each such declaration its stream did not meet, if it is determinate.
