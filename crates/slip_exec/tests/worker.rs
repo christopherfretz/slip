@@ -117,7 +117,7 @@ fn s5_2_messages_hand_written_bytes() {
                 "02 2f 6d  02",           // main "/m", size 2
                 &rep("22", 32),           // content
                 "03  01 00 00",           // cost 3, origins [(0, 0)]
-                "00 00 00 00 00",         // transform, post, files, base_image: absent; execution: 0
+                "00 00 00 00 00", // transform, post, files, base_image: absent; execution: 0
             ]),
         ),
         (ToWorker::Exit.encode(), hex(&["02"])),

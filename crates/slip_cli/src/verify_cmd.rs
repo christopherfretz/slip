@@ -699,7 +699,11 @@ impl<'a> Sidecars<'a> {
         run: &RunRecord,
         completed_executions: &HashMap<Digest, u64>,
     ) -> Sidecars<'a> {
-        Sidecars { dir, plan, executions: completed_job_executions(&run.jobs, completed_executions) }
+        Sidecars {
+            dir,
+            plan,
+            executions: completed_job_executions(&run.jobs, completed_executions),
+        }
     }
 
     pub(crate) fn execution(&self, observer: &Digest) -> Option<u64> {
