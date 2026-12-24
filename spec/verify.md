@@ -3178,7 +3178,12 @@ space, ownership has no effect there). When the range is a body range (tier
 `PpRecord::expansions_of`), each through Kiln's `Origin::Body` of an
 expansion of that definition: an expansion whose copy of the name is not a
 resolved reference with `K` (it is stringised only, or names another entity)
-keeps the claim from holding. Under a namespace rule the exact-range check is
+keeps the claim from holding. **If §10.2 rule 6 decides the claim, that
+answer replaces both sides:** the claim holds iff the rule says *holds*, and
+neither `held` nor the pre check is asked. The rule has read both parses.
+One text in a `#define` can then stand in the literals for a different
+overload at each expansion, if each selects what it selected before.
+Under a namespace rule the exact-range check is
 one-sided: *pre* requires an exact single-name range, while *post* uses
 §10.2's `held` (any answering reference ending at `hi`), so extra tokens before
 the name in the post range are caught on the substituted copy by `stream'`
@@ -7328,7 +7333,8 @@ file is in the parse's `inputs`:
    list: the name range of the reference in **every expansion** of that
    definition, so each expansion's reference answers an obligation there,
    and one with another key, or an unresolved name in one expansion,
-   fails it (rule 5). A definition never expanded in the observer gives
+   fails it (rule 5). For a call under a namespace rule, rule 6 decides
+   instead. A definition never expanded in the observer gives
    no reference, and its obligation is not seen. A reference
    whose name has no such range takes no part. Neither does one whose
    range lies in a file Kiln re-encoded when it loaded it (invalid
@@ -7371,16 +7377,116 @@ file is in the parse's `inputs`:
      use, in the replacement list of a definition the observer never
      expands, or in a name the table does not record.
 
+   Rule 6 replaces this answer for a call in a replacement list.
+
    An answer covers the names the table records at the range, and no
    other: a use of the same bytes that Kiln does not record, or records
    with no name range, cannot make the obligation fail (§10.7, the named
    hole).
+6. **Calls in a replacement list, under a namespace rule** (WP-549,
+   WP-610). An edit in a `#define` has one text and its obligation one key,
+   `K`, but each expansion can select another overload. So the observer
+   compares, expansion by expansion, what its parse of the original
+   selected with what its parse of the post-image selects. The result
+   replaces the answer of rule 5. `K` decides only what (c) says.
+
+   **When.** All of these hold:
+   - the run has a namespace rule;
+   - the obligation is the only one whose range is the post range of a
+     replacement, with text on both sides (a **markable** edit; an
+     insertion is none), and this observer requires of it no written role,
+     or the role expression name (D-1, below);
+   - the end of the edit's post range is in the replacement list of a
+     definition of the post-image parse, or this cannot be excluded: the
+     preprocessing record is not whole, or a definition that may be in that
+     file has no bytes;
+   - a **call answers** in one of the two parses. That is a reference with
+     the role expression name to a function or function template, whose
+     whole written name, qualifier included, is exactly the edit's range in
+     that parse, at tier 2; or an expression name without a referent at tier
+     2 that ends where the range ends and does not start before it.
+
+   Otherwise rules 2 to 5 decide. The rule is not limited to macros that
+   make a string, and not to sites where two readers differ.
+
+   **(a) What a parse selects.** The expected expansions are all expansions
+   (Kiln's `PpRecord::expansions_of`) of every definition whose replacement
+   list holds the end of the range. A header read twice gives two such
+   definitions. The parse has an answer only if
+   - the preprocessing record is whole and every definition that may hold
+     the range has bytes;
+   - each expected expansion gives at least one call that answers. A call
+     belongs to the expansion that Kiln's `Origin::Body` names for its first
+     token;
+   - all calls of one expansion select one function. There is more than one
+     if an argument is delivered several times, and their number counts;
+   - that function's origin (rule 4) has a key: in the original under no
+     rule, with every file read-only, and in the post-image under the run's
+     rules and ownership, as in rule 4. Both are keys of the original;
+   - no other name of rule 1 is at the place: none that ends where the range
+     ends, does not start before it and is not such a call. Examples are a
+     dependent name, a name in another role, an entity of another kind, and
+     a written name that is longer or shorter than the range;
+   - at least one expansion is expected.
+
+   **(b) Which expansion is the same.** An expansion is known by its place:
+   from the inner one out to the one written in a file, the place of the
+   macro name that invokes it and the place of the `#` of its definition.
+   Each place is a file and the byte range of the token, with the places of
+   the `#include`s through which the file was read. The places of the
+   original are carried to the post-image over the spans of the overlay. A
+   parse has no answer if a place is inside an edit, in a file that changed
+   and has no spans, in a file without a subject path or that Kiln
+   re-encoded, or in no file, and none if two expected expansions have the
+   same places. The order of the expansions, their number and their text
+   identify nothing.
+
+   **(c) One overload family.** In the original, all selected functions must
+   have an identifier as their name, and have that name and the owner in
+   common. The owner is the global scope or an entity with a key; a function
+   with C linkage has none. `K` must be the key of a member of this family:
+   an expansion of this observer selects it, or this parse declares a
+   function or function template of that name and owner with that key. A
+   spelling alone proves nothing. The post-image needs no such check,
+   because it has to select the same keys. This check refuses a right image
+   if the observer does not declare the function with key `K`
+   (`spec/landed/migrate/WP-610.md`, Limits).
+
+   **(d) The answer.** The obligation
+   - **holds** if both parses have the same expansions, at least one, and
+     each selects the same key in the post-image as in the original, with
+     the same number of calls;
+   - **fails** in every other case: a parse in which a call answers has no
+     answer by (a) to (c), an expansion exists on one side only, or it
+     selects another key or has another number of calls. This is so also if
+     the new selection is `K`, and if every other expansion agrees.
+
+   `found` (§10.4) is the key that the expansion selects now, if (a) to (d)
+   name one. If they name none and rule 5 had found a key that is not `K`,
+   that key stays, with both reasons in `name`.
+
+   **(e) The parse of the original.** It is the one of §5.2 step 4, of the
+   base with its overlay if the run has one. If the sums are equal (step 3)
+   there is no such parse, so if a call answers in the post-image the job
+   makes one for this rule alone. Its inputs must be those of the map shard.
+   If they are not, or it does not parse, the observer is unverifiable
+   (`pre-image: macro expansion inputs no longer match the map`). If the
+   sums are equal and no call answers in the post-image, rules 2 to 5 decide.
+   They also stay the answer of an observer that is unverifiable before the
+   parse of the original.
+
+   **(f) What it gates.** The answer is the observer's row in the
+   `spellings` section, judged over the run as in §10.3, and it is the
+   string claim of the edit for both sides (§4.4).
 
 A name in a macro argument that is substituted twice gives two
 references with one name range; each must have the key. So does a name
 in a replacement list, once per expansion of its definition (tier 2):
-`#define CALL(x) legacy::f(x)` expanded in three functions gives three
-references with the one range of `f` in the `#define`.
+`#define SIZE() sizeof(legacy::S)` expanded in three functions gives three
+references with the one range of `S` in the `#define`. For a call under a
+namespace rule each reference must instead select what it selected before
+(rule 6): if `f` has overloads, `#define CALL(x) legacy::f(x)` can select
+another one in each of three functions, and no single key is right for all.
 
 A failed obligation does not change the observer's `Verdict` (§6): the
 comparison is of digests and stays what it is. It is recorded beside the
@@ -7502,9 +7608,11 @@ Span   := first: uv, count: uv       count at least 1
 Failed := index: uv
           found: opt<KeyId>          the key, under the rules, of the origin of the first answering reference
                                      in unit order that does not have the obligation's key; absent if it has none,
-                                     or if the first that fails is an unresolved name (§10.2 rule 1)
+                                     or if the first that fails is an unresolved name (§10.2 rule 1);
+                                     for an expansion, as §10.2 rule 6 says
           name:  str                 that entity as a person would write it (§6.1), or, for an unresolved name,
-                                     `<unresolved name: dependent>` or `<unresolved name: resolution failed>`;
+                                     `<unresolved name: dependent>` or `<unresolved name: resolution failed>`,
+                                     or the place of the expansion and what is wrong with it (rule 6);
                                      for the report only
 ```
 
@@ -7660,7 +7768,9 @@ obligation pass on its word.
 
 For a name written as a spelled piece: in every observer that resolves
 the name where the piece landed, it denotes the entity whose key the
-piece carries, and at least one observer resolves it. It does not show
+piece carries, and at least one observer resolves it. For a call in a
+replacement list under a namespace rule it shows that each expansion selects
+the function it selected in the original (§10.2 rule 6). It does not show
 that the edit was right to name that entity, and it shows nothing about
 a literal piece, a copy, or a name the front end does not record a
 reference for (a declaration's own name). Those are judged by the
