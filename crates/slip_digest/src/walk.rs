@@ -408,6 +408,8 @@ pub(crate) struct Walk<'a> {
     pub probe_memos: ProbeMemos,
     /// References to namespaces under rules (`ns_refs.rs`, WP-141).
     pub ns_refs: crate::ns_refs::NsRefState,
+    /// THROWAWAY.
+    pub inventory: crate::subst::inventory::State,
     /// Type digests by the raw canonical `QualType`, paired with intrinsic
     /// `DEPTH_LIMIT` height (WP-208).
     pub type_memo: FastMap<u32, (TypeRef, u32)>,
@@ -1010,6 +1012,7 @@ impl<'a> Walk<'a> {
             pure_open: 0,
             probe_memos: ProbeMemos::default(),
             ns_refs: crate::ns_refs::NsRefState::default(),
+            inventory: crate::subst::inventory::State::default(),
             type_memo: FastMap::default(),
             type_memo_no_exc: FastMap::default(),
             aligned_sugar: FastMap::default(),

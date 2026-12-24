@@ -8,6 +8,7 @@ use slip_kiln::kiln::ast::written_refs::{
 };
 use slip_kiln::kiln::ast::{DeclId, QualType};
 
+use super::inventory;
 use crate::Cause;
 use crate::stream::Stream;
 use crate::walk::{FastMap, Walk};
@@ -31,7 +32,9 @@ pub(super) fn write(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId) {
         .map(|(i, (entry, part, index))| (entry, (i, part, index)))
         .collect::<Entries>();
     let edges = refs.subst_delegations(id);
+    let stands = inventory::stands(w, id);
     s.section("attempt");
+    s.uv(u64::from(stands));
     let failed = refs.subst_key(id).outcome == SubstOutcome::Failed;
     let failure = refs.subst_fail(id);
     if let Some(failure) = failure.filter(|_| failed) {
@@ -66,7 +69,7 @@ pub(super) fn write(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId) {
     s.count(rows.len());
     for row in rows {
         entry(s, &entries, row.entry);
-        lookup(w, s, row);
+        lookup(w, s, row, stands);
     }
 }
 
@@ -111,7 +114,7 @@ fn delegation(w: &mut Walk<'_>, s: &mut Stream, edge: SubstDelegation) {
     }
 }
 
-fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
+fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef, stands: bool) {
     let ast = w.ast;
     let refs = &ast.written_refs;
     s.uv(row.how as u64).uv(u64::from(row.flags));
@@ -127,34 +130,42 @@ fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
         let adl = refs.adl_set_of(id);
         w.write_refs_sorted(s, adl.classes());
         w.write_refs_sorted(s, adl.enums());
-        // One entry per mapped scope: the namespaces a rule maps to one
-        // key (a namespace the edit split) are that key's entry, their
-        // bringers united. Which candidates were found, and in which
-        // namespace, stays with the routes below.
-        let mut scopes: Vec<(Vec<u8>, Vec<DeclId>)> = Vec::with_capacity(adl.namespaces().len());
-        for (ns, bringers) in adl.namespaces_with_bringers() {
-            let mut key = Stream::new();
-            scope(w, &mut key, ns);
-            s.absorb_stream(&key);
-            let key = key.as_bytes();
-            if let Some((_, all)) = scopes.iter_mut().find(|(k, _)| k.as_slice() == key) {
-                all.extend_from_slice(bringers);
-            } else {
-                scopes.push((key.to_vec(), bringers.to_vec()));
+        inventory::write(w, s, row);
+        if stands {
+            let all: Vec<_> =
+                adl.namespaces_with_bringers().flat_map(|(_, b)| b.iter().copied()).collect();
+            w.write_refs_sorted(s, &all);
+        } else {
+            // One entry per mapped scope: the namespaces a rule maps to one
+            // key (a namespace the edit split) are that key's entry, their
+            // bringers united. Which candidates were found, and in which
+            // namespace, stays with the routes below.
+            let mut scopes: Vec<(Vec<u8>, Vec<DeclId>)> =
+                Vec::with_capacity(adl.namespaces().len());
+            for (ns, bringers) in adl.namespaces_with_bringers() {
+                let mut key = Stream::new();
+                scope(w, &mut key, ns);
+                s.absorb_stream(&key);
+                let key = key.as_bytes();
+                if let Some((_, all)) = scopes.iter_mut().find(|(k, _)| k.as_slice() == key) {
+                    all.extend_from_slice(bringers);
+                } else {
+                    scopes.push((key.to_vec(), bringers.to_vec()));
+                }
             }
-        }
-        let mut namespaces = Vec::with_capacity(scopes.len());
-        for (key, bringers) in scopes {
-            let mut one = Stream::new();
-            one.raw(&key);
-            w.write_refs_sorted(&mut one, &bringers);
-            s.absorb_stream(&one);
-            namespaces.push(one.as_bytes().to_vec());
-        }
-        namespaces.sort_unstable();
-        s.count(namespaces.len());
-        for ns in namespaces {
-            s.bytes(&ns);
+            let mut namespaces = Vec::with_capacity(scopes.len());
+            for (key, bringers) in scopes {
+                let mut one = Stream::new();
+                one.raw(&key);
+                w.write_refs_sorted(&mut one, &bringers);
+                s.absorb_stream(&one);
+                namespaces.push(one.as_bytes().to_vec());
+            }
+            namespaces.sort_unstable();
+            s.count(namespaces.len());
+            for ns in namespaces {
+                s.bytes(&ns);
+            }
         }
     }
     s.opt(row.routes.is_some());
@@ -168,7 +179,7 @@ fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
         let routes = refs.routes_of(set);
         s.count(routes.len());
         for route in routes {
-            lookup_route(w, s, route);
+            lookup_route(w, s, route, stands);
         }
     }
 }
@@ -198,14 +209,31 @@ fn lookup_name(w: &mut Walk<'_>, s: &mut Stream, name: DeclName) {
     }
 }
 
-fn lookup_route(w: &mut Walk<'_>, s: &mut Stream, route: &Route) {
+/// A route's scope: where the inventories stand for the namespaces, in the
+/// view of the declaration found.
+fn route_scope(w: &mut Walk<'_>, s: &mut Stream, ns: DeclId, found: DeclId, stands: bool) {
+    if stands
+        && w.ast.decls.get(ns).kind() == DeclKind::Namespace
+        && w.ns_rules()
+        && let Some((view, cause)) = w.key_namespace_view(found)
+    {
+        w.write_ns_in_view(s.opt(true), ns, view, cause);
+    } else {
+        scope(w, s, ns);
+    }
+}
+
+fn lookup_route(w: &mut Walk<'_>, s: &mut Stream, route: &Route, stands: bool) {
     let refs = &w.ast.written_refs;
     w.write_found_ref(s, w.entity(route.found));
     match route.kind {
-        RouteKind::Ordinary { scope: d, .. } => scope(w, s.uv(1), d),
+        RouteKind::Ordinary { scope: d, .. } => route_scope(w, s.uv(1), d, route.found, stands),
+        RouteKind::AdlNamespace { .. } if stands => {
+            s.uv(2);
+        }
         RouteKind::AdlNamespace { ns } => scope(w, s.uv(2), ns),
         RouteKind::AdlFriend { class } => w.write_ref(s.uv(3), class),
-        RouteKind::Qualified { ns, .. } => scope(w, s.uv(4), ns),
+        RouteKind::Qualified { ns, .. } => route_scope(w, s.uv(4), ns, route.found, stands),
         RouteKind::Member { class } => w.write_ref(s.uv(5), class),
     }
     w.write_refs(s, refs.route_udirs(route));
