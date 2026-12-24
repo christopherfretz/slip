@@ -43,9 +43,9 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
-    DependentLookupKind, QualLink, QualStep, REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS,
-    RefLookup, RefRole, RefUdirPath, Route, RouteKind, RouteState, WrittenRef, WrittenRefId,
-    WrittenRefs,
+    DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, DependentLookupKind, QualLink, QualStep,
+    REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS, RefLookup, RefRole, RefUdirPath, Route,
+    RouteKind, RouteState, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::pp::{DefIx, Origin};
 use slip_kiln::kiln::source::{FileId, Span};
@@ -265,6 +265,12 @@ pub struct Row {
     /// of the unit that holds the name makes that unit a bringer holder
     /// ([`super::Survey::brought`]).
     pub past_bringer: bool,
+    /// On an `unseen` row of cause `route_missing`: what P0 would propose if the
+    /// name found in every specialization what it finds in its definition context
+    /// ([`Classifier::definition_only`]). A proposal and nothing else: only the
+    /// offers of a judged site read it. The claim stays the refusal, and no
+    /// certificate, keep or pin may rest on it.
+    pub(super) definition_only: Option<Proposal>,
 }
 
 /// Why a written name is `unseen` (design 253r2 §2.3, §2.6; counted per cause as
@@ -920,6 +926,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             route_decls,
             bringers,
             head,
+            definition_only,
         } = named;
         // A name written wholly in one macro argument, or in one macro's
         // replacement list: its row is a landing of that tier-1 or tier-2
@@ -969,6 +976,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     route_decls: Vec::new(),
                     bringers: Vec::new(),
                     past_bringer: false,
+                    definition_only: None,
                 };
                 match i.cmp(&last) {
                     std::cmp::Ordering::Less => other(Proposal::Prefix),
@@ -991,6 +999,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                         route_decls: if routed { route_decls.clone() } else { Vec::new() },
                         bringers: if routed { bringers.clone() } else { Vec::new() },
                         past_bringer: outcome.past_bringer,
+                        definition_only,
                     },
                     std::cmp::Ordering::Greater => other(Proposal::Tail),
                 }
@@ -1109,6 +1118,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let through = drain_sorted(&mut cx.through, mark_through);
         let route_decls = drain_sorted(&mut cx.route_decls, mark_route);
         let bringers = drain_sorted(&mut cx.bringers, mark_bringers);
+        let definition_only = self.definition_only(chain, anchor, outcome.unseen, start, cx);
         Ok(Named {
             classes,
             last,
@@ -1121,7 +1131,70 @@ impl<'u, 'c> Classifier<'u, 'c> {
             route_decls,
             bringers,
             head,
+            definition_only,
         })
+    }
+
+    /// What P0 would propose for a name that Kiln gives no route because a
+    /// specialization can look it up again: the qualifier after `.` or `->` on an
+    /// object whose class is dependent or has a dependent base (Kiln
+    /// `spec/ast.md` §18.16.9). The walk reads the routes of the definition
+    /// context, of every component up to the anchor. They prove nothing about a
+    /// specialization, so the answer is a proposal ([`Row::definition_only`]).
+    ///
+    /// `None` when the name was not refused for a missing route (`unseen`) or has no
+    /// anchor, when a component has no such record, or one that gives no proposal
+    /// ([`definition_routes`]), and when the walk ends in no edit.
+    fn definition_only(
+        &self,
+        chain: &[WrittenRefId],
+        anchor: Option<usize>,
+        unseen: Option<Cause>,
+        start: Start,
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) -> Option<Proposal> {
+        // Another cause says that Kiln could not verify the path of the first component,
+        // or that two of its records disagree: nothing is tried then. No program is
+        // known that has one beside these records. They exist only where Kiln stores no
+        // route set, so a qualified component answers with a missing route. A name
+        // without a cause is not refused, and this answer is read for refused ones only.
+        let last = anchor.filter(|_| unseen == Some(Cause::RouteMissing))?;
+        let chain = &chain[..=last];
+        let marks = (cx.through.len(), cx.route_decls.len(), cx.bringers.len(), cx.applied.len());
+        let mut components = Vec::with_capacity(chain.len());
+        let mut found_set = None;
+        for (i, &id) in chain.iter().enumerate() {
+            let read = self
+                .ast
+                .written_refs
+                .def_only_routes(id)
+                .and_then(|set| definition_routes(set, |s| self.written_udir(s).is_some()));
+            let Some(read) = read else { break };
+            let (component, found) = self.read_component(id, read, cx);
+            components.push(component);
+            if i == last {
+                found_set = Some(self.anchor_found(&found, cx));
+            }
+        }
+        let proposal = found_set.and_then(|found| {
+            let ast = self.ast;
+            let from = &self.rule.from;
+            let ns_cache = &mut *cx.ns_cache;
+            outcome(&components, start, Some(&found), false, |v| {
+                ns_cache.path_with_anon(ast, v).starts_with(from)
+            })
+            .ok()
+        });
+        // These routes are no evidence for the claim's pins or for A-applied. The order
+        // sees to that: the row's own entries were drained before this walk, and each
+        // later row reads from marks of its own. Cutting these off only tidies up.
+        cx.through.truncate(marks.0);
+        cx.route_decls.truncate(marks.1);
+        cx.bringers.truncate(marks.2);
+        cx.applied.truncate(marks.3);
+        proposal
+            .map(|o| o.proposal)
+            .filter(|p| matches!(p, Proposal::Spell { .. } | Proposal::Reroot))
     }
 
     /// H1 (b) (design macro-viability §3.1): a name whose anchor `chain[a]`
@@ -1211,13 +1284,25 @@ impl<'u, 'c> Classifier<'u, 'c> {
         anchor: bool,
         cx: &mut WalkCx<'_, '_, '_, '_>,
     ) -> (Component, Vec<DeclId>) {
+        match self.routes_of(id, anchor) {
+            Ok(read) => self.read_component(id, read, cx),
+            Err(cause) => (vec![vec![Event::Unseen(cause)]], Vec::new()),
+        }
+    }
+
+    /// [`Self::component`] from the routes read for it.
+    fn read_component(
+        &self,
+        id: WrittenRefId,
+        read: Read,
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) -> (Component, Vec<DeclId>) {
         let unqualified = matches!(self.ast.written_refs.get(id).qualifier.link(), QualLink::None);
-        let (read_routes, exposure, selected) = match self.routes_of(id, anchor) {
+        let (read_routes, exposure, selected) = match read {
             // Class lookup has no namespace placement needs. The written names
             // in the type-valued qualifier have their own P0 outcomes.
-            Ok(Read::Member(found)) => return (vec![Vec::new()], found),
-            Ok(Read::Namespace { routes, exposure, selected }) => (routes, exposure, selected),
-            Err(cause) => return (vec![vec![Event::Unseen(cause)]], Vec::new()),
+            Read::Member(found) => return (vec![Vec::new()], found),
+            Read::Namespace { routes, exposure, selected } => (routes, exposure, selected),
         };
         let step = is_step(self.ast, self.found(id, self.ast.written_refs.get(id)).as_deref());
         let mut routes = Vec::with_capacity(read_routes.len());
@@ -2491,6 +2576,8 @@ struct Named {
     /// A head site (H1 (b)): its range, Kiln's body site of the head, and the
     /// head.
     head: Option<(Site, BodyKey, HeadAnchor)>,
+    /// [`Row::definition_only`].
+    definition_only: Option<Proposal>,
 }
 
 impl Named {
@@ -2510,6 +2597,7 @@ impl Named {
             route_decls: Vec::new(),
             bringers: Vec::new(),
             head: None,
+            definition_only: None,
         }
     }
 }
@@ -2720,6 +2808,51 @@ pub(super) enum FoundKind {
 /// root and a namespace outside it, found as themselves, have one view.
 pub(super) fn exposes(kind: FoundKind) -> bool {
     matches!(kind, FoundKind::InnerNamespace | FoundKind::Alias)
+}
+
+/// Whether the definition context's routes may be proposed, by the form Kiln
+/// records for the object (`spec/ast.md` §18.16.9). The qualifier of an image that
+/// names them is not looked up in the object's class again, so a base that hides the
+/// written one there turns into another value.
+///
+/// - The current instantiation (`this->`): yes. This is safe where the front end's
+///   binding equals that of the compiler that judges. Both agree for `this` and for a
+///   pointer or a reference to it, and GCC 13 and 14 for every form tried. Clang looks the
+///   qualifier up in a dependent base again when the object is a data member of a
+///   member or a local class of the template: `h.p->`, `(h.p)->`, `(*h.p).`, `hp->p->`,
+///   `h.a[0]->`, `H{this}.p->`, `l.p->` with a local class, and `h.r.` with a
+///   reference. A base that hides the name there makes the image wrong under Clang
+///   (known wrong, `docs/wp/WP-630.md`). Nothing here reads how the object is spelled.
+/// - A local or a member class of a template: only when Kiln says that this class has
+///   no dependent base. A base of an explicit specialization is not covered.
+/// - An object of a dependent type: no. Its class is any class.
+fn proposable(site: DefOnlySite, dependent_base: DependentBaseAnswer) -> bool {
+    match site {
+        DefOnlySite::DependentBase => true,
+        DefOnlySite::TemplatedClass => dependent_base == DependentBaseAnswer::No,
+        DefOnlySite::DependentObject => false,
+    }
+}
+
+/// The definition context's routes of one component, for a proposal
+/// ([`Classifier::definition_only`]): `None` when they may not be proposed
+/// ([`proposable`]), when Kiln could not compute one exactly, when the lookup was
+/// ambiguous, and when it found nothing. `written` tells a written using-directive
+/// step.
+fn definition_routes(set: &DefOnlyRoutes, written: impl Fn(QualStep) -> bool) -> Option<Read> {
+    if !proposable(set.site, set.object_dependent_base)
+        || !set.complete
+        || set.ambiguous
+        || set.routes.is_empty()
+    {
+        return None;
+    }
+    let paths = set.routes.iter().any(|r| r.steps.iter().any(|&s| written(s)));
+    Some(Read::Namespace {
+        routes: set.routes.iter().map(|r| (r.found, r.steps.to_vec(), None)).collect(),
+        exposure: exposure(false, paths),
+        selected: false,
+    })
 }
 
 /// Whether π of a declaration on the route (`side`) agrees with whether the
@@ -3344,8 +3477,9 @@ mod tests {
 
     use slip_kiln::kiln::ast::ids::DeclId;
     use slip_kiln::kiln::ast::written_refs::{
-        FOUND_ADL, FoundDecl, QualPath, REF_DEPENDENT, ROUTES_COMPLETE, RefLookup, RefQualifier,
-        RefRole, Route, RouteKind, SpecRef, WrittenRef, WrittenRefs,
+        DefOnlyRoute, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, FOUND_ADL, FoundDecl,
+        QualPath, REF_DEPENDENT, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, Route,
+        RouteKind, SpecRef, WrittenRef, WrittenRefs,
     };
     use slip_kiln::kiln::source::{Loc, Span};
 
@@ -3353,10 +3487,10 @@ mod tests {
     use super::RowClass;
     use super::{
         AnchorFound, Cause, Component, Death, Event, FirstPath, FoundKind, Lookup, NoHolder,
-        Outcome, Proposal, Start, View, Walk, anchor_of, carried_by, carries, denoted,
-        ends_in_namespace_target, exposes, exposure, first_path_steps, found_decls, is_adl,
-        name_class, not_in_scope_unseen, outcome, p0, placement_agrees, route_set_unseen,
-        spec_adl_entries, spell_toward, walk,
+        Outcome, Proposal, Read, Start, View, Walk, anchor_of, carried_by, carries,
+        definition_routes, denoted, ends_in_namespace_target, exposes, exposure, first_path_steps,
+        found_decls, is_adl, name_class, not_in_scope_unseen, outcome, p0, placement_agrees,
+        route_set_unseen, spec_adl_entries, spell_toward, walk,
     };
 
     /// `Event::Enter` of a hand-built view.
@@ -4334,6 +4468,72 @@ mod tests {
         assert_eq!(route_set_unseen(true, false), Some(Cause::RouteIncomplete));
         assert_eq!(route_set_unseen(true, true), Some(Cause::RouteIncomplete));
         assert_eq!(route_set_unseen(false, false), None);
+    }
+
+    /// A record that found [`ROUTED`] once, without a step.
+    fn definition_only((site, base): (DefOnlySite, DependentBaseAnswer)) -> DefOnlyRoutes {
+        let route = DefOnlyRoute { found: ROUTED, scope: ENTITY, steps: Box::default() };
+        DefOnlyRoutes {
+            site,
+            object_dependent_base: base,
+            complete: true,
+            ambiguous: false,
+            routes: Box::new([route]),
+        }
+    }
+
+    /// The records that may be proposed: the current instantiation, whatever Kiln says
+    /// of its bases, and an object of a local or a member class without a dependent base.
+    const PROPOSABLE: [(DefOnlySite, DependentBaseAnswer); 4] = [
+        (DefOnlySite::DependentBase, DependentBaseAnswer::Yes),
+        (DefOnlySite::DependentBase, DependentBaseAnswer::No),
+        (DefOnlySite::DependentBase, DependentBaseAnswer::Unknown),
+        (DefOnlySite::TemplatedClass, DependentBaseAnswer::No),
+    ];
+
+    /// What the definition context found is read for a proposal at these records and at
+    /// no other (Kiln `spec/ast.md` §18.16.9). A base that Kiln cannot tell counts as a
+    /// dependent one. "Can hide" is by the front end's binding; Clang's differs for some
+    /// objects of the current instantiation ([`proposable`]).
+    #[test]
+    fn wp630_definition_only_routes_are_proposed_where_no_base_can_hide_the_name() {
+        for site in DefOnlySite::ALL {
+            for base in DependentBaseAnswer::ALL {
+                let read = definition_routes(&definition_only((site, base)), |_| false);
+                let may = PROPOSABLE.contains(&(site, base));
+                assert_eq!(read.is_some(), may, "{site:?} {base:?}");
+                let Some(read) = read else { continue };
+                let Read::Namespace { routes, exposure: None, selected: false } = read else {
+                    panic!("{site:?} {base:?}")
+                };
+                assert_eq!(routes.iter().map(|r| r.0).collect::<Vec<_>>(), [ROUTED], "{site:?}");
+            }
+        }
+    }
+
+    /// Kiln could not compute a route exactly. It lists none then; a listed one
+    /// changes nothing.
+    #[test]
+    fn wp630_incomplete_definition_only_routes_give_no_proposal() {
+        for record in PROPOSABLE {
+            let listed = DefOnlyRoutes { complete: false, ..definition_only(record) };
+            let none = DefOnlyRoutes { routes: Box::default(), ..listed.clone() };
+            for set in [listed, none] {
+                assert!(definition_routes(&set, |_| false).is_none(), "{set:?}");
+            }
+        }
+    }
+
+    /// An ambiguous lookup named no single declaration, and an empty record none.
+    #[test]
+    fn wp630_ambiguous_definition_only_routes_give_no_proposal() {
+        for record in PROPOSABLE {
+            let ambiguous = DefOnlyRoutes { ambiguous: true, ..definition_only(record) };
+            let empty = DefOnlyRoutes { routes: Box::default(), ..definition_only(record) };
+            for set in [ambiguous, empty] {
+                assert!(definition_routes(&set, |_| false).is_none(), "{set:?}");
+            }
+        }
     }
 
     /// Design 253r2 §2.3: a component looked up in a namespace or after `::`
