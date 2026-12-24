@@ -251,6 +251,10 @@ fn s8_4_worker_options() {
             start_up_census: None,
         }))
     );
+}
+
+#[test]
+fn s8_4_worker_findings_and_locate() {
     assert_eq!(
         parse(&["__worker", "--findings", "3", "--locate=0", "--worker-jobs", "2"]),
         Ok(Invocation::Worker(WorkerArgs {
