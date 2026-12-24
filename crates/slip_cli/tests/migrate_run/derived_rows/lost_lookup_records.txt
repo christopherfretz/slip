@@ -595,7 +595,7 @@ BOTH
 namespace llvm::sys { namespace satisfied_klass_same_20 { int probe(const msys::satisfied_klass_same_20::E&); template<class T> struct S { static int v() { return 7; } }; template<C T> struct S<T> { static int v() { return 50; } }; int g() { return S<msys::satisfied_klass_same_20::E>::v(); } } }
 void llvm::sys::satisfied_klass_same_20::keep() { }
 int main() { return llvm::sys::satisfied_klass_same_20::g(); }
-//== satisfied_klass_same_23 c++23 7 -/held derived_changed template <llvm::sys::satisfied_klass_same_23::C> llvm::msys::satisfied_klass_same_23::S<type-parameter-0-0>::<operands> || 
+//== satisfied_klass_same_23 c++23 7 -/held/- derived_changed template <llvm::sys::satisfied_klass_same_23::C> llvm::msys::satisfied_klass_same_23::S<type-parameter-0-0>::<operands> || 
 //stay llvm::sys::satisfied_klass_same_23::keep
 //-- fwd.h
 namespace llvm::msys { namespace satisfied_klass_same_23 { struct E { }; } }
