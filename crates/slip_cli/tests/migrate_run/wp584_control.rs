@@ -72,19 +72,45 @@ using namespace other;
 int g(){return legacy::k();}
 ";
 
-/// `acme::` is ambiguous at the call, so its reader rejects two spellings
-/// before the third.
+/// `acme::` is ambiguous at the call, so its reader rejects one spelling
+/// before the second. Two entities offer the first, which is one step
+/// (WP-610).
 #[test]
 fn wp584_steps_reach_the_spelling_every_reader_accepts() {
     let run = migrate("wp584-steps", USE, &[("b.cpp", "int main() {}\n")], "", JUDGED, None);
     let c = control(&run.summary);
     assert_eq!(get_str(c, "stop"), Some("published"), "{c:?}");
     assert_eq!(run.stop(), "refusal_free");
-    assert_eq!(get_u64(c, "judgments"), Some(3));
-    assert_eq!(steps(c), ["accepted", "withdrawn"]);
+    assert_eq!(get_u64(c, "judgments"), Some(2));
+    assert_eq!(steps(c), ["accepted"]);
     assert!(c.get("unpublished").is_none());
     assert!(run.patch.contains("+int g(){return ::acme::k();}"), "{}", run.patch);
     run.sides_agree();
+}
+
+/// Here the call has three spellings, and only the last names `f`.
+#[test]
+fn wp584_a_step_that_did_not_help_is_withdrawn() {
+    let source = "namespace legacy { namespace sys { int f() { return 7; } } }
+namespace other { namespace msys { int f(); } namespace legacy { namespace msys { int f(); } } }
+using namespace legacy;
+using namespace other;
+int q() { return sys::f(); }
+int main() { return q(); }
+";
+    let options = ["--judged-control", "--from", "legacy::sys", "--to", "legacy::msys"];
+    for standard in ["c++17", "c++20", "c++23"] {
+        let tag = format!("wp584-three-{standard}");
+        let run = migrate_at(standard, &tag, source, &[], "", &options, None);
+        let c = control(&run.summary);
+        assert_eq!(get_str(c, "stop"), Some("published"), "{standard}: {c:?}");
+        assert_eq!(get_u64(c, "judgments"), Some(3), "{standard}");
+        assert_eq!(steps(c), ["accepted", "withdrawn"], "{standard}");
+        let call = "+int q() { return ::legacy::msys::f(); }";
+        assert!(run.patch.contains(call), "{standard}: {}", run.patch);
+        assert_eq!(run.code, 7, "{standard}");
+        run.sides_agree();
+    }
 }
 
 /// One reader that no step can help holds back the image of all.
@@ -98,7 +124,7 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
 ";
     let (summary, patch) = run("wp584-conversion", source, &[("c.cpp", USE)]);
     assert_eq!(unpublished(&summary, &patch, "/m.cpp"), [("finding", true)]);
-    assert_eq!(steps(control(&summary)), ["accepted", "withdrawn"]);
+    assert_eq!(steps(control(&summary)), ["accepted"]);
 }
 
 /// The only candidate is the original spelling, and the reader rejects it.
@@ -138,7 +164,7 @@ namespace legacy { namespace sub { int f(){return 4;} } int g(){return 1;} }
     let left = unpublished(&summary, &patch, "/m.cpp");
     assert!(!left.is_empty() && left.iter().all(|(why, _)| *why == "finding"), "{left:?}");
     let c = control(&summary);
-    assert_eq!(get_u64(c, "judgments"), Some(3));
+    assert_eq!(get_u64(c, "judgments"), Some(2));
     let last = rows(c, "generations").last().unwrap();
     assert_eq!(rows(&rows(last, "trials")[0], "changed").len(), 1);
 }
@@ -160,7 +186,7 @@ fn wp584_a_split_entity_rejects_its_reader() {
         let reader = unpublished(&run.summary, &run.patch, "/m.cpp");
         assert_eq!(reader, [("split", true)], "{name}");
         let c = control(&run.summary);
-        assert_eq!(steps(c), ["accepted", "withdrawn"], "{name}");
+        assert_eq!(steps(c), ["accepted"], "{name}");
         let [issue] = rows(c.get("unpublished").unwrap(), "issues") else { panic!("{c:?}") };
         assert_eq!(get_str(issue, "cause"), Some("split"));
         assert_eq!(get_str(issue, "name"), Some("legacy::f()"));
@@ -259,11 +285,11 @@ namespace legacy { namespace sys { int moved() { return 2; } } }
         let left = unpublished(&summary, &patch, "/m.cpp");
         assert_eq!(left.iter().filter(|row| **row == ("map_failed", false)).count(), 1, "{left:?}");
         assert!(left.contains(&("diagnostic", false)), "{name}: {left:?}");
-        assert_eq!(steps(control(&summary)), ["accepted", "withdrawn"], "{name}");
+        assert_eq!(steps(control(&summary)), ["accepted"], "{name}");
     }
     let (summary, patch) = run("wp584-unplanned-twin", "int g() { return legacy::sys::f(); }\n");
     assert_eq!(get_str(control(&summary), "stop"), Some("published"));
-    assert_eq!(steps(control(&summary)), ["accepted", "withdrawn"]);
+    assert_eq!(steps(control(&summary)), ["accepted"]);
     for line in ["int q() { return legacy::msys::f(); }", "msys { int moved() { return 2; } } }"] {
         assert!(patch.lines().any(|l| l.starts_with('+') && l.ends_with(line)), "{patch}");
     }
@@ -320,15 +346,18 @@ fn undecided(run: &Run, name: &str) {
     assert!(kinds.contains(&Some("Indeterminate")), "{name}: {kinds:?}");
 }
 
-/// Why an undecided reader is rejected. The directive's new spelling finds
-/// `w::msys`, so the operator is lost: 7 before the move and 50 after it.
+/// The directive's new spelling finds `w::msys`, so the operator is lost: 7
+/// before the move and 50 after it. Verify cannot decide `g`, but what the
+/// directive names has a finding of its own (WP-602).
 #[test]
 fn wp584_a_changed_answer_that_verify_cannot_decide_is_not_published() {
-    undecided(&bound("wrong", "namespace msys { }", JUDGED[0]), "wrong");
+    let run = bound("wrong", "namespace msys { }", JUDGED[0]);
+    assert_eq!(unpublished(&run.summary, &run.patch, "/m.cpp"), [("finding", false)]);
 }
 
-/// A STATED LIMIT, not wanted behaviour, and the price of the rule above.
-/// Without `w::msys` the image is right, and the reader is undecided too.
+/// A STATED LIMIT, not wanted behaviour. Without `w::msys` the image is right,
+/// but verify cannot decide `g`, and a wrong image can look the same
+/// (`an_operator_rebound_beside_an_array_of_variable_bound_is_indeterminate_only`).
 /// The ladder loop has the same gate, and finds nothing else to repair.
 #[test]
 fn wp584_limit_a_right_image_that_verify_cannot_decide_is_not_published() {
@@ -509,5 +538,53 @@ int main() {{ return P<int>().run(); }}
             assert!(run.patch.contains(&call), "{tag}: {}", run.patch);
             assert!(!run.patch.contains("using ::acme::S;"), "{tag}: {}", run.patch);
         }
+    }
+}
+
+/// STATED LIMITS. The macro body opens `legacy` for a helper, and its
+/// argument for a function that finds the helper through a directive. The
+/// image renames the first opening alone. The ladder loop pins an entity
+/// there and publishes a right image, but the kept directive is not in the
+/// agreement of the run, so a separate verify refuses it. The control cannot
+/// pin and publishes nothing.
+#[test]
+fn wp584_limit_a_directive_in_a_macro_that_opens_the_source_namespace() {
+    let source =
+        "#define B(N1) namespace legacy { namespace q2 { inline int dr() { return 5; } } } \
+namespace N1 { using namespace q2; inline int gr() { return dr(); } }
+B(legacy)
+namespace legacy { inline int w() { return 5; } }
+int main() { return legacy::gr() - legacy::w(); }
+";
+    for standard in ["c++17", "c++20", "c++23"] {
+        let tag = format!("wp584-directive-{standard}");
+        let run = migrate_at(standard, &tag, source, &[], "", JUDGED, None);
+        assert_eq!(run.stop(), "rejected", "{standard}");
+        assert!(run.patch.is_empty(), "{standard}: {}", run.patch);
+
+        let tag = format!("wp584-directive-pin-{standard}");
+        let run = migrate_at(standard, &tag, source, &[], "", &["--site-ladders"], None);
+        assert_eq!((run.stop(), run.code), ("refusal_free", 0), "{standard}");
+        assert!(run.patch.contains("+namespace acme { inline int w()"), "{}", run.patch);
+        let src = run.root.join("src");
+        let (store, db) = (run.root.join("store"), src.join("compile_commands.json"));
+        let path = |p: &Path| p.to_str().unwrap().to_owned();
+        let (code, out, err) = run_slip_env(
+            &os(&["parse", "-j", "1", "--db", &path(&db), "--store", &path(&store)]
+                .into_iter()
+                .chain(["--owned", &path(&src)])
+                .collect::<Vec<_>>()),
+            None,
+        );
+        assert_eq!(code, 0, "{out}\n{err}");
+        let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap();
+        let overlay = get_str(&run.summary, "overlay").unwrap();
+        let declared = path(&run.root.join("declared.decl"));
+        let mut verify = os(&["verify", "--round", "1", "-j", "1", "--plan", plan]);
+        let more = ["--overlay", overlay, "--store", &path(&store), "--declared", &declared];
+        verify.extend(os(&more));
+        let (code, out, err) = run_slip_env(&verify, None);
+        assert_ne!(code, 0, "{standard}: {out}\n{err}");
+        assert!(out.contains("stale rule 0 direct 1"), "{standard}: {out}\n{err}");
     }
 }

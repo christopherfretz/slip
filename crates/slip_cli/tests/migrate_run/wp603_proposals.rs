@@ -581,7 +581,7 @@ int g() { return TAKE(3); }
             ),
         ],
         policy: "",
-        judged: 3,
+        judged: 2,
         end: Gate,
     },
 ];
@@ -1452,7 +1452,7 @@ namespace llvm { struct L0 { int v = 1; }; }
 int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0",
-        judged: 3,
+        judged: 2,
         end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason;", "using namespace yaml; using namespace ::mason::yaml;", "int main() { return ::mason::A0().v + Y0().v + Seq<int>::n() + other() - 6; }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
     },
     Case {
@@ -1477,7 +1477,7 @@ namespace llvm { struct L0 { int v = 1; }; }
 int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::L0",
-        judged: 3,
+        judged: 2,
         end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason; using namespace ::mason;", "using namespace yaml; using namespace ::mason::yaml;"]),
     },
     Case {
@@ -1502,7 +1502,7 @@ namespace llvm { struct L0 { int v = 1; }; }
 int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::L0",
-        judged: 3,
+        judged: 2,
         end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace ::mason; using namespace ::mason;", "int main() { return A0().v + mason::yaml::Y0().v + mason::yaml::Seq<int>::n() + other() - 6; }", "int other() { return mason::yaml::K0().v + llvm::L0().v; }"]),
     },
     Case {
@@ -1642,7 +1642,7 @@ namespace llvm { struct L0 { int v = 1; }; }
 int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0",
-        judged: 3,
+        judged: 2,
         end: Published(&["#define REOPEN(T) namespace mason { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }", "using namespace yaml; using namespace ::mason::yaml;", "int main() { return mason::run(); }", "int other() { return llvm::yaml::K0().v + mason::L0().v; }"]),
     },
     Case {
@@ -1726,7 +1726,7 @@ namespace llvm { struct L0 { int v = 1; }; }
 int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::only",
-        judged: 3,
+        judged: 2,
         end: Rejected(&["binding", "finding"]),
     },
     Case {
@@ -1756,7 +1756,7 @@ namespace llvm { struct L0 { int v = 1; }; }
 int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::run",
-        judged: 3,
+        judged: 2,
         end: Rejected(&["binding", "finding"]),
     },
     Case {
@@ -1785,7 +1785,7 @@ namespace llvm { struct L0 { int v = 1; }; }
 int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::only",
-        judged: 3,
+        judged: 2,
         end: Rejected(&["diagnostic"]),
     },
 ];

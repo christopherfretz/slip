@@ -1802,6 +1802,7 @@ impl Walk<'_> {
             | KeyKind::UnresolvedIfExists
             | KeyKind::Substitution
             | KeyKind::Operands
+            | KeyKind::Nominee
             | KeyKind::InjectedFriend => return None,
         }
         let h = s.finish(DISC_TAG);
