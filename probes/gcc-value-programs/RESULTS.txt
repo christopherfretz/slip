@@ -1,0 +1,108 @@
+default-arg C++17 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+default-arg C++20 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+default-arg C++23 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+deleg-alias C++17 clang++-19:7->7 clang++-22:7->7 g++-13:7->9 g++-14:7->9
+    engine published clang++-19:7 clang++-22:7 g++-13:9 g++-14:9
+    ladders published clang++-19:7 clang++-22:7 g++-13:9 g++-14:9
+    ordinary published clang++-19:7 clang++-22:7 g++-13:9 g++-14:9
+deleg-alias C++20 clang++-19:7->7 clang++-22:7->7 g++-13:7->9 g++-14:7->9
+    engine published clang++-19:7 clang++-22:7 g++-13:9 g++-14:9
+    ladders published clang++-19:7 clang++-22:7 g++-13:9 g++-14:9
+    ordinary published clang++-19:7 clang++-22:7 g++-13:9 g++-14:9
+deleg-alias C++23 clang++-19:7->7 clang++-22:7->7 g++-13:7->9 g++-14:7->9
+    engine published clang++-19:7 clang++-22:7 g++-13:9 g++-14:9
+    ladders published clang++-19:7 clang++-22:7 g++-13:9 g++-14:9
+    ordinary published clang++-19:7 clang++-22:7 g++-13:9 g++-14:9
+deleg-class C++17 clang++-19:7->7 clang++-22:7->7 g++-13:7->9 g++-14:7->9
+    engine published clang++-19:7 clang++-22:7 g++-13:9 g++-14:9
+    ladders published clang++-19:7 clang++-22:7 g++-13:9 g++-14:9
+    ordinary published clang++-19:7 clang++-22:7 g++-13:9 g++-14:9
+deleg-class C++20 clang++-19:7->7 clang++-22:7->7 g++-13:7->9 g++-14:7->9
+    engine published clang++-19:7 clang++-22:7 g++-13:9 g++-14:9
+    ladders published clang++-19:7 clang++-22:7 g++-13:9 g++-14:9
+    ordinary published clang++-19:7 clang++-22:7 g++-13:9 g++-14:9
+deleg-class C++23 clang++-19:7->7 clang++-22:7->7 g++-13:7->9 g++-14:7->9
+    engine published clang++-19:7 clang++-22:7 g++-13:9 g++-14:9
+    ladders published clang++-19:7 clang++-22:7 g++-13:9 g++-14:9
+    ordinary published clang++-19:7 clang++-22:7 g++-13:9 g++-14:9
+noexcept C++17 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+noexcept C++20 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+noexcept C++23 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+return-direct C++17 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+return-direct C++20 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+return-direct C++23 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+return-type C++17 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+return-type C++20 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+return-type C++23 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+up-alias C++17 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+up-alias C++20 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+up-alias C++23 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+up-alias-wrap C++17 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+up-alias-wrap C++20 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+up-alias-wrap C++23 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+up-default C++17 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+up-default C++20 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+up-default C++23 clang++-19:7->7 clang++-22:7->7 g++-13:7->50 g++-14:7->50
+    engine published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ladders published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
+    ordinary published clang++-19:7 clang++-22:7 g++-13:50 g++-14:50
