@@ -222,6 +222,12 @@ impl MigrationReport {
 pub(super) struct ObserverRow {
     id: Digest,
     state: State,
+    /// Its job compared the two images: also an `unchanged` reader that had
+    /// a job (Rule U, §5.5), whose sections are folded like the others'.
+    compared: bool,
+    /// No edit reaches it: `Report::edit_reaches` over its pre shard, false
+    /// for an observer given without one.
+    no_edit: bool,
     post_scope_known: bool,
     /// Section 52 is independent of the section 44 finding.
     pending_sites: Option<Digest>,
@@ -234,7 +240,8 @@ pub(super) struct ObserverRow {
 
 impl ObserverRow {
     fn at_base(&self, overlay: &OverlayRun) -> bool {
-        self.post_scope_known
+        self.no_edit
+            && self.post_scope_known
             && matches!(self.state, State::Verified | State::Mismatch | State::Unchanged)
             && self.post_files.iter().all(|&index| {
                 let file = &overlay.overlay.files[index];
@@ -247,6 +254,7 @@ impl ObserverRow {
         state: State,
         overlay: Option<&OverlayRun>,
         post: Option<&Shard>,
+        no_edit: bool,
     ) -> Self {
         let mut post_files = BTreeSet::new();
         let mut post_scope_known = state == State::Unchanged;
@@ -263,15 +271,15 @@ impl ObserverRow {
                 }
             }
         }
-        let spellings = if matches!(state, State::Verified | State::Mismatch) {
-            post.and_then(|s| s.spellings.clone())
-        } else {
-            None
-        };
+        let compared = matches!(state, State::Verified | State::Mismatch)
+            || (state == State::Unchanged && post.is_some());
+        let spellings = if compared { post.and_then(|s| s.spellings.clone()) } else { None };
         let pending_sites = post.and_then(|s| s.pending_sites);
         Self {
             id,
             state,
+            compared,
+            no_edit,
             post_scope_known,
             post_files,
             spellings,
@@ -498,8 +506,10 @@ impl Report {
         out
     }
 
-    /// Readers whose scoped post-parse saw no changed overlay input.
-    /// Callers retiring a trial must also check their original input set.
+    /// Readers that no edit reaches (§5.5): `edit_reaches`, which Rule U asks
+    /// too, has no reason over the original inputs, and the scoped post-parse
+    /// saw no changed overlay input. An observer given without its pre shard
+    /// is not one.
     pub fn migration_base_readers(&self) -> BTreeSet<Digest> {
         let Some(overlay) = &self.overlay else { return BTreeSet::new() };
         self.migration_observers
@@ -856,15 +866,15 @@ impl Report {
     /// can be repaired, but the image itself has no complete comparison.
     pub fn migration_coverage(&self) -> (BTreeSet<Digest>, bool) {
         // The two sections are required together on a ruled shard. Only
-        // verified and mismatching readers contribute to either fold. Check
+        // readers whose job compared contribute to either fold. Check
         // each total against that population, even when both totals are zero.
         let mut missing: BTreeSet<_> = self.observers.iter().copied().collect();
         let mut compared = 0;
         for row in self.migration_observers.iter().flat_map(BTreeMap::values) {
-            match row.state {
-                State::Verified | State::Mismatch => compared += 1,
-                State::NotParsed => {}
-                _ => continue,
+            if row.compared {
+                compared += 1;
+            } else if row.state != State::NotParsed {
+                continue;
             }
             missing.remove(&row.id);
         }
@@ -936,7 +946,7 @@ fn parse_coverage(
     let Some(overlay) = overlay else { return (BTreeSet::new(), BTreeSet::new()) };
     let (mut parsed, mut unparsed_files) = (BTreeSet::new(), BTreeSet::new());
     for row in readers.values() {
-        if row.post_scope_known && matches!(row.state, State::Verified | State::Mismatch) {
+        if row.post_scope_known && row.compared {
             parsed.insert(row.id);
         } else {
             unparsed_files.extend(
@@ -1149,7 +1159,7 @@ fn site_answer(
             CandidateReading::Slot(index) => row.spelling_answer(index),
         };
         let read_file = row.post_files.contains(&file);
-        let parsed = matches!(row.state, State::Verified | State::Mismatch);
+        let parsed = row.compared;
         if answer == SiteAnswer::Refuted && read_file && (parsed || row.state == State::NotParsed) {
             refuted = true;
             if row.state == State::NotParsed {
@@ -1196,7 +1206,7 @@ mod repair_tests {
         let key = Digest([1; 32]);
         let other = Digest([2; 32]);
         let slots = [Obligation { file: 3, lo: 42, hi: 44, key }];
-        let mut row = ObserverRow::new(key, State::Mismatch, None, None);
+        let mut row = ObserverRow::new(key, State::Mismatch, None, None, false);
         row.post_files.insert(3);
         let points = |row: &ObserverRow| row.refuted_spellings(&slots).collect::<Vec<_>>();
         assert!(points(&row).is_empty());
