@@ -3651,7 +3651,24 @@ fn combine_landings(
                 note.extend(at.macro_site.as_ref().map_or(&[][..], |m| &m.name[..]));
                 notes.insert(note);
             }
-            Stance::Refuse { reason: Reason::UsesDisagree.into(), pins: all }
+            // THROWAWAY: the one text that some readings need is written for all.
+            let mut texts: Vec<_> = landings
+                .iter()
+                .filter_map(claimed)
+                .filter_map(|s| match s {
+                    Stance::Replace { pieces, unkeyed, .. } => Some((pieces, unkeyed)),
+                    _ => None,
+                })
+                .collect();
+            texts.dedup_by(|a, b| a.0 == b.0);
+            match texts.pop() {
+                Some((pieces, unkeyed))
+                    if texts.is_empty() && std::env::var_os("SLIP_TA_ONE_TEXT").is_some() =>
+                {
+                    Stance::Replace { pieces, rung: 3, unkeyed, pins: all }
+                }
+                _ => Stance::Refuse { reason: Reason::UsesDisagree.into(), pins: all },
+            }
         }
     };
     if two_tiers && matches!(stance, Stance::Replace { .. }) {

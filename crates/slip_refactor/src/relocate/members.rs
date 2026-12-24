@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use slip_digest::query::{Keys, NoUnitId};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, NamespaceData, TemplLinkKind};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData, TemplLinkKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::TypeView;
@@ -1778,6 +1778,11 @@ fn check_complete(
             continue;
         }
         let Some(key) = unit_key(ast, sm, keys, file_cache, e) else { continue };
+        // THROWAWAY (WP-718 stage 1): a friend of a dependency's entity. The
+        // entity stays, and the friend's text goes with its class.
+        if ast.decls.get(d).misc().friend() != FriendKind::None && !keys.owned(e) {
+            continue;
+        }
         if !recorded.contains(&key) {
             let name = slip_digest::display_name(ast, e);
             return Err(format!(
