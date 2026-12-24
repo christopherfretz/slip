@@ -305,15 +305,15 @@ namespace a18 { using namespace z; } namespace b18 { using namespace z; }
 "
     .to_owned();
     for n in (0..18).rev() {
-        let next = n + 1;
         for name in ["a", "b"] {
-            text += &format!(
-                "namespace {name}{n} {{ using namespace a{next}; using namespace b{next}; }}\n"
-            );
+            text += &DIRECTIVES
+                .replace("NAME", &format!("{name}{n}"))
+                .replace("NEXT", &(n + 1).to_string());
         }
     }
     text + "using namespace a0; using namespace b0;\n"
 }
+const DIRECTIVES: &str = "namespace NAME { using namespace aNEXT; using namespace bNEXT; }\n";
 
 /// A lookup whose routes the front end did not list in full. With a function
 /// in `acme` the value changes for every compiler. Without one the image is
@@ -328,13 +328,13 @@ constexpr int x = X<legacy::E>::v;
 int main() { int (*volatile p)() = probe; return p ? 50 : x; }
 ";
     let check = partial("hit(T())");
-    let deep = deep_directives();
+    let directives = deep_directives();
     let programs = [
         ("empty", "namespace acme { }\n", Attempt),
         ("function", "namespace acme { int hit(const W<int> &); }\n", Wrong(50)),
     ]
     .map(|(name, acme, expect)| {
-        let dep = format!("{PRELUDE}{deep}{probe}{acme}{check}");
+        let dep = format!("{PRELUDE}{directives}{probe}{acme}{check}");
         moved(name, dep, source.to_owned(), expect)
     });
     check_at(&ALL, "routes-unknown", &programs, "");

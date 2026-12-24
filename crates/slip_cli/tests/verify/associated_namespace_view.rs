@@ -25,7 +25,7 @@ template <class A, class B> struct Two { };
 template <template <class> class T> struct Templ { };
 template <class T> struct Box { };
 template <class T> struct Al { using type = T; };
-namespace dep { template <class T> struct Vec { }; }
+namespace dep { template <class T> struct Vec { }; template <class A, class B> struct Pair { }; }
 ";
 /// `X<T>::v` is 9 if `hit(T())` can be called, else 7.
 const CHECK: &str = "template <class T, class U = void> struct X { static constexpr int v = 7; };
@@ -227,15 +227,15 @@ pub(super) fn check_at(standards: &[&str], name: &str, programs: &[Program], lin
 }
 
 /// The ways a class or an enumeration brings its namespace, with every
-/// content of the dependency's `acme`. The right image is refused if a
-/// namespace of the lookup holds a function: `legacy` itself, or the global
-/// one, which a class or a template declared there brings.
+/// content of the dependency's `acme`. The right image is refused if `legacy`
+/// holds a function, or if a class or a template of the global namespace brings
+/// that one, which always counts as holding a function.
 #[test]
 fn a_namespace_is_written_from_the_class_that_brings_it() {
     let e = "namespace legacy { struct E { int v; }; }";
     let inner = |text: &str| format!("namespace legacy {{ {text} }}");
     let base = |text: &str| format!("struct Z {{ }};\n{e}\n{text}");
-    let ways: [(&str, String, &str); 23] = [
+    let ways: [(&str, String, &str); 24] = [
         ("class", e.to_owned(), "legacy::E"),
         ("argument", e.to_owned(), "Two<legacy::E, int>"),
         ("dependency_argument", e.to_owned(), "dep::Vec<legacy::E>"),
@@ -277,6 +277,7 @@ fn a_namespace_is_written_from_the_class_that_brings_it() {
         ),
         // The class of the dependency brings `acme` too, before and after.
         ("both", e.to_owned(), "Two<legacy::E, acme::P>"),
+        ("both_in_dependency", e.to_owned(), "dep::Pair<legacy::E, acme::P>"),
     ];
     let in_legacy = ["friend", "local_class"];
     let in_global = [
@@ -297,7 +298,7 @@ fn a_namespace_is_written_from_the_class_that_brings_it() {
         for (what, acme, expect) in contents {
             let class = "namespace acme { struct P { }; }\n";
             // `acme` was found before as well.
-            let both = *way == "both";
+            let both = way.starts_with("both");
             if both && what != "empty" {
                 continue;
             }
@@ -314,8 +315,8 @@ fn a_namespace_is_written_from_the_class_that_brings_it() {
 
 /// Two entities bring the namespace, and one of them stays. Or another class
 /// brings `acme` after the move than brought `legacy` before. `Two` is global
-/// and brings the global namespace, which holds a function, so the right image
-/// is refused too.
+/// and brings the global namespace, which counts as holding a function, so the
+/// right image is refused too.
 #[test]
 fn another_class_that_brings_the_destination_is_a_difference() {
     let two = "namespace legacy { struct S { }; struct E { int v; }; }";
