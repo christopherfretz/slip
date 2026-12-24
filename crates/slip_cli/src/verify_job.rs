@@ -327,6 +327,10 @@ fn compare_live(
     let mut post = Post::new(output, rules_id, !rules.is_empty());
     post.rebuilt_use = rebuilt_section(&walked_rebuilt, files, &observer.command.directory);
     post.read_only_cuts = read_only_cuts_section(&walked_rebuilt.cut_details);
+    if through.is_some() && slip_digest::has_linker_text(input) {
+        let name = slip_verify::run::LINKER_TEXT_COUNTER.to_owned();
+        post.counters.push(Counter { name, value: 1 });
+    }
     post.spellings = through.as_mut().and_then(|t| t.spellings.take());
     let unverifiable_now =
         |post: Post, reason: &str| Ok((post, unverifiable(reason, pre_id, rules_id)));
@@ -552,6 +556,11 @@ fn compare_live(
     if nominated > 0 {
         let name = slip_verify::run::NOMINATIONS_COUNTER.to_owned();
         post.counters.push(Counter { name, value: nominated });
+    }
+    // WP-609: read by the publication gate alone.
+    if comparison.recorded_part_differs > 0 {
+        let name = slip_verify::run::RECORDED_PART_COUNTER.to_owned();
+        post.counters.push(Counter { name, value: comparison.recorded_part_differs });
     }
     // WP-255: Kiln's witnesses of each dropped nomination's directives.
     post.counters.extend(nomination_witness_counters(

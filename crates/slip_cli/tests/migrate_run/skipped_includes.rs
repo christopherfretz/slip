@@ -1268,37 +1268,58 @@ fn a_dependency_that_keeps_the_root_and_skips_a_system_header_stops_nothing() {
 
 // Two causes in one reader. The skipped include is gone, and the other stays:
 // the attempt that finds the dependency's operator before the move and not
-// after it is not accounted for. So the reader is still not accepted, though the
-// change is right.
+// after it is not accounted for, and two of its substitutions are gone. The
+// changed rows refuse the reader in every mode (WP-609), though the change is
+// right: the engine withholds everything, and the other two leave `Info`
+// where it is and move the rest.
 #[test]
 fn a_skipped_include_that_stops_nothing_leaves_the_readers_other_cause() {
     under_flag(&TRIES_THE_ROOT, &["-DM=0"]).every("two-causes", &[], |what, did| {
         assert!(named(&did.summary).is_empty(), "{what}: {}", did.text);
-        if !what.contains(ENGINE[0]) && !what.contains(LADDERS[0]) {
-            did.has_value(what, (40, 40));
-            assert_eq!(did.unverified(), Some(1), "{what}: {}", did.text);
+        if !what.contains(ENGINE[0]) {
+            did.is_published(what, (40, 40));
+            let changed = did.summary.get("changed_files").and_then(Value::as_array).unwrap();
+            let own = |file: &Value| matches!(file, Value::Str(f) if f.contains("/code/own/own."));
+            assert!(changed.len() == 2 && changed.iter().all(own), "{what}: {changed:?}");
+            let frozen = did.summary.get("frozen_observers").and_then(Value::as_array).unwrap();
+            let [reader] = frozen else { panic!("{what}: {frozen:?}") };
+            assert!(get_str(reader, "main_path").unwrap().ends_with("/code/m.cpp"), "{what}");
+            assert_eq!(get_str(reader, "cause"), Some("verify_rejected"), "{what}");
+            let [stays] = reader.get("pins").and_then(Value::as_array).unwrap() else {
+                panic!("{what}: {reader:?}")
+            };
+            // Site ladders write the name without its namespace.
+            let name = get_str(stays, "name").unwrap();
+            assert_eq!(name.rsplit("::").next(), Some("Info"), "{what}: {name}");
             return;
         }
         did.is_withheld(what, None);
-        if what.contains(ENGINE[0]) {
-            let mut rows: Vec<_> = did
-                .rows(what)
-                .iter()
-                .map(|row| {
-                    let said = row.get("post").and_then(|p| get_str(p, "what")).unwrap();
-                    let file = get_str(row, "file").unwrap().rsplit('/').next().unwrap();
-                    (get_str(row, "kind").unwrap(), file, said)
-                })
-                .collect();
-            rows.sort_unstable();
-            rows.dedup();
-            let left = [
-                ("DerivedChanged", "d.h", ""),
-                ("DerivedChanged", "type_traits", ""),
-                ("DerivedIndeterminate", "kit.h", "unaccounted substitution/unaccounted"),
-            ];
-            assert_eq!(rows, left, "{what}");
-        }
+        let rounds = rounds_of(&did.summary);
+        let control = rounds.last().and_then(|r| r.get("site_ladders")?.get("judged_control"));
+        let of = |member: &str| control.and_then(|c| c.get(member));
+        // Not verify alone: the gate refuses the reader for its changed rows.
+        let alone = of("stopped_by_verify_alone").and_then(Value::as_array);
+        assert_eq!(alone, Some(&[][..]), "{what}");
+        let readers = of("unpublished").and_then(|u| u.get("readers")?.as_array()).unwrap();
+        let [reader] = readers else { panic!("{what}: {readers:?}") };
+        let rows = reader.get("rows").and_then(Value::as_array).unwrap();
+        let mut rows: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                let row = row.get("evidence").unwrap();
+                let said = row.get("post").and_then(|p| get_str(p, "what")).unwrap();
+                let file = get_str(row, "file").unwrap().rsplit('/').next().unwrap();
+                (get_str(row, "kind").unwrap(), file, said)
+            })
+            .collect();
+        rows.sort_unstable();
+        rows.dedup();
+        let left = [
+            ("DerivedChanged", "d.h", ""),
+            ("DerivedChanged", "type_traits", ""),
+            ("DerivedIndeterminate", "kit.h", "unaccounted substitution/unaccounted"),
+        ];
+        assert_eq!(rows, left, "{what}");
     });
 }
 
@@ -1532,6 +1553,12 @@ fn a_librarys_optional_part_is_judged_whatever_its_reader_moves() {
                 (false, _) => "unattributed_ownership",
             };
             assert_eq!(get_str(&did.summary, "stop_reason"), Some(stop), "{what}: {}", did.text);
+            if stop == "gate_rejected" {
+                // No edit reaches the reader, and WP-623 accepts it. That
+                // does not switch the gate off.
+                let control = wp463_ladders::report(&did.summary).get("judged_control").unwrap();
+                assert_eq!(get_u64(control, "unchanged"), Some(1), "{what}: {control:?}");
+            }
         });
         optional_part(t).every(&name, &["--closed-world"], |what, did| {
             did.is_published(what, (15, 15));

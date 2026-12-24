@@ -1100,7 +1100,9 @@ impl Walk<'_> {
         if self.unit_level() {
             let left_out = self.left_out;
             self.spelling_off += 1;
+            self.own_args = true;
             self.write_canonical_args(s, l);
+            self.own_args = false;
             self.spelling_off -= 1;
             let marked = self.left_out != left_out;
             crate::own_spelling::left_out_of_args(self, s, l, None, marked);

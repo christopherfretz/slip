@@ -8,7 +8,8 @@ use super::*;
 /// from the published image, and both must return the same value.
 enum End {
     Published,
-    /// Nothing is published, and only verify's answer stands in the way.
+    /// Nothing is published, and only verify's answer stands in the way: it
+    /// cannot decide. A row that changed is a `finding` (WP-609).
     Unverified,
     /// Nothing is published, and a reader's row has this reason.
     Row(&'static str),
@@ -92,7 +93,7 @@ namespace legacy { inline int f(A) { return 1; } }
 int main() { return legacy::call(legacy::A{}); }",
         extra: &[],
         policy: "stay legacy::f(legacy::A)",
-        end: Unverified,
+        end: Row("finding"),
     },
     Case {
         name: "requires-all-move",
@@ -194,7 +195,7 @@ int main() { return legacy::call(legacy::A{}); }",
 stay legacy::A
 stay legacy::B
 stay legacy::operator+(legacy::B, int)",
-        end: Unverified,
+        end: Row("finding"),
     },
     Case {
         name: "other-namespace",
@@ -204,7 +205,7 @@ namespace legacy { inline int swp(A&, A&) { return 9; } }
 int main() { return g::call(legacy::A{1}); }",
         extra: &[],
         policy: "stay legacy::A",
-        end: Unverified,
+        end: Row("finding"),
     },
     Case {
         name: "other-namespace-overload-stays",
@@ -214,7 +215,7 @@ namespace legacy { inline int swp(A&, A&) { return 9; } }
 int main() { return g::call(legacy::A{1}); }",
         extra: &[],
         policy: "stay legacy::swp",
-        end: Unverified,
+        end: Row("finding"),
     },
     Case {
         name: "other-namespace-requires",
@@ -224,7 +225,7 @@ namespace legacy { inline int swp(A&, A&) { return 9; } }
 int main() { return g::call(legacy::A{1}); }",
         extra: &[],
         policy: "stay legacy::A",
-        end: Unverified,
+        end: Row("finding"),
     },
     Case {
         name: "other-namespace-requires-overload-stays",
@@ -234,7 +235,7 @@ namespace legacy { inline int swp(A&, A&) { return 9; } }
 int main() { return g::call(legacy::A{1}); }",
         extra: &[],
         policy: "stay legacy::swp",
-        end: Unverified,
+        end: Row("finding"),
     },
     Case {
         name: "template-in-header",
@@ -247,7 +248,7 @@ namespace legacy { struct A { int n; }; }
 namespace g { template<class T> int call(T a) { if constexpr (requires { swp(a, a); }) return 9; else return 4; } }"), ("k.cpp", "namespace legacy { int z() { return 0; } }
 int k() { return legacy::z(); }")],
         policy: "stay legacy::swp",
-        end: Unverified,
+        end: Row("finding"),
     },
     Case {
         name: "template-in-read-only-header",
@@ -257,7 +258,7 @@ int main() { return g::call(legacy::A{1}); }"#,
         extra: &[("dep/h.h", "#pragma once
 namespace g { template<class T> int call(T a) { if constexpr (requires { swp(a, a); }) return 9; else return 4; } }")],
         policy: "stay legacy::swp",
-        end: Unverified,
+        end: Row("finding"),
     },
     Case {
         name: "range-for",
@@ -295,7 +296,7 @@ namespace legacy { int unrelated() { return 0; } }"#,
 namespace acme { extern "C" int cf(int, int = 3); }"#,
         )],
         policy: "",
-        end: Unverified,
+        end: Row("finding"),
     },
     Case {
         name: "default-argument-noexcept",
@@ -313,7 +314,7 @@ namespace legacy { int unrelated() { return 0; } }"#,
 namespace acme { extern "C" int cf(int, int = 3) noexcept(true); }"#,
         )],
         policy: "",
-        end: Unverified,
+        end: Row("finding"),
     },
     Case {
         name: "default-argument-two-files",
@@ -339,7 +340,7 @@ namespace legacy { extern "C" int cf(int x, int y) { return x + y; } int z() { r
             ),
         ],
         policy: "",
-        end: Unverified,
+        end: Row("finding"),
     },
     Case {
         name: "overload-stays",
@@ -665,7 +666,7 @@ WRAP(namespace legacy { int hv(N a) { return a.n; } })
 int main() { return legacy::look(legacy::N{3}) - 3; }",
         extra: &[],
         policy: "",
-        end: Unverified,
+        end: Row("finding"),
     },
     Case {
         name: "global-template",
@@ -677,7 +678,7 @@ WRAP(namespace legacy { int hv(N a) { return a.n; } })
 int main() { return look(legacy::N{3})-3; }",
         extra: &[],
         policy: "",
-        end: Unverified,
+        end: Row("finding"),
     },
     Case {
         name: "operator",
@@ -690,7 +691,7 @@ WRAP(namespace legacy { int operator+(N a, N) { return a.n; } })
 int main() { return look(legacy::N{3})-3; }",
         extra: &[],
         policy: "",
-        end: Unverified,
+        end: Row("finding"),
     },
     Case {
         name: "requires",
@@ -701,7 +702,7 @@ WRAP(namespace legacy { int hv(N a) { return a.n; } })
 int main() { return look(legacy::N{3})-3; }",
         extra: &[],
         policy: "",
-        end: Unverified,
+        end: Row("finding"),
     },
     Case {
         name: "base-class",
@@ -714,7 +715,7 @@ WRAP(namespace legacy { int hv(N a) { return a.n; } })
 int main() { return look(x::D{{3}})-3; }",
         extra: &[],
         policy: "",
-        end: Unverified,
+        end: Row("finding"),
     },
     Case {
         name: "template-argument",
@@ -727,7 +728,7 @@ WRAP(namespace legacy { int hv(Box<N> a) { return a.t.n; } })
 int main() { return look(Box<legacy::N>{{3}})-3; }",
         extra: &[],
         policy: "",
-        end: Unverified,
+        end: Row("finding"),
     },
     Case {
         name: "two-files",
@@ -742,7 +743,7 @@ template<class T> int look(T t) { return hv(t); }
 namespace legacy { struct N { int n; }; int hv(N); }"), ("k.cpp", r#"#include "h.h"
 int k() { return look(legacy::N{0}); }"#)],
         policy: "",
-        end: Unverified,
+        end: Row("finding"),
     },
     Case {
         name: "no-template",
@@ -813,7 +814,7 @@ WRAP(namespace legacy { int hv(N a) { return a.n; } })
 int main() { return look(legacy::N{3})-3; }",
         extra: &[],
         policy: "",
-        end: Unverified,
+        end: Row("finding"),
     },
 ];
 

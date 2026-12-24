@@ -1,8 +1,9 @@
 # WP-156 (S7): a lambda in an operand, in a variable's, an alias's and a
-# function's operand unit.
+# function's operand unit. The operand unit writes the lambda's number, and the
+# lambda has a unit that holds its body (WP-611).
 exact derived
 removed lib::make(lib::X)
-derived-changed h()::<operands>
-derived-changed l::<operands>
-derived-changed tag::<operands>
+derived-changed h()::local(0)
+derived-changed l::local(0)
+derived-changed tag::local(0)
 derived-added make<lib::X>(lib::X)
