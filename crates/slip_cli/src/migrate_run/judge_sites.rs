@@ -109,9 +109,20 @@ fn wire_error(error: slip_model::wire::Error) -> String {
     format!("migration judge offers: {error}")
 }
 
+/// By file, the text of macro arguments: the offsets of the first and the last
+/// token of each run.
+type Ranges = BTreeMap<Vec<u8>, BTreeSet<(u32, u32)>>;
+
+fn meets(ranges: &Ranges, site: &Site) -> bool {
+    ranges.get(&site.file.path).is_some_and(|runs| {
+        // The first token of a run is before the end of the site.
+        runs.range(..(site.hi, 0)).any(|&(_, last)| last >= site.lo)
+    })
+}
+
 fn decode(
     bytes: &[u8],
-    pasted: &mut BTreeMap<Vec<u8>, BTreeSet<u32>>,
+    [pasted, stringized]: [&mut Ranges; 2],
     next: &mut BTreeMap<Site, BTreeSet<Vec<u8>>>,
 ) -> Result<Vec<Offer>, String> {
     let mut d = Decoder::new(bytes);
@@ -177,13 +188,17 @@ fn decode(
     while d.remaining() != 0 {
         let path = d.bytes().map_err(wire_error)?;
         if !is_file_path(path) {
-            return Err("invalid paste evidence path".into());
+            return Err("invalid argument evidence path".into());
         }
-        let offsets = pasted.entry(path.to_vec()).or_default();
+        let strings = d.bool().map_err(wire_error)?;
+        let of = if strings { &mut *stringized } else { &mut *pasted };
+        let ranges = of.entry(path.to_vec()).or_default();
         for _ in 0..d.count().map_err(wire_error)? {
-            let offset = u32::try_from(d.uv().map_err(wire_error)?)
-                .map_err(|_| "paste offset exceeds u32")?;
-            offsets.insert(offset);
+            let mut offset = || {
+                u32::try_from(d.uv().map_err(wire_error)?)
+                    .map_err(|_| "an argument offset exceeds u32".to_owned())
+            };
+            ranges.insert((offset()?, offset()?));
         }
     }
     d.finish().map_err(wire_error)?;
@@ -207,7 +222,9 @@ fn checked_keys(
 
 #[derive(Clone, Default)]
 pub(super) struct Offers {
-    pasted: BTreeMap<Vec<u8>, BTreeSet<u32>>,
+    pasted: Ranges,
+    /// What a `#` made a string of, in any reader.
+    stringized: Ranges,
     arguments: BTreeSet<(Site, Digest)>,
     readers: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
     shards: BTreeMap<Digest, Digest>,
@@ -249,7 +266,7 @@ impl Offers {
         for file in inputs {
             self.readers.entry(file.path.clone()).or_default().insert(shard.observer);
         }
-        for offer in decode(raw, &mut self.pasted, &mut self.next)? {
+        for offer in decode(raw, [&mut self.pasted, &mut self.stringized], &mut self.next)? {
             let Ok(file) = edits.files.binary_search(&offer.site.file) else {
                 return Err("a judge offer names a file outside its map claims".into());
             };
@@ -261,8 +278,8 @@ impl Offers {
             let mut claims =
                 edits.claims[at..].iter().take_while(|c| (c.file, c.lo, c.hi) == range);
             let Some(claim) = claims.next() else { continue };
-            // The mapper emits a T1 offer only for a refused stringized
-            // argument after checking every landing. Still match the
+            // The mapper emits a T1 offer for a refused stringized argument, or
+            // for one whose uses disagree, after checking every landing. Match the
             // original stance and unique range against this shard.
             let argument = claim.tiers == tiers::T1;
             if claim.stance != offer.original
@@ -613,8 +630,16 @@ impl Site {
 }
 
 impl Offers {
-    pub(super) fn propose(&self, proposals: &mut slip_reduce::ladder::Proposals) {
+    /// `rooted`: the offers of an argument's rooted text because its uses
+    /// disagree. Returns the sites that get none, since some reader makes a
+    /// string of the argument and that string would change.
+    pub(super) fn propose(
+        &self,
+        proposals: &mut slip_reduce::ladder::Proposals,
+        rooted: &BTreeSet<(slip_reduce::ladder::Site, Digest)>,
+    ) -> BTreeSet<slip_reduce::ladder::Site> {
         use slip_reduce::ladder::{Piece as Part, Proposal, Rung};
+        let mut declined = BTreeSet::new();
         for (site, texts) in &self.next {
             let rank = 1 + JudgeRung::Rooted as u32;
             let rung = |text: &Vec<u8>| (rank, Rung::replace(vec![Part::Literal(text.clone())]));
@@ -626,15 +651,15 @@ impl Offers {
             });
         }
         for (site, readers) in &self.by_site {
-            let pasted = self
-                .pasted
-                .get(&site.file.path)
-                .is_some_and(|offsets| offsets.range(site.lo..site.hi).next().is_some());
             for (&reader, offer) in readers {
                 // Exclude only the additional T1 offer. An existing mapped
                 // write or a file spelling still goes to the full judge.
-                if pasted && self.arguments.contains(&(site.clone(), reader)) {
+                if self.arguments.contains(&(site.clone(), reader)) && meets(&self.pasted, site) {
                     proposals.observe(site.physical(), &[], slip_model::edits::Reason::Pasted);
+                    continue;
+                }
+                if rooted.contains(&(site.physical(), reader)) && meets(&self.stringized, site) {
+                    declined.insert(site.physical());
                     continue;
                 }
                 if offer.original == Stance::Keep && !proposals.refused(&site.physical()) {
@@ -661,6 +686,7 @@ impl Offers {
                 });
             }
         }
+        declined
     }
 
     /// Role obligations always name entities in the pre-image key space.
@@ -815,6 +841,38 @@ impl Offers {
 pub(super) mod tests {
     use super::*;
 
+    /// The text of an argument that some reader pastes or stringizes rules out
+    /// an offer that meets it. Other sites and other files are free.
+    #[test]
+    fn a_run_of_argument_text_meets_the_sites_that_it_covers() {
+        let mut raw = encode(&[], &[]);
+        let mut e = Encoder::new();
+        e.bytes(b"/a.h").bool(false).count(1).uv(40).uv(40);
+        e.bytes(b"/a.h").bool(true).count(2).uv(5).uv(9).uv(20).uv(20);
+        raw.extend(e.into_bytes());
+        let (mut pasted, mut stringized) = (Ranges::new(), Ranges::new());
+        decode(&raw, [&mut pasted, &mut stringized], &mut BTreeMap::new()).unwrap();
+        let site = |path: &[u8], lo, hi| Site {
+            file: FileRef { path: path.to_vec(), size: 99, content: Digest([1; 32]) },
+            lo,
+            hi,
+        };
+        let met = |runs: &Ranges, lo, hi| meets(runs, &site(b"/a.h", lo, hi));
+        for (lo, hi, want) in [
+            (0, 5, false),
+            (0, 6, true),
+            (6, 7, true),
+            (9, 12, true),
+            (10, 20, false),
+            (18, 25, true),
+            (21, 45, false),
+        ] {
+            assert_eq!(met(&stringized, lo, hi), want, "{lo}..{hi}");
+        }
+        assert!(met(&pasted, 38, 41) && !met(&pasted, 41, 45) && !met(&pasted, 5, 9));
+        assert!(!meets(&stringized, &site(b"/b.h", 5, 9)));
+    }
+
     #[test]
     fn wp471_only_a_refusal_activates_the_keep_readers_alternative() {
         use slip_model::edits::Reason;
@@ -856,7 +914,7 @@ pub(super) mod tests {
         {
             let mut proposals = Proposals::default();
             proposals.observe(site.physical(), &[expected.key], reason);
-            offers.propose(&mut proposals);
+            offers.propose(&mut proposals, &BTreeSet::new());
             let ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
             assert_eq!(offers.sweep_actions(&ladders)[&site], action, "{reason:?}");
         }
@@ -1360,7 +1418,7 @@ pub(super) mod tests {
             offers.by_site.insert(site, BTreeMap::from([(reader, offer)]));
         }
         let mut proposals = Proposals::default();
-        offers.propose(&mut proposals);
+        offers.propose(&mut proposals, &BTreeSet::new());
         let ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: true });
         let actions = offers.sweep_actions(&ladders);
         let choices = offers.sweep_choices(&actions);

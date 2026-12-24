@@ -112,6 +112,8 @@ pub enum PostReason {
     UnrootedFull,
     /// The original vote to keep did not establish a binding certificate.
     UncertifiedKeep,
+    /// The uses of a macro argument want different texts.
+    UsesDisagree,
     /// A later rung changes the bytes of P0's keep vote.
     KeepAlternative,
     /// The candidate must preserve the complete definition-time set.
@@ -501,7 +503,7 @@ pub(super) fn judge_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Expect
     exact_binding(ask, keys)
 }
 
-fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {
+pub(super) fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {
     let row = ask.unit.ast().written_refs.get(ask.anchor);
     let terminal = ask.unit.ast().written_refs.get(ask.terminal);
     let dependent = terminal.flags & REF_DEPENDENT != 0;

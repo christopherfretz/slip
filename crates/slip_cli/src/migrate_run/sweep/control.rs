@@ -53,6 +53,7 @@ impl Frame {
             declarations: _,
             definitions: _,
             stringized: _,
+            rooted_arguments: _,
             contested: _,
             // The same, but for `directive_sites` and `alias_slots`, which each
             // comparison fills afresh before it reads them.

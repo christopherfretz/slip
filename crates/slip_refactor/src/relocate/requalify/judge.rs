@@ -98,6 +98,17 @@ impl Offer {
         Some(Self { start, candidates })
     }
 
+    /// The rooted text of an argument whose uses want different texts.
+    pub(super) fn rooted_argument(expected: ExpectedBinding, text: Vec<u8>) -> Self {
+        let candidate = JudgeCandidate {
+            rung: JudgeRung::Rooted,
+            action: JudgeAction::Replace(text),
+            expected,
+            check: JudgeCertificate::Post(PostReason::UsesDisagree),
+        };
+        Self { start: JudgeRung::Rooted, candidates: vec![candidate] }
+    }
+
     pub(super) fn from_edit(
         spellings: Vec<(JudgeRung, Result<JudgeSpelling, super::rejected::Why>)>,
         expected: ExpectedBinding,

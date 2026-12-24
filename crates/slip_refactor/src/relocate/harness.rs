@@ -22,33 +22,60 @@ use super::blocks::{
 };
 use super::requalify::{self, Survey};
 
-/// Paste-only arguments need not have a written-reference row at all.
-/// Carry their actual operand locations from the same pre-image parse.
+/// The text of the reader's macro arguments that a `##` joined, and the text
+/// that a `#` made a string of: from the first to the last token, per file. Such
+/// an argument need not have a written-reference row at all. The locations are
+/// those that Kiln recorded in the same pre-image parse.
 #[must_use]
-pub fn pasted_arguments(unit: &Unit<'_>) -> Vec<u8> {
+pub fn operator_arguments(unit: &Unit<'_>) -> Vec<u8> {
     use slip_kiln::kiln::pp::{MadeKind, SpelledIn};
     let Some(pp) = unit.pp_record() else { return Vec::new() };
     let sm = unit.sm();
-    let mut files = BTreeMap::<&[u8], BTreeSet<u32>>::new();
+    let written = |at| {
+        let (file, offset) = sm.offset_of(at)?;
+        Some((unit.real_path(file)?, offset))
+    };
+    let mut files = BTreeMap::<(&[u8], bool), BTreeSet<(u32, u32)>>::new();
     for loc in pp.mades() {
         let Some(made) = pp.made(sm, loc) else { continue };
-        if made.kind != MadeKind::Paste {
+        if made.kind == MadeKind::Paste {
+            for &operand in made.operands {
+                if let SpelledIn::Arg(at) = pp.spelled_in(sm, operand)
+                    && let Some((path, offset)) = written(at)
+                {
+                    files.entry((path, false)).or_default().insert((offset, offset));
+                }
+            }
             continue;
         }
-        for &operand in made.operands {
-            if let SpelledIn::Arg(at) = pp.spelled_in(sm, operand)
-                && let Some((file, offset)) = sm.offset_of(at)
-                && let Some(path) = unit.real_path(file)
-            {
-                files.entry(path).or_default().insert(offset);
+        // The tokens of one argument of an invocation in a file are one run of
+        // its text. Those of a forwarded argument can have others between.
+        let mut run = None;
+        for (token, _) in pp.stringized_tokens(sm, loc).into_iter().flatten() {
+            let (at, direct) = match pp.spelled_in(sm, token) {
+                SpelledIn::File(at) => (at, true),
+                SpelledIn::Arg(at) => (at, false),
+                _ => continue,
+            };
+            let Some((path, offset)) = written(at) else { continue };
+            match &mut run {
+                Some((of, _, hi)) if direct && *of == path && *hi <= offset => *hi = offset,
+                _ => {
+                    if let Some((of, lo, hi)) = run.replace((path, offset, offset)) {
+                        files.entry((of, true)).or_default().insert((lo, hi));
+                    }
+                }
             }
+        }
+        if let Some((of, lo, hi)) = run {
+            files.entry((of, true)).or_default().insert((lo, hi));
         }
     }
     let mut e = slip_model::wire::Encoder::new();
-    for (path, offsets) in files {
-        e.bytes(path).count(offsets.len());
-        for offset in offsets {
-            e.uv(u64::from(offset));
+    for ((path, stringized), ranges) in files {
+        e.bytes(path).bool(stringized).count(ranges.len());
+        for (lo, hi) in ranges {
+            e.uv(u64::from(lo)).uv(u64::from(hi));
         }
     }
     e.into_bytes()
@@ -795,6 +822,10 @@ pub fn spell_rejected_codes(edit_set: &EditSet) -> BTreeMap<Place, BTreeSet<Stri
 
 /// A replacement at this exact argument site relies on the split stringization certificate.
 pub const STRINGIZED_SPLIT_NOTE: &[u8] = b"stringized split certificate";
+
+/// On a claim whose uses of one macro argument disagree: its rooted text is
+/// offered to the judge.
+pub const ROOTED_ARGUMENT_NOTE: &[u8] = b"rooted_argument";
 
 pub(super) const LOOKUP_BLOCKER_NOTE: &str = "lookup waits for opening: ";
 

@@ -1461,7 +1461,7 @@ fn map_shard_migrate_plan(
     let directory = &observer.command.directory;
     let transform_id = mp.transform_id;
     let mut written = mp.physical.then(Vec::new);
-    let mut pasted = Vec::new();
+    let mut operators = Vec::new();
     let mut loaded = base.map(|(_, id, overlay)| post::Loaded::new(overlay, *id));
     if let Some(l) = &mut loaded {
         l.index()?;
@@ -1520,7 +1520,7 @@ fn map_shard_migrate_plan(
                     written.as_mut(),
                 )?;
                 if mp.physical && mp.judge_sites {
-                    pasted = slip_refactor::relocate::harness::pasted_arguments(unit);
+                    operators = slip_refactor::relocate::harness::operator_arguments(unit);
                 }
                 let (plan, rq) = slip_refactor::relocate::harness::plan_unit_with_census(
                     unit,
@@ -1648,7 +1648,7 @@ fn map_shard_migrate_plan(
             let judge = mp.judge_sites.then(|| {
                 let mut raw =
                     crate::migrate_run::judge_sites::encode(&plan.judge_sites, &plan.next_rungs);
-                raw.extend(pasted);
+                raw.extend(operators);
                 ("judge", raw)
             });
             let census =

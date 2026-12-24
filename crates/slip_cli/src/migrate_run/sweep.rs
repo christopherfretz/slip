@@ -17,7 +17,7 @@ use slip_model::transform::Transform;
 use slip_model::{Digest, Plan, Shard, Status};
 use slip_reduce::fold::{FoldOutput, Physical};
 use slip_reduce::ladder::{Base, Ladders, Proposals, Range, Rung, Site};
-use slip_refactor::relocate::harness::STRINGIZED_SPLIT_NOTE;
+use slip_refactor::relocate::harness::{ROOTED_ARGUMENT_NOTE, STRINGIZED_SPLIT_NOTE};
 use slip_refactor::relocate::requalify::recheck::Failure as RecheckFailure;
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 use slip_verify::run::migration::{MigrationReport, MigrationTier, SiteAnswer};
@@ -58,6 +58,7 @@ pub(super) struct Sweep {
     survey: blame::Survey,
     declarations: census::Declarators,
     stringized: BTreeSet<Site>,
+    rooted_arguments: BTreeSet<(Site, Digest)>,
 }
 
 pub(super) fn site(path: &[u8], lo: u64, hi: u64) -> Site {
@@ -85,6 +86,10 @@ impl Sweep {
         self.proposals.add_shard(shard, 0).map_err(Failure::Input)?;
         if let Some(edits) = &shard.edits {
             for c in &edits.claims {
+                if c.notes.iter().any(|n| n == ROOTED_ARGUMENT_NOTE) {
+                    let path = &edits.files[c.file as usize].path;
+                    self.rooted_arguments.insert((site(path, c.lo, c.hi), shard.observer));
+                }
                 if c.notes.iter().any(|n| n.starts_with(b"stringized ")) {
                     let path = &edits.files[c.file as usize].path;
                     let at = site(path, c.lo, c.hi);
@@ -240,7 +245,11 @@ impl Sweep {
     }
 
     pub fn finish(mut self, offers: &Offers, tally: &ContestTally) -> Projection {
-        offers.propose(&mut self.proposals);
+        let declined = offers.propose(&mut self.proposals, &self.rooted_arguments);
+        let mut rooted_arguments: BTreeSet<_> =
+            self.rooted_arguments.into_iter().map(|(at, _)| at).collect();
+        rooted_arguments.retain(|at| !declined.contains(at));
+        self.stringized.extend(declined);
         self.proposals.reserve_definitions(&self.tokens);
         for write in self.writes {
             self.proposals.add(write);
@@ -278,6 +287,7 @@ impl Sweep {
             definitions: self.definitions,
             survey: self.survey,
             stringized: self.stringized,
+            rooted_arguments,
             contested,
             ..Projection::default()
         }
@@ -451,6 +461,7 @@ pub(super) struct Projection {
     exhausted_units: BTreeSet<Digest>,
     withdrawal: withdraw::Withdrawal,
     stringized: BTreeSet<Site>,
+    rooted_arguments: BTreeSet<Site>,
     contested: BTreeSet<Site>,
     evidence: Vec<Value>,
     checked_slots: BTreeMap<Site, SiteAnswer>,
@@ -815,6 +826,9 @@ impl Projection {
         }
         if self.stringized.contains(at) {
             classes.push("stringized");
+        }
+        if l.rungs().len() > 1 && self.rooted_arguments.contains(at) {
+            classes.push("rooted_argument");
         }
         if self.ladders.dropped.contains_key(at) {
             classes.push("crossing");
@@ -1194,6 +1208,13 @@ impl Projection {
             })
             .collect();
         let guards = self.live_guards();
+        let rooted: Vec<_> = self
+            .ladders
+            .sites
+            .iter()
+            .filter(|(at, l)| l.rungs().len() > 1 && self.rooted_arguments.contains(at))
+            .collect();
+        let written = rooted.iter().filter(|(_, l)| l.number() != 0).count();
         json_obj(vec![
             ("ledger", self.trace.ledger.report()),
             ("elements", self.trace.ledger.audit.json()),
@@ -1216,6 +1237,13 @@ impl Projection {
             ("step_back_rounds", json_u64(self.steps)),
             ("replans", Value::Array(self.trace.replans.clone())),
             ("counts", map_to_json(&counts)),
+            (
+                "rooted_arguments",
+                json_obj(vec![
+                    ("offered", json_u64(rooted.len() as u64)),
+                    ("written", json_u64(written as u64)),
+                ]),
+            ),
             ("no_candidate_by_class", map_to_json(&no_candidate)),
             ("hard_pin_no_candidate_by_class", map_to_json(&hard)),
             ("sites", Value::Array(rows)),

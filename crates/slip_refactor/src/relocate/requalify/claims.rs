@@ -96,7 +96,9 @@ use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
 use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
 use crate::relocate::chains::{self, Link, Outcome, Step};
 use crate::relocate::fates::{self, Account, Block};
-use crate::relocate::harness::{LOOKUP_BLOCKER_NOTE, STRINGIZED_SPLIT_NOTE, lookup_blocker_id};
+use crate::relocate::harness::{
+    LOOKUP_BLOCKER_NOTE, ROOTED_ARGUMENT_NOTE, STRINGIZED_SPLIT_NOTE, lookup_blocker_id,
+};
 use crate::relocate::holder;
 use crate::relocate::{FileCache, NsCache, namespace_scope_unit};
 
@@ -564,6 +566,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         let mut body_edits: HashSet<Site> = HashSet::new();
         let mut judge_offers = HashMap::new();
         let mut argument_offers = HashMap::new();
+        let mut rooted_arguments = HashMap::new();
         for row in &rows {
             if let Some(site) = row.landing
                 && !matches!(row.proposal, Proposal::Prefix | Proposal::Tail)
@@ -1327,7 +1330,17 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                         cause = Some("captured");
                                         Err(Reason::MacroBody.into())
                                     }
-                                    Ok(spell::Spelled::Replace(s)) => Ok(one_obligation(s.pieces)),
+                                    Ok(spell::Spelled::Replace(s)) => {
+                                        if judge_enabled
+                                            && tier == Tier::MacroArgument
+                                            && let Some(text) = s.bytes()
+                                            && let Some(expected) = spell::exact_binding(&ask, keys)
+                                        {
+                                            let offer = Offer::rooted_argument(expected, text);
+                                            rooted_arguments.insert(row.id, offer);
+                                        }
+                                        Ok(one_obligation(s.pieces))
+                                    }
                                     Ok(spell::Spelled::KeepCertified(_)) => {
                                         Err(SpellRejected::RootedKeepCertified.into())
                                     }
@@ -1556,6 +1569,14 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     } else {
                         note_cause("t1", "uses_disagree", &mut t1_counters, &mut c.notes);
                     }
+                }
+                if c.at.tier == tiers::T1
+                    && matches!(&c.stance, Stance::Refuse { reason, .. } if *reason == Reason::UsesDisagree.into())
+                    && let Some(anchor) = one_text(landings, site_reads.get(site))
+                    && let Some(offer) = rooted_arguments.remove(&anchor)
+                {
+                    c.notes.insert(ROOTED_ARGUMENT_NOTE.to_vec());
+                    judge_offers.insert(c.anchor, offer);
                 }
                 claims.push(c);
             }
@@ -3337,6 +3358,22 @@ fn argument_agrees(
     })
 }
 
+/// The landing whose rooted text is offered for a site where the uses
+/// disagree: one that edits, if every rooted text of the site is the same.
+/// The judge decides whether each use can take it. No text is offered where a
+/// `replace` of agreeing uses would be refused too. The offers of all readers
+/// are compared with every reader's stringized arguments later.
+fn one_text(landings: &[Landing], fates: Option<&SiteFates>) -> Option<WrittenRefId> {
+    if fates.is_none_or(|f| f.guard.is_some()) || landings.iter().any(|l| l.guard.is_some()) {
+        return None;
+    }
+    let mut texts = landings.iter().filter_map(|l| l.rooted.as_ref());
+    let text = texts.next()?;
+    let edits = |l: &&Landing| matches!(l.want, Want::Claim(Stance::Replace { .. }));
+    let writer = landings.iter().find(|l| edits(l) && l.rooted.is_some())?;
+    texts.all(|t| t == text).then_some(writer.anchor)
+}
+
 /// A tier-1 respelling as one spelled piece: the whole name's text, keyed by
 /// its anchor (`edits.md` §4.2), when every piece before the anchor's is a
 /// literal or an identifier without a key. Its spelled obligation is then the
@@ -4339,6 +4376,48 @@ using namespace legacy::fs;
                 .expect("a claim");
             let Stance::Refuse { pins, .. } = c.stance else { panic!("a refusal") };
             assert_every_pin_field(&pins, a, b);
+        });
+    }
+
+    /// One rooted text for all landings, or none. A fault that refuses a
+    /// `replace` of agreeing uses refuses this text too.
+    #[test]
+    fn rq_t1_one_text_needs_an_edit_equal_texts_and_no_fault() {
+        with_anchor(|anchor, file| {
+            let landing = |want, rooted: Option<&[u8]>| Landing {
+                anchor,
+                at: At { file, lo: 0, hi: 1, tier: tiers::T1, macro_site: None },
+                want,
+                rooted: rooted.map(|text| vec![Piece::Literal(text.to_vec())]),
+                pins: Pins::default(),
+                guard: None,
+                family: None,
+                next_rung: None,
+            };
+            let edit = |text| {
+                let (rung, pins) = (2, Pins::default());
+                let edit = Stance::Replace { pieces: Vec::new(), rung, unkeyed: false, pins };
+                landing(Want::Claim(edit), Some(text))
+            };
+            let never = || landing(Want::Never, None);
+            let site = |guard| SiteFates { guard, also: Vec::new(), notes: BTreeSet::new() };
+            let (a, b) = (&b"::a::X"[..], &b"::b::X"[..]);
+            let clean = site(None);
+            assert_eq!(one_text(&[never(), edit(a), edit(a)], Some(&clean)), Some(anchor));
+            assert_eq!(one_text(&[never(), edit(a), edit(b)], Some(&clean)), None);
+            assert_eq!(
+                one_text(&[never(), landing(Want::Claim(Stance::Keep), Some(a))], Some(&clean)),
+                None
+            );
+            let uses = || [never(), edit(a)];
+            let fault = Guard { reason: Reason::Pasted, cause: "paste_edge" };
+            assert_eq!(one_text(&uses(), None), None);
+            assert_eq!(one_text(&uses(), Some(&site(Some(fault)))), None);
+            for at in 0..2 {
+                let mut landings = uses();
+                landings[at].guard = Some(fault);
+                assert_eq!(one_text(&landings, Some(&clean)), None);
+            }
         });
     }
 
