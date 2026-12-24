@@ -1283,12 +1283,12 @@ impl Walk<'_> {
         !(lies && self.c_linkage_entity(d))
     }
 
-    /// `d` is a using-declaration at namespace scope, or a shadow of one
-    /// (WP-783). It declares no entity and has no linkage, so no binary
-    /// holds the name that it spells.
+    /// `d` is a using-declaration at namespace scope (WP-783). It declares
+    /// no entity and has no linkage, so no binary holds the name that it
+    /// spells. Its shadows are implicit and have no name token.
     fn using_at_namespace_scope(&self, d: DeclId) -> bool {
         let n = self.ast.decls.get(d);
-        matches!(n.kind(), DeclKind::Using | DeclKind::UsingShadow)
+        n.kind() == DeclKind::Using
             && n.ctx().is_some_and(|c| {
                 let scope = self.ast.redecl_context(c);
                 let kind = self.ast.decls.get(scope).kind();

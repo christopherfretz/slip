@@ -419,13 +419,13 @@ is a **dependency entity** if
   a read-only file: a dependency macro's body that spells the name. A
   name token spelled in no file (made by `##`, in scratch space) is
   decided by the expansion location alone. So is a **using-declaration
-  at namespace scope**, with the shadows it introduces, whoever spells
-  its name (WP-783): it declares no entity and has no linkage, so no
+  at namespace scope**, whoever spells its name (WP-783; the shadows it
+  introduces are implicit): it declares no entity and has no linkage, so no
   binary holds that name, and the namespace it is written in is the
   only one that has it. Linkage specifications and `export` are no
   scopes here. Every other declaration keeps the rule, one that also
-  declares no entity (a namespace alias, a using-enum-declaration)
-  included. A declaration with
+  declares no entity (a namespace alias, a using-enum-declaration, a
+  using-declaration of a class) included. A declaration with
   no location in a file (a builtin, an implicitly declared function)
   lies in a read-only file; so does one whose expansion location is in
   a buffer that is not a file (`<built-in>`, the command line, a

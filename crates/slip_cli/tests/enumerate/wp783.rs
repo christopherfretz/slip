@@ -1,6 +1,5 @@
-//! WP-783: a store that an older binary wrote lists no using-declaration of a
-//! read-only macro (`spec/digest.md` §11). It is refused, never read as the
-//! list of this binary.
+//! WP-783: `slip declare` and the using-declarations of a read-only macro
+//! (`spec/verify.md` §2.1, `spec/digest.md` §11).
 use super::*;
 use slip_model::container::{Reader, Writer};
 
@@ -103,6 +102,8 @@ fn last_line(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).lines().last().unwrap_or_default().to_owned()
 }
 
+/// A store that an older binary wrote lists no using-declaration of a read-only
+/// macro. It is refused, never read as the list of this binary.
 #[test]
 fn wp783_an_older_store_is_refused() {
     for std in ["c++17", "c++23"] {
@@ -132,5 +133,49 @@ fn wp783_an_older_store_is_refused() {
         let (declared, verified) = run(std, "unseen", unseen);
         assert_code(&declared, 0, std);
         assert_eq!(last_line(&verified.unwrap()), "verdict not verified", "{std}");
+    }
+}
+
+/// Only a using-declaration at namespace scope belongs where it is written. One
+/// of a class keeps the rule for a name token: a line that names it is answered
+/// as before. (One in a function body has no unit that a line could name.)
+#[test]
+fn wp783_a_line_that_names_a_using_declaration_of_a_class_is_refused() {
+    const DEP: &str = "namespace lib { struct L { int f(int) { return 2; } }; int q(int); }\n\
+                       #define USE_F() using ::lib::L::f;\n\
+                       #define USE_Q() using ::lib::q;\n";
+    const PRE: &str = "#include \"dep/d.h\"\n\
+                       namespace legacy { USE_Q() struct C : lib::L { USE_F() }; }\n\
+                       int go() { return legacy::C().f(1); }\n";
+    let fx = Fixture::new("wp783-class-line");
+    for (root, text) in [("pre", PRE.to_owned()), ("post", PRE.replace("legacy", "acme"))] {
+        fx.write(&format!("{root}/dep/d.h"), DEP);
+        fx.write(&format!("{root}/m.cpp"), &text);
+    }
+    let db = fx.db("cdb.json", &[("pre/m.cpp", "clang++ -std=c++17 -c pre/m.cpp")]);
+    let (store, pre, post) = (fx.path("store"), fx.path("pre"), fx.path("post"));
+    let dep = fx.path("pre/dep");
+    let owned = ["--store", s(&store), "--owned", s(&pre), "--readonly", s(&dep)];
+    let parsed = fx.slip(&[&["parse", "--db", s(&db)][..], &owned].concat());
+    assert_code(&parsed, 0, "parse");
+    let plan = parse_hex_line(&parsed.stdout, "plan ").to_string();
+
+    let decl = fx.path("out.decl");
+    for (line, refused) in [
+        ("relocate legacy::C::<using ::lib::L::f> => acme::D :: =", true),
+        ("relocate legacy => :: acme\nexisting legacy::C::<using ::lib::L::f>", true),
+        ("relocate legacy => :: acme\nexisting legacy::<using ::lib::q>", false),
+    ] {
+        let text = fx.write("decl.txt", &format!("{line}\n"));
+        let mut args = vec!["declare", "--plan", &plan, "--from", s(&text), "--out", s(&decl)];
+        args.extend(["--root", s(&pre), "--post", s(&post)]);
+        let out = fx.slip(&[&args[..], &owned].concat());
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_code(&out, i32::from(refused), line);
+        assert_eq!(
+            err.contains("`legacy::C::<using ::lib::L::f>` is a dependency entity"),
+            refused,
+            "{line}: {err}"
+        );
     }
 }
