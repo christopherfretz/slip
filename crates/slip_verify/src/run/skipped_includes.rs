@@ -144,6 +144,21 @@ impl Fold {
         self.groups.iter().map(|(g, r)| (g, r.observers))
     }
 
+    /// The places that rest on the declaration that no other build exists,
+    /// each once however many observers skip it: the openers of
+    /// [`Self::groups`], and the includes answered with the closed world that
+    /// are none of these (a macro operand can be both, for two observers).
+    fn on_the_declaration(&self) -> (usize, usize) {
+        let groups: BTreeSet<_> = self.groups.keys().map(|g| (&g.file, g.line, g.column)).collect();
+        let includes: BTreeSet<_> = self
+            .named()
+            .filter(|(answer, ..)| *answer == Answer::ClosedWorld)
+            .map(|(_, x, _)| (&x.file, x.line, x.column))
+            .filter(|place| !groups.contains(place))
+            .collect();
+        (groups.len(), includes.len())
+    }
+
     /// Some include made an observer indeterminate.
     pub fn refused(&self) -> bool {
         !self.refused_observers.is_empty()
@@ -172,8 +187,9 @@ impl Fold {
 
     /// The `skipped include` lines of §9.4: one per include that names an
     /// owned file, at most [`TEXT_MAX`], the refusing ones first; the two
-    /// ways out when one refuses; then the counts that refuse nothing and a
-    /// line per opener the closed world lets through, at most [`TEXT_MAX`].
+    /// ways out when one refuses; then a line per opener the closed world
+    /// lets through, at most [`TEXT_MAX`], the number of places that rest on
+    /// the declaration, and the count that refuses nothing.
     pub fn text(&self, world: &World, out: &mut String) {
         for ((answer, x), readers) in self.named.iter().take(TEXT_MAX) {
             let at = place(&x.file, x.line, x.column);
@@ -234,6 +250,15 @@ impl Fold {
         if let Some(more) = self.groups.len().checked_sub(TEXT_MAX).filter(|&n| n > 0) {
             let _ = writeln!(out, "skipped group: {more} more (see the report)");
         }
+        let (groups, includes) = self.on_the_declaration();
+        if groups + includes > 0 {
+            let _ = writeln!(
+                out,
+                "closed world: {} place(s) rest on the declaration ({groups} skipped group(s), \
+                 {includes} skipped include(s))",
+                groups + includes,
+            );
+        }
         let unread = self.unread_files().count();
         if unread > 0 {
             let _ = writeln!(
@@ -283,9 +308,11 @@ impl Fold {
                 ])
             })
             .collect();
+        let (g, i) = self.on_the_declaration();
         Some(obj(vec![
             ("named", Value::Array(named)),
             ("groups", Value::Array(groups)),
+            ("closed_world_places", uv((g + i) as u64)),
             ("refused_observers", uv(self.refused_observers.len() as u64)),
             ("unread_files", Value::Array(self.unread_files().map(bytes).collect())),
         ]))

@@ -2788,6 +2788,9 @@ fn name_the_skipped_include(name: &str, options: &[&str]) {
             at("src/b.cpp"),
         );
         assert!(out.lines().any(|l| l == want), "{want}\n{out}");
+        let count = "closed world: 1 place(s) rest on the declaration (0 skipped group(s), \
+                     1 skipped include(s))";
+        assert_eq!(out.lines().any(|l| l == count), !open, "{out}");
     };
     let plan = t.plan_with("store", options);
     let rep = t.path("report.json");

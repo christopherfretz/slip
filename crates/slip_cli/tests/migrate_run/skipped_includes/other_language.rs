@@ -196,6 +196,102 @@ fn a_fortran_command_leaves_the_world_closed() {
     }
 }
 
+/// Commands of which Slip cannot say that they hold no C++, each with the
+/// reason it gives.
+const UNKNOWN: [(&str, &str); 8] = [
+    ("nvcc -c @/other/x.cu", "unsupported_language: .cu"),
+    ("clang++ -x cuda -c @/other/x.cpp", "unsupported_language: cuda"),
+    ("clang++ -c @/other/x.tpp", "unsupported_language: .tpp"),
+    ("clang++ -c @/other/x.foo", "unsupported_language: .foo"),
+    ("clang++ -c @/other/x", "unsupported_language: input `@/other/x` has no extension"),
+    ("clang++ -c @/other/x.sx", "unsupported_language: assembler-with-cpp"),
+    ("clang++ -x assembler-with-cpp -c @/other/x.cpp", "unsupported_language: assembler-with-cpp"),
+    ("nasm -f elf64 @/other/x.asm", "malformed_entry: several inputs: `elf64`, `@/other/x.asm`"),
+];
+
+// Each of them opens the world, and the answer names the command.
+#[test]
+fn a_command_that_slip_does_not_know_opens_the_world_and_is_named() {
+    for (i, (command, why)) in UNKNOWN.into_iter().enumerate() {
+        let did = skips(&[command]).migrate(&format!("other-kind-{i}"), "c++20", &ENGINE);
+        assert!(did.after.is_none(), "{command}: {}", did.patch);
+        assert_eq!(get_str(&did.summary, "world"), Some("open"), "{command}: {}", did.text);
+        let left_out = did.summary.get("world_left_out").unwrap();
+        let file = get_str(left_out, "file").unwrap();
+        let (root, name) = file.rsplit_once("/other/").unwrap();
+        assert!(command.ends_with(&format!("@/other/{name}")), "{command}: {file}");
+        let why = why.replace('@', root);
+        assert_eq!(get_str(left_out, "why"), Some(&*why), "{command}");
+        let line = format!("world: open; the command of {file} left out ({why})");
+        assert!(did.text.lines().any(|l| l == line), "{command}: {}", did.text);
+        did.rests_on_the_declaration(command, 0, 0);
+    }
+}
+
+// An owned source that only such a command compiles is a file that the run
+// missed: it stops, and names the file.
+#[test]
+fn an_owned_source_that_slip_does_not_know_is_a_gap_in_the_closure() {
+    for (i, command) in [
+        "nvcc -c @/code/x.cu",
+        "clang++ -c @/code/x.tpp",
+        "clang++ -c @/code/x.foo",
+        "clang++ -c @/code/x.sx",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for options in [&[], OPEN] {
+            let mut program = skips(&[command]);
+            program.stops = true;
+            let name = format!("other-kind-owned-{i}-{}", options.len());
+            let did = program.migrate(&name, "c++20", &[&ENGINE, options].concat());
+            assert!(did.text.contains("closure_gap: 1 owned file(s)"), "{name}: {}", did.text);
+            let file = command.rsplit('@').next().unwrap();
+            assert!(did.text.contains(file), "{name}: {}", did.text);
+        }
+    }
+    // A file without an extension may be a `LICENSE`: no gap, and the world
+    // is open for the command.
+    let did = skips(&["clang++ -c @/code/x"]).migrate("other-kind-bare", "c++20", &ENGINE);
+    assert!(did.after.is_none() && !did.text.contains("closure_gap"), "{}", did.text);
+    let left_out = get_str(did.summary.get("world_left_out").unwrap(), "file").unwrap();
+    assert!(left_out.ends_with("/code/x"), "{left_out}");
+}
+
+// An assembler file by its name (`.s`, `.S`) is no compile, like an object
+// file: it neither opens the world nor is a gap, owned or not. A `.S` can
+// include a C header that the change edits: the run names the file, and what
+// it reads of the owned code.
+#[test]
+fn an_assembler_file_by_its_name_leaves_the_world_closed_and_is_named() {
+    let text = "#include \"own/config.h\"\n\t.long CONFIG_K\n";
+    let reads = "touches_run file=@/code/own/config.h macro=CONFIG_K@@/code/own/config.h";
+    let own = reads.replace(" macro", " file=@/code/x.S macro");
+    for (i, (command, said)) in [
+        ("clang -c @/other/x.s", "not_preprocessable (NotOneInput)"),
+        ("clang -I@/code -c @/other/x.S", reads),
+        ("clang -I@/code -x assembler-with-cpp -c @/other/x.S", reads),
+        ("clang -I@/code -c @/code/x.S", &*own),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let file = command.rsplit("@/").next().unwrap();
+        let program =
+            skips(&[command]).with(file, text).with("code/own/config.h", "#define CONFIG_K 5\n");
+        let did = program.migrate(&format!("other-assembler-{i}"), "c++20", &ENGINE);
+        closed(command, &did, 9);
+        did.rests_on_the_declaration(command, 0, 1);
+        let lines: Vec<_> =
+            did.text.lines().filter_map(|l| l.strip_prefix("  excluded ")).collect();
+        let [line] = lines[..] else { panic!("{command}: {}", did.text) };
+        let (path, answer) = line.split_once(": ").unwrap();
+        let root = path.strip_suffix(file).unwrap().trim_end_matches('/');
+        assert_eq!(answer, said.replace("@/", &format!("{root}/")), "{command}");
+    }
+}
+
 #[test]
 fn many_fortran_commands_are_one_line() {
     let commands: Vec<String> = (0..133)

@@ -1076,7 +1076,12 @@ fn one_sided_derived(v: &Value) -> Result<(), String> {
 /// a reader refused because of one does.
 fn skipped_includes(v: &Value, out: &mut Vec<String>) -> Result<(), String> {
     let at = "agreement.skipped_includes";
-    members_known(v, at, &["named", "refused_observers", "unread_files"])?;
+    let known = ["named", "groups", "closed_world_places", "refused_observers", "unread_files"];
+    members_known(v, at, &known)?;
+    for e in v.get("groups").and_then(Value::as_array).unwrap_or_default() {
+        let known = ["file", "line", "column", "answer", "observers", "first"];
+        members_known(e, &format!("{at}.groups[]"), &known)?;
+    }
     for e in array_of(v, "named")? {
         members_known(
             e,

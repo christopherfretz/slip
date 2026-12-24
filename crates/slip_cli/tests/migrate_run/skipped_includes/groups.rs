@@ -91,6 +91,7 @@ fn a_group_that_an_owned_macro_skips_is_published_and_listed() {
                 assert_eq!(groups(&did.summary), [(line, 1, "closed world")], "{what}");
                 let said = format!("/dep/dep.h:{line}:1 turns on an owned macro in 1 observer(s)");
                 assert!(did.text.contains(&said), "{what}: {}", did.text);
+                did.rests_on_the_declaration(what, 1, 0);
                 // It is not a row the gate had to carry.
                 assert_eq!(get_u64(&did.summary, "carried_pending_count"), Some(0), "{what}");
             });
@@ -103,6 +104,7 @@ fn a_group_that_an_owned_macro_skips_stops_a_judged_reader_open_world() {
     for (name, program, line) in unchanged() {
         program.every(&format!("{name}-open"), OPEN, |what, did| {
             assert!(groups(&did.summary).is_empty(), "{what}");
+            did.rests_on_the_declaration(what, 0, 0);
             let carried = did.summary.get("carried_pending").and_then(Value::as_array).unwrap();
             let [row] = carried else { panic!("{what}: {carried:?}") };
             assert_eq!(get_u64(row.get("place").unwrap(), "line"), Some(line), "{what}");

@@ -87,13 +87,25 @@ A limit: a header that preprocessed Fortran includes is not read for it. What
 the change edits there is C++ (behind `__cplusplus`, or a macro body), so a
 Fortran source sees it only if it tests or expands such a macro.
 
+**What Slip does not know.** An unknown extension (`.cu`, `.tpp`), a source
+without one, an unknown `-x` and an assembler source that is not named `.s` or
+`.S` may be C++ by another name. Each is a command that is left out, so it
+opens the world and is named. An owned file that only such a command compiles
+is a `closure_gap`, unless it has no extension. An input named `.s` or `.S` is
+`not_a_compile` (`spec/cdb.md` §5), like an object file: it does not open the
+world and is no gap. An `.S` file can include a C header that the change edits,
+so `migrate run` names it with the owned files and macros that it reads
+(`excluded <file>: touches_run …`, §9). `slip verify` does not mention it.
+
 An LLVM corpus target that provides a whole slice declares the premise on the
 plan for that slice. An explicit target exclusion or a missing closure
 entry in the compilation database leaves the target's plan open-world.
 
 The premise changes verify's comparison, its outcome tier and its answer to a
 skipped inclusion or group. Raw facts, the fold, the stay set and the edits use the
-same rules. What the closed world lets through is still listed.
+same rules. What the closed world lets through is still listed, and the places
+are counted (`closed world: <n> place(s) rest on the declaration …`,
+`spec/landed/verify/WP-242.md` §3). No verdict depends on the number.
 
 **Limits.** Each of these two is a build that the database does not show, and it
 changes under both settings: the change is published in the closed world and

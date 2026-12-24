@@ -353,6 +353,7 @@ impl Program<'_> {
             let answers: Vec<_> =
                 named(&did.summary).iter().map(|row| get_str(row, "answer").unwrap()).collect();
             assert_eq!(answers, vec!["closed world"; rows], "{what}: {}", did.text);
+            did.rests_on_the_declaration(&what, 0, rows as u64);
         }
     }
 
@@ -364,6 +365,7 @@ impl Program<'_> {
         self.every(name, OPEN, |what, did| {
             assert!(did.after.is_none(), "{what}: published\n{}", did.patch);
             assert_eq!(did.patch, "", "{what}");
+            did.rests_on_the_declaration(what, 0, 0);
             let row = did.only(what, (file, line), written, target);
             assert_eq!(get_str(row, "answer"), Some("refused"), "{what}");
             // The engine judges the reader and finds no edit to blame.
@@ -484,6 +486,22 @@ impl Did {
             names.push(path.rsplit('/').next().unwrap());
         }
         names
+    }
+
+    /// The places that rest on the declaration that no other build exists: a
+    /// line when there is one, and a number.
+    fn rests_on_the_declaration(&self, what: &str, groups: u64, includes: u64) {
+        let places = groups + includes;
+        let said: Vec<_> =
+            self.text.lines().filter(|l| l.contains("rest on the declaration")).collect();
+        let line = format!(
+            "closed world: {places} place(s) rest on the declaration ({groups} skipped group(s), \
+             {includes} skipped include(s))"
+        );
+        assert_eq!(said, vec![&*line; usize::from(places > 0)], "{what}: {}", self.text);
+        let number = self.summary.get("skipped_includes");
+        let number = number.map(|s| get_u64(s, "closed_world_places").unwrap());
+        assert_eq!(number.unwrap_or(0), places, "{what}");
     }
 
     /// The one skipped include the summary names.
@@ -730,6 +748,9 @@ fn a_harmless_skipped_include_of_a_macro_is_published_and_listed() {
             let openers = did.summary.get("skipped_includes").and_then(|s| s.get("groups"));
             let openers = openers.and_then(Value::as_array).unwrap();
             assert_eq!(openers.len(), usize::from(listed), "{what}: {}", did.text);
+            // One place, although it is on both lists.
+            let includes = u64::from(!listed);
+            did.rests_on_the_declaration(what, u64::from(listed), includes);
             assert_eq!(did.unverified(), Some(0), "{what}: {}", did.text);
         });
     }

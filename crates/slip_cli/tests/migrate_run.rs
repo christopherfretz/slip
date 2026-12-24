@@ -1982,6 +1982,8 @@ fn group_let_through(summary: &Value, file: &str, line: u64, observers: u64) {
     assert_eq!(get_str(group, "answer"), Some("closed world"));
     let numbers = ["line", "observers"].map(|name| get_u64(group, name).unwrap());
     assert_eq!(numbers, [line, observers], "{group:?}");
+    let places = summary.get("skipped_includes").and_then(|s| get_u64(s, "closed_world_places"));
+    assert_eq!(places, Some(1));
     assert_eq!(get_u64(summary, "carried_pending_count"), Some(0));
 }
 
