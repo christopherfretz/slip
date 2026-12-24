@@ -1,0 +1,194 @@
+abbreviated-member
+  gnu++20 | right image | verify: not_verified | g++-13 0 -> 0, clang++-19 0 -> 0
+      unaccounted substitution/no-account | bindings in the satisfaction of template <class> int A::put(type-parameter-0-0) requires (sizeof (t) > 0)<legacy::S> | line 2 | the two sides are equal
+        record before | sat:A::put@2:7<legacy::S> | unaccounted=? cert=0
+        record after | sat:A::put@2:7<acme::S> | unaccounted=? cert=0
+  gnu++20 | wrong twin  | verify: not_verified | g++-13 7 -> 50, clang++-19 7 -> 50
+      unaccounted substitution/no-account | bindings in the satisfaction of template <class> int A::put(type-parameter-0-0) requires (!requires { hit(t); })<legacy::S> | line 2 | the two sides differ
+      changed | main()
+      changed | template <class> int A::put(type-parameter-0-0) requires (!requires { hit(t); })::<operands>
+        record before | 2:40-2:43  expr  'hit' -> (unresolved) adl-ns=legacy@6:11 adl-cls=legacy::S@7:8 adl-bring=legacy@6:11<-legacy::S@7:8 routes=none
+        record before | sat:A::put@2:7<legacy::S> | unaccounted=? cert=0
+        record after | sat:A::put@2:7<acme::S> | unaccounted=? cert=0
+alias-parameter-names
+  gnu++20 | right image | verify: not_verified | g++-13 0 -> 0, clang++-19 0 -> 0
+      unaccounted spelling/decltype | bindings in alias result<type-parameter-0-0> | line 4 | the two sides are equal
+  gnu++20 | wrong twin  | verify: not_verified | g++-13 7 -> 50, clang++-19 7 -> 50
+      unaccounted spelling/decltype | bindings in alias result<type-parameter-0-0> | line 6 | the two sides are equal
+      changed | bindings in alias iter<legacy::S>
+      changed | bindings in alias result<legacy::S>
+      changed | first<legacy::S>(legacy::S &&)
+      changed | iter::<operands>
+      changed | main()
+      changed | main()::<operands>
+call-by-argument-lookup
+  gnu++20 | right image | verify: not_verified | g++-13 0 -> 0, clang++-19 0 -> 0
+      unaccounted substitution/row-unresolved | bindings in the satisfaction of Moves<lib::It> | line 1 | the two sides are equal
+        record before | 1:53-1:62  expr  'iter_move' -> (unresolved) adl-ns=lib@3:11 adl-cls=lib::It@4:8 adl-bring=lib@3:11<-lib::It@4:8 routes=none unsatisfied
+        record before | sat:Moves@1:28<lib::It> | unaccounted=0 cert=1
+        record after | 1:53-1:62  expr  'iter_move' -> (unresolved) adl-ns=lib@3:11 adl-cls=lib::It@4:8 adl-bring=lib@3:11<-lib::It@4:8 routes=none unsatisfied
+        record after | sat:Moves@1:28<lib::It> | unaccounted=0 cert=1
+  gnu++20 | wrong twin  | verify: not_verified | g++-13 7 -> 50, clang++-19 7 -> 50
+      unaccounted substitution/row-unresolved | bindings in the satisfaction of Moves<legacy::S> | line 1 | the two sides differ
+      changed | Moves::<operands>
+      changed | n<legacy::S>::<definition>
+      changed | n<legacy::S>::<value>
+        record before | 1:53-1:62  expr  'iter_move' -> (unresolved) adl-ns=legacy@4:11 adl-cls=legacy::S@5:8 adl-bring=legacy@4:11<-legacy::S@5:8 routes=none unsatisfied
+        record before | sat:Moves@1:28<legacy::S> | unaccounted=0 cert=1
+        record after | sat:Moves@1:28<acme::S> | unaccounted=0 cert=1
+dereference-missing
+  gnu++20 | right image | verify: not_verified | g++-13 0 -> 0, clang++-19 0 -> 0
+      unaccounted substitution/row-unresolved | bindings in the satisfaction of Iter<unsigned long> | line 1 | the two sides are equal
+        record before | 1:51-1:52  operator  '*' -> (unresolved) routes=none unsatisfied
+        record before | sat:Iter@1:28<unsigned long> | unaccounted=0 cert=1
+        record after | 1:51-1:52  operator  '*' -> (unresolved) routes=none unsatisfied
+        record after | sat:Iter@1:28<unsigned long> | unaccounted=0 cert=1
+  gnu++20 | wrong twin  | verify: not_verified | g++-13 7 -> 50, clang++-19 7 -> 50
+      unaccounted substitution/row-unresolved | bindings in the satisfaction of Iter<legacy::S> | line 1 | the two sides differ
+      changed | Iter::<operands>
+      changed | n<legacy::S>::<definition>
+      changed | n<legacy::S>::<value>
+        record before | 1:51-1:52  operator  '*' -> (unresolved) adl-ns=legacy@4:11 adl-cls=legacy::S@5:8 adl-bring=legacy@4:11<-legacy::S@5:8 routes=none unsatisfied
+        record before | sat:Iter@1:28<legacy::S> | unaccounted=0 cert=1
+        record after | sat:Iter@1:28<acme::S> | unaccounted=0 cert=1
+equality-from-three-way
+  gnu++20 | right image | verify: not_verified | g++-13 0 -> 0, clang++-19 0 -> 0
+      unaccounted substitution/no-account | bindings in the satisfaction of W<legacy::S>::operator==(const W<legacy::S> &) const requires (sizeof(T) > 0)<legacy::S> | line 11 | the two sides are equal
+        record before | sat:W<legacy::S>::operator==@11:24<legacy::S> | unaccounted=? cert=0
+        record after | sat:W<acme::S>::operator==@11:24<acme::S> | unaccounted=? cert=0
+  gnu++20 | wrong twin  | verify: not_verified | g++-13 7 -> 50, clang++-19 7 -> 50
+      unaccounted operands/unclaimed-name | <order>::<operands> | line - | the two sides differ
+      unaccounted substitution/no-account | bindings in the satisfaction of W<legacy::S>::operator==(const W<legacy::S> &) const requires (!requires (T t) { hit(t); })<legacy::S> | line 11 | the two sides differ
+      changed | pick<legacy::S>()::<definition>
+      changed | pick<legacy::S>()::<definition>::<operands>
+        record before | 11:79-11:82  expr  'hit' -> (unresolved) adl-ns=legacy@14:11 adl-cls=legacy::S@15:8 adl-bring=legacy@14:11<-legacy::S@15:8 routes=none
+        record before | sat:W<legacy::S>::operator==@11:24<legacy::S> | unaccounted=? cert=0
+        record after | sat:W<acme::S>::operator==@11:24<acme::S> | unaccounted=? cert=0
+guide-from-constructor
+  gnu++20 | right image | verify: not_verified | g++-13 0 -> 0, clang++-19 0 -> 0
+      unaccounted substitution/no-account | bindings in the satisfaction of template <class> tup<type-parameter-0-0> <deduction guide for tup>(type-parameter-0-0) requires (sizeof(E) > 0)<legacy::S> | line 1 | the two sides are equal
+        record before | sat:<deduction guide for tup>@1:33<legacy::S> | unaccounted=? cert=0
+        record after | sat:<deduction guide for tup>@1:33<acme::S> | unaccounted=? cert=0
+  gnu++20 | wrong twin  | verify: not_verified | g++-13 7 -> 50, clang++-19 7 -> 7
+      unaccounted operands/unclaimed-name | <order>::<operands> | line - | the two sides differ
+      unaccounted substitution/no-account | bindings in the satisfaction of template <class, class> tup<type-parameter-0-0> <deduction guide for tup>(type-parameter-0-0, type-parameter-0-1) requires (!requires (E e) { hit(e); })<int, legacy::S> | line 1 | the two sides differ
+      unaccounted substitution/row-unresolved | bindings in the satisfaction of template <class> tup<int>::tup(int, type-parameter-0-0) requires (!requires (E e) { hit(e); })<legacy::S> | line 1 | the two sides differ
+      changed | main()
+      changed | main()::<operands>
+        record before | 1:88-1:91  expr  'hit' -> (unresolved) adl-ns=legacy@5:11 adl-cls=legacy::S@6:8 adl-bring=legacy@5:11<-legacy::S@6:8 routes=none
+        record before | 1:88-1:91  expr  'hit' -> (unresolved) adl-ns=legacy@5:11 adl-cls=legacy::S@6:8 adl-bring=legacy@5:11<-legacy::S@6:8 routes=none
+        record before | sat:<deduction guide for tup>@1:52<int, legacy::S> | unaccounted=? cert=0
+        record before | sat:tup<int>::tup@1:52<legacy::S> | unaccounted=0 cert=1
+        record after | sat:<deduction guide for tup>@1:52<int, acme::S> | unaccounted=? cert=0
+member-call-on-non-class
+  gnu++20 | right image | verify: not_verified | g++-13 0 -> 0, clang++-19 0 -> 0
+      unaccounted substitution/row-unresolved | bindings in the satisfaction of Begin<unsigned long> | line 1 | the two sides are equal
+        record before | 1:55-1:60  member  'begin' -> (unresolved) unsatisfied
+        record before | sat:Begin@1:28<unsigned long> | unaccounted=0 cert=1
+        record after | 1:55-1:60  member  'begin' -> (unresolved) unsatisfied
+        record after | sat:Begin@1:28<unsigned long> | unaccounted=0 cert=1
+  gnu++20 | wrong twin  | verify: not_verified | g++-13 7 -> 50, clang++-19 7 -> 50
+      unaccounted substitution/row-unresolved | bindings in the satisfaction of Begin<unsigned long> | line 1 | the two sides differ
+      changed | Begin::<operands>
+      changed | legacy::S::type
+      changed | main()
+        record before | 1:55-1:60  member  'begin' -> (unresolved) unsatisfied
+        record before | sat:Begin@1:28<unsigned long> | unaccounted=0 cert=1
+        record after | sat:Begin@1:28<acme::Num> | unaccounted=0 cert=1
+member-type-missing
+  gnu++20 | right image | verify: not_verified | g++-13 0 -> 0, clang++-19 0 -> 0
+      unaccounted substitution/row-unresolved | bindings in the satisfaction of template <class> requires requires { typename P::element_type; } elem<type-parameter-0-0><It> | line 2 | the two sides are equal
+        record before | 2:52-2:64  type  'element_type' -> (unresolved) unsatisfied
+        record before | sat:elem@2:75@2:75<It> | unaccounted=0 cert=1
+        record after | 2:52-2:64  type  'element_type' -> (unresolved) unsatisfied
+        record after | sat:elem@2:75@2:75<It> | unaccounted=0 cert=1
+  gnu++20 | wrong twin  | verify: not_verified | g++-13 7 -> 50, clang++-19 7 -> 50
+      unaccounted substitution/row-unresolved | bindings in the satisfaction of template <class> requires requires { typename P::element_type; } elem<type-parameter-0-0><legacy::S> | line 2 | the two sides differ
+      changed | bindings in the match of template <class> requires requires { typename P::element_type; } elem<type-parameter-0-0> for <legacy::S>
+      changed | elem<legacy::S>::<definition>
+      changed | elem<legacy::S>::n
+      changed | elem<legacy::S>::n::<definition>
+      changed | elem<legacy::S>::n::<value>
+      changed | legacy::S
+      changed | template <class> requires requires { typename P::element_type; } elem<type-parameter-0-0>::<operands>
+        record before | 2:52-2:64  type  'element_type' -> (unresolved) unsatisfied
+        record before | sat:elem@2:75@2:75<legacy::S> | unaccounted=0 cert=1
+        record after | sat:elem@2:75@2:75<acme::S> | unaccounted=0 cert=1
+member-type-of-non-class
+  gnu++20 | right image | verify: not_verified | g++-13 0 -> 0, clang++-19 0 -> 0
+      unaccounted substitution/row-unresolved | bindings in the satisfaction of Alloc<unsigned long> | line 1 | the two sides are equal
+        record before | 1:59-1:69  type  'value_type' -> (unresolved) unsatisfied
+        record before | sat:Alloc@1:28<unsigned long> | unaccounted=0 cert=1
+        record after | 1:59-1:69  type  'value_type' -> (unresolved) unsatisfied
+        record after | sat:Alloc@1:28<unsigned long> | unaccounted=0 cert=1
+  gnu++20 | wrong twin  | verify: not_verified | g++-13 7 -> 50, clang++-19 7 -> 50
+      unaccounted substitution/row-unresolved | bindings in the satisfaction of Alloc<unsigned long> | line 1 | the two sides differ
+      changed | Alloc::<operands>
+      changed | legacy::S::type
+      changed | main()
+        record before | 1:59-1:69  type  'value_type' -> (unresolved) unsatisfied
+        record before | sat:Alloc@1:28<unsigned long> | unaccounted=0 cert=1
+        record after | sat:Alloc@1:28<acme::Num> | unaccounted=0 cert=1
+no-overload-fits
+  gnu++20 | right image | verify: not_verified | g++-13 0 -> 0, clang++-19 0 -> 0
+      unaccounted substitution/row-unresolved | bindings in the satisfaction of fmt::Float<char *> | line 4 | the two sides are equal
+        record before | 4:66-4:74  expr  'to_chars' -> (unresolved) routes=qual(fmt@1:11->fmt::to_chars@2:5),qual(fmt@1:11->fmt::to_chars@3:5) unsatisfied
+        record before | sat:fmt::Float@4:28<char *> | unaccounted=0 cert=1
+        record after | 4:66-4:74  expr  'to_chars' -> (unresolved) routes=qual(fmt@1:11->fmt::to_chars@2:5),qual(fmt@1:11->fmt::to_chars@3:5) unsatisfied
+        record after | sat:fmt::Float@4:28<char *> | unaccounted=0 cert=1
+  gnu++20 | wrong twin  | verify: not_verified | g++-13 7 -> 50, clang++-19 7 -> 50
+      unaccounted substitution/row-unresolved | bindings in the satisfaction of fmt::Float<legacy::S> | line 4 | the two sides differ
+      changed | acme::S::operator double() const
+      changed | fmt::Float::<operands>
+      changed | legacy::S
+      changed | legacy::S::operator Num() const
+      changed | n<legacy::S>::<definition>
+      changed | n<legacy::S>::<value>
+        record before | 4:66-4:74  expr  'to_chars' -> (unresolved) routes=qual(fmt@1:11->fmt::to_chars@2:5),qual(fmt@1:11->fmt::to_chars@3:5) unsatisfied
+        record before | sat:fmt::Float@4:28<legacy::S> | unaccounted=0 cert=1
+        record after | sat:fmt::Float@4:28<acme::S> | unaccounted=0 cert=1
+operator-function-by-name
+  gnu++20 | right image | verify: not_verified | g++-13 0 -> 0, clang++-19 0 -> 0
+      unaccounted substitution/row-unresolved | bindings in the satisfaction of Plain<int *> | line 8 | the two sides are equal
+        record before | 10:24-10:35  expr  'operator<=>' -> (unresolved) adl-ns= routes=none
+        record before | 11:45-11:56  member  'operator<=>' -> (unresolved)
+        record before | sat:Plain@8:28<int *> | unaccounted=0 cert=1
+        record after | 10:24-10:35  expr  'operator<=>' -> (unresolved) adl-ns= routes=none
+        record after | 11:45-11:56  member  'operator<=>' -> (unresolved)
+        record after | sat:Plain@8:28<int *> | unaccounted=0 cert=1
+  gnu++20 | wrong twin  | verify: not_verified | g++-13 7 -> 50, clang++-19 7 -> 50
+      unaccounted substitution/unaccounted | bindings in the satisfaction of Plain<legacy::S> | line 8 | the two sides differ
+      changed | Plain::<operands>
+      changed | n<legacy::S>::<definition>
+      changed | n<legacy::S>::<value>
+        record before | 10:24-10:35  expr  'operator<=>' -> (unresolved) adl-ns=legacy@14:11 adl-enum=legacy::S@15:6 adl-bring=legacy@14:11<-legacy::S@15:6 routes=none
+        record before | 11:45-11:56  member  'operator<=>' -> (unresolved)
+        record before | sat:Plain@8:28<legacy::S> | unaccounted=0 cert=1
+        record after | sat:Plain@8:28<acme::S> | unaccounted=1 cert=0
+operator-missing
+  gnu++20 | right image | verify: not_verified | g++-13 0 -> 0, clang++-19 0 -> 0
+      unaccounted substitution/row-unresolved | bindings in the satisfaction of Eq<long, char *> | line 1 | the two sides are equal
+        record before | 1:79-1:81  operator  '==' -> (unresolved) routes=none unsatisfied
+        record before | sat:Eq@1:37<long, char *> | unaccounted=0 cert=1
+        record after | 1:79-1:81  operator  '==' -> (unresolved) routes=none unsatisfied
+        record after | sat:Eq@1:37<long, char *> | unaccounted=0 cert=1
+  gnu++20 | wrong twin  | verify: not_verified | g++-13 7 -> 50, clang++-19 7 -> 50
+      unaccounted substitution/row-unresolved | bindings in the satisfaction of Eq<legacy::S, long> | line 1 | the two sides differ
+      changed | Eq::<operands>
+      changed | n<legacy::S, long>::<definition>
+      changed | n<legacy::S, long>::<value>
+        record before | 1:79-1:81  operator  '==' -> (unresolved) adl-ns=legacy@4:11 adl-cls=legacy::S@5:8 adl-bring=legacy@4:11<-legacy::S@5:8 routes=none unsatisfied
+        record before | sat:Eq@1:37<legacy::S, long> | unaccounted=0 cert=1
+        record after | sat:Eq@1:37<acme::S, long> | unaccounted=0 cert=1
+plain-lambda
+  gnu++20 | right image | verify: not_verified | g++-13 0 -> 0, clang++-19 0 -> 0
+      unaccounted substitution/local | <substitution local> | line - | the two sides are equal
+        record before | sat:run<legacy::S>(type-parameter-0-0) -> int template<type-parameter-0-0>::(lambda #1)::operator()() const requires((sizeof(type-parameter-0-0) > 0))@2:12<legacy::S> | unaccounted=? cert=0
+        record after | sat:run<acme::S>(type-parameter-0-0) -> int template<type-parameter-0-0>::(lambda #1)::operator()() const requires((sizeof(type-parameter-0-0) > 0))@2:12<acme::S> | unaccounted=? cert=0
+  gnu++20 | wrong twin  | verify: not_verified | g++-13 7 -> 50, clang++-19 7 -> 50
+      unaccounted substitution/local | <substitution local> | line - | the two sides are equal
+      changed | run<legacy::S>(legacy::S)::<definition>
+      changed | run<legacy::S>(legacy::S)::<definition>::<operands>
+        record before | 2:39-2:42  expr  'hit' -> (unresolved) int template<type-parameter-0-0>::(lambda #1)::operator()() const requires((!requires { hit(function-parameter-0-0:type-parameter-0-0); }))@2:12<legacy::S> adl-ns=legacy@6:11 adl-cls=legacy::S@7:8 adl-bring=legacy@6:11<-legacy::S@7:8 routes=none
+        record before | sat:run<legacy::S>(type-parameter-0-0) -> int template<type-parameter-0-0>::(lambda #1)::operator()() const requires((!requires { hit(function-parameter-0-0:type-parameter-0-0); }))@2:12<legacy::S> | unaccounted=? cert=0
+        record after | sat:run<acme::S>(type-parameter-0-0) -> int template<type-parameter-0-0>::(lambda #1)::operator()() const requires((!requires { hit(function-parameter-0-0:type-parameter-0-0); }))@2:12<acme::S> | unaccounted=? cert=0
