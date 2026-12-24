@@ -341,18 +341,36 @@ fn wp737_a_known_base_in_a_macro_body_moves_in_the_engine() {
     }
 }
 
-/// WP-737. The base is in a nested namespace: alone, beside a directive that names it,
-/// and with each brace on its own line.
+/// WP-737. The base is in a nested namespace, alone or beside a directive that names it.
 #[test]
 fn wp737_a_known_base_in_a_nested_namespace_moves_in_a_macro_in_the_engine() {
     let using = format!("{NESTED}namespace legacy {{ using namespace In; }}\n");
-    let lines =
-        "namespace legacy {\nnamespace In {\nstruct Base { int m() { return 4; } };\n}\n}\n";
     let name = "legacy::In::Base";
     for how in [Writer::Checked, Writer::Call] {
         macro_moves("nested", NESTED, name, how, &["c++23"], true);
         macro_moves("directive", &using, name, how, &["c++17", "c++23"], false);
-        macro_moves("lines", lines, name, how, &["c++23"], !how.in_a_body());
+    }
+}
+
+/// WP-737. With the macro in front of the namespace and each brace on its own line the
+/// ladders find no way to serve the name, and publish nothing. The engine moves it.
+#[test]
+fn wp737_a_macro_in_front_of_a_nested_namespace_moves_in_the_engine() {
+    let source = "#define CALL this->legacy::In::Base::m()\nnamespace legacy {\nnamespace In {\n\
+                  struct Base { int m() { return 4; } };\n}\n}\n\
+                  template <class T> struct A {};\n\
+                  template <class T> struct C : A<T>, legacy::In::Base {\n\
+                  int g() { return CALL; }\n};\nint main() { return C<int>{}.g(); }\n";
+    for standard in ["c++20", "c++23"] {
+        let tag = format!("macro-in-front-engine-{standard}");
+        let (patch, report, summary) = run(&tag, standard, ENGINE, source, "");
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+        wp343_verified(&tag, &report, &patch);
+        assert!(patch.contains("#define CALL this->::acme::In::Base::m()\n"), "{tag}: {patch}");
+        let tag = format!("macro-in-front-ladders-{standard}");
+        let (patch, _, summary) = run(&tag, standard, LADDERS, source, "");
+        let stop = get_str(&summary, "stop_reason");
+        assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
     }
 }
 
