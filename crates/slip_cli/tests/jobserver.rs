@@ -18,7 +18,7 @@ mod slot_server;
 use slip_model::{End, RunRecord};
 use slot_server::{FORMS, Form, SlotServer};
 use std::cell::RefCell;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::io::Read as _;
 use std::os::unix::ffi::OsStringExt as _;
 use std::os::unix::fs::OpenOptionsExt as _;
@@ -79,7 +79,7 @@ impl Project {
     }
 
     /// `slip parse -j <jobs>` with `makeflags`.
-    fn parse(&self, jobs: usize, makeflags: impl AsRef<OsStr>) -> Command {
+    fn parse(&self, jobs: usize, makeflags: &str) -> Command {
         let mut slip = proc::program(SLIP);
         slip.args(["parse", "--db", "cdb.json", "--store", "store", "-j", &jobs.to_string()]);
         slip.current_dir(&self.dir)
@@ -394,8 +394,13 @@ fn unusable_jobserver_runs_one_job_or_is_an_error_when_strict() {
         let mut makeflags = format!(" -j4 {}", word.trim_end_matches('\u{fffd}')).into_bytes();
         makeflags.extend(word.ends_with('\u{fffd}').then_some(0xff));
         let makeflags = OsString::from_vec(makeflags);
+        let parse = |project: &Project| {
+            let mut parse = project.parse(4, "");
+            parse.env("MAKEFLAGS", &makeflags);
+            parse
+        };
         let project = Project::new(dir.path(), &format!("p{i}"), 3, false);
-        let mut strict = project.parse(4, &makeflags);
+        let mut strict = parse(&project);
         strict.env("SLIP_JOBSERVER_STRICT", "1");
         let (code, stderr) = run(strict);
         assert_eq!(code, Some(3), "{word}: {stderr}");
@@ -405,7 +410,7 @@ fn unusable_jobserver_runs_one_job_or_is_an_error_when_strict() {
         assert_eq!(stderr.lines().count(), 1, "{stderr}");
         assert!(!project.dir.join("store").exists(), "{word}: work was done");
 
-        let (code, stderr) = run(project.parse(4, &makeflags));
+        let (code, stderr) = run(parse(&project));
         assert_eq!(code, Some(0), "{word}: {stderr}");
         assert_eq!(project.jobs(), (1, 3), "{word}");
         let warned = warnings(&stderr);
