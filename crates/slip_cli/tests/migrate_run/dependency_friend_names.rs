@@ -290,6 +290,48 @@ fn assert_friends<'a>(
     image
 }
 
+/// The class is in a third namespace and stays there. It has `Arg` from a
+/// using-declaration or a using-directive, and `Arg` moves.
+#[test]
+fn a_friend_of_a_class_in_a_third_namespace_has_the_path_of_its_parameter() {
+    for (tag, using) in [("using", "using legacy::Arg;"), ("directive", "using namespace legacy;")]
+    {
+        let main = format!(
+            "namespace other {{ class Text; }}
+namespace legacy {{ class Arg {{ public: typedef other::Text T; }}; }}
+namespace other {{ {using}
+class Text {{ friend int legacy::h<>(Arg); int s; public: Text() : s(7) {{}} }}; }}
+{CALL}"
+        );
+        for standard in STANDARDS {
+            let moves = Moves("class Text { friend int legacy::h<>(::acme::Arg);");
+            check(standard, &format!("name-third-{tag}"), TEMPLATE, &main, &[], [moves; 3]);
+        }
+    }
+}
+
+/// The friend is a specialization in a class template, and it returns an owned class
+/// by value. Its first spelling is rooted, and `::acme::Arg ::legacy::made` names a
+/// member of `Arg`. The class stays; the engine publishes nothing.
+#[test]
+fn known_limit_a_friend_of_a_class_template_that_returns_a_class() {
+    let dep =
+        "namespace legacy { template <class V> V made(int) { return V(typename V::T().s); } }\n";
+    let main = "namespace legacy { template <class Q> class Text;
+class Arg { public: typedef Text<int> T; int v; explicit Arg(int i = 0) : v(i) {} };
+template <class Q> class Text { friend Arg made<Arg>(int); int s; public: Text() : s(7) {} }; }
+int main() { return legacy::made<legacy::Arg>(0).v; }
+";
+    for standard in STANDARDS {
+        let ends = [
+            Nothing("rejected"),
+            Stays,
+            StaysAlone("class Text { friend ::acme::Arg made<::acme::Arg>(int);"),
+        ];
+        check(standard, "name-template-return", dep, main, &[], ends);
+    }
+}
+
 /// Friends of owned functions and operators, which have no path. Their declarators
 /// use what has none either: a macro of the dependency, an inline namespace, an
 /// operator that ordinary lookup finds.
