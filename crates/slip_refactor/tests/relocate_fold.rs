@@ -9040,16 +9040,20 @@ fn a_class_allocation_function_with_unknown_evidence_in_one_unit_holds_its_class
     };
     assert_eq!(stays(&fx), None);
     let header = fx.path("h.h");
-    let of_header = fx.extracted[1].blobs.values().find(|(blob, _)| blob.file == header);
-    let mut blob = of_header.unwrap().0.clone();
-    let known = blob.to_bytes();
+    let mut facts = fx.extracted[1].clone();
+    let (known, _) = facts.blobs.iter().find(|(_, (blob, _))| blob.file == header).unwrap();
+    let known = *known;
+    let (mut blob, _) = facts.blobs.remove(&known).unwrap();
     let row = blob.rows.iter_mut().find(|row| row.kind == FACT_KIND_ODR_USES).unwrap();
     let used = OdrUsesFact::from_bytes(&row.payload).unwrap().used;
     assert_eq!(used.len(), 2);
     let unknown = used.into_iter().map(|entry| entry.key).collect();
     *row = OdrUsesFact { used: Vec::new(), unknown, class_allocation: Vec::new() }.into_row();
-    let held = fx.store.blobs.values_mut().filter(|bytes| **bytes == known);
-    assert_eq!(held.map(|bytes| *bytes = blob.to_bytes()).count(), 1);
+    let bytes = blob.to_bytes();
+    facts.blobs.insert(slip_model::hash::content_digest(&bytes), (blob, bytes));
+    let mut shard = Shard::from_bytes(&fx.shards.items[1].2).unwrap();
+    shard.facts = Some(publish_facts(&facts, &mut fx.store).unwrap());
+    fx.shards.items[1].2 = shard.to_bytes();
     assert_eq!(stays(&fx), Some(vec![StayReason::S2DeclaredOnly]));
 }
 
