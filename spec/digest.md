@@ -3230,8 +3230,8 @@ five conditions hold (any failure keeps byte `0`, strict):
    constant. A constant here is a `constexpr` variable, or a `static` or
    namespace-scope `const` variable of integral or enumeration type that
    is neither `volatile` nor `thread_local` and whose initializer is a
-   constant expression (one that calls `__builtin_object_size` on the
-   literal is not). As an enumerator, a case label, an array bound or the
+   constant expression (one that calls `__builtin_object_size` with type 0
+   or 2 on the literal is not). As an enumerator, a case label, an array bound or the
    value of a constant, the changed value is a finding, in a template for
    each instantiation. In a template that no unit of the run instantiates
    it can be accepted, and is not listed.

@@ -6,6 +6,7 @@ const PRELUDE: &str = "constexpr int zero(const char *) { return 3; }
 #define Z(x) (zero(#x) + 0 * int(sizeof(x)))
 #define L(x) (int(__builtin_strlen(#x)) + 0 * int(sizeof(x)))
 #define O(x) (int(__builtin_object_size(#x, 0)) + 0 * int(sizeof(x)))
+#define O1(x) (int(__builtin_object_size(#x, 1)) + 0 * int(sizeof(x)))
 template<int N> struct Box { enum { value = N }; };
 template<int N> int fun() { return N; }";
 
@@ -127,14 +128,16 @@ fn run_refused_side_by_side(tag: &str, rows: &[(String, String)], wrong: &mut Ve
 }
 
 /// Run accepted rows side by side in one unit per standard (each in its own
-/// namespace) to keep CI cost low while still requiring every edit to be
-/// accepted and noted without unwitnessed strings.
-fn run_accepted_side_by_side(tag: &str, rows: &[(String, String)], expected_notes: usize) {
+/// namespace) to keep CI cost low while requiring every edit to be accepted
+/// without unwitnessed strings and every row (except `bound`, whose array
+/// bound holds its value alone) to carry its own relaxed string note under
+/// `form_{i}_x::`.
+fn run_accepted_side_by_side(tag: &str, rows: &[(String, String, bool)]) {
     if rows.is_empty() {
         return;
     }
     let mut text = String::new();
-    for (i, (_, body)) in rows.iter().enumerate() {
+    for (i, (_, body, _)) in rows.iter().enumerate() {
         use std::fmt::Write as _;
         let _ = writeln!(text, "namespace form_{i}_x {{\n{body}\n}}");
     }
@@ -142,15 +145,24 @@ fn run_accepted_side_by_side(tag: &str, rows: &[(String, String)], expected_note
         let v = verify_case(tag, &format!("{PRELUDE}\n{text}"), flags);
         assert_eq!(kind(&v), VerdictKind::Verified, "{tag} {flags:?}: {:?}", v.verdict);
         assert_eq!(counter(&v, UNWITNESSED_STRINGS), None, "{tag} {flags:?}");
-        let notes = v.relaxed.iter().flatten().filter(|n| n.strings > 0).count();
-        assert!(notes >= expected_notes, "{tag} {flags:?}: {notes} < {expected_notes}");
+        let notes: Vec<_> = v.relaxed.iter().flatten().filter(|n| n.strings > 0).collect();
+        let mut missing = Vec::new();
+        for (i, (label, _, expect_note)) in rows.iter().enumerate() {
+            if !expect_note {
+                continue;
+            }
+            let ns = format!("form_{i}_x::");
+            if !notes.iter().any(|n| n.name.contains(&ns)) {
+                missing.push(format!("{label} {flags:?}: missing relaxed string note under {ns}"));
+            }
+        }
+        assert!(missing.is_empty(), "{tag} {flags:?}:\n{missing:#?}");
     }
 }
 
 fn run_constant_rows(group: &str, rows: &[Row]) {
     let mut accepted_cases = Vec::new();
     let mut refused_cases = Vec::new();
-    let mut expected_notes = 0;
     let mut wrong = Vec::new();
     for (form, body, accepted) in rows {
         for (kind_of, body_src) in [
@@ -162,16 +174,13 @@ fn run_constant_rows(group: &str, rows: &[Row]) {
             let label = format!("{group} {form} {kind_of}");
             if is_accepted {
                 // An array bound holds its value alone, so it has no note.
-                if *form != "bound" {
-                    expected_notes += 1;
-                }
-                accepted_cases.push((label, body_src));
+                accepted_cases.push((label, body_src, *form != "bound"));
             } else {
                 refused_cases.push((label, body_src));
             }
         }
     }
-    run_accepted_side_by_side(&format!("const-{group}-accepted"), &accepted_cases, expected_notes);
+    run_accepted_side_by_side(&format!("const-{group}-accepted"), &accepted_cases);
     run_refused_side_by_side(&format!("const-{group}-refused"), &refused_cases, &mut wrong);
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
@@ -182,13 +191,12 @@ fn run_program_rows(tag: &str, rows: Vec<ProgramRow>) {
     let mut wrong = Vec::new();
     for (form, accepted, text) in rows {
         if accepted {
-            accepted_cases.push((form.to_owned(), text));
+            accepted_cases.push((form.to_owned(), text, true));
         } else {
             refused_cases.push((form.to_owned(), text));
         }
     }
-    let expected_notes = accepted_cases.len();
-    run_accepted_side_by_side(&format!("{tag}-accepted"), &accepted_cases, expected_notes);
+    run_accepted_side_by_side(&format!("{tag}-accepted"), &accepted_cases);
     run_refused_side_by_side(&format!("{tag}-refused"), &refused_cases, &mut wrong);
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
@@ -347,8 +355,8 @@ fn stringized_literal_declarations_and_dependent_operands() {
 /// accepted when evaluated at run time, or initializing a variable that is not
 /// a constant (`constexpr`, or a `static` or namespace-scope `const` variable
 /// of integral or enumeration type that is neither `volatile` nor `thread_local`
-/// and whose initializer is a constant expression — `__builtin_object_size` on
-/// the literal is not); refused as a changed value otherwise.
+/// and whose initializer is a constant expression — `__builtin_object_size`
+/// with type 0 or 2 on the literal is not); refused as a changed value otherwise.
 fn runtime_and_variable_clause_rows() -> Vec<ProgramRow> {
     let f = |b: &str| format!("int check() {{ {b} }}");
     let s = "struct S { int n; };\n";
@@ -425,6 +433,8 @@ fn runtime_and_variable_clause_rows() -> Vec<ProgramRow> {
         ("object size member const int", true, "struct M { static const int g; }; const int M::g = O(legacy::v);".into()),
         ("object size static const enum", true, format!("{e}{}", f("static const E n = E(O(legacy::v)); return int(n);"))),
         ("object size template static const used", true, function("", "static const int n = O(legacy::v); return n;", INSTANTIATE)),
+        // Type 1 (and 3) of __builtin_object_size on a string literal IS a constant expression (refused).
+        ("object size type 1 static const int", false, f("static const int n = O1(legacy::v); return n;")),
         ("static const strlen plus runtime call", true, "int r(); int check() { static const int n = L(legacy::v) + r(); return n; }".into()),
         ("namespace const strlen plus runtime call", true, "int r(); extern const int g; const int g = L(legacy::v) + r();".into()),
         ("static const conditional runtime arm", true, "int r(); int check() { static const int n = r() ? L(legacy::v) : 1; return n; }".into()),
