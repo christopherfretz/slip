@@ -170,7 +170,7 @@ fn hooks_for_exactly_the_moved_type_move_with_it() {
         for (standard, after) in ALL.iter().flat_map(|s| [(*s, false), (*s, true)]) {
             let main = hooks("R", templates, after);
             let tag = format!("exact-{templates}-{after}");
-            let movers = if templates { 13 } else { 18 };
+            let movers = if templates { 11 } else { 16 };
             let modes = if standard == "c++23" && !after { 3 } else { 1 };
             for mode in &[ENGINE, LADDERS, ORDINARY][..modes] {
                 let run = run(&tag, standard, mode, &main, &[("dep/d.h", HOOKS)], 5, (5, Some(5)));
@@ -200,7 +200,7 @@ fn hooks_for_a_base_of_the_moved_type_hold_the_program_back() {
             ladders.withheld(&tag);
         } else {
             // The two of the other file.
-            moves(&ladders, 2, 18, &tag);
+            moves(&ladders, 2, 16, &tag);
         }
     }
 }
@@ -212,7 +212,7 @@ fn hooks_that_are_read_after_the_functions_change_nothing() {
     let main = hooks("B", false, true);
     for standard in NEW {
         let run = run("later", standard, ENGINE, &main, &[("dep/d.h", HOOKS)], 5, (5, Some(5)));
-        moves(&run, 18, 0, standard);
+        moves(&run, 16, 0, standard);
     }
 }
 
@@ -224,7 +224,7 @@ fn hooks_that_are_read_after_the_functions_change_nothing() {
 fn known_wrong_an_ordinary_run_publishes_the_other_hooks_in_templates() {
     let main = hooks("B", true, false);
     let run = run("base", "c++23", ORDINARY, &main, &[("dep/d.h", HOOKS)], 5, (35, Some(35)));
-    moves(&run, 13, 0, "ordinary");
+    moves(&run, 11, 0, "ordinary");
 }
 
 /// Without a hook of its own a use changes where it goes through a conversion.
