@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use slip_digest::query::{Keys, NoUnitId};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, NamespaceData, TemplLinkKind};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData, TemplLinkKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::TypeView;
@@ -1778,6 +1778,11 @@ fn check_complete(
             continue;
         }
         let Some(key) = unit_key(ast, sm, keys, file_cache, e) else { continue };
+        if ast.decls.get(d).misc().friend() != FriendKind::None
+            && super::declared_in_dependency(ast, sm, file_cache, e)
+        {
+            continue;
+        }
         if !recorded.contains(&key) {
             let name = slip_digest::display_name(ast, e);
             return Err(format!(
