@@ -89,6 +89,12 @@ pub struct ParseOptions<'a> {
     /// read no discard marks leave this `false` (`Some(false)`); a pass
     /// that reads them sets `true` (`Some(true)`).
     pub discard_marks: bool,
+    /// Record how each static variable starts (Kiln
+    /// `FrontEndOptions::static_init_facts`, Kiln `spec/ast.md` §25). It
+    /// changes the bits of a variable, so the digest of such a parse is not
+    /// that of an ordinary one: never set it on a parse whose digest is
+    /// stored or compared (`spec/landed/exec/WP-651.md`).
+    pub start_up: bool,
     /// Record Kiln's lookup log (Kiln `FrontEndOptions::record_lookups`,
     /// Kiln `spec/pp.md` "Lookup log"), which the closure reads as
     /// [`Unit::lookups`] (`spec/verify.md` §5.3, guard L1).
@@ -1165,6 +1171,7 @@ fn new_shard(
         read_only_cuts: None,
         made_by: None,
         token_homes: None,
+        c_homes: None,
         by_outcome: None,
         causes: None,
         blame: None,
@@ -1664,6 +1671,7 @@ fn fe_options(
     fe.decl_extents = rec.decl_extents;
     fe.odr_uses = rec.odr_uses;
     fe.record_lookups = rec.lookups;
+    fe.static_init_facts = options.start_up;
     fe.working_directory = Some(working_directory);
     fe.overlay = overlay;
     fe.own_thread = !options.on_calling_thread;

@@ -1,0 +1,5 @@
+declare ok
+states mismatch
+findings 2
+finding changed main()
+finding changed x::c(int)

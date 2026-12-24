@@ -27,8 +27,8 @@
 //!   (§4.2 rule 7), and skips the parentheses inside it.
 //! - Shared nodes: the default argument behind a `CXXDefaultArgExpr` and
 //!   the initialiser behind a `CXXDefaultInitExpr` are not children; the
-//!   kinds' own functions write what the use writes (the default argument
-//!   itself where the function has several, `expr_misc::chosen_default`).
+//!   walk never reaches them, the kinds' own functions write what the use
+//!   writes.
 //! - Opaque values: [`Item::Opaque`] numbers sources per unit
 //!   (`walk::UnitState::opaques`) in the order the walk first reaches them.
 //! - Nodes reached twice: [`write_node`] writes a node the stream wrote

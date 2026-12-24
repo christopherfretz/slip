@@ -209,9 +209,9 @@ fn a_call_that_takes_the_same_default_from_another_declaration_is_accepted() {
     }
 }
 
-/// Another number of defaults: a second default that only
-/// one image has is a difference of every call that takes one, although this
-/// call takes the same default in both.
+/// Another number of defaults: a second default that only one image has is a
+/// difference of the function, whose unit holds the default of each of its
+/// declarations, although the call takes the same default in both.
 #[test]
 fn another_number_of_defaults_in_the_image_is_a_difference() {
     let text = program(
@@ -226,8 +226,9 @@ fn another_number_of_defaults_in_the_image_is_a_difference() {
         let (two, single) = (one("= 9", "sys"), one("", "sys"));
         let images = [one("", "msys"), one("= 9", "msys")];
         assert_eq!([&two, &single, &images[0], &images[1]].map(|t| of.value("count", t)), [5; 4]);
-        of.rejected("fewer-defaults", MOVES, &two, &images[0], &[MAIN]);
-        of.rejected("more-defaults", MOVES, &single, &images[1], &[MAIN]);
+        let pick = ("changed", "llvm::sys::pick(int, int)");
+        of.rejected("fewer-defaults", MOVES, &two, &images[0], &[pick]);
+        of.rejected("more-defaults", MOVES, &single, &images[1], &[pick]);
         of.accepted("as-many-defaults", MOVES, &two, &images[1]);
         of.accepted("as-many-defaults-one", MOVES, &single, &images[0]);
     }
@@ -347,13 +348,12 @@ fn an_image_with_a_default_in_each_of_two_blocks_is_a_rejected_candidate() {
     }
 }
 
-/// A known limit: the second of two defaults holds a lambda-expression, and a
-/// call takes it. The closure type is local to the function, whose own unit
-/// writes the first default, so the call has no name for it. The image is
-/// right and is refused as `indeterminate`. In the first default a lambda has
-/// a name.
+/// The second of two defaults holds a lambda-expression, and a call takes it.
+/// The closure type is local to the function, whose own unit writes the first
+/// default. The call writes the second one and numbers the closure type there,
+/// so the right image is verified and the wrong one is a difference.
 #[test]
-fn limit_a_lambda_in_one_of_several_defaults_is_indeterminate() {
+fn a_lambda_in_one_of_several_defaults_is_compared() {
     let text = program(
         "",
         "namespace one { extern \"C\" int pick(int, int = 9); }\n\
@@ -368,11 +368,7 @@ fn limit_a_lambda_in_one_of_several_defaults_is_indeterminate() {
         assert_eq!([&pre, &post, &wrong].map(|t| of.value("lambda", t)), [5, 5, 9]);
         let first = |text: &str| text.replace("two::pick(0)", "one::pick(0)");
         of.accepted("lambda-not-taken", MOVES, &first(&pre), &wrong);
-        for (name, image) in [("lambda-right", &post), ("lambda-wrong", &wrong)] {
-            let finding = ("indeterminate", "main()");
-            let (result, _) = of.image(name, MOVES, &pre, image);
-            assert_eq!(result.states, ["indeterminate_only", "mismatch"], "{name}: {result:?}");
-            assert!(result.findings.iter().any(|(k, n)| (&**k, &**n) == finding), "{result:?}");
-        }
+        of.accepted("lambda-right", MOVES, &pre, &post);
+        of.rejected("lambda-wrong", MOVES, &pre, &wrong, &[MAIN]);
     }
 }

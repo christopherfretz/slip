@@ -1,3 +1,4 @@
 declare ok
-states verified
-kept unfit
+states mismatch
+findings 1
+finding changed legacy::w()

@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 
 pub mod agreement;
+pub mod c_homes;
 pub mod container;
 pub mod declared;
 pub mod designator;

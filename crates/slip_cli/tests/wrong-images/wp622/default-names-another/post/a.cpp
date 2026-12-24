@@ -1,0 +1,5 @@
+#include "dep/dep.h"
+extern "C" int c(int v) { return v; }
+namespace acme { inline constexpr int k = 7; int f() { return k; } }
+namespace y { extern "C" int c(int = other::k); }
+int main() { return y::c(); }

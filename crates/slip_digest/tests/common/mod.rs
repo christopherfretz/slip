@@ -35,6 +35,7 @@ use std::path::{Path, PathBuf};
 
 use slip_digest::{Cause, Detail, Input, Options, Output};
 use slip_model::Digest;
+use slip_model::c_homes::PlacedEntity;
 use slip_model::digests::GroupClass;
 use slip_model::keys::RuleTable;
 
@@ -1381,6 +1382,19 @@ pub fn run_collect(root: &str, f: impl Fn(&Path) -> Result<Vec<String>, String> 
 /// the twenty slowest directories and their milliseconds.
 pub fn run_all(root: &str, f: impl Fn(&Path) -> Result<(), String> + Sync) {
     run_collect(root, |d| f(d).map(|()| Vec::new())).finish();
+}
+
+/// What a walk that counts no rule says of `homes`, whose table is empty or
+/// not.
+pub fn without_counts(homes: &[PlacedEntity], no_rule: bool) -> Vec<PlacedEntity> {
+    let mut homes = homes.to_vec();
+    if no_rule {
+        return homes;
+    }
+    for h in homes.iter_mut().flat_map(|e| &mut e.homes) {
+        h.stands_for.retain(Option::is_none);
+    }
+    homes
 }
 
 #[cfg(test)]

@@ -29,32 +29,21 @@ int main() {{ return two::pick(0) + legacy::user(); }}
     run
 }
 
-/// A known loss: the call takes the second default, which holds a
-/// lambda-expression. The unit of `pick` writes the first default, so nothing
-/// numbers the closure type, and `main` is `indeterminate` in every image
-/// (`undeclared_local`). `--judged-control` and `--site-ladders` then refuse
-/// the reader, although the move is right and does not touch the call. The
-/// ordinary run publishes it. Where the call takes a lambda in the first
-/// default, or a second default without one, all three publish.
+/// The call takes the second default, which holds a lambda-expression. The
+/// unit of `pick` writes the first default. The call writes its own
+/// (`expr_init::other_default`), and numbers the closure type as a unit of its
+/// own does, so the reader is compared and all three runs publish it. The same
+/// holds for a lambda in the first default, and for a second one without.
 #[test]
-fn known_loss_a_call_that_takes_a_second_default_with_a_lambda_refuses_its_reader() {
+fn a_call_that_takes_a_second_default_with_a_lambda_keeps_its_reader() {
     const OTHER: &str = "namespace one { extern \"C\" int pick(int, int = 9); }";
     const PLAIN: &str = "namespace two { extern \"C\" int pick(int, int = 5); }";
     const LAMBDA: &str = "namespace two { extern \"C\" int pick(int, int = [] { return 5; }()); }";
     for standard in ["c++17", "c++20", "c++23"] {
-        for (options, stop) in [
-            (&["--judged-control"][..], "rejected"),
-            (LADDERS, "reader_not_accepted"),
-            (&[], "refusal_free"),
-        ] {
-            let run = migrate(standard, "second", [OTHER, LAMBDA], options);
-            assert_eq!(run.stop(), stop, "{standard}: {:?}", run.summary);
-            assert_eq!(run.patch.is_empty(), !options.is_empty(), "{standard} {options:?}");
-        }
-    }
-    for standard in ["c++17", "c++20", "c++23"] {
         for options in [&["--judged-control"][..], LADDERS, &[]] {
-            for (tag, defaults) in [("first", [LAMBDA, OTHER]), ("none", [OTHER, PLAIN])] {
+            for (tag, defaults) in
+                [("second", [OTHER, LAMBDA]), ("first", [LAMBDA, OTHER]), ("none", [OTHER, PLAIN])]
+            {
                 let run = migrate(standard, tag, defaults, options);
                 assert_eq!(run.stop(), "refusal_free", "{standard} {tag}: {:?}", run.summary);
                 assert!(run.patch.contains("namespace acme"), "{tag}: {}", run.patch);

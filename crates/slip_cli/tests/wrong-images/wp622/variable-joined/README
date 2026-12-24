@@ -1,0 +1,1 @@
+A variable: a read-only header declares `acme::v` and the owned definition moves to it. clang 19 returns 12 before and after; g++ 14 at -O2 returns 11 before, because it takes the two names for two objects, and 12 after. Refused by the one `changed` row of the entity: the digest of a C-linkage entity numbers the namespaces of its declarations.

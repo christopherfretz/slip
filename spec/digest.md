@@ -2125,6 +2125,10 @@ type numbers at the number of types already recorded for that owner.
 The owner's key and that ordinal together identify the type. Two
 specialisations can each have a first closure `local(0)` without
 sharing a key. An unused default contributes no instantiated expression.
+A default argument written in source is part of the function's own stream,
+the one that another namespace's declaration gives included
+(`digest-kinds.md` §5.6). A call that writes such a default alone (§7
+there) starts its check at the number the own stream had reached before it.
 
 The owner of the variable of each expanded expansion statement is numbered
 too: Kiln keeps the statement's pattern parts in an instantiated body,
@@ -2262,10 +2266,6 @@ unit in which no node is reached twice is what it is without the rule.
   `backref`. A requires-expression inside a key is also written in
   profile mode (it numbers its own parameters), so its nodes are not
   counted either.
-- The default argument that a use writes (`digest-kinds.md` §7 "Shared
-  nodes") is walked with this state and the numbering of
-  opaque values put aside: its nodes are counted, and a back-reference
-  joins them only with each other.
 - A back-reference names a node of its own stream only. A type digest, a
   key, a discriminator, a content digest, a unit and each element of a
   `*sorted` list (encoded alone before the list is sorted) is a stream
@@ -2376,9 +2376,6 @@ rules common to all:
 - A use of a default argument writes which parameter's it is, by
   position, and not the expression: that is in the unit of the function
   (or, in an instantiation, in the default argument's own unit, §2.2).
-  Where several declarations of the function give the parameter a default
-  of its own, the use writes the expression too (`digest-kinds.md` §7
-  "Shared nodes"): the position does not say which one the call takes.
 - Stored results are written: the value of a type trait, of `noexcept(e)`,
   of a concept check or a requires-expression, of `sizeof...`, of
   `offsetof`.
@@ -3393,7 +3390,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  17; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  7; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -3448,17 +3445,21 @@ section id 19 and assigns id 22 to `digests` (`spec/model.md` §8);
 `scheme` stays 3 because no stream, key or table row changes and no
 baseline is voided.
 
-From the first release, `scheme` changes with every change to a stream,
-a key or a table of this spec, without exception. Before that release no
-shard outlives the build that wrote it (shards are stored by plan, and
-the cache keys of `spec/exec.md` that will replace the plan name the
-tool's version), so no shard of one scheme meets a reader of another, and
-`scheme` changes before then only when a change makes units differ that
-compared equal under some rule table (a wrong equal closed): a recorded
-baseline of the earlier scheme must then be recorded again. Such changes
-that land before any baseline of the current scheme is recorded share its
-number: the number exists to void recorded baselines, and there is none
-to void. It is 2 since WP-113 (the row `enclosing`, `spec/digest-kinds.md`
+**The rule** (WP-622). Every change to what a mark, a stream, a key or a
+table of this spec means takes a `scheme` number of its own, with a
+permanent test that a store of an older scheme ends closed: no `verified`,
+a status other than 0, and nothing published over it. Two changes made
+beside each other do not share a number: the one that merges later takes
+the merged number plus one.
+
+A store can outlive the build that wrote it (`slip verify --plan` reads the
+map shards of any earlier `slip parse`), and two builds with one number
+compare their digests as if they meant the same. Whether a baseline was
+recorded does not matter. Changes before WP-622 went by another rule, which
+the history below cites: a number was shared as long as no baseline of it
+was recorded.
+
+It became 2 with WP-113 (the row `enclosing`, `spec/digest-kinds.md`
 §1.7); WP-107's rule 9 (an aligned typedef is written as sugar,
 `spec/digest-kinds.md` §4.2) landed in it the same day, before a baseline
 of scheme 2 was recorded. WP-140 (a namespace's unit in each view,
@@ -3887,13 +3888,21 @@ and the image is digested again. No stream and no other unit's key
 changes: an image without such a friend has the group and `tu` digests it
 had.
 
-WP-727 adds to every use of a default argument which one it takes, where the
-function has several (`digest-kinds.md` §7 "Shared nodes"), and moves
-`scheme` to **17**. It closes a wrong equal: two images in which a call takes the
-default arguments of different declarations of one function compared equal.
-An image recorded under an older scheme does not say which default a call
-takes, so a reader refuses the older number and the image is digested
-again. (6 to 16 were given to changes developed beside this one.)
+WP-622 moves `scheme` to **7** (changes made beside it take 5 and 6). A
+function or variable with C language linkage that more than one namespace
+declares writes which of its declarations share a namespace
+(`spec/digest-kinds.md` §5.6, "C language linkage in more than one
+namespace"). A store of an older scheme does not say that its namespaces are
+not written: its unit of an entity declared in two namespaces is the unit
+this scheme gives one that is declared in one. Beside each stand what
+belongs to one declaration (the same place, and §10.1 for the empty
+attribute lists). An
+image that joined the two namespaces was then accepted over an older store
+and refused over a new one
+(`slip_cli` `verify::wp622_an_older_store_is_refused`). The same number
+covers the second change of this package: a call that takes another default
+argument than the unit of the function writes says which
+(`spec/digest-kinds.md` §7, "Which default a call uses").
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
@@ -4442,13 +4451,16 @@ nothing is computed for an entity nobody asks about (`TreeContext`).
 
 ### 15.1 Tree digest `t(n)`
 
-Every AST node `n` of an entity has a shallow digest `s(n) = H("slip.tree.shallow.v4", stream(n))`
+Every AST node `n` of an entity has a shallow digest `s(n) = H("slip.tree.shallow.v5", stream(n))`
 (the domain names the tree encoding's version, `SPINE_WIRE_VERSION`, §15.6:
 2 from WP-185 fix round 4, after FR3 moved the own-spelling facts into the
 declarations' nodes and fix round 4 added `PARTIAL`; 3 from fix round 5,
 which folds a declarator group's shared specifiers into its `DeclStmt`,
 below; 4 from fix round 6, which marks scanned extents (§15.3), ends
 statements without their `;` and binds the tree's identity into `a_root`;
+5 from WP-622: a using-declaration in a block holds what it names, as its
+unit does since WP-602 (the set of its targets, or the qualifier and the
+name where the qualifier is dependent; `digest-kinds.md` §2.4);
 a spine of another version is refused by name)
 carrying only the semantic properties attributed to `n` (never source
 locations, §1 rule 2), and an ordered list of child nodes `c_0, ..., c_{k-1}`
@@ -4497,7 +4509,7 @@ test and corpus fixture, and is not kept: the tree reads Kiln's record and
 does not re-derive it. Where no row of the group
 records `specs_end`, or its ends are in another file, every declarator is
 folded (fail-closed):
-`s(DeclStmt) = H("slip.tree.shallow.v3", uv(12) · s_own · s(first))`,
+`s(DeclStmt) = H("slip.tree.shallow.v5", uv(12) · s_own · s(first))`,
 where `s_own` is the statement's own shallow digest. That declarator's
 stream holds every specifier the group shares: the written type and its
 resolution, the storage class, `constexpr`, `inline`, `thread_local` and
@@ -4549,7 +4561,7 @@ change to a fact of its parent.
 | **Local references** (`local.rs`, `refs.rs`) | `REF_LOCAL_PLACE` + `LocalPlace` (mapped written `(offset, len)` or implicit ordinal) | Referencing `DeclRefExpr`, `GotoStmt`, `AddrLabelExpr`, lambda capture, etc. |
 | **Non-defining redeclarations' spellings** (`digest-kinds.md` §4.4 "Spellings" rule 13) | the `Redecl` entry `own_spelling::redecl_spellings` writes (each redeclaration whose own-spelling facts differ from the read declaration's), and the causes of its readings | The node of declaration `d` where the flat walk writes it (`decl_node(d, e)`): a template's node (the root of its tree; the pattern writes nothing), a member's or a variable's root, a block-scope declaration's own node (the eager children, `ParamList` and `CtorInitList`, take no fact of the node's: see above) |
 
-**Context facts and how verify covers them.** Five cross-declaration context
+**Context facts and how verify covers them.** Six cross-declaration context
 facts are also checked by the flat entity digest and attributed onto the
 owning root/parameter node in `t(n)` so `differ` corpus attribution holds
 with zero misses:
@@ -4583,6 +4595,9 @@ with zero misses:
   the flat walk's own `own_spelling::redecl_spellings` with the same
   `(d, e)` and guards; a redeclaration that agrees writes nothing, so the
   node's digest is what it was without it (WP-185 fix round 3).
+- **Namespaces of a C-linkage entity's declarations** (`digest-kinds.md`
+  §5.6): the numbers `decl_func::linkage_homes` writes are in the entity's
+  root node as well (WP-622).
 
 **`noexcept(expr)` and `explicit(expr)`.** As in the flat digest, a
 computed exception specification is **value-based**: `noexcept(e)` writes
@@ -5009,7 +5024,7 @@ every `place` in `places` (the edit sites and every copy source inside a site):
   `node_digest` (`t(n)` for a single node, or `H("slip.tree.run.v1", enc_64(M_run))`
   for a list run), `extent`, and `expr_info`.
 
-**Canonical binary wire format (`SPINE_WIRE_VERSION = 4`):**
+**Canonical binary wire format (`SPINE_WIRE_VERSION = 5`):**
 
 The version is the tree encoding's: the wire format and the shallow
 streams (§15.1). `Spine::decode` refuses another version with
@@ -5019,10 +5034,11 @@ predates FR3's own-spelling move and fix round 4's `PARTIAL` (bit 7 unused);
 version 2 predates fix round 5's declarator-group fold (§15.1), so a
 version-2 spine's `DeclStmt` shallow digests are not this build's;
 version 3 predates fix round 6's identity, scanned extents and statements
-without `;`.
+without `;`; in version 4 a block's using-declaration held only the spelling
+of its qualifier (§15.1).
 
 ```text
-Spine       := version: u8 (= 4)
+Spine       := version: u8 (= 5)
                owner:   opt<digest>                       // the tree's entity key
                tree:    u8                                // 0 = entity, 1 = definition
                places:  list<(offset: uv, len: uv)>       // strictly ascending

@@ -113,6 +113,9 @@ pub struct MapTask {
     /// When set alongside `survey_rule`, runs round >= 1 harness migration planning
     /// under the stored basis (`docs/wp/WP-272.md`, N-D2).
     migrate_plan: Option<MigratePlanWorker>,
+    /// When set, a job counts what its unit starts and does nothing else
+    /// ([`crate::census`]).
+    start_up_census: Option<std::path::PathBuf>,
     /// The transform thread of a script request (`docs/wp/WP-092.md` rule
     /// 2), started at its first job.
     script: transform::ScriptThread,
@@ -394,6 +397,9 @@ impl Task for MapTask {
             self.published.clear();
             self.kept_files = None;
             self.kept_base_image = None;
+        }
+        if let Some(dir) = &self.start_up_census {
+            return crate::census::job(dir, &job.observer, job.round);
         }
         let store = open_store(&mut self.store, job)?;
         let base_img = match job.base_image {
@@ -835,6 +841,7 @@ fn map_shard_with_reach_net(
             shard.owned_lists = Some(section);
         }
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        shard.c_homes = slip_model::c_homes::section(&output.c_homes);
         shard.digests = Some(output.digests);
         shard.names = Some(slip_model::names::Names {
             units: output
@@ -1116,6 +1123,7 @@ fn finish_survey(
             });
         }
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        shard.c_homes = slip_model::c_homes::section(&output.c_homes);
         shard.digests = Some(output.digests);
         shard.names = Some(slip_model::names::Names {
             units: output
@@ -1556,6 +1564,7 @@ fn map_shard_migrate_plan(
         plain.round = crate::migrate_run::pre_lane(round);
         plain.counters.extend(counters(&output));
         plain.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        plain.c_homes = slip_model::c_homes::section(&output.c_homes);
         plain.digests = Some(output.digests);
         plain.names = Some(slip_model::names::Names {
             units: output
@@ -1609,6 +1618,7 @@ fn map_shard_migrate_plan(
             files: files_id,
             cover_records: None,
         });
+        shard.c_homes = slip_model::c_homes::section(&output.c_homes);
         shard.digests = Some(output.digests);
         shard.names = Some(slip_model::names::Names {
             units: output
@@ -1947,6 +1957,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     task.map.survey_cover_records = args.survey_cover_records;
     task.map.survey_placement = survey_placement;
     task.map.script_stack = options.stack_bytes;
+    task.map.start_up_census.clone_from(&args.start_up_census);
     task.verify.closed_world = args.closed_world;
     task.verify.configure_diagnostics(args);
     if args.verify_ladders {

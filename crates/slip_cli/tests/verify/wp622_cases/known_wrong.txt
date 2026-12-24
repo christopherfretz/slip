@@ -1,0 +1,85 @@
+=== the second declaration gets the bound of the first
+want verified
+--- rule
+relocate legacy => :: acme
+--- pre
+namespace one { extern "C" { extern int v[3]; } }
+namespace two { extern "C" { extern int v[]; } }
+namespace legacy { template<class T> int s = 1; template<class T> int s<T[]> = 2; int m() { return s<decltype(two::v)>; } }
+int main() { return legacy::m(); }
+--- post
+namespace one { extern "C" { extern int v[3]; } }
+namespace two { extern "C" { extern int v[3]; } }
+namespace acme { template<class T> int s = 1; template<class T> int s<T[]> = 2; int m() { return s<decltype(two::v)>; } }
+int main() { return acme::m(); }
+=== two chained rules, a declaration goes past the read-only one
+want verified
+--- rule
+relocate legacy => :: acme
+relocate acme => :: modern
+--- dep
+#pragma once
+namespace acme { extern "C" constexpr int w(int); }
+--- pre
+namespace acme { struct A {}; }
+namespace legacy { struct M {}; extern "C" constexpr int w(int); }
+#include "dep/d.h"
+namespace legacy { extern "C" constexpr int w(int a) { return a; } }
+template <class T, int V = acme::w(T{7})> int p(int) { return 1; }
+template <class T> int p(...) { return 2; }
+int main() { return p<int>(0); }
+--- post
+namespace modern { struct A {}; }
+namespace acme { struct M {}; }
+#include "dep/d.h"
+namespace modern { extern "C" constexpr int w(int); }
+namespace acme { extern "C" constexpr int w(int a) { return a; } }
+template <class T, int V = acme::w(T{7})> int p(int) { return 1; }
+template <class T> int p(...) { return 2; }
+int main() { return p<int>(0); }
+=== the same image, one rule
+want changed legacy::w(int)
+--- rule
+relocate legacy => :: acme
+--- dep
+#pragma once
+namespace acme { extern "C" constexpr int w(int); }
+--- pre
+namespace legacy { struct M {}; extern "C" constexpr int w(int); }
+#include "dep/d.h"
+namespace legacy { extern "C" constexpr int w(int a) { return a; } }
+template <class T, int V = acme::w(T{7})> int p(int) { return 1; }
+template <class T> int p(...) { return 2; }
+int main() { return p<int>(0); }
+--- post
+namespace acme { struct M {}; }
+#include "dep/d.h"
+namespace modern { extern "C" constexpr int w(int); }
+namespace acme { extern "C" constexpr int w(int a) { return a; } }
+template <class T, int V = acme::w(T{7})> int p(int) { return 1; }
+template <class T> int p(...) { return 2; }
+int main() { return p<int>(0); }
+=== one rule out of a namespace with one of its name inside
+want verified
+--- rule
+relocate legacy::v2 => :: legacy
+--- dep
+#pragma once
+namespace legacy { namespace v2 { extern "C" constexpr int w(int); } }
+--- pre
+namespace legacy { namespace v2 { struct A {}; } }
+namespace legacy { namespace v2 { namespace v2 { struct M {}; extern "C" constexpr int w(int); } } }
+#include "dep/d.h"
+namespace legacy { namespace v2 { namespace v2 { extern "C" constexpr int w(int a) { return a; } } } }
+template <class T, int V = legacy::v2::w(T{7})> int p(int) { return 1; }
+template <class T> int p(...) { return 2; }
+int main() { return p<int>(0); }
+--- post
+namespace legacy { struct A {}; }
+namespace legacy { namespace v2 { struct M {}; } }
+#include "dep/d.h"
+namespace legacy { extern "C" constexpr int w(int); }
+namespace legacy { namespace v2 { extern "C" constexpr int w(int a) { return a; } } }
+template <class T, int V = legacy::v2::w(T{7})> int p(int) { return 1; }
+template <class T> int p(...) { return 2; }
+int main() { return p<int>(0); }

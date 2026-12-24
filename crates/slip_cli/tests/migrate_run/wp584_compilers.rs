@@ -231,12 +231,12 @@ fn wp584_limit_two_compilers_that_disagree_in_the_moving_namespace() {
     }
 }
 
-/// WP-622: the image is published, and with GCC the program then gives
-/// another value. The declaration of `hv` moves and its definition stays.
-/// With C linkage they are still one function, but GCC finds no body for it
-/// in a constant expression and drops the overload.
+/// WP-622: the declaration of `hv` would move and its definition stay. With
+/// C linkage they are still one function, but GCC finds no body for it in a
+/// constant expression and drops the overload: 1 before and 2 after. The
+/// ordinary run moves another part, and that image is right.
 #[test]
-fn wp584_limit_a_split_constexpr_c_function_gives_another_value_with_gcc() {
+fn wp584_a_split_constexpr_c_function_is_not_published() {
     let main = "#define OPEN namespace legacy
 namespace legacy {
 struct N { int n; };
@@ -250,14 +250,22 @@ template <class T, int V = legacy::look(T{3})> int pick(int) { return 1; }
 template <class T> int pick(...) { return 2; }
 int main() { return pick<legacy::N>(0); }
 ";
-    let root = test_root("wp584-compilers-constexpr");
-    let summary = run_with_standard(&root, "40", main, "", &[], &["--judged-control"], STANDARD);
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-    let programs = [root.join("src/m.cpp"), published(&root)];
-    let clang = programs.each_ref().map(|main| code(&root, oracle::oracle().link(), main));
-    assert_eq!(clang, [Some(1), Some(1)]);
-    if let Some(gcc) = gcc("a split function with C linkage") {
-        let gcc = programs.each_ref().map(|main| code(&root, with_linker(&gcc), main));
-        assert_eq!(gcc, [Some(1), Some(2)]);
+    let image = |mode: &str, options: &[&str]| {
+        let root = test_root(&format!("wp584-compilers-constexpr-{mode}"));
+        let summary = run_with_standard(&root, "40", main, "", &[], options, STANDARD);
+        (get_str(&summary, "stop_reason").unwrap().to_owned(), root)
+    };
+    for (mode, stop) in [("--judged-control", "rejected"), ("--site-ladders", "base_verified")] {
+        let (reason, root) = image(&mode[2..], &[mode]);
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+        assert_eq!((&*reason, &*patch), (stop, ""), "{mode}");
+    }
+    let (reason, root) = image("ordinary", &[]);
+    assert_eq!(reason, "refusal_free");
+    for text in [root.join("src/m.cpp"), published(&root)] {
+        assert_eq!(code(&root, oracle::oracle().link(), &text), Some(1));
+        if let Some(gcc) = gcc("a split function with C linkage") {
+            assert_eq!(code(&root, with_linker(&gcc), &text), Some(1));
+        }
     }
 }

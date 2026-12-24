@@ -15,7 +15,6 @@
 //! words it reads unchecked are checked; a symbol index is checked against
 //! the interner's length before it is read.
 
-use slip_kiln::kiln::ast::decl::ParamData;
 use slip_kiln::kiln::ast::expr::{
     ArrayTraitExtra, ExprFlags, ExprKind, GenericControl, OffsetofComponent, OffsetofNode,
     OffsetofStep, PredefinedKind, SourceLocKind, SuspendKind, TraitKind, TypeTrait, TypeidOperand,
@@ -335,65 +334,6 @@ fn default_of(w: &Walk<'_>, e: ExprId) -> Option<ExprId> {
         _ => return None,
     };
     x.default_arg_rewritten(e).or(shared)
-}
-
-/// The default argument that the use `e` (a `CXXDefaultArgExpr`) writes in
-/// place, after the parameter's position: that of the declaration the call
-/// names, when several declarations of the function give the parameter one
-/// each ([`several_defaults`]). The function's unit writes one of them, and
-/// the position does not say which one the call takes.
-pub(crate) fn chosen_default(w: &mut Walk<'_>, e: ExprId) -> Option<ExprId> {
-    let ast = w.ast;
-    let param = DeclId::try_new(ast.exprs.get(e).a())?;
-    let data = ast.decls.param(param)?;
-    let default = data.default_arg?;
-    let function = ast.decls.get(param).ctx()?;
-    several_defaults(w, function, data.index).then_some(default)
-}
-
-/// Whether the declarations of the function `f` give parameter `index` more
-/// than one default argument. A block, or another namespace that declares the
-/// same function with C language linkage, has defaults of its own
-/// ([dcl.fct.default]/4).
-///
-/// The front end's records are counted: the distinct default expressions of
-/// the redeclaration chain. A later declaration in the same scope holds the
-/// expression of the earlier one, so a merged default is counted once. Left
-/// out is what an instantiation made (a declaration, or the default that the
-/// front end instantiates at its first use): its pattern is counted, and the
-/// answer does not depend on what else the translation unit instantiates.
-fn several_defaults(w: &mut Walk<'_>, f: DeclId, index: u16) -> bool {
-    let ast = w.ast;
-    if ast.decls.redecl(f).is_none() {
-        return false;
-    }
-    let first = ast.first(f);
-    if let Some(&several) = w.several_defaults.get(&(first, index)) {
-        return several;
-    }
-    let mut one = None;
-    let mut several = false;
-    for d in ast.redecls_of(first) {
-        w.count_work(1);
-        let given = ast
-            .decls
-            .function(d)
-            .and_then(|x| ast.lists.at::<DeclId>(x.params, usize::from(index)))
-            .and_then(|p| ast.decls.param(p))
-            .filter(|p| p.flags & ParamData::DEFAULT_ARG_PENDING == 0)
-            .and_then(|p| p.default_arg);
-        let Some(default) = given else { continue };
-        if one == Some(default) || crate::decl_func::instantiated_decl(w, d) {
-            continue;
-        }
-        if one.is_some() {
-            several = true;
-            break;
-        }
-        one = Some(default);
-    }
-    w.several_defaults.insert((first, index), several);
-    several
 }
 
 /// Whether an answer of [`reach_default`] depends on where the walk

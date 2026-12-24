@@ -418,17 +418,11 @@ fn inherited_ctor_init_rows(_: &Walk<'_>, s: &mut Stream, _: ExprId, n: &Node, o
 /// `CXXDefaultArgExpr`: `a`, the parameter by its position (`ParamData`
 /// `index`); its function is the callee or constructor of the enclosing
 /// call, written there. The default argument itself is the function's
-/// (§7 "Shared nodes"), and is written here too when the function has more
-/// than one for that parameter (`expr_misc::chosen_default`), with the
-/// expression state put aside: a declaration in a block has written its own
-/// default in this stream already, and one with the same default in another
-/// scope has not. `b`, the context of the use, is `out`.
+/// (§7 "Shared nodes") unless [`other_default`] writes it; `b`, the
+/// context of the use, is `out`.
 pub(crate) fn cxx_default_arg_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     run(w, s, e, default_arg_rows);
-    let chosen = crate::expr_misc::chosen_default(w, e);
-    let saved = w.take_expr_state();
-    crate::expr::child_opt(w, s, chosen);
-    w.unit.expr = saved;
+    other_default(w, s, e);
     crate::expr_misc::default_use_names(w, s, e);
 }
 
@@ -442,6 +436,72 @@ fn default_arg_rows(w: &Walk<'_>, s: &mut Stream, _: ExprId, n: &Node, out: &mut
         out.push(R::Uv(0));
         s.indeterminate(Cause::Unaccounted("ExprNode/CXXDefaultArgExpr.a"));
     }
+}
+
+/// The first row [`other_default`] writes.
+const OTHER_DEFAULT: u64 = 1;
+
+/// Which default argument the use `e` takes, where that is not the one the
+/// unit of its function writes. Declarations of one function in different
+/// scopes have default arguments of their own ([dcl.fct.default]/4): at
+/// block scope, or with C language linkage in two namespaces. Kiln keeps
+/// the parameter of the declaration lookup found, and with it the
+/// expression. A default whose digest is the one of the unit's writes
+/// nothing, so equal defaults are not told apart.
+pub(crate) fn other_default(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
+    let ast = w.ast;
+    let param = ast.exprs.default_arg_param(e);
+    let Some(data) = ast.decls.param(param) else { return };
+    let function = ast.decls.get(param).ctx().filter(|&f| ast.decls.function(f).is_some());
+    let (Some(used), Some(function)) = (data.default_arg, function) else { return };
+    // An instantiated declaration's is the `default_argument` unit's (§11.4).
+    // One at block scope has no such unit, so its default is compared here;
+    // today its file is indeterminate for that alone
+    // (`digest.instantiated.unheld`).
+    if !w.is_local_extern(function) && crate::decl_func::instantiated_decl(w, function) {
+        return;
+    }
+    let entity = w.entity(function);
+    let read = crate::units::read_decl(w, entity);
+    let written = ast
+        .decls
+        .function(read)
+        .and_then(|x| ast.lists.iter::<DeclId>(x.params).nth(usize::from(data.index)))
+        .and_then(|q| crate::decl_func::written_default(w, q).1);
+    if written == Some(used) {
+        return;
+    }
+    // A cause of either is in the unit that holds the default too: the
+    // function's, or the block's.
+    let hashed = default_digest(w, entity, used);
+    if written.is_some_and(|x| default_digest(w, entity, x).digest == hashed.digest) {
+        return;
+    }
+    s.uv(OTHER_DEFAULT).absorb(hashed.cause).digest(&hashed.digest);
+}
+
+/// The digest of the default argument `init` of a declaration of `function`,
+/// in a unit state of its own: what it says does not depend on the use.
+fn default_digest(w: &mut Walk<'_>, function: DeclId, init: ExprId) -> crate::stream::Hashed {
+    let saved = w.take_unit();
+    // Names in it are its declaration's, not the asking unit's.
+    let names = w.names_off();
+    // An object of a block that it names has the block's function for owner.
+    w.unit.local.holder = Some(function);
+    crate::local::start_own_default(w, function, init);
+    w.dropped += 1;
+    let mut s = Stream::new();
+    #[cfg(test)]
+    let written = w.local.written.len();
+    child(w, &mut s, init);
+    // Not a stream that writes the whole of the function's.
+    #[cfg(test)]
+    w.local.written.truncate(written);
+    w.dropped -= 1;
+    w.names_end(names);
+    w.restore_unit(saved);
+    let h = s.finish(crate::stream::DEFAULT_TAG);
+    w.hashed(h)
 }
 
 /// `CXXDefaultInitExpr`: `a`, the field. The initialiser is the field's
@@ -1756,5 +1816,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// digest §4.3 "Local objects of another unit": two default arguments of
+    /// a declaration at block scope name an object each of the function
+    /// around it, and say which.
+    #[test]
+    fn a_default_argument_says_which_object_of_a_block_it_names() {
+        let src = "int g() { const int a = 1, b = 2; int c(int = a, int = b); return c(); }";
+        crate::decl_func::tests::with_walk(src, |w| {
+            let c = crate::decl_func::tests::named(w, "c", DeclKind::Function)[0];
+            let params = w.ast.decls.function(c).unwrap().params;
+            let params: Vec<_> = w.ast.lists.iter::<DeclId>(params).collect();
+            let digests = [params[0], params[1]].map(|p| {
+                let init = w.ast.decls.param(p).unwrap().default_arg.unwrap();
+                let hashed = super::default_digest(w, c, init);
+                assert!(hashed.cause.is_none(), "{:?}", hashed.cause);
+                hashed.digest
+            });
+            assert_ne!(digests[0], digests[1]);
+        });
     }
 }

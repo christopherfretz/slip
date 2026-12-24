@@ -700,7 +700,7 @@ fn s5_2_pre_shard_of_an_older_scheme_fails_the_job() {
     let bytes = m.to_bytes();
     let at = bytes.windows(32).position(|w| w == digests.tu.0).unwrap() - 1;
     assert_eq!(u64::from(bytes[at]), digests.scheme);
-    for scheme in [4, 5, 16] {
+    for scheme in [4, 5, 6] {
         // The file is sound: its last 32 bytes are the digest of the others.
         let mut older = bytes[..bytes.len() - 32].to_vec();
         older[at] = scheme;

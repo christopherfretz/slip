@@ -607,10 +607,6 @@ pub(crate) struct Walk<'a> {
     /// use"), by the default's `ExprId`: it does not depend on the use,
     /// so each default is walked once (`expr_misc::reach_default`).
     pub default_reach: FastMap<slip_kiln::kiln::ast::ExprId, crate::expr_misc::Reached>,
-    /// Whether a use of a function's default argument says which one it is,
-    /// by the function's first declaration and the parameter's position
-    /// (`expr_misc::several_defaults`).
-    pub several_defaults: FastMap<(DeclId, u16), bool>,
     /// [`Walk::const_memo`] for the content digests computed with
     /// [`Walk::by_value`] above 0, paired with intrinsic `DEPTH_LIMIT` height.
     pub const_memo_by_value: FastMap<u32, (Hashed, u32)>,
@@ -1070,7 +1066,6 @@ impl<'a> Walk<'a> {
             by_value: 0,
             in_constant: 0,
             default_reach: FastMap::default(),
-            several_defaults: FastMap::default(),
             const_memo_by_value: FastMap::default(),
             rule_use: None,
             names: None,
@@ -2169,6 +2164,8 @@ fn run_decided<R>(
     counters.sort_by(|a, b| a.name.cmp(&b.name));
     let namespace_surplus = crate::ns_refs::surplus(&mut w, &written);
     let counting = w.rule_use.take();
+    // After the counting, which its keys are no use for.
+    let c_homes = crate::c_homes::collect(&mut w, &written, counting.as_ref());
     let directives = crate::ns_refs::directives(&mut w, &written);
     let name_strings = name_strings(&w, &written, &fed);
     // Last: the lists form keys of their own (`own_lists.rs`, inert).
@@ -2181,7 +2178,7 @@ fn run_decided<R>(
     );
     let existing_use = existing_use(&w, options);
     let token_homes = w.token_homes(&written);
-    let imports = crate::rule_use::imports(counting.as_ref(), &w, pp);
+    let imports = crate::rule_use::imports(counting.as_ref(), &mut w, pp);
     let finished =
         crate::rule_use::finish(counting, &|e| crate::names::display_name(w.ast, e), &|e| {
             crate::query::no_ownership_row(w.ast.decls.get(e).kind())
@@ -2238,6 +2235,7 @@ fn run_decided<R>(
         rebuilt,
         existing_use,
         token_homes,
+        c_homes,
         skipped_group_opener: w.owned_state.skipped_group_opener.clone(),
         relaxed: Vec::new(),
         attempts: Vec::new(),

@@ -7653,6 +7653,7 @@ fn wp480_empty_shard(observer: Digest, phase: Phase, round: u64) -> slip_model::
         pending_sites: None,
         pins: None,
         cmdline_skipped: None,
+        c_homes: None,
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,

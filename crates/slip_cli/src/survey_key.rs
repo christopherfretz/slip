@@ -599,6 +599,7 @@ mod tests {
             ownership: None,
             token_use: None,
             token_homes: None,
+            c_homes: None,
             watched_rows: None,
             facts: Some(Facts { rule: rule(), pp_complete: true, blobs: vec![Digest([blob; 32])] }),
             consulted: None,

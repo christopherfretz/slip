@@ -1,0 +1,5 @@
+declare ok
+states mismatch
+findings 2
+finding changed template <class> int legacy::g(type-parameter-0-0)
+finding derived_changed legacy::g<int>(int)::<definition>
