@@ -362,6 +362,30 @@ fn wp609_the_gate_rejects_a_recorded_part_that_differs() {
     }
 }
 
+/// WP-609: a definition that is not recorded completely and stands in one
+/// image only is listed with its unit's key, by which the run finds the edit
+/// to take back. A unit that is the same in both images is not.
+#[test]
+fn wp609_the_unit_of_a_definition_of_one_image_is_listed() {
+    use slip_model::Counter;
+    use slip_verify::run::RECORDED_PART_COUNTER;
+    for before in [false, true] {
+        let kind = FindingKind::DerivedIndeterminate;
+        let mut one_sided = finding(kind, 3, "/s/shared.h", "hook(int)");
+        *(if before { &mut one_sided.post } else { &mut one_sided.pre }) = None;
+        let mut same = finding(kind, 4, "/s/shared.h", "f<int>");
+        same.post = same.pre;
+        let mut shard = mismatch(1, vec![one_sided.clone(), same]);
+        shard.counters.push(Counter { name: RECORDED_PART_COUNTER.to_owned(), value: 1 });
+        shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut report = report(false, false);
+        report.enable_ladder_findings();
+        add_parse(&mut report, 0, shard);
+        assert_eq!(report.migration_finding_keys()[&d(1)], [key(3)].into());
+        assert_eq!(report.ladder_findings(&d(1)), [one_sided]);
+    }
+}
+
 #[test]
 fn migration_file_readers_preserve_indeterminate_outcomes() {
     let mut report = report(false, false);

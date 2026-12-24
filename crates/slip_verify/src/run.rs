@@ -398,13 +398,14 @@ impl<'a> Definite<'a> {
         definite
     }
 
-    /// The listed ones.
+    /// The listed ones. The verdict does not say which of its indeterminate
+    /// findings are the counted ones. So one that has the same digest in both
+    /// images is left out, and any other is listed: also one with a digest in
+    /// one image only, which is a definition that stands there alone or a unit
+    /// that the other image records completely. That can list a unit too many,
+    /// and rejects nothing, for `count` decides that.
     fn listed(&self) -> impl Iterator<Item = &'a Finding> + '_ {
-        let differs = |f: &&Finding| {
-            self.recorded > 0
-                && f.kind.has_cause()
-                && f.pre.zip(f.post).is_some_and(|(pre, post)| pre != post)
-        };
+        let differs = |f: &&Finding| self.recorded > 0 && f.kind.has_cause() && f.pre != f.post;
         self.findings.iter().filter(move |f| self.holds(f.kind) || differs(f))
     }
 
@@ -6403,6 +6404,33 @@ mod tests {
                     matches!(kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate);
                 let named = !(undecided || derived && waived);
                 assert_eq!(keys, if named { vec![digest(1)] } else { vec![] }, "{kind:?}");
+            }
+        }
+    }
+
+    /// WP-609: where the verdict counts a recorded part that differs, the
+    /// indeterminate findings that can be the counted one are listed.
+    #[test]
+    fn a_recorded_part_that_differs_lists_its_unit() {
+        let digest = |b: u8| Digest([b; 32]);
+        for kind in [FindingKind::Indeterminate, FindingKind::DerivedIndeterminate] {
+            let of = |key, pre: Option<u8>, post: Option<u8>| Finding {
+                pre: pre.map(digest),
+                post: post.map(digest),
+                ..finding(kind, Some(digest(key)))
+            };
+            let findings = [
+                of(1, Some(8), Some(9)),
+                of(2, Some(8), Some(8)),
+                of(3, Some(8), None),
+                of(4, None, Some(8)),
+            ];
+            for (recorded, expected) in [(0, &[][..]), (1, &[1, 3, 4])] {
+                let row =
+                    Definite { count: recorded, findings: &findings, recorded, waived: false };
+                let keys: Vec<_> = row.listed().filter_map(|f| f.key).collect();
+                let expected: Vec<_> = expected.iter().copied().map(digest).collect();
+                assert_eq!(keys, expected, "{kind:?} {recorded}");
             }
         }
     }
