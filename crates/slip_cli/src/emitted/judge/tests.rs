@@ -262,7 +262,7 @@ fn wp713_a_second_changed_file_that_only_the_compiler_reads() {
             let at = format!("{compiler} {standard}");
             let dir = scratch(&format!("second-{compiler}{standard}"));
             for sub in ["own", "beside", "far"] {
-                std::fs::create_dir(dir.join(sub)).unwrap();
+                fs::create_dir(dir.join(sub)).unwrap();
             }
             let main = "#include \"own/a.h\"\n#if __GNUC__\n#include \"beside/b.h\"\n#endif\n\
                         int g() { return legacy::f() + legacy::h(); }\n";
