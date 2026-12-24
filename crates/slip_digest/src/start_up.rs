@@ -76,6 +76,9 @@ pub struct Variable {
     /// The template or the member of one that Kiln instantiated it from, by
     /// its qualified name and its mapped key.
     pattern: Option<(String, Option<Digest>)>,
+    /// The file that declares it, or what it was instantiated from: the path
+    /// of `Input::subject_path`. Empty for a variable of a function.
+    pub file: Vec<u8>,
 }
 
 impl Variable {
@@ -153,6 +156,7 @@ impl StartUp {
                         e.digest(key);
                     }
                 }
+                e.bytes(&v.file);
             }
         }
     }
@@ -198,6 +202,7 @@ impl StartUp {
                     } else {
                         None
                     },
+                    file: d.bytes()?.to_vec(),
                 });
             }
             Ok(out)
@@ -345,7 +350,8 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
                 let keys = keys_of(&mut raw, &mut mapped, d);
                 let (name, init, by) = (display_name(ast, d), Init::Runs, By::Function);
                 let pattern = pattern_of(ast, &mut mapped, d, instantiated);
-                out.starts.push(Variable { name, instantiated, init, by, keys, pattern });
+                let file = file_of(input, d, instantiated);
+                out.starts.push(Variable { name, instantiated, init, by, keys, pattern, file });
             }
             continue;
         }
@@ -372,14 +378,21 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
             let keys = key(&mut raw).and_then(|a| Some([a, key(&mut mapped)?]));
             let instantiated = origin(ast, d) != Origin::Ordinary;
             let by = By::Runs;
-            out.locals.push(Variable { name, instantiated, init, by, keys, pattern: None });
+            let (pattern, file) = (None, Vec::new());
+            out.locals.push(Variable { name, instantiated, init, by, keys, pattern, file });
             continue;
         }
         let redecls = || ast.redecls_of(d).chain([d]);
         let defined = redecls().any(|r| ast.is_var_definition(r));
         let (instantiated, counts) = match origin(ast, d) {
             Origin::Instantiated { declared_elsewhere } => {
-                let required = || redecls().any(|r| ast.decls.get(r).has(DeclFlags::USED));
+                // g++ makes and starts a variable that is marked GNU `used` as
+                // soon as its class is instantiated. clang does not. One with
+                // `constinit` can still register a destructor.
+                let required = || {
+                    redecls().any(|r| ast.decls.get(r).has(DeclFlags::USED))
+                        || ast.inherited_attr(d, AttrKind::USED).is_some() && !is_constexpr(ast, d)
+                };
                 // Without a definition: required here, and none was made. What
                 // another unit defines can have a definition here too, made
                 // to look for a constant. No compiler emits it.
@@ -400,8 +413,8 @@ pub fn start_up(input: &Input<'_>, rule: &RuleTable) -> Result<StartUp, String> 
         };
         let keys = keys_of(&mut raw, &mut mapped, d);
         let pattern = pattern_of(ast, &mut mapped, d, instantiated);
-        let name = display_name(ast, d);
-        out.starts.push(Variable { name, instantiated, init, by, keys, pattern });
+        let (name, file) = (display_name(ast, d), file_of(input, d, instantiated));
+        out.starts.push(Variable { name, instantiated, init, by, keys, pattern, file });
     }
     out.starts.sort_by(|a, b| a.name.cmp(&b.name));
     out.locals.sort_by(|a, b| a.name.cmp(&b.name));
@@ -415,20 +428,35 @@ fn keys_of(raw: &mut Keys<'_>, mapped: &mut Keys<'_>, d: DeclId) -> Option<[Dige
 
 /// What the instantiated `d` was made from in the end: a member of a nested
 /// class template has more than one step.
+fn made_from(ast: &Ast, d: DeclId, instantiated: bool) -> Option<DeclId> {
+    // An explicit specialization can name itself.
+    let from = |&x: &DeclId| ast.instantiated_from(x).filter(|&f| f != x);
+    std::iter::successors(from(&d).filter(|_| instantiated), from).last()
+}
+
 fn pattern_of(
     ast: &Ast,
     mapped: &mut Keys<'_>,
     d: DeclId,
     instantiated: bool,
 ) -> Option<(String, Option<Digest>)> {
-    let from = |&x: &DeclId| ast.instantiated_from(x);
-    let last = std::iter::successors(from(&d).filter(|_| instantiated), from).last()?;
-    let last = ast.first(last);
+    let last = ast.first(made_from(ast, d, instantiated)?);
     Some((display_name(ast, last), mapped.key_id(last).ok()))
 }
 
+/// The file of the first declaration of `d`, or of what it was instantiated
+/// from in the end.
+fn file_of(input: &Input<'_>, d: DeclId, instantiated: bool) -> Vec<u8> {
+    let ast = input.ast;
+    let from = made_from(ast, d, instantiated).unwrap_or(d);
+    let loc = ast.decls.get(ast.first(from)).loc();
+    let place = input.sm.offset_of(input.sm.expansion_loc(loc));
+    place.map(|(file, _)| (input.subject_path)(file)).unwrap_or_default()
+}
+
 /// Whether the unit defines the function `d` and marks it to run at start-up
-/// or at exit, on any of its declarations.
+/// or at exit, on any of its declarations up to the definition: the front end
+/// drops the attribute from a later one.
 fn runs_by_itself(ast: &Ast, d: DeclId) -> bool {
     let marked = |r: DeclId| {
         ast.lists
@@ -477,9 +505,15 @@ fn is_fixed(ast: &Ast, d: DeclId) -> bool {
             && !ty.quals().is_volatile()
             && (ast.types.is_integral(ty) || ast.types.as_enum(ty).is_some())
     };
-    vars().any(|v| v.spec.is_constexpr() || v.spec.is_constinit())
+    is_constexpr(ast, d)
+        || vars().any(|v| v.spec.is_constinit())
         || ast.redecls_of(d).chain([d]).any(in_class)
         || vars().filter_map(|v| v.init).all(|e| ast.is_trivial_default_construction(e))
+}
+
+/// Whether `d` is declared `constexpr`, on any of its declarations.
+fn is_constexpr(ast: &Ast, d: DeclId) -> bool {
+    ast.redecls_of(d).chain([d]).filter_map(|r| ast.decls.var(r)).any(|v| v.spec.is_constexpr())
 }
 
 /// The function that `d` is declared in, when it is in one.

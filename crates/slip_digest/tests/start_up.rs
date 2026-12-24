@@ -8,7 +8,7 @@ mod case_scratch;
 use std::collections::BTreeSet;
 
 use slip_digest::map::with_input;
-use slip_digest::start_up::{By, StartUp, Why, constants, decides, start_up, why, without};
+use slip_digest::start_up::{By, Init, StartUp, Why, constants, decides, start_up, why, without};
 use slip_kiln::{ParseOptions, parse_observer_with};
 use slip_model::keys::RuleTable;
 use slip_model::migrate::MigrateRule;
@@ -637,6 +637,23 @@ fn a_variable_of_a_function_is_matched_by_its_function_and_its_name() {
     compare(&pre, Some(&post), Some(&changed(&["o()::b"])));
 }
 
+/// An explicit specialization in a class template, and one of a member of a
+/// class that is a template itself: what each was made from has an end.
+#[test]
+fn the_pattern_of_a_specialization_in_a_template_is_found() {
+    let last = |text: &str| {
+        let read = read_with(text, "c++20", true).unwrap();
+        read.starts.iter().map(|v| (v.name.clone(), v.instantiated)).collect::<Vec<_>>()
+    };
+    let class = "int f(); template<class T> struct O{ template<class U> static inline int m=3; \
+                 template<> inline int m<int> =f(); };";
+    assert_eq!(last(&format!("{class} int u(){{ return O<char>::m<int>; }}")).len(), 1);
+    let own = "int f(); template<class T> struct A{ template<class U> struct B{ static int m; }; }; \
+               template<> template<class U> struct A<int>::B{ static inline int m=f(); }; \
+               int u(){ return A<int>::B<char>::m; }";
+    assert_eq!(last(own), [("A<int>::B<char>::m".to_owned(), true)]);
+}
+
 /// What is only declared does not start; what Kiln could not decide does.
 #[test]
 fn a_declaration_does_not_start_and_an_undecided_one_does() {
@@ -685,6 +702,16 @@ fn an_early_value_that_is_no_constant_expression_starts() {
         &["X<int>::m"],
         0,
     );
+    // Neither is an undeclared constant: these two starts alone make a finding.
+    for standard in STANDARDS {
+        let text = "int* a=reinterpret_cast<int*>(0x1000); template<class T> struct X{ static int* m; }; \
+             template<class T> int* X<T>::m=reinterpret_cast<int*>(0x1000); \
+             int* u(){ return X<int>::m; }";
+        let read = read_with(text, standard, true).unwrap();
+        let found: Vec<_> = read.starts.iter().map(|v| (v.init, v.by)).collect();
+        assert_eq!(found, [(Init::Early, By::Runs); 2], "{standard}");
+        assert!(!decides(&read, &read, By::Undeclared), "{standard}");
+    }
 }
 
 /// What stands in a template or in a partial specialization is a pattern, and
@@ -840,10 +867,10 @@ fn a_start_that_kiln_calls_constant_is_counted_by_itself() {
     }
 }
 
-/// Known to be too low with GCC: g++ 13 and 14 do not find these constant,
-/// give no error for a template, and start them.
+/// Too low with GCC: g++ 13 and 14 do not find `k` constant, give no error for
+/// a template, and start it. clang++ 19 does not.
 #[test]
-fn a_constant_in_the_class_that_gxx_runs_is_missed() {
+fn known_limit_a_constant_in_the_class_that_gxx_runs() {
     let turns = "constexpr int s(int n){ int r=0; for(int i=0;i<n;++i) r+=i&1; return r; } ";
     let class = "template<class T> struct K{ static const int k=s(300000); }; \
          template<class T> const int K<T>::k; const int* w(){ return &K<int>::k; }";
@@ -869,11 +896,10 @@ fn default_argument(function: &str, counts: bool) {
     }
 }
 
-/// Known to be too low with GCC: no call takes the default argument, and g++
-/// 13 and 14 instantiate and start `X<int>::m` all the same. clang++ 19 does
-/// not.
+/// Too low with GCC: no call takes the default argument, and g++ 13 and 14
+/// instantiate and start `X<int>::m` all the same. clang++ 19 does not.
 #[test]
-fn a_default_argument_that_no_call_takes_is_missed_with_gcc() {
+fn known_limit_a_default_argument_that_no_call_takes() {
     for function in [
         "void h(G a=G(1));",
         "void h(int a=g<int>());",
@@ -884,10 +910,94 @@ fn a_default_argument_that_no_call_takes_is_missed_with_gcc() {
     }
 }
 
-/// g++ 13 and 14 start `X<int>::m` here too, and clang++ 19 does not: with
-/// clang the count is too high.
+/// Too low with GCC: g++ 13 and 14 define and start `X<int>::m` for an operand
+/// that nothing evaluates, clang++ 19 does not.
 #[test]
-fn a_variable_that_a_default_argument_names_itself_counts() {
+fn known_limit_a_member_named_in_typeid() {
+    let typeid = |operand: &str| {
+        format!(
+            "namespace std{{ class type_info; }} {X}f(); \
+             const std::type_info& u(){{ return typeid({operand}); }}"
+        )
+    };
+    starts(&typeid("X<int>::m"), &[], 0);
+    starts(&typeid("X<int>"), &[], 0);
+    // Where it is evaluated too, it counts.
+    starts(&format!("{} int v(){{ return X<int>::m; }}", typeid("X<int>::m")), &["X<int>::m"], 0);
+}
+
+/// Too low with GCC, for an array whose bound its definition gives: g++ 14
+/// defines and starts `X<int>::m` for each, g++ 13 only for the first, clang++
+/// 19 for none.
+#[test]
+fn known_limit_an_array_named_where_nothing_evaluates_it() {
+    let array = "int f(); template<class T> struct X{ static int m[]; }; \
+                 template<class T> int X<T>::m[]={f(),2};";
+    for user in [
+        "decltype(X<int>::m)* q();",
+        "using A=decltype(&X<int>::m);",
+        "bool b(){ return noexcept(X<int>::m[0]); }",
+    ] {
+        starts(&format!("{array} {user}"), &[], 0);
+    }
+}
+
+/// Too low with clang: clang++ 19 starts `X<int>::m`, g++ 13 and 14 do not.
+#[test]
+fn known_limit_a_member_named_by_a_default_template_argument() {
+    let user = "template<class T> constexpr int g(){ return &X<T>::m!=nullptr; } \
+                template<class T,int N=g<int>()> struct Y{};";
+    starts(&format!("{X}f(); {user}"), &[], 0);
+}
+
+/// Too low with GCC without optimization: g++ 13 and 14 write a function that
+/// goes over `r` at start-up, and with -O2 none. clang++ 19 writes none.
+#[test]
+fn known_limit_an_array_whose_elements_are_left_as_they_are() {
+    let element = "struct A{ int v; A()=default; constexpr A(int i):v(i){} A(const A&)=delete; };";
+    starts(&format!("{element} A r[4];"), &[], 0);
+}
+
+/// Too low with GCC: g++ 13 and 14 run `g`. clang++ 19 ignores the attribute
+/// after the definition, with a warning, and so does the front end.
+#[test]
+fn known_limit_a_function_marked_only_after_its_definition() {
+    for attribute in ["constructor", "destructor"] {
+        starts(&format!("void g(){{}} __attribute__(({attribute})) void g();"), &[], 0);
+        starts(&format!("__attribute__(({attribute})) void g(); void g(){{}}"), &[], 1);
+    }
+}
+
+/// Too high: g++ 13, g++ 14 and clang++ 19 define nothing here, since no body
+/// that names `X<int>::m` is instantiated. The front end marks a variable
+/// as used inside a template too, which it does not do for a function. When it
+/// marks the variable only at the instantiation, this test fails, and the
+/// variable is to start in none of the three.
+#[test]
+fn known_limit_a_member_named_only_in_a_template_that_nothing_instantiates() {
+    for user in [
+        "template<class T> int u(){ return X<int>::m; }",
+        "template<class T> struct C{ int u(){ return X<int>::m; } }; C<int> c;",
+        "template<class T> int u(){ if constexpr(sizeof(T)==1) return X<int>::m; return 0; } \
+         int w(){ return u<int>(); }",
+    ] {
+        for (value, by) in [("f()", By::Runs), ("3", By::Undeclared)] {
+            let text = format!("{X}{value}; {user}");
+            starts(&text, &["X<int>::m"], 0);
+            for standard in STANDARDS {
+                let read = read_with(&text, standard, true).unwrap();
+                assert_eq!(read.starts[0].by, by, "{standard}\n{text}");
+            }
+        }
+    }
+    // Named in no body, it does not start.
+    starts(&format!("{X}f(); template<class T> int u(){{ return X<T>::m; }}"), &[], 0);
+}
+
+/// Too high with clang: g++ 13 and 14 start `X<int>::m` here, and clang++ 19
+/// does not.
+#[test]
+fn known_limit_a_variable_that_a_default_argument_names_itself() {
     default_argument("void h(int* a=&X<int>::m);", true);
     default_argument("void h(int a=X<int>::m);", true);
 }
@@ -1089,6 +1199,76 @@ fn an_instantiated_variable_declared_constinit_does_not_start() {
     ] {
         starts_from_20(text, &[], 0);
     }
+}
+
+/// g++ 13 and 14 make and start a variable marked GNU `used` as soon as its
+/// class is instantiated: a class registers itself so. clang++ 19 does not, and
+/// with clang the count is too high.
+#[test]
+fn a_member_marked_used_starts_with_its_class() {
+    for (member, outside) in [
+        ("[[gnu::used]] static inline int r=f();", ""),
+        ("[[gnu::used]] static int r;", "template<class T> int Reg<T>::r=f();"),
+        ("static int r;", "template<class T> [[gnu::used]] int Reg<T>::r=f();"),
+        ("__attribute__((used)) static inline int r=f();", ""),
+    ] {
+        let reg = format!("int f(); template<class T> struct Reg{{ {member} }}; {outside}");
+        let text = format!("{reg} struct Y: Reg<Y>{{}};");
+        starts(&text, &["Reg<Y>::r"], 0);
+        for standard in STANDARDS {
+            let read = read_with(&text, standard, true).unwrap();
+            assert_eq!((read.starts[0].init, read.starts[0].by), (Init::Runs, By::Runs), "{text}");
+        }
+        // Nothing instantiates the class, or another unit does.
+        for none in [
+            "Reg<int>* p;",
+            "template<class T> struct Z: Reg<T>{};",
+            "extern template struct Reg<int>;",
+        ] {
+            starts(&format!("{reg} {none}"), &[], 0);
+        }
+    }
+}
+
+/// All three compilers start `v<int>` where it is used, and none where only its
+/// type is asked.
+#[test]
+fn a_variable_template_marked_used_starts_where_it_is_instantiated() {
+    let v = "int f(); template<class T> [[gnu::used]] int v=f();";
+    starts(&format!("{v} int u(){{ return v<int>; }}"), &["v<int>"], 0);
+    starts(&format!("{v} template int v<int>;"), &["v<int>"], 0);
+    starts(v, &[], 0);
+    starts(&format!("{v} using A=decltype(v<int>);"), &[], 0);
+}
+
+/// A `constexpr` runs nothing with g++ 13, g++ 14 or clang++ 19, marked `used` or
+/// not. With `constinit`, g++ 13 and 14 register the destructor.
+#[test]
+fn a_member_marked_used_and_constexpr_does_not_start() {
+    let reg = |member: &str| {
+        format!(
+            "struct D{{ constexpr D(){{}} ~D(); }}; template<class T> struct Reg{{ \
+             [[gnu::used]] static {member} }}; struct Y: Reg<Y>{{}};"
+        )
+    };
+    starts(&reg("constexpr int r=5;"), &[], 0);
+    starts_from_20(&reg("constinit inline D r;"), &["Reg<Y>::r"], 0);
+}
+
+/// Too high: g++ 13, g++ 14 and clang++ 19 run nothing for these. The class is
+/// instantiated, the member is marked `used`, and the front end has not made its
+/// definition, so nothing says that its value is a constant.
+#[test]
+fn known_limit_a_constant_member_marked_used() {
+    let reg = |member: &str| {
+        format!(
+            "template<class T> struct Reg{{ [[gnu::used]] static {member} }}; \
+             struct Y: Reg<Y>{{}};"
+        )
+    };
+    starts(&reg("inline int r=5;"), &["Reg<Y>::r"], 0);
+    starts(&reg("int r;"), &["Reg<Y>::r"], 0);
+    starts_from_20(&reg("constinit inline int r=5;"), &["Reg<Y>::r"], 0);
 }
 
 /// Kiln does not carry `constinit` from the class to the instantiated
