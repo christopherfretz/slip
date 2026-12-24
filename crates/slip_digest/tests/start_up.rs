@@ -877,6 +877,48 @@ fn known_limit_a_constant_in_the_class_that_gxx_runs() {
     beside(&STANDARDS, &format!("{turns}{class}"), 0);
 }
 
+/// A class without a constructor of its own, whose member has a value in the
+/// class: `a` runs what that value calls. With a constant there it runs nothing.
+#[test]
+fn a_member_value_that_calls_something_starts() {
+    for (value, init, by) in [("e()", Init::Runs, By::Runs), ("3", Init::Constant, By::Undeclared)]
+    {
+        let text = format!("int e(); struct G{{ int f={value}; }}; static G a{{}};");
+        for standard in STANDARDS {
+            let read = read_with(&text, standard, true).unwrap();
+            let found: Vec<_> = read.starts.iter().map(|v| (&*v.name, v.init, v.by)).collect();
+            assert_eq!(found, [("a", init, by)], "{standard}\n{text}");
+        }
+    }
+}
+
+/// Known to be wrong: the front end finds `a` constant, because it looks when
+/// the unit has ended. Without optimization, a compiler that looks at `a` itself
+/// starts it. The answer is to become `Init::Runs` and `By::Runs`. Seen in the
+/// objects of g++ 13, g++ 14, clang++ 19 and clang++ 22, at C++17, 20 and 23:
+///
+/// | program | g++ -O0 | g++ -O2 | clang++ -O0 | clang++ -O2 |
+/// |---|---|---|---|---|
+/// | `e` | starts | starts | starts | no |
+/// | `static`, `k` | starts | starts | no | no |
+/// | `k` | starts | starts | starts | no |
+///
+/// g++ with -O2 drops a static `a` that nothing reads, and its start with it.
+#[test]
+fn known_limit_a_value_that_is_constant_only_later_in_the_unit() {
+    for text in [
+        "constexpr int e(); static int a=e(); constexpr int e(){ return 7; } int u(){ return a; }",
+        "extern const int k; static int a=k; const int k=7; int u(){ return a; }",
+        "extern const int k; int a=k; const int k=7;",
+    ] {
+        for standard in STANDARDS {
+            let read = read_with(text, standard, true).unwrap();
+            let a = read.starts.iter().find(|v| v.name == "a").unwrap();
+            assert_eq!((a.init, a.by), (Init::Constant, By::Undeclared), "{standard}\n{text}");
+        }
+    }
+}
+
 /// `argument` as the default argument of a function outside every template,
 /// beside an instantiated `Y<int>::m` that starts: whether `X<int>::m` counts.
 #[track_caller]

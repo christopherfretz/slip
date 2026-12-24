@@ -304,6 +304,10 @@ fn a_function_that_runs_by_itself_and_an_undeclared_constant_count() {
         .to_owned();
     let fixed_table = table.replace("extern const E t[]", "constexpr E t[]");
     assert_ne!(table, fixed_table);
+    // What a value in the class calls runs for `g`. A constant there runs nothing.
+    let member = format!("{ALONE}struct G{{ int n=f(); }}; static G g{{}};\n");
+    let constant_member = member.replace("n=f()", "n=3");
+    assert_ne!(member, constant_member);
     for standard in ["c++20", "c++23"] {
         let rows = [
             (&marked, [1, 0]),
@@ -318,6 +322,8 @@ fn a_function_that_runs_by_itself_and_an_undeclared_constant_count() {
             (&defined_later, [0, 0]),
             (&table, [0, 1]),
             (&fixed_table, [0, 0]),
+            (&member, [1, 0]),
+            (&constant_member, [0, 1]),
         ];
         for (text, by) in rows {
             let tree = Tree::new("rule", &[("g++", standard, text)]);
@@ -325,13 +331,15 @@ fn a_function_that_runs_by_itself_and_an_undeclared_constant_count() {
             let refused = by[0] + by[1];
             assert_eq!(numbers(&summary), [1, refused, 1 - refused, 0], "{text}\n{summary}");
             assert_eq!(refused_by(&summary), by, "{text}\n{summary}");
-            let ordinary = u64::from(text == &table);
+            let ordinary = u64::from(text == &table || text == &constant_member);
             assert_eq!(by_ordinary(&summary), ordinary, "{text}\n{summary}");
             // A function counts as running.
             let row = [
                 (&marked, [1, 0, 1, 0], "\"any_case\""),
                 (&outside, [0, 1, 1, 0], "\"constants\""),
                 (&table, [1, 0, 0, 1], "\"ordinary_constants\""),
+                (&member, [1, 0, 1, 0], "\"any_case\""),
+                (&constant_member, [1, 0, 0, 1], "\"ordinary_constants\""),
             ];
             if let Some((_, counts, reason)) = row.iter().find(|r| r.0 == text) {
                 let file = tree.root.join("src/u0.cpp").display().to_string();
