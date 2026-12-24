@@ -34,7 +34,10 @@ struct Program<'a> {
 
 impl Program<'_> {
     fn units(&self) -> impl Iterator<Item = &str> {
-        self.files.iter().map(|f| f.0).filter(|f| f.ends_with(".cpp"))
+        self.files
+            .iter()
+            .map(|f| f.0)
+            .filter(|f| Path::new(f).extension().is_some_and(|e| e == "cpp"))
     }
 
     fn flags(&self, unit: &str, dir: &Path) -> impl Iterator<Item = String> {
@@ -78,9 +81,9 @@ fn run_program(root: &Path, standard: &str, program: Program<'_>, options: &[&st
         let mut text = fs::read_to_string(cdb).unwrap();
         for unit in program.units() {
             let own = format!("\"-c\", \"{}\"", src.join(unit).display());
-            let flags: String =
+            let flags: Vec<_> =
                 program.flags(unit, &src).map(|flag| format!("\"{flag}\", ")).collect();
-            text = text.replace(&own, &format!("{flags}{own}"));
+            text = text.replace(&own, &format!("{}{own}", flags.concat()));
         }
         for unit in program.units {
             let first = text.lines().nth(1).unwrap().trim_end_matches(',').to_owned();
@@ -446,9 +449,13 @@ const MOVED_H: &str = "#pragma once\nnamespace legacy { inline int zero() { retu
 /// and the units: each is `first`, then its text.
 fn readers(first: &str, texts: &[(&str, &str)]) -> (String, Vec<(String, String)>) {
     let names = || texts.iter().map(|t| t.0);
-    let declared: String = names().map(|n| format!("int f_{n}();\n")).collect();
-    let calls: String = names().map(|n| format!(" + f_{n}()")).collect();
-    let main = format!("{MOVED}{declared}int main() {{ return legacy::zero(){calls}; }}\n");
+    let declared: Vec<_> = names().map(|n| format!("int f_{n}();\n")).collect();
+    let calls: Vec<_> = names().map(|n| format!(" + f_{n}()")).collect();
+    let main = format!(
+        "{MOVED}{}int main() {{ return legacy::zero(){}; }}\n",
+        declared.concat(),
+        calls.concat()
+    );
     let units = texts.iter().map(|(n, text)| (format!("{n}.cpp"), format!("{first}{text}")));
     (main, units.collect())
 }
@@ -695,7 +702,11 @@ fn wp623_a_reader_of_a_module_whose_source_is_edited_stops_the_run() {
             for (name, text) in files {
                 fs::write(src.join(name), text).unwrap();
             }
-            module_file::precompile(standard, &[], &src.join("m.cppm"), &root.join("M.pcm"));
+            let [from, to] =
+                [src.join("m.cppm"), root.join("M.pcm")].map(|p| p.display().to_string());
+            let option = format!("-std={standard}");
+            let args = [&*option, "-fclang-compat=19", "--precompile", &*from, "-o", &*to];
+            slip_kiln::tree::run_kiln(&args).expect("the module file");
             let program = Program { files: &files, flags: &flags, units: &["m.cppm"], links: &[] };
             let options = ["--judged-control", "--closed-world"];
             let summary = run_program(&root, standard, program, &options);

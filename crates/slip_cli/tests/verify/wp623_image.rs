@@ -183,7 +183,11 @@ fn wp623_a_tree_with_another_module_file_is_compared() {
         f.both("a.cpp", "import M;\nint a() { return from(); }\n");
         for (tree, value) in [("s", "-DV=1"), ("post", "-DV=2")] {
             let tree = f.path(tree);
-            module_file::precompile(standard, &[value], &tree.join("m.cppm"), &tree.join("M.pcm"));
+            let [from, to] =
+                [tree.join("m.cppm"), tree.join("M.pcm")].map(|p| p.display().to_string());
+            let option = format!("-std={standard}");
+            let args = [&*option, value, "-fclang-compat=19", "--precompile", &*from, "-o", &*to];
+            slip_kiln::tree::run_kiln(&args).expect("the module file");
         }
         let dir = Fixture::text(&f.path("s"));
         let compiler = oracle::oracle().as_command_word().display();

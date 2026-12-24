@@ -18,8 +18,6 @@
 
 #[path = "../../../tests/common/built.rs"]
 mod built;
-#[path = "../../../tests/common/module_file.rs"]
-mod module_file;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]

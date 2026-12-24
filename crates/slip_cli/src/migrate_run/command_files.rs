@@ -70,10 +70,9 @@ mod tests {
     /// any reader, and neither has a reader whose response file is gone.
     #[test]
     fn wp623_files_that_are_not_the_plans_are_not_known() {
-        let root = std::env::temp_dir().join(format!("slip-wp623-files-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = crate::case_scratch::Scratch::in_test_root_or_temp("wp623-files").unwrap();
         let [db, rsp] = ["db.json", "x.rsp"].map(|name| root.join(name));
-        let dir = root.display();
+        let dir = root.path().display();
         let entry = |words: &str| {
             format!(
                 "{{\"directory\": \"{dir}\", \"file\": \"a.cpp\", \"command\": \"cc {words} a.cpp\"}}"
@@ -110,6 +109,5 @@ mod tests {
         for id in [none, named, gone] {
             assert!(of(id).unwrap().unwrap_err().contains("is not the plan's any more"));
         }
-        std::fs::remove_dir_all(&root).unwrap();
     }
 }

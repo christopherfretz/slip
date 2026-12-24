@@ -18,8 +18,6 @@ mod built;
 mod common;
 #[path = "common/every_cause.rs"]
 mod every_cause;
-#[path = "../../../tests/common/module_file.rs"]
-mod module_file;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
