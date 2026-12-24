@@ -387,6 +387,12 @@ impl<'a> Keys<'a> {
         self.w.ns_view_keys(ns).into_iter().map(|(_, k)| k).collect()
     }
 
+    /// A5: the key an alias of namespace `ns` is read back with.
+    pub(crate) fn ns_alias_key(&mut self, ns: DeclId) -> Option<Digest> {
+        self.w.ensure_ns_table();
+        self.w.ns_alias_key(ns)
+    }
+
     /// A5: the key of the whole reading `d` (a using-directive or alias)
     /// writes for its target (`None`: not whole).
     pub(crate) fn ns_whole_key(&mut self, d: DeclId) -> Option<Digest> {

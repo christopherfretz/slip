@@ -176,12 +176,10 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
     run("not-blind", "swap(a, b)", "a == b").published();
 }
 
-/// A STATED LIMIT, not wanted behaviour. The target of a namespace alias
-/// keeps its old name, which no longer exists after the move. The reader
-/// does not build and no step can help it, so nothing is published. An
-/// alias that nobody uses is enough.
+/// The target of a namespace alias names the moved namespace, also where
+/// nobody uses the alias (`alias_targets.rs` has the rule).
 #[test]
-fn wp584_limit_an_alias_of_the_moving_namespace_rejects_the_run() {
+fn wp584_an_alias_of_the_moving_namespace_moves_with_it() {
     let f = "namespace legacy { inline int f() { return 7; } }\n";
     let other =
         "namespace legacy { int other() { return 1; } }\nint use() { return legacy::other(); }\n";
@@ -194,12 +192,8 @@ fn wp584_limit_an_alias_of_the_moving_namespace_rejects_the_run() {
     ];
     for (name, use_) in programs {
         let run = judge(name, &format!("{f}{use_}{main}"), &[("b.cpp", other)]);
-        if name == "alias-none" {
-            run.published();
-            continue;
-        }
-        let row = ("diagnostic", "expected namespace name");
-        assert_eq!(run.rejected(), BTreeMap::from([("m.cpp", vec![row])]), "{name}");
+        run.published();
+        assert_eq!(run.patch.contains("namespace A = ::acme;"), name != "alias-none", "{name}");
         assert_eq!(get_u64(run.control(), "judgments"), Some(1));
     }
 }

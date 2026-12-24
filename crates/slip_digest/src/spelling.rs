@@ -1236,8 +1236,10 @@ impl Check<'_, '_> {
     /// qualifier of an unresolved name, of a concept-id, the scope of a
     /// using-declaration) the single key R1 writes there, never with
     /// `Ref::views`; at a using-directive's target a whole reading's key; at
-    /// an alias's target and at the qualifier of any other resolved name any
-    /// view key of `ns` (the alias's own unit or the next piece decides).
+    /// an alias's target its key in the owned view, whole or not (the one
+    /// `ns_refs::aliases` reads the alias back with); at the qualifier of any other
+    /// resolved name any view key of `ns` (nothing is written there; the
+    /// next piece decides).
     /// `Err` with the key found (`None`: none, or not one) when not.
     fn namespace(
         &mut self,
@@ -1252,16 +1254,11 @@ impl Check<'_, '_> {
             Some(k) => Err(Some(k)),
             None => Err(None),
         };
-        let any_view = |c: &mut Self| {
-            let keys = c.keys.ns_view_keys(ns);
-            if keys.contains(&want) && !c.walk().collides(&want) {
-                Ok(())
-            } else {
-                Err(keys.first().copied())
-            }
-        };
         match p.role {
-            Role::NamespaceAlias => any_view(self),
+            Role::NamespaceAlias => {
+                let k = self.keys.ns_alias_key(ns);
+                single(self, k)
+            }
             Role::UsingDirective => {
                 let Some(d) = self.referring_decl(p, ns)? else { return Err(None) };
                 let k = self.keys.ns_whole_key(d);
@@ -1313,7 +1310,14 @@ impl Check<'_, '_> {
                         let k = self.keys.ns_found_key(ns, &found);
                         single(self, k)
                     }
-                    _ => any_view(self),
+                    _ => {
+                        let keys = self.keys.ns_view_keys(ns);
+                        if keys.contains(&want) && !self.walk().collides(&want) {
+                            Ok(())
+                        } else {
+                            Err(keys.first().copied())
+                        }
+                    }
                 }
             }
             _ => {

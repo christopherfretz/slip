@@ -504,7 +504,9 @@ fn by_outcome_agrees(
         let cleared = 2 * pairs + aliases;
         for f in &verdict.findings {
             let side = f.key.and_then(|k| pair_kinds.get(&k));
-            let paired = matches!(f.kind, FindingKind::Removed | FindingKind::Added);
+            // Without an accepted site every changed key is an alias of the section.
+            let paired = matches!(f.kind, FindingKind::Removed | FindingKind::Added)
+                || (f.kind == FindingKind::Changed && sites == 0);
             if side.map_or(paired, |kind| *kind != f.kind) {
                 return Err("the shard's nomination pairs disagree with its listed findings".into());
             }

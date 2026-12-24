@@ -356,8 +356,13 @@ fn wp492_nomination_suffix_round_trips_and_rejects_incomplete_evidence() {
     assert_eq!(Shard::from_bytes(&bytes).unwrap(), s);
     let v = json::parse(dump(&bytes).unwrap().as_bytes()).unwrap();
     assert_eq!(undump(&v).unwrap(), bytes);
+    // Equal keys are an alias, which the waived row does not count.
+    let mut alias = s.clone();
+    let n = &mut alias.by_outcome.as_mut().unwrap().nominations[0];
+    n.added = n.removed;
+    assert!(alias.validate().unwrap_err().contains("nomination pairs disagree"));
+    assert!(Shard::from_json(&alias.to_json()).is_err());
     for mutate in [
-        |n: &mut ClearedNomination| n.added = n.removed,
         |n: &mut ClearedNomination| n.sites.clear(),
         |n: &mut ClearedNomination| n.sites[0].line = 0,
         |n: &mut ClearedNomination| n.sites[0].line = 4,
@@ -369,4 +374,46 @@ fn wp492_nomination_suffix_round_trips_and_rejects_incomplete_evidence() {
     }
     s.by_outcome.as_mut().unwrap().nominations.clear();
     assert!(s.validate().unwrap_err().contains("nomination pairs disagree"));
+}
+
+/// A cleared alias has one key, listed as both sides of the pair, and a waived row of
+/// its own kind. It stands for one finding where a directive stands for two.
+#[test]
+fn a_cleared_alias_is_a_pair_of_equal_keys_with_its_own_row() {
+    use slip_model::verdict::{ClearedNomination, DirectiveSite};
+    let row =
+        |kind: &str, keys| Waived { cause: "nomination/clear".into(), kind: kind.into(), keys };
+    let cleared = |removed, added| ClearedNomination {
+        removed: d(removed),
+        added: d(added),
+        sites: vec![DirectiveSite { file: b"a.h".to_vec(), line: 3, column: 4 }],
+    };
+    let mut b = sample();
+    b.keys = 3;
+    b.templates.clear();
+    b.templates_more = 0;
+    b.waived = vec![row("namespace_alias", 1), row("using_directive", 2)];
+    b.nominations = vec![cleared(1, 1), cleared(2, 3)];
+    let mut s = verify_shard(Some(b));
+    s.verdict.as_mut().unwrap().findings.clear();
+    s.validate().unwrap();
+    assert_eq!(Shard::from_bytes(&s.to_bytes()).unwrap(), s);
+    assert_eq!(Shard::from_json(&s.to_json()).unwrap(), s);
+
+    let refused = |rows: &[(&str, u64)], pairs: &[(u8, u8)]| {
+        let mut bad = s.clone();
+        let b = bad.by_outcome.as_mut().unwrap();
+        b.waived = rows.iter().map(|&(kind, keys)| row(kind, keys)).collect();
+        b.nominations = pairs.iter().map(|&(x, y)| cleared(x, y)).collect();
+        let why = bad.validate().unwrap_err();
+        assert!(why.contains("nomination"), "{why}");
+    };
+    // The alias counted as a directive, twice, or not at all.
+    refused(&[("using_directive", 3)], &[(1, 1), (2, 3)]);
+    refused(&[("namespace_alias", 2), ("using_directive", 1)], &[(1, 1), (2, 3)]);
+    refused(&[("using_directive", 2)], &[(1, 1), (2, 3)]);
+    // A row with no alias, a kind of another name, and a key used twice.
+    refused(&[("namespace_alias", 1), ("using_directive", 2)], &[(2, 3)]);
+    refused(&[("namespace", 1), ("using_directive", 2)], &[(1, 1), (2, 3)]);
+    refused(&[("namespace_alias", 1), ("using_directive", 2)], &[(1, 1), (2, 1)]);
 }

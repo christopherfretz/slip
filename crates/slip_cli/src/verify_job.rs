@@ -4269,6 +4269,13 @@ mod tests {
                 ("verify.findings.nominations_witnessed".to_owned(), 2),
             ]
         );
+        // The aliases that the comparison accepted count as clear, one finding each.
+        let clear = |dropped, aliases| {
+            let got = nomination_witness_counters(dropped, &answers, aliases);
+            let row = got.iter().find(|c| c.name == "verify.findings.nominations_clear");
+            row.map(|c| c.value)
+        };
+        assert_eq!((clear(&dropped, 2), clear(&[], 2), clear(&[], 0)), (Some(5), Some(2), None));
     }
 
     // ---------------------------------------------------------------------

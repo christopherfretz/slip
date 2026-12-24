@@ -929,7 +929,7 @@ int main() { return f(); }", &[], Rejected),
     ("alias2", FLAT, "namespace S = llvm::sys;
 using namespace llvm;
 using namespace S;
-int main() { return f(); }", &[], Rejected),
+int main() { return f(); }", &[], Moves),
     ("anon", FLAT, "namespace {
 using namespace llvm;
 using namespace sys;
@@ -1070,7 +1070,7 @@ int main() { return f(); }", &[], NoImage),
 int main() { using namespace sys::fs; return f(); }", &[], NoImage),
     ("step-alias", DEEP, "using namespace llvm::sys::z;
 namespace S = sys::fs;
-int main() { return S::f(); }", &[], Rejected),
+int main() { return S::f(); }", &[], Moves),
     ("step-call", DEEP, "using namespace llvm::sys::z;
 int main() { return sys::fs::f(); }", &[], Moves),
     ("step-decl", DEEP, "using namespace llvm::sys::z;
@@ -1118,6 +1118,13 @@ fn directives(wanted: &Directive) {
         };
         assert_eq!(run.stop(), stop, "{tag}: {c:?}");
         assert_eq!(run.patch.is_empty(), *end != Moves, "{tag}: {}", run.patch);
+        // The two aliases of the namespace that moves.
+        let alias = match *name {
+            "alias2" => "+namespace S = llvm::msys;\n",
+            "step-alias" => "+namespace S = llvm::msys::fs;\n",
+            _ => "",
+        };
+        assert!(run.patch.contains(alias), "{tag}: {}", run.patch);
         let why = c.get("why").and_then(Value::as_str);
         assert_eq!(why.is_some_and(|why| !why.is_empty()), *end == NoImage, "{tag}: {c:?}");
     }

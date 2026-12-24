@@ -1095,6 +1095,20 @@ impl Walk<'_> {
         out
     }
 
+    /// The key an alias of `ns` is read back with: the owned view's, which
+    /// has the rules applied, else its one key. In a namespace that a
+    /// dependency also opens, `ns`'s own key is the dependency's.
+    pub(crate) fn ns_alias_key(&mut self, ns: DeclId) -> Option<Digest> {
+        if !self.ns_rules() {
+            return match self.key(ns) {
+                KeyRes::Key { id, cause: None, .. } => Some(id),
+                KeyRes::Key { .. } | KeyRes::None(_) => None,
+            };
+        }
+        let keys = self.ns_view_keys(ns);
+        keys.iter().find(|(owned, _)| *owned).or(keys.first()).map(|&(_, k)| k)
+    }
+
     /// The single key R1 writes for `ns` named to find `found`, or `None`
     /// when it writes `Ref::views` or cannot form it (A5: an obligation at
     /// an R1 site holds only with that key; `spelling.rs`).
@@ -1455,9 +1469,14 @@ fn alias_occurrence(w: &mut Walk<'_>, u: &crate::units::Written) -> Option<crate
     }
     w.directive_scope(d)?;
     let site = nomination_site(w, d)?;
-    let whole = if w.ns_refs.part.contains_key(&d) {
-        let ns = w.entity(w.ast.resolve_alias(w.ast.using_target(d)?));
-        let KeyRes::Key { id, cause: None, .. } = w.key(ns) else { return None };
+    let ns = w.entity(w.ast.resolve_alias(w.ast.using_target(d)?));
+    let id = w.ns_alias_key(ns)?;
+    // A reading can be whole for the part of a dependency that opens `ns` too, so
+    // the mapped one is asked for also there. This accepts an alias that nothing uses
+    // at `--to` although what it named stays, where another mover is there: no value
+    // differs. Each use of such an alias is compared, and refused, where it is written.
+    let mapped = !matches!(w.key(ns), KeyRes::Key { id: own, .. } if own == id);
+    let whole = if mapped || w.ns_refs.part.contains_key(&d) {
         whole_unit(w, u, d, u.read?, id)?.1
     } else {
         u.digest

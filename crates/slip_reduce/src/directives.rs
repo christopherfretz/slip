@@ -114,23 +114,23 @@ pub struct U1Directives {
 pub(crate) struct Sides {
     /// The namespace paths stayers are declared in (the converged stay set and
     /// dependency entities).
-    stayer_paths: BTreeSet<Vec<Vec<u8>>>,
+    stayers: BTreeSet<Vec<Vec<u8>>>,
     /// The namespaces of internal-linkage units, keyed by their scoped keys
     /// (`local_unit_key`).
-    local_paths: BTreeMap<Digest, Vec<Vec<u8>>>,
+    locals: BTreeMap<Digest, Vec<Vec<u8>>>,
     /// The moving units by the namespace path they are declared in (WP-343).
-    mover_paths: BTreeMap<Vec<Vec<u8>>, BTreeSet<Digest>>,
+    movers: BTreeMap<Vec<Vec<u8>>, BTreeSet<Digest>>,
 }
 
 impl Sides {
     pub(crate) fn new(ctx: &FoldContext<'_>) -> Self {
-        let local_paths = ctx
+        let locals = ctx
             .local_entities
             .iter()
             .map(|((k, f), e)| (local_unit_key(k, f), e.namespace_path.clone()))
             .collect();
         let local = ctx.local_entities.iter().map(|((k, _), e)| (k, e));
-        let stayer_paths = ctx
+        let stayers = ctx
             .entities
             .iter()
             .chain(local)
@@ -139,13 +139,13 @@ impl Sides {
             .map(|(_, e)| e.namespace_path.clone())
             .collect();
         let local = ctx.local_entities.iter().map(|((k, f), e)| (local_unit_key(k, f), e));
-        let mut mover_paths: BTreeMap<Vec<Vec<u8>>, BTreeSet<Digest>> = BTreeMap::new();
+        let mut movers: BTreeMap<Vec<Vec<u8>>, BTreeSet<Digest>> = BTreeMap::new();
         for (k, e) in ctx.entities.iter().map(|(k, e)| (*k, e)).chain(local) {
             if !ctx.stay_set.contains_key(&k) && !e.ever_dependency {
-                mover_paths.entry(e.namespace_path.clone()).or_default().insert(k);
+                movers.entry(e.namespace_path.clone()).or_default().insert(k);
             }
         }
-        Self { stayer_paths, local_paths, mover_paths }
+        Self { stayers, locals, movers }
     }
 
     /// A key the fold does not know (no members fact declares it; e.g. a C-linkage
@@ -153,14 +153,14 @@ impl Sides {
     /// counts as a stayer (fail closed, as the fold's WA3).
     pub(crate) fn stays(&self, ctx: &FoldContext<'_>, k: &Digest) -> bool {
         ctx.stay_set.contains_key(k)
-            || !(ctx.entities.contains_key(k) || self.local_paths.contains_key(k))
+            || !(ctx.entities.contains_key(k) || self.locals.contains_key(k))
     }
 
     /// The moving units declared in `ns` or below it, least keys first, at most
     /// `cap` of them.
     pub(crate) fn movers_below(&self, ns: &[Vec<u8>], cap: usize) -> Vec<Digest> {
         let mut out: BTreeSet<Digest> = BTreeSet::new();
-        let below = self.mover_paths.range(ns.to_vec()..).take_while(|(p, _)| p.starts_with(ns));
+        let below = self.movers.range(ns.to_vec()..).take_while(|(p, _)| p.starts_with(ns));
         for (_, keys) in below {
             out.extend(keys.iter().copied());
             while out.len() > cap {
@@ -172,7 +172,7 @@ impl Sides {
 
     /// Whether a stayer is declared directly in `ns`, and whether one is below it.
     pub(crate) fn ns_stays(&self, ns: &[Vec<u8>]) -> (bool, bool) {
-        let below = self.stayer_paths.range(ns.to_vec()..).take_while(|p| p.starts_with(ns));
+        let below = self.stayers.range(ns.to_vec()..).take_while(|p| p.starts_with(ns));
         let mut direct = false;
         let mut nested = false;
         for p in below {
@@ -456,7 +456,7 @@ impl FoldRule for U1Directives {
                                         .entities
                                         .get(key)
                                         .map(|e| &e.namespace_path)
-                                        .or_else(|| sides.local_paths.get(key))
+                                        .or_else(|| sides.locals.get(key))
                                         .is_some_and(|path| {
                                             path.len() > s.nominated.len()
                                                 && path.starts_with(&s.nominated)

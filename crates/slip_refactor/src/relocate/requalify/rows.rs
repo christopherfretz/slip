@@ -698,6 +698,16 @@ impl<'u, 'c> Classifier<'u, 'c> {
         self.aliases.get(&d).map(Vec::as_slice)
     }
 
+    /// Whether the target of `d`, a using-directive or an alias, names a turned alias
+    /// ([`WalkCx::turned`]).
+    fn through_turned_alias(&self, d: DeclId, cx: &WalkCx<'_, '_, '_, '_>) -> bool {
+        let chain = self.targets.get(&d).and_then(|&target| self.chain_of(target).ok());
+        chain.into_iter().flatten().any(|id| {
+            let found = self.found(id, self.ast.written_refs.get(id));
+            found.is_some_and(|f| f.iter().any(|d| cx.turned.contains(d)))
+        })
+    }
+
     /// The unit whose text writes reference `id` ([`holder::writer_unit_of`]).
     pub(super) fn writer_unit_of(
         &self,
@@ -767,6 +777,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             applied: Vec::new(),
             demote: BTreeSet::new(),
             respell: HashMap::new(),
+            turned: HashSet::new(),
             kept_rooted: BTreeMap::new(),
             foreign_targets: Vec::new(),
         };
@@ -1536,10 +1547,14 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     }
                 }
                 Ok(t) => {
-                    // Also a directive placed `S` through an alias at the movers' view.
-                    if unqualified
-                        && matches!((side, t.side()), (Side::M, Side::S) | (Side::S, Side::M))
-                    {
+                    // Mirrored for a turned alias only: the names found through a directive that
+                    // was itself respelled to the movers' view stay as written.
+                    let shifts = match (side, t.side()) {
+                        (Side::M, Side::S) => true,
+                        (Side::S, Side::M) => self.through_turned_alias(d, cx),
+                        _ => false,
+                    };
+                    if unqualified && shifts {
                         route.push(Event::Shift);
                     }
                     route.push(Event::Enter(t));
@@ -1825,6 +1840,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
             // another such alias), else respelled whole.
             if walked != Ok(Side::M) {
                 cx.respell.insert(d, Ok((Side::M, ast.primary_context(ast.resolve_alias(d)))));
+                cx.turned.insert(d);
+            } else if self.through_turned_alias(d, cx) {
+                cx.turned.insert(d);
             }
             return Ok(Side::M);
         }
@@ -2565,6 +2583,9 @@ struct WalkCx<'w, 'u, 'n, 'f> {
     /// nominee in the image: the side and holding namespace it is written toward,
     /// or why it cannot be ([`Classifier::nominee_respell`]).
     respell: HashMap<DeclId, Result<(Side, DeclId), Cause>>,
+    /// U3: the aliases at the movers' view whose text, as written, does not lead there
+    /// without another alias's new target.
+    turned: HashSet<DeclId>,
     /// WP-361: kept directives whose target, as written, is found through the
     /// after-image's directives: written from the global namespace toward their
     /// nominee (their `respell` is its view on `S`), each with the after-image

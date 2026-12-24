@@ -191,13 +191,17 @@ impl Fixture {
 
     /// `cdb.json`: one entry per file of `s/`, compiled from `s/`.
     fn db(&self, files: &[&str]) {
+        self.db_std(files, "c++17");
+    }
+
+    fn db_std(&self, files: &[&str], standard: &str) {
         let dir = Fixture::text(&self.path("s"));
         let items: Vec<String> = files
             .iter()
             .map(|f| {
                 format!(
                     "{{\"directory\": \"{dir}\", \"file\": \"{f}\", \"command\": \"clang++ \
-                     -std=c++17 -c {f}\"}}"
+                     -std={standard} -c {f}\"}}"
                 )
             })
             .collect();
@@ -333,6 +337,12 @@ fn str_at<'v>(v: &'v Value, path: &str) -> &'v str {
 
 fn u64_at(v: &Value, path: &str) -> u64 {
     get(v, path).as_u64().unwrap_or_else(|| panic!("`{path}` is not a number"))
+}
+
+/// The run's one observer is accepted by outcome.
+fn by_outcome(report: &Value) -> bool {
+    assert_eq!(u64_at(report, "observers.selected"), 1);
+    u64_at(report, "observers.verified_by_outcome") == 1
 }
 
 /// The seven state counts of `observers`, in the order of `spec/verify.md`
@@ -1672,6 +1682,195 @@ fn wp140_redirected_references_declared() {
     assert_eq!(str_at(&report, "outcome_verdict"), "verified_by_outcome");
     assert!(groups(&report).is_empty());
     assert_eq!(out.value("agreement"), Some("rules 1 stale 0 unused 0"), "{out:?}");
+}
+
+/// A dependency also has a part of `old`, so an alias of it names another set of parts after
+/// the move and its unit differs. The outcome tier accepts that alone: the alias has to name
+/// the moved namespace, and a name written through it is compared where it is written.
+#[test]
+fn an_alias_of_a_split_namespace_is_accepted_by_outcome() {
+    let part = "namespace old { inline int g(long) { return 50; } struct D {}; }\n\
+                namespace other { inline int g(int) { return 7; } }\n";
+    let program = |name: &str, target: &str, body: &str| {
+        format!(
+            "#include \"dep/d.h\"\nnamespace {name} {{ int g(int) {{ return 7; }} }}\n\
+             namespace L = {target};\nint u() {{ return {body}; }}\n"
+        )
+    };
+    let (seven, long) = ("L::g(1)", "L::g(1L)");
+    let changed = |name: &str| ("changed".to_owned(), name.to_owned());
+    let char = "L::g('a')";
+    // The last text is the dependency's own part of the destination. The first two are right.
+    for (tag, pre, target, post, left, fresh) in [
+        ("right", seven, "fresh", seven, vec![changed("L")], ""),
+        ("populated", seven, "fresh", seven, vec![changed("L")], "inline int z() { return 50; }"),
+        // A better overload there: the alias is right and the call is not.
+        (
+            "clash",
+            char,
+            "fresh",
+            char,
+            vec![changed("L"), changed("u()")],
+            "inline int g(char) { return 50; }",
+        ),
+        // The alias alone, at a namespace that did not move.
+        ("other", "7", "other", "7", vec![changed("L")], ""),
+        // The alias is right. The call named the dependency's overload, and names the moved
+        // one after the move: its own unit says so.
+        ("use", long, "fresh", long, vec![changed("L"), changed("u()")], ""),
+        ("other-use", seven, "other", seven, vec![changed("L"), changed("u()")], ""),
+    ] {
+        for standard in ["c++20", "c++23"] {
+            let f = Fixture::new(&format!("alias-by-outcome-{tag}-{standard}"));
+            f.both("dep/d.h", &format!("{part}namespace fresh {{ {fresh} }}\n"));
+            f.write("s/u0.cpp", &program("old", "old", pre));
+            f.write("post/u0.cpp", &program("fresh", target, post));
+            f.db_std(&["u0.cpp"], standard);
+            let plan = f.parse();
+            let mut s = Vec::new();
+            let image = image(&f, &mut s);
+            f.write("t.txt", "relocate old => :: fresh\n");
+            let mut extra = image.clone();
+            extra.extend(["--owned", "s", "--readonly", "s/dep"]);
+            let out = declare(&f, &plan, "t.txt", &extra);
+            assert_eq!(out.code(), Some(0), "{out:?}");
+            let mut with = image.clone();
+            with.extend(["--declared", "d.decl"]);
+            let (out, report) = f.verify_report(&plan, &with);
+            assert_verdict(&out, &report, "not_verified");
+            let accepted = matches!(tag, "right" | "populated");
+            assert_eq!(by_outcome(&report), accepted, "{tag} {standard}: {out:?}");
+            let mut found = groups(&report);
+            found.sort();
+            assert_eq!(found, left, "{tag} {standard}: {out:?}");
+            let listed = report.get("verified_by_outcome").is_some();
+            assert_eq!(listed, accepted, "{tag} {standard}: {out:?}");
+        }
+    }
+}
+
+/// `slip_digest` `wp141_a5_two_views_fail_the_directive_and_hold_the_alias` with uses of the
+/// alias. A dependency opens both namespaces. Clang 19 and GCC 13 give for the moved function 7
+/// and 7, for the overload that is in both namespaces 1 and 4. The last use does not compile
+/// after the move, and its place is named. The alias itself is right each time, and the use
+/// has its own row where the image parses.
+#[test]
+fn wp141_a_use_of_an_alias_that_two_shared_namespaces_answer_has_its_own_row() {
+    let dep = "namespace legacy { struct Old {}; inline int k(Old) { return 3; }\n\
+               inline int h(int) { return 1; } }\n\
+               namespace acme { inline int h(int) { return 4; } }\n";
+    let program = |name: &str, body: &str| {
+        format!(
+            "#include \"dep/d.h\"\nnamespace {name} {{ int g(int) {{ return 7; }} }}\n\
+             namespace L = {name};\nint u() {{ return {body}; }}\n"
+        )
+    };
+    for (tag, body, refused) in
+        [("moved", "L::g(0)", false), ("both", "L::h(0)", true), ("gone", "L::k({})", true)]
+    {
+        for standard in ["c++20", "c++23"] {
+            let f = Fixture::new(&format!("alias-two-shared-{tag}-{standard}"));
+            f.both("dep/d.h", dep);
+            f.write("s/u0.cpp", &program("legacy", body));
+            f.write("post/u0.cpp", &program("acme", body));
+            f.db_std(&["u0.cpp"], standard);
+            let plan = f.parse();
+            let mut s = Vec::new();
+            let image = image(&f, &mut s);
+            f.write("t.txt", "relocate legacy => :: acme\n");
+            let mut extra = image.clone();
+            extra.extend(["--owned", "s", "--readonly", "s/dep"]);
+            let out = declare(&f, &plan, "t.txt", &extra);
+            assert_eq!(out.code(), Some(0), "{out:?}");
+            let mut with = image.clone();
+            with.extend(["--declared", "d.decl"]);
+            let (out, report) = f.verify_report(&plan, &with);
+            assert_verdict(&out, &report, "not_verified");
+            assert_eq!(by_outcome(&report), !refused, "{tag} {standard}: {out:?}");
+            let own_row = groups(&report).contains(&("changed".to_owned(), "u()".to_owned()));
+            assert_eq!(own_row, tag == "both", "{tag} {standard}: {out:?}");
+            let gone = "u0.cpp:4:21: no member named 'k' in namespace 'acme'";
+            assert_eq!(out.stderr.contains(gone), tag == "gone", "{tag} {standard}: {out:?}");
+        }
+    }
+}
+
+/// The alias is written to `fresh` although `k`, which it reached, stays in `old`. Another
+/// class moved to `fresh`, and a dependency opens both namespaces. `text` is what stands before
+/// the value, with `@` for the namespace that moves.
+#[track_caller]
+fn alias_without_what_it_reached(tag: &str, text: &str, value: &str, refused: bool) {
+    let dep = "namespace old { struct D {}; }\n\
+               namespace fresh { constexpr int k(int) { return 50; } }\n";
+    let owned = "constexpr int k(int) { return 7; }";
+    for standard in ["c++20", "c++23"] {
+        let f = Fixture::new(&format!("alias-without-{tag}-{standard}"));
+        f.both("dep/d.h", dep);
+        let program = |openings: &str, name: &str| {
+            let text = text.replace('@', name);
+            format!("#include \"dep/d.h\"\n{openings}\n{text}\nint u() {{ return {value}; }}\n")
+        };
+        let before = format!("namespace old {{ {owned} struct Z {{}}; }}");
+        let after = format!("namespace old {{ {owned} }} namespace fresh {{ struct Z {{}}; }}");
+        f.write("s/u0.cpp", &program(&before, "old"));
+        f.write("post/u0.cpp", &program(&after, "fresh"));
+        f.db_std(&["u0.cpp"], standard);
+        let plan = f.parse();
+        let mut s = Vec::new();
+        let image = image(&f, &mut s);
+        f.write("t.txt", "relocate old => :: fresh\n");
+        let mut extra = image.clone();
+        extra.extend(["--owned", "s", "--readonly", "s/dep"]);
+        let out = declare(&f, &plan, "t.txt", &extra);
+        assert_eq!(out.code(), Some(0), "{out:?}");
+        let mut with = image.clone();
+        with.extend(["--declared", "d.decl"]);
+        let (out, report) = f.verify_report(&plan, &with);
+        assert_verdict(&out, &report, "not_verified");
+        assert_eq!(by_outcome(&report), !refused, "{tag} {standard}: {out:?}");
+        let found = groups(&report);
+        assert!(found.iter().any(|(_, name)| name.ends_with('L')), "{tag} {standard}: {out:?}");
+        let own_row = found.iter().any(|(_, name)| !name.ends_with('L'));
+        assert_eq!(own_row, refused, "{tag} {standard}: {out:?}");
+    }
+}
+
+/// Clang 19 and GCC 13 give for each use 7 before and 50 after. The use is refused where it is
+/// written.
+#[test]
+fn an_alias_turned_without_what_it_reached_is_refused_at_each_use() {
+    let alias = "namespace L = @;";
+    let template = "template <class T> int t(T x) { return L::k(x); }";
+    let constant = "template <int N = L::k(1)> int t() { return N; }";
+    for (tag, user, value) in [
+        ("call", "", "L::k(1)"),
+        ("dependent", template, "t(1)"),
+        ("using", "using L::k;", "k(1)"),
+        ("directive", "using namespace L;", "k(1)"),
+        ("constant", constant, "t()"),
+    ] {
+        alias_without_what_it_reached(tag, &format!("{alias}\n{user}"), value, true);
+    }
+}
+
+/// A wrong alias that nothing uses is accepted: every value is 7 before and after, and no use
+/// of it differs.
+#[test]
+fn an_alias_turned_without_what_it_reached_is_accepted_when_nothing_uses_it() {
+    alias_without_what_it_reached("unused", "namespace L = @;", "7", false);
+}
+
+/// The same for an alias in a block that moves.
+#[test]
+fn an_unused_alias_in_a_moved_block_is_accepted_without_what_it_reached() {
+    alias_without_what_it_reached("block", "namespace @ { namespace L = @; }", "7", false);
+}
+
+/// The same for an alias that only a macro names, and nothing expands the macro.
+#[test]
+fn an_alias_named_only_in_an_unexpanded_macro_is_accepted_without_what_it_reached() {
+    let text = "namespace L = @;\n#define K L::k(1)";
+    alias_without_what_it_reached("macro", text, "7", false);
 }
 
 // WP-143 Fix Round 1 (MF1 + SF2):

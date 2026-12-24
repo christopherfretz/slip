@@ -226,6 +226,28 @@ template <class T> struct Wrap { static constexpr int v = 4; };
 int main() { return ns1::Pick<int>::v + ns2::Pick<int>::v; }
 ",
     },
+    PublishedCase {
+        name: "using-declaration",
+        header: "using target::g;\ninline int call() { return g(); }\n",
+        name_at_issue: "g()",
+        main: "\
+namespace legacy {
+inline int g() { return 3; }
+}
+namespace other {
+inline int g() { return 4; }
+}
+namespace ns1 {
+namespace target = legacy;
+#include \"twice.inc\"
+}
+namespace ns2 {
+namespace target = other;
+#include \"twice.inc\"
+}
+int main() { return ns1::call() + ns2::call(); }
+",
+    },
 ];
 
 /// Right programs that the judged engine does not publish (pinned with exact
@@ -308,33 +330,6 @@ int main() { return ns1::pick() + ns2::pick(); }
         ladders_stop: "refusal_free",
         ladders_publishes: true,
         ladders_unit_reasons: &[],
-    },
-    EngineRefusedCase {
-        name: "using-declaration",
-        header: "using target::g;\ninline int call() { return g(); }\n",
-        name_at_issue: "g()",
-        main: "\
-namespace legacy {
-inline int g() { return 3; }
-}
-namespace other {
-inline int g() { return 4; }
-}
-namespace ns1 {
-namespace target = legacy;
-#include \"twice.inc\"
-}
-namespace ns2 {
-namespace target = other;
-#include \"twice.inc\"
-}
-int main() { return ns1::call() + ns2::call(); }
-",
-        engine_unverified_reason: "not_parsed site_blinded",
-        engine_unit_reasons: &["verify_rejected"],
-        ladders_stop: "base_verified",
-        ladders_publishes: false,
-        ladders_unit_reasons: &["verify_rejected"],
     },
 ];
 
@@ -777,10 +772,11 @@ namespace target = other;
 }
 int main() { return ns1::call(acme::A{}) + ns2::call(0L); }
 ",
-        engine_stop: "rejected",
-        engine_publishes: false,
-        ladders_stop: "base_verified",
-        ladders_publishes: false,
+        // The image of the run is right (7). Only the image made by hand is wrong.
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
         second_finding: "ns2::call(long)",
         second_prefix: "ns2::",
         first_prefix: "ns1::",
@@ -1741,7 +1737,6 @@ int main() {}
     // Macro-spelled and using-declaration-shadowed copies built directly from
     // the table cases must also be rejected.
     let pub_case = |n: &str| PUBLISHED_CASES.iter().find(|c| c.name == n).unwrap();
-    let ref_case = |n: &str| ENGINE_REFUSED_CASES.iter().find(|c| c.name == n).unwrap();
     let twin_case = |n: &str| WRONG_TWIN_CASES.iter().find(|c| c.name == n).unwrap();
 
     let c_targ = pub_case("template-arg-list");
@@ -1755,7 +1750,7 @@ int main() {}
     );
     assert_ne!(twin_main, twin_targ.pre_main);
 
-    let c_using = ref_case("using-declaration");
+    let c_using = pub_case("using-declaration");
     let m_using = c_using.main.replace("target = other", "target = legacy");
     assert_ne!(m_using, c_using.main);
 

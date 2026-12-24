@@ -2328,13 +2328,36 @@ The observer is **verified** when there is no finding.
      and name, so a target that is no longer whole (§2.1) gives one
      `changed` finding, under either side of the split. R1 accepts it when
      every occurrence of the key in the post-image, with its target read
-     whole under the target's own key (the rule applied back to it), has
+     whole under the target's key in the owned view (the rule applied back to
+     it, also where a dependency opens that namespace too), has
      exactly the digest that every occurrence in the pre-image has, and both
      images have the same number of occurrences in every subject file. An
      alias of any other namespace has another digest and stays a finding.
-     No witness is asked for: an alias takes part in a lookup only where a
-     name is written through it, and what that name finds is compared in the
-     unit that writes it. Section 49 lists the alias as a pair with
+     No witness is asked for, because clearing the alias clears nothing that
+     is written through it. Each such name has its own comparison, and one
+     that finds another entity is a finding there:
+
+     - a resolved name, also in a default argument, an initializer, an
+       exception specification or a constant expression: the digest of the
+       unit that writes it;
+     - an unresolved name in a template, instantiated or not: the template's
+       own digest, which holds what its lookup found, and each
+       instantiation's derived group;
+     - a constraint or a `decltype` in a signature: the key of the template,
+       so the finding is `removed` and `added`;
+     - a using-directive or a using-declaration that names the alias: its own
+       unit or its shadows, and every unit that finds a name by it;
+     - another alias: its own unit, under this same rule;
+     - a macro body: the unit that each expansion is in. A body that is never
+       expanded names nothing.
+
+     So an alias that nothing uses is accepted also where what it named stays
+     and only another entity moved to the namespace it now names. No value
+     differs.
+
+     An alias at block scope has no unit and is not cleared here: what is
+     written through it is in the digest of its function or template.
+     Section 49 lists the alias as a pair with
      `removed` equal to `added`, with its sites, and its one finding counts
      as `changed` in the accounting above, beside `verify.sites.accepted`.
 
@@ -7383,7 +7406,13 @@ file is in the parse's `inputs`:
    is its key in the pre-image's key space. A name that denotes a
    dependency entity is compared under the dependency's own key, never a
    mapped one; whether a key collides (rule 5) is marked under the same
-   ownership.
+   ownership. An origin that is a namespace has several view keys when two
+   parts share it (`digest.md` §3.4): the qualifier of a resolved name has
+   the obligation's `key` when it is any of them (the next name decides), a
+   using-directive's target only when its whole reading has it, and a
+   namespace alias's target when its key in the owned view is that key,
+   whether the reading is whole or not. That key is the one §4 step 5 R1
+   reads the alias back with.
 5. The obligation, in this observer:
    - **holds** if at least one reference answers, no unresolved name
      answers, and every answering reference's origin has the

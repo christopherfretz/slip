@@ -36,6 +36,8 @@ struct Seen {
     targets: BTreeSet<Vec<Vec<u8>>>,
     reached: BTreeSet<Digest>,
     reached_unkeyed: bool,
+    /// Declared in a block.
+    local: bool,
     /// The offset of an earlier re-declaration in the same file, decided with it.
     joined: Option<u64>,
 }
@@ -84,6 +86,7 @@ impl FoldRule for U3Aliases {
         let by_offset = self.seen.entry(file.to_vec()).or_default();
         let mut first: BTreeMap<_, u64> = BTreeMap::new();
         for e in fact.aliases {
+            let local = e.context.is_none();
             let joined = e.context.and_then(|scope| {
                 let lo = *first.entry((scope, e.name)).or_insert(e.lo);
                 (lo < e.lo).then_some(lo)
@@ -92,6 +95,7 @@ impl FoldRule for U3Aliases {
             seen.targets.insert(e.target);
             seen.reached.extend(e.reached);
             seen.reached_unkeyed |= e.reached_unkeyed;
+            seen.local |= local;
             seen.joined = [seen.joined, joined].into_iter().flatten().min();
         }
         Ok(())
@@ -114,6 +118,7 @@ impl FoldRule for U3Aliases {
             all.targets.extend(seen.targets.iter().cloned());
             all.reached.extend(&seen.reached);
             all.reached_unkeyed |= seen.reached_unkeyed;
+            all.local |= seen.local;
         }
         let holders: BTreeMap<u64, Digest> = joined
             .iter()
@@ -145,11 +150,157 @@ fn movers_view(seen: &Seen, sides: &Sides, ctx: &FoldContext<'_>) -> Option<Dige
     // Observers that disagree on the target read different text.
     let mut targets = seen.targets.iter();
     let (Some(target), None) = (targets.next(), targets.next()) else { return None };
-    if let Some(&key) = seen.reached.first() {
-        return Some(key);
-    }
-    if sides.ns_stays(target) != (false, false) {
-        return None;
+    let splits = sides.ns_stays(target) != (false, false);
+    match seen.reached.first() {
+        // The digest of a function holds the target of an alias in it, which is
+        // another one where a dependency opens `--to` too. Kept, it is the same.
+        Some(&key) if !(seen.local && splits) => return Some(key),
+        None if !splits => {}
+        _ => return None,
     }
     sides.movers_below(target, 1).first().copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fold::EntityInfo;
+    use slip_model::keys::KeyKind;
+    use slip_model::migrate::{AliasEntry, MigrateRule, Policy};
+
+    fn k(n: u8) -> Digest {
+        Digest([n; 32])
+    }
+
+    fn path(names: &str) -> Vec<Vec<u8>> {
+        names.split("::").map(|n| n.as_bytes().to_vec()).collect()
+    }
+
+    /// A namespace-scope alias `name` of `legacy::in` at `lo`.
+    fn alias(name: &str, lo: u64, reached: &[u8]) -> AliasEntry {
+        AliasEntry {
+            name: name.into(),
+            lo,
+            hi: lo + 9,
+            target: path("legacy::in"),
+            reached: reached.iter().map(|&n| k(n)).collect(),
+            reached_unkeyed: false,
+            context: Some(Vec::new()),
+        }
+    }
+
+    /// The offsets of the aliases at the movers' view, with the unit that holds each. An
+    /// observer is one row of `facts`. The movers are 1 (`legacy::in::a`), 2
+    /// (`legacy::in::b`) and, with `below`, 3 (`legacy::in::sub::c`). 9 is declared by a
+    /// dependency in `dep`.
+    fn decide(facts: &[Vec<AliasEntry>], dep: &str, stay: &[u8]) -> Vec<(u64, u8)> {
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let entity = |n: u8, namespace: &str, ever_dependency| EntityInfo {
+            key: k(n),
+            kind: KeyKind::Function,
+            name: format!("{namespace}::f{n}"),
+            namespace_path: path(namespace),
+            designator: None,
+            ever_dependency,
+            ever_owned: !ever_dependency,
+            ever_rebuilt_opening: false,
+            ever_unit: true,
+            units: BTreeSet::new(),
+        };
+        let entities = [
+            entity(1, "legacy::in", false),
+            entity(2, "legacy::in", false),
+            entity(3, "legacy::in::sub", false),
+            entity(9, dep, true),
+        ];
+        // The fold holds a dependency's unit before any rule asks.
+        let held = stay.iter().map(|&n| (n, StayReason::S3Policy));
+        let held = held.chain([(9, StayReason::S1Dependency)]);
+        let stay_set = held.map(|(n, why)| (k(n), BTreeSet::from([why]))).collect();
+        let ctx = FoldContext {
+            rule: &rule,
+            policy: &Policy::default(),
+            stay_set: &stay_set,
+            entities: &entities.into_iter().map(|e| (e.key, e)).collect(),
+            local_entities: &BTreeMap::new(),
+            residents: &BTreeMap::new(),
+            local_residents: &BTreeMap::new(),
+        };
+        let mut fold = U3Aliases::new();
+        for aliases in facts {
+            let row = AliasesFact { aliases: aliases.clone() }.into_row();
+            fold.ingest(b"/a.h", row.kind, &row.payload, 1).unwrap();
+        }
+        assert!(fold.finish_file(b"/other.h", &ctx).unwrap().is_empty());
+        let rows = fold.finish_file(b"/a.h", &ctx).unwrap();
+        let entries = rows.iter().flat_map(|row| {
+            assert_eq!(row.kind, BASIS_EXT_ALIASES);
+            AliasMoves::from_bytes(&row.payload).unwrap().entries
+        });
+        let subject = |e: AliasMove| {
+            let [(key, _)] = &e.subjects[..] else { panic!("{e:?}") };
+            (e.lo, key.0[0])
+        };
+        entries.map(subject).collect()
+    }
+
+    #[test]
+    fn an_alias_names_the_side_of_what_is_reached_through_it() {
+        let one = |reached: &[u8], stay: &[u8]| {
+            decide(&[vec![alias("L", 10, reached)]], "legacy::in", stay)
+        };
+        // All move, all stay, both. The least mover holds the decision.
+        assert_eq!(one(&[1, 2], &[]), [(10, 1)]);
+        assert_eq!(one(&[9], &[]), []);
+        assert_eq!(one(&[1, 9], &[]), []);
+        assert_eq!(one(&[1, 2], &[2]), []);
+        assert_eq!(one(&[1], &[2]), [(10, 1)]);
+        // A key that no fact declares does not move.
+        assert_eq!(one(&[1, 7], &[]), []);
+        let mut keyless = alias("L", 10, &[1]);
+        keyless.reached_unkeyed = true;
+        assert_eq!(decide(&[vec![keyless]], "other", &[]), []);
+    }
+
+    #[test]
+    fn an_unused_alias_names_the_side_of_what_its_target_declares() {
+        let one = |dep, stay: &[u8]| decide(&[vec![alias("L", 10, &[])]], dep, stay);
+        assert_eq!(one("other", &[]), [(10, 1)]);
+        assert_eq!(one("legacy::in", &[]), []);
+        assert_eq!(one("legacy::in::sub", &[]), []);
+        assert_eq!(one("other", &[1]), []);
+        // Nothing of the enclosing namespace is in it.
+        assert_eq!(one("legacy", &[]), [(10, 1)]);
+    }
+
+    #[test]
+    fn one_alias_is_decided_by_all_that_see_it() {
+        // Two observers of one declaration.
+        let of = |x: &[u8], y: &[u8]| {
+            decide(&[vec![alias("L", 10, x)], vec![alias("L", 10, y)]], "legacy::in", &[])
+        };
+        assert_eq!(of(&[2], &[1]), [(10, 1)]);
+        assert_eq!(of(&[1], &[9]), []);
+        // Declared again: one observer sees both, or two observers one each.
+        let twice = |y: &[u8]| vec![alias("L", 10, &[1]), alias("L", 30, y)];
+        assert_eq!(decide(&[twice(&[2])], "legacy::in", &[]), [(10, 1), (30, 1)]);
+        assert_eq!(decide(&[twice(&[9])], "legacy::in", &[]), []);
+        let [first, second] = <[AliasEntry; 2]>::try_from(twice(&[9])).unwrap();
+        assert_eq!(decide(&[vec![first], vec![second]], "legacy::in", &[]), [(10, 1)]);
+        // Another name, and two blocks.
+        let other = vec![alias("L", 10, &[1]), alias("M", 30, &[9])];
+        assert_eq!(decide(&[other], "legacy::in", &[]), [(10, 1)]);
+        let blocks: Vec<_> =
+            twice(&[9]).into_iter().map(|a| AliasEntry { context: None, ..a }).collect();
+        assert_eq!(decide(std::slice::from_ref(&blocks), "other", &[]), [(10, 1)]);
+        // In a block an alias of a namespace that has a part that stays is kept.
+        assert_eq!(decide(&[blocks], "legacy::in", &[]), []);
+    }
+
+    #[test]
+    fn observers_that_read_another_target_keep_the_alias() {
+        let mut other = alias("L", 10, &[]);
+        other.target = path("legacy");
+        assert_eq!(decide(&[vec![alias("L", 10, &[1])], vec![other]], "other", &[]), []);
+    }
 }
