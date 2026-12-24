@@ -7,7 +7,7 @@
 //! No condition on a stay is to make up for it. With WP-611 the image is
 //! rejected and the operator stays too: each test is then to say so, and
 //! nothing is published, except for the unrelated file in the header's test.
-use super::wp571_split::migrate_values;
+use super::wp571_split::{migrate_at, migrate_values};
 use super::wp636_stays::{causes, same_value, values};
 
 const SIZES: &str = "#pragma once
@@ -160,5 +160,89 @@ fn wp636_a_defaulted_equality_at_namespace_scope_keeps_its_operator() {
         assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
         assert_eq!(causes(&run.root, &run.summary), [F]);
         same_value(standard, &run.root, &run.summary, 4);
+    }
+}
+
+/// A library compares its numbers with one template, and the project has a
+/// better operator for one of them.
+const NUMBERS: &str = "#include <compare>
+#include \"dep/dep.h\"
+namespace ext { template <class D> struct Num {};
+struct G : Num<G> { int v; constexpr G(int x) : v(x) {} };
+template <class D> bool operator==(const Num<D> &, const Num<D> &) { return true; }
+template <class D> std::strong_ordering operator<=>(const Num<D> &, const Num<D> &) {
+  return std::strong_ordering::less; } }
+namespace legacy {
+inline bool operator==(const ext::G &a, const ext::G &b) { return a.v == b.v; }
+inline std::strong_ordering operator<=>(const ext::G &a, const ext::G &b) { return a.v <=> b.v; } }
+";
+
+/// A stay parts a class template from the operator of its member: the template
+/// stays and the operator moves, or the other way round. The comparison of the
+/// instantiation would then take the library's template, and the program would
+/// return 44. The front end finds the operator that the sources have, so its
+/// row differs and the image is refused. The ordinary run keeps the two
+/// together and moves something else.
+#[test]
+fn wp636_a_class_template_is_not_parted_from_the_operator_of_its_comparison() {
+    const EQUAL: &str = "bool operator==(const N &) const = default;";
+    const SIZE: &str = "static int s() { return SIZE(); }";
+    const WITHHELD: &str = "reader_not_accepted";
+    let of = |member: &str, size: &str, compare: &str| {
+        format!("template <class T> struct N {{ {member} g; {size} {compare} }};")
+    };
+    let order = "auto operator<=>(const N &) const = default;";
+    let by_operator =
+        NUMBERS.replace("{ return a.v == b.v; }", "{ return SIZE() > 0 && a.v == b.v; }");
+    let equal = "M{{1}} == M{{2}}";
+    for (name, head, class, size, compare, ladders) in [
+        ("member", NUMBERS, of("ext::G", SIZE, EQUAL), "M::s()", equal, WITHHELD),
+        ("dependent", NUMBERS, of("T", SIZE, EQUAL), "M::s()", equal, WITHHELD),
+        ("order", NUMBERS, of("ext::G", SIZE, order), "M::s()", "M{{2}} < M{{1}}", WITHHELD),
+        (
+            "member-template",
+            NUMBERS,
+            format!(
+                "struct O {{ {} }}; template <class T> using N = O::N<T>;",
+                of("ext::G", SIZE, EQUAL)
+            ),
+            "M::s()",
+            equal,
+            WITHHELD,
+        ),
+        (
+            "size",
+            NUMBERS,
+            of("ext::G", "char c[SIZE()];", EQUAL),
+            "(int)sizeof(M::c)",
+            "M{{1}, {}} == M{{2}, {}}",
+            "base_verified",
+        ),
+        (
+            "operator",
+            &*by_operator,
+            of("ext::G", "static int s() { return 4; }", EQUAL),
+            "M::s()",
+            equal,
+            WITHHELD,
+        ),
+    ] {
+        let main = format!(
+            "{head}namespace legacy {{ {class}\nusing M = N<ext::G>;\n\
+             int f() {{ return {size} + ({compare} ? 40 : 0); }} }}\n{CALL}"
+        );
+        for standard in ["c++20", "c++23"] {
+            for (mode, options, stop) in [
+                ("engine", &["--judged-control"][..], "base_verified"),
+                ("ladders", &["--site-ladders"], ladders),
+                ("ordinary", &[], "refusal_free"),
+            ] {
+                let tag = format!("wp636-comparison-template-{name}-{mode}-{standard}");
+                let extra = [("dep/dep.h", SIZES)];
+                let run = migrate_at(standard, &tag, &main, &extra, "", options, None);
+                same_value(standard, &run.root, &run.summary, 4);
+                assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
+            }
+        }
     }
 }
