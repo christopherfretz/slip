@@ -18,6 +18,7 @@ use slip_model::{
 
 use crate::args::RunArgs;
 use crate::commands;
+use crate::migrate_run::lost_readers::{Lost, lost};
 use crate::migrate_survey::{WorkerPeaks, run_survey_pool};
 use crate::survey_key::{self, Key};
 use crate::verify_cmd::last_shards;
@@ -26,7 +27,7 @@ type Definitions = BTreeSet<(String, Vec<u8>)>;
 type Answers = BTreeMap<Origin, ExcludedEvidence>;
 
 // Separate from semantic rounds, qualified surveys and placement probes.
-const ROUND: u64 = 1 << 60;
+pub(in super::super) const ROUND: u64 = 1 << 60;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ExcludedEvidence {
@@ -261,14 +262,14 @@ pub(crate) fn survey(
     definitions: Option<&Definitions>,
     args: &RunArgs,
     err: &mut dyn Write,
-) -> commands::Result<(Answers, WorkerPeaks)> {
+) -> commands::Result<(Answers, WorkerPeaks, Vec<Lost>)> {
     let mut answers = Answers::new();
     if plan.excluded.is_empty() {
-        return Ok((answers, WorkerPeaks::default()));
+        return Ok((answers, WorkerPeaks::default(), Vec::new()));
     }
     let readers = readers(plan, &mut answers);
     if readers.is_empty() {
-        return Ok((answers, WorkerPeaks::default()));
+        return Ok((answers, WorkerPeaks::default(), Vec::new()));
     }
     let dir = store
         .scratch_dir()
@@ -277,6 +278,7 @@ pub(crate) fn survey(
         .join(format!("excluded-{}", std::process::id()));
     super::create(&dir, &super::Pass::Preprocess)?;
     let summary = run_survey_pool(store, key, &readers, ROUND, Some(&dir), args, err)?;
+    let unanswered = lost(&summary, &readers);
     let last = last_shards(&summary.run);
     for observer in readers {
         let evidence = last
@@ -292,5 +294,5 @@ pub(crate) fn survey(
         }
     }
     let _ = fs::remove_dir_all(dir);
-    Ok((answers, WorkerPeaks::from_run(&summary.run)))
+    Ok((answers, WorkerPeaks::from_run(&summary.run), unanswered))
 }

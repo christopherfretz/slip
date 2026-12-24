@@ -3070,6 +3070,12 @@ A run that lost evidence of a reader that answered ends with the stop
 `evidence_incomplete` and exit status 70, whatever it decided without it
 ([WP-751](landed/migrate/WP-751.md)).
 
+A run in which a reader never answered names that reader and ends with exit
+status 4, in every mode. The judged engine holds the files that the reader
+reads as if they were `--readonly`, and publishes the rest
+([WP-758](landed/migrate/WP-758.md)). There is no all-or-nothing form: who
+wants one acts on the exit status and the named readers.
+
 ## 9. Map-phase block dispositions and renames (M1–M6)
 
 Under a folded `BasisRoot` (`§5`), `slip_refactor::relocate::blocks::plan_blocks`

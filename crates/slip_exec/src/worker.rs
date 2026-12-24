@@ -20,9 +20,9 @@ use slip_model::{Digest, Observer, Phase, Shard, VerifyWork};
 
 use crate::store::{Access, Store};
 
-/// The protocol version sent in `Ready`: 6 since WP-464, which added
-/// [`Job::base_image`] after [`Job::files`] (`spec/edits.md` §8, M4).
-pub const PROTOCOL: u64 = 6;
+/// The protocol version sent in `Ready`: 7 since WP-758, which added
+/// tag 6, a [`ToCoordinator::Failed`] whose task panicked.
+pub const PROTOCOL: u64 = 7;
 
 thread_local! {
     // Each task runs on a fresh thread, even when its worker is reused.
@@ -133,8 +133,8 @@ pub enum ToCoordinator {
     Ready { protocol: u64, tool: String },
     /// Tag 2 or 4 (with verify work): the shard is in the store.
     Done { observer: Digest, shard: Digest, cpu_ns: u64, peak_rss: u64, verify: Option<VerifyWork> },
-    /// Tag 3.
-    Failed { observer: Digest, message: String },
+    /// Tag 3, or 6 if the task panicked.
+    Failed { observer: Digest, message: String, panicked: bool },
 }
 
 fn unknown_tag(at: usize) -> wire::Error {
@@ -310,8 +310,8 @@ impl ToCoordinator {
                     e.uv(work.frontend_runs).bool(work.pre_cached).uv(work.snapshot_bytes);
                 }
             }
-            ToCoordinator::Failed { observer, message } => {
-                e.uv(3).digest(observer).str(message);
+            ToCoordinator::Failed { observer, message, panicked } => {
+                e.uv(if *panicked { 6 } else { 3 }).digest(observer).str(message);
             }
         }
         e.into_bytes()
@@ -338,7 +338,11 @@ impl ToCoordinator {
                     None
                 },
             },
-            3 => ToCoordinator::Failed { observer: d.digest()?, message: d.str()?.to_owned() },
+            tag @ (3 | 6) => ToCoordinator::Failed {
+                observer: d.digest()?,
+                message: d.str()?.to_owned(),
+                panicked: tag == 6,
+            },
             _ => return Err(unknown_tag(at)),
         };
         d.finish()?;
@@ -465,6 +469,7 @@ pub fn serve(
                 ToCoordinator::Failed {
                     observer: job.observer.id,
                     message: clip_message(&message).to_owned(),
+                    panicked,
                 }
             }
         };

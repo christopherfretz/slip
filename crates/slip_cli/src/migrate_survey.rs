@@ -31,6 +31,7 @@ use slip_reduce::survey::{SurveyCollector, SurveyHandle, build_report, collect_c
 
 use crate::args::{MigrateSurveyArgs, PlanSource, SurveyFormat};
 use crate::commands::{self, Failure, Result};
+use crate::migrate_run::lost_readers::{Lost, lost};
 use crate::status;
 use crate::survey_key::{self, Key, KeyedShards, MapGateError, Memo, Stale};
 
@@ -99,7 +100,7 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
         cover_records: false,
         tool: survey_key::require_running_image("migrate survey")?,
     };
-    let (expected, _) = round0_shards(&store, &key, &selected, &a.run, err)?;
+    let (expected, ..) = round0_shards(&store, &key, &selected, &a.run, err)?;
     let shards = KeyedShards::new(&store, plan_id, &plan, &selected_indices, expected);
 
     // Collect WP-166 census record and write `<store>/census.json` even if
@@ -182,7 +183,7 @@ pub(crate) fn round0_shards(
     selected: &[Observer],
     run: &crate::args::RunArgs,
     err: &mut dyn Write,
-) -> Result<(Vec<Option<Digest>>, WorkerPeaks)> {
+) -> Result<(Vec<Option<Digest>>, WorkerPeaks, Vec<Lost>)> {
     let mut memo = Memo::default();
     let mut expected = Vec::with_capacity(selected.len());
     let mut stale: Vec<(&Observer, Stale)> = Vec::new();
@@ -193,7 +194,7 @@ pub(crate) fn round0_shards(
         }
     }
     if stale.is_empty() {
-        return Ok((expected, WorkerPeaks::default()));
+        return Ok((expected, WorkerPeaks::default(), Vec::new()));
     }
     // A count of the observers whose stored shard was stale, with the first reason; an
     // observer with no shard at all is not counted (a cold store says nothing).
@@ -218,7 +219,7 @@ pub(crate) fn run_survey_map(
     sites: Option<&Path>,
     run_args: &crate::args::RunArgs,
     err: &mut dyn Write,
-) -> Result<(Vec<Option<Digest>>, WorkerPeaks)> {
+) -> Result<(Vec<Option<Digest>>, WorkerPeaks, Vec<Lost>)> {
     let summary = run_survey_pool(store, key, selected, round, sites, run_args, err)?;
     let peaks = WorkerPeaks::from_run(&summary.run);
     let expected = survey_key::expected_after_map(store, key, selected, &summary.run, round)
@@ -228,7 +229,7 @@ pub(crate) fn run_survey_map(
              was made by another image)"
             )),
         })?;
-    Ok((expected, peaks))
+    Ok((expected, peaks, lost(&summary, selected)))
 }
 
 /// Runs the survey map pool over all selected observers.

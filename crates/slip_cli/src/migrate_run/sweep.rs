@@ -1787,7 +1787,7 @@ fn unplanned(basis: &Basis<'_>) -> BTreeSet<Digest> {
 /// Every reader has a survey, and each one with a plan has a pre-image to
 /// compare with.
 fn complete_map(basis: &Basis<'_>, driver: &mut Driver, err: &mut dyn Write) -> Result<bool> {
-    Ok(basis.selected.len() == basis.plan.observers.len()
+    Ok(basis.selected.len() == basis.readers()
         && basis.tracks.iter().all(|t| t.round0_status == Status::Ok)
         && basis.pre_image_gaps(driver, err)?.is_subset(&unplanned(basis)))
 }

@@ -147,6 +147,33 @@ pub struct Summary {
     /// The final shard of each observer given to [`run`], in that order
     /// (plan order).
     pub outcomes: Vec<ObserverOutcome>,
+    /// The observers whose worker gave no answer, in that order, with what
+    /// ended its last attempt. Their final shard is one that [`run`] wrote.
+    /// A worker that says its task failed did answer; one that says its task
+    /// panicked did not.
+    pub unanswered: Vec<(Digest, Unanswered)>,
+}
+
+/// What ended the last attempt of a job that got no answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Unanswered {
+    Crash,
+    /// The worker lived to say that its task panicked.
+    Panic,
+    Timeout,
+    Memory,
+}
+
+impl Unanswered {
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Crash => "crash",
+            Self::Panic => "panic",
+            Self::Timeout => "timeout",
+            Self::Memory => "memory",
+        }
+    }
 }
 
 /// What one observer's final shard says (WP-018).
@@ -390,7 +417,10 @@ enum Finish {
         verify: Option<VerifyWork>,
     },
     /// The worker answered `Failed`.
-    Failed(String),
+    Failed {
+        message: String,
+        panicked: bool,
+    },
     Ended(Ending),
 }
 
@@ -402,6 +432,8 @@ struct JobState {
     /// The final shard's status and the first line of its message, once
     /// there is one.
     status: Option<(Status, String)>,
+    /// Set with `status`, if no worker answered.
+    unanswered: Option<Unanswered>,
 }
 
 struct Coordinator<'a> {
@@ -436,7 +468,7 @@ struct Coordinator<'a> {
     peak_rss_sum: u64,
 }
 
-/// The optional fields of protocol 6 (§5.2), the same for every job of a run:
+/// The optional fields of a `Job` (§5.2), the same for every job of a run:
 /// what [`run_with`] puts in each [`Job`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JobExtra {
@@ -909,7 +941,7 @@ impl Coordinator<'_> {
                     Err(why) => self.violation(i, &why),
                 }
             }
-            ToCoordinator::Failed { observer, message } => {
+            ToCoordinator::Failed { observer, message, panicked } => {
                 let Some((key, ending)) = job else {
                     self.violation(i, "Failed while it had no job");
                     return Ok(());
@@ -926,7 +958,7 @@ impl Coordinator<'_> {
                 w.spent = true;
                 w.input = None;
                 let a = self.take_job(i);
-                self.finish(a, Finish::Failed(message))?;
+                self.finish(a, Finish::Failed { message, panicked })?;
             }
         }
         Ok(())
@@ -1117,6 +1149,13 @@ impl Coordinator<'_> {
             estimate: a.estimate,
             verify: None,
         };
+        let unanswered = match &how {
+            Finish::Ended(Ending::Crash(_)) => Some(Unanswered::Crash),
+            Finish::Ended(Ending::Cap { .. }) => Some(Unanswered::Memory),
+            Finish::Ended(Ending::Time(_)) => Some(Unanswered::Timeout),
+            Finish::Failed { panicked: true, .. } => Some(Unanswered::Panic),
+            Finish::Ended(Ending::Pressure) | Finish::Done { .. } | Finish::Failed { .. } => None,
+        };
         // (requeue for a crash retry, message of a final failed shard)
         let (retry, failure) = match how {
             Finish::Done { shard, status, message, cpu_ns, peak_rss, verify } => {
@@ -1129,7 +1168,7 @@ impl Coordinator<'_> {
                 self.store.remove_log(&self.plan, self.phase, self.round, &observer, a.number)?;
                 (false, None)
             }
-            Finish::Failed(message) => {
+            Finish::Failed { message, .. } => {
                 let message = if message.is_empty() {
                     "the worker failed without a message".to_owned()
                 } else {
@@ -1164,6 +1203,7 @@ impl Coordinator<'_> {
         if let Some(message) = failure {
             record.shard = Some(self.write_failed(key, &message)?);
             self.state[key].status = Some((Status::Failed, first_line(clip_message(&message))));
+            self.state[key].unanswered = unanswered;
         }
         self.records.push(record);
         self.admission.finished(key, retry);
@@ -1287,7 +1327,10 @@ impl Coordinator<'_> {
         for j in &run.jobs {
             ends[j.end as usize] += 1;
         }
-        Ok(Summary { run, run_path, statuses, ends, outcomes })
+        let unanswered = self.state.iter().zip(self.observers);
+        let unanswered =
+            unanswered.filter_map(|(s, o)| s.unanswered.map(|why| (o.id, why))).collect();
+        Ok(Summary { run, run_path, statuses, ends, outcomes, unanswered })
     }
 
     /// The run did not finish (cancelled or an error): kills the workers,

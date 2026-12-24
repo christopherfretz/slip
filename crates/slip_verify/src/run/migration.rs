@@ -856,7 +856,7 @@ impl Report {
     ) -> BTreeSet<MigrationReason> {
         let mut global = BTreeSet::new();
         if overlay.is_none()
-            || self.selected != self.header.plan_observers
+            || !self.covers_plan()
             || readers.values().any(|row| !can_scope(row.state))
         {
             global.insert(MigrationReason::Coverage);

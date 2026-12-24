@@ -13,6 +13,7 @@ use std::sync::Arc;
 use slip_apply::Files;
 use slip_model::Overlay;
 use slip_model::edits::Piece;
+use slip_reduce::Shards;
 use slip_reduce::fold::Physical;
 use slip_reduce::ladder::{Insertion, Ladders, Range, Site};
 
@@ -139,11 +140,27 @@ impl Bank {
         plan: &slip_model::Plan,
         selection: &[usize],
         survey: &mut blame::Survey,
+        // The original survey, and the held readers in it. No pass edits a
+        // file that one reads, so that is also what it sees in this image.
+        (original, held): (&KeyedShards<'_>, &super::lost_readers::Readers),
     ) -> Result<KeyedShards<'a>> {
         let mut ids = Vec::new();
         let dir = observations(store, self.survey)?;
-        for &i in selection {
+        for (at, &i) in selection.iter().enumerate() {
             let observer = plan.observers[i].id;
+            if held.is_held(&observer) {
+                let bytes = original.open(at).map_err(Failure::Input)?.ok_or_else(|| {
+                    Failure::Input(format!("missing survey of held reader {observer}"))
+                })?;
+                let (row, id) =
+                    Shard::from_bytes_with_id(&bytes).map_err(|e| Failure::Input(e.to_string()))?;
+                let path = dir.join(observer.to_string());
+                std::fs::write(&path, &bytes)
+                    .map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
+                survey.observe(store, &row)?;
+                ids.push(Some(id));
+                continue;
+            }
             let read = |phase, round| -> Result<_> {
                 let bytes = store
                     .read_shard(&self.flat.plan, phase, round, &observer)
@@ -569,7 +586,7 @@ pub fn gate(
         err,
     )?;
     driver.record(id, verdict.unaccepted.is_empty(), &verdict.held_back_by);
-    let clean = sweep::publishable(&checked, &verdict, sites.len(), basis.plan.observers.len());
+    let clean = sweep::publishable(&checked, &verdict, sites.len(), basis.readers());
     let mut points = Vec::new();
     for (&observer, rejection) in &verdict.rejected {
         points.extend(rejection.points.iter().map(|&(i, offset)| (i, offset, true)));
@@ -1009,6 +1026,7 @@ pub(super) fn replay(
     .clone();
     let bound = log.sweep_budget(basis.args.passes, basis.args.judge_rounds);
     let mut last = BTreeSet::<Origin>::new();
+    let before = driver.readers.len();
     while log.sweeps < bound {
         let mut hits: BTreeSet<_> = origins(&set, &image, checked, frames)
             .into_iter()
@@ -1054,6 +1072,9 @@ pub(super) fn replay(
         }
         *checked = gate(basis, &candidate.image, &candidate.declared, driver, err)?;
         log.sweeps += 1;
+        if basis.args.judged_control && driver.readers.len() > before {
+            break;
+        }
         if checked.clean {
             basis.publish(&candidate.set, candidate.image.edits)?;
             return Ok(Some(candidate));

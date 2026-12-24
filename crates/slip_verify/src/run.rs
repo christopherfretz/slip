@@ -1349,6 +1349,8 @@ pub struct Report {
     kept_seen: Vec<KeptSeen>,
     /// The round of the pre shards (§9.5 `pre_round`).
     pre: u64,
+    /// Readers of the plan that are left out ([`Report::held_readers`]).
+    held: u64,
     overlay: Option<Box<OverlayRun>>,
     /// The stale pairs by `(rule, plan position)`.
     stale: BTreeMap<(u64, u64), StaleAt>,
@@ -1569,6 +1571,7 @@ impl Report {
             kept: declared.kept().to_vec(),
             kept_seen: vec![KeptSeen::default(); declared.kept().len()],
             pre: 0,
+            held: 0,
             overlay: None,
             stale: BTreeMap::new(),
             stale_count: 0,
@@ -1838,6 +1841,24 @@ impl Report {
 
     fn has_residue(&self, observer: &Digest) -> bool {
         self.overlay.as_ref().is_some_and(|o| o.residue_observers.contains(observer))
+    }
+
+    /// Before the first `add`: `held` readers of the plan are not selected
+    /// because the image changes no file that they read. The others are then
+    /// all the readers that it can harm. [`Report::kept_complete`] still says
+    /// no: a kept key may be one that only such a reader has.
+    ///
+    /// # Panics
+    ///
+    /// If called after an `add`: a defect of the caller.
+    pub fn held_readers(&mut self, held: u64) {
+        assert!(self.selected == 0, "Report::held_readers after Report::add");
+        self.held = held;
+    }
+
+    /// Every reader of the plan that the image can harm was selected.
+    fn covers_plan(&self) -> bool {
+        self.selected + self.held == self.header.plan_observers
     }
 
     /// Before the first `add`: the round of the pre shards (default 0),

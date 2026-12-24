@@ -162,7 +162,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         (&plan, plan_id),
         (&declared, declared_id),
         &image,
-        &selected,
+        (&selected, 0),
         0,
         migration,
         None,
@@ -243,7 +243,8 @@ fn observation_args(
 /// Runs the verifier on an already-bound plan and image. The caller owns the
 /// store and has checked map provenance and that this round can store verify
 /// shards. The set has the readers whose evidence was lost
-/// ([`lost_evidence`]).
+/// ([`lost_evidence`]). `held` readers of the plan are not selected, since
+/// the image changes no file that they read.
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_lines, reason = "one verify pool run and its report and evidence join")]
 pub(crate) fn verify_pass(
@@ -252,7 +253,7 @@ pub(crate) fn verify_pass(
     (plan, plan_id): (&slip_model::Plan, Digest),
     (declared, declared_id): (&Declared, Digest),
     image: &Image,
-    selected: &[Observer],
+    (selected, held): (&[Observer], usize),
     pre_round: u64,
     migration: bool,
     mut evidence: Option<&mut crate::verify_diagnostics::Evidence>,
@@ -319,6 +320,7 @@ pub(crate) fn verify_pass(
         pre_round,
         closed_world,
     );
+    report.held_readers(held as u64);
     if evidence.is_some() {
         report.enable_ladder_findings();
     } else if migration {

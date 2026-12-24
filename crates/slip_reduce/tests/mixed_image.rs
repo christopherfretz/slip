@@ -63,6 +63,19 @@ fn m4_reduce_refuses_mixed_image_basis_even_when_one_shard_diagnosed() {
     assert!(msg.contains("mixed-image basis"), "expected mixed-image basis error, got: {msg}");
 }
 
+/// The pool writes a failed shard for a job without an answer. It names no
+/// image, and that is no reading of T(0).
+#[test]
+fn wp758_a_failed_shard_observed_no_image() {
+    let mut s0 =
+        ShardB::new(0).seed(d(1)).claim(replace(A, 0, 1, vec![lit("x")]).subjects(&[d(1)])).build();
+    s0.base_image = Some(d(0x77));
+    let s1 = ShardB::new(1).status(Status::Failed).build();
+
+    let reduced = run(&script(), &Store::new(vec![s0, s1]), "failed_no_image").unwrap();
+    assert_eq!(reduced.edits.edits.len(), 1);
+}
+
 #[test]
 fn m4_reduce_accepts_homogeneous_base_image_and_emits_non_flat() {
     let mut s0 =

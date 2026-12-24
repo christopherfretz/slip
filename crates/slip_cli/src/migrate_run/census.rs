@@ -147,7 +147,7 @@ impl<'a> Unpublished<'a> {
         StayerCensus {
             written: fold
                 .and_then(|f| f.physical.as_ref())
-                .map(|t| t.census(&[], &self.owned.iter().copied().collect::<Vec<_>>())),
+                .and_then(|t| t.census(&[], &self.owned.iter().copied().collect::<Vec<_>>())),
             movers: 0,
             stayers,
             by_rule: BTreeMap::from([(format!("stop:{}", self.stop), stayers)]),

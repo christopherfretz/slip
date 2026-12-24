@@ -111,6 +111,23 @@ impl Frame {
     }
 }
 
+/// Why a search ends without an outcome.
+enum Halt {
+    Failure(Failure),
+    /// A reader gave no answer ([`crate::migrate_run::lost_readers`]). What
+    /// it would have said of the image is not known, so no step may follow
+    /// from this comparison.
+    ReaderLost,
+}
+
+impl From<Failure> for Halt {
+    fn from(failure: Failure) -> Self {
+        Self::Failure(failure)
+    }
+}
+
+type Searched<T> = std::result::Result<T, Halt>;
+
 struct Engine<'a, 'b> {
     p: &'a mut Projection,
     basis: &'a Basis<'b>,
@@ -139,7 +156,7 @@ struct Engine<'a, 'b> {
 impl protocol::Driver for Engine<'_, '_> {
     type Image = Prepared;
     type Evidence = Measured;
-    type Error = Failure;
+    type Error = Halt;
 
     fn identity(&self, image: &Prepared) -> protocol::ImageId {
         image.id
@@ -149,7 +166,7 @@ impl protocol::Driver for Engine<'_, '_> {
         &image.files
     }
 
-    fn judge(&mut self, image: &Prepared) -> Result<protocol::Judgment<Measured>> {
+    fn judge(&mut self, image: &Prepared) -> Searched<protocol::Judgment<Measured>> {
         self.evaluate(image, None)
     }
 
@@ -162,7 +179,7 @@ impl protocol::Driver for Engine<'_, '_> {
         image: &Prepared,
         reader: protocol::Digest,
         _: &protocol::Judgment<Measured>,
-    ) -> Result<protocol::Retry<Measured>> {
+    ) -> Searched<protocol::Retry<Measured>> {
         // The gate folds all readers. A different answer of one of them
         // cannot correct the fold it was part of.
         let again = self.evaluate(image, Some(Digest(reader)))?;
@@ -173,13 +190,13 @@ impl protocol::Driver for Engine<'_, '_> {
         })
     }
 
-    fn propose(&mut self, c: &Control, ledger: &protocol::Ledger) -> Result<Vec<Unit>> {
+    fn propose(&mut self, c: &Control, ledger: &protocol::Ledger) -> Searched<Vec<Unit>> {
         #[cfg(test)]
         self.audit(c)?;
-        self.next_units(&c.judgment.evidence, ledger)
+        Ok(self.next_units(&c.judgment.evidence, ledger)?)
     }
 
-    fn project(&mut self, c: &Control, units: &[Unit]) -> Result<Option<Prepared>> {
+    fn project(&mut self, c: &Control, units: &[Unit]) -> Searched<Option<Prepared>> {
         let deltas = units.iter().flat_map(|u| &u.deltas);
         if !self.apply(&c.judgment.evidence.frame, deltas) {
             return Ok(None);
@@ -189,7 +206,7 @@ impl protocol::Driver for Engine<'_, '_> {
 }
 
 impl Engine<'_, '_> {
-    fn search(&mut self, first: Prepared) -> Result<protocol::Outcome<Prepared, Measured>> {
+    fn search(&mut self, first: Prepared) -> Searched<protocol::Outcome<Prepared, Measured>> {
         let readers = self.basis.selected.iter().map(|o| o.id.0).collect();
         let result = protocol::run(self, first, readers, self.basis.args.judge_rounds)?;
         #[cfg(test)]
@@ -239,7 +256,10 @@ pub(super) fn run(
         Err("incomplete_verification".into())
     };
     let searched = match first {
-        Ok(first) => Ok(engine.search(first)?),
+        Ok(first) => match engine.search(first) {
+            Err(Halt::Failure(failure)) => return Err(failure),
+            result => result.map_err(|_| crate::migrate_run::lost_readers::REASON.into()),
+        },
         Err(why) => Err(why),
     };
     let Engine { counts, judges, outside, unavailable, steps, stopped, .. } = engine;
@@ -250,7 +270,7 @@ pub(super) fn run(
         Err(Refused { stop, why }) => {
             let fields = vec![
                 ("stop", Value::Str(stop.into())),
-                ("judgments", json_u64(0)),
+                ("judgments", json_u64(judges)),
                 ("why", Value::Str(why)),
             ];
             trace = json_obj(fields);

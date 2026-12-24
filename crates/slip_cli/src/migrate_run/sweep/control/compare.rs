@@ -152,7 +152,7 @@ impl Engine<'_, '_> {
         &mut self,
         image: &Prepared,
         only: Option<Digest>,
-    ) -> Result<protocol::Judgment<Measured>> {
+    ) -> Searched<protocol::Judgment<Measured>> {
         image.frame.restore(self.p);
         let selected = match only {
             None => self.basis.selected,
@@ -170,6 +170,7 @@ impl Engine<'_, '_> {
         };
         let overlay_id = Digest(image.id.overlay);
         let mut evidence = Evidence { inputs: Some(BTreeMap::new()), ..Evidence::new() };
+        let lost = self.driver.readers.len();
         // The search counts its retries by itself.
         self.judges += u64::from(only.is_none());
         let (report, checked, verdict, cpu) = basis.compare(
@@ -180,6 +181,9 @@ impl Engine<'_, '_> {
             Some(&mut evidence),
             self.err,
         )?;
+        if self.driver.readers.len() > lost {
+            return Err(Halt::ReaderLost);
+        }
         let slots: Vec<_> = image.choices.iter().map(judge_sites::Site::physical).collect();
         let compared = gate::Compared {
             round,

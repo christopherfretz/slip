@@ -25,6 +25,7 @@ use slip_verify::run::migration::{
 
 use super::judge_pairs;
 use super::judge_sites::{self, Choice, Offers, Site};
+use super::lost_readers::{Readers, Stage, lost as unanswered};
 use super::publication;
 use super::unaccepted::Unaccepted;
 use super::{
@@ -55,6 +56,7 @@ pub(super) struct Driver {
     /// The readers verify does not accept of the other images, for the report.
     unaccepted: BTreeMap<Digest, Unaccepted>,
     pub(super) lost: super::evidence::Lost,
+    pub(super) readers: Readers,
 }
 
 impl Default for Driver {
@@ -68,6 +70,7 @@ impl Default for Driver {
             accepted: BTreeSet::new(),
             unaccepted: BTreeMap::new(),
             lost: super::evidence::Lost::default(),
+            readers: Readers::default(),
         }
     }
 }
@@ -75,6 +78,25 @@ impl Default for Driver {
 impl Driver {
     pub fn new(site_ladders: bool) -> Self {
         Self { every_reader: site_ladders, ..Self::default() }
+    }
+
+    /// The driver of a new plan with other held readers. It has a budget of
+    /// its own, and nothing that the old one found counts: neither its
+    /// images nor the evidence it lacked. The verify rounds go on, since the
+    /// store has the old ones. So does the pre-image map of the original
+    /// text, which no plan changes, if it ran.
+    pub fn again(self, site_ladders: bool) -> Self {
+        let mut pre_unpublished = self.pre_unpublished;
+        if let Some(gaps) = &mut pre_unpublished {
+            gaps.retain(|id| !self.readers.is_held(id));
+        }
+        Self {
+            next_round: self.next_round,
+            gate_rounds: self.next_round - FIRST_JUDGE_ROUND,
+            pre_unpublished,
+            readers: self.readers,
+            ..Self::new(site_ladders)
+        }
     }
 
     /// From an image that split a mover on, the run needs every reader.
@@ -284,6 +306,9 @@ pub(super) struct Basis<'a> {
     pub plan_id: Digest,
     pub selected: &'a [Observer],
     pub selection: &'a [usize],
+    /// Readers of the plan that are not selected because they are held
+    /// ([`super::lost_readers`]). No image changes a file they read.
+    pub held: usize,
     /// Readers the publication gate froze, read as failed maps.
     pub withheld: &'a BTreeSet<Digest>,
     pub rollback: &'a super::rollback::Rollback,
@@ -565,6 +590,11 @@ impl Basis<'_> {
         Ok((None, counts))
     }
 
+    /// The readers that have to answer for an image.
+    pub(super) fn readers(&self) -> usize {
+        self.plan.observers.len() - self.held
+    }
+
     /// Compare one exact image. Both migration drivers use this boundary.
     pub(super) fn compare(
         &self,
@@ -600,7 +630,7 @@ impl Basis<'_> {
             (self.plan, self.plan_id),
             (declared, declared_id),
             image,
-            self.selected,
+            (self.selected, self.held),
             self.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(self.round)),
             true,
             evidence,
@@ -608,6 +638,7 @@ impl Basis<'_> {
             err,
         )?;
         driver.lost.add(round, lost);
+        driver.readers.note_verify(round, overlay_id, unanswered(&verification, self.selected));
         let Some((_, overlay)) = image.overlay_of() else {
             return Err(Failure::Input("migration judge is missing its overlay".into()));
         };
@@ -696,6 +727,8 @@ impl Basis<'_> {
                 pool::PoolError::Store(e) => commands::store_failure(self.store.root(), &e),
                 other => Failure::Input(format!("migration judge pre-image: {other}")),
             })?;
+            let lost = unanswered(&summary, self.selected);
+            driver.readers.note(Stage::PreImageMap, FIRST_JUDGE_ROUND, lost);
             let published = crate::verify_cmd::last_shards(&summary.run);
             driver.pre_unpublished = Some(
                 self.selected
@@ -1169,6 +1202,7 @@ pub(super) mod tests {
             plan_id: ordinary.plan,
             selected: &[],
             selection: &[],
+            held: 0,
             withheld: &BTreeSet::new(),
             rollback: &super::super::rollback::Rollback::default(),
             request: (ordinary.transform, &transform),

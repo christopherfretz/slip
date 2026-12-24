@@ -429,7 +429,7 @@ fn wp466_a_shared_span_requires_every_owner_and_agreed_guards() {
     survey.count(1).bytes(FILE).uv(25).uv(51).uv(29).uv(50).bool(false);
     table.add_written(survey.as_bytes()).unwrap();
     assert!(table.wrap_runs(FILE, &row, &row.keys).is_none());
-    assert_eq!(table.census(&[MOVING], &[]), (0, 0));
+    assert_eq!(table.census(&[MOVING], &[]), Some((0, 0)));
 }
 
 /// A renamed opening covers MOVING only if the two exact insertions from

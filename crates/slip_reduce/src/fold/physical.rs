@@ -31,6 +31,9 @@ pub struct Physical {
     reaches: Vec<(Vec<u8>, HoldRow)>,
     labels: BTreeMap<Digest, String>,
     written: ByExtent<BTreeSet<Digest>>,
+    /// Some reader did not list its declarations, so [`Self::census`] would
+    /// leave them out.
+    pub partial: bool,
     /// Name tokens of owned, file-written tags. Only a judge diagnostic
     /// on the token can turn one into a new comparison site.
     pub tags: ByExtent<BTreeSet<Digest>>,
@@ -495,7 +498,10 @@ impl Physical {
 
     /// One vote per physical declaration, even when several entities share
     /// its text. A declaration moves only if all its owned unit keys move.
-    pub fn census(&self, movers: &[Digest], stayers: &[Digest]) -> (u64, u64) {
+    pub fn census(&self, movers: &[Digest], stayers: &[Digest]) -> Option<(u64, u64)> {
+        if self.partial {
+            return None;
+        }
         let mut counts = (0, 0);
         for keys in self.written.values().flat_map(BTreeMap::values) {
             if keys.iter().any(|k| stayers.binary_search(k).is_ok()) {
@@ -504,7 +510,7 @@ impl Physical {
                 counts.0 += 1;
             }
         }
-        counts
+        Some(counts)
     }
 }
 
@@ -522,7 +528,7 @@ fn wp501_friend_declarations_in_the_write_audit_do_not_propagate_pins() {
     assert_eq!(table.friend_writers[&friend], BTreeSet::from([a, b]));
     assert_eq!(table.close([friend]), BTreeSet::from([friend]));
     assert_eq!(table.close([a]), BTreeSet::from([a]));
-    assert_eq!(table.census(&[friend, a, b], &[]), (0, 0));
+    assert_eq!(table.census(&[friend, a, b], &[]), Some((0, 0)));
 }
 
 #[test]

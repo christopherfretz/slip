@@ -643,9 +643,10 @@ captured to the attempt's log file.
 | to worker | `Job = 1` | `store: bytes` (path), `plan: digest`, `phase`, `round: uv`, `observer: Observer`, `transform: opt<digest>`, `post: opt<Post>`, `files: opt<digest>`, `base_image: opt<digest>` |
 | to worker | `Exit = 2` | — |
 | to worker | `Image = 3` | `dev: uv`, `ino: uv`, `digest: digest` |
-| to coordinator | `Ready = 1` | `protocol: uv` (6), `tool: str` |
+| to coordinator | `Ready = 1` | `protocol: uv` (7), `tool: str` |
 | to coordinator | `Done = 2` | `observer: digest`, `shard: digest` (content id), `cpu_ns: uv`, `peak_rss: uv` |
 | to coordinator | `Failed = 3` | `observer: digest`, `message: str` |
+| to coordinator | `Failed = 6` | same fields as tag 3: the task panicked |
 | to coordinator | `Done = 4` | same fields as tag 2, followed by `frontend_runs: uv`, `pre_cached: bool`, `snapshot_bytes: uv` |
 
 Each message starts with its tag as a `uv`.
@@ -659,6 +660,10 @@ PostImage := tree = 0:    list<RootMap>     strictly ascending by `subject`; emp
 RootMap   := subject: path, post: path
 ```
 
+**Protocol 7.** WP-758 added tag 6. Tags 3 and 6 both denote `Failed`; 6 says
+that the task panicked, so the job has no answer (§5.4). Nothing reads that
+from the message.
+
 **Protocol 6.** WP-464 (M4) added `base_image: opt<digest>` after `files` on `Job` (`spec/edits.md` §8.7.3). When present (Map phase only; refused on Verify),
 `base_image` names an `IMAG` container in the job's store (`images/<id>.imag`)
 whose single overlay the map worker parses over `T(0)` without chaining
@@ -671,7 +676,7 @@ these on a successful completion using tag 4. The task's
 thread ends after one job, so its measurements cannot pass to another
 job even when the worker is reused. A map job or a task that supplies
 no measurements uses tag 2. Both tags denote `Done` throughout this spec.
-A failed task sends only `Failed`.
+A failed task sends only `Failed` (tag 3 or 6).
 
 **Protocol 4.** WP-482 added `Image = 3`
 (an optional coordinator executable identity hint sent at most once before the
@@ -771,6 +776,11 @@ admission accepts it (§6).
 A crashed job is retried once. Every attempt is a `Job` entry in the run
 record, with its attempt number.
 
+`Summary::unanswered` lists each observer whose last attempt ended without an
+answer, with the cause `crash`, `panic`, `memory` or `timeout`. A `Failed` whose
+task panicked is the cause `panic`. An observer whose worker answered `Failed`
+otherwise is not in it.
+
 ### 5.5 The worker's side
 
 - **Messages.** The tag is checked first: an unknown tag (0 included) is
@@ -802,7 +812,7 @@ record, with its attempt number.
   answer is `Failed` with a message saying so. The store named by the job
   is opened `Shared` and the shard published; a failure there is `Failed`.
   Otherwise `Done` with the shard's content id.
-- **A panic** of the job thread is `Failed` with the message
+- **A panic** of the job thread is `Failed` with `panicked` set and the message
   `panicked: <panic message>` (`a panic with a non-text payload` if it has
   none), after which `serve` returns `Ok` even if jobs remain: the task's
   state is suspect, so the next observer gets a fresh process. The panic
@@ -857,7 +867,7 @@ record, with its attempt number.
   later is killed. `worker_jobs` must not exceed the worker's own limit in
   `args`, or an idle worker may have exited when it is given a job (that
   job then crashes and is retried).
-- **Messages.** The first message must be `Ready` with protocol 6 (its
+- **Messages.** The first message must be `Ready` with protocol 7 (its
   `tool` is not checked). Violations, each a crash of the job the worker
   holds (if any) with the message `protocol violation: <what>`: a frame
   that does not decode or cannot be read, a second `Ready`, any other
@@ -966,7 +976,7 @@ pub enum ToWorker { Job(Box<Job>), Exit, Image(ImageIdentity) }
 pub fn set_verify_work(work: VerifyWork);
 pub enum ToCoordinator { Ready { protocol: u64, tool: String },
                          Done { observer: Digest, shard: Digest, cpu_ns: u64, peak_rss: u64, verify: Option<VerifyWork> },
-                         Failed { observer: Digest, message: String } }
+                         Failed { observer: Digest, message: String, panicked: bool } }
 // encode(&self) -> Vec<u8>; decode(&[u8]) -> Result<Self, wire::Error>, for both
 pub fn write_frame(w: &mut impl Write, payload: &[u8]) -> io::Result<()>;
 pub fn read_frame(r: &mut impl Read, max: usize) -> io::Result<Option<Vec<u8>>>;
@@ -986,7 +996,8 @@ pub struct Options { pub jobs: usize, pub admission: admission::Config, pub obse
                      pub tool_slip: String, pub tool_kiln: String, pub image_identity: Option<ImageIdentity> }
 impl Options { pub fn new(jobs: usize, admission: admission::Config) -> Options; }   // the others at their defaults
 pub struct Summary { pub run: RunRecord, pub run_path: PathBuf, pub statuses: [u64; 4], pub ends: [u64; 5],
-                     pub outcomes: Vec<ObserverOutcome> }
+                     pub outcomes: Vec<ObserverOutcome>, pub unanswered: Vec<(Digest, Unanswered)> }
+pub enum Unanswered { Crash, Panic, Timeout, Memory }   // `name`: as in §5.4
 pub struct ObserverOutcome { pub observer: Digest, pub status: Status, pub message: String }
 pub enum PoolError { Store(StoreError), Io(io::Error), Refused(&'static str), Cancelled }   // Display, Error, From<StoreError>, From<io::Error>
 pub fn run(store: &Store, plan_id: &Digest, observers: &[Observer], phase: Phase, round: u64,
@@ -1503,7 +1514,7 @@ output.
 | 1 | Completed with findings. For `parse`: at least one shard is not `ok`. For `plan`: at least one entry was excluded for a reason other than `not_a_compile`. For `parse --db`: either. For `verify`: the run is not verified. For `declare`: a line of the text is in error. |
 | 2 | Usage error (unknown command or option, missing or malformed argument, duplicate or missing configuration names). One line on standard error, then the usage text. |
 | 3 | Input error: a database, plan, store or container that cannot be read or is invalid, an image that is refused, or a busy store. One line on standard error: `slip: <what>: <why>`. |
-| 4 | For `verify`: the run is incomplete (`spec/verify.md` §7): nothing was found to differ, and not everything could be checked. For `rename` and `check`: the result's state is `incomplete` (`spec/edits.md` §8.5). |
+| 4 | For `verify`: the run is incomplete (`spec/verify.md` §7): nothing was found to differ, and not everything could be checked. For `rename` and `check`: the result's state is `incomplete` (`spec/edits.md` §8.5). For `migrate run`: a reader gave no answer in some map or comparison, and the run would have ended with 0 or 1. What was published stands ([WP-758](landed/migrate/WP-758.md)). |
 | 70 | Internal error (a bug): a panic in the coordinator. One line on standard error, `slip: internal error: <message> (<file>:<line>)`, after every live child has been killed and every pool token returned. For `migrate run` also two ends that are no panic: its counts of movers and stayers disagree (`spec/harness.md` §6.6), or it lost evidence of a reader that answered (`evidence_incomplete`, [WP-751](landed/migrate/WP-751.md)). |
 | killed by signal | Interrupted (§7). |
 

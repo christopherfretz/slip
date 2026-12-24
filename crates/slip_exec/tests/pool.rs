@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use slip_exec::admission::{Config, GIB};
 use slip_exec::jobserver::{self, Kind, Pool};
-use slip_exec::pool::{self, JobExtra, Options, PoolError, Summary, WorkerCommand};
+use slip_exec::pool::{self, JobExtra, Options, PoolError, Summary, Unanswered, WorkerCommand};
 use slip_exec::process::{Sample, Sampler};
 use slip_exec::signals;
 use slip_exec::store::{Access, Store};
@@ -564,6 +564,21 @@ fn s5_4_every_row_retry_and_logs() {
 
     assert_eq!(s.statuses, [2, 1, 0, 9]);
     assert_eq!(s.ends, [3, 16, 0, 1, 0]);
+    // A worker that could not do the job says so. One whose task panicked says
+    // that too, and it gives no answer either way.
+    let unanswered: Vec<_> = behaviours
+        .into_iter()
+        .filter(|b| !["ok", "diagnosed", "fail:boom", "late-output"].contains(b))
+        .map(|b| {
+            let why = match b {
+                "hang" => Unanswered::Timeout,
+                "panic" => Unanswered::Panic,
+                _ => Unanswered::Crash,
+            };
+            (by[b].id, why)
+        })
+        .collect();
+    assert_eq!(s.unanswered, unanswered);
     // WP-018: the outcomes hold the first line of a message of several.
     let outcome = |b: &str| s.outcomes.iter().find(|x| x.observer == by[b].id).unwrap().clone();
     assert!(message("exit:3").contains('\n'));
@@ -888,7 +903,7 @@ fn s5_2_ready_protocol_and_silent_exit_are_crashes() {
                 ],
                 env_remove: vec![],
             },
-            "protocol violation: Ready for protocol 5, not 6",
+            "protocol violation: Ready for protocol 5, not 7",
         ),
         (
             WorkerCommand {
@@ -915,6 +930,46 @@ fn s5_2_ready_protocol_and_silent_exit_are_crashes() {
         let shard = shard_of(&store, &obs[0]);
         assert_eq!(shard.outcome.status, Status::Failed);
         assert!(shard.outcome.message.starts_with(want), "{:?}", shard.outcome.message);
+    }
+}
+
+/// WP-758: a worker of the protocol before this one is refused in one line.
+#[test]
+fn wp758_a_peer_of_protocol_6_is_refused() {
+    let dir = scratch("ready-6");
+    let obs = observers(&["ok"]);
+    let worker = WorkerCommand {
+        program: "sh".into(),
+        args: vec!["-c".into(), r"printf '\004\000\000\000\001\006\001t'; cat >/dev/null".into()],
+        env_remove: vec![],
+    };
+    let sampler = FakeSampler::new(Mode::Real);
+    let opts = options(1, config(0, None));
+    let r = run_bounded(open(&dir), &obs, &worker, &opts, &Pool::none().with_jobs(1), &sampler);
+    let s = r.result.unwrap();
+    let message = shard_of(&r.store, &obs[0]).outcome.message;
+    assert_eq!(message.lines().next(), Some("protocol violation: Ready for protocol 6, not 7"));
+    assert_eq!(s.unanswered, [(obs[0].id, Unanswered::Crash)]);
+}
+
+/// WP-758: a worker whose task panicked gave no answer. That is a field of its
+/// message, so the text of an ordinary failure cannot say it. The next job is
+/// answered.
+#[test]
+fn wp758_a_panic_is_no_answer_and_its_text_does_not_decide() {
+    let dir = scratch("panic-typed");
+    let obs = observers(&["panic", "fail:panicked: fake worker panic", "ok"]);
+    let sampler = FakeSampler::new(Mode::Real);
+    let opts = options(1, config(0, None));
+    let r =
+        run_bounded(open(&dir), &obs, &fake_worker(9), &opts, &Pool::none().with_jobs(1), &sampler);
+    let s = r.result.unwrap();
+    assert_eq!(s.unanswered, [(obs[0].id, Unanswered::Panic)]);
+    assert_eq!(s.statuses, [1, 0, 0, 2]);
+    for o in &obs[..2] {
+        assert_eq!(shard_of(&r.store, o).outcome.message, "panicked: fake worker panic");
+        let attempts: Vec<_> = records_of(&s.run, o).iter().map(|j| (j.attempt, j.end)).collect();
+        assert_eq!(attempts, [(1, End::Crashed), (2, End::Crashed)]);
     }
 }
 
@@ -1131,6 +1186,7 @@ fn s6_cap_alone_fails() {
         "{m}"
     );
     assert!(log_of(&r.store, &obs[0], 1).exists(), "a failed attempt keeps its log");
+    assert_eq!(s.unanswered, [(obs[0].id, Unanswered::Memory)]);
 }
 
 /// §6 "Retry": killed at the cap while others run: retried once, alone

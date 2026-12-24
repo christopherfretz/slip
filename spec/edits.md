@@ -3272,6 +3272,9 @@ Mixing shards from different base images is an **internal consistency error**
 `m4_mixed_image_basis_across_runs_is_refused`,
 `m4_reduce_refuses_mixed_image_basis_even_when_one_shard_diagnosed`,
 `m4_reduce_accepts_homogeneous_base_image_and_emits_non_flat`).
+A `failed` shard is written by the coordinator, for a job whose worker failed
+or gave no answer. It observes no image, so it takes no part in this comparison
+([WP-758](landed/migrate/WP-758.md)).
 
 ## 9. Native rename
 

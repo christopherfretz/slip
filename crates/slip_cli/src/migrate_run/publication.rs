@@ -244,13 +244,13 @@ impl Basis<'_> {
             harness_selection: None,
             run: self.args.run.clone(),
         };
-        let (_, report, lost) = crate::verify_cmd::verify_pass(
+        let (verification, report, lost) = crate::verify_cmd::verify_pass(
             &args,
             self.store,
             (self.plan, self.plan_id),
             (&declared, declared_id),
             &Image::overlay(overlay_id, Arc::clone(&overlay)),
-            self.selected,
+            (self.selected, self.held),
             FIRST_JUDGE_ROUND,
             true,
             None,
@@ -258,6 +258,8 @@ impl Basis<'_> {
             err,
         )?;
         driver.lost.add(round, lost);
+        let unanswered = super::lost_readers::lost(&verification, self.selected);
+        driver.readers.note_verify(round, overlay_id, unanswered);
         let (_, verdict) = super::pending::judge(
             self.store,
             super::pending::survey(self.tracks),

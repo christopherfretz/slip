@@ -66,6 +66,7 @@ use crate::transform::reduce::reduce_round_with_residue;
 use crate::transform::store::{DiskFiles, StoreBlobs, StoreShards};
 
 use census::{StayerCensus, Unpublished, check_mover_writes};
+use lost_readers::{Stage, lost as unanswered};
 
 mod blame;
 mod census;
@@ -74,6 +75,7 @@ mod issues;
 mod judge;
 mod judge_pairs;
 pub(crate) mod judge_sites;
+pub(crate) mod lost_readers;
 mod passes;
 pub(crate) mod pending;
 pub(crate) mod placement;
@@ -193,6 +195,8 @@ struct RoundSummary {
     publication: Option<GateRecord>,
     /// The readers that hold the image back (`reader_not_accepted`).
     not_accepted: Option<unaccepted::Unaccepted>,
+    /// The readers that never answered, in the record of the last round.
+    readers_lost: Option<Value>,
     fold_error: Option<String>,
     /// The fold error's own text (WP-378): `fold_error` is its stable kind, this
     /// names the cause (the unit key, the file) so a corpus log and the round record
@@ -319,8 +323,20 @@ impl UnitTrack {
     }
 }
 
+/// What every plan of a run has in common.
+struct Prep {
+    rule: MigrateRule,
+    policy: Policy,
+    unobserved: Vec<Vec<u8>>,
+    store: Store,
+    plan: slip_model::Plan,
+    plan_id: Digest,
+    sel_indices: Vec<usize>,
+    selected: Vec<Observer>,
+    start: Instant,
+}
+
 /// Entry point for hidden harness-only `slip migrate run`.
-#[allow(clippy::too_many_lines)]
 pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> {
     let coordinator_start = Instant::now();
     // Defense-in-depth gate check (also enforced in `lib.rs::run` before arg parsing).
@@ -344,7 +360,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
     };
 
-    let ownership = commands::ownership(&a.owned, &a.readonly, &a.rebuilt)?
+    let mut ownership = commands::ownership(&a.owned, &a.readonly, &a.rebuilt)?
         .ok_or_else(|| Failure::Usage("`migrate run` needs `--owned`".to_owned()))?;
     let mut unobserved: Vec<Vec<u8>> = a
         .unobserved
@@ -373,13 +389,69 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     let sel_indices = selected_indices(&plan, &a.run, err);
     let selected: Vec<Observer> = sel_indices.iter().map(|&i| plan.observers[i].clone()).collect();
+    let prep = Prep {
+        rule,
+        policy,
+        unobserved,
+        store,
+        plan,
+        plan_id,
+        sel_indices,
+        selected,
+        start: coordinator_start,
+    };
+
+    let mut driver = judge::Driver::new(a.site_ladders);
+    loop {
+        let code = plan_and_publish(a, &prep, &ownership, &mut driver, out, err);
+        if let Some(held) = driver.readers.take_next() {
+            // One more reader is held each time.
+            code?;
+            ownership = held;
+            driver = driver.again(a.site_ladders);
+            continue;
+        }
+        if driver.readers.is_empty() {
+            return code;
+        }
+        driver.readers.report(err);
+        return Ok(match code? {
+            status::OK | status::FINDINGS => status::INCOMPLETE,
+            other => other,
+        });
+    }
+}
+
+/// The run with one set of read-only files, from its survey to its summary.
+/// It ends early, having written no result, once `driver.readers` has the
+/// files to plan again with.
+#[allow(clippy::too_many_lines)]
+fn plan_and_publish(
+    a: &MigrateRunArgs,
+    prep: &Prep,
+    ownership: &Ownership,
+    judge_driver: &mut judge::Driver,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<u8> {
+    let Prep { rule, policy, unobserved, store, plan, plan_id, sel_indices, selected, start } =
+        prep;
+    let (plan_id, coordinator_start) = (*plan_id, *start);
+    // The readers that this plan asks, and those it holds.
+    let (live, held): (Vec<_>, Vec<_>) = sel_indices
+        .iter()
+        .copied()
+        .partition(|&i| !judge_driver.readers.is_held(&plan.observers[i].id));
+    let observers =
+        |of: &[usize]| of.iter().map(|&i| plan.observers[i].clone()).collect::<Vec<Observer>>();
+    let (live_readers, held_readers) = (observers(&live), observers(&held));
 
     let files_bytes = ownership.to_bytes();
     let files_id =
         store.publish_blob(&files_bytes).map_err(|e| commands::store_failure(store.root(), &e))?;
 
     let tool = commands::tool();
-    remove_survey_meta(&store, &plan_id)?;
+    remove_survey_meta(store, &plan_id)?;
     let key = Key {
         plan: plan_id,
         rule: rule.clone(),
@@ -391,8 +463,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     // ----- Phase 1: round-0 survey -------------------------------------------
     let survey_start = Instant::now();
-    let (expected, mut survey_peaks) = round0_shards(&store, &key, &selected, &a.run, err)?;
-    let strict_surveys = KeyedShards::new(&store, plan_id, &plan, &sel_indices, expected);
+    let (expected, mut survey_peaks, silent) = round0_shards(store, &key, selected, &a.run, err)?;
+    let survey_lost = !silent.is_empty();
+    judge_driver.readers.note(Stage::Survey, 0, silent);
+    let strict_surveys = KeyedShards::new(store, plan_id, plan, sel_indices, expected);
 
     // Initialise per-observer tracking from round-0 shards.
     let mut ladder_survey = blame::Survey::default();
@@ -419,7 +493,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         {
             track.round0_status = shard.outcome.status;
             if a.site_ladders && shard.outcome.status == Status::Ok {
-                ladder_survey.observe(&store, &shard)?;
+                ladder_survey.observe(store, &shard)?;
             }
             track.pending_sites = pending::Survey::from_shard(&shard);
             if let Some(rows) = definitions.as_mut()
@@ -462,8 +536,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // defining file under an owned tree would still go out of sync with moved
     // headers. Unread owned headers are counted and listed in `summary.json`
     // without refusing yet.
-    let closure = check_owned_closure(&ownership, &unobserved, store.root(), &plan, &tracks)?;
-    if !closure.gaps.is_empty() {
+    let closure = check_owned_closure(ownership, unobserved, store.root(), plan, &tracks)?;
+    // A lost reader may read what looks unread. The fold refuses the run.
+    if !closure.gaps.is_empty() && !survey_lost {
         let shown = closure.gaps.len().min(50);
         let _ = writeln!(
             err,
@@ -481,19 +556,20 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     let round0_statuses: Vec<(&[u8], Status)> =
         tracks.iter().map(|track| (track.main_path.as_slice(), track.round0_status)).collect();
-    let (excluded, peaks) = placement::excluded::survey(
-        &store,
+    let (excluded, peaks, silent) = placement::excluded::survey(
+        store,
         &key,
-        &plan,
-        &ownership,
+        plan,
+        ownership,
         definitions.as_ref(),
         &a.run,
         err,
     )?;
+    judge_driver.readers.note(Stage::ExcludedSurvey, placement::excluded::ROUND, silent);
     survey_peaks.max = survey_peaks.max.max(peaks.max);
     survey_peaks.sum = survey_peaks.sum.max(peaks.sum);
     let population =
-        placement::evaluate_population(&plan, selected.len(), &round0_statuses, |row| {
+        placement::evaluate_population(plan, selected.len(), &round0_statuses, |row| {
             excluded.get(&placement::excluded::origin(row)).cloned().unwrap_or_default()
         });
     let mut placement_report = placement::Report::new(a.placement_assumptions, population);
@@ -507,31 +583,37 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         fs::create_dir(&sites).map_err(|e| Failure::Input(format!("{}: {e}", sites.display())))?;
         let result = (|| {
             let mut survey = |round, sites: &Path, readers: &[Observer]| {
-                let (shards, peaks) =
-                    run_survey_map(&store, &key, readers, round, Some(sites), &a.run, err)?;
+                let (shards, peaks, lost) =
+                    run_survey_map(store, &key, readers, round, Some(sites), &a.run, err)?;
+                let answered = lost.is_empty();
+                judge_driver.readers.note(Stage::PlacementSurvey, round, lost);
                 survey_peaks.max = survey_peaks.max.max(peaks.max);
                 survey_peaks.sum = survey_peaks.sum.max(peaks.sum);
-                Ok::<_, Failure>(shards)
+                Ok::<_, Failure>((shards, answered))
             };
             fact_placement =
-                placement_report.prepare(0, &sites, &selected, |round, dir, readers| {
+                placement_report.prepare(0, &sites, selected, |round, dir, readers| {
                     survey(round, dir, readers).map(drop)
                 })?;
             if fact_placement.uses_assumptions() {
                 // Preliminary passes use the reserved discovery lane.
                 survey_round = 1 << 61;
-                let expected = survey(survey_round, &sites, &selected)?;
-                placement_report.validate_plan(&sites, &selected, &fact_placement)?;
-                write_store_file_streamed(&store, "placement-hazards.0", |out| {
-                    placement_report.write_plan_hazards(&sites, &selected, out)
-                })?;
-                if expected.iter().any(Option::is_none) {
+                let (expected, answered) = survey(survey_round, &sites, selected)?;
+                // This is a survey as much as the first one. If a reader is
+                // lost here the fold refuses the run.
+                if answered {
+                    placement_report.validate_plan(&sites, selected, &[], &fact_placement)?;
+                    write_store_file_streamed(store, "placement-hazards.0", |out| {
+                        placement_report.write_plan_hazards(&sites, selected, out)
+                    })?;
+                }
+                if answered && expected.iter().any(Option::is_none) {
                     return Err(Failure::Input(
                         "migrate run: a qualified survey shard is missing".to_owned(),
                     ));
                 }
                 qualified_surveys = Some(
-                    KeyedShards::new(&store, plan_id, &plan, &sel_indices, expected)
+                    KeyedShards::new(store, plan_id, plan, sel_indices, expected)
                         .with_round(survey_round),
                 );
             }
@@ -604,15 +686,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut sweep_created = BTreeSet::new();
     let mut aliases = BTreeSet::new();
     let mut sweep_trace = sweep::Trace::default();
-    let mut judge_driver = judge::Driver::new(a.site_ladders);
 
-    let blob_store = StoreFactBlobs(&store);
+    let blob_store = StoreFactBlobs(store);
     let mut bank: Option<passes::Bank> = None;
     let mut pass_log = passes::Log::default();
     let mut saved_tracks = None;
     let mut frames: Vec<passes::Frame> = Vec::new();
     let mut final_declared = None;
-    let part_loader = StoreBasisParts(&store);
+    let part_loader = StoreBasisParts(store);
 
     // WP-361: a round that grows the fallback set takes no pins and does not
     // count toward `max_rounds`. Each such round adds at least one of the plan's
@@ -633,11 +714,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     } {
         round += 1;
         let round_start = if a.site_ladders { plan_start } else { Instant::now() };
-        let file_source =
-            passes::Base { rule: &rule, bank: bank.as_ref(), pass: round - sweep_replans };
+        let file_source = passes::Base { rule, bank: bank.as_ref(), pass: round - sweep_replans };
         let surveys = if let Some(b) = &bank {
             survey_round = 0;
-            Some(b.observations(&store, &plan, &sel_indices, &mut ladder_survey)?)
+            let original = (&strict_surveys, &judge_driver.readers);
+            Some(b.observations(store, plan, sel_indices, &mut ladder_survey, original)?)
         } else {
             None
         };
@@ -737,6 +818,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     judge: (a.judge_rounds > 0).then(judge::Counts::default),
                     publication: None,
                     not_accepted: None,
+                    readers_lost: None,
                     fold_error: Some(reason.clone()),
                     fold_error_detail: Some(e.to_string()),
                     blocked_by_fold: tracks.len() as u64,
@@ -755,6 +837,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
         };
 
+        if bank.is_none() && a.judged_control {
+            judge_driver.readers.planned(&fold_out);
+        }
+
         // Publish basis parts and basis root.
         for (id, bytes) in &fold_out.parts_bytes {
             if !store.blob_path(id).is_file() {
@@ -768,14 +854,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let basis_id = store
             .publish_blob(&basis_bytes)
             .map_err(|e| commands::store_failure(store.root(), &e))?;
-        write_store_file_atomic(&store, &format!("basis.{round}"), &basis_bytes)?;
+        write_store_file_atomic(store, &format!("basis.{round}"), &basis_bytes)?;
         write_store_file_atomic(
-            &store,
+            store,
             &format!("stay-explain.{round}"),
             stay_explain_text(&fold_out).as_bytes(),
         )?;
         write_store_file_atomic(
-            &store,
+            store,
             &format!("frozen-explain.{round}"),
             fold_out.frozen_explain.to_text().as_bytes(),
         )?;
@@ -791,11 +877,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let census = requal_chains::enabled();
         let mut map = |round, dir: &Path, (judge, census), readers: &[Observer]| {
             run_plan_map(
-                &store,
+                store,
                 &plan_id,
                 readers,
                 round,
-                &rule,
+                rule,
                 files_id,
                 basis_id,
                 transform_id,
@@ -806,25 +892,53 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 err,
             )
         };
+        let lost_before = judge_driver.readers.len();
         let planned = (|| {
             let allowed =
-                placement_report.prepare(round, &sites_dir, &selected, |probe, dir, readers| {
-                    map(probe, dir, (false, false), readers).map(drop)
+                placement_report.prepare(round, &sites_dir, selected, |probe, dir, readers| {
+                    let lost = unanswered(&map(probe, dir, (false, false), readers)?, readers);
+                    judge_driver.readers.note(Stage::PlacementSurvey, probe, lost);
+                    Ok(())
                 })?;
             if placement_report.enabled() {
                 fact_placement.write_for_map(&sites_dir)?;
             }
-            let summary = map(round, &sites_dir, (a.judge_rounds > 0, census), &selected)?;
-            placement_report.validate_plan(&sites_dir, &selected, &allowed)?;
+            let summary = map(round, &sites_dir, (a.judge_rounds > 0, census), &live_readers)?;
+            let lost = unanswered(&summary, &live_readers);
+            let answered = lost.is_empty();
+            judge_driver.readers.note(Stage::PlanMap, round, lost);
+            if !answered
+                && (bank.is_some()
+                    || a.judged_control
+                        && judge_driver.readers.hold(
+                            lost_before,
+                            ownership,
+                            &strict_surveys,
+                            &fold_out,
+                        )?)
+            {
+                return Ok(None);
+            }
+            placement_report.validate_plan(&sites_dir, &live_readers, &held_readers, &allowed)?;
             if placement_report.enabled() {
-                write_store_file_streamed(&store, &format!("placement-hazards.{round}"), |out| {
-                    placement_report.write_plan_hazards(&sites_dir, &selected, out)
+                write_store_file_streamed(store, &format!("placement-hazards.{round}"), |out| {
+                    placement_report.write_plan_hazards(&sites_dir, selected, out)
                 })?;
             }
-            Ok(summary)
+            Ok(Some(summary))
         })();
         let map_summary = match planned {
-            Ok(s) => s,
+            Ok(Some(s)) => s,
+            Ok(None) => {
+                let _ = fs::remove_dir_all(&sites_dir);
+                if let Some(bank) = &bank {
+                    // The image of the earlier passes stands without this one.
+                    pass_log.abandon_fold(lost_readers::REASON, elapsed_ns(round_start), bank.id);
+                    (tracks, frozen) = saved_tracks.take().expect("banked tracks");
+                    break;
+                }
+                return Ok(status::OK);
+            }
             Err(e) => {
                 let _ = fs::remove_dir_all(&sites_dir);
                 return Err(e);
@@ -856,6 +970,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         for (obs, track) in selected.iter().zip(tracks.iter_mut()) {
             track.proposed_edits_last_round = false;
+            if judge_driver.readers.is_held(&obs.id) {
+                track.refuse(lost_readers::REASON.to_owned());
+                continue;
+            }
             let shard_bytes = store
                 .read_shard(&plan_id, Phase::Map, round, &obs.id)
                 .map_err(|e| commands::store_failure(store.root(), &e))?;
@@ -1004,11 +1122,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         let failed: BTreeSet<_> = tracks
             .iter()
-            .filter(|track| track.final_map_failure().is_some())
+            .filter(|t| {
+                t.final_map_failure().is_some() || judge_driver.readers.is_held(&t.observer)
+            })
             .map(|track| track.observer)
             .collect();
         let newly_failed = failed.iter().any(|id| !frozen.contains_key(id));
-        let round_shards = StoreShards::new(&store, plan_id, &plan, round, &sel_indices);
+        let round_shards = StoreShards::new(store, plan_id, plan, round, sel_indices);
         match verify_basis_with_surveys(
             &fold_out.basis,
             &part_loader,
@@ -1053,22 +1173,23 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             projection.lookup_points(table);
             projection.resume(std::mem::take(&mut sweep_trace));
             let (id, first, _) = sweep::project(
-                &store,
+                store,
                 plan_id,
-                &plan,
+                plan,
                 round,
-                &sel_indices,
+                &live,
                 (transform_id, &transform),
                 threads,
                 &projection.ladders,
             )?;
             let basis = judge::Basis {
                 pass: (a.passes > 1).then_some(&file_source),
-                store: &store,
-                plan: &plan,
+                store,
+                plan,
                 plan_id,
-                selected: &selected,
-                selection: &sel_indices,
+                selected: &live_readers,
+                selection: &live,
+                held: held.len(),
                 withheld: &withheld,
                 rollback: &rollback,
                 request: (transform_id, &transform),
@@ -1086,13 +1207,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 id,
                 &mut offers,
                 &fold_out,
-                repairs::Context { table, rule: &rule },
+                repairs::Context { table, rule },
                 |extra, created| {
                     build_declared_with_repairs(
-                        &rule,
-                        &ownership,
+                        rule,
+                        ownership,
                         &fold_out,
-                        &store,
+                        store,
                         // Placement surveys supply fold facts, not cover records.
                         // Cover the input to this pass, original or banked.
                         surveys.as_ref().unwrap_or(&strict_surveys),
@@ -1100,7 +1221,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         created,
                     )
                 },
-                &mut judge_driver,
+                judge_driver,
                 basis_id,
                 err,
             )? {
@@ -1122,6 +1243,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     continue;
                 }
             };
+            // The image of an earlier pass stands without this one. A first
+            // image needs a plan that leaves alone what the reader reads.
+            if bank.is_none()
+                && a.judged_control
+                && judge_driver.readers.hold(lost_before, ownership, &strict_surveys, &fold_out)?
+            {
+                return Ok(status::OK);
+            }
             let mut advance = false;
             if a.passes > 1 {
                 let mut state = "abandoned";
@@ -1184,10 +1313,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                                 cumulative.stay_set.kept.push(*units.first().unwrap());
                             }
                             let declared = build_declared_with_repairs(
-                                &rule,
-                                &ownership,
+                                rule,
+                                ownership,
                                 &cumulative,
-                                &store,
+                                store,
                                 &strict_surveys,
                                 &stays.difference(&units).map(|&k| first(k)).collect(),
                                 &creations.keys(),
@@ -1220,7 +1349,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                             accepted = false;
                             state = "no_advance";
                         } else if let Some(built) =
-                            passes::combined(&store, &flat, prior, image, &creations)?
+                            passes::combined(store, &flat, prior, image, &creations)?
                         {
                             published = built;
                             *judged = store
@@ -1240,7 +1369,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     }
                     if accepted {
                         next_bank = Some(passes::Bank::publish(
-                            &store,
+                            store,
                             round - sweep_replans,
                             bank.as_ref(),
                             flat,
@@ -1366,13 +1495,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 final_edit_set = Some((winner.set_id, winner.set));
             }
             write_store_file_atomic(
-                &store,
+                store,
                 &format!("pins-explain.{round}"),
                 result.explain.as_bytes(),
             )?;
             rounds.push(rs);
             write_store_file_atomic(
-                &store,
+                store,
                 &format!("stay-explain.{round}"),
                 stay_explain_text(&reported).as_bytes(),
             )?;
@@ -1383,7 +1512,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 explanation.movers = reported.mover_units.len() as u64;
                 explanation.stayers = reported.stayer_units.len() as u64;
                 write_store_file_atomic(
-                    &store,
+                    store,
                     &format!("frozen-explain.{round}"),
                     explanation.to_text().as_bytes(),
                 )?;
@@ -1421,11 +1550,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             break;
         }
         let (mut edit_set_id, mut edit_set, _) = reduce_round_with_residue(
-            &store,
+            store,
             plan_id,
-            &plan,
+            plan,
             round,
-            &sel_indices,
+            sel_indices,
             (transform_id, &transform),
             threads,
             None,
@@ -1447,11 +1576,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let observed = selected.iter().map(|o| o.id).collect();
             let basis = judge::Basis {
                 pass: None,
-                store: &store,
-                plan: &plan,
+                store,
+                plan,
                 plan_id,
-                selected: &selected,
-                selection: &sel_indices,
+                selected: &live_readers,
+                selection: &live,
+                held: held.len(),
                 withheld: &withheld,
                 rollback: &rollback,
                 request: (transform_id, &transform),
@@ -1468,8 +1598,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &offers,
                 &observed,
                 &proposals.dropped,
-                || build_declared(&rule, &ownership, &fold_out, &store, &strict_surveys),
-                &mut judge_driver,
+                || build_declared(rule, ownership, &fold_out, store, &strict_surveys),
+                judge_driver,
                 err,
             )?;
             judge_counts = metrics;
@@ -1561,9 +1691,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             by_class.split(&pins.adopted)
         };
         let mut pins_explain = pins_explain_text(&edit_set, &by_class);
-        write_store_file_atomic(&store, &format!("pins-explain.{round}"), pins_explain.as_bytes())?;
+        write_store_file_atomic(store, &format!("pins-explain.{round}"), pins_explain.as_bytes())?;
         if let Some(chains) = &chains {
-            write_store_file_streamed(&store, &format!("requal-chains.{round}"), |out| {
+            write_store_file_streamed(store, &format!("requal-chains.{round}"), |out| {
                 chains
                     .write(&edit_set, out)
                     .map_err(|e| Failure::Input(format!("requal-chains.{round}: {e}")))
@@ -1596,7 +1726,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         // A held reader must also see no surviving write through a shared file.
         let mut bounds = rollback::Bounds::new((pair_blocked, stringized_blocked), deferred);
         if matches!(step, Step::Stop("pin_none" | "stuck")) {
-            bounds.collect(&edit_set, &selected, &round_shards.withholding(Some(&withheld)))?;
+            bounds.collect(&edit_set, selected, &round_shards.withholding(Some(&withheld)))?;
         }
         let retry = rollback.retry(
             &edit_set,
@@ -1614,11 +1744,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             {
                 let readers = residue_readers(&edit_set, &tracks);
                 let (id, candidate, _) = reduce_round_with_residue(
-                    &store,
+                    store,
                     plan_id,
-                    &plan,
+                    plan,
                     round,
-                    &sel_indices,
+                    sel_indices,
                     (transform_id, &transform),
                     threads,
                     Some(&ResidueOptions {
@@ -1703,11 +1833,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             passes::driver::lose_from(&mut edit_set_id, &mut edit_set);
             let basis = judge::Basis {
                 pass: None,
-                store: &store,
-                plan: &plan,
+                store,
+                plan,
                 plan_id,
-                selected: &selected,
-                selection: &sel_indices,
+                selected: &live_readers,
+                selection: &live,
+                held: held.len(),
                 withheld: &withheld,
                 rollback: &rollback,
                 request: (transform_id, &transform),
@@ -1724,8 +1855,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 edit_set_id,
                 &edit_set,
                 original,
-                || build_declared(&rule, &ownership, &fold_out, &store, &strict_surveys),
-                &mut judge_driver,
+                || build_declared(rule, ownership, &fold_out, store, &strict_surveys),
+                judge_driver,
                 err,
             )?;
             checked.verdict.attribute(&fold_out, &checked.image.1, &edit_set);
@@ -1867,7 +1998,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if !adopted_now.is_empty() {
             pins_explain.push_str(&adopted_lines(&edit_set, &by_class, &adopted_now));
             write_store_file_atomic(
-                &store,
+                store,
                 &format!("pins-explain.{round}"),
                 pins_explain.as_bytes(),
             )?;
@@ -1940,6 +2071,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             judge: (a.judge_rounds > 0).then_some(judge_counts),
             publication: gate,
             not_accepted: None,
+            readers_lost: None,
             fold_error: None,
             fold_error_detail: None,
             blocked_by_fold: 0,
@@ -1982,18 +2114,19 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     if frames.len() > 1 {
         #[cfg(test)]
-        passes::driver::lose_banked(&store, bank.as_mut().expect("accepted bank"))?;
+        passes::driver::lose_banked(store, bank.as_mut().expect("accepted bank"))?;
         let current = bank.as_ref().expect("accepted bank");
         let frame = frames.last().expect("last pass");
         let moved = passes::image_movers(final_fold.as_ref().expect("banked fold"), &frames);
         let basis = judge::Basis {
             pass: None,
             rollback: &rollback,
-            store: &store,
-            plan: &plan,
+            store,
+            plan,
             plan_id,
-            selected: &selected,
-            selection: &sel_indices,
+            selected: &live_readers,
+            selection: &live,
+            held: held.len(),
             withheld: &BTreeSet::new(),
             request: (transform_id, &transform),
             round: frames.len() as u64,
@@ -2005,30 +2138,43 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             retained: &RetainedSpellings::default(),
             heads: &HeadObligations::default(),
         };
+        let lost_before = judge_driver.readers.len();
         let mut checked =
-            passes::gate(&basis, &current.overlay, &frame.declared, &mut judge_driver, err)?;
+            passes::gate(&basis, &current.overlay, &frame.declared, judge_driver, err)?;
         #[cfg(test)]
         passes::driver::challenge(
             &basis,
             &mut frames,
             current,
             &mut checked,
-            &rule,
+            rule,
             &strict_surveys,
-            &mut judge_driver,
+            judge_driver,
         )?;
         pass_log.sweeps += 1;
+        // The final image is the only one that this gate compares, so there
+        // is no other to fall back on.
+        let plan_again = |readers: &mut lost_readers::Readers, fold: &Option<FoldOutput>| {
+            let fold = fold.as_ref().expect("banked fold");
+            Ok(a.judged_control && readers.hold(lost_before, ownership, &strict_surveys, fold)?)
+        };
+        if plan_again(&mut judge_driver.readers, &final_fold)? {
+            return Ok(status::OK);
+        }
         if !checked.clean {
             let repaired = passes::replay(
                 &basis,
                 &mut frames,
                 &mut pass_log,
-                &mut judge_driver,
+                judge_driver,
                 &mut checked,
-                &rule,
+                rule,
                 &strict_surveys,
                 err,
             )?;
+            if plan_again(&mut judge_driver.readers, &final_fold)? {
+                return Ok(status::OK);
+            }
             if let Some(repaired) = repaired {
                 if repaired.set.state != SetState::Accepted {
                     "base_verified".clone_into(&mut final_stop_reason);
@@ -2154,10 +2300,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         return Ok((path, decl));
                     }
                     build_declared_with_repairs(
-                        &rule,
-                        &ownership,
+                        rule,
+                        ownership,
                         fold,
-                        &store,
+                        store,
                         &strict_surveys,
                         &sweep_pins,
                         &sweep_created,
@@ -2168,7 +2314,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let (ov_id, built, counts) = if let Some(judged) = final_judged {
                 judged
             } else {
-                let blobs = StoreBlobs(&store);
+                let blobs = StoreBlobs(store);
                 let kept = kept_spellings(edit_set, final_retained)?;
                 let heads = head_obligations(edit_set, &final_heads)?;
                 let (built, counts) = slip_apply::build_counted(
@@ -2191,7 +2337,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 && edit_set.state == SetState::Accepted
                 && edit_set.flat.is_none()
             {
-                verify_corpus_flatten_i4(&store, edit_set, &built)?;
+                verify_corpus_flatten_i4(store, edit_set, &built)?;
             }
             let mut vfs_entries: Vec<(Vec<u8>, PathBuf)> = Vec::new();
             for f in &built.files {
@@ -2214,7 +2360,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 || {
                     if let Some(patch_path) = &a.patch
                         && let Some(refused) =
-                            write_patch(&store, &built, patch_path, a.relative_to.as_deref())
+                            write_patch(store, &built, patch_path, a.relative_to.as_deref())
                                 .map_err(crate::transform::failure)?
                     {
                         let (name, _) = crate::transform::apply::refused_name(&refused);
@@ -2248,6 +2394,18 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
     }
 
+    if let Some(fold) = &mut final_fold
+        && judge_driver.readers.account(fold)
+        && let Some(last) = rounds.last_mut()
+    {
+        last.stayers = fold.stayer_units.len() as u64;
+    }
+    if !judge_driver.readers.is_empty()
+        && let Some(last) = rounds.last_mut()
+    {
+        last.readers_lost = Some(judge_driver.readers.json());
+    }
+
     // The files above stand as they were decided. What the run would say of
     // them rests on evidence that it does not have.
     let lost = &judge_driver.lost;
@@ -2267,7 +2425,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 final_fold.as_ref(),
                 initial_surveys,
                 &blob_store,
-                &rule,
+                rule,
             )
         });
     if let Some(last) = rounds.last_mut() {
@@ -2287,6 +2445,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         .iter()
         .filter(|t| {
             t.round0_status != Status::Ok
+                || judge_driver.readers.is_held(&t.observer)
                 || (t.final_map_failure().is_some() && !frozen.contains_key(&t.observer))
         })
         .count();
@@ -2309,7 +2468,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             plan.closed_world,
             &placement_report,
             &tool,
-            &rule,
+            rule,
             a.max_rounds,
             a.site_ladders,
             &final_stop_reason,
@@ -2347,6 +2506,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if !lost.is_empty() {
             lost.withhold(&mut doc, &tracks);
         }
+        if !judge_driver.readers.is_empty()
+            && let Value::Object(fields) = &mut doc
+        {
+            fields.push(("readers_lost".into(), judge_driver.readers.json()));
+        }
         let text = json::write_pretty(&doc)
             .map_err(|e| Failure::Input(format!("migrate run: summary json: {e}")))?;
         write_file_atomic(summary_path, text.as_bytes())?;
@@ -2371,6 +2535,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let census = stayer_census(fold, &pinned_by);
         census::report_defect(out, &census);
     }
+    share.push_str(&judge_driver.readers.line());
     let (ownership_issues, failed_spellings) =
         refutations(&rounds).fold((0u64, 0u64), |(o, s), (_, issue, _)| match issue.class() {
             "ownership" => (o + 1, s),
@@ -4004,6 +4169,9 @@ fn round_to_json(rs: &RoundSummary) -> Value {
     if let Some(gate) = &rs.publication {
         fields.push(("publication", publication_json(gate)));
     }
+    if let Some(readers) = &rs.readers_lost {
+        fields.push(("readers_lost", readers.clone()));
+    }
     if let Some(readers) = &rs.not_accepted {
         fields.push(("not_accepted", readers.json()));
     }
@@ -4359,8 +4527,10 @@ fn stayer_census(
         }
     }
     let (movers, stayers) = (fold.mover_units.len() as u64, fold.stayer_units.len() as u64);
-    let written =
-        fold.physical.as_ref().map(|table| table.census(&fold.mover_units, &fold.stayer_units));
+    let written = fold
+        .physical
+        .as_ref()
+        .and_then(|table| table.census(&fold.mover_units, &fold.stayer_units));
     StayerCensus { written, movers, stayers, by_rule, pinned }
 }
 

@@ -159,7 +159,7 @@ pub(crate) fn kpieces(edits: &Edits, pieces: &[Piece]) -> Vec<KPiece> {
 /// What base image (if any) a decoded shard observed (`spec/edits.md` §8.7.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ObservedImage {
-    /// No shard was present for this observer.
+    /// No shard was present for this observer, or its job failed.
     Absent,
     /// Decoded shard observed `T(0)` (`shard.base_image == None`).
     Base,
@@ -225,7 +225,13 @@ pub(crate) fn read<'a>(ctx: &Ctx<'a>, index: usize) -> Result<Read<'a>, String> 
     if shard.round != ctx.round {
         return Err(format!("the shard is of round {}, not {}", shard.round, ctx.round));
     }
-    let observed_base_image = ObservedImage::from_shard(shard.base_image);
+    // A job that failed read no image that it could tell of. Taking the
+    // absent id for T(0) would set it against every other reader of a pass.
+    let observed_base_image = if shard.outcome.status == Status::Failed {
+        ObservedImage::Absent
+    } else {
+        ObservedImage::from_shard(shard.base_image)
+    };
     if shard.outcome.status != Status::Ok {
         return Ok(Read::unparsed(observer, observed_base_image));
     }

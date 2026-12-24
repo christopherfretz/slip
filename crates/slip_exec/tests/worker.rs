@@ -136,7 +136,7 @@ fn s5_2_messages_hand_written_bytes() {
             hex(&["02", &rep("01", 32), &rep("02", 32), "03 ac 02"]),
         ),
         (
-            ToCoordinator::Failed { observer: d(3), message: "m".into() }.encode(),
+            ToCoordinator::Failed { observer: d(3), message: "m".into(), panicked: false }.encode(),
             hex(&["03", &rep("03", 32), "01 6d"]),
         ),
     ];
@@ -207,18 +207,31 @@ fn s5_2_messages_round_trip() {
             peak_rss: 0,
             verify: None,
         },
-        ToCoordinator::Failed { observer: d(3), message: "ünïcode\nline".into() },
-        ToCoordinator::Failed { observer: d(3), message: String::new() },
+        ToCoordinator::Failed {
+            observer: d(3), message: "ünïcode\nline".into(), panicked: false
+        },
+        ToCoordinator::Failed { observer: d(3), message: String::new(), panicked: false },
     ];
     for m in &to_coordinator {
         assert_eq!(&ToCoordinator::decode(&m.encode()).unwrap(), m);
     }
 }
 
+/// WP-758: a task that panicked is a tag of its own, by hand-written bytes.
+#[test]
+fn wp758_a_panicked_task_has_its_own_tag() {
+    let failed = |panicked| ToCoordinator::Failed { observer: d(3), message: "m".into(), panicked };
+    for (panicked, tag) in [(false, "03"), (true, "06")] {
+        let bytes = hex(&[tag, &rep("03", 32), "01 6d"]);
+        assert_eq!(failed(panicked).encode(), bytes);
+        assert_eq!(ToCoordinator::decode(&bytes).unwrap(), failed(panicked));
+    }
+}
+
 /// §5.2 "Protocol 6": the last four fields of `Job`, by hand-written bytes.
 #[test]
 fn s5_2_protocol_2_fields_hand_written_bytes() {
-    assert_eq!(PROTOCOL, 6);
+    assert_eq!(PROTOCOL, 7);
     let base = Job {
         store: b"/s".to_vec(),
         plan: d(0x44),
@@ -949,7 +962,11 @@ fn s5_2_fake_worker_fail_and_panic_answer_failed() {
         w.send(&ToWorker::Job(Box::new(j.clone())));
         assert_eq!(
             w.recv(),
-            Some(ToCoordinator::Failed { observer: j.observer.id, message: message.into() })
+            Some(ToCoordinator::Failed {
+                observer: j.observer.id,
+                message: message.into(),
+                panicked: behaviour == "panic",
+            })
         );
         if behaviour == "panic" {
             // A panic ends the worker even with jobs left.

@@ -636,19 +636,23 @@ fn read_evidence(
 }
 
 /// A second pass can refine evidence only for the same command and bytes.
+/// None if the command gave none, in this pass or in the one before.
 fn matched_evidence(
     dir: &Path,
     observer: &Observer,
     checked: &BTreeMap<Digest, Evidence>,
-) -> Result<Evidence, Failure> {
-    Evidence::read(dir, &observer.id)?
-        .filter(|proof| checked.get(&observer.id).is_some_and(|old| old.input == proof.input))
-        .ok_or_else(|| {
-            Failure::Input(format!(
-                "migrate run: missing or changed placement evidence for {} during rediscovery",
-                observer.id
-            ))
-        })
+) -> Result<Option<Evidence>, Failure> {
+    let (Some(proof), Some(old)) = (Evidence::read(dir, &observer.id)?, checked.get(&observer.id))
+    else {
+        return Ok(None);
+    };
+    if old.input != proof.input {
+        return Err(Failure::Input(format!(
+            "migrate run: changed placement evidence for {} during rediscovery",
+            observer.id
+        )));
+    }
+    Ok(Some(proof))
 }
 
 fn arm_json(arm: &Arm, observer: Option<Digest>) -> Value {
@@ -1029,7 +1033,11 @@ impl Report {
             create(&dir, &Pass::Rediscover(names.clone()))?;
             run(probe_round + 2, &dir, &retry)?;
             for observer in &retry {
-                let proof = matched_evidence(&dir, observer, &checked)?;
+                let Some(proof) = matched_evidence(&dir, observer, &checked)? else {
+                    // The provisional answer is no substitute.
+                    discovered.remove(&observer.id);
+                    continue;
+                };
                 for decision in proof.checks.values() {
                     extra.extend(decision.arms.difference(&arms).cloned());
                 }
@@ -1047,7 +1055,8 @@ impl Report {
             create(&dir, &Pass::Check(BTreeSet::new(), extra, extra_cuts))?;
             run(probe_round + 3, &dir, observers)?;
             for observer in observers {
-                let proof = matched_evidence(&dir, observer, &checked)?;
+                // Nothing closes over an arm or a cut that it did not check.
+                let Some(proof) = matched_evidence(&dir, observer, &checked)? else { continue };
                 if let Some(original) = checked.get_mut(&observer.id) {
                     original.inactive.extend(proof.inactive);
                     original.liveness.extend(proof.liveness);
@@ -1076,20 +1085,29 @@ impl Report {
         &mut self,
         sites: &Path,
         observers: &[Observer],
+        held: &[Observer],
         prepared: &Prepared,
     ) -> Result<(), Failure> {
         self.plan_hazards.clear();
         if prepared.names.is_empty() && prepared.closed.is_empty() {
             return Ok(());
         }
-        let checked = read_evidence(sites, observers)?;
+        let mut checked = read_evidence(sites, observers)?;
         let unchanged = observers.iter().all(|observer| {
             checked
                 .get(&observer.id)
                 .is_some_and(|proof| prepared.inputs.get(&observer.id) == Some(&proof.input))
         });
+        // A held reader has no plan. Its answer is the one to the check, which
+        // asked for these names and for some that did not close.
+        let mut answers = read_evidence(&sites.join("placement-check"), held)?;
+        for answer in answers.values_mut().filter(|e| e.names.is_superset(&prepared.names)) {
+            answer.names.clone_from(&prepared.names);
+        }
+        checked.extend(answers);
+        let all: Vec<_> = observers.iter().chain(held).cloned().collect();
         if !unchanged
-            || self.close_names(&checked, observers, &prepared.names) != prepared.names
+            || self.close_names(&checked, &all, &prepared.names) != prepared.names
             || closed_macro_waivers(&checked, &prepared.names) != prepared.macro_waivers
         {
             return Err(Failure::Input(

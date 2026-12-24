@@ -445,7 +445,7 @@ impl Report {
         if !observers.iter().any(|o| o.tier != Tier::NotAccepted) {
             reasons.push(RunReason::NoObserver);
         }
-        if self.selected != self.header.plan_observers {
+        if !self.covers_plan() {
             reasons.push(RunReason::Partial);
         }
         if self.stale_count != 0 {
