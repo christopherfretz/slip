@@ -302,7 +302,14 @@ fn suitable_compilers(scratch: &Path) -> Vec<(&'static str, Compiler, String)> {
     let mut seen = Vec::new();
     let mut found = Vec::new();
     for name in COMPILERS {
-        let Some(compiler) = Compiler::find(name) else { continue };
+        let Some(compiler) = Compiler::find(name) else {
+            if matches!(*name, "g++-13" | "g++-14" | "clang++-19") {
+                oracle::report_missing_compiler("s2_1_6_examples_under_another_compiler", name);
+            } else {
+                say(&format!("header.rs: {name} not on PATH; not used"));
+            }
+            continue;
+        };
         let real =
             std::fs::canonicalize(compiler.path()).unwrap_or_else(|_| compiler.path().to_owned());
         if seen.contains(&real) {

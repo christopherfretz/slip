@@ -210,8 +210,11 @@ fn wp585_result(src: &Path, text: &str) -> i32 {
     let (main, program) = (dir.join("m.cpp"), dir.join("program"));
     fs::write(&main, text).unwrap();
     let mut results = BTreeSet::new();
+    let gccs = built::gccs("wp218_split_lookup");
     for standard in ["-std=c++20", "-std=c++23"] {
-        for mut compiler in [oracle::oracle().link(), proc::program("g++")] {
+        for mut compiler in
+            std::iter::once(oracle::oracle().link()).chain(gccs.iter().map(built::with_linker))
+        {
             let output = compiler
                 .args([standard, "-w"])
                 .arg(format!("-I{}", src.display()))

@@ -1,6 +1,7 @@
 //! The name in the head of a class or enum definition gets no leading `::`.
 //! GCC rejects such a head and Clang accepts it, so each image is built and
 //! run with both.
+use super::built::{gccs, with_linker};
 use super::wp463_ladders::rows;
 use super::wp571_split::{LADDERS, Run, migrate_at};
 use super::*;
@@ -53,29 +54,33 @@ fn published(run: &Run) -> PathBuf {
     image
 }
 
-/// `main` returns 7 with GCC 13 where the host has it, and with `g++`. Or both
-/// reject the `::` of its head.
+/// `main` returns 7 with GCC 13 and GCC 14, or both reject the `::` of its
+/// head. Missing versions report a canonical skip line instead of skipping
+/// silently.
 fn built_by_gcc(run: &Run, standard: &str, main: &Path, builds: bool, tag: &str) {
-    let thirteen = oracle::find_subject(&["g++-13"]).map(|gcc| {
-        let mut gcc = gcc.command();
-        gcc.env("PATH", std::env::var_os("PATH").unwrap());
-        gcc
-    });
-    for mut gcc in thirteen.into_iter().chain([proc::program("g++")]) {
+    for compiler in gccs(tag) {
+        let mut gcc = with_linker(&compiler);
         let program = run.root.join("by-gcc");
         gcc.arg(format!("-std={standard}")).arg("-w").arg("-I").arg(run.root.join("src"));
         let out = gcc.arg(main).arg("-o").arg(&program).output().unwrap();
         let said = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.success(), builds, "{tag} {}: {said}", main.display());
+        assert_eq!(
+            out.status.success(),
+            builds,
+            "{tag} {} ({}): {said}",
+            main.display(),
+            compiler.path().display()
+        );
         if !builds {
             assert!(
                 said.contains("global qualification of class name is invalid"),
-                "{tag}: {said}"
+                "{tag} ({}): {said}",
+                compiler.path().display()
             );
             continue;
         }
         let code = proc::program(&program).status().unwrap().code();
-        assert_eq!(code, Some(7), "{tag} {}", main.display());
+        assert_eq!(code, Some(7), "{tag} {} ({})", main.display(), compiler.path().display());
     }
 }
 

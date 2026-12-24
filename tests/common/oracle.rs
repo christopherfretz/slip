@@ -168,3 +168,54 @@ pub fn find_subject_on(path: Option<&OsStr>, names: &[&str]) -> Option<Subject> 
     refuse_oracle_path(&program);
     Some(Subject(program))
 }
+
+/// Writes one uncaptured skip line naming the test and missing compiler in the
+/// canonical `<test>: skipped: missing compiler <compiler>` form counted by the
+/// gate's skip summary and enforced by `SLIP_CI_REQUIRE_NO_SKIPS`.
+#[allow(dead_code, reason = "only tests with optional compilers report skips")]
+pub fn report_missing_compiler(test: &str, compiler: &str) {
+    use std::io::Write as _;
+    let line = format!("{test}: skipped: missing compiler {compiler}\n");
+    let _ = std::io::stderr().write_all(line.as_bytes());
+}
+
+/// Finds an optional compiler subject by name, reporting a canonical skip line
+/// naming `test` and `compiler` when absent.
+#[allow(dead_code, reason = "only tests with optional compilers look up subjects")]
+pub fn find_optional_subject(test: &str, compiler: &str) -> Option<Subject> {
+    let found = find_subject(&[compiler]);
+    if found.is_none() {
+        report_missing_compiler(test, compiler);
+    }
+    found
+}
+
+/// Finds GCC of major version `major` (`g++-<major>` or `g++` whose
+/// `-dumpversion` starts with `<major>`), reporting a canonical skip line
+/// naming `test` and `g++-<major>` when absent.
+#[allow(dead_code, reason = "only tests with GCC halves look up GCC majors")]
+pub fn find_gcc_major(test: &str, major: u32) -> Option<Subject> {
+    let versioned = format!("g++-{major}");
+    let want = major.to_string();
+    let matches_major = |subject: &Subject| {
+        subject.command().arg("-dumpversion").output().ok().is_some_and(|out| {
+            out.status.success()
+                && String::from_utf8_lossy(&out.stdout).trim().split('.').next()
+                    == Some(want.as_str())
+        })
+    };
+    let found = find_subject(&[versioned.as_str()])
+        .filter(&matches_major)
+        .or_else(|| find_subject(&["g++"]).filter(&matches_major));
+    if found.is_none() {
+        report_missing_compiler(test, &versioned);
+    }
+    found
+}
+
+/// Finds every GCC version checked by value tests (`g++-13` and `g++-14`),
+/// reporting a canonical skip line for each absent version.
+#[allow(dead_code, reason = "only tests with GCC halves look up GCC versions")]
+pub fn find_gcc_versions(test: &str) -> Vec<Subject> {
+    [13, 14].into_iter().filter_map(|major| find_gcc_major(test, major)).collect()
+}

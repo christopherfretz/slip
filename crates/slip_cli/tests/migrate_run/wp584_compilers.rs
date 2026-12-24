@@ -11,7 +11,7 @@
 //! block's directive is redirected to a namespace that a dependency opens too,
 //! and verify rejects that (WP-602, `spec/verify.md` §8). So the twins on which
 //! the compilers agree are lost with them. WP-613 is to bring them back.
-use super::built::{gcc, with_linker};
+use super::built::{gcc_major, gccs, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::*;
@@ -73,10 +73,33 @@ pub(super) fn code_at(
     proc::program(root.join("prog")).status().unwrap().code()
 }
 
+const GCC13_AUTO_ARRAY_BOUND_ERR: &str = "'auto' parameter not permitted in this context";
+
+fn assert_build_fails_with(
+    standard: &str,
+    root: &Path,
+    mut compiler: Command,
+    main: &Path,
+    needle: &str,
+    at: &str,
+) {
+    compiler.arg(format!("-std={standard}")).arg("-w").arg("-I").arg(root.join("src"));
+    let out = compiler.arg(main).arg("-o").arg(root.join("prog")).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && stderr.contains(needle),
+        "{at}: expected build failure containing `{needle}`, status={:?}, stderr={stderr}",
+        out.status
+    );
+}
+
 /// The read-only `acme` has a function that is named `k` or not. With `k`
 /// the two compilers disagree on the moved program, else they agree.
+/// GCC 13 rejects the generic lambda in the array bound on both pre and post
+/// images; that rejection is asserted explicitly while GCC 14 checks values.
 fn limit(tag: &str, main: &str) {
-    let gcc = gcc("the two-compiler limit");
+    let gcc13 = gcc_major("the two-compiler limit", 13);
+    let gcc14 = gcc_major("the two-compiler limit", 14);
     for (i, (x, y, list)) in LISTS.iter().enumerate() {
         let main = &main.replace("LIST", list);
         let dep = |name: &str| {
@@ -85,8 +108,15 @@ fn limit(tag: &str, main: &str) {
                  namespace acme {{ constexpr int {name}(X, int) {{ return 9; }} }}\n"
             )
         };
-        disagree(&format!("{tag}-{i}-k"), main, &dep("k"), gcc.as_ref(), 50);
-        disagree(&format!("{tag}-{i}-other"), main, &dep("other"), gcc.as_ref(), 7);
+        disagree(&format!("{tag}-{i}-k"), main, &dep("k"), gcc13.as_ref(), gcc14.as_ref(), 50);
+        disagree(
+            &format!("{tag}-{i}-other"),
+            main,
+            &dep("other"),
+            gcc13.as_ref(),
+            gcc14.as_ref(),
+            7,
+        );
     }
 }
 
@@ -99,7 +129,14 @@ pub(super) fn published(root: &Path) -> PathBuf {
     image
 }
 
-fn disagree(tag: &str, main: &str, dep: &str, gcc: Option<&oracle::Subject>, by_gcc: i32) {
+fn disagree(
+    tag: &str,
+    main: &str,
+    dep: &str,
+    gcc13: Option<&oracle::Subject>,
+    gcc14: Option<&oracle::Subject>,
+    by_gcc: i32,
+) {
     for mode in [&[][..], &["--site-ladders"], &["--judged-control"]] {
         let at = format!("wp584-compilers-{tag}{}", mode.concat());
         let root = test_root(&at);
@@ -130,8 +167,23 @@ fn disagree(tag: &str, main: &str, dep: &str, gcc: Option<&oracle::Subject>, by_
         fs::write(&moved, main.replace("legacy", "acme")).unwrap();
         for (text, by_gcc) in [(root.join("src/m.cpp"), 7), (moved, by_gcc)] {
             assert_eq!(code(&root, oracle::oracle().link(), &text), Some(7), "{at}");
-            if let Some(gcc) = gcc {
-                assert_eq!(code(&root, with_linker(gcc), &text), Some(by_gcc), "{at}");
+            if let Some(gcc) = gcc13 {
+                assert_build_fails_with(
+                    STANDARD,
+                    &root,
+                    with_linker(gcc),
+                    &text,
+                    GCC13_AUTO_ARRAY_BOUND_ERR,
+                    &format!("{at} (g++-13)"),
+                );
+            }
+            if let Some(gcc) = gcc14 {
+                assert_eq!(
+                    code(&root, with_linker(gcc), &text),
+                    Some(by_gcc),
+                    "{at} ({})",
+                    gcc.path().display()
+                );
             }
         }
     }
@@ -168,7 +220,8 @@ int main() { return legacy::g(); }
 /// twin through, look here at what happens to the program.
 #[test]
 fn wp584_limit_two_compilers_that_disagree_in_the_moving_namespace() {
-    let gcc = gcc("the two-compiler limit in the moving namespace");
+    let gcc13 = gcc_major("the two-compiler limit in the moving namespace", 13);
+    let gcc14 = gcc_major("the two-compiler limit in the moving namespace", 14);
     for (name, by_gcc) in [("k", 50), ("other", 7)] {
         let dep = format!(
             "struct X {{ explicit constexpr X() {{}} }};\nstruct Y {{ }};\n\
@@ -222,9 +275,24 @@ fn wp584_limit_two_compilers_that_disagree_in_the_moving_namespace() {
             for (text, by_gcc) in [(root.join("src/m.cpp"), 7), (published(&root), by_gcc)] {
                 let clang = oracle::oracle().link();
                 assert_eq!(code_at(standard, &root, clang, &text), Some(7), "{at}");
-                if let Some(gcc) = &gcc {
-                    let gcc = with_linker(gcc);
-                    assert_eq!(code_at(standard, &root, gcc, &text), Some(by_gcc), "{at}");
+                if let Some(gcc) = &gcc13 {
+                    assert_build_fails_with(
+                        standard,
+                        &root,
+                        with_linker(gcc),
+                        &text,
+                        GCC13_AUTO_ARRAY_BOUND_ERR,
+                        &format!("{at} (g++-13)"),
+                    );
+                }
+                if let Some(gcc) = &gcc14 {
+                    let cmd = with_linker(gcc);
+                    assert_eq!(
+                        code_at(standard, &root, cmd, &text),
+                        Some(by_gcc),
+                        "{at} ({})",
+                        gcc.path().display()
+                    );
                 }
             }
         }
@@ -256,8 +324,8 @@ int main() { return pick<legacy::N>(0); }
     let programs = [root.join("src/m.cpp"), published(&root)];
     let clang = programs.each_ref().map(|main| code(&root, oracle::oracle().link(), main));
     assert_eq!(clang, [Some(1), Some(1)]);
-    if let Some(gcc) = gcc("a split function with C linkage") {
-        let gcc = programs.each_ref().map(|main| code(&root, with_linker(&gcc), main));
-        assert_eq!(gcc, [Some(1), Some(2)]);
+    for gcc in gccs("a split function with C linkage") {
+        let values = programs.each_ref().map(|main| code(&root, with_linker(&gcc), main));
+        assert_eq!(values, [Some(1), Some(2)], "{}", gcc.path().display());
     }
 }

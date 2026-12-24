@@ -1,7 +1,7 @@
 //! Changed strings in dependent calls, with the judged engine and in the
 //! other modes: the wrong twins, and right images that the engine still
 //! rejects (`spec/verify.md` §4.4).
-use super::built::{gcc, with_linker};
+use super::built::{gccs, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp571_split::LADDERS;
 use super::wp584_compilers::published;
@@ -108,7 +108,7 @@ fn prints(root: &Path, mut compiler: Command, main: &Path, standard: &str) -> St
 /// the program prints 21049, a STATED LIMIT of that mode.
 #[test]
 fn wp526_engine_refuses_a_string_that_a_constant_counts() {
-    let gcc = gcc("a string that a constant counts");
+    let gccs = gccs("a string that a constant counts");
     for standard in ["c++17", "c++20", "c++23"] {
         for (mode, stop) in
             [(JUDGED, "rejected"), (LADDERS, "reader_not_accepted"), (&[], "refusal_free")]
@@ -125,9 +125,14 @@ fn wp526_engine_refuses_a_string_that_a_constant_counts() {
                 {
                     let clang = oracle::oracle().link();
                     assert_eq!(prints(&root, clang, &main, standard), printed, "{tag}");
-                    if let Some(gcc) = &gcc {
-                        let gcc = with_linker(gcc);
-                        assert_eq!(prints(&root, gcc, &main, standard), printed, "{tag}");
+                    for gcc in &gccs {
+                        let cmd = with_linker(gcc);
+                        assert_eq!(
+                            prints(&root, cmd, &main, standard),
+                            printed,
+                            "{tag} ({})",
+                            gcc.path().display()
+                        );
                     }
                 }
             }

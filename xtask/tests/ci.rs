@@ -1598,6 +1598,63 @@ fn wp240_require_no_skips_cli_and_env() {
     assert!(pass_env_out.contains("ci: ok\n"), "{pass_env_out}");
 }
 
+/// Optional-compiler skip lines (`<test>: skipped: missing compiler <name>`)
+/// are counted in `skips:` and allowed locally when `SLIP_CI_REQUIRE_NO_SKIPS`
+/// is unset, while the hosted gate's switch fails on missing `g++-13`,
+/// `g++-14`, or `clang++-19` and still permits optional compilers like
+/// `clang++-22`.
+#[test]
+fn missing_compiler_skips_are_counted_locally_and_fail_in_hosted_gate() {
+    let hosted_rule = "no volume that folds here; missing compiler g++-13; missing compiler g++-14; missing compiler clang++-19";
+    let body = "echo 'tag_heads: skipped: missing compiler g++-13' >&2\n\
+                echo 'header_check: skipped: missing compiler clang++-22' >&2\n";
+    let env = FakeEnv::new("missing-compiler-skips", &[("alpha", body)]);
+
+    // Local run (no SLIP_CI_REQUIRE_NO_SKIPS): passes and counts both skips.
+    let local = env
+        .xtask_cmd(&["--step", "test"], "")
+        .env_remove(ci::REQUIRE_NO_SKIPS_ENV)
+        .output()
+        .unwrap();
+    let local_out = String::from_utf8(local.stdout).unwrap();
+    assert_eq!(local.status.code(), Some(0), "{local_out}");
+    assert!(local_out.contains("skips: 2 total\n"), "{local_out}");
+    assert!(local_out.contains("1x missing compiler g++-13\n"), "{local_out}");
+    assert!(local_out.contains("1x missing compiler clang++-22\n"), "{local_out}");
+    assert!(local_out.contains("ci: ok\n"), "{local_out}");
+
+    // Hosted gate rule: missing g++-13 fails the gate.
+    let hosted_fail = env
+        .xtask_cmd(&["--step", "test"], "")
+        .env(ci::REQUIRE_NO_SKIPS_ENV, hosted_rule)
+        .output()
+        .unwrap();
+    let hosted_fail_out = String::from_utf8(hosted_fail.stdout).unwrap();
+    assert_eq!(hosted_fail.status.code(), Some(1), "{hosted_fail_out}");
+    assert!(
+        hosted_fail_out
+            .contains("ci: --require-no-skips `missing compiler g++-13` matched 1 skip(s)"),
+        "{hosted_fail_out}"
+    );
+    assert!(hosted_fail_out.contains("ci: FAILED (skips)\n"), "{hosted_fail_out}");
+
+    // Hosted gate rule with only an unrequired optional compiler missing: passes and counts it.
+    let opt_only = FakeEnv::new(
+        "missing-optional-compiler",
+        &[("beta", "echo 'header_check: skipped: missing compiler clang++-22' >&2\n")],
+    );
+    let hosted_ok = opt_only
+        .xtask_cmd(&["--step", "test"], "")
+        .env(ci::REQUIRE_NO_SKIPS_ENV, hosted_rule)
+        .output()
+        .unwrap();
+    let hosted_ok_out = String::from_utf8(hosted_ok.stdout).unwrap();
+    assert_eq!(hosted_ok.status.code(), Some(0), "{hosted_ok_out}");
+    assert!(hosted_ok_out.contains("skips: 1 total\n"), "{hosted_ok_out}");
+    assert!(hosted_ok_out.contains("1x missing compiler clang++-22\n"), "{hosted_ok_out}");
+    assert!(hosted_ok_out.contains("ci: ok\n"), "{hosted_ok_out}");
+}
+
 /// WP-240: unit probes for `test_runner::parse_skip_reason` and
 /// `extract_and_filter_output` (passing vs failing binaries, non-skip lines).
 #[test]

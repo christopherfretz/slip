@@ -245,10 +245,7 @@ fn refused(summary: &Value, mode: &str) -> usize {
 
 #[test]
 fn wp631_the_values_of_a_friend_that_a_builtin_sees_earlier() {
-    let gcc = oracle::find_subject(&["g++", "g++-14"]);
-    if gcc.is_none() {
-        eprintln!("SKIP the g++ half: no g++ on PATH");
-    }
+    let gccs = built::gccs("wp631_the_values_of_a_friend_that_a_builtin_sees_earlier");
     let root = test_root("wp631-builtin-values");
     for r in readers() {
         for (dir, moved) in [("before", false), ("after", true)] {
@@ -267,8 +264,16 @@ fn wp631_the_values_of_a_friend_that_a_builtin_sees_earlier() {
                 (run("before"), run("after"))
             };
             assert_eq!(exits(&|| oracle::oracle().link()), r.clang, "{} {std}", r.name);
-            if let (Some(gcc), Some(want)) = (&gcc, r.gcc) {
-                assert_eq!(exits(&|| gcc.command()), want, "{} {std}", r.name);
+            if let Some(want) = r.gcc {
+                for gcc in &gccs {
+                    assert_eq!(
+                        exits(&|| gcc.command()),
+                        want,
+                        "{} {std} ({})",
+                        r.name,
+                        gcc.path().display()
+                    );
+                }
             }
         }
     }
@@ -431,10 +436,7 @@ fn moves(
     files: &[(&str, &str)],
     moved: &[&str],
 ) -> Vec<(&'static str, Value)> {
-    let gcc = oracle::find_subject(&["g++", "g++-14"]);
-    if gcc.is_none() {
-        eprintln!("SKIP the g++ half of {name}: no g++ on PATH");
-    }
+    let gccs = built::gccs(&format!("wp631_friend::{name}"));
     let mut units: Vec<_> = files.iter().map(|f| f.0).collect();
     units.retain(|path| Path::new(path).extension().is_some_and(|e| e == "cpp"));
     units.push("m.cpp");
@@ -451,15 +453,17 @@ fn moves(
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
             let returned = || {
                 let clang = exit(&root, "src", &units, oracle::oracle().link(), std);
-                (clang, gcc.as_ref().map(|gcc| exit(&root, "src", &units, gcc.command(), std)))
+                let gcc_vals: Vec<i32> =
+                    gccs.iter().map(|gcc| exit(&root, "src", &units, gcc.command(), std)).collect();
+                (clang, gcc_vals)
             };
             let before = returned();
             let mut apply = proc::tool("patch");
             apply.args(["-s", "-p0", "-d"]).arg(root.join("src"));
             let status = apply.arg("-i").arg(root.join("final.patch")).status().unwrap();
             assert!(status.success(), "{mode} {std}\n{patch}");
-            let seven = (7, gcc.as_ref().map(|_| 7));
-            assert_eq!((before, returned()), (seven, seven), "{mode} {std}\n{patch}");
+            let seven = (7, vec![7; gccs.len()]);
+            assert_eq!((before, returned()), (seven.clone(), seven), "{mode} {std}\n{patch}");
             assert_judged(&root, &summary, units.len());
             runs.push((mode, summary));
         }
