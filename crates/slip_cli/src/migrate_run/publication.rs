@@ -1,13 +1,15 @@
 //! The publication gate (WP-250). A stop publishes its image only after
 //! verify has read it. A reader whose post-image does not parse, or with a
-//! changed, removed or added unit, is not converged: the edits under its
-//! error points are pinned by their subjects, or the reader is frozen, and
-//! the run plans again. A reader with no usable pre-image cannot be read:
-//! it is frozen before the others are checked, never published unchecked.
-//! Ownership and ordinary spelling failures refute their exact subjects.
-//! Derived, indeterminate and residue findings are evidence,
-//! reported and not gated on ordinary images. A strict rollback also
-//! withdraws unverified readers and rechecks the remaining writes.
+//! definite finding (`Report::migration_definite_rejections`, WP-609), is
+//! not converged: the edits under its error points are pinned by their
+//! subjects, or the reader is frozen, and the run plans again. A reader
+//! with no usable pre-image cannot be read: it is frozen before the others
+//! are checked, never published unchecked. Ownership and ordinary spelling
+//! failures refute their exact subjects. Indeterminate and residue findings
+//! are evidence, not gated on ordinary images: such a reader is published,
+//! and the summary names it as not verified with the causes. A strict
+//! rollback also withdraws unverified readers and rechecks the remaining
+//! writes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -24,7 +26,9 @@ use slip_model::overlay::Overlay;
 use slip_reduce::fold::FrozenMapFailure;
 use slip_verify::run::Report;
 use slip_verify::run::acceptance::Tier;
-use slip_verify::run::migration::{JudgeInput, MigrationReport, MigrationTier, Unplaced};
+use slip_verify::run::migration::{
+    JudgeInput, MigrationReport, MigrationTier, ReaderFindings, Unplaced,
+};
 use slip_verify::run::skipped_includes::Fold;
 
 use super::judge::{Basis, Driver, FIRST_JUDGE_ROUND};
@@ -108,10 +112,9 @@ pub(super) struct Verdict {
     /// published, and left out of every other field.
     pub no_pre_image: BTreeSet<Digest>,
     /// Readers with a definite rejection: a post-image that did not parse,
-    /// a changed, removed or added unit other than a cleared nomination, or
-    /// a side effect nothing places.
+    /// or a definite finding (WP-609) other than a cleared nomination.
     pub rejected: BTreeMap<Digest, Rejection>,
-    /// Readers whose only direct findings are dropped nominations Kiln's
+    /// Readers whose only definite findings are dropped nominations Kiln's
     /// directive witnesses clear (WP-255). Counted as unverified.
     pub nomination_only: BTreeSet<Digest>,
     /// Retain the exact readers for a strict rollback. An ordinary image
@@ -125,6 +128,15 @@ pub(super) struct Verdict {
     pub unaccepted: BTreeSet<Digest>,
     /// The same readers, for the report of a run they hold back.
     pub held_back_by: super::unaccepted::Unaccepted,
+    /// Why each rejected or unverified reader is not verified.
+    pub why: BTreeMap<Digest, Why>,
+}
+
+/// What verify says of a reader it did not accept (WP-609).
+#[derive(Clone, Debug, Default)]
+pub(super) struct Why {
+    pub reasons: BTreeSet<&'static str>,
+    pub findings: ReaderFindings,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -133,8 +145,7 @@ pub(super) struct Rejection {
     pub points: Vec<(usize, u64)>,
     /// The overlay files the reader read.
     pub files: BTreeSet<usize>,
-    /// The units its listed direct findings name (changed, removed, added,
-    /// unplaced).
+    /// The units its listed definite findings name.
     pub units: BTreeSet<Digest>,
     /// Its listed side effects that nothing places (WP-631).
     pub unplaced: BTreeSet<Unplaced>,
@@ -311,13 +322,24 @@ pub(super) fn verdict_of(
             (observer, Rejection { points, files, units, unplaced })
         })
         .collect();
-    let unverified = checked
+    let unverified: BTreeSet<Digest> = checked
         .observers
         .iter()
         .filter(|row| row.tier == MigrationTier::Unverified)
         .filter(|row| !rejected.contains_key(&row.observer))
         .filter(|row| !no_pre_image.contains(&row.observer))
         .map(|row| row.observer)
+        .collect();
+    let mut found = report.migration_reader_findings();
+    let why = checked
+        .observers
+        .iter()
+        .filter(|row| rejected.contains_key(&row.observer) || unverified.contains(&row.observer))
+        .map(|row| {
+            let reasons = row.reasons.iter().map(|reason| reason.name()).collect();
+            let findings = found.remove(&row.observer).unwrap_or_default();
+            (row.observer, Why { reasons, findings })
+        })
         .collect();
     let (missing, complete) = report.migration_coverage();
     let acceptance = report.acceptance();
@@ -340,6 +362,7 @@ pub(super) fn verdict_of(
             .map(|o| o.observer)
             .collect(),
         held_back_by: super::unaccepted::Unaccepted::of(acceptance),
+        why,
     }
 }
 
@@ -455,7 +478,7 @@ pub(super) fn repairs(
     for (observer, rejection) in &verdict.rejected {
         let main = mains.get(observer).filter(|_| !frozen.contains_key(observer));
         let mut under = open(&mut edits_at(set, overlay, &rejection.points));
-        // A direct finding can also name a moved entity itself. Never
+        // A definite finding can also name a moved entity itself. Never
         // infer an entity from a display name or a line and column.
         if under.is_empty() && !rejection.units.is_empty() {
             let named = open(&mut edits_in(set, overlay, &rejection.files));

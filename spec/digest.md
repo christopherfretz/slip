@@ -378,9 +378,13 @@ Derived units are compared when both parses have them. A derived unit that
 only one parse has is not by itself a difference (`verify.md` says when it
 is reported): the reference that demanded it is in some unit, and that
 unit's digest differs, except where the demand is recorded in no unit (a
-substitution whose result is not kept, a candidate no longer considered);
-a one-sided derived unit marked emitted unreferenced (§11) is therefore a
-finding of its own (`verify.md` §4 step 3, WP-155).
+substitution whose result is not kept, a candidate no longer considered).
+Such a demand can start or stop an instantiation that runs or is emitted
+without being called: a dynamic initialiser, a destructor that is not
+trivial, a function with the attribute `used`, `constructor` or `destructor`,
+a definition another declaration can refer to. No unit both images have need
+differ for it. So a one-sided derived unit marked emitted unreferenced (§11)
+is a finding of its own (`verify.md` §4 step 3, WP-155).
 
 **A limit: names bound in a substitution whose expression is not kept**
 (WP-153; found by WP-139, `spec/landed/edits/WP-139.md` finding 3). A
@@ -426,9 +430,11 @@ The second is behaviour that follows from what was instantiated. A
 name that binds a function with a deduced return type instantiates its
 body. That can instantiate a definition that is emitted whether or not
 it is referenced: a variable of static or thread storage duration whose
-initialiser or destructor runs, or a function with the attribute
-`constructor`, `destructor` or `used`. Such a demand is written in no
-unit, so the argument of the paragraph above does not hold for it: the
+initialiser or destructor runs, a function with the attribute
+`constructor`, `destructor` or `used`, or a definition that a declaration
+both images have refers to (§11, "The mark", rules 6 and 7). Such a demand
+is written in no unit but the operand or the substitution's own, so the
+argument of the paragraph above does not hold for it: the
 derived units it made are on one side only and no unit both sides have
 differs. Since WP-155 such a definition's unit carries the mark
 emitted unreferenced (§11), and `spec/verify.md` §4 step 3 reports the
@@ -3390,7 +3396,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  5; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  6; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -3884,12 +3890,19 @@ and the image is digested again. No stream and no other unit's key
 changes: an image without such a friend has the group and `tu` digests it
 had.
 
+WP-609 sets the mark *emitted unreferenced* on more definitions (rules 6 and
+7 below, and a unit in a collision), and moves `scheme` to **6**. No digest
+covers the mark, and no stream, key or digest changes. A reader rejects an
+image for a marked definition that stands in one image only. A store recorded
+under scheme 5 has the mark on fewer of them and does not say so, so a reader
+refuses the older number and the image is digested again.
+
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
 
 **In place.** A unit is marked when its own stream writes in place, in
 the full walk, the definition of a function with the attribute
-`constructor`, `destructor` or `used`: a member of a local type written
+`constructor`, `destructor` or `used` or with an assembler label (rule 6): a member of a local type written
 where the type is declared (a local class's member function, at any
 depth, also inside a lambda's body; a closure type's call operator), the
 function itself in a dependent context or not. That holds whatever the
@@ -3915,7 +3928,8 @@ defined. One is marked when any of these holds:
 
 1. It, or its defining declaration, has the attribute `used`.
 2. Its body or initialiser declares, at any depth, a function with the
-   attribute `constructor`, `destructor` or `used`: a member function of
+   attribute `constructor`, `destructor` or `used` or with an assembler
+   label (rule 6): a member function of
    a local class (also nested, also inside a lambda's body), or a
    lambda's call operator (Kiln accepts `[]() __attribute__((used)) {}`
    and puts the attribute on the call operator). The declaration's
@@ -3938,6 +3952,38 @@ defined. One is marked when any of these holds:
    (`Ast::is_trivial_default_construction`: Kiln's form of `K k;`); or
    its type is arithmetic, enumeration, pointer or reference and its
    initialiser is **plainly constant**.
+6. It has an assembler label (`ASM_LABEL`; WP-609): a declaration of
+   another name, here or in another unit, may have the same label, and so
+   refer to it. A member function of a local class has no unit of its own:
+   there the label marks the unit around it, in place and by rule 2, as the
+   three attributes do. A declaration at block scope with a label marks only
+   where the front end has a definition of that function: else it names one
+   that is elsewhere. With one of the attributes it marks without that. The
+   definition inherits the attribute, for the compiler also where a friend
+   declaration comes between the two or is the definition, and the front end
+   does not join these. That is a mark too many where no definition inherits
+   it: the function is defined in another unit or nowhere, or by a friend
+   declaration of a class template.
+7. It is a function defined by a friend declaration that instantiating a
+   class made (its lexical context is an implicitly instantiated class and
+   its semantic context is not), and one of its declarations is not such a
+   declaration; or a specialisation of a function template of which that
+   holds (WP-609). A call of it is the same in an image that does not
+   instantiate the class, and there refers to nothing or to another
+   definition. The front end's redeclaration chain decides, never a name.
+   An ordinary hidden friend has no declaration outside its class and is
+   not marked: nothing can call it where the class is not instantiated. A
+   declaration in another unit alone needs no mark: a friend defined in a
+   class is inline, so the unit that makes it emits it only where that
+   unit itself refers to it.
+
+A unit in a **collision** (§3.4) is marked whatever its entity is
+(WP-609). Several entities have its key, so which declarations are one
+entity is not known, and rule 7 cannot be decided: the front end does not
+join a friend with a declaration at block scope before it, and the friend
+has then no declaration outside its class. This needs a unit of the other
+declaration. An entity that only templated bodies declare has none, so there
+the friend is alone with its key and has no mark (below).
 
 Thread-local variables follow the same rules as variables of static
 storage duration.
@@ -3986,12 +4032,36 @@ any other kind is refused.
 
 **What neither way placed.** The counter `digest.emitted.unplaced` (§12)
 is the number of local functions that are not in a dependent context,
-have a definition and have `constructor`, `destructor` or `used`, which
-neither way placed: the first did not meet them in a unit's own stream,
+have a definition and have `constructor`, `destructor` or `used` or an
+assembler label, which neither way placed: the first did not meet them in a unit's own stream,
 and no declaration around them (rule 2's climb) is one the second way
 marked an entity for. It is zero over every fixture; a shape that makes
 it non-zero is a mark too few the walk can see, and is listed in
 `spec/landed/verify/WP-155.md`.
+
+The mark does not see every way to observe a one-sided instantiation
+(WP-609). Two are open because no fact of the program ties them to the
+entity: a declaration whose assembler label spells the mangled name of an
+entity that has no label itself, and the order in which the dynamic
+initialisers of implicitly instantiated specialisations run, which the
+standard leaves open ([basic.start.dynamic]: their initialisation is
+unordered). Two more are known wrong, and `verify` accepts an image that
+changes what the program does:
+
+- a function that only a friend declaration defines, and that only
+  declarations at block scope in **templated** bodies name: there is no
+  collision (above), and rule 7 finds no declaration outside the class;
+- a variable that takes an assembler label, or a variable or a function that
+  takes a section, from a declaration at block scope in a function that one
+  image alone instantiates. The definition is in both images, and in one of
+  them under another name or in another section. Rule 2 reads the local
+  functions only, and no rule reads a section. A function that takes a label
+  so is missed too where a friend declaration comes between the two: the
+  front end does not join them, and rule 6 finds no definition.
+
+`definitions_without_a_row.rs` of the tests of `migrate run` pins both. No
+rule is to be added here for them: WP-711 compares the definitions that both
+images make, by name, section and kind.
 
 A mark too many is a finding too many; a mark too few a wrong `verified`.
 The marks too many that remain are listed in `spec/landed/verify/WP-155.md`
@@ -4058,7 +4128,7 @@ comparison of unit sets (`verify.md`).
 | `digest.units` | units, declared and derived |
 | `digest.units.derived` | derived units |
 | `digest.units.derived.emitted` | derived units marked emitted unreferenced (§11, WP-155) |
-| `digest.emitted.unplaced` | local functions with `constructor`, `destructor` or `used` that neither way of the mark placed (§11, "What neither way placed"); always present, 0 over every fixture |
+| `digest.emitted.unplaced` | local functions that have a definition and `constructor`, `destructor` or `used` that neither way of the mark placed (§11, "What neither way placed"); always present, 0 over every fixture |
 | `digest.instantiated.unheld` | function bodies, default arguments and default member initialisers Kiln instantiated that no unit's stream holds (§2.2 "Every instantiation has a unit", WP-158); always present, 0 over every fixture |
 | `digest.invalid.unmarked` | declarations carrying `DeclFlags::INVALID` without Kiln's `subst_failed` mark (§8, §10, WP-136); always present, 0 in every observer with no error diagnostic (a non-zero count on either the post-image or the pre-image of an accepted `ok` observer — via `digest.invalid.unmarked`, `verify.invalid.unmarked.pre`, or an `unchanged` map shard — is reported as a defect line in the run's report, `verify.md` §7.1, without panicking) |
 | `digest.groups` | groups |

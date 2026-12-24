@@ -1,0 +1,39 @@
+Known cost: the value of a constant is the address of the text a macro makes of
+its argument, nothing reads that text, and the program means the same. The row
+of the constant does not say that only a text differs, and a changed row
+rejects. A rule that knows the text of a string gives these back; the
+`constant_read_` programs of `strings.txt` are their wrong twins. An array
+(`constant_array_`) was refused before WP-609 too, a constant in a function
+(`constant_local_`) in the ordinary mode; with site ladders only the row of the
+function is left, which the rule for strings accepts.
+//== control_lost_string_constant c++20 7 7
+namespace llvm::sys { namespace control_lost_string_constant { inline int f() { return 7; } } }
+int main() { return llvm::sys::control_lost_string_constant::f(); }
+//== constant_unread_20 c++20 0 - derived_changed label::<value>
+#define CHECK(y) constexpr const char* label = #y; static_assert(((void)(y), true), "")
+namespace llvm::sys { namespace constant_unread_20 { constexpr int g(int x) { return x; } } }
+CHECK(llvm::sys::constant_unread_20::g(1));
+int main() { return llvm::sys::constant_unread_20::g(0); }
+//== constant_array_unread_20 c++20 0 - changed label
+#define CHECK(y) constexpr const char label[] = #y; static_assert(((void)(y), true), "")
+namespace llvm::sys { namespace constant_array_unread_20 { constexpr int g(int x) { return x; } } }
+CHECK(llvm::sys::constant_array_unread_20::g(1));
+int main() { return llvm::sys::constant_array_unread_20::g(0); }
+//== constant_local_unread_20 c++20 0 -/0 changed main() || 
+#define CHECK(y) constexpr const char* label = #y; (void)label; static_assert(((void)(y), true), "")
+namespace llvm::sys { namespace constant_local_unread_20 { constexpr int g(int x) { return x; } } }
+int main() { CHECK(llvm::sys::constant_local_unread_20::g(1)); return llvm::sys::constant_local_unread_20::g(0); }
+//== constant_unread_23 c++23 0 - derived_changed label::<value>
+#define CHECK(y) constexpr const char* label = #y; static_assert(((void)(y), true), "")
+namespace llvm::sys { namespace constant_unread_23 { constexpr int g(int x) { return x; } } }
+CHECK(llvm::sys::constant_unread_23::g(1));
+int main() { return llvm::sys::constant_unread_23::g(0); }
+//== constant_array_unread_23 c++23 0 - changed label
+#define CHECK(y) constexpr const char label[] = #y; static_assert(((void)(y), true), "")
+namespace llvm::sys { namespace constant_array_unread_23 { constexpr int g(int x) { return x; } } }
+CHECK(llvm::sys::constant_array_unread_23::g(1));
+int main() { return llvm::sys::constant_array_unread_23::g(0); }
+//== constant_local_unread_23 c++23 0 -/0/- changed main() || 
+#define CHECK(y) constexpr const char* label = #y; (void)label; static_assert(((void)(y), true), "")
+namespace llvm::sys { namespace constant_local_unread_23 { constexpr int g(int x) { return x; } } }
+int main() { CHECK(llvm::sys::constant_local_unread_23::g(1)); return llvm::sys::constant_local_unread_23::g(0); }

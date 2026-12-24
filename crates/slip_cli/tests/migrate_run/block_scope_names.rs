@@ -509,10 +509,11 @@ fn known_wrong_a_directive_left_at_the_old_namespace_rebinds_a_defaulted_compari
 /// (`known_wrong_a_directive_in_some_closures_is_not_told_from_the_right_one` in
 /// `verify_wrong_images`). Here the namespace that the directive names moves,
 /// and the wrong image would return 50. Site ladders withhold both images
-/// because verify accepts neither reader (WP-571), and not for a finding. The
-/// ordinary mode moves nothing in these programs. It does publish a wrong image
-/// where the closure's own namespace moves:
-/// `known_wrong_a_moved_closure_of_a_type_is_published_by_the_ordinary_mode`.
+/// because verify accepts neither reader (WP-571). Where the wrong image has a
+/// row that says that something changed, they give the edit up for that row
+/// (WP-609). The ordinary mode moves nothing in these programs. It does publish
+/// a wrong image where the namespace of a local class moves:
+/// `known_wrong_a_moved_closure_of_a_local_class_is_published_by_the_ordinary_mode`.
 #[test]
 fn a_directive_in_a_closure_of_a_type_is_withheld_right_or_wrong() {
     let programs = closures::of_a_type();
@@ -570,23 +571,57 @@ fn published_by_the_ordinary_mode(program: &closures::Program, after: i32) {
     }
 }
 
-/// KNOWN WRONG, not a wanted result: the eight closures of `of_a_type`, where
-/// the namespace that holds them moves and not the one the directive names. The
-/// unedited `using namespace sys;` finds the destination's `sys`. No finding
-/// says so (`spec/verify.md` §8), and the ordinary mode publishes the image,
-/// which returns 50. Site ladders withhold it (WP-571).
+/// Whether a wrong image of `program` has a row that says that something
+/// changed: the operand unit of the namespace, or the collided unit of the two
+/// assertions.
+fn has_a_row(program: &closures::Program) -> bool {
+    program.operands || program.tag.starts_with("assertions-")
+}
+
+/// The namespace that holds the closure moves, and not the one the directive
+/// names: the unedited `using namespace sys;` finds the destination's `sys`.
+/// The ordinary mode published these images before WP-609, and those of
+/// `of_a_type` return 50.
 #[test]
-fn known_wrong_a_moved_closure_of_a_type_is_published_by_the_ordinary_mode() {
-    let programs = closures::of_a_type();
-    assert_eq!(programs.len(), 8);
+fn a_moved_closure_with_a_changed_row_is_refused() {
+    let mut programs = closures::of_a_type();
+    let [equal, other_lambda, _] = closures::assertions();
+    programs.extend([equal, other_lambda]);
+    programs.retain(has_a_row);
+    assert_eq!(programs.len(), 7);
+    for program in &programs {
+        let text = holder_moves(program);
+        let files = [("m.cpp", text.as_str())];
+        let tag = format!("{}-moved", program.tag);
+        for standard in program.standards {
+            for (ladders, stop) in [(false, "verify_rejected"), (true, "base_verified")] {
+                let ran = run_in(standard, 7, &tag, ["legacy", "acme"], &files, None, ladders);
+                ran.assert_unmoved(&files, &tag);
+                assert_eq!(ran.stop(), stop, "{tag} {standard}");
+            }
+        }
+    }
+}
+
+/// KNOWN WRONG, not a wanted result: the same move for the three closures of
+/// `of_a_type` in a base or a member's type of a local class. No row says that
+/// something changed (`spec/verify.md` §8), and the image returns 50 with
+/// clang++-19 and with g++-13. Ordinary mode only; engine and ladders publish
+/// nothing; no owner, no fix. For the engine,
+/// `the_engine_withholds_an_undecided_closure_that_moves` holds that.
+#[test]
+fn known_wrong_a_moved_closure_of_a_local_class_is_published_by_the_ordinary_mode() {
+    let mut programs = closures::of_a_type();
+    programs.retain(|program| !has_a_row(program));
+    assert_eq!(programs.len(), 3);
     for program in &programs {
         published_by_the_ordinary_mode(program, 50);
     }
 }
 
-/// KNOWN WRONG as in the test above, for a closure that a type measures and for
-/// two assertions with one key. No value depends on the directive, which names
-/// the destination's `sys` in the image.
+/// KNOWN WRONG as in the test above, for a closure that a type measures. No
+/// value depends on the directive, which names the destination's `sys` in the
+/// image.
 #[test]
 fn known_wrong_a_moved_closure_a_type_measures_is_published_by_the_ordinary_mode() {
     // Nothing moves in the two programs with a specialisation on the closure.
@@ -594,8 +629,6 @@ fn known_wrong_a_moved_closure_a_type_measures_is_published_by_the_ordinary_mode
     let mut programs = closures::measured();
     programs.retain(|program| !kept.contains(&program.tag.as_str()));
     assert_eq!(programs.len(), 5);
-    let [equal, other_lambda, _] = closures::assertions();
-    programs.extend([equal, other_lambda]);
     for program in &programs {
         published_by_the_ordinary_mode(program, 7);
     }
@@ -639,8 +672,13 @@ fn withheld(program: &closures::Program) {
         let files = [("m.cpp", text.as_str())];
         for standard in program.standards {
             let ran = run_in(standard, 7, &tag, LL, &files, None, true);
-            assert!(!ran.published(), "{tag} {standard}");
-            assert_eq!(ran.stop(), "reader_not_accepted", "{tag} {standard}");
+            if text != &rooted && has_a_row(program) {
+                ran.assert_unmoved(&files, &tag);
+                assert_eq!(ran.stop(), "base_verified", "{tag} {standard}");
+            } else {
+                assert!(!ran.published(), "{tag} {standard}");
+                assert_eq!(ran.stop(), "reader_not_accepted", "{tag} {standard}");
+            }
         }
     }
     let files = [("m.cpp", program.text.as_str())];

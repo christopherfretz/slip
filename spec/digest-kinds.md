@@ -8134,8 +8134,8 @@ assertion. (`using P = decltype([] { ... });` has one, and `using P = void
 (*)(decltype([] { ... })*);` has none.) A change there has no finding on the
 declaration. The unit that holds the type, or its operand unit, is
 indeterminate for the right image as for the wrong one. The namespace's operand
-unit can be `derived_changed`, which the publication gate does not count. This
-is a known wrong result (`verify.md` §8).
+unit can be `derived_changed`, for which the publication gate rejects the reader
+(WP-609). Where it is not, this is a known wrong result (`verify.md` §8).
 
 Its key: `KeyKind` `nominee` (§3.1), `Name` `local(n)` (§3.2), parent the
 unit's key, no discriminator. `n` counts the unit's nominee units from 0, first
