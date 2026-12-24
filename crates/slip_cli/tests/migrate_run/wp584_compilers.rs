@@ -10,10 +10,13 @@
 //! No mode publishes the first two now, and not because of the overload: the
 //! block's directive is redirected to a namespace that a dependency opens too,
 //! and verify rejects that (WP-602, `spec/verify.md` §8). So the twins on which
-//! the compilers agree are lost with them. WP-613 is to bring them back.
+//! the compilers agree are lost with them. WP-613 is to bring them back. With
+//! the engine `f` then stays (WP-636), and what refuses the program is the
+//! lambda in the array bound, which verify cannot decide.
 use super::built::{gcc, with_linker};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
+use super::wp636_stays::causes;
 use super::*;
 use std::process::Command;
 
@@ -100,7 +103,8 @@ pub(super) fn published(root: &Path) -> PathBuf {
 }
 
 fn disagree(tag: &str, main: &str, dep: &str, gcc: Option<&oracle::Subject>, by_gcc: i32) {
-    for mode in [&[][..], &["--site-ladders"], &["--judged-control"]] {
+    // The engine is first, so that its own row fails if it publishes.
+    for mode in [&["--judged-control"][..], &["--site-ladders"], &[]] {
         let at = format!("wp584-compilers-{tag}{}", mode.concat());
         let root = test_root(&at);
         let extra = [("dep/dep.h", dep)];
@@ -115,7 +119,9 @@ fn disagree(tag: &str, main: &str, dep: &str, gcc: Option<&oracle::Subject>, by_
             let rows: Vec<_> = readers.iter().flat_map(|r| rows(r, "rows")).collect();
             let kind = |r| get_str(get_field(r, "evidence").unwrap(), "kind");
             assert!(!rows.is_empty(), "{at}");
-            assert!(rows.iter().all(|r| kind(r) == Some("Changed")), "{at}: {rows:?}");
+            // `f` stays for the finding, and the lambda is still undecided (WP-636).
+            assert_eq!(causes(&root, &summary), ["finding: Changed: all of m.cpp: legacy::f()"]);
+            assert!(rows.iter().all(|r| kind(r) == Some("DerivedIndeterminate")), "{rows:?}");
         } else {
             let ladders = !mode.is_empty();
             assert_eq!(stop, if ladders { "base_verified" } else { "verify_rejected" }, "{at}");

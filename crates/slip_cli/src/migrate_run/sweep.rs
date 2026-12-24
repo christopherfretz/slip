@@ -1,5 +1,7 @@
 //! WP-489. Reuse a map for spelling choices only while the same units move.
-//! No ordinary refusal, retry or publication pin feeds back into planning.
+//! No ordinary retry or publication pin feeds back into planning. One refusal
+//! does: a mover with an opening that is not written beside one that is stays
+//! (`unwritten`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -9,7 +11,7 @@ use std::sync::Arc;
 use slip_apply::{Blobs as _, Files as _, LineCounts};
 use slip_exec::store::{Object, Store};
 use slip_model::declared::Declared;
-use slip_model::edits::Reason;
+use slip_model::edits::{Reason, Stance};
 use slip_model::editset::{Cause, EditSet, SetState};
 use slip_model::json::Value;
 use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile};
@@ -30,9 +32,11 @@ mod gate;
 mod image;
 pub(super) mod ledger;
 mod transition;
+pub(super) mod unwritten;
 mod withdraw;
 use image::Built;
 use transition::{Batch, Impact, Source, Transition};
+use unwritten::Unwritten;
 
 use super::blame;
 use super::judge::{Basis, Counts, Driver, Pass, Winner};
@@ -59,6 +63,7 @@ pub(super) struct Sweep {
     survey: blame::Survey,
     declarations: census::Declarators,
     stringized: BTreeSet<Site>,
+    refusals: unwritten::Refusals,
 }
 
 pub(super) fn site(path: &[u8], lo: u64, hi: u64) -> Site {
@@ -84,6 +89,7 @@ impl Sweep {
             self.readers.entry(file.path.clone()).or_insert(shard.observer);
         }
         self.proposals.add_shard(shard, 0).map_err(Failure::Input)?;
+        self.refusals.observe(shard);
         if let Some(edits) = &shard.edits {
             for c in &edits.claims {
                 if c.notes.iter().any(|n| n.starts_with(b"stringized ")) {
@@ -279,6 +285,7 @@ impl Sweep {
             definitions: self.definitions,
             survey: self.survey,
             stringized: self.stringized,
+            refusals: self.refusals,
             contested,
             ..Projection::default()
         }
@@ -337,6 +344,20 @@ pub(super) struct Trace {
     replans: Vec<Value>,
     repairs: Vec<Value>,
     terminal_resets: BTreeMap<Site, Rung>,
+    /// The units that the judged control kept back, for its report.
+    stays: Vec<Value>,
+    /// The readers for whose first error a unit stayed.
+    erred: BTreeSet<Digest>,
+    /// The units that were to stay, had the fold not refused that plan.
+    refused_stay: Option<Value>,
+    /// The movers that stay since their opening was not written, for each plan.
+    unwritten: Vec<Value>,
+    unwritten_off: bool,
+    /// The openings that kept a mover back in a plan before.
+    refused_before: BTreeSet<(Vec<u8>, u64)>,
+    /// Why each of them stays, and what each unit that stays with them is tied to.
+    pub causes: BTreeMap<Digest, String>,
+    pub follows: BTreeMap<Digest, Option<Digest>>,
     blame: Vec<Value>,
     evidence: Vec<Value>,
     history: BTreeMap<Site, Vec<(u64, usize, &'static str)>>,
@@ -452,6 +473,7 @@ pub(super) struct Projection {
     exhausted_units: BTreeSet<Digest>,
     withdrawal: withdraw::Withdrawal,
     stringized: BTreeSet<Site>,
+    refusals: unwritten::Refusals,
     contested: BTreeSet<Site>,
     evidence: Vec<Value>,
     checked_slots: BTreeMap<Site, SiteAnswer>,
@@ -943,6 +965,31 @@ impl Projection {
         ]));
     }
 
+    /// Ask for a new plan in which every pin of this one stays.
+    fn plan_again(
+        mut self,
+        map_round: u64,
+        basis_id: Digest,
+        round: u64,
+        counts: Counts,
+        judges: u64,
+    ) -> Outcome {
+        self.replan(map_round, basis_id, round);
+        self.trace.counts = counts;
+        self.trace.judges = judges;
+        self.trace.blame = self.blame;
+        self.trace.steps = self.steps;
+        self.trace.explain = self.explain;
+        self.trace.evidence = self.evidence;
+        self.trace.history = self.history;
+        self.trace.repairs = self.trials.records;
+        Outcome::Replan(Box::new(Replan {
+            survey: self.survey,
+            pins: self.pins,
+            trace: self.trace,
+        }))
+    }
+
     fn undo_pinned<'a>(
         &mut self,
         round: u64,
@@ -1015,6 +1062,18 @@ impl Projection {
         table: &Physical,
         set: &EditSet,
     ) -> BTreeMap<Digest, Site> {
+        let mut unchanged = BTreeMap::new();
+        for opening in Self::openings(table, set).0 {
+            for &key in &opening.units {
+                unchanged.entry(key).or_insert_with(|| opening.at());
+            }
+        }
+        unchanged
+    }
+
+    /// The openings that these edits leave as they are, and the units with an
+    /// opening that they write. A unit can be in both.
+    fn openings<'t>(table: &'t Physical, set: &EditSet) -> (Vec<Unwritten<'t>>, BTreeSet<Digest>) {
         let path = |file: u64| set.files[file as usize].path.as_slice();
         let written: BTreeSet<_> = set
             .edits
@@ -1039,21 +1098,22 @@ impl Projection {
                 }
             }
         }
-        let mut unchanged = BTreeMap::new();
+        let (mut unchanged, mut moved) = (Vec::new(), BTreeSet::new());
         for (file, roots) in &table.roots {
             for root in roots {
                 if root.sites.iter().any(|&(lo, hi)| written.contains(&(file.as_slice(), lo, hi))) {
+                    moved.extend(&root.units);
                     continue;
                 }
-                let (lo, hi) = root.sites.first().copied().unwrap_or((root.open, root.open));
-                for &key in &root.units {
-                    if !delivered.contains(&(file.as_slice(), root.open, key)) {
-                        unchanged.entry(key).or_insert_with(|| site(file, lo, hi));
-                    }
-                }
+                let (written, units): (BTreeSet<_>, _) = root
+                    .units
+                    .iter()
+                    .partition(|&&key| delivered.contains(&(file.as_slice(), root.open, key)));
+                moved.extend(written);
+                unchanged.push(Unwritten { file, root, units });
             }
         }
-        unchanged
+        (unchanged, moved)
     }
 
     fn release_selected(&mut self, selected: &BTreeSet<Digest>) {
@@ -1216,6 +1276,7 @@ impl Projection {
             ("withdrawal", self.withdrawal.json()),
             ("step_back_rounds", json_u64(self.steps)),
             ("replans", Value::Array(self.trace.replans.clone())),
+            ("unwritten_openings", self.trace.unwritten()),
             ("counts", map_to_json(&counts)),
             ("no_candidate_by_class", map_to_json(&no_candidate)),
             ("hard_pin_no_candidate_by_class", map_to_json(&hard)),
@@ -1258,9 +1319,8 @@ impl Projection {
         err: &mut dyn Write,
     ) -> Result<Outcome> {
         if basis.args.judged_control {
-            let pass =
-                control::run(self, basis, first_id, offers, plan, context, &declare, driver, err)?;
-            return Ok(Outcome::Done(pass));
+            let ids = (first_id, basis_id);
+            return control::run(self, basis, ids, offers, plan, context, &declare, driver, err);
         }
         let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
         let mut previous_stays = BTreeSet::new();
@@ -1276,6 +1336,10 @@ impl Projection {
         let mut stop = "verify_rejected";
         let mut judges = self.trace.judges;
         let complete = unplanned(basis).is_empty() && complete_map(basis, driver, err)?;
+        if complete && self.keep_unwritten(basis, first_id, plan, context.table, driver)? {
+            self.trace.refutations = refutations;
+            return Ok(self.plan_again(basis.round, basis_id, 0, counts, judges));
+        }
         let budget = basis.args.judge_rounds;
         let mut terminal = None;
         let mut progress = Progress::default();
@@ -1299,21 +1363,8 @@ impl Projection {
                     self.pins.remove(&key);
                 }
                 self.trace.ledger.audit.remove_unjudged();
-                self.replan(basis.round, basis_id, round);
-                self.trace.counts = counts;
-                self.trace.judges = judges;
-                self.trace.blame = self.blame;
-                self.trace.steps = self.steps;
-                self.trace.explain = self.explain;
-                self.trace.evidence = self.evidence;
-                self.trace.history = self.history;
-                self.trace.repairs = self.trials.records;
                 self.trace.refutations = refutations;
-                return Ok(Outcome::Replan(Box::new(Replan {
-                    survey: self.survey,
-                    pins: self.pins,
-                    trace: self.trace,
-                })));
+                return Ok(self.plan_again(basis.round, basis_id, round, counts, judges));
             }
             if !complete {
                 break;

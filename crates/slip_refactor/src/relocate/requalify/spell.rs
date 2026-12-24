@@ -556,6 +556,92 @@ pub(super) fn body_rooted(
     Some(replacement)
 }
 
+/// The rooted spelling of a name refused with `why` for want of the split
+/// session alone, whatever kind of name it is: a re-root renames the written
+/// root, a `Spell` takes its view's recorded path. The judged search alone
+/// writes it, and the judge decides.
+pub(super) fn no_session_offer(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    target: Option<(Side, DeclId)>,
+    why: Why,
+    group: &str,
+) -> Option<Replacement> {
+    let waits = match why {
+        // [`refused_spellings`] writes the offers of a name in a file.
+        _ if ask.tier == Tier::File && !ask.head => false,
+        Why::Spell(R::AdmitImageLookupFailed) => split_lookup_site(ask),
+        Why::Spell(R::MacroSplitNoSession) => true,
+        Why::Other(Reason::DeclaratorPlacementUnknown | Reason::MacroBody) => true,
+        _ => false,
+    };
+    let ast = ask.unit.ast();
+    let terminal = ast.written_refs.get(ask.terminal);
+    // A leading `::` before a declarator can continue its type's name.
+    let rooted = !function_or_variable_declarator(ast, ask.terminal);
+    let mut stage = String::new();
+    let mut path = || -> Option<Replacement> {
+        let mut no = |at: &str, why: String| stage = format!("{at}:{why}");
+        let path = match target {
+            Some((side, view)) => {
+                let image =
+                    image_path(ask, side, view).map_err(|w| no("image", format!("{w:?}"))).ok()?;
+                image_spelling(ask, Form::FullRooted, false, &image.components)
+                    .map_err(|w| no("spelling", format!("{w:?}")))
+                    .ok()?
+                    .1
+            }
+            None => reroot(ask, true).map_err(|w| no("reroot", format!("{w:?}"))).ok()?.1,
+        };
+        let replacement = if ask.head {
+            head_replacement(path)
+        } else {
+            let dependent = terminal.flags & REF_DEPENDENT != 0;
+            let anchor = anchor_piece(ask, keys, dependent)
+                .map_err(|w| no("anchor", format!("{w:?}")))
+                .ok()?;
+            spelled(rooted, path, anchor, if rooted { 3 } else { 1 })
+        };
+        writable(ask, &replacement).map_err(|w| no("writable", format!("{w:?}"))).ok()?;
+        Some(replacement)
+    };
+    let dir = std::path::Path::new("/build/755-scratch/offers");
+    let narrow = group != "refused" && dir.join("narrow").exists();
+    let write = if waits && !narrow { path() } else { None };
+    if let Ok(mut log) =
+        std::fs::OpenOptions::new().append(true).create(true).open(dir.join("log"))
+    {
+        use std::io::Write as _;
+        let (file, lo, hi) = ask.site;
+        let _ = log.write_all(
+            format!(
+                "{group}\t{}\t{why:?}\t{:?}{}{}\t{:?}\t{}:{lo}-{hi}\t{}\t{stage}\t{}\n",
+                if write.is_some() {
+                    "offered"
+                } else if !waits {
+                    "other_reason"
+                } else if narrow {
+                    "withheld"
+                } else {
+                    "no_spelling"
+                },
+                terminal.role,
+                if terminal.flags & REF_DEPENDENT != 0 { "+dependent" } else { "" },
+                if ask.head { "+head" } else { "" },
+                ask.tier,
+                ask.unit.sm().file_name(file),
+                std::process::id(),
+                match target {
+                    Some((side, _)) => format!("spell {side:?}"),
+                    None => "reroot".into(),
+                },
+            )
+            .as_bytes(),
+        );
+    }
+    write
+}
+
 /// A refused argument has no mapped write. Ask for P0's physical form
 /// without its lookup prediction. The judge checks the anchor at every
 /// delivery of the resulting range, including the stringized copy.

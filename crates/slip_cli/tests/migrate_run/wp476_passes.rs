@@ -55,8 +55,11 @@ fn wp476_one_pass_and_no_gain_preserve_published_objects() {
         {
             assert_eq!(one.get(field), result.get(field), "{field}");
         }
-        let before = &rows(&one, "rounds")[0];
-        let after = &rows(&result, "rounds")[0];
+        let mut before = rows(&one, "rounds")[0].clone();
+        let mut after = rows(&result, "rounds")[0].clone();
+        assert_steps_taken_out(&mut before, &Value::Array(Vec::new()));
+        let off = if extra { Value::Null } else { Value::Array(Vec::new()) };
+        assert_steps_taken_out(&mut after, &off);
         assert_eq!(before.get("edit_set_id"), after.get("edit_set_id"));
         assert_eq!(before.get("site_ladders"), after.get("site_ladders"));
         assert_eq!(bytes, fs::read(root.join("final.patch")).unwrap());
@@ -398,6 +401,30 @@ fn published(mut report: Value) -> Value {
     report
 }
 
+/// Take the steps for openings that are not written out of a round. One pass
+/// that needed no step has an empty list there. With more passes the rule is
+/// off, and the field is `null`. The rest of the round can then be compared.
+fn assert_steps_taken_out(round: &mut Value, steps: &Value) {
+    let Value::Object(fields) = round else { panic!("{round:?}") };
+    let ladders = fields.iter_mut().find(|(key, _)| key == "site_ladders").unwrap();
+    let Value::Object(fields) = &mut ladders.1 else { panic!("{ladders:?}") };
+    let at = fields.iter().position(|(key, _)| key == "unwritten_openings").unwrap();
+    assert_eq!(&fields.remove(at).1, steps);
+}
+
+/// One pass and two passes give the same report, apart from the rule that
+/// only the run of one pass applies.
+fn assert_published_alike(mut one: Value, mut two: Value) {
+    for (report, steps) in [(&mut one, Value::Array(Vec::new())), (&mut two, Value::Null)] {
+        let Value::Object(fields) = report else { panic!("{report:?}") };
+        let rounds = fields.iter_mut().find(|(key, _)| key == "rounds").unwrap();
+        let Value::Array(rounds) = &mut rounds.1 else { panic!("{rounds:?}") };
+        let [round] = rounds.as_mut_slice() else { panic!("{rounds:?}") };
+        assert_steps_taken_out(round, &steps);
+    }
+    assert_eq!(published(one), published(two));
+}
+
 fn withdraw_then_try(root: &Path, good: &str, options: &[&str]) -> Value {
     let main = r#"#define BAD
 #include "common.h"
@@ -483,7 +510,7 @@ int main(){return bad()-legacy::unrelated();}
     assert_eq!(get_u64(&result, "sweeps"), Some(10));
     check_bound(&result);
     assert_eq!(patch, fs::read_to_string(root.join("final.patch")).unwrap());
-    assert_eq!(published(one), published(result));
+    assert_published_alike(one, result);
 }
 
 const LATE: &str = r#"#include "common.h"
@@ -583,7 +610,7 @@ fn wp476_abandoned_second_pass_retains_the_exact_first_patch() {
     assert_eq!(get_u64(&result, "sweeps"), Some(3));
     assert_eq!(patch, fs::read(root.join("final.patch")).unwrap());
     check_bound(&result);
-    assert_eq!(published(one), published(result));
+    assert_published_alike(one, result);
 }
 
 fn replan_budget(root: &Path, limit: &str, options: &[&str]) -> Value {
@@ -652,7 +679,7 @@ fn wp476_replan_budget_loss_withdraws_h_at_four() {
     assert!(rows(result.get("sides").unwrap(), "movers").is_empty());
     assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
     check_bound(&result);
-    assert_eq!(published(one), published(result));
+    assert_published_alike(one, result);
 }
 
 #[test]
@@ -706,7 +733,7 @@ fn wp476_replan_at_five_credits_only_the_written_h() {
 "#;
     assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), expected);
     check_bound(&result);
-    assert_eq!(published(one), published(result));
+    assert_published_alike(one, result);
 }
 
 #[test]
@@ -752,7 +779,7 @@ int user(){return legacy::pick(0);}
     assert_eq!(last.get("image"), first.get("image"));
     check_bound(&result);
     assert_eq!(patch, fs::read_to_string(root.join("final.patch")).unwrap());
-    assert_eq!(published(one), published(result));
+    assert_published_alike(one, result);
 }
 
 // The unbanked judge uses strict input cover records, including when a
@@ -1024,7 +1051,9 @@ namespace legacy { inline int hook(){return 2;} }
     assert_eq!(get_u64(b, "movers_gained"), Some(1));
 
     // Pass 1 is based on T(0). Both readings give identical judgments.
-    let original = &rows(&one, "rounds")[0];
+    let (mut original, mut first) = (rows(&one, "rounds")[0].clone(), first.clone());
+    assert_steps_taken_out(&mut original, &Value::Array(Vec::new()));
+    assert_steps_taken_out(&mut first, &Value::Null);
     for key in ["publication", "site_ladders"] {
         assert_eq!(first.get(key), original.get(key), "{key}");
     }

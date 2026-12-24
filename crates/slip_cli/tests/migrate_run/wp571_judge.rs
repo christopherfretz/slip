@@ -115,10 +115,13 @@ fn wp571_an_overload_that_stays_must_not_change_a_call() {
                 .iter()
                 .map(|r| (get_str(r, "cause").unwrap(), get_str(r, "name").unwrap()))
                 .collect();
-            let expected: &[_] = if splits {
-                &[("split", "acme::hv(acme::N)"), ("split", "legacy::id()")]
-            } else {
-                &[]
+            let expected: &[_] = match (splits, mode) {
+                // `hv` stays before the first judgment (WP-726). The two
+                // openings of `id` are in one invocation, and only a judgment
+                // finds that one of them is not written.
+                (true, "one") => &[("split", "legacy::id()")],
+                (true, _) => &[("split", "acme::hv(acme::N)"), ("split", "legacy::id()")],
+                (false, _) => &[],
             };
             assert_eq!(found, expected, "{tag}: {:?}", run.summary);
         }
@@ -168,7 +171,8 @@ fn wp571_an_overload_beside_a_policy_stay_must_not_change_a_call() {
 
 /// The first image moves the declaration and leaves the definition. Verify
 /// accepts both of its readers, since no file has a declaration of each
-/// side, so only the split refutes it. The two rules need each other.
+/// side, so only the split refutes it. The two rules need each other. With one
+/// pass that image is not judged: `f` stays before it (WP-726).
 #[test]
 fn wp571_a_split_that_every_reader_accepts() {
     let main =
@@ -181,6 +185,10 @@ fn wp571_a_split_that_every_reader_accepts() {
         assert!(run.patch.contains("+#define OPEN namespace acme"), "{tag}: {}", run.patch);
         assert!(!run.patch.contains("BOTH(acme)"), "{tag}: {}", run.patch);
         assert!(run.side("movers").is_empty(), "{tag}: {:?}", run.summary);
+        if name == "one" {
+            assert!(rows(&run.summary, "refutations").is_empty(), "{tag}: {:?}", run.summary);
+            continue;
+        }
         let [("acme::f()", Some(_))] = run.splits("kept_via")[..] else {
             panic!("{tag}: {:?}", run.summary)
         };
