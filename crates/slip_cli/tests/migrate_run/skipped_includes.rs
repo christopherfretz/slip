@@ -1553,6 +1553,12 @@ fn a_librarys_optional_part_is_judged_whatever_its_reader_moves() {
                 (false, _) => "unattributed_ownership",
             };
             assert_eq!(get_str(&did.summary, "stop_reason"), Some(stop), "{what}: {}", did.text);
+            if stop == "gate_rejected" {
+                // No edit reaches the reader, and WP-623 accepts it. That
+                // does not switch the gate off.
+                let control = wp463_ladders::report(&did.summary).get("judged_control").unwrap();
+                assert_eq!(get_u64(control, "unchanged"), Some(1), "{what}: {control:?}");
+            }
         });
         optional_part(t).every(&name, &["--closed-world"], |what, did| {
             did.is_published(what, (15, 15));
