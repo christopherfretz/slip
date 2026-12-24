@@ -2,6 +2,7 @@
 //! (`spec/verify.md` §2.1 rule (2)), though the after image may have no
 //! definition left that the edit wrote. In every row the program gives 94 in
 //! one image and 9 in the other: `__builtin_LINE()` behind another `#line`.
+//! What `slip verify` does not see is in `wp710_limits`.
 
 use std::collections::BTreeSet;
 
@@ -11,10 +12,6 @@ use slip_model::overlay::{Content, Overlay, OverlayFile, OverlaySpan};
 use super::{Access, Digest, Fixture, Store, VerdictKind, declare, image, real_path};
 
 const CAUSE: &str = "ownership/skipped-group-reads-owned-macro";
-
-/// The row that `slip verify` does not see (`spec/verify.md` §2.1, "Limit"):
-/// it accepts a wrong image here.
-const LIMIT: &str = "pop-used";
 
 /// A row: its name, an owned header with the change to it (`{-` removed `-}`,
 /// `{+` written `+}`), the condition that the change turns, and the same
@@ -27,6 +24,20 @@ const PUSHED: &str = "#define OWN_K\n#pragma push_macro(\"OWN_K\")\n#undef OWN_K
 
 const ROWS: &[Row] = &[
     ("end", "#define OWN_K 7{- - 7-}\n", "#if OWN_K", "#if OWN_K || 1"),
+    ("body", "#define OWN_B {-0-}{+1+}\n#define OWN_K OWN_B\n", "#if OWN_K", "#if OWN_K || 1"),
+    (
+        "body-gains",
+        "#define OWN_B 1\n#define OWN_K {-1-}{+OWN_B+}\n#undef OWN_B\n#define OWN_B 0\n",
+        "#if OWN_K",
+        "#if OWN_K || 1",
+    ),
+    (
+        "body-loses",
+        "#define OWN_B 1\n#define OWN_K {-OWN_B-}{+1+}\n#undef OWN_B\n#define OWN_B 0\n",
+        "#if OWN_K",
+        "#if OWN_K || 1",
+    ),
+    ("body-call", "#define OWN_K{- -}{+()+} 1\n", "#if OWN_K", "#if OWN_K || 1"),
     ("line", "{-#define OWN_K\n-}", IFDEF, STAYS),
     ("comment", "{+/*+}\n#define OWN_K\n{+*/+}\n", IFDEF, STAYS),
     ("line-comment", "{+//+}#define OWN_K\n", IFDEF, STAYS),
@@ -44,7 +55,6 @@ const ROWS: &[Row] = &[
     ("pop", "{+#pragma pop_macro(\"OWN_K\")\n+}", IFDEF, STAYS),
     ("pragma-pop", "{+_Pragma(\"pop_macro(\\\"OWN_K\\\")\")\n+}", IFDEF, STAYS),
     ("pop-removed", "{-_Pragma(\"pop_macro(\\\"OWN_K\\\")\")\n-}", IFDEF, STAYS),
-    (LIMIT, "#define POP _Pragma(\"pop_macro(\\\"OWN_K\\\")\")\n{-POP-}\n", IFDEF, STAYS),
     ("include-undefs", "#define OWN_K\n{+#include \"off.h\"\n+}", IFDEF, STAYS),
     ("include-renamed", "#include \"{-on-}{+off+}.h\"\n", IFDEF, STAYS),
     ("include-removed", "{-#include \"on.h\"\n-}", IFDEF, STAYS),
@@ -63,7 +73,7 @@ const ROWS: &[Row] = &[
 ];
 
 /// The two images of a marked text, and the places of its edits.
-fn marked(text: &str) -> (String, String, Vec<OverlaySpan>) {
+pub(super) fn marked(text: &str) -> (String, String, Vec<OverlaySpan>) {
     let (mut pre, mut post, mut spans) = (String::new(), String::new(), Vec::<OverlaySpan>::new());
     let mut rest = text;
     while let Some(at) = rest.find("{-").into_iter().chain(rest.find("{+")).min() {
@@ -191,8 +201,7 @@ fn refused(rows: &[Row], std: &str, overlay: bool, world: &[&str]) -> BTreeSet<S
 fn all_turned(std: &str) {
     let worlds = [&[][..], &["--open-world"]];
     for rows in HALVES.map(|half| &ROWS[half]) {
-        let seen = rows.iter().filter(|row| row.0 != LIMIT);
-        let turned = seen.flat_map(|r| ["dep", "own"].map(|p| format!("{}-{p}", r.0)));
+        let turned = rows.iter().flat_map(|r| ["dep", "own"].map(|p| format!("{}-{p}", r.0)));
         let turned: BTreeSet<String> = turned.collect();
         for overlay in [false, true] {
             for world in worlds {

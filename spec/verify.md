@@ -652,27 +652,38 @@ is a **dependency entity** if
   the rule is the same in both worlds.
   - *Why these directives are enough.* Two preprocessings of one text part
     first at a directive that both reach and that reads something the change
-    edited. Any other directive turns only after one of these did, so the
-    reader is already refused. Read are, too: a `__LINE__`, `__COUNTER__` or
+    edited. Where the edit leaves the directives of its files as they were, any
+    other directive turns only after one of these did, so the reader is
+    already refused. Read are, too: a `__LINE__`, `__COUNTER__` or
     `__INCLUDE_LEVEL__` where a file of the reader was edited, and a
     definition that `pop_macro` gives back when an edit wrote one of that
     name.
   - *What an edit takes away.* A `#define` that an edit removes, comments out
-    or undefines leaves nothing to read in the after image. So where the
-    directives of an edited file are not the ones it had, every directive of
-    owned text is compared, and every one that reads a name which owned text
-    defines or undefines in either image. Whether they are is said by the
-    front end's raw tokens of the file's two texts, never by its bytes:
-    directives are compared in order, token by token, and only the text after
-    the name of a `#define` may differ, because the rule above covers it. An
-    edit of the text between directives (a name, a qualifier, a namespace
-    block, a comment) changes no list and asks nothing. A written literal
-    `#include` asks only for the directives that read a name which the file it
-    brings in defines or undefines. A directive found this way whose place the
-    before image never reached is not refused for that: an earlier one
-    decides, and is compared itself.
-  - *Limit.* A removed use of a macro whose replacement holds
-    `_Pragma("pop_macro(...)")` is not seen as a directive.
+    or undefines leaves nothing to read in the after image. So the directives
+    of each edited file are listed for its text before and after, by the front
+    end's raw lexer, once with trigraphs off and once with them on. It says
+    where a directive begins and ends; the bytes of the file are not looked at
+    otherwise, and only the text of a directive that it bounds is compared.
+    Where the two lists differ, or there is no list, every directive of owned
+    text is compared, and every one that reads a name which owned text defines
+    or undefines in either image. An edit between directives (a name, a
+    qualifier, a namespace block, a comment) changes no list and asks nothing.
+    Two differences of the lists ask nothing by themselves:
+    - the text after the name of a `#define`, because the rule for edited
+      definitions compares every directive that reads it;
+    - a literal `#include` that the edit wrote, because it decides no directive
+      itself: what it brings in does, by the names that it defines or
+      undefines. The directives that read a name which owned text brought in
+      this way defines or undefines are compared.
+
+    A directive found by the lists whose place the before image never reached
+    is not refused for that: an earlier one decides, and is compared itself.
+  - *Limits.* An image that adds, removes or reorders `#include` lines is
+    compared only as far as the directive lists and the readers' records show;
+    a header read earlier than before can change a value unseen. A removed use
+    of a macro whose replacement holds `_Pragma("pop_macro(...)")` is not seen
+    as a directive. Both are pinned with their values:
+    `wp710_an_image_with_another_order_of_includes_is_accepted_known_limit`.
   - *How it is matched.* A directive is the same one in both images by its
     file, its place in the unedited text and the number of times the
     translation unit reached that place. A file included twice has two

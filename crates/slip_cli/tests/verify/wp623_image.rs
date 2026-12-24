@@ -22,7 +22,7 @@ struct Case {
     after: &'static [(&'static str, &'static str)],
     links: [&'static [(&'static str, &'static str)]; 2],
     /// The exit code with an undecided line in `a.cpp`, and without: 1 is a
-    /// mismatch, 4 an image that is not compared.
+    /// mismatch, 4 an image that is not compared (1 in the closed world).
     exits: [i32; 2],
 }
 
@@ -142,13 +142,19 @@ fn wp623_a_tree_that_changes_what_a_unit_reads_is_compared() {
                          \"clang++ -std={standard} {options} -c a.cpp\"}}]"
                     ),
                 );
-                let plan = f.parse();
                 let (s, post) = (Fixture::text(&f.path("s")), Fixture::text(&f.path("post")));
-                let (out, report) = f.verify_report(&plan, &["--root", &s, "--post", &post]);
-                assert_eq!(u64_at(&report, "observers.unchanged"), 0, "{what}");
-                assert_eq!(out.code(), Some(exit), "{what} {tag}: {out:?}");
-                let found = u64::from(exit == 1);
-                assert_eq!(u64_at(&report, "observers.mismatch"), found, "{what} {tag}");
+                let closed = (f.parse(), if exit == 4 { 1 } else { exit });
+                let open = (exit == 4).then(|| (f.parse_open(), exit));
+                for (plan, code) in std::iter::once(closed).chain(open) {
+                    let (out, report) = f.verify_report(&plan, &["--root", &s, "--post", &post]);
+                    assert_eq!(u64_at(&report, "observers.unchanged"), 0, "{what}");
+                    assert_eq!(out.code(), Some(code), "{what} {tag}: {out:?}");
+                    let found = u64::from(exit == 1);
+                    assert_eq!(u64_at(&report, "observers.mismatch"), found, "{what} {tag}");
+                    let verdict = ["verified", "not verified", "incomplete"];
+                    let verdict = verdict[[0, 1, 4].iter().position(|&c| c == code).unwrap()];
+                    assert_eq!(out.value("verdict"), Some(verdict), "{what} {tag}");
+                }
                 // The line has no part in the value.
                 if line.is_empty() {
                     continue;

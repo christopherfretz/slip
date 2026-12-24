@@ -58,6 +58,8 @@ mod wp467_conversion_denoted;
 #[path = "verify/wp420_closed_world.rs"]
 mod wp420_closed_world;
 
+#[path = "verify/wp710_limits.rs"]
+mod wp710_limits;
 #[path = "verify/wp710_places.rs"]
 mod wp710_places;
 #[path = "verify/wp710_removed.rs"]
