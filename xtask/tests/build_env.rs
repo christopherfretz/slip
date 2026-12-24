@@ -7,9 +7,9 @@ mod build_fixture;
 mod common;
 
 use common::Fixture;
+use common::slot_server::{FORMS, SlotServer};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use xtask::corpus::build_env::{BuildEnv, Jobserver};
@@ -111,7 +111,7 @@ fn wp283_real_make_and_cmake_under_a_hostile_caller() {
                 .envs(vars)
                 .env("PATH", &path)
                 .env(CHILD, phase),
-        );
+        )
     };
     child("configure", &hostile);
     for flags in ["n", "i", "t", "--ignore-errors", "-- CXX_FLAGS=-DINJECTED"] {
@@ -124,18 +124,35 @@ fn wp283_real_make_and_cmake_under_a_hostile_caller() {
         child("proj-bad", &BTreeMap::from([(key.clone(), value.clone())]));
     }
     child("proj-ok", &hostile);
-    std::fs::remove_file(f.path("proj-ok/fx")).unwrap();
-    let fifo = f.path("jobserver");
-    success(Command::new("mkfifo").arg(&fifo));
-    let mut hold = std::fs::OpenOptions::new().read(true).write(true).open(&fifo).unwrap();
-    hold.write_all(b"+").unwrap();
-    let mut vars = hostile;
-    vars.insert(
-        "MAKEFLAGS".into(),
-        format!("ni -j2 --jobserver-auth=fifo:{} -- CXX_FLAGS=-DINJECTED", fifo.display()).into(),
-    );
-    child("proj-ok", &vars);
-    assert_eq!(slip_exec::jobserver::status(&fifo).unwrap(), 1, "make returned the FIFO token");
+    for form in FORMS {
+        std::fs::remove_file(f.path("proj-ok/fx")).unwrap();
+        let mut server = SlotServer::start(form, 1, f.root());
+        let mut vars = hostile.clone();
+        let flags = format!("ni{} -- CXX_FLAGS=-DINJECTED", server.makeflags());
+        vars.insert("MAKEFLAGS".into(), flags.into());
+        child("proj-ok", &vars);
+        // make has returned the slot.
+        server.wait_held(0);
+    }
+    // `spec/exec.md` §3: a jobserver that is announced and cannot be used
+    // gives one warning, and make runs one job.
+    let plain = f.path("extra.mk");
+    let neither = "it is neither a fifo nor a character device";
+    for (word, reason) in [
+        (
+            "--jobserver-auth=3,4".to_owned(),
+            "the descriptor form is not supported, only `fifo:<path>`",
+        ),
+        (format!("--jobserver-auth=fifo:{}", plain.display()), neither),
+    ] {
+        std::fs::remove_file(f.path("proj-ok/fx")).unwrap();
+        let vars = BTreeMap::from([("MAKEFLAGS".into(), format!(" -j4 {word}").into())]);
+        let out = child("proj-ok", &vars);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        let said = format!("cannot use the jobserver `{word}` of MAKEFLAGS: {reason}; running");
+        assert_eq!(stderr.matches("cannot use the jobserver").count(), 1, "{stderr}");
+        assert!(stderr.contains(&said), "{stderr}");
+    }
 }
 
 #[test]

@@ -2523,6 +2523,9 @@ overlay creates no file (§7.1): an overlay file with no identity is a
 path that finds nothing, which a lookup that failed in the pre-image
 (an `#include` or `__has_include` probed and not found) could find in
 the post-image, so then no observer is unchanged (`verify.md` §5.5 (b)).
+In a migration, an entry whose `post` is its `pre` edits nothing, and the
+response files of the command are inputs too
+(`spec/landed/migrate/WP-623.md` §2).
 
 ("Open questions": a trusted filter of keys in the map shard would let
 most observers that read no overlay file skip the job.)
@@ -4141,7 +4144,7 @@ declared <id>: rules <n>, exempt <n>
 overlay <id>: files <n>, spellings <n>
 verify: verified <n>, unchanged <n>, mismatch <n>, not_parsed <n>, unverifiable <n>, never_parsed <n>, failed <n>
 tier <strict|by_outcome|not_accepted>: strict <n>, by_outcome <n>, not_accepted <n>[; run reasons <reason> …][; limits open_configuration <n>]   verify.md §7.4 (WP-284; limits WP-290)
-world: <closed | open>[; <what is missing>]    migrate.md §1.1
+world: <closed | open>[; <what is missing>]    migrate.md §1.1; `apply` prints it after `state`, for the plan and the selection of the stored result, and `open` when the store no longer has them
 agreement: stale <n>, unused rules <n>
 identical: unchanged <n>, rule matched <n>, walks differ <n>       Rule U (verify.md §5.5); omitted when the first two are 0
 walks differ <main file>                  one per observer of the third count, in plan order

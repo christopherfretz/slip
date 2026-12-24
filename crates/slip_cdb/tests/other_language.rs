@@ -36,10 +36,11 @@ impl FrontEndCheck for AcceptsAll {
 fn plan(file: &str, arguments: &str, check: &dyn FrontEndCheck) -> Plan {
     let t = TempDir::new("other-language");
     t.write("mod/keep", "");
+    t.write("mods.d/keep", "");
     t.write("options", "-x c++");
     let words: Vec<&str> = arguments.split(' ').collect();
     for word in words.iter().skip(1).chain([&file]) {
-        let source = !word.starts_with(['-', '@']) && !word.contains("gone");
+        let source = !word.starts_with(['-', '@']) && !word.contains("gone") && *word != "mods.d";
         if source && word.contains('.') {
             t.write(word, "");
         }
@@ -84,6 +85,8 @@ fn s6_3_fortran_by_extension_and_by_x() {
         // The scan reads the value of `-J` as a second input.
         ("x.f90", "gfortran -J mod -c x.f90", FORTRAN),
         ("x.f90", "gfortran -J not_yet -c x.f90", FORTRAN),
+        // The directory's name looks like a source's.
+        ("x.f90", "gfortran -c x.f90 -J mods.d", FORTRAN),
         // The build makes it.
         ("gone.f90", "gfortran -c gone.f90", FORTRAN),
         ("x.inc", "gfortran -x f95 -c x.inc", FORTRAN),

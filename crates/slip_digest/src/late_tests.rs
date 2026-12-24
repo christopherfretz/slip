@@ -209,7 +209,11 @@ mod tests {
         // it may name an owned file (`spec/landed/verify/WP-242.md`).
         let owned_named =
             |written: &str| (written == "missing.h").then(|| b"/t/api/missing.h".to_vec());
-        let policy = crate::SkippedIncludePolicy { closed_world: false, owned_named: &owned_named };
+        let policy = crate::SkippedIncludePolicy {
+            closed_world: false,
+            before: &crate::Untouched,
+            owned_named: &owned_named,
+        };
         fixture_with(&files, &["SWITCH"], |input, ro| {
             let table = table("nowhere");
             let mut options = options(&table, ro);
@@ -280,7 +284,11 @@ mod tests {
         let owned_named = |_: &str| None;
         let place = |file: &str, line, column| (file.as_bytes().to_vec(), line, column);
         for closed_world in [false, true] {
-            let policy = crate::SkippedIncludePolicy { closed_world, owned_named: &owned_named };
+            let policy = crate::SkippedIncludePolicy {
+                closed_world,
+                before: &crate::Untouched,
+                owned_named: &owned_named,
+            };
             fixture_with(&files, &[], |input, ro| {
                 let table = table("nowhere");
                 let mut options = options(&table, ro);

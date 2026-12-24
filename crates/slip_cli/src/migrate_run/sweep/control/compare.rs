@@ -25,7 +25,12 @@ pub(super) struct Measured {
     /// The readers of tier `unverified`, with their reasons, and whether
     /// verify accepts them all the same.
     pub unverified: Vec<(Digest, String, bool)>,
+    /// The readers of no edited file, whatever verify said of them.
+    pub unchanged: slip_verify::run::IdenticalFold,
 }
+
+/// How many rows of one unchanged reader the report lists.
+const LISTED: usize = 64;
 
 fn reasons(o: &MigrationVerdict) -> String {
     o.reasons.iter().map(|r| r.name()).collect::<Vec<_>>().join(" ")
@@ -98,6 +103,24 @@ impl Measured {
         });
         let unverified = Value::Array(rows.collect());
         [("unverified".into(), unverified), ("stopped_by_verify_alone".into(), stopped)]
+    }
+
+    /// How many readers are `unchanged`, and the rows of those that verify
+    /// did not verify all the same.
+    pub(super) fn unchanged(&self, basis: &Basis<'_>) -> Result<[(String, Value); 2]> {
+        let mut readers = Vec::new();
+        for id in self.unchanged.overruled.values() {
+            let rows = basis.findings(self.verdict.verify_round, *id)?;
+            let listed = rows.iter().take(LISTED).map(blame::finding_detail).collect();
+            readers.push(json_obj(vec![
+                ("observer", Value::Str(id.to_string())),
+                ("main", main_of(basis.tracks, *id)),
+                ("omitted", json_u64(rows.len().saturating_sub(LISTED) as u64)),
+                ("rows", Value::Array(listed)),
+            ]));
+        }
+        let unchanged = json_u64(self.unchanged.unchanged);
+        Ok([("unchanged".into(), unchanged), ("overruled".into(), Value::Array(readers))])
     }
 
     /// Everything that kept this image back.
@@ -233,6 +256,7 @@ impl Engine<'_, '_> {
             evidence: Evidence { diagnosed: BTreeMap::new(), inputs: None, ..evidence },
             publishes,
             unverified,
+            unchanged: report.identical().clone(),
         };
         Ok(protocol::Judgment { evidence, readers })
     }

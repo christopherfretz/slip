@@ -193,9 +193,12 @@ fn wp475_deferred_local_destructor_stays_indeterminate() {
         ],
     );
     assert_verdict(&out, &report, "not_verified");
-    assert_eq!(groups(&report), [("indeterminate".to_owned(), "use()".to_owned())]);
-    let finding = &super::get(&report, "findings.groups").as_array().unwrap()[0];
-    assert_eq!(super::str_at(finding, "cause"), "unsupported local/deferred-exception-spec");
+    // The destructor's body is a unit of its own (WP-611), with the same cause.
+    let want = [("indeterminate", "use()"), ("derived_indeterminate", "use()::local(0)::~L()")];
+    assert_eq!(groups(&report), want.map(|(k, n)| (k.to_owned(), n.to_owned())));
+    for finding in super::get(&report, "findings.groups").as_array().unwrap() {
+        assert_eq!(super::str_at(finding, "cause"), "unsupported local/deferred-exception-spec");
+    }
 }
 
 /// Kiln can leave an empty list and a body on a constructor with a failed

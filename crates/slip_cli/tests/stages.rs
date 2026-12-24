@@ -70,6 +70,8 @@ const ROUND: u64 = 1;
 
 struct Fx {
     root: case_scratch::Scratch,
+    /// The world its plans are for.
+    closed_world: bool,
 }
 
 /// What a finished `slip` did.
@@ -235,7 +237,7 @@ impl Fx {
     fn new_in(scratch: case_scratch::Scratch) -> Fx {
         let root = scratch.canonicalized().unwrap();
         fs::create_dir_all(root.join("src")).unwrap();
-        let fx = Fx { root };
+        let fx = Fx { root, closed_world: false };
         fx.reset_tree();
         fx
     }
@@ -339,7 +341,7 @@ impl Fx {
             .collect();
         observers.sort_by_key(|o| o.id);
         let plan = Plan {
-            closed_world: false,
+            closed_world: self.closed_world,
             tool_slip: "s".into(),
             tool_kiln: slip_kiln::kiln_version().into(),
             configurations: vec![Configuration {
@@ -977,19 +979,23 @@ fn apply_patch(fx: &Fx, result: &str, patch: &Path, allow: &[&str]) -> Out {
 }
 
 /// §7.3, §10.5: a verified result written: the tree is the post-image,
-/// `written 3 file(s)`, status 0.
+/// `written 3 file(s)`, status 0, with the world it answers for.
 #[test]
 fn s7_3_apply_verified_write() {
-    let (fx, _, overlay) = agreed("write", Fx::rename);
-    let r = fx.publish_result(&fx.result(fx.edit_set_id(), Some(overlay), State::Verified));
-    let out = apply_write(&fx, &r[..12], &[]);
-    out.expect(0);
-    assert_eq!(
-        out.lines(),
-        vec![format!("result {r}"), "state verified".to_owned(), "written 3 file(s)".to_owned()]
-    );
-    assert!(fx.tree_is_post());
-    assert!(!fx.store().journal_path().exists());
+    for (world, closed_world) in [("open", false), ("closed", true)] {
+        let mut fx = Fx::new(&format!("write-{world}"));
+        fx.closed_world = closed_world;
+        let (_, set, out) = fx.reduced(&fx.rename(), &agreeing());
+        out.expect(0);
+        let (overlay, _) = fx.overlay(set);
+        let r = fx.publish_result(&fx.result(fx.edit_set_id(), Some(overlay), State::Verified));
+        let out = apply_write(&fx, &r[..12], &[]);
+        out.expect(0);
+        let (result, world) = (format!("result {r}"), format!("world: {world}"));
+        assert_eq!(out.lines(), [&*result, "state verified", &*world, "written 3 file(s)"]);
+        assert!(fx.tree_is_post());
+        assert!(!fx.store().journal_path().exists());
+    }
 }
 
 impl Fx {
