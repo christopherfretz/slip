@@ -7428,8 +7428,11 @@ int main(void) { struct A { int x; } __attribute__((aligned(sizeof(struct { enum
 ```
 
 `K = 1` changed to `K = 2` is `verified` (the program returns 1 with both). With
-a use of `K` the function is indeterminate as before. WP-652 is to read the tag
-from its new place.
+a use of `K` every such image is still refused. Where the use is a value
+(`return K;`), the function is indeterminate as before. Where it is in a type
+(`char a[K];`), the function is compared and `changed`, and its operands unit,
+`main()::<operands>`, is indeterminate. WP-652 is to read the tag from its new
+place.
 
 No such change that alters a program's value was found. That is a search, not a
 proof. The changes tried, in C11, C17 and C23, with the values of clang 19 and
