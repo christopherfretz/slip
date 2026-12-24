@@ -69,6 +69,13 @@ world: open; the command of <file> left out (<reason>)
 
 The third and the fourth can stand in one line, in that order.
 
+A run that selects part of the database judges nothing in the judged modes
+(`--site-ladders`, `--judged-control`), in either world: it publishes nothing
+and stops with `verify_rejected` or `incomplete_verification`
+(`spec/landed/migrate/WP-584.md` §2). What it reports as not moved is then no
+measure of the open world. To judge a part, give a database that holds only
+its commands.
+
 **Commands beside the run.** A Fortran source holds no C++ name. Its command
 (`other_language`, `spec/cdb.md` §6.3) neither opens the world nor makes
 `slip plan` exit 1, and an owned file that it names is no `closure_gap`,
