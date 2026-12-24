@@ -357,7 +357,8 @@ fn friend_first_an_open_world_plans_the_same() {
             let root = test_root(&format!("friend-first-closed-{mode}-{}", &std[3..]));
             let (closed, patch) = migrate(&root, program, options, std);
             let root = test_root(&format!("friend-first-open-{mode}-{}", &std[3..]));
-            let (open, open_patch) = migrate(&root, program, &options[1..], std);
+            let options = [&["--open-world"][..], &options[1..]].concat();
+            let (open, open_patch) = migrate(&root, program, &options, std);
             for (summary, value) in [(&closed, true), (&open, false)] {
                 let said = get_field(summary, "closed_world");
                 assert_eq!(said, Some(&Value::Bool(value)), "{mode} {std}");
