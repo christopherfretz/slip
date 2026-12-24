@@ -9,7 +9,8 @@
 //! from the owned lists of the readers' pre-image maps, which hold them as the
 //! front end declared them.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+use std::collections::btree_map::{BTreeMap, Entry};
 
 use slip_exec::store::Store;
 use slip_model::declared::{Declared, ExistingLocal, ExistingOpening};
@@ -135,16 +136,20 @@ impl Openings {
     ) -> Result<()> {
         let mut of_reader = Vec::new();
         for &id in crate::verify_job::complete_owned_lists(pre, files).unwrap_or_default() {
-            if !self.lists.contains_key(&id) {
-                let bad = |e: String| Failure::Input(format!("migrate run: owned list {id}: {e}"));
-                let bytes = store
-                    .read_blob(&id)
-                    .map_err(|e| commands::store_failure(store.root(), &e))?
-                    .ok_or_else(|| bad("missing from the store".to_owned()))?;
-                let list = OwnedList::from_bytes(&bytes).map_err(|e| bad(e.to_string()))?;
-                self.lists.insert(id, Below::new(list, &rule.to));
-            }
-            if !self.lists[&id].spaces.is_empty() {
+            let below = match self.lists.entry(id) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let bad =
+                        |e: String| Failure::Input(format!("migrate run: owned list {id}: {e}"));
+                    let bytes = store
+                        .read_blob(&id)
+                        .map_err(|e| commands::store_failure(store.root(), &e))?
+                        .ok_or_else(|| bad("missing from the store".to_owned()))?;
+                    let list = OwnedList::from_bytes(&bytes).map_err(|e| bad(e.to_string()))?;
+                    entry.insert(Below::new(list, &rule.to))
+                }
+            };
+            if !below.spaces.is_empty() {
                 of_reader.push(id);
             }
         }

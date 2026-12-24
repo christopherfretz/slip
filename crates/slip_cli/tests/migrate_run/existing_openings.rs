@@ -58,7 +58,11 @@ fn programs() -> Vec<Program<'static>> {
 }
 
 fn sources<'a>(program: &'a Program<'_>) -> impl Iterator<Item = &'a str> {
-    program.files.iter().map(|(file, _)| file.as_str()).filter(|file| file.ends_with(".cpp"))
+    program
+        .files
+        .iter()
+        .map(|(file, _)| file.as_str())
+        .filter(|file| Path::new(file).extension().is_some_and(|e| e == "cpp"))
 }
 
 /// Links the program with `compiler` and runs it.
