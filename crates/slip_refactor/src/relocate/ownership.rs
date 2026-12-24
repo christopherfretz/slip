@@ -497,12 +497,17 @@ pub(super) fn collect(
         // one too (WP-622): that declaration keeps its namespace, and every declaration of
         // the entity must keep the namespace it shares with it. Its row is the read-only
         // declaration's, so it is a dependency's, which stays (S1), whichever declaration
-        // comes first.
+        // comes first. Not with a declaration outside the root: a use that moved without
+        // its definition could find that one, for which GCC has no definition and no
+        // constant value.
         let c_linkage_of_dependency = ast.language_linkage(e) == LanguageLinkage::C
             && !keys.owned(e)
             && file_cache
                 .expansion_class(sm, ast.decls.get(d).loc())
-                .is_some_and(|(_, class)| class == FileClass::ReadOnly);
+                .is_some_and(|(_, class)| class == FileClass::ReadOnly)
+            && ast
+                .redecls_of(e)
+                .all(|r| ns_cache.under_from(ast, ast.enclosing_namespace_by_ctx(r)));
         let is_plain_unit = ((d == e && keys.owned(e)) || c_linkage_of_dependency)
             && !is_spec
             && !is_guide

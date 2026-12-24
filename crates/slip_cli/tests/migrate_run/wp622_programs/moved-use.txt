@@ -1,0 +1,382 @@
+A read-only header declares the function or variable in the old root, and a
+template that moves uses it. The owned definition is in the old root.
+
+Where the header declares it in the old root only, the definition stays there.
+Where another declaration is outside the old root, the definition moves with
+its use: if it stayed, the use would find the other declaration, for which GCC
+has no constant value and no definition. That image is right for most programs
+here and wrong for `mu-ro-use-dest` and `mu-ro-use-global`, whose header uses the
+old declaration too. The namespaces that declare and define the function are the
+same in both kinds, so verify refuses both, and the judged control and the
+ladders publish nothing. These losses are pinned, not wanted.
+
+For the programs with a line `stay legacy::...` in their comment there is a right
+image in which the definition stays and the template that uses it stays with it.
+The row `ordinary_lookup` of the plan pairs the two. Ordinary mode follows it;
+the judged control and the ladders only record it (`slip_reduce/src/fold.rs`).
+Finding that hold is for a later check of what g++ emits.
+
+=== mu-const-dest
+# Right image, in each mode, with the policy line `stay legacy::p`:
+# `acme::g` calls `::legacy::p<int>(0)`.
+value 1
+publishes ordinary
+loss judged ladders: check 4.6 cannot tell this split from the wrong one; the record is WP-675's
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" constexpr int w(int); }
+namespace acme { extern "C" constexpr int w(int); }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" constexpr int w(int a) { return a; } }
+namespace legacy {
+template <class T, int V = w(T{7})> int p(int) { return 1; }
+template <class T> int p(...) { return 2; }
+int g() { return p<int>(0); }
+}
+int main() { return legacy::g(); }
+=== mu-const-global
+# Right image, in each mode, with the policy line `stay legacy::p`:
+# `acme::g` calls `::legacy::p<int>(0)`.
+value 1
+publishes ordinary
+loss judged ladders: check 4.6 cannot tell this split from the wrong one; the record is WP-675's
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" constexpr int w(int); }
+extern "C" constexpr int w(int);
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" constexpr int w(int a) { return a; } }
+namespace legacy {
+template <class T, int V = w(T{7})> int p(int) { return 1; }
+template <class T> int p(...) { return 2; }
+int g() { return p<int>(0); }
+}
+int main() { return legacy::g(); }
+=== mu-body-dest
+# Right image, in each mode, with the policy line `stay legacy::k`:
+# `acme::g` calls `::legacy::k(1)`.
+value 1
+publishes ordinary
+loss judged ladders: check 4.6 cannot tell this split from the wrong one; the record is WP-675's
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int w(int); }
+namespace acme { extern "C" inline int w(int); }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" inline int w(int a) { return a; } }
+namespace legacy { template <class T> int k(T t) { return w(t); } int g() { return k(1); } }
+int main() { return legacy::g(); }
+=== mu-body-global
+# Right image, in each mode, with the policy line `stay legacy::k`:
+# `acme::g` calls `::legacy::k(1)`.
+value 1
+publishes ordinary
+loss judged ladders: check 4.6 cannot tell this split from the wrong one; the record is WP-675's
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int w(int); }
+extern "C" inline int w(int);
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" inline int w(int a) { return a; } }
+namespace legacy { template <class T> int k(T t) { return w(t); } int g() { return k(1); } }
+int main() { return legacy::g(); }
+=== mu-ro-use-dest
+# Right image, in each mode, with the policy line `stay legacy::p`:
+# `acme::g` calls `::legacy::p<int>(0)`.
+value 11
+publishes ordinary
+was_wrong judged ladders
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" constexpr int w(int); }
+namespace acme { extern "C" constexpr int w(int); }
+namespace legacy { template <class T, int V = legacy::w(T{7})> int q(int) { return 1; } template <class T> int q(...) { return 2; } }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" constexpr int w(int a) { return a; } }
+namespace legacy {
+template <class T, int V = w(T{7})> int p(int) { return 1; }
+template <class T> int p(...) { return 2; }
+int g() { return p<int>(0) * 10 + q<int>(0); }
+}
+int main() { return legacy::g(); }
+=== mu-ro-use-global
+# Right image, in each mode, with the policy line `stay legacy::p`:
+# `acme::g` calls `::legacy::p<int>(0)`.
+value 11
+publishes ordinary
+was_wrong judged ladders
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" constexpr int w(int); }
+extern "C" constexpr int w(int);
+namespace legacy { template <class T, int V = legacy::w(T{7})> int q(int) { return 1; } template <class T> int q(...) { return 2; } }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" constexpr int w(int a) { return a; } }
+namespace legacy {
+template <class T, int V = w(T{7})> int p(int) { return 1; }
+template <class T> int p(...) { return 2; }
+int g() { return p<int>(0) * 10 + q<int>(0); }
+}
+int main() { return legacy::g(); }
+=== mu-const-old-only
+# Right image, in each mode, with the policy line `stay legacy::p`:
+# `acme::g` calls `::legacy::p<int>(0)`.
+value 1
+publishes ordinary
+loss judged ladders: the definition stays, and a call that argument-dependent lookup may extend has no edit, so the use cannot reach it
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" constexpr int w(int); }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" constexpr int w(int a) { return a; } }
+namespace legacy {
+template <class T, int V = w(T{7})> int p(int) { return 1; }
+template <class T> int p(...) { return 2; }
+int g() { return p<int>(0); }
+}
+int main() { return legacy::g(); }
+=== mu-body-old-only
+# Right image, in each mode, with the policy line `stay legacy::k`:
+# `acme::g` calls `::legacy::k(1)`.
+value 1
+publishes ladders ordinary
+loss judged: the definition stays, and a call that argument-dependent lookup may extend has no edit, so the use cannot reach it
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int w(int); }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" inline int w(int a) { return a; } }
+namespace legacy { template <class T> int k(T t) { return w(t); } int g() { return k(1); } }
+int main() { return legacy::g(); }
+=== mu-adl-dest
+# Right image, in each mode, with the policy line `stay legacy::k`:
+# `acme::g` calls `::legacy::k(lib::A()) + ::legacy::k(3)`.
+value 43
+publishes ordinary
+loss judged ladders: check 4.6 cannot tell this split from the wrong one; the record is WP-675's
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" constexpr int w(int); }
+namespace acme { extern "C" constexpr int w(int); }
+namespace lib { struct A { constexpr operator int() const { return 7; } }; constexpr int w(A) { return 40; } }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" constexpr int w(int a) { return a; } }
+namespace legacy { template <class T> constexpr int k(T t) { return w(t); } int g() { return k(lib::A()) + k(3); } }
+int main() { return legacy::g(); }
+=== mu-adl-global
+# Right image, in each mode, with the policy line `stay legacy::k`:
+# `acme::g` calls `::legacy::k(lib::A()) + ::legacy::k(3)`.
+value 43
+publishes ordinary
+loss judged ladders: check 4.6 cannot tell this split from the wrong one; the record is WP-675's
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" constexpr int w(int); }
+extern "C" constexpr int w(int);
+namespace lib { struct A { constexpr operator int() const { return 7; } }; constexpr int w(A) { return 40; } }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" constexpr int w(int a) { return a; } }
+namespace legacy { template <class T> constexpr int k(T t) { return w(t); } int g() { return k(lib::A()) + k(3); } }
+int main() { return legacy::g(); }
+=== mu-adl-old-only
+# Right image, in each mode, with the policy line `stay legacy::k`:
+# `acme::g` calls `::legacy::k(lib::A()) + ::legacy::k(3)`.
+value 43
+publishes ladders ordinary
+loss judged: the definition stays, and a call that argument-dependent lookup may extend has no edit, so the use cannot reach it
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" constexpr int w(int); }
+namespace lib { struct A { constexpr operator int() const { return 7; } }; constexpr int w(A) { return 40; } }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" constexpr int w(int a) { return a; } }
+namespace legacy { template <class T> constexpr int k(T t) { return w(t); } int g() { return k(lib::A()) + k(3); } }
+int main() { return legacy::g(); }
+=== mu-var-dest
+# Right image: the definition moves with its use.
+value 1
+publishes ordinary
+loss judged ladders: check 4.6 cannot tell this split from the wrong one; the record is WP-675's
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" const int v; }
+namespace acme { extern "C" const int v; }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" const int v = 7; }
+namespace legacy {
+template <class T, int V = v + T{}> int p(int) { return 1; }
+template <class T> int p(...) { return 2; }
+int g() { return p<int>(0); }
+}
+int main() { return legacy::g(); }
+=== mu-var-global
+# Right image: the definition moves with its use.
+value 1
+publishes ordinary
+loss judged ladders: check 4.6 cannot tell this split from the wrong one; the record is WP-675's
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" const int v; }
+extern "C" const int v;
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" const int v = 7; }
+namespace legacy {
+template <class T, int V = v + T{}> int p(int) { return 1; }
+template <class T> int p(...) { return 2; }
+int g() { return p<int>(0); }
+}
+int main() { return legacy::g(); }
+=== mu-body-other
+# Right image: the definition moves with its use.
+value 1
+publishes ordinary
+loss judged ladders: check 4.6 cannot tell this split from the wrong one; the record is WP-675's
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int w(int); }
+namespace other { extern "C" inline int w(int); }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" inline int w(int a) { return a; } }
+namespace legacy { template <class T> int k(T t) { return w(t); } int g() { return k(1); } }
+int main() { return legacy::g(); }
+=== mu-body-dest-nested
+# Right image: the definition moves with its use.
+# With ladders main published a wrong one.
+value 1
+publishes ordinary
+loss judged: check 4.6 cannot tell this split from the wrong one; the record is WP-675's
+was_wrong ladders
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int w(int); }
+namespace acme { namespace b { extern "C" inline int w(int); } }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" inline int w(int a) { return a; } }
+namespace legacy { template <class T> int k(T t) { return w(t); } int g() { return k(1); } }
+int main() { return legacy::g(); }
+=== mu-body-late-dest
+# Right image: the definition moves with its use.
+# With ladders main published a wrong one.
+value 1
+publishes ordinary
+loss judged: check 4.6 cannot tell this split from the wrong one; the record is WP-675's
+was_wrong ladders
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int w(int); }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" inline int w(int a) { return a; } }
+namespace legacy { template <class T> int k(T t) { return w(t); } int g() { return k(1); } }
+#include "dep/e.h"
+int main() { return legacy::g(); }
+--- dep/e.h
+#pragma once
+namespace acme { extern "C" inline int w(int); }
+=== mu-body-late-global
+# Right image: the definition moves with its use.
+value 1
+publishes ordinary
+loss judged ladders: check 4.6 cannot tell this split from the wrong one; the record is WP-675's
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int w(int); }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" inline int w(int a) { return a; } }
+namespace legacy { template <class T> int k(T t) { return w(t); } int g() { return k(1); } }
+#include "dep/e.h"
+int main() { return legacy::g(); }
+--- dep/e.h
+#pragma once
+extern "C" inline int w(int);
+=== mu-adl-owned-global
+# Right image: the definition moves with its use.
+# With ladders main published a wrong one.
+value 43
+publishes ordinary
+loss judged: check 4.6 cannot tell this split from the wrong one; the record is WP-675's
+was_wrong ladders
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" constexpr int w(int); }
+extern "C" constexpr int w(int);
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" constexpr int w(int a) { return a; } }
+namespace legacy { struct A { constexpr operator int() const { return 7; } }; constexpr int w(A) { return 40; }
+template <class T> constexpr int k(T t) { return w(t); } int g() { return k(A()) + k(3); } }
+int main() { return legacy::g(); }
+=== mu-body-nested
+# Right image: the definition moves with its use.
+value 1
+publishes ladders ordinary
+loss judged: the definition stays, and a call that argument-dependent lookup may extend has no edit, so the use cannot reach it
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int w(int); }
+namespace legacy { namespace b { extern "C" inline int w(int); } }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" inline int w(int a) { return a; } }
+namespace legacy { template <class T> int k(T t) { return w(t); } int g() { return k(1); } }
+int main() { return legacy::g(); }
+=== mu-body-using-dest
+value 1
+publishes judged ladders ordinary
+--- dep/d.h
+#pragma once
+namespace legacy { extern "C" inline int w(int); }
+namespace acme { using legacy::w; }
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" inline int w(int a) { return a; } }
+namespace legacy { template <class T> int k(T t) { return w(t); } int g() { return k(1); } }
+int main() { return legacy::g(); }
+=== mu-const-global-only
+# KNOWN WRONG in ordinary mode, on main too: the header declares it in the global
+# namespace only, the definition moves, and the template that stays finds that one.
+value 1
+publishes judged ladders ordinary
+wrong ordinary: none
+--- dep/d.h
+#pragma once
+extern "C" constexpr int w(int);
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" constexpr int w(int a) { return a; } }
+namespace legacy {
+template <class T, int V = w(T{7})> int p(int) { return 1; }
+template <class T> int p(...) { return 2; }
+int g() { return p<int>(0); }
+}
+int main() { return legacy::g(); }
+=== mu-body-global-only
+# KNOWN WRONG in ordinary mode, on main too: the header declares it in the global
+# namespace only, the definition moves, and the template that stays finds that one.
+value 1
+publishes judged ladders ordinary
+wrong ordinary: none
+--- dep/d.h
+#pragma once
+extern "C" inline int w(int);
+--- m.cpp
+#include "dep/d.h"
+namespace legacy { extern "C" inline int w(int a) { return a; } }
+namespace legacy { template <class T> int k(T t) { return w(t); } int g() { return k(1); } }
+int main() { return legacy::g(); }

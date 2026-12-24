@@ -28,7 +28,9 @@ const STANDARD: &str = "-std=c++23";
 ///   they publish none now, a KNOWN COST and not wanted behaviour;
 /// - `was_wrong`: the modes that published a wrong image before and none now;
 /// - `never`: the modes that published no image before either;
-/// - `wrong`: KNOWN WRONG (WP-675), what GCC's program of the image returns;
+/// - `wrong`: KNOWN WRONG (WP-675), what GCC's program of the image returns,
+///   after `<modes>: ` where the other modes publish a right one;
+/// - `#`: a comment;
 /// - `stay`: a line of the policy.
 ///
 /// Each mode is in one line of `publishes`, `fold_error`, `loss`, `was_wrong`
@@ -42,13 +44,20 @@ struct Case<'a> {
     fold_error: Vec<&'a str>,
     losses: Vec<&'a str>,
     others: Vec<&'a str>,
-    wrong: Option<Wrong>,
+    wrong: Option<Wrong<'a>>,
     policy: String,
     files: Vec<(&'a str, &'a str)>,
 }
 
-/// What GCC's program of a wrong image returns, if it builds.
-struct Wrong(Option<i32>);
+/// The modes that publish a wrong image (none named: each that publishes), and
+/// what GCC's program of it returns, if it builds.
+struct Wrong<'a>(&'a str, Option<i32>);
+
+impl Wrong<'_> {
+    fn covers(&self, mode: &str) -> bool {
+        self.0.is_empty() || self.0.split(' ').any(|m| m == mode)
+    }
+}
 
 fn parse(text: &str) -> Case<'_> {
     let mut parts = text.split("--- ");
@@ -69,7 +78,11 @@ fn parse(text: &str) -> Case<'_> {
                 case.losses.extend(rest.split_once(": ").expect("the cause").0.split(' '));
             }
             "was_wrong" | "never" => case.others.extend(rest.split(' ')),
-            "wrong" => case.wrong = Some(Wrong(value(rest))),
+            "wrong" => {
+                let (modes, code) = rest.split_once(": ").unwrap_or(("", rest));
+                case.wrong = Some(Wrong(modes, value(code)));
+            }
+            "#" => {}
             "stay" => case.policy.extend([line, "\n"]),
             _ => panic!("{}: {line}", case.name),
         }
@@ -112,7 +125,7 @@ fn check(text: &str) {
             }
             if let Some(codes) = gcc_or_none(&run, &tag, STANDARD, &units) {
                 let after = if published {
-                    case.wrong.as_ref().map_or(case.gcc, |w| w.0)
+                    case.wrong.as_ref().filter(|w| w.covers(mode)).map_or(case.gcc, |w| w.1)
                 } else {
                     case.gcc
                 };
@@ -132,6 +145,7 @@ const DEFAULT_USE: &str = include_str!("wp622_programs/default-use.txt");
 const BLOCK_SCOPE: &str = include_str!("wp622_programs/block-scope.txt");
 const FOUND: &str = include_str!("wp622_programs/found.txt");
 const OTHER: &str = include_str!("wp622_programs/other.txt");
+const MOVED_USE: &str = include_str!("wp622_programs/moved-use.txt");
 
 /// The right images this rule costs, for each mode. A program that is lost or
 /// comes back changes a number here and in `docs/wp/WP-622.md`.
@@ -153,6 +167,11 @@ fn wp622_programs_losses() {
     assert_eq!(cases.len(), 192);
     let count = |mode| cases.iter().filter(|case| case.losses.contains(&mode)).count();
     assert_eq!(["judged", "ladders", "ordinary"].map(count), [9, 16, 7]);
+    // Written for one condition of the rule, so counted apart.
+    let cases: Vec<_> = MOVED_USE.split("=== ").skip(1).map(parse).collect();
+    assert_eq!(cases.len(), 22);
+    let count = |mode| cases.iter().filter(|case| case.losses.contains(&mode)).count();
+    assert_eq!(["judged", "ladders", "ordinary"].map(count), [17, 11, 0]);
 }
 
 /// A read-only header declares the entity in the root, and holds macros that
@@ -213,4 +232,12 @@ fn wp622_known_wrong_programs_found() {
 #[test]
 fn wp622_programs_other() {
     check(OTHER);
+}
+
+/// A read-only header declares the entity in the root, and a template that
+/// moves uses it: with a declaration outside the root too, the definition does
+/// not stay behind for the use to find that one.
+#[test]
+fn wp622_programs_moved_use() {
+    check(MOVED_USE);
 }
