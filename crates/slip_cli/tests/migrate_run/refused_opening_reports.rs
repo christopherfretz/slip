@@ -19,8 +19,8 @@ const SUM: &str = "int main() { return legacy::size(legacy::Mask()) + \
                    legacy::size(legacy::Other()); }\n";
 
 fn main_file(headers: &[&str], text: &str) -> (&'static str, String) {
-    let includes: String = headers.iter().map(|h| format!("#include \"{h}\"\n")).collect();
-    ("m.cpp", includes + text)
+    let includes: Vec<_> = headers.iter().map(|h| format!("#include \"{h}\"\n")).collect();
+    ("m.cpp", includes.concat() + text)
 }
 
 /// `a.h` has the only opening of `Mask` and `Other`, and its cut is refused.
@@ -190,13 +190,10 @@ int of(const A1 &); int of(const A2 &); int of(const B1 &); int of(const B2 &);
 fn four(mut files: Files) -> Files {
     let mut headers: Vec<_> = files.iter().map(|f| f.0).collect();
     headers.push("u.h");
-    let mut main = String::new();
-    for class in ["A1", "A2", "B1", "B2"] {
-        main += &format!("int legacy::of(const {class} &x) {{ return x.v; }}\n");
-    }
-    main += "int main() { return legacy::of(legacy::A1()) + legacy::of(legacy::A2()) + \
-             legacy::of(legacy::B1()) + legacy::of(legacy::B2()); }\n";
-    let main = main_file(&headers, &main);
+    let of = |class| format!("int legacy::of(const {class} &x) {{ return x.v; }}\n");
+    let main = "int main() { return legacy::of(legacy::A1()) + legacy::of(legacy::A2()) + \
+                legacy::of(legacy::B1()) + legacy::of(legacy::B2()); }\n";
+    let main = main_file(&headers, &(["A1", "A2", "B1", "B2"].map(of).concat() + main));
     files.extend([("u.h", USES.into()), main]);
     files
 }

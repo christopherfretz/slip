@@ -177,6 +177,10 @@ impl Ran {
     }
 }
 
+fn is_source(name: &str) -> bool {
+    Path::new(name).extension().is_some_and(|ext| ext == "cpp")
+}
+
 /// One run. The program returns 3 before it, and after it if it publishes,
 /// when Clang builds it and when GCC does.
 pub(super) fn run(
@@ -196,7 +200,7 @@ pub(super) fn run(
         fs::write(src.join(name), text).unwrap();
     }
     let include = format!("-I{}", dep.display());
-    let units: Vec<_> = files.iter().map(|f| f.0).filter(|name| name.ends_with(".cpp")).collect();
+    let units: Vec<_> = files.iter().map(|f| f.0).filter(|name| is_source(name)).collect();
     let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &units, standard);
     let commands = fs::read_to_string(&cdb).unwrap();
     fs::write(&cdb, commands.replace("\"-c\"", &format!("\"{include}\", \"-c\""))).unwrap();
