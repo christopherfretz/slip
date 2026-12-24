@@ -45,6 +45,8 @@ struct Program {
     body: &'static str,
     /// More of the unit.
     unit: &'static str,
+    /// Another unit of the program that includes the header, if any.
+    second: &'static str,
     /// What a library outside the database defines.
     library: &'static str,
 }
@@ -65,7 +67,7 @@ fn program(
          inline void *Ent::operator new(std::size_t, Rec &r) noexcept {{ return r.buf; }}\n\
          {after}}}\n"
     );
-    Program { name, header, body, unit: "", library: "" }
+    Program { name, header, body, unit: "", second: "", library: "" }
 }
 
 /// The same with a class template.
@@ -79,6 +81,12 @@ fn template(mut p: Program) -> Program {
 
 const CTOR: &str = "int k; Ent(int v) : k(v) {}";
 const PLACE: &str = "new (*this) Ent(1);";
+/// A constructor that can throw, and an expression that makes it throw.
+const THROWS: &str = "int k; Ent(int v) : k(v) { if (v == 9) throw 1; }";
+const PLACE_THROWING: &str =
+    "try { new (*this) Ent(9); return 1; } catch (int) {} new (*this) Ent(1);";
+/// The placement delete that matches the placement new.
+const MATCHING: &str = " void operator delete(void *, Rec &) noexcept {}";
 
 /// The class with nothing but the idiom.
 fn idioms() -> Vec<Program> {
@@ -95,6 +103,19 @@ fn idioms() -> Vec<Program> {
             "if ((new (*this) Rec_)->k != 4) return 1;",
         ),
         template(program("class template", CTOR, "private", "", "new (*this) Ent<int>(1);")),
+        program("throwing constructor", THROWS, "private", "", PLACE_THROWING),
+        {
+            let mut p = program(
+                "throwing constructor, no matching delete",
+                THROWS,
+                "private",
+                "",
+                PLACE_THROWING,
+            );
+            assert!(p.header.contains(MATCHING));
+            p.header = p.header.replace(MATCHING, "");
+            p
+        },
         // The classes that move share the opening that declares them forward.
         Program {
             header: "#pragma once\n#include <cstddef>\nnamespace legacy {\n\
@@ -128,9 +149,9 @@ fn uses() -> Vec<Program> {
         used(
             "template, instantiated by the unit",
             open,
-            "template <class T> T *make() { return new T(1); }\n",
+            "template <class T> T *create() { return new T(1); }\n",
             PLACE,
-            "void *other() { return legacy::make<legacy::Ent>(); }\n",
+            "void *other() { return legacy::create<legacy::Ent>(); }\n",
         ),
         used(
             "default member initializer",
@@ -194,7 +215,7 @@ fn numbered(text: &str, i: usize) -> String {
     text.replace("Ent", &format!("Ent{i}"))
         .replace("Rec", &format!("Rec{i}"))
         .replace("other", &format!("other{i}"))
-        .replace("make", &format!("make{i}"))
+        .replace("create", &format!("create{i}"))
 }
 
 fn migrate(
@@ -232,6 +253,12 @@ fn migrate_in(
             write!(library, "#include \"p{i}.h\"\n{}", numbered(p.library, i)).unwrap();
         }
         writeln!(main, "int p{i}();").unwrap();
+        if !p.second.is_empty() {
+            files.push((
+                format!("p{i}b.cpp"),
+                format!("#include \"p{i}.h\"\n{}", numbered(p.second, i)),
+            ));
+        }
         files.push((format!("p{i}.h"), header));
         files.push((format!("p{i}.cpp"), unit));
     }
@@ -273,7 +300,12 @@ impl Outcome {
         compiler.arg(format!("-std={standard}")).args(["-w", "-O0"]);
         compiler.arg("-I").arg(self.root.join("src"));
         compiler.arg(tree.join("m.cpp"));
-        compiler.args((0..self.programs.len()).map(|i| tree.join(format!("p{i}.cpp"))));
+        for (i, p) in self.programs.iter().enumerate() {
+            compiler.arg(tree.join(format!("p{i}.cpp")));
+            if !p.second.is_empty() {
+                compiler.arg(tree.join(format!("p{i}b.cpp")));
+            }
+        }
         if library {
             compiler.arg(self.root.join("library.cpp"));
         }
@@ -382,6 +414,28 @@ fn a_class_with_a_member_that_an_object_needs_stays_in_a_closed_world() {
     });
 }
 
+/// The library's template allocates the object, in a unit that does not place
+/// one. One run only, because verify takes long for this header. The front end
+/// records the same uses at C++17.
+#[test]
+fn a_class_that_make_unique_allocates_in_another_unit_stays_in_a_closed_world() {
+    let class = "public: int k; Ent(int v) : k(v) {}";
+    let program = Program {
+        unit: "int other();\n",
+        second: "#include <memory>\n\
+                 int other() { return std::make_unique<legacy::Ent>(3)->k; }\n",
+        library: LIBRARY,
+        ..program("make_unique", class, "public", "", "if (other() != 3) return 1;")
+    };
+    let ran = migrate("make-unique", "c++23", vec![program], CLOSED, |_| ());
+    assert_eq!(ran.stay(), ["make_unique"], "{}", ran.patch);
+    ran.give_seven("make-unique", "c++23", true);
+    for compiler in compilers() {
+        let (built, said) = ran.link(compiler, "c++23", &ran.trees[0], false);
+        assert!(!built && said.contains("Ent0"), "{said}");
+    }
+}
+
 /// Adds a command to the database.
 fn also(db: &Path, file: &Path, arguments: &[&str]) {
     let raw = fs::read_to_string(db).unwrap();
@@ -480,10 +534,10 @@ fn wp780_limit_a_new_expression_in_a_template_never_instantiated_holds_the_class
 #[test]
 fn wp780_limit_a_call_in_a_library_outside_the_database_is_not_seen() {
     fn library() -> Vec<Program> {
-        let class = "public: static void *make(); int k; Ent(int v) : k(v) {}";
+        let class = "public: static void *create(); int k; Ent(int v) : k(v) {}";
         let calls = "void *legacy::Ent::operator new(std::size_t) { static long at[8]; return at; }
 void legacy::Ent::operator delete(void *) {}
-void *legacy::Ent::make() { return new Ent(5); }
+void *legacy::Ent::create() { return new Ent(5); }
 ";
         vec![Program { library: calls, ..program("library", class, "public", "", PLACE) }]
     }
