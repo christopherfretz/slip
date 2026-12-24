@@ -10,6 +10,8 @@ use super::wp463_ladders::{report, rows};
 use super::*;
 use std::collections::BTreeSet;
 
+#[path = "template_lookups/assertions.rs"]
+mod assertions;
 #[path = "template_lookups/gains.rs"]
 mod gains;
 #[path = "template_lookups/images.rs"]

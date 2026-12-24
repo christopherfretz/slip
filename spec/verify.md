@@ -2632,6 +2632,48 @@ as it ignores `notes`. Step 4, `removed`, `added`, `indeterminate`, the
 one-sided derived rules, and §4.1 (`G` computed from strict sums) are
 untouched.
 
+**A class and the assertions it lists** (WP-782). The key of a
+`static_assert` has its content, so an operator that its condition finds in
+one image only gives it another key. It is then `removed` and `added`, and its
+class, which lists the keys of its members, is `changed`. Before the steps
+above, the class and those assertions are judged together. For each site of
+kind `Member` (`digest.md` §8.1) whose payloads differ, the payloads `k` and
+`k'` are an assertion of the pre-image and one of the post-image: the same
+class lists both, with the same relaxed digest, and no other assertion of the
+class has it. The class and all these pairs are accepted together when
+
+- `k` has exactly one unit, in the pre-image, and `k'` one, in the post-image;
+- each of these pairs, and the class without its `Member` sites, passes step
+  2r as above, with the selection rows of each instantiation in the relaxed
+  digest;
+- the operand unit under `k` (`digest.md` §2.4) equals that under `k'`. The
+  condition holds a constant or a type by what it is, so a name that is
+  written only inside one is in the operand unit alone, and step 3 leaves an
+  operand unit on one side to the finding of its parent, which is dropped
+  here. In `static_assert(T{} < 1 && Arr<char, sizeof(make(1, 1))>::ok)` a
+  `make` that arrives can be selected, have the same size and still
+  instantiate something with an effect;
+- none of the keys has a derived unit (step 4) or an alternate (step 1a), or
+  is named by an exemption (step 2). An indeterminate unit has no
+  `RelaxedUnit`, so steps 1 and 1b keep theirs.
+
+If one condition fails, the class and all its assertions keep their findings.
+An accepted pair of assertions is recorded under `k'`; the class is recorded
+only if it differs in more than its list. Without an instantiation the site of
+the assertion has no row, and the closed world decides (§9.3).
+
+Only a `static_assert` is paired. It introduces no name, grants no access and
+changes no lookup, and its whole effect is its own evaluated condition. The
+other kinds of member and declaration with such a key have more: a friend
+grants access, a using-directive and a using-enum change lookup, a consteval
+block and file-scope asm have effects, and a template parameter object is an
+entity. They stay strict.
+
+*Limit*: two assertions with the same text in one class have one key, or one
+relaxed digest, and stay strict. Any pairing of them with equal rows would be
+sound, since the effect of each is its own; the units under one key do not
+say which is which.
+
 **Demands for derived units.** A derived unit exists because something demanded it
 (`digest.md` §2.2): a reference, an odr-use, a constant evaluation. Most
 demands are written in the stream of the unit that made them, as a

@@ -2491,6 +2491,9 @@ fixed by node kind alone:
 - **(L) String candidates**:
   5. `StringLiteral` (the contiguous strict payload `ty`, `StringKind` tag,
      and `string` value; §9).
+- **(M) Member candidates** (WP-782):
+  6. the list of the keys of a non-local class's other members (`uv count`,
+     then the keys; `digest-kinds.md` "members-other"), in production.
 
 A candidate counts **only** when its bytes go directly into the unit's own
 stream hashed by `finish(UNIT_TAG)` (full walk, `in_key == 0`,
@@ -2510,7 +2513,15 @@ site byte immediately before every candidate's payload**:
 - `2`: a string site (valid only at `(L)` candidates); the marked content
   follows (`tag StringKind`, element `type` digest without array bound,
   `uv count`, then `count` parts each `uv 0, bytes` for an unmarked stretch or
-  `uv 1, bytes` for a marked run).
+  `uv 1, bytes` for a marked run);
+- `3`: a list of members with assertion sites (valid only at `(M)`
+  candidates). `uv count` and the ascending keys of the members without a
+  site follow, then `uv count` and the ascending relaxed digests of the
+  assertions with one. A `static_assert` has a site when its unit has a
+  `RelaxedUnit`, unless another in the same list has the same relaxed digest.
+  The site's `payload` is the key itself, which has the assertion's content
+  (`digest-kinds.md` §3.3). No other kind of member with such a key has a
+  site (`verify.md` §4 step 2r).
 
 `list'` is written when the strict fact list is due **or** at least one
 `Found`/`Oper` entry is a site; otherwise `list'` is empty.
@@ -2852,7 +2863,11 @@ same candidates and of the exact same kinds, and equal `sel`:
      element `type` (32-byte digest), `uv count`, then `count` parts each
      `uv 0, bytes` or `uv 1, bytes`.
    Then `ColdExprData` and `templ::expr_maps` follow deterministically.
-7. **Fact list `list'` (candidate S3).** If `list'` is empty (`len == 0`), the
+7. **A class's list of other members (candidate M6).** Its place in the stream
+   of a class is fixed, and one site byte `b` stands before it in every
+   production stream of a non-local class: `0` followed by the strict list, or
+   `3` followed by two lists, each `uv count` and that many 32-byte digests.
+8. **Fact list `list'` (candidate S3).** If `list'` is empty (`len == 0`), the
    unit has no relaxed fact list. Otherwise `list'` begins with `uv count`
    (`count >= 1`), and each entry begins with its `uv` kind tag:
    - `FACT_FOUND (1)` or `FACT_OPER (2)`: deterministically followed by one
@@ -2860,7 +2875,7 @@ same candidates and of the exact same kinds, and equal `sel`:
    - `FACT_ALIAS (3)`, `FACT_CHOSEN (4)`, `FACT_PROFILE (5)`, `FACT_ROUND (6)`,
      `FACT_REDECL (7)`, `FACT_CONVERSION (8)`, `FACT_OWNER (9)`: followed by
      their exact self-delimiting strict payloads unchanged.
-8. **Nested streams and grammar-determined states excluded.**
+9. **Nested streams and grammar-determined states excluded.**
    - **Distinct stream ids.** Any type digest (`type_nesting`), key (`in_key`),
      constant digest, candidate stream, sorted sub-stream, `dropped`, or `probe`
      walk writes into a distinct `Stream` (different stream id from the unit's
@@ -2890,7 +2905,7 @@ same candidates and of the exact same kinds, and equal `sel`:
      Hence at every byte offset of `stream'` the decoder knows
      deterministically whether a candidate carries a site byte or raw strict
      bytes.
-9. **Conclusion and strict-equality corollary.** By structural induction over
+10. **Conclusion and strict-equality corollary.** By structural induction over
    the prefix-free decode above, two determinate units with equal `stream'` and
    `list'` have identical trees, types, references, and values at every
    non-site position, with sites at the exact same candidates and of the same
@@ -3577,6 +3592,15 @@ the pre shard is walked under no rule, and when empty no byte changes.
 The separate `ns_refs.rs` per-inclusion alignment (`:563` and `:580`) only moves a
 whole reading toward a part or routes through the dependency view (zero
 existing fixtures changed from a difference to equal).
+
+WP-782 puts a site into the relaxed stream of a class that lists a dependent
+`static_assert` (§8.1). `scheme` does not change: no strict digest and no key
+does, and units that differed can now be accepted as a pair, while no pair
+that was accepted now differs. The relaxed and the pattern digest of such a
+class and of its frame are others than before, and a verify shard stores them
+for an accepted pair (`model.md` §8.11). No run compares one of its own with
+one that another binary stored: verify computes both images' again in one job,
+and the fold of a run reads the shards that this run wrote (`verify.md` §9.3).
 
 WP-207 writes a sorted virtual-overrides list into every class's
 definition (`RecordData` `members-virtual-overrides`, after `bases`, and

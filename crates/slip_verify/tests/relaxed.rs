@@ -1535,6 +1535,167 @@ fn step_2r_populates_and_clips_accepted_name() {
 // ---------------------------------------------------------------------------
 // Fold checks in `slip_verify::run::Report` (§1.3 & §5.1)
 
+/// Both images of a class (key 1) that lists an assertion, whose key was 10
+/// and is 11, as `listed` compares them. Each has one gained element of the
+/// source namespace, which passes in the closed world.
+struct Listed {
+    pre: Vec<Group>,
+    post: Vec<Group>,
+    relaxed: [Vec<RelaxedUnit>; 2],
+    alternates: Vec<Alternate>,
+    exemptions: [Vec<Digest>; 3],
+    closed_world: bool,
+}
+
+impl Listed {
+    fn new() -> Listed {
+        let assertion = |key, dig, elems| {
+            let sites = vec![set_site(false, 1, false, elems)];
+            relaxed_unit(GroupClass::Declared, key, dig, b"assertion", sites)
+        };
+        let class = |dig, key| {
+            relaxed_unit(GroupClass::Declared, 1, dig, b"class", vec![RelaxedSite::member(d(key))])
+        };
+        let gained =
+            SetElem { ref_bytes: b"op".to_vec(), key: Some(d(0x50)), scoped: SCOPED_NON_MOVING };
+        Listed {
+            pre: vec![group(GroupClass::Declared, b"/a.h", vec![u(1, 0x21), u(10, 0x31)])],
+            post: vec![group(GroupClass::Declared, b"/a.h", vec![u(1, 0x22), u(11, 0x32)])],
+            relaxed: [
+                vec![class(0x21, 10), assertion(10, 0x31, vec![])],
+                vec![class(0x22, 11), assertion(11, 0x32, vec![gained])],
+            ],
+            alternates: vec![],
+            exemptions: Default::default(),
+            closed_world: true,
+        }
+    }
+
+    /// Adds derived units: `(key, digest, flags)` before and after.
+    fn derived(&mut self, pre: &[(Digest, u8, u64)], post: &[(Digest, u8, u64)]) {
+        for (groups, units) in [(&mut self.pre, pre), (&mut self.post, post)] {
+            let unit = |&(key, dig, flags): &_| Unit { key, digest: d(dig), flags };
+            groups.push(group(GroupClass::Derived, b"/a.h", units.iter().map(unit).collect()));
+        }
+    }
+
+    /// The keys accepted, and the kind and key of each finding.
+    fn compare(self) -> (Vec<Digest>, Vec<(FindingKind, Digest)>) {
+        let [pre, post] = &self.relaxed;
+        let cx = RelaxedContext {
+            pre,
+            post,
+            pre_alternates: &[],
+            has_namespace_rule: true,
+            namespace_rule_used: true,
+            closed_world: self.closed_world,
+            claim_holds: &|_| true,
+            pre_attempts: &[],
+            post_attempts: &[],
+        };
+        let [changed, created, removed] = self.exemptions;
+        let exemptions = Exemptions::new(changed, created, removed).unwrap();
+        let (before, after): (Vec<_>, Vec<_>) =
+            (self.pre.iter().collect(), self.post.iter().collect());
+        let found =
+            compare_groups_full(&before, &after, &self.alternates, &exemptions, Some(&cx)).unwrap();
+        assert_eq!(found.relaxed_stats.accepted, found.accepted.len() as u64);
+        let findings = found.findings.iter().map(|f| (f.kind, f.key.unwrap())).collect();
+        (found.accepted.iter().map(|a| a.key).collect(), findings)
+    }
+}
+
+/// A class and the `static_assert` that it lists are accepted together, under
+/// the assertion's new key, or keep their three findings (WP-782). Each row
+/// breaks one condition.
+#[test]
+fn wp782_a_class_and_its_assertions_are_accepted_together_or_not_at_all() {
+    use FindingKind::{Added, Changed, Removed};
+    let refused = || vec![(Changed, d(1)), (Removed, d(10)), (Added, d(11))];
+    assert_eq!(Listed::new().compare(), (vec![d(11)], vec![]));
+
+    // The operand units go with their assertions when they are equal.
+    let [gone, new] = [10, 11].map(|k| slip_model::keys::Key::operands_of(d(k)).id());
+    let mut equal = Listed::new();
+    equal.derived(&[(gone, 0x40, 4)], &[(new, 0x40, 4)]);
+    assert_eq!(equal.compare(), (vec![d(11)], vec![]));
+
+    let units = |l: &mut Listed, after: bool, units: Vec<Unit>| {
+        let side = if after { &mut l.post } else { &mut l.pre };
+        side[0] = group(GroupClass::Declared, b"/a.h", units);
+    };
+    type Break<'a> = (&'a str, &'a dyn Fn(&mut Listed), Vec<(FindingKind, Digest)>);
+    let rows: [Break<'_>; 14] = [
+        ("open world", &|l| l.closed_world = false, refused()),
+        ("another relaxed digest", &|l| l.relaxed[1][1].relaxed = d(0x77), refused()),
+        ("the class has another", &|l| l.relaxed[1][0].relaxed = d(0x77), refused()),
+        (
+            "another site of the class fails",
+            &|l| {
+                l.relaxed[0][0].sites.push(string_site(b"a", vec![]));
+                l.relaxed[1][0].sites.push(string_site(b"b", vec![]));
+            },
+            refused(),
+        ),
+        ("operands differ", &|l| l.derived(&[(gone, 0x40, 4)], &[(new, 0x41, 4)]), refused()),
+        ("operands in one image", &|l| l.derived(&[], &[(new, 0x41, 4)]), refused()),
+        (
+            "two units before",
+            &|l| units(l, false, vec![u(1, 0x21), u(10, 0x31), u(10, 0x33)]),
+            refused(),
+        ),
+        (
+            "two units after",
+            &|l| units(l, true, vec![u(1, 0x22), u(11, 0x32), u(11, 0x33)]),
+            refused(),
+        ),
+        (
+            "the old key stays",
+            &|l| units(l, true, vec![u(1, 0x22), u(10, 0x31), u(11, 0x32)]),
+            vec![(Changed, d(1)), (Added, d(11))],
+        ),
+        (
+            "the new key was there",
+            &|l| units(l, false, vec![u(1, 0x21), u(10, 0x31), u(11, 0x32)]),
+            vec![(Changed, d(1)), (Removed, d(10))],
+        ),
+        (
+            "derived in the other image",
+            &|l| l.derived(&[], &[(d(10), 0x34, 0)]),
+            vec![(Changed, d(1)), (Changed, d(10)), (Added, d(11))],
+        ),
+        (
+            "an alternate",
+            &|l| {
+                l.alternates = vec![Alternate {
+                    class: GroupClass::Declared,
+                    file: b"/a.h".to_vec(),
+                    written_key: d(11),
+                    written_digest: d(0x32),
+                    alt_key: d(12),
+                    alt_digest: d(0x32),
+                }];
+            },
+            refused(),
+        ),
+        (
+            "a change that is declared",
+            &|l| l.exemptions[0] = vec![d(1)],
+            vec![(Removed, d(10)), (Added, d(11))],
+        ),
+        (
+            "a creation that is declared",
+            &|l| l.exemptions[1] = vec![d(11)],
+            vec![(Changed, d(1)), (Removed, d(10))],
+        ),
+    ];
+    for (name, change, findings) in rows {
+        let mut listed = Listed::new();
+        change(&mut listed);
+        assert_eq!(listed.compare(), (vec![], findings), "{name}");
+    }
+}
+
 fn make_declared(rules: Vec<Rule>) -> Declared {
     let table = RuleTable::new(rules).expect("table");
     Declared::new(table.rules().to_vec(), vec![], vec![], vec![]).expect("declared")

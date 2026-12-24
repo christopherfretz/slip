@@ -31,7 +31,7 @@ use slip_model::names::Names;
 use slip_model::overlay::{Content, Overlay, OverlayFile};
 use slip_model::relaxed::{
     Accepted, CHANGED_MAIN_FILE, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE,
-    SCOPED_STAYER, SCOPED_UNRELATED,
+    SCOPED_STAYER, SCOPED_UNRELATED, SiteKind,
 };
 use slip_model::result::State as ResultState;
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
@@ -2039,6 +2039,62 @@ fn wp730_a_range_for_with_incomplete_rows_or_in_an_s6_place_has_no_site() {
             assert_eq!(found, sites, "{label}, {side}: {:?}", out.relaxed);
         }
         assert!(!res.findings().is_empty() || sites > 0, "{label}");
+    }
+}
+
+/// A class lists a `static_assert` that found an operator by its relaxed
+/// digest, with one site for each (WP-782), and no other member that has its
+/// content in its key. The three findings go together. C++20.
+#[test]
+fn wp782_a_class_has_a_site_for_each_assertion_it_lists() {
+    let owned = |ns: &str| {
+        format!(
+            "namespace {ns} {{ struct K {{}}; constexpr bool operator<(K, K) {{ return 0; }} }}"
+        )
+    };
+    let class = |body: &str| {
+        format!("template <class T> struct S {{ {body} static constexpr int v = 7; }};")
+    };
+    const FLAG: &str = "template <bool> struct Flag {};";
+    // The assertions of the class, its uses, its sites and the rows of each
+    // assertion, and whether the images are accepted.
+    for (label, body, uses, sites, rows, accepted) in [
+        ("one", "static_assert(T{} < 1);", 1, 1, 1, true),
+        ("used twice", "static_assert(T{} < 1);", 2, 1, 2, true),
+        ("unused", "static_assert(T{} < 1);", 0, 1, 0, true),
+        ("two", "static_assert(T{} < 1); static_assert(T{} < 2);", 1, 2, 1, true),
+        ("beside others", "using A = T; static_assert(T{} < 1); enum E {};", 1, 1, 1, true),
+        ("same text", "static_assert(T{} < 1); static_assert(T{} < 1);", 1, 1, 1, false),
+        ("not dependent", "static_assert(1 < 2);", 1, 0, 0, true),
+        ("friend type", "friend struct Flag<(T{} < 1)>;", 1, 0, 0, false),
+    ] {
+        let dep = format!("namespace acme {{ {FLAG} {} }}", class(body));
+        let uses = ["acme::S<int>::v", "acme::S<short>::v"][..uses].join(" + ");
+        let image = |ns: &str| {
+            format!("{}\n#include \"dep.h\"\nint use() {{ return 0 + {uses} + 0; }}", owned(ns))
+                .replace("+  +", "+")
+        };
+        let (pre, post) = (image("legacy"), image("acme"));
+        let res = run_pair(&PairSpec {
+            pre_files: &[("dep.h", &dep), ("main.cpp", &pre)],
+            post_files: &[("dep.h", &dep), ("main.cpp", &post)],
+            read_only_files: &["dep.h"],
+            rules: vec![ns_rule("acme", "legacy")],
+            ..PairSpec::base()
+        });
+        for (side, out) in [("before", &res.pre_out), ("after", &res.post_out)] {
+            let all = || out.relaxed.iter().flat_map(|u| &u.sites);
+            let members: Vec<_> = all().filter(|s| s.kind == SiteKind::Member).collect();
+            assert_eq!(members.len(), sites, "{label}, {side}: {:?}", out.relaxed);
+            for unit in &out.relaxed {
+                if members.iter().any(|m| m.payload == unit.key) {
+                    let found: Vec<_> = unit.sites.iter().map(|s| s.rows).collect();
+                    assert_eq!(found, [rows], "{label}, {side}");
+                }
+            }
+        }
+        assert_eq!(res.findings().is_empty(), accepted, "{label}: {:?}", res.findings());
+        assert_eq!(res.accepted().len(), if accepted { sites } else { 0 }, "{label}");
     }
 }
 
