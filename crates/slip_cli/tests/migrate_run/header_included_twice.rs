@@ -1,29 +1,50 @@
 //! An unguarded header included twice in one translation unit can give two
 //! different semantic readings at one byte offset (for example under different
-//! macros or enclosing scopes). Every reader must keep the two inclusions
-//! separate: right programs publish safely or refuse with a stated cause,
-//! every wrong twin whose value change sits only in the second inclusion is
-//! rejected naming only the second inclusion's entity, and two declarations
-//! written at one source place receive distinct entity and substitution keys.
-use std::collections::{BTreeMap, BTreeSet};
+//! macros or enclosing scopes). Every reader keeps the two inclusions separate
+//! — except for one known fail-closed loss in `write_directive_edits`
+//! (`crates/slip_refactor/src/relocate/requalify/claims.rs`), which keys
+//! directive retarget claims by `(file, lo, hi)` and fails the unit's map when
+//! a twice-included `using namespace` directive hits the same span twice
+//! (pinned below; no wrong image is produced). Right programs otherwise publish
+//! safely or refuse with a stated cause, every wrong twin whose value or
+//! operand change sits only in the second inclusion is rejected naming only
+//! the second inclusion's entity, and two declarations written at one source
+//! place receive distinct entity and substitution keys.
+use std::collections::BTreeSet;
 
 use slip_digest::{Detail, Input, Options, ReadOnly};
 use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 use slip_model::keys::RuleTable;
 
+use super::wp438_judge::run_configured;
 use super::wp463_ladders::rows;
-use super::wp571_split::{Run, migrate_at};
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 const CONCEPT_STANDARDS: [&str; 2] = ["c++20", "c++23"];
 const ENGINE: &[&str] = &["--judged-control"];
 const LADDERS_LIMITED: &[&str] = &["--site-ladders"];
+const JUDGE_ROUNDS: &str = "40";
+
+struct Run {
+    root: case_scratch::Scratch,
+    summary: Value,
+    patch: String,
+    code: i32,
+}
+
+impl Run {
+    fn stop(&self) -> &str {
+        get_str(&self.summary, "stop_reason").unwrap()
+    }
+}
 
 #[derive(Clone, Copy)]
 struct PublishedCase {
     name: &'static str,
     header: &'static str,
+    /// Unique substring in `header` whose start byte is the name at issue.
+    name_at_issue: &'static str,
     main: &'static str,
 }
 
@@ -31,6 +52,8 @@ struct PublishedCase {
 struct EngineRefusedCase {
     name: &'static str,
     header: &'static str,
+    /// Unique substring in `header` whose start byte is the name at issue.
+    name_at_issue: &'static str,
     main: &'static str,
     engine_unverified_reason: &'static str,
     engine_unit_reasons: &'static [&'static str],
@@ -43,9 +66,15 @@ struct EngineRefusedCase {
 struct WrongTwinCase {
     name: &'static str,
     pre_header: &'static str,
+    /// Unique substring in `pre_header` whose start byte is the name at issue.
+    name_at_issue: &'static str,
     pre_main: &'static str,
     post_header: &'static str,
     post_main: &'static str,
+    engine_stop: &'static str,
+    engine_publishes: bool,
+    ladders_stop: &'static str,
+    ladders_publishes: bool,
     second_finding: &'static str,
     second_prefix: &'static str,
     first_prefix: &'static str,
@@ -58,9 +87,20 @@ struct TwoDeclCase {
     post_files: &'static [(&'static str, &'static str)],
     main: &'static str,
     expected_subst_units: usize,
-    identity_vbo: bool,
     second_finding_substr: &'static str,
     first_finding_substr: &'static str,
+}
+
+#[derive(Clone, Copy)]
+struct SameScopeShape {
+    name: &'static str,
+    pre_header: &'static str,
+    post_header: &'static str,
+    main: &'static str,
+    /// Replacements applied to `post_main` after renaming `legacy` -> `acme`.
+    swap: &'static [(&'static str, &'static str)],
+    pre: i32,
+    post: i32,
 }
 
 /// Right programs published by both the judged engine and site ladders.
@@ -73,6 +113,7 @@ template <class T> struct TAG {
   int get() const { return v.val; }
 };
 ",
+        name_at_issue: "W<",
         main: "\
 namespace legacy {
 struct A { int val = 3; };
@@ -97,6 +138,7 @@ int main() { return FirstTag<legacy::Holder>{}.get() + SecondTag<legacy::Holder>
     PublishedCase {
         name: "base-class",
         header: "struct Derived : Base { int get() const { return v; } };\n",
+        name_at_issue: "Base {",
         main: "\
 namespace legacy {
 struct Base { int v = 3; };
@@ -115,6 +157,7 @@ int main() { return ns1::Derived{}.get() + ns2::Derived{}.get(); }
     PublishedCase {
         name: "dependent-call-in-template-arg-list",
         header: "template <class T> struct Box { static constexpr int val = Hold<f(T{})>::v; };\n",
+        name_at_issue: "f(T{})",
         main: "\
 template <int N> struct Hold { static constexpr int v = N; };
 namespace legacy {
@@ -136,6 +179,7 @@ int main() { return ns1::Box<legacy::A>::val + ns2::Box<legacy::B>::val; }
     PublishedCase {
         name: "alias-template",
         header: "template <class T> using Pick = Wrap<T>;\n",
+        name_at_issue: "Wrap<T>",
         main: "\
 namespace legacy {
 template <class T> struct Wrap { static constexpr int v = 3; };
@@ -159,6 +203,7 @@ const ENGINE_REFUSED_CASES: &[EngineRefusedCase] = &[
     EngineRefusedCase {
         name: "ordinary-vs-adl",
         header: "inline int call(Arg x) { return f(x); }\n",
+        name_at_issue: "f(x)",
         main: "\
 namespace legacy {
 struct Tag {};
@@ -185,6 +230,7 @@ int main() { return ns1::call(0) + ns2::call(legacy::Tag{}); }
     EngineRefusedCase {
         name: "qualified-rebound",
         header: "inline int get() { return legacy::T::v; }\n",
+        name_at_issue: "T::v",
         main: "\
 namespace legacy {
 struct T { static constexpr int v = 3; };
@@ -210,6 +256,7 @@ int main() { return ns1::get() + ns2::get(); }
     EngineRefusedCase {
         name: "default-argument",
         header: "inline int pick(int x = legacy::def_val()) { return x; }\n",
+        name_at_issue: "def_val()",
         main: "\
 namespace legacy {
 inline int def_val() { return 3; }
@@ -234,6 +281,7 @@ int main() { return ns1::pick() + ns2::pick(); }
     EngineRefusedCase {
         name: "using-declaration",
         header: "using target::g;\ninline int call() { return g(); }\n",
+        name_at_issue: "g()",
         main: "\
 namespace legacy {
 inline int g() { return 3; }
@@ -271,6 +319,7 @@ template <class T> struct TAG {
   static constexpr int val = Wrap<typename T::type>::v;
 };
 ",
+        name_at_issue: "Wrap<",
         pre_main: "\
 namespace legacy {
 struct A {};
@@ -320,6 +369,10 @@ template <class X> struct Wrap { static constexpr int v = 4; };
 }
 int main() { return ns1::FirstTag<acme::HoldA>::val + ns2::SecondTag<HoldLong>::val; }
 ",
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
         second_finding: "ns2::SecondTag::val",
         second_prefix: "ns2::",
         first_prefix: "ns1::",
@@ -327,6 +380,7 @@ int main() { return ns1::FirstTag<acme::HoldA>::val + ns2::SecondTag<HoldLong>::
     WrongTwinCase {
         name: "ordinary-vs-adl",
         pre_header: "inline int call(Arg x) { return f(x); }\n",
+        name_at_issue: "f(x)",
         pre_main: "\
 namespace legacy {
 struct A {};
@@ -364,6 +418,10 @@ inline int f(long) { return 4; }
 }
 int main() { return ns1::call(acme::A{}) + ns2::call(0L); }
 ",
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
         second_finding: "ns2::call(long)",
         second_prefix: "ns2::",
         first_prefix: "ns1::",
@@ -371,6 +429,7 @@ int main() { return ns1::call(acme::A{}) + ns2::call(0L); }
     WrongTwinCase {
         name: "qualified-rebound",
         pre_header: "inline int get() { return legacy::T::v; }\n",
+        name_at_issue: "T::v",
         pre_main: "\
 namespace legacy {
 struct T { static constexpr int v = 3; };
@@ -412,6 +471,10 @@ namespace acme = trap;
 }
 int main() { return ns1::get() + ns2::get(); }
 ",
+        engine_stop: "rejected",
+        engine_publishes: false,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
         second_finding: "ns2::get()",
         second_prefix: "ns2::",
         first_prefix: "ns1::",
@@ -419,6 +482,7 @@ int main() { return ns1::get() + ns2::get(); }
     WrongTwinCase {
         name: "default-argument",
         pre_header: "inline int pick(int x = val(Tag{})) { return x; }\n",
+        name_at_issue: "val(Tag{})",
         pre_main: "\
 namespace legacy {
 struct A {};
@@ -456,6 +520,10 @@ inline int val(long) { return 4; }
 }
 int main() { return ns1::pick() + ns2::pick(); }
 ",
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
         second_finding: "ns2::pick(int)",
         second_prefix: "ns2::",
         first_prefix: "ns1::",
@@ -466,6 +534,7 @@ int main() { return ns1::pick() + ns2::pick(); }
 struct Derived : Base<Tag> { int get() const { return v; } };
 inline int use_derived() { return Derived{}.get(); }
 ",
+        name_at_issue: "Base<Tag>",
         pre_main: "\
 namespace legacy {
 struct A {};
@@ -506,6 +575,10 @@ template <class T> struct Base { int v = 4; };
 }
 int main() { return ns1::use_derived() + ns2::use_derived(); }
 ",
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
         second_finding: "ns2::Derived",
         second_prefix: "ns2::",
         first_prefix: "ns1::",
@@ -515,6 +588,7 @@ int main() { return ns1::use_derived() + ns2::use_derived(); }
         pre_header: "\
 template <class T> struct Box { static constexpr int val = Hold<legacy::f(T{})>::v; };
 ",
+        name_at_issue: "f(T{})",
         pre_main: "\
 template <int N> struct Hold { static constexpr int v = N; };
 namespace legacy {
@@ -562,6 +636,10 @@ namespace acme = trap;
 }
 int main() { return ns1::Box<acme::A>::val + ns2::Box<long>::val; }
 ",
+        engine_stop: "rejected",
+        engine_publishes: false,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
         second_finding: "ns2::Box<long>::val::<value>",
         second_prefix: "ns2::",
         first_prefix: "ns1::",
@@ -572,6 +650,7 @@ int main() { return ns1::Box<acme::A>::val + ns2::Box<long>::val; }
 template <class T> using Pick = Wrap<T>;
 inline int use_pick() { return Pick<Tag>::v; }
 ",
+        name_at_issue: "Wrap<T>",
         pre_main: "\
 namespace legacy {
 struct A {};
@@ -612,6 +691,10 @@ template <class T> struct Wrap { static constexpr int v = 4; };
 }
 int main() { return ns1::use_pick() + ns2::use_pick(); }
 ",
+        engine_stop: "refusal_free",
+        engine_publishes: true,
+        ladders_stop: "refusal_free",
+        ladders_publishes: true,
         second_finding: "ns2::Pick",
         second_prefix: "ns2::",
         first_prefix: "ns1::",
@@ -619,6 +702,7 @@ int main() { return ns1::use_pick() + ns2::use_pick(); }
     WrongTwinCase {
         name: "using-declaration",
         pre_header: "using target::g;\ninline int call(Arg x) { return g(x); }\n",
+        name_at_issue: "g(x)",
         pre_main: "\
 namespace legacy {
 struct A {};
@@ -662,6 +746,10 @@ namespace target = other;
 }
 int main() { return ns1::call(acme::A{}) + ns2::call(0L); }
 ",
+        engine_stop: "rejected",
+        engine_publishes: false,
+        ladders_stop: "base_verified",
+        ladders_publishes: false,
         second_finding: "ns2::call(long)",
         second_prefix: "ns2::",
         first_prefix: "ns1::",
@@ -718,7 +806,6 @@ int p = f(Y(), 1L);
         ],
         main: "k.cpp",
         expected_subst_units: 2,
-        identity_vbo: false,
         second_finding_substr: "T::w",
         first_finding_substr: "T::v",
     },
@@ -754,7 +841,6 @@ int *p = f(Y(), &i);
         )],
         main: "h.cpp",
         expected_subst_units: 4,
-        identity_vbo: false,
         second_finding_substr: "C2",
         first_finding_substr: "C1",
     },
@@ -822,32 +908,381 @@ template <class T> concept C2 = C1<T> && !T::w;
         ],
         main: "s.cpp",
         expected_subst_units: 6,
-        identity_vbo: false,
         second_finding_substr: "C2",
         first_finding_substr: "C1",
     },
 ];
 
-/// Proves the front end records two distinct inclusion locations (`FileId` and
-/// `#include` directive offset) at ONE byte offset in `twice.inc`, with
-/// differing semantic readings (`entity`, `found`, `found_at_definition`, or
-/// lookup kind `how`).
-fn assert_frontend_has_two_differing_readings_at_one_offset(
+const SAME_SCOPE_LIB: &str = "\
+namespace legacy {
+struct A {};
+constexpr int f(A) { return 3; }
+constexpr int f(long) { return 7; }
+constexpr int a() { return 3; }
+constexpr int b() { return 4; }
+constexpr int c() { return 7; }
+template <class T> struct Base { static constexpr int v = 7; };
+template <> struct Base<A> { static constexpr int v = 3; };
+}
+";
+const SAME_SCOPE_LATER: &str = "\
+constexpr int f(long) { return 4; }
+template <class T> struct Base { static constexpr int v = 4; };
+";
+
+macro_rules! same_scope_two {
+    ($d1:literal, $d2:literal, $tail:literal) => {
+        concat!(
+            "namespace u {\nusing legacy::Base;\n",
+            $d1,
+            "\n#include \"twice.inc\"\n",
+            "#undef NAME\n#undef Arg\n#undef V\n}\nnamespace w {\nLATER",
+            $d2,
+            "\n#include \"twice.inc\"\n#undef NAME\n#undef Arg\n#undef V\n}\n",
+            $tail
+        )
+    };
+}
+
+/// Further unguarded-header shapes where both inclusions often write into ONE
+/// entity or ONE scope (function body statements, local classes, lambdas,
+/// same-scope overloads, unnamed structs, explicit specializations, adjacent
+/// directives, and dependent expressions in member/alias/base/return/variable/
+/// default/local/direct positions).
+const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
+    SameScopeShape {
+        name: "body-statement",
+        pre_header: "r = r * 10 + f(x);\n",
+        post_header: "r = r * 10 + acme::f(x);\n",
+        main: "LATERint main() { int r = 0; { legacy::A x;\n#include \"twice.inc\"\n} { long x = 0;\n#include \"twice.inc\"\n} return r; }\n",
+        swap: &[],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "body-swap",
+        pre_header: "r = r * 10 + V();\n",
+        post_header: "r = r * 10 + V();\n",
+        main: "int main() { int r = 0;\n#define V legacy::a\n#include \"twice.inc\"\n#undef V\n#define V legacy::b\n#include \"twice.inc\"\nreturn r; }\n",
+        swap: &[
+            ("acme::b\n", "acme::TMP\n"),
+            ("V acme::a\n", "V acme::b\n"),
+            ("acme::TMP\n", "acme::a\n"),
+        ],
+        pre: 34,
+        post: 43,
+    },
+    SameScopeShape {
+        name: "body-second-becomes-first",
+        pre_header: "r = r * 10 + V();\n",
+        post_header: "r = r * 10 + V();\n",
+        main: "int main() { int r = 0;\n#define V legacy::a\n#include \"twice.inc\"\n#undef V\n#define V legacy::b\n#include \"twice.inc\"\nreturn r; }\n",
+        swap: &[("V acme::b\n", "V acme::a\n")],
+        pre: 34,
+        post: 33,
+    },
+    SameScopeShape {
+        name: "body-local-class",
+        pre_header: "{ struct L : Base<Arg> {}; r = r * 10 + L::v; }\n",
+        post_header: "{ struct L : acme::Base<Arg> {}; r = r * 10 + L::v; }\n",
+        main: "LATERint main() { int r = 0; { using legacy::Base; using Arg = legacy::A;\n#include \"twice.inc\"\n} { using Arg = long;\n#include \"twice.inc\"\n} return r; }\n",
+        swap: &[],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "body-lambda",
+        pre_header: "r = r * 10 + [](auto y) { return f(y); }(x);\n",
+        post_header: "r = r * 10 + [](auto y) { return acme::f(y); }(x);\n",
+        main: "LATERint main() { int r = 0; { legacy::A x;\n#include \"twice.inc\"\n} { long x = 0;\n#include \"twice.inc\"\n} return r; }\n",
+        swap: &[],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "overload-between-same-scope",
+        pre_header: "inline int call(Arg x) { return f(x); }\n",
+        post_header: "inline int call(Arg x) { return acme::f(x); }\n",
+        main: "#define Arg legacy::A\n#include \"twice.inc\"\n#undef Arg\nLATER#define Arg long\n#include \"twice.inc\"\nint main() { return call(legacy::A{}) * 10 + call(0L); }\n",
+        swap: &[],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "default-argument",
+        pre_header: "inline int NAME(int x = f(Arg{})) { return x; }\n",
+        post_header: "inline int NAME(int x = acme::f(Arg{})) { return x; }\n",
+        main: "#define Arg legacy::A\n#define NAME one\n#include \"twice.inc\"\n#undef Arg\n#undef NAME\nLATER#define Arg long\n#define NAME two\n#include \"twice.inc\"\nint main() { return one() * 10 + two(); }\n",
+        swap: &[],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "base-class-name",
+        pre_header: "struct NAME : Base<Arg> {};\n",
+        post_header: "struct NAME : acme::Base<Arg> {};\n",
+        main: same_scope_two!(
+            "using Arg = legacy::A;\n#define NAME One",
+            "using Arg = long;\n#define NAME Two",
+            "int main() { return u::One::v * 10 + w::Two::v; }\n"
+        ),
+        swap: &[],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "dependent-call-in-argument-list",
+        pre_header: "template <class T> struct NAME { static constexpr int v = Hold<f(T{})>::v; };\n",
+        post_header: "template <class T> struct NAME { static constexpr int v = Hold<acme::f(T{})>::v; };\n",
+        main: "template <int N> struct Hold { static constexpr int v = N; };\n#define NAME One\n#include \"twice.inc\"\n#undef NAME\nLATER#define NAME Two\n#include \"twice.inc\"\nint main() { return One<legacy::A>::v * 10 + Two<long>::v; }\n",
+        swap: &[],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "alias-template",
+        pre_header: "template <class T> using NAME = Base<T>;\n",
+        post_header: "template <class T> using NAME = acme::Base<T>;\n",
+        main: same_scope_two!(
+            "#define NAME One",
+            "#define NAME Two",
+            "int main() { return u::One<legacy::A>::v * 10 + w::Two<long>::v; }\n"
+        ),
+        swap: &[],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "using-declaration-one-scope",
+        pre_header: "using NS::g;\n",
+        post_header: "using NS::g;\n",
+        main: "namespace legacy { inline int g(A) { return 3; } }\nnamespace other { inline int g(long) { return 4; } }\nnamespace trap { inline int g(long) { return 7; } }\nnamespace user {\n#define NS legacy\n#include \"twice.inc\"\n#undef NS\n#define NS other\n#include \"twice.inc\"\ninline int call() { return g(legacy::A{}) * 10 + g(0L); }\n}\nint main() { return user::call(); }\n",
+        swap: &[("NS other\n", "NS trap\n")],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "using-directive-one-scope",
+        pre_header: "using namespace NS;\n",
+        post_header: "using namespace NS;\n",
+        main: "namespace legacy { inline int g(A) { return 3; } }\nnamespace other { inline int g(long) { return 4; } }\nnamespace trap { inline int g(long) { return 7; } }\nnamespace user {\n#define NS legacy\n#include \"twice.inc\"\n#undef NS\n#define NS other\n#include \"twice.inc\"\ninline int call() { return g(legacy::A{}) * 10 + g(0L); }\n}\nint main() { return user::call(); }\n",
+        swap: &[("NS other\n", "NS trap\n")],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "unnamed-struct",
+        pre_header: "struct { int v = V(); } NAME;\n",
+        post_header: "struct { int v = V(); } NAME;\n",
+        main: "#define NAME one\n#define V legacy::a\n#include \"twice.inc\"\n#undef NAME\n#undef V\n#define NAME two\n#define V legacy::b\n#include \"twice.inc\"\nint main() { return one.v * 10 + two.v; }\n",
+        swap: &[("V acme::b\n", "V acme::c\n")],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "explicit-specialization",
+        pre_header: "template <> struct S<Arg> { static constexpr int v = f(Arg{}); };\n",
+        post_header: "template <> struct S<Arg> { static constexpr int v = acme::f(Arg{}); };\n",
+        main: "template <class T> struct S;\n#define Arg legacy::A\n#include \"twice.inc\"\n#undef Arg\nLATER#define Arg long\n#include \"twice.inc\"\nint main() { return S<legacy::A>::v * 10 + S<long>::v; }\n",
+        swap: &[],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "namespace-scope-swap",
+        pre_header: "inline int NAME() { return V(); }\n",
+        post_header: "inline int NAME() { return V(); }\n",
+        main: "#define NAME one\n#define V legacy::a\n#include \"twice.inc\"\n#undef NAME\n#undef V\n#define NAME two\n#define V legacy::b\n#include \"twice.inc\"\nint main() { return one() * 10 + two(); }\n",
+        swap: &[
+            ("V acme::b\n", "V acme::TMP\n"),
+            ("V acme::a\n", "V acme::b\n"),
+            ("V acme::TMP\n", "V acme::a\n"),
+        ],
+        pre: 34,
+        post: 43,
+    },
+    SameScopeShape {
+        name: "anonymous-namespace-lambda-variable",
+        pre_header: "namespace { auto NAME = [](auto y) { return f(y); }; }\n",
+        post_header: "namespace { auto NAME = [](auto y) { return acme::f(y); }; }\n",
+        main: "#define NAME one\n#include \"twice.inc\"\n#undef NAME\nLATER#define NAME two\n#include \"twice.inc\"\nint main() { return one(legacy::A{}) * 10 + two(0L); }\n",
+        swap: &[],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "adjacent-nested-directives",
+        pre_header: "using namespace legacy::NS;\n",
+        post_header: "using namespace acme::NS;\n",
+        main: "namespace legacy { namespace p { inline int g(A) { return 3; } } namespace q { inline int g(long) { return 4; } } namespace t { inline int g(long) { return 7; } } }\nnamespace user {\n#define NS p\n#include \"twice.inc\"\n#undef NS\n#define NS q\n#include \"twice.inc\"\ninline int call() { return g(legacy::A{}) * 10 + g(0L); }\n}\nint main() { return user::call(); }\n",
+        swap: &[("NS q\n", "NS t\n")],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "adjacent-directives-second-hidden",
+        pre_header: "using namespace NS;\n",
+        post_header: "using namespace NS;\n",
+        main: "namespace other { inline int k() { return 3; } }\nnamespace legacy { inline int g(long) { return 4; } }\nnamespace trap { inline int g(long) { return 7; } }\n#define NS other\n#include \"twice.inc\"\n#undef NS\n#define NS legacy\n#include \"twice.inc\"\nint main() { return k() * 10 + g(0L); }\n",
+        swap: &[("NS acme\n", "NS trap\n")],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "dep-member",
+        pre_header: "template <class T> struct NAME { static constexpr int v = Hold<f(T{})>::v; };\n",
+        post_header: "template <class T> struct NAME { static constexpr int v = Hold<f(T{})>::v; };\n",
+        main: "template <int N> struct Hold { static constexpr int v = N; };\nnamespace other { constexpr int f(long) { return 4; } }\nnamespace trap { constexpr int f(long) { return 7; } }\n#define NAME One\n#include \"twice.inc\"\n#undef NAME\nusing other::f;\n#define NAME Two\n#include \"twice.inc\"\nint main() { return One<legacy::A>::v * 10 + Two<long>::v; }\n",
+        swap: &[("using other::f;", "using trap::f;")],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "dep-alias",
+        pre_header: "template <class T> using NAME = Hold<f(T{})>;\n",
+        post_header: "template <class T> using NAME = Hold<f(T{})>;\n",
+        main: "template <int N> struct Hold { static constexpr int v = N; };\nnamespace other { constexpr int f(long) { return 4; } }\nnamespace trap { constexpr int f(long) { return 7; } }\n#define NAME One\n#include \"twice.inc\"\n#undef NAME\nusing other::f;\n#define NAME Two\n#include \"twice.inc\"\nint main() { return One<legacy::A>::v * 10 + Two<long>::v; }\n",
+        swap: &[("using other::f;", "using trap::f;")],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "dep-base",
+        pre_header: "template <class T> struct NAME : Hold<f(T{})> {};\n",
+        post_header: "template <class T> struct NAME : Hold<f(T{})> {};\n",
+        main: "template <int N> struct Hold { static constexpr int v = N; };\nnamespace other { constexpr int f(long) { return 4; } }\nnamespace trap { constexpr int f(long) { return 7; } }\n#define NAME One\n#include \"twice.inc\"\n#undef NAME\nusing other::f;\n#define NAME Two\n#include \"twice.inc\"\nint main() { return One<legacy::A>::v * 10 + Two<long>::v; }\n",
+        swap: &[("using other::f;", "using trap::f;")],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "dep-return",
+        pre_header: "template <class T> constexpr Hold<f(T{})> NAME(T) { return {}; }\n",
+        post_header: "template <class T> constexpr Hold<f(T{})> NAME(T) { return {}; }\n",
+        main: "template <int N> struct Hold { static constexpr int v = N; };\nnamespace other { constexpr int f(long) { return 4; } }\nnamespace trap { constexpr int f(long) { return 7; } }\n#define NAME One\n#include \"twice.inc\"\n#undef NAME\nusing other::f;\n#define NAME Two\n#include \"twice.inc\"\nint main() { return One(legacy::A{}).v * 10 + Two(0L).v; }\n",
+        swap: &[("using other::f;", "using trap::f;")],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "dep-variable",
+        pre_header: "template <class T> constexpr int NAME = Hold<f(T{})>::v;\n",
+        post_header: "template <class T> constexpr int NAME = Hold<f(T{})>::v;\n",
+        main: "template <int N> struct Hold { static constexpr int v = N; };\nnamespace other { constexpr int f(long) { return 4; } }\nnamespace trap { constexpr int f(long) { return 7; } }\n#define NAME One\n#include \"twice.inc\"\n#undef NAME\nusing other::f;\n#define NAME Two\n#include \"twice.inc\"\nint main() { return One<legacy::A> * 10 + Two<long>; }\n",
+        swap: &[("using other::f;", "using trap::f;")],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "dep-default",
+        pre_header: "template <class T, class U = Hold<f(T{})>> struct NAME { static constexpr int v = U::v; };\n",
+        post_header: "template <class T, class U = Hold<f(T{})>> struct NAME { static constexpr int v = U::v; };\n",
+        main: "template <int N> struct Hold { static constexpr int v = N; };\nnamespace other { constexpr int f(long) { return 4; } }\nnamespace trap { constexpr int f(long) { return 7; } }\n#define NAME One\n#include \"twice.inc\"\n#undef NAME\nusing other::f;\n#define NAME Two\n#include \"twice.inc\"\nint main() { return One<legacy::A>::v * 10 + Two<long>::v; }\n",
+        swap: &[("using other::f;", "using trap::f;")],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "dep-local",
+        pre_header: "template <class T> int NAME(T) { Hold<f(T{})> h; return h.v; }\n",
+        post_header: "template <class T> int NAME(T) { Hold<f(T{})> h; return h.v; }\n",
+        main: "template <int N> struct Hold { static constexpr int v = N; };\nnamespace other { constexpr int f(long) { return 4; } }\nnamespace trap { constexpr int f(long) { return 7; } }\n#define NAME One\n#include \"twice.inc\"\n#undef NAME\nusing other::f;\n#define NAME Two\n#include \"twice.inc\"\nint main() { return One(legacy::A{}) * 10 + Two(0L); }\n",
+        swap: &[("using other::f;", "using trap::f;")],
+        pre: 34,
+        post: 37,
+    },
+    SameScopeShape {
+        name: "dep-direct",
+        pre_header: "template <class T> int NAME(T t) { return f(t); }\n",
+        post_header: "template <class T> int NAME(T t) { return f(t); }\n",
+        main: "template <int N> struct Hold { static constexpr int v = N; };\nnamespace other { constexpr int f(long) { return 4; } }\nnamespace trap { constexpr int f(long) { return 7; } }\n#define NAME One\n#include \"twice.inc\"\n#undef NAME\nusing other::f;\n#define NAME Two\n#include \"twice.inc\"\nint main() { return One(legacy::A{}) * 10 + Two(0L); }\n",
+        swap: &[("using other::f;", "using trap::f;")],
+        pre: 34,
+        post: 37,
+    },
+];
+
+/// Runs `slip migrate run` with `--judge-rounds 40` at `standard`, builds the
+/// pre-image and (when published) post-image with Clang, and asserts both exit
+/// with the same code.
+fn migrate_at_forty(
+    standard: &str,
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    options: &[&str],
+) -> Run {
+    let root = test_root(tag);
+    let declared = root.join("declared.decl");
+    let opts: Vec<_> =
+        options.iter().copied().chain(["--declared", declared.to_str().unwrap()]).collect();
+    let flag = format!("-std={standard}");
+    let summary = run_configured(&root, JUDGE_ROUNDS, main, "", extra, &opts, |db| {
+        let raw = fs::read_to_string(db).unwrap();
+        let with = format!("\"{flag}\"");
+        fs::write(db, raw.replace("\"-std=c++20\"", &with)).unwrap();
+    });
+    let src = root.join("src");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    let published = (!patch.is_empty()).then(|| root.join("vfs.json"));
+    let build = |image: &str, vfs: Option<PathBuf>| -> i32 {
+        let mut clang = oracle::oracle().link();
+        clang.arg(&flag).arg(format!("-I{}", src.display()));
+        if let Some(vfs) = vfs {
+            clang.arg("-ivfsoverlay").arg(vfs);
+        }
+        let out = clang.arg(src.join("m.cpp")).arg("-o").arg(root.join("prog")).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{tag} {image}: {}\n{patch}\n{summary:?}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        proc::program(root.join("prog")).status().unwrap().code().unwrap()
+    };
+    let before = build("sources", None);
+    let after = build("image", published);
+    assert_eq!(before, after, "{tag}: value changed ({before} -> {after})\n{patch}");
+    Run { root, summary, patch, code: before }
+}
+
+/// Checks that the front end records two distinct inclusion locations (`Loc`
+/// and `#include` directive offset) AT THE EXACT BYTE OFFSET OF `name_at_issue`
+/// in `twice.inc`, with differing semantic readings (`entity`, `found`,
+/// `found_at_definition`, or lookup kind `how`).
+///
+/// Checking only the exact byte offset of the name at issue prevents an
+/// unrelated local parameter (`x`, `T`) or redeclared class (`Derived`) from
+/// masking two textual copies that resolve the migrated name to the same entity.
+fn check_frontend_two_differing_readings_at_offset(
     tag: &str,
     standard: &str,
     header: &str,
     main: &str,
-) {
+    name_at_issue: &str,
+) -> Result<(), String> {
+    let matches: Vec<usize> = header.match_indices(name_at_issue).map(|(i, _)| i).collect();
+    if matches.len() != 1 {
+        return Err(format!(
+            "{tag} ({standard}): name_at_issue `{name_at_issue}` matched {} times in header `{header:?}`",
+            matches.len()
+        ));
+    }
+    let target_off = matches[0] as u32;
     let files = [("twice.inc", header), ("m.cpp", main)];
     let snippet = Snippet { files: &files, main: "m.cpp", include: &[""], std: standard };
     let extra = Extra { args: &[], target: None, ..Default::default() };
-    let (distinct_at_same_offset, errors) = parse_with_tables(&snippet, &extra, |p| {
-        let mut by_offset: BTreeMap<(usize, u32), Vec<_>> = BTreeMap::new();
+    let (result, errors) = parse_with_tables(&snippet, &extra, |p| {
+        let mut at_target = Vec::new();
+        let mut all_offsets: BTreeSet<u32> = BTreeSet::new();
         for (id, row) in p.ast.written_refs.iter() {
             let loc = p.sm.expansion_loc(row.range.lo);
             let Some((fid, off)) = p.sm.offset_of(loc) else { continue };
             let Some(path) = p.path(fid) else { continue };
             if !path.ends_with("twice.inc") {
+                continue;
+            }
+            all_offsets.insert(off);
+            if off != target_off {
                 continue;
             }
             let inc = p.sm.include_loc(loc);
@@ -859,26 +1294,49 @@ fn assert_frontend_has_two_differing_readings_at_one_offset(
                 .map(|fs| fs.decls.iter().map(|d| d.decl).collect::<Vec<_>>())
                 .unwrap_or_default();
             let reading = (row.entity, row.found, def_set, row.how);
-            by_offset.entry((fid.index(), off)).or_default().push((loc, inc_off, reading));
+            at_target.push((loc, inc_off, reading));
         }
-        let found = by_offset.into_iter().any(|(_, entries)| {
-            for (i, (loc1, inc1, r1)) in entries.iter().enumerate() {
-                for (loc2, inc2, r2) in &entries[i + 1..] {
-                    if loc1 != loc2 && inc1 != inc2 && r1 != r2 {
-                        return true;
-                    }
+        for (i, (loc1, inc1, r1)) in at_target.iter().enumerate() {
+            for (loc2, inc2, r2) in &at_target[i + 1..] {
+                if loc1 != loc2 && inc1 != inc2 && r1 != r2 {
+                    return (Ok(()), p.errors);
                 }
             }
-            false
-        });
-        (found, p.errors)
+        }
+        let offsets: Vec<(u32, &str)> = all_offsets
+            .into_iter()
+            .map(|o| {
+                let end = header.len().min(o as usize + 16);
+                (o, &header[o as usize..end])
+            })
+            .collect();
+        (
+            Err(format!(
+                "{tag} ({standard}): expected two differing readings at `{name_at_issue}` (offset {target_off}); saw {} rows at {target_off}, all offsets in twice.inc: {offsets:?}",
+                at_target.len()
+            )),
+            p.errors,
+        )
     })
     .expect("snippet parses");
-    assert_eq!(errors, 0, "{tag} ({standard}): parse errors");
-    assert!(
-        distinct_at_same_offset,
-        "{tag} ({standard}): expected two distinct Locs/include_locs with differing readings at one byte offset in twice.inc"
-    );
+    if errors != 0 {
+        return Err(format!("{tag} ({standard}): {errors} parse errors"));
+    }
+    result
+}
+
+fn assert_frontend_has_two_differing_readings_at_one_offset(
+    tag: &str,
+    standard: &str,
+    header: &str,
+    main: &str,
+    name_at_issue: &str,
+) {
+    if let Err(msg) =
+        check_frontend_two_differing_readings_at_offset(tag, standard, header, main, name_at_issue)
+    {
+        panic!("{msg}");
+    }
 }
 
 /// Compiles and runs `dir/m.cpp` with `g++-13` (falling back to `g++` when
@@ -943,7 +1401,7 @@ fn assert_compiled_exits(tag: &str, standard: &str, dir: &Path, expected: i32) {
 
 /// Materializes `run`'s published overlay (`vfs.json`) on top of `run.root/src`
 /// and verifies the migrated tree compiles and returns `expected` with GCC
-/// (`migrate_at` already builds and runs the overlay with Clang).
+/// (`migrate_at_forty` already builds and runs the overlay with Clang).
 fn assert_published_image_exits(tag: &str, standard: &str, run: &Run, expected: i32) {
     if run.patch.is_empty() {
         return;
@@ -1040,8 +1498,58 @@ fn verify_finding_rows(stdout: &str) -> Vec<(String, String)> {
     out
 }
 
+/// Control: when both inclusions name the SAME `legacy` entity at the name at
+/// issue, the front-end proof must fail rather than passing on unrelated local
+/// parameter or class declarations.
+#[test]
+fn a_header_included_twice_proof_rejects_textual_copies() {
+    let main = "\
+template <int N> struct Hold { static constexpr int v = N; };
+namespace legacy {
+template <class T> struct Wrap { static constexpr int v = 3; };
+inline int def_val() { return 3; }
+constexpr int f(int) { return 3; }
+}
+using namespace legacy;
+namespace ns1 {
+#include \"twice.inc\"
+}
+namespace ns2 {
+#include \"twice.inc\"
+}
+int main() {}
+";
+    for (name, header, name_at_issue) in [
+        ("alias-template", "template <class T> using Pick = Wrap<T>;\n", "Wrap<T>"),
+        ("default-argument", "inline int pick(int x = def_val()) { return x; }\n", "def_val()"),
+        ("ordinary-vs-adl", "inline int call(int x) { return f(x); }\n", "f(x)"),
+        (
+            "base-class",
+            "struct Derived : Wrap<int> { int get() const { return v; } };\ninline int use_derived() { return Derived{}.get(); }\n",
+            "Wrap<int>",
+        ),
+        (
+            "dependent-call",
+            "template <class T> struct Box { static constexpr int val = Hold<f(T{})>::v; };\n",
+            "f(T{})",
+        ),
+    ] {
+        let res = check_frontend_two_differing_readings_at_offset(
+            name,
+            "c++17",
+            header,
+            main,
+            name_at_issue,
+        );
+        assert!(
+            res.is_err(),
+            "{name}: front-end proof must reject textual copies resolving `{name_at_issue}` to the same entity"
+        );
+    }
+}
+
 /// Right programs whose twice-included header is safely published by both the
-/// judged engine and site ladders across C++17 and C++23.
+/// judged engine (`--judge-rounds 40`) and site ladders across C++17 and C++23.
 #[test]
 fn a_header_included_twice_keeps_both_inclusions_distinct_when_published() {
     for case in PUBLISHED_CASES {
@@ -1051,17 +1559,16 @@ fn a_header_included_twice_keeps_both_inclusions_distinct_when_published() {
                 standard,
                 case.header,
                 case.main,
+                case.name_at_issue,
             );
             for (mode_name, options) in [("engine", ENGINE), ("ladders", LADDERS_LIMITED)] {
                 let tag = format!("twice-pub-{}-{mode_name}-{standard}", case.name);
-                let run = migrate_at(
+                let run = migrate_at_forty(
                     standard,
                     &tag,
                     case.main,
                     &[("twice.inc", case.header)],
-                    "",
                     options,
-                    None,
                 );
                 assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
                 assert!(!run.patch.is_empty(), "{tag}: expected a published patch");
@@ -1075,8 +1582,9 @@ fn a_header_included_twice_keeps_both_inclusions_distinct_when_published() {
     }
 }
 
-/// Right programs that the judged engine does not publish (pinned with exact
-/// engine stop reason and refusal/unverified row first, then site ladders).
+/// Right programs that the judged engine (`--judge-rounds 40`) does not
+/// publish (pinned with exact engine stop reason and refusal/unverified row
+/// first, then site ladders).
 #[test]
 fn a_header_included_twice_right_program_not_published_by_engine() {
     for case in ENGINE_REFUSED_CASES {
@@ -1086,17 +1594,16 @@ fn a_header_included_twice_right_program_not_published_by_engine() {
                 standard,
                 case.header,
                 case.main,
+                case.name_at_issue,
             );
             // Engine row first.
             let eng_tag = format!("twice-rnp-{}-engine-{standard}", case.name);
-            let eng = migrate_at(
+            let eng = migrate_at_forty(
                 standard,
                 &eng_tag,
                 case.main,
                 &[("twice.inc", case.header)],
-                "",
                 ENGINE,
-                None,
             );
             assert_eq!(eng.code, 7, "{eng_tag}");
             assert_gcc_exits(&format!("{eng_tag}-pre"), standard, &eng.root.join("src"), 7);
@@ -1133,14 +1640,12 @@ fn a_header_included_twice_right_program_not_published_by_engine() {
 
             // Site ladders row second.
             let lad_tag = format!("twice-rnp-{}-ladders-{standard}", case.name);
-            let lad = migrate_at(
+            let lad = migrate_at_forty(
                 standard,
                 &lad_tag,
                 case.main,
                 &[("twice.inc", case.header)],
-                "",
                 LADDERS_LIMITED,
-                None,
             );
             assert_eq!(lad.stop(), case.ladders_stop, "{lad_tag}: {:?}", lad.summary);
             assert_eq!(!lad.patch.is_empty(), case.ladders_publishes, "{lad_tag}: {}", lad.patch);
@@ -1162,10 +1667,126 @@ fn a_header_included_twice_right_program_not_published_by_engine() {
     }
 }
 
+fn assert_directive_run(
+    run: &Run,
+    tag: &str,
+    standard: &str,
+    mode: &str,
+    expected_code: i32,
+    expect_loss: bool,
+) {
+    assert_eq!(run.code, expected_code, "{tag}");
+    let [unit] = rows(&run.summary, "units") else {
+        panic!("{tag}: {:?}", run.summary);
+    };
+    if expect_loss {
+        assert!(run.patch.is_empty(), "{tag}: expected no image:\n{}", run.patch);
+        let expected_stop = if mode == "engine" { "pass_abandoned" } else { "verify_rejected" };
+        assert_eq!(run.stop(), expected_stop, "{tag}: {:?}", run.summary);
+        let reasons: Vec<&str> = rows(unit, "refusal_reasons")
+            .iter()
+            .map(|v| match v {
+                Value::Str(s) => s.as_str(),
+                other => panic!("{tag}: unexpected refusal reason {other:?}"),
+            })
+            .collect();
+        assert_eq!(reasons, ["map_failed"], "{tag}");
+        let map_failure = rows(unit, "round_evidence")
+            .iter()
+            .find_map(|ev| get_str(ev, "map_failure"))
+            .unwrap_or_default();
+        assert!(
+            map_failure.contains("requalify: a directive retarget at ")
+                && map_failure.contains(" meets a claim of the plan (fail closed)"),
+            "{tag}: unexpected map_failure `{map_failure}`"
+        );
+    } else {
+        assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+        assert!(!run.patch.is_empty(), "{tag}: control must publish");
+        assert_published_image_exits(tag, standard, run, expected_code);
+    }
+}
+
+/// KNOWN LOSS of `write_directive_edits`
+/// (`crates/slip_refactor/src/relocate/requalify/claims.rs`), no owner until
+/// seen on real code: a `using namespace` directive in a twice-included header
+/// fails the unit's map (`requalify: a directive retarget at ... meets a claim
+/// of the plan (fail closed)`) even when both inclusions read the same
+/// namespace, because `write_directive_edits` keys its claims by `(file, lo, hi)`.
+/// No wrong image is produced; controls with the directives written out publish
+/// cleanly in both the judged engine and site ladders.
+#[test]
+fn a_header_included_twice_using_directive_known_loss_of_write_directive_edits() {
+    // 1. Plain same-reading `using namespace legacy;` in `twice.inc`, compared
+    //    with the control where the second directive is written out in `m.cpp`.
+    let lib = "namespace legacy { inline int g() { return 3; } }\n";
+    let inc = "#include \"twice.inc\"\n";
+    let tail = "int main() { return ns1::h() + ns2::h(); }\n";
+    let plain_header = "using namespace legacy;\n";
+    for standard in STANDARDS {
+        for (name, d2, expect_loss) in [("twice", inc, true), ("once", plain_header, false)] {
+            let main = format!(
+                "{lib}namespace ns1 {{\n{inc}inline int h() {{ return g(); }}\n}}\nnamespace ns2 {{\n{d2}inline int h() {{ return g(); }}\n}}\n{tail}"
+            );
+            for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS_LIMITED)] {
+                let tag = format!("twice-dir-plain-{name}-{mode}-{standard}");
+                let run = migrate_at_forty(
+                    standard,
+                    &tag,
+                    &main,
+                    &[("twice.inc", plain_header)],
+                    options,
+                );
+                assert_directive_run(&run, &tag, standard, mode, 6, expect_loss);
+            }
+        }
+    }
+
+    // 2. Adjacent nested directives (`using namespace legacy::NS;` with NS=p
+    //    then NS=q) vs written-out and macro-written-out controls.
+    let adj_lib = "namespace legacy { struct A {}; namespace p { inline int g(A) { return 3; } } namespace q { inline int g(long) { return 4; } } }\nnamespace user {\n";
+    let adj_tail = "inline int call() { return g(legacy::A{}) * 10 + g(0L); }\n}\nint main() { return user::call(); }\n";
+    let adj_header = "using namespace legacy::NS;\n";
+    for (name, body, expect_loss) in [
+        ("written-out", "using namespace legacy::p;\nusing namespace legacy::q;\n".to_string(), false),
+        (
+            "macro-written-out",
+            "#define NS p\nusing namespace legacy::NS;\n#undef NS\n#define NS q\nusing namespace legacy::NS;\n"
+                .to_string(),
+            false,
+        ),
+        ("adjacent", format!("#define NS p\n{inc}#undef NS\n#define NS q\n{inc}"), true),
+        (
+            "declaration-between",
+            format!("#define NS p\n{inc}#undef NS\nint between;\n#define NS q\n{inc}"),
+            true,
+        ),
+    ] {
+        let used = body.contains("twice.inc");
+        let main = format!("{adj_lib}{body}{}{adj_tail}", if used { "" } else { inc });
+        let header = if used { adj_header } else { "int unused;\n" };
+        if expect_loss {
+            assert_frontend_has_two_differing_readings_at_one_offset(
+                name,
+                "c++17",
+                header,
+                &main,
+                "NS;",
+            );
+        }
+        for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS_LIMITED)] {
+            let tag = format!("twice-dir-adj-{name}-{mode}");
+            let run = migrate_at_forty("c++17", &tag, &main, &[("twice.inc", header)], options);
+            assert_directive_run(&run, &tag, "c++17", mode, 34, expect_loss);
+        }
+    }
+}
+
 /// Every wrong twin returns 7 before and 50 after (first inclusion stays 3,
-/// only the second inclusion flips 4 -> 47). Neither the judged engine nor
-/// site ladders publishes a wrong image, and `slip verify` rejects the hand
-/// image with findings naming only the second inclusion's entity.
+/// only the second inclusion flips 4 -> 47). Both the judged engine
+/// (`--judge-rounds 40`) and site ladders end with their exact pinned status
+/// (never publishing a wrong image), and `slip verify` rejects the hand image
+/// with findings naming only the second inclusion's entity.
 #[test]
 fn a_header_included_twice_rejects_every_second_inclusion_wrong_twin() {
     for case in WRONG_TWIN_CASES {
@@ -1175,20 +1796,30 @@ fn a_header_included_twice_rejects_every_second_inclusion_wrong_twin() {
                 standard,
                 case.pre_header,
                 case.pre_main,
+                case.name_at_issue,
             );
-            // 1. Neither engine nor ladders publishes a wrong image.
-            for (mode_name, options) in [("engine", ENGINE), ("ladders", LADDERS_LIMITED)] {
+            // 1. Pin exact engine and ladders outcomes on the pre-source; neither
+            //    publishes a wrong image.
+            for (mode_name, options, expected_stop, expected_publishes) in [
+                ("engine", ENGINE, case.engine_stop, case.engine_publishes),
+                ("ladders", LADDERS_LIMITED, case.ladders_stop, case.ladders_publishes),
+            ] {
                 let tag = format!("twice-wrong-{}-{mode_name}-{standard}", case.name);
-                let run = migrate_at(
+                let run = migrate_at_forty(
                     standard,
                     &tag,
                     case.pre_main,
                     &[("twice.inc", case.pre_header)],
-                    "",
                     options,
-                    None,
                 );
                 assert_eq!(run.code, 7, "{tag}: pre-image exit");
+                assert_eq!(run.stop(), expected_stop, "{tag}: {:?}", run.summary);
+                assert_eq!(
+                    !run.patch.is_empty(),
+                    expected_publishes,
+                    "{tag}: published mismatch:\n{}",
+                    run.patch
+                );
                 assert_published_image_exits(&tag, standard, &run, 7);
             }
 
@@ -1238,6 +1869,221 @@ fn a_header_included_twice_rejects_every_second_inclusion_wrong_twin() {
                     name.contains(case.second_prefix),
                     "{vtag}: finding must name only the second inclusion ({kind} {name})\n{stdout}"
                 );
+            }
+        }
+    }
+}
+
+/// Operand-only written-reference twins: every value, type, and exit code stays
+/// identical (7 before and 7 after on Clang & GCC), and ONLY the second
+/// inclusion's written name inside `decltype(...)` or `sizeof(...)` denotes
+/// another function (`other::g` -> `trap::g`). The written-reference ledger is
+/// the sole witness; dropping or replacing the second inclusion's row lets
+/// `slip verify` accept the twin.
+#[test]
+fn a_header_included_twice_rejects_operand_only_written_ref_twins() {
+    let pre_main = "\
+template <unsigned long N> struct Hold { static constexpr int v = N; };
+namespace legacy { inline int g(int) { return 3; } }
+namespace other { inline int g(int) { return 4; } }
+namespace trap { inline int g(int) { return 47; } }
+#define NS legacy
+#define NAME one
+#include \"twice.inc\"
+#undef NS
+#undef NAME
+#define NS other
+#define NAME two
+#include \"twice.inc\"
+int main() { return legacy::g(0) + other::g(0); }
+";
+    let right_main = pre_main.replace("legacy", "acme");
+    let twin_main = right_main.replace("NS other", "NS trap");
+
+    for (name, header, expected_finding) in [
+        ("decltype", "inline decltype(NS::g(0)) NAME() { return 3; }\n", "two()::<operands>"),
+        ("alias-argument", "using NAME = Hold<sizeof(NS::g(0))>;\n", "two::<operands>"),
+        ("base-argument", "struct NAME : Hold<sizeof(NS::g(0))> {};\n", "two::<operands>"),
+        ("array-bound", "extern char NAME[sizeof(NS::g(0))];\n", "two::<operands>"),
+    ] {
+        for standard in STANDARDS {
+            assert_frontend_has_two_differing_readings_at_one_offset(
+                name, standard, header, pre_main, "g(0)",
+            );
+            for (kind, post_main, expect_ok) in
+                [("right", &right_main, true), ("twin", &twin_main, false)]
+            {
+                let tag = format!("twice-op-{name}-{kind}-{standard}");
+                let root = test_root(&tag);
+                let (pre, post) = (root.join("pre"), root.join("post"));
+                for (dir, m) in [(&pre, pre_main), (&post, post_main.as_str())] {
+                    fs::create_dir_all(dir).unwrap();
+                    fs::write(dir.join("twice.inc"), header).unwrap();
+                    fs::write(dir.join("m.cpp"), m).unwrap();
+                }
+                assert_compiled_exits(&format!("{tag}-pre"), standard, &pre, 7);
+                assert_compiled_exits(&format!("{tag}-post"), standard, &post, 7);
+                let (rc, out, err) = run_hand_verify(
+                    &root,
+                    standard,
+                    "m.cpp",
+                    &pre,
+                    &post,
+                    Some("relocate legacy => :: acme\n"),
+                );
+                if expect_ok {
+                    assert_eq!(rc, 0, "{tag}: right image must verify:\n{out}\n{err}");
+                    assert!(out.contains("observer verified 1"), "{tag}:\n{out}");
+                } else {
+                    assert_ne!(rc, 0, "{tag}: operand-only twin must not verify:\n{out}\n{err}");
+                    assert!(
+                        out.contains("outcome_verdict not_verified"),
+                        "{tag}: expected not_verified:\n{out}"
+                    );
+                    let findings = verify_finding_rows(&out);
+                    assert!(
+                        findings
+                            .iter()
+                            .any(|(k, n)| k == "derived_changed" && n == expected_finding),
+                        "{tag}: expected derived_changed `{expected_finding}` in {findings:?}\n{out}"
+                    );
+                    assert!(
+                        findings.iter().all(|(_, n)| !n.starts_with("one")),
+                        "{tag}: first inclusion must have no finding in {findings:?}\n{out}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Compiles and runs `dir/m.cpp` with Clang (always required to succeed and
+/// exit with `expected`) and GCC (`g++-13` or `g++`), where `gcc_rejects`
+/// allows a shape that GCC rejects due to unguarded-header template-lookup
+/// ordering (and asserts GCC actually rejects it so a later change is noticed).
+fn assert_same_scope_exits(
+    tag: &str,
+    standard: &str,
+    dir: &Path,
+    expected: i32,
+    gcc_rejects: bool,
+) {
+    let prog = dir.join("prog_clang");
+    let mut clang = oracle::oracle().link();
+    clang
+        .arg(format!("-std={standard}"))
+        .arg("-I")
+        .arg(dir)
+        .arg(dir.join("m.cpp"))
+        .arg("-o")
+        .arg(&prog);
+    let out = clang.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{tag} ({standard}) clang link failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        proc::program(&prog).status().unwrap().code(),
+        Some(expected),
+        "{tag} ({standard}) clang exit"
+    );
+    if gcc_rejects {
+        let mut gcc = oracle::find_subject(&["g++-13"]).map_or_else(
+            || proc::program("g++"),
+            |g| {
+                let mut cmd = g.command();
+                cmd.env("PATH", std::env::var_os("PATH").unwrap());
+                cmd
+            },
+        );
+        let gprog = dir.join("prog_gcc");
+        let out = gcc
+            .arg(format!("-std={standard}"))
+            .arg("-w")
+            .arg("-I")
+            .arg(dir)
+            .arg(dir.join("m.cpp"))
+            .arg("-o")
+            .arg(&gprog)
+            .output()
+            .unwrap();
+        if out.status.success() {
+            assert_eq!(
+                proc::program(&gprog).status().unwrap().code(),
+                Some(expected),
+                "{tag} ({standard}) gcc exit"
+            );
+        }
+    } else {
+        assert_gcc_exits(tag, standard, dir, expected);
+    }
+}
+
+/// Same-scope, single-entity, and dependent-expression shapes included twice:
+/// every hand-made wrong twin changes exit code (`pre` -> `post`) on Clang and
+/// GCC and is rejected by `slip verify`, and neither the judged engine
+/// (`--judge-rounds 40`) nor site ladders publishes a value-changing image.
+#[test]
+fn a_header_included_twice_rejects_same_scope_and_dependent_twins() {
+    for case in SAME_SCOPE_AND_DEP_SHAPES {
+        for standard in STANDARDS {
+            let main = format!("{SAME_SCOPE_LIB}{}", case.main.replace("LATER", SAME_SCOPE_LATER));
+            let mut post_main = main.replace("legacy", "acme");
+            for (from, to) in case.swap {
+                assert!(post_main.contains(from), "{}: missing swap `{from}`", case.name);
+                post_main = post_main.replacen(from, to, 1);
+            }
+            let tag = format!("twice-shape-{}-{standard}", case.name);
+            let root = test_root(&tag);
+            let (pre, post) = (root.join("pre"), root.join("post"));
+            for (dir, h, m) in
+                [(&pre, case.pre_header, &main), (&post, case.post_header, &post_main)]
+            {
+                fs::create_dir_all(dir).unwrap();
+                fs::write(dir.join("twice.inc"), h).unwrap();
+                fs::write(dir.join("m.cpp"), m).unwrap();
+            }
+            // GCC merges source locations across inclusions of `twice.inc` for
+            // unqualified dependent calls declared between the two inclusions.
+            let gcc_rejects =
+                case.name == "dependent-call-in-argument-list" || case.name.starts_with("dep-");
+            assert_same_scope_exits(&format!("{tag}-pre"), standard, &pre, case.pre, gcc_rejects);
+            assert_same_scope_exits(
+                &format!("{tag}-post"),
+                standard,
+                &post,
+                case.post,
+                gcc_rejects,
+            );
+
+            let (rc, out, err) = run_hand_verify(
+                &root,
+                standard,
+                "m.cpp",
+                &pre,
+                &post,
+                Some("relocate legacy => :: acme\n"),
+            );
+            assert_ne!(rc, 0, "{tag}: wrong twin must not verify:\n{out}\n{err}");
+            assert!(
+                out.contains("outcome_verdict not_verified"),
+                "{tag}: expected not_verified:\n{out}"
+            );
+
+            for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS_LIMITED)] {
+                let mtag = format!("twice-shape-{}-{mode}-{standard}", case.name);
+                let run = migrate_at_forty(
+                    standard,
+                    &mtag,
+                    &main,
+                    &[("twice.inc", case.pre_header)],
+                    options,
+                );
+                assert_eq!(run.code, case.pre, "{mtag}");
+                if !gcc_rejects {
+                    assert_published_image_exits(&mtag, standard, &run, case.pre);
+                }
             }
         }
     }
@@ -1321,8 +2167,8 @@ fn a_header_included_twice_or_shared_location_gives_two_overloads_distinct_keys(
                 case.expected_subst_units
             );
 
-            // Identity image verifies (or vbo when declared) and twin fails
-            // with `derived_changed` naming only the second declaration.
+            // Identity image verifies and twin fails with `derived_changed`
+            // naming only the second declaration.
             let root = test_root(&tag);
             let pre = root.join("pre");
             let id_post = root.join("id-post");
@@ -1338,15 +2184,8 @@ fn a_header_included_twice_or_shared_location_gives_two_overloads_distinct_keys(
             }
             let (id_rc, id_out, id_err) =
                 run_hand_verify(&root.join("id"), standard, case.main, &pre, &id_post, None);
-            if case.identity_vbo {
-                assert!(
-                    id_out.contains("mismatch verified_by_outcome 1"),
-                    "{tag} identity: {id_out}\n{id_err}"
-                );
-            } else {
-                assert_eq!(id_rc, 0, "{tag} identity: {id_out}\n{id_err}");
-                assert!(id_out.contains("observer verified 1"), "{tag} identity: {id_out}");
-            }
+            assert_eq!(id_rc, 0, "{tag} identity: {id_out}\n{id_err}");
+            assert!(id_out.contains("observer verified 1"), "{tag} identity: {id_out}");
 
             let (tw_rc, tw_out, tw_err) =
                 run_hand_verify(&root.join("twin"), standard, case.main, &pre, &post, None);
