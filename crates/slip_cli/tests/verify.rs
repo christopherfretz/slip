@@ -101,6 +101,8 @@ mod wp611_older_store;
 mod wp623_image;
 #[path = "verify/wp630_failed_attempts.rs"]
 mod wp630_failed_attempts;
+#[path = "verify/wp734_attribute_tag.rs"]
+mod wp734_attribute_tag;
 
 use std::collections::BTreeMap;
 use std::io::Read;
