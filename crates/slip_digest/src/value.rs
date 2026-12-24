@@ -51,8 +51,9 @@ use slip_kiln::kiln::ast::consts::{
     ByteImage, ByteRange, ConstValue, FloatKind, MemberKind, NullKind, PtrBase, Reloc, Scalar,
     UnionMember,
 };
-use slip_kiln::kiln::ast::decl::LetData;
+use slip_kiln::kiln::ast::decl::{DeclKind, LetData};
 use slip_kiln::kiln::ast::expr::{ExprKind, PredefinedKind};
+use slip_kiln::kiln::ast::reflect::Reflectee;
 use slip_kiln::kiln::ast::reflected_entity::ReflectedEntity;
 use slip_kiln::kiln::ast::types::TypeView;
 use slip_kiln::kiln::ast::{ConstValueId, DeclId, ExprId, QualType, StringLitId};
@@ -302,6 +303,34 @@ pub(crate) fn write_reflected_type(w: &mut Walk<'_>, s: &mut Stream, q: QualType
             s.uv(0);
         }
     }
+}
+
+/// A `CXXReflectExpr` that names a type: the reflected type, or, while it
+/// is dependent, the written one with the alias `Ast::type_entity` gives.
+/// Every other operand is unsupported (§12).
+pub(crate) fn write_reflect_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
+    let ast = w.ast;
+    if let Some(id) = ast.exprs.reflect_value(e) {
+        if let ReflectedEntity::Type(q) = ast.reflected_entity(id) {
+            s.uv(1);
+            write_reflected_type(w, s, q);
+            return;
+        }
+    } else if ast.exprs.reflect_dependent_name(e).is_none()
+        && let Reflectee::Type(q) = ast.exprs.reflect_operand(e)
+    {
+        let named = ast.type_entity(q).map(|t| t.entity);
+        let kind = named.map(|d| ast.decls.get(d).kind());
+        // An alias template's arguments are not in that answer.
+        if !matches!(kind, Some(DeclKind::TypeAliasTemplate)) {
+            let alias = named.filter(|_| matches!(kind, Some(DeclKind::Typedef | DeclKind::TypeAlias)));
+            s.uv(2);
+            w.write_type(s, q);
+            w.write_ref_opt(s, alias);
+            return;
+        }
+    }
+    s.uv(0).indeterminate(Cause::Unsupported("ExprKind/CXXReflectExpr"));
 }
 
 /// The cause name of a `FloatKind` row.
