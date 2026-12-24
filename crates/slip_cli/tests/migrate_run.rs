@@ -3438,6 +3438,9 @@ mod wp610_many_readers;
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 
+#[path = "migrate_run/attempt_holders.rs"]
+mod attempt_holders;
+
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
 

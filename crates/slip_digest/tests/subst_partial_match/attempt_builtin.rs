@@ -266,13 +266,13 @@ const BUG_CLASS: &[Variant] = &[
         name: "lambda",
         body: "ALT int f() { auto l = [] { return ~A; }; return l(); }",
         alt: "constexpr int operator~(F) { return 7; }",
-        holder: Err("place/no-holder-unit"),
+        holder: Ok("outer::f()"),
     },
     Variant {
         name: "lambda in a variable's initialiser",
         body: "ALT inline int v = [] { return ~A; }();",
         alt: "constexpr int operator~(F) { return 7; }",
-        holder: Err("place/no-holder-unit"),
+        holder: Ok("outer::v"),
     },
     Variant {
         name: "non-dependent operator in a function template",
