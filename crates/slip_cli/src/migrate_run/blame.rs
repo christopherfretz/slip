@@ -123,6 +123,12 @@ impl Survey {
         members.map(|m| m.key).filter(|key| movers.contains(key))
     }
 
+    /// The declarations of a file in a range of it, moving or not.
+    pub fn within(&self, path: &[u8], lo: u64, hi: u64) -> BTreeSet<Digest> {
+        let members = self.members.get(path).into_iter().flatten();
+        members.filter(|m| lo <= m.lo && m.hi <= hi).map(|m| m.key).collect()
+    }
+
     /// The units that a finding of a reader names or lies in. A finding that
     /// one image cannot decide names none: no choice of ours caused it.
     pub fn finding_units(

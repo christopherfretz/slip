@@ -49,6 +49,27 @@ impl Projection {
             units.extend(again.flat_map(|(_, near)| near).map(|&key| (key, "diagnostic")));
             self.trace.erred.extend(m.errors.keys());
         }
+        // A kept text still names what moves: hold what the plan's refusal of
+        // that name says would have to stay.
+        if units.is_empty() {
+            for at in &m.failures {
+                let named = self.refusals.named(at).filter(|key| movers.contains(key));
+                units.extend(named.map(|key| (key, "refused_name")));
+            }
+        }
+        if units.is_empty() {
+            let stays = self.trace.stays.iter().filter_map(|stay| stay.get("units")?.as_array());
+            let held = stays.flatten().filter_map(|unit| unit.get("key")?.as_str());
+            let held: BTreeSet<_> = held.map(ToOwned::to_owned).collect();
+            for track in basis.tracks.iter().filter(|t| rejected.contains(&t.observer.0)) {
+                for path in &track.inputs {
+                    let Some(roots) = table.roots.get(path) else { continue };
+                    let beside = self.refusals.beside(&self.survey, path, roots, &held);
+                    let beside = beside.intersection(movers);
+                    units.extend(beside.map(|&key| (key, "refused_opening")));
+                }
+            }
+        }
         if units.is_empty() {
             (units, files) = self.whole_files(m, rejected, movers, basis.tracks);
         }
