@@ -2,23 +2,14 @@
 //! declaration that holds the enumerators it introduces, as a using-declaration
 //! holds its names. A name found through it is respelled, and no pin names one
 //! of its shadows, which no members fact records as a unit.
+use super::wp630_kiln_pin::ENGINE;
+use super::wp630_known_base::{both_gcc, migrated_with};
 use super::*;
 
 /// The ordinary run, and the run whose sites are judged by ladders.
 const MODES: [(&str, &[&str]); 2] =
     [("ordinary", &[]), ("ladders", &["--site-ladders", "--judge-rounds", "10"])];
 const APART: &str = "// apart\n// apart\n";
-
-/// What one of these tests waits for. WP-567 holds a name to which Kiln gives no
-/// owner (`requal_not_namespace_member`). Kiln's WP-5578 gives the owner of a name
-/// that finds an enumerator through a declaration in a namespace by a lookup route.
-/// An unqualified name that finds the enumerator directly through a `using enum`,
-/// in the declaration's scope or one inside it, has no lookup route at all, and so
-/// no owner yet. Kiln's WP-5587 gives it the route it has through `using E::a;`.
-/// The test states what the run does today, and [`moves`] what it does when the
-/// constant is `true`. The pin move that brings the route sets it and deletes
-/// today's end.
-const KILN_WP_5587: bool = false;
 
 struct Ran {
     patch: String,
@@ -221,12 +212,15 @@ fn wp580_the_enumeration_moves_and_the_declaration_stays() {
     moves("global", &format!("{e}using enum legacy::E;"), "a", "", &["using enum acme::E;"]);
 }
 
-/// A user that stays while the declaration moves names it in the new root. Its
-/// unqualified name has no lookup route when a `using enum` gives it, whether the
-/// user is in the declaration's namespace or in one inside it.
+/// A user that stays while the declaration moves names it in the new root, whether the
+/// user is in the declaration's namespace or in one inside it. Its unqualified name has
+/// a lookup route, and so an owner, since Kiln's WP-5587. Before, the enumeration stayed
+/// too and nothing was published. The judged engine publishes the same image, and
+/// g++ 13, g++ 14 and clang++ 19 return 4 before and after.
 #[test]
 fn wp580_a_user_that_stays_names_the_moved_declaration() {
     let user = "int u() { return static_cast<int>(a); }";
+    let gcc = both_gcc();
     for (tag, user, name) in [
         ("user-stays", user.to_owned(), "legacy::u"),
         ("user-stays-nested", format!("namespace in {{ {user} }}"), "legacy::in::u"),
@@ -236,34 +230,31 @@ fn wp580_a_user_that_stays_names_the_moved_declaration() {
              namespace legacy {{ {user} }}"
         );
         let after = format!("namespace legacy {{ {} }}", user.replace("(a)", "(::acme::a)"));
+        let declaration = "namespace acme { enum class E { a = 4 }; using enum E; }";
         let (result, policy) = (format!("{name}()"), format!("stay {name}\n"));
-        if KILN_WP_5587 {
-            moves(tag, &source, &result, &policy, &[&after]);
-            continue;
-        }
-        // The ordinary run holds the name in its first round and pins the
-        // enumeration. With ladders the first image does not build, and the repair
-        // makes the enumeration stay. Nothing is left to move or to publish.
-        for (mode, options) in MODES {
-            let tag = format!("{tag}-{mode}");
-            let run = ran(&tag, options, &source, &result, &policy);
-            let (stop, held) = match mode {
-                "ordinary" => ("refusal_free", Some(1)),
-                _ => ("base_verified", None),
-            };
-            let reason = "spell_rejected:requal_not_namespace_member";
-            assert_eq!(run.refused(reason), held, "{tag}: {:?}", run.summary);
-            assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
-            assert_eq!(run.pins_added(), 1, "{tag}: {:?}", run.summary);
-            assert_eq!(run.frozen(), None, "{tag}: {:?}", run.summary);
-            assert_eq!(run.patch, "", "{tag}");
+        moves(tag, &source, &result, &policy, &[declaration, &after]);
+
+        let policies = test_root(&format!("wp580-policy-{tag}-engine"));
+        let policy_file = policies.join("policy");
+        fs::write(&policy_file, policy).unwrap();
+        let options = [&["--policy", policy_file.to_str().unwrap()], ENGINE].concat();
+        let source = format!("{source}\nint main() {{ return {result}; }}\n");
+        for standard in ["c++20", "c++23"] {
+            let tag = format!("{tag}-engine-{standard}");
+            let (patch, report, _, values) =
+                migrated_with(&gcc, &tag, standard, &options, &source, "");
+            wp343_verified(&tag, &report, &patch);
+            for line in [declaration, &after] {
+                assert!(patch.contains(&format!("+{line}\n")), "{tag}: no `{line}`:\n{patch}");
+            }
+            let row = vec![4; gcc.len() + 1];
+            assert_eq!(values, [row.clone(), row], "{tag}");
         }
     }
 }
 
-/// The same with the declaration in no namespace. The name has no route here either,
-/// nor in a block (`wp580_a_using_enum_in_a_class_or_a_block`), but it needs no new
-/// spelling, so Slip does not ask for its owner and the programs move today.
+/// The same with the declaration in no namespace. The name needs no new spelling, so
+/// Slip does not ask for its owner. These programs moved before Kiln's WP-5587 too.
 #[test]
 fn wp580_a_user_of_a_declaration_in_no_namespace_keeps_its_name() {
     let source = format!(
