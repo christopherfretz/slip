@@ -30,8 +30,10 @@ Now:
     keys  key=sat:eq<...> rows=1 unaccounted=1 unsatisfied cert=0
     keys  key=sat:eq<...> unaccounted-silent=1:88 operator '!='
 
-Expected: the row of `==` stays as it is, `!=` at 1:88 is named as not reached,
-nothing is charged for it, and the key says `unaccounted=0 cert=1`.
+Expected: the row of `==` stays as it is and the key stays `cert=0`. The record
+adds where the check stopped (the requirement with `==`), how many entries have
+no row because their requirement comes later (1, the `!=` at 1:88), and that
+reason. An entry without a row for another reason is counted apart from these.
 
 ## The library's keys
 
@@ -69,8 +71,9 @@ The records are the same in both images and at levels 19 and 22: a row for
 instantiate `K<int>` in either program. In the second one it differs from
 clang++ 19, which it follows at that level.
 
-If `hit` counted as "after the stop" here, `cert` would be 1 in both images,
-the rows would be equal, and a wrong image would be accepted.
+If the record counted `hit` as "after the stop" here, the two images would have
+the same stop, the same count and equal rows, and a client that accepts such
+checks would accept a wrong image.
 
 ### What was tried
 
@@ -97,15 +100,20 @@ standards. Records at levels 19 and 22.
 Clang 20 to 22 were not run.
 
 An entry that needs the failed operand itself, such as the `&` of `&T::nope`
-or the `+` above, has nothing to look up with. It can count as after the stop, if the
-record says so for that reason and not for its position.
+or the `+` above, has nothing to look up with. The record can say so as a reason
+of its own. Its position after the stop is not one.
 
 In the six checks of `library-keys.txt` every silent charge is a later requirement.
 
-## What `cert=1` then means
+## What a client may accept
 
-Every entry has a row, or is a requirement after a recorded stop, or needs an
-operand that failed. An entry without a row for any other reason stays charged.
+`cert=1` keeps its meaning: every entry has a row. A check that stopped is not
+certified. A client may still take it as decided when all of these hold:
 
-The failing row, with its routes, is the evidence for the stop, so a comparison
-of two images has to keep it.
+- both images stopped at the same requirement;
+- every entry without a row, in both images, belongs to a later requirement;
+- the failing row, with its routes, is there on both sides: it is the evidence
+  for the stop.
+
+The rest of the failing requirement is not in that set, and an entry without a
+row for any other reason is not either.
