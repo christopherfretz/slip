@@ -3415,6 +3415,8 @@ mod wp622_defaults;
 mod wp622_programs;
 #[path = "migrate_run/wp738_declared_names.rs"]
 mod wp738_declared_names;
+#[path = "migrate_run/wp738_two_namespaces.rs"]
+mod wp738_two_namespaces;
 #[path = "migrate_run/wp738_wrong_images.rs"]
 mod wp738_wrong_images;
 

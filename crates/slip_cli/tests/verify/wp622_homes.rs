@@ -197,6 +197,15 @@ fn wp622_homes_that_change_places() {
     cases(include_str!("wp622_cases/places.txt"));
 }
 
+/// digest-kinds §5.6 and §7: a C function of the moved namespace moves with its
+/// default argument, 5, and another namespace declares it with 7. The program
+/// returns 57. An image that returns 57 for another reason (the argument is
+/// written at the call, the declaration stays behind) is refused as well.
+#[test]
+fn wp738_defaults_of_a_moved_function() {
+    cases(include_str!("wp622_cases/moved_defaults.txt"));
+}
+
 /// spec/verify.md §4.6: rules for single entities, none for a namespace. The
 /// one namespace that declares a C-linkage entity may be another one after;
 /// where two declare it, or the entity has a line, nothing has changed.
