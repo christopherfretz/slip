@@ -147,9 +147,9 @@ template <class T> int of(const T &) { return sizeof(T) == sizeof(Other); }\n";
     named("derived", &derived, &[ASSUME], &REST, ("refusal_free", &["a.h", "m.cpp"]));
 }
 
-/// `b.h`, which `a.h` precedes or not, declares `Two` and `Six` beside `Fn`
-/// after a table, and `g.h` declares them again.
-fn two_openings(text: &str, a_first: bool) -> Files {
+/// The header `other`, which `a.h` precedes or not, declares `Two` and `Six`
+/// beside `Fn` after a table, and `g.h` declares them again.
+fn two_openings(text: &str, other: &'static str, a_first: bool) -> Files {
     let far = "int far(const legacy::Two &t) { return t.t; }
 int far(const legacy::Six &t) { return t.s; }\n";
     let mut files = shared(text, OTHER, far, " + far(legacy::Two()) + far(legacy::Six())", 4);
@@ -161,7 +161,7 @@ int far(const legacy::Six &t) { return t.s; }\n";
     for (name, text) in after_table {
         match name {
             "a.h" => files.push((
-                "b.h",
+                other,
                 text.replace("#include \"kind.h\"", &format!("{a}#include \"kind.h\"")),
             )),
             _ => files.push((name, text)),
@@ -174,25 +174,37 @@ int far(const legacy::Two &);\nint far(const legacy::Six &);\n"
             .into(),
     ));
     let main = files.iter_mut().find(|f| f.0 == "m.cpp").unwrap();
-    main.1 = main.1.replace("\"c.h\"\n", "\"c.h\"\n#include \"b.h\"\n#include \"g.h\"\n");
+    main.1 =
+        main.1.replace("\"c.h\"\n", &format!("\"c.h\"\n#include \"{other}\"\n#include \"g.h\"\n"));
     files
 }
 
 /// Two openings of one plan are refused. Each has its own step: one keeps what
 /// its refusal names, the other, which has no cut after its table, all its
-/// movers. With the assumptions that one is cut.
+/// movers. With the assumptions that one is cut. A plan reads its openings by
+/// path, so the one that stays whole is read last and, as `0.h`, first.
 #[test]
 fn each_opening_of_a_plan_has_its_own_step() {
     let both = "#define BOTH class Fn; class Mask;\nBOTH\n";
     let cut = "stay_not_honoured:placement:conditional_arm_changes_scope";
-    let step = format!("{NAMED}, b.h: Six ({cut}), b.h: Two ({cut})");
     let one: End = ("refusal_free", &["kind.h"]);
-    let all = ["a.h", "b.h", "c.h", "g.h", "kind.h", "m.cpp"];
-    let rest: End = ("refusal_free", &["b.h", "g.h", "kind.h", "m.cpp"]);
-    for (tag, a_first) in [("two-kinds", false), ("two-kinds-turned", true)] {
+    let late: End = ("refusal_free", &["b.h", "g.h", "kind.h", "m.cpp"]);
+    let early: End = ("refusal_free", &["0.h", "g.h", "kind.h", "m.cpp"]);
+    for (tag, a_first, rest) in [
+        ("two-kinds", false, late),
+        ("two-kinds-turned", true, late),
+        ("two-kinds-whole-first", false, early),
+    ] {
+        let other = rest.1[0];
+        let whole = format!("{other}: Six ({cut}), {other}: Two ({cut})");
+        let mut steps = [NAMED, &whole];
+        steps.sort_unstable();
         let changed = ["a.h", "c.h", "kind.h", "m.cpp"];
-        kept(tag, &two_openings(both, a_first), &[], &[&step], &changed, one);
-        named(&format!("{tag}-assumed"), &two_openings(LISTED, a_first), &[ASSUME], &all, rest);
+        kept(tag, &two_openings(both, other, a_first), &[], &[&steps.join(", ")], &changed, one);
+        let mut all = ["a.h", other, "c.h", "g.h", "kind.h", "m.cpp"];
+        all.sort_unstable();
+        let assumed = two_openings(LISTED, other, a_first);
+        named(&format!("{tag}-assumed"), &assumed, &[ASSUME], &all, rest);
     }
 }
 
