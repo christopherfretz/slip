@@ -1631,10 +1631,7 @@ fn pre_image(
                         pre_alternates: pre_alts,
                         has_namespace_rule: has_ns_rule,
                         namespace_rule_used,
-                        closed_world: params
-                            .closed_world
-                            .then(|| params.declared.files())
-                            .flatten(),
+                        closed_world: params.closed_world,
                         claim_holds: &claim_holds,
                         pre_attempts: &out.attempts,
                         post_attempts,

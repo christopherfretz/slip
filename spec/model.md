@@ -1658,8 +1658,8 @@ ChangedSite := index: uv, rows: uv, flags: uv
                                     honours a record without it),
                                     bit 1 main_file (a lost non-moving member passed by the main-file
                                     exemption, verify.md §4 step 2r),
-                                    bit 2 owned (the template is defined in owned text in both images
-                                    and the closed-world premise applies),
+                                    bit 2 owned (the comparison has the closed-world premise; until
+                                    WP-730 only for a template in owned text, hence the name),
                                     bit 3 string (a string site, never with bit 0, 1 or 4),
                                     bit 4 premise (a set site that passes only under the closed-world
                                     premise, verify.md §7.4); no other bit

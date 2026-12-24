@@ -209,7 +209,8 @@ pub const CHANGED_MAIN_FILE: u64 = 2;
 pub const CHANGED_FLAGS: u64 =
     CHANGED_EXPOSED | CHANGED_MAIN_FILE | CHANGED_OWNED | CHANGED_STRING | CHANGED_PREMISE;
 
-/// Bit 2: both pattern groups are in owned files under the closed-world premise.
+/// Bit 2: the comparison has the closed-world premise (until WP-730, only for
+/// a template in owned files, hence the name).
 pub const CHANGED_OWNED: u64 = 4;
 
 /// Bit 3: a string site of a template pattern whose use the front end defers

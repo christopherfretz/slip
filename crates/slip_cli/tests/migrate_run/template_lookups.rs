@@ -10,6 +10,9 @@ use super::wp463_ladders::{report, rows};
 use super::*;
 use std::collections::BTreeSet;
 
+#[path = "template_lookups/programs.rs"]
+mod programs;
+
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const ENGINE: &[&str] = &["--judged-control"];
 const LADDERS: &[&str] = &["--site-ladders"];
@@ -83,7 +86,7 @@ struct Ran {
 }
 
 /// The exit code of the program in `tree` by each compiler.
-fn values(root: &Path, tree: &Path, units: &[&str], standard: &str) -> Vec<i32> {
+pub(super) fn values(root: &Path, tree: &Path, units: &[&str], standard: &str) -> Vec<i32> {
     let mut compilers = vec![oracle::oracle().link()];
     compilers.extend(gcc("the value of a program").as_ref().map(with_linker));
     let value = |mut compiler: std::process::Command| {
@@ -150,6 +153,16 @@ impl Ran {
             .collect();
         readers.sort();
         readers
+    }
+
+    /// The same with the kind of each reason: `<reason>/<kind>`.
+    fn refusing(&self) -> Vec<(String, BTreeSet<String>)> {
+        let kind = |row: &Value| {
+            let kind = row.get("evidence").and_then(|e| get_str(e, "kind")).unwrap_or_default();
+            format!("{}/{kind}", get_str(row, "reason").unwrap())
+        };
+        let readers = rows(self.control().get("unpublished").unwrap(), "readers").iter();
+        readers.map(|r| (file(r), rows(r, "rows").iter().map(kind).collect())).collect()
     }
 
     fn provisional(&self) -> Option<&Value> {

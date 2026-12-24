@@ -143,7 +143,7 @@ impl Pair {
             pre_alternates: &[],
             has_namespace_rule: true,
             namespace_rule_used: true,
-            closed_world: None,
+            closed_world: false,
             claim_holds: &|_| false,
             pre_attempts: &self.pre.attempts,
             post_attempts: &self.post.attempts,

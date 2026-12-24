@@ -73,9 +73,10 @@ world a run in which a selected observer could not be compared is `not
 verified` (status 1); in the open world it is `incomplete` (status 4), if
 nothing else is wrong with it (§7).
 
-The premise extends step 2r to selected changes of found sets in owned
-files. Every instantiated selection still compares in both images. When
-the full run records no instantiation at an eligible owned site, the
+The premise extends step 2r to selected changes of found sets, of an owned
+template and of one in a read-only file (WP-730): who may change the text says
+nothing about who instantiates it. Every instantiated selection still compares in both images. When
+the full run records no instantiation at an eligible site, the
 outcome tier can accept the site while listing the difference (§9.3).
 `--strict-patterns` requests the open-world comparison and outcome rules
 for this run. The report still states the stored declaration and reports
@@ -2546,8 +2547,8 @@ finding is emitted). Each changed set site records `flags` (`model.md`
 `constraint_spine` interims were retired at Kiln pin `fba458ceb` (a reader
 honours a record without it), and `main_file` (bit 1) when some element
 passed by the main-file exemption alone. `owned` (bit 2) records that the
-template is defined in owned text in both images under the effective
-closed-world premise. `premise` (bit 4, WP-730) records that the site passes
+comparison has the closed-world premise (the name is from before WP-730, when
+it covered owned templates alone). `premise` (bit 4, WP-730) records that the site passes
 only by that premise: without it, condition 2 below refuses an element. A site passes when its strict payloads are equal; or it is
 a set site (`keep == false`) accepted under **condition 1** (a namespace rule
 with non-zero `rule_use` in this observer) and **condition 2** (each side's
@@ -2593,9 +2594,9 @@ its real path, lacks a source extension (`.cpp .cc .cxx .c++ .cp .C`, case
 as written: so `.h .hh .hpp .hxx .inc .ipp .tcc`, module-interface
 extensions and an extensionless file are refused, even with `-x c++`).
 The closed-world premise also admits the same lost and gained
-`scoped == 2` and lost `scoped == 3` elements for a template defined in
-owned text in both images. At such an owned site a lost pre-image
-`scoped == 4` (a mover at a site whose context stayed) also passes.
+`scoped == 2` and lost `scoped == 3` elements for every template, wherever
+its text is, and a lost `scoped == 4` (a mover at a site whose context
+stayed).
 A gained `scoped == 4`, a gained `scoped == 3` and `scoped == 0` never
 pass. The `scoped == 1` hider conditions apply unchanged. These rules
 still require equality of the relaxed digest, including the selection
@@ -5606,7 +5607,7 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   fold slot, and the cross-observer witness fold (§9.3) requires every changed
   set site to have at least one witnessed selection row somewhere in the run
   (otherwise `pattern_unwitnessed` residue). Under the closed-world premise
-  a changed owned pattern with no witnessed site can pass at the outcome
+  a changed pattern with no witnessed site can pass at the outcome
   tier (§9.3). Every distinct accepted G-pat
   pattern key emits a per-key **`pattern_accepted`** note in the verify report
   (§9.4: all keys in JSON `"patterns"."notes"`, up to 100 `note:
@@ -6781,8 +6782,8 @@ index, file, name)`). Unwitnessed pattern sites are **residue** of category
 `--allow-residue` to apply.
 
 With an effective closed-world premise, an unwitnessed site is eligible
-for `verified-by-outcome` if every contributing comparison records it as
-owned. The report retains the site in the unwitnessed listing and identifies
+for `verified-by-outcome` if every contributing comparison had the premise
+(the `owned` bit of step 2r). The report retains the site in the unwitnessed listing and identifies
 the outcome-tier acceptance. An observer gets that tier only when all its
 remaining findings and unwitnessed sites are eligible for it. Its strict
 verdict and residue are retained. With `--strict-patterns`, the usual

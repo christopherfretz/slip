@@ -538,7 +538,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
         post: &post_out.relaxed,
         has_namespace_rule: has_ns_rule,
         namespace_rule_used: ns_used,
-        closed_world: None,
+        closed_world: false,
         claim_holds: &claim_holds,
         pre_attempts: &[],
         post_attempts: &[],

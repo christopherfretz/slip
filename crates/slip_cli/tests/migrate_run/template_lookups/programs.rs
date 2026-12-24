@@ -1,0 +1,576 @@
+//! Right programs and their wrong twins. In a right one an operator leaves
+//! the lookup of a template and every instantiation keeps its selection; the
+//! run publishes it. In its twin one instantiation selected that operator,
+//! and in the image, written here by hand, it selects another or none: the
+//! run refuses it, by a comparison of that instantiation.
+use super::*;
+
+/// The text of a program. `dep/` is read-only and stays in `legacy`. In owned
+/// text `$NS` is the namespace that moves, and `$DEP` qualifies a name of
+/// `dep/` where the moved text needs it.
+type Text = Vec<(&'static str, String)>;
+
+#[derive(Clone)]
+struct Program {
+    files: Text,
+    /// Units that are linked and that the database does not have.
+    absent: &'static [&'static str],
+    options: Vec<&'static str>,
+}
+
+fn program<const N: usize>(files: [(&'static str, String); N]) -> Program {
+    Program { files: files.into(), absent: &[], options: Vec::new() }
+}
+
+impl Program {
+    fn with(mut self, file: &'static str, text: String) -> Self {
+        self.files.retain(|(f, _)| *f != file);
+        self.files.push((file, text));
+        self
+    }
+
+    /// The dependency already opens the destination namespace, and every
+    /// reader reads that: the usual case in a large code base.
+    fn opened(self) -> Self {
+        let (_, own) = self.files.iter().find(|(f, _)| *f == "own.h").unwrap();
+        let own = own.replacen("#pragma once\n", "#pragma once\n#include \"dep/acme.h\"\n", 1);
+        self.with("own.h", own).with(
+            "dep/acme.h",
+            "#pragma once\nnamespace acme { struct dep_only { int d = 0; }; }\n".to_owned(),
+        )
+    }
+
+    fn units(&self) -> Vec<&'static str> {
+        let units = self.files.iter().map(|(f, _)| *f);
+        units.filter(|f| f.split_once(".cpp").is_some()).collect()
+    }
+
+    /// Writes the program before the change, or with everything owned moved.
+    fn write(&self, tree: &Path, moved: bool) {
+        let (ns, dep) = if moved { ("acme", "::legacy::") } else { ("legacy", "") };
+        for (file, text) in &self.files {
+            let at = tree.join(file);
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            fs::write(at, text.replace("$NS", ns).replace("$DEP", dep)).unwrap();
+        }
+    }
+
+    /// What the program returns with everything owned moved by hand.
+    fn moved(&self, name: &str, standard: &str) -> Vec<i32> {
+        let root = test_root(&format!("template-lookups-hand-{name}-{standard}"));
+        let tree = root.join("src");
+        fs::create_dir_all(&tree).unwrap();
+        self.write(&tree, true);
+        values(&root, &tree, &self.units(), standard)
+    }
+
+    /// The run of the engine: its exit code, what it says on the standard
+    /// error, and what [`migrate`] gives where there is a summary.
+    fn run(&self, name: &str, standard: &str, options: &[&str]) -> (i32, String, Option<Ran>) {
+        let root = test_root(&format!("template-lookups-{name}-{standard}{}", options.concat()));
+        let src = root.join("src");
+        fs::create_dir_all(src.join("dep")).unwrap();
+        self.write(&src, false);
+        let units = self.units();
+        let listed: Vec<_> = units.iter().copied().filter(|u| !self.absent.contains(u)).collect();
+        let db = write_cdb_standard(&src, oracle::oracle().as_command_word(), &listed, standard);
+        fs::write(root.join("policy"), "").unwrap();
+        let mut args = os(&["migrate", "run", "-j", "1", "--from", "legacy", "--to", "acme"]);
+        args.extend(os(&["--judged-control", "--judge-rounds", "40"]));
+        args.extend(os(options));
+        for option in &self.options {
+            args.push(option.replace("$SRC", src.to_str().unwrap()).into());
+        }
+        for (flag, path) in [
+            ("--policy", root.join("policy")),
+            ("--db", db),
+            ("--owned", src.clone()),
+            ("--readonly", src.join("dep")),
+            ("--store", root.join("store")),
+            ("--summary", root.join("summary.json")),
+            ("--patch", root.join("final.patch")),
+            ("--vfs", root.join("vfs.json")),
+        ] {
+            args.extend([flag.into(), path.into()]);
+        }
+        let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
+        let summary = fs::read(root.join("summary.json")).ok();
+        let ran = summary.map(|summary| {
+            let before = if code == 0 { values(&root, &src, &units, standard) } else { vec![] };
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+            let after = (!patch.is_empty()).then(|| {
+                let image = root.join("image");
+                image_tree(&src, &root.join("vfs.json"), &image);
+                values(&root, &image, &units, standard)
+            });
+            Ran { summary: json::parse(&summary).unwrap(), stdout, patch, before, after }
+        });
+        (code, stderr, ran)
+    }
+
+    fn ran(&self, name: &str, standard: &str, options: &[&str]) -> Ran {
+        let (code, stderr, ran) = self.run(name, standard, options);
+        assert_eq!(code, 0, "{name} {standard}: {stderr}");
+        ran.unwrap()
+    }
+}
+
+/// `m.cpp`, whose program returns what `body` returns.
+fn main(body: &str) -> (&'static str, String) {
+    let text = format!(
+        "#include \"own.h\"\nnamespace $NS {{ int run() {{ {body} }} }}\n\
+         int main() {{ return $NS::run(); }}\n"
+    );
+    ("m.cpp", text)
+}
+
+const HEAD: &str = "#pragma once\n";
+const OSTREAM: &str = "struct os { int n = 0; };
+inline os &operator<<(os &o, int v) { o.n += v; return o; }
+";
+
+/// `lost` leaves the lookup of `template`; `other` stays with the argument.
+struct Form {
+    other: &'static str,
+    lost: &'static str,
+    template: &'static str,
+    /// The call, with `$DEP` before the names of the template.
+    call: &'static str,
+}
+
+impl Form {
+    fn other(&self) -> String {
+        format!("{HEAD}namespace other {{ struct W {{ int w = 1; }}; {} }}\n", self.other)
+    }
+
+    /// The template is owned and moves; the operator is the dependency's.
+    fn owned(&self) -> Program {
+        let Self { lost, template, call, .. } = self;
+        program([
+            main(&format!("return {};", call.replace("$DEP", ""))),
+            ("own.h", format!("{HEAD}#include \"dep/op.h\"\nnamespace $NS {{\n{template}}}\n")),
+            ("dep/op.h", format!("{}namespace legacy {{ {lost} }}\n", self.other())),
+        ])
+    }
+
+    /// The template is the dependency's; the operator is owned and moves.
+    fn read_only(&self) -> Program {
+        let Self { lost, template, call, .. } = self;
+        let own = format!(
+            "{HEAD}#include \"dep/other.h\"\nnamespace $NS {{ {lost} }}\n#include \"dep/t.h\"\n"
+        );
+        program([
+            main(&format!("return {call};")),
+            ("own.h", own),
+            ("dep/other.h", self.other()),
+            ("dep/t.h", format!("{HEAD}namespace legacy {{\n{template}}}\n")),
+        ])
+    }
+}
+
+const ELEVEN: &str = "inline int operator%(other::W, int) { return 11; }";
+const FIVE: &str = "template <class T> int operator%(W, T) { return 5; }";
+const NARROW: &str = "template <class T> char operator%(W, T) noexcept { return 5; }";
+/// Calls the operator.
+const CALLS: Form = Form {
+    other: FIVE,
+    lost: ELEVEN,
+    template: "template <class T> int pick(T t) { return t % 1; }\n",
+    call: "$DEPpick(other::W())",
+};
+/// Forms in which no call of the operator is left in the instantiation: it
+/// decides something else. Each with its first standard.
+const DECIDES: [(&str, &str, Form); 6] = [
+    (
+        "overload",
+        "c++17",
+        Form {
+            other: "",
+            lost: ELEVEN,
+            template: "template <class T> auto pick(T t, int) -> decltype(t % 1, 11) { return 11; }
+template <class T> int pick(T, long) { return 5; }
+",
+            call: "$DEPpick(other::W(), 0)",
+        },
+    ),
+    (
+        "specialization",
+        "c++17",
+        Form {
+            other: "",
+            lost: ELEVEN,
+            template: "template <class T, class = void> struct has { static constexpr int v = 5; };
+template <class T> struct has<T, decltype(void(T() % 1))> { static constexpr int v = 11; };
+",
+            call: "$DEPhas<other::W>::v",
+        },
+    ),
+    (
+        "concept",
+        "c++20",
+        Form {
+            other: "",
+            lost: ELEVEN,
+            template: "template <class T> concept Mod = requires(T t) { t % 1; };
+template <class T> int pick(T) { if constexpr (Mod<T>) return 11; else return 5; }
+",
+            call: "$DEPpick(other::W())",
+        },
+    ),
+    (
+        "requires",
+        "c++20",
+        Form {
+            other: "",
+            lost: ELEVEN,
+            template: "template <class T> int pick(T) { return requires(T t) { t % 1; } ? 11 : 5; }\n",
+            call: "$DEPpick(other::W())",
+        },
+    ),
+    (
+        "noexcept",
+        "c++17",
+        Form {
+            other: NARROW,
+            lost: ELEVEN,
+            template: "template <class T> int pick(T t) { return noexcept(t % 1) ? 5 : 11; }\n",
+            call: "$DEPpick(other::W())",
+        },
+    ),
+    (
+        "sizeof",
+        "c++17",
+        Form {
+            other: NARROW,
+            lost: ELEVEN,
+            template: "template <class T> int pick(T t) { return sizeof(t % 1) == 4 ? 11 : 5; }\n",
+            call: "$DEPpick(other::W())",
+        },
+    ),
+];
+
+/// A read-only `show` calls the owned `<<` of a type of another namespace,
+/// which its lookup alone finds.
+fn shows(body: &str) -> Program {
+    program([
+        main(body),
+        (
+            "own.h",
+            format!(
+                "{HEAD}#include \"dep/os.h\"\n#include \"dep/other.h\"\nnamespace $NS {{
+inline $DEPos &operator<<($DEPos &o, const other::W &) {{ o.n += 11; return o; }}
+}}\n#include \"dep/show.h\"\n"
+            ),
+        ),
+        ("dep/os.h", format!("{HEAD}namespace legacy {{\n{OSTREAM}}}\n")),
+        ("dep/show.h", SHOW.to_owned()),
+        (
+            "dep/other.h",
+            format!(
+                "{HEAD}namespace other {{
+struct W {{ int w = 1; }};
+template <class O> O &operator<<(O &o, const W &) {{ o.n += 5; return o; }}
+}}\n"
+            ),
+        ),
+    ])
+}
+
+const SHOW: &str = "#pragma once
+#include \"os.h\"
+namespace legacy { template <class T> os &show(os &o, const T &t) { return o << t; } }
+";
+const SHOWN: &str = "$DEPos o; $DEPshow(o, other::W()); return o.n;";
+/// Nothing of the header is instantiated.
+const THREE: &str = "struct K { int k = 3; }; return K().k;";
+
+/// A read-only template writes the text of an owned macro, which names what
+/// moves, into a string and passes it on.
+fn writes(body: &str) -> Program {
+    program([
+        main(body),
+        (
+            "own.h",
+            format!(
+                "{HEAD}#include \"dep/rep.h\"\nnamespace $NS {{
+struct S {{ const char *p; S(const char *q) : p(q) {{}} }};
+}}
+template <class T> int digit($NS::S s) {{ return s.p[0] - '0'; }}
+#define CALL digit<int>($NS::S(\"5\"))
+#include \"dep/put.h\"\n"
+            ),
+        ),
+        (
+            "dep/rep.h",
+            format!(
+                "{HEAD}inline int rep(const char *, int x) {{ return x; }}
+#define ONE(x) rep(#x, T(x))
+#define TWO(x) ONE(x)
+namespace other {{
+struct Q {{ int n; Q(int k) : n(k) {{}} }};
+template <unsigned long N> int rep(const char (&)[N], Q) {{ return N; }}
+}}\n"
+            ),
+        ),
+        (
+            "dep/put.h",
+            format!(
+                "{HEAD}namespace legacy {{ template <class T> int put() {{ return TWO(CALL); }} }}\n"
+            ),
+        ),
+    ])
+}
+
+/// Right programs, and what each returns.
+fn right() -> Vec<(&'static str, i32, Program)> {
+    let ostream = || ("dep/os.h", format!("{HEAD}namespace legacy {{\n{OSTREAM}}}\n"));
+    let value = |last: &str| {
+        let text = format!(
+            "{HEAD}#include \"dep/os.h\"\nnamespace $NS {{\nstruct Value {{ int v = 2; }};
+inline $DEPos &operator<<($DEPos &o, const Value &x) {{ o.n += 10 * x.v; return o; }}
+}}\n#include \"dep/{last}\"\n"
+        );
+        ("own.h", text)
+    };
+    let own = |template| {
+        ("own.h", format!("{HEAD}#include \"dep/op.h\"\nnamespace $NS {{\n{template}}}\n"))
+    };
+    let mover = program([
+        main("$DEPos o; o << Value() << 1; return o.n + $DEPBits<unsigned, 3>::Sign;"),
+        value("bits.h"),
+        ostream(),
+        (
+            "dep/bits.h",
+            format!(
+                "{HEAD}namespace legacy {{
+template <class T, int B> struct Bits {{ static constexpr T Sign = T(1) << (B - 1); }};
+}}\n"
+            ),
+        ),
+    ]);
+    let by_argument = program([
+        main("$DEPos o; show(o, Value()); return o.n;"),
+        value("show.h"),
+        ostream(),
+        ("dep/show.h", SHOW.to_owned()),
+    ]);
+    let stayer = program([
+        main("$DEPos o; return P::put(o);"),
+        own("template <class T> struct Mixin { static int put($DEPos &o) { o << T::name(); return o.n; } };
+struct P : Mixin<P> { static int name() { return 7; } };
+"),
+        ("dep/op.h", format!("{HEAD}namespace legacy {{\n{OSTREAM}}}\n")),
+    ]);
+    let address = program([
+        main("F f; Callee c(&f); return c.k;"),
+        own("struct Callee {
+  int k;
+  template <class T, class U = decltype(&T::type)> Callee(T *p) : k(p->type()) {}
+};
+struct F { int type() { return 9; } };
+"),
+        (
+            "dep/op.h",
+            format!(
+                "{HEAD}namespace legacy {{
+template <class E, class = decltype(E::mark)> E operator&(E a, E b) {{ return (E)((int)a & (int)b); }}
+}}\n"
+            ),
+        ),
+    ]);
+    vec![
+        ("read-only-loses-an-owned-operator", 25, mover),
+        ("found-by-the-argument", 20, by_argument),
+        ("owned-loses-an-operator-of-the-dependency", 7, stayer),
+        ("owned-takes-an-address", 9, address),
+        ("read-only-not-instantiated", 3, shows(THREE)),
+        ("owned-not-instantiated", 3, CALLS.owned().with("m.cpp", main(THREE).1)),
+        ("owned-gains-not-instantiated", 3, gains().with("m.cpp", main(THREE).1)),
+    ]
+}
+
+/// The operator of the dependency is in the destination namespace: the
+/// template finds it after the move.
+fn gains() -> Program {
+    let program = CALLS.owned();
+    let (_, op) = program.files.iter().find(|(f, _)| *f == "dep/op.h").unwrap();
+    let op = op.replace("namespace legacy", "namespace acme");
+    program.with("dep/op.h", op)
+}
+
+/// The definition is accepted: each instantiation is compared, and there is
+/// none that the run does not read.
+#[test]
+fn wp730_a_template_that_loses_operators_moves_when_its_instantiations_keep_theirs() {
+    for (name, value, program) in right() {
+        for standard in STANDARDS {
+            program.ran(name, standard, &[]).publishes(value);
+            let opened = format!("{name}-opened");
+            program.clone().opened().ran(&opened, standard, &[]).publishes(value);
+        }
+    }
+}
+
+#[test]
+fn wp730_an_instantiation_that_selects_another_operator_is_refused() {
+    let call = &["finding/Changed"][..];
+    let mut twins = vec![
+        ("read-only".to_owned(), "c++17", (11, 5), shows(SHOWN), call),
+        ("read-only-opened".to_owned(), "c++17", (11, 5), shows(SHOWN).opened(), call),
+        ("owned".to_owned(), "c++17", (11, 5), CALLS.owned(), call),
+        ("owned-opened".to_owned(), "c++17", (11, 5), CALLS.owned().opened(), call),
+        ("gained".to_owned(), "c++17", (5, 11), gains(), call),
+        // The length of the string.
+        ("written".to_owned(), "c++17", (27, 25), writes("return $DEPput<other::Q>();"), call),
+    ];
+    for (name, first, form) in &DECIDES {
+        // The call of `pick` in `m.cpp` changes also where `pick` moves.
+        let [owned, read_only]: [&[&str]; 2] = match *name {
+            "overload" => [&["binding/", "finding/Changed"], call],
+            "specialization" => [&["unverified/DerivedChanged"]; 2],
+            _ => [call; 2],
+        };
+        twins.push((format!("{name}-owned"), first, (11, 5), form.owned(), owned));
+        twins.push((format!("{name}-read-only"), first, (11, 5), form.read_only(), read_only));
+    }
+    for (name, first, (before, after), program, rows) in &twins {
+        for standard in STANDARDS.into_iter().filter(|s| s >= first) {
+            let ran = program.ran(name, standard, &[]);
+            ran.withholds("rejected");
+            assert!(ran.before.iter().all(|v| v == before), "{name}: {:?}", ran.before);
+            let moved = program.moved(name, standard);
+            assert!(moved.iter().all(|v| v == after), "{name}: {moved:?}");
+            let rows = rows.iter().map(|r| r.to_string()).collect();
+            assert_eq!(ran.refusing(), [("m.cpp".to_owned(), rows)], "{name} {standard}");
+        }
+    }
+}
+
+/// A string that a macro of a read-only file makes of an owned macro is
+/// compared as it is where a template with it is instantiated (KNOWN LIMIT:
+/// the program is right). The closed world never decides about one.
+#[test]
+fn wp730_a_string_of_a_read_only_template_is_compared_as_it_is_known_limit() {
+    for standard in STANDARDS {
+        let ran = writes("return $DEPput<int>();").ran("written-equal", standard, &[]);
+        ran.withholds("rejected");
+        assert_eq!(ran.before, vec![5; ran.before.len()]);
+        let rows = BTreeSet::from(["finding/Changed".to_owned()]);
+        assert_eq!(ran.refusing(), [("m.cpp".to_owned(), rows)], "{standard}");
+        writes(THREE).ran("written-unused", standard, &[]).publishes(3);
+    }
+}
+
+const FAR: &str = "int far();
+namespace legacy { struct K { int k = 0; }; int run() { return far() + K().k; } }
+int main() { return legacy::run(); }
+";
+const SHOWS_FAR: &str = "#include \"own.h\"
+int far() { legacy::os o; legacy::show(o, other::W()); return o.n; }
+";
+
+/// The wrong instantiation is in `unit`, and not in `m.cpp`.
+fn apart(unit: &'static str, text: &str) -> Program {
+    shows(SHOWN).with("m.cpp", format!("#include \"own.h\"\n{FAR}")).with(unit, text.to_owned())
+}
+
+/// The unit that instantiates the template is in the database: refused.
+#[test]
+fn wp730_an_instantiation_in_another_command_is_compared() {
+    for standard in STANDARDS {
+        let ran = apart("w.cpp", SHOWS_FAR).ran("seen", standard, &[]);
+        ran.withholds("rejected");
+        assert_eq!(ran.before, vec![11; ran.before.len()]);
+        assert_eq!(
+            ran.refusing(),
+            [("w.cpp".to_owned(), BTreeSet::from(["finding/Changed".to_owned()]))]
+        );
+    }
+}
+
+/// The closed world says that the database has every unit. One that is linked
+/// and not listed changes (11 to 5), and the run cannot know it. With
+/// `--open-world` the lookup itself is the reason, and nothing is published.
+#[test]
+fn wp730_a_unit_outside_the_database_changes_in_the_closed_world_only_known_limit() {
+    let read_only = Program { absent: &["../far/w.cpp"], ..apart("../far/w.cpp", SHOWS_FAR) };
+    // An owned template of the global namespace is what the unit calls.
+    let own = CALLS.owned();
+    let (_, header) = own.files.iter().find(|(f, _)| *f == "own.h").unwrap();
+    let header = format!("{header}template <class T> int call(T t) {{ return $NS::pick(t); }}\n");
+    let owned = own.with("own.h", header).with("m.cpp", format!("#include \"own.h\"\n{FAR}")).with(
+        "../far/w.cpp",
+        "#include \"own.h\"\nint far() { return call(other::W()); }\n".into(),
+    );
+    let owned = Program { absent: &["../far/w.cpp"], ..owned };
+    for (name, program) in [("absent-read-only", read_only), ("absent-owned", owned)] {
+        for standard in STANDARDS {
+            let ran = program.ran(name, standard, &[]);
+            assert_eq!(ran.stop(), "refusal_free");
+            assert_eq!(ran.before, vec![11; ran.before.len()]);
+            assert_eq!(ran.after, Some(vec![5; ran.before.len()]), "{}", ran.patch);
+            let ran = program.ran(name, standard, &["--open-world"]);
+            ran.withholds("rejected");
+            assert_eq!(
+                ran.refusing(),
+                [("m.cpp".to_owned(), BTreeSet::from(["finding/Changed".to_owned()]))]
+            );
+        }
+    }
+}
+
+/// The same unit is an owned file, or does not parse before the change: the
+/// run does not start.
+#[test]
+fn wp730_an_owned_or_unreadable_unit_with_the_instantiation_stops_the_run() {
+    let absent = Program { absent: &["w.cpp"], ..apart("w.cpp", SHOWS_FAR) };
+    let unparsed = apart("w.cpp", &format!("#include \"late.h\"\n{SHOWS_FAR}"));
+    for standard in STANDARDS {
+        let (code, stderr, ran) = absent.run("owned-unlisted", standard, &[]);
+        assert_eq!(code, 2, "{stderr}");
+        assert!(ran.is_none());
+        assert!(stderr.contains("closure_gap: 1 owned file(s) read by no unit"), "{stderr}");
+        let (code, stderr, ran) = unparsed.run("unparsed", standard, &[]);
+        assert_eq!(code, 1, "{stderr}");
+        ran.unwrap().withholds("fold_error");
+    }
+}
+
+/// A header that the build writes skips a group by its own macro. Its group
+/// is read as it is, as text of the build or as a read-only file.
+#[test]
+fn wp730_a_configuration_header_that_skips_a_group_does_not_stop_the_change() {
+    let config = "#pragma once
+#define CHECKS 0
+#if CHECKS
+extern int enabled;
+#else
+extern int disabled;
+#endif
+";
+    let header = |config: &str| {
+        format!(
+            "{HEAD}#include \"{config}\"\nnamespace legacy {{ inline int dep() {{ return 1; }} }}\n"
+        )
+    };
+    let files = |at, config_h| {
+        program([
+            main("return two();"),
+            (
+                "own.h",
+                format!(
+                    "{HEAD}#include \"dep/x.h\"\nnamespace $NS {{ inline int two() {{ return $DEPdep() + 1; }} }}\n"
+                ),
+            ),
+            ("dep/x.h", header(config_h)),
+            (at, config.to_owned()),
+        ])
+    };
+    let mut rebuilt = files("gen/cfg.h", "../gen/cfg.h");
+    rebuilt.options = vec!["--rebuilt", "$SRC/gen"];
+    let read_only = files("dep/cfg/cfg.h", "cfg/cfg.h");
+    for standard in STANDARDS {
+        rebuilt.ran("config-rebuilt", standard, &[]).publishes(2);
+        read_only.ran("config-read-only", standard, &[]).publishes(2);
+    }
+}
