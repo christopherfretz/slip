@@ -5676,7 +5676,10 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   byte-for-byte what it was, and inside each marked run the pre-image bytes
   were exactly one name denoting `K` while the post-image obligation ending at
   the run's end denotes `K` as C++ code in this observer (with any extra tokens
-  in the post range checked on the substituted copy by `stream'`).
+  in the post range checked on the substituted copy by `stream'`). For a call
+  in a replacement list under a namespace rule (§10.2 rule 6) it shows instead
+  that the name denotes, in each expansion, the function that it denoted there
+  before. That can be another overload than `K`.
   It does **not** show that a program which reads the string's text at run time
   (a test matching a failure message, a registry keyed by `#x`) behaves as
   before. Every such unit is reported as a `strings_changed` note (and becomes
@@ -6094,12 +6097,24 @@ it is looked up in the object's class when the template is instantiated
 preprocessing record to ask it with, no unqualified qualifier or type name
 is evidence.
 
-Three uses of an import are therefore reported stale, which can only refuse
-a plan: the fallback of such a lookup, when the object's class has no such
+Four uses of an import are therefore reported stale: the fallback of such a lookup, when the object's class has no such
 name; the first name of a member access without a written object in a class
 with a dependent base (`Name::m()`, `Name::d`), which is looked up where it
-is written but gets the same Kiln answer; and a destructor name on a
-type-dependent object (`x->~Name()`), for which Kiln records no route.
+is written but gets the same Kiln answer; a destructor name on a
+type-dependent object (`x->~Name()`), for which Kiln records no route; and a
+name behind a namespace there (`t.legacy::Name::m()`), for which Kiln records
+none since WP-5523. In the last, `legacy` is searched in the class of the object
+first, at instantiation, so the definition alone does not prove the use: an
+object whose class has a member `legacy` never comes to the import. Kiln's
+WP-5661 is to give the rows at instantiation. The using-declaration that the site
+ladders add for such a name is one of these (`spec/landed/migrate/WP-567.md`).
+
+A false report cannot accept a wrong image. In `slip verify` it makes the run
+**not verified** (below). In `migrate run` a stale row alone refuses nothing. The run holds an image
+back for a row that names a mover, and no other stale row makes a reader
+unaccepted (`spec/landed/migrate/WP-477.md`). So a run can publish an image that
+`slip verify` does not confirm. Its summary then counts the reader in
+`publication.unverified`, without a name or a reason.
 
 The run groups sightings by rule and both keys. For a sighting to count,
 comparison must have consumed both created exemptions. The pair is used
@@ -7379,9 +7394,11 @@ file is in the parse's `inputs`:
      selects another key or has another number of calls. This is so also if
      the new selection is `K`, and if every other expansion agrees.
 
-   `found` (§10.4) is the key that the expansion selects now, if (a) to (d)
-   name one. If they name none and rule 5 had found a key that is not `K`,
-   that key stays, with both reasons in `name`.
+   `found` (§10.4) is the key that the failure names. If the original has no
+   answer (another family, two functions in one expansion), it is the key
+   selected there, otherwise the key that the expansion selects now. A failure
+   that names no key keeps the one that rule 5 had found, if that is not `K`,
+   with both reasons in `name`.
 
    **(e) The parse of the original.** It is the one of §5.2 step 4, of the
    base with its overlay if the run has one. If the sums are equal (step 3)
@@ -7391,7 +7408,8 @@ file is in the parse's `inputs`:
    (`pre-image: macro expansion inputs no longer match the map`). If the
    sums are equal and no call answers in the post-image, rules 2 to 5 decide.
    They also stay the answer of an observer that is unverifiable before the
-   parse of the original.
+   parse of the original, or because that parse fails or is no longer the one
+   of the map shard (§5.3 R1, G2, R2).
 
    **(f) What it gates.** The answer is the observer's row in the
    `spellings` section, judged over the run as in §10.3, and it is the
@@ -8094,7 +8112,11 @@ is pending, until Kiln records a range for it
   one key, and fails where the other overload is chosen; reduce already
   rejects such a site as `divergent`, which is decided
   (`spec/edits.md` §5.3). An obligation with a set of keys would accept
-  it, and is not proposed while that decision stands.
+  it, and is not proposed while that decision stands. A call in a
+  replacement list under a namespace rule is decided by §10.2 rule 6
+  instead: verify accepts it if each expansion selects what it selected
+  before, and a run with ladders can publish the site
+  (`spec/landed/migrate/WP-610.md`, "Equal texts").
 - **What a reference found through a using-declaration refers to** in
   Kiln's table (the using-shadow or its target) decides whether step 4 of
   §10.2 needs to look through it. To be fixed by the first test of

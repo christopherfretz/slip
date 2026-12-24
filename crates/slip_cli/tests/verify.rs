@@ -80,6 +80,8 @@ mod wp512_created;
 mod wp557_import_evidence;
 #[path = "verify/wp567_member_qualifier.rs"]
 mod wp567_member_qualifier;
+#[path = "verify/wp630_failed_attempts.rs"]
+mod wp630_failed_attempts;
 
 use std::collections::BTreeMap;
 use std::io::Read;

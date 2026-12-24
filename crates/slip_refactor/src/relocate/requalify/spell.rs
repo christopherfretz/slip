@@ -116,6 +116,9 @@ pub enum PostReason {
     KeepAlternative,
     /// The candidate must preserve the complete definition-time set.
     DefinitionCandidates,
+    /// The name's routes are those of its definition context only: a
+    /// specialization can look it up again (Kiln `spec/ast.md` §18.16.9).
+    DefinitionOnlyRoutes,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -585,7 +588,7 @@ pub(super) fn refused_spellings(
     ask: &Ask<'_>,
     keys: &mut Keys<'_>,
     target: Option<(Side, DeclId)>,
-    why: Why,
+    why: PostReason,
 ) -> Option<super::judge::Offer> {
     let refs = &ask.unit.ast().written_refs;
     if ask.tier != Tier::File
@@ -605,11 +608,7 @@ pub(super) fn refused_spellings(
     let anchor = anchor_piece(ask, keys, definition).ok()?;
     let mut spellings = Vec::new();
     let mut add = |rung, lead, path| {
-        let reason = if definition {
-            PostReason::DefinitionCandidates
-        } else {
-            PostReason::LookupRefused(why)
-        };
+        let reason = if definition { PostReason::DefinitionCandidates } else { why };
         let candidate = JudgeSpelling {
             spelling: Spelled::Replace(spelled(lead, path, anchor.clone(), 3)),
             check: SpellingCheck::Post { expected, reason },
@@ -2482,7 +2481,7 @@ namespace use_site { ENABLE() }
             with_name(source, name, "outer::n", "outer::acme", |ask, keys, view| {
                 assert_eq!(full(ask, keys, view), b"outer::acme::S", "{source}");
                 // With site ladders a refused head is offered the full form, once.
-                let why = Reason::DeclaratorPlacementUnknown.into();
+                let why = PostReason::LookupRefused(Reason::DeclaratorPlacementUnknown.into());
                 let offer = refused_spellings(ask, keys, Some((Side::M, view)), why).unwrap();
                 let texts = offer.candidates.iter().map(|c| match &c.action {
                     JudgeAction::Replace(text) => String::from_utf8(text.clone()).unwrap(),
@@ -2515,9 +2514,13 @@ namespace use_site { ENABLE() }
                 let why = spell(ask, keys, Rung::Written, Side::M, view).err().unwrap();
                 assert_eq!(why, Why::from(R::AdmitImageLookupFailed));
                 let target = Some((Side::M, view));
-                assert!(refused_spellings(ask, keys, target, why).is_some());
+                assert!(
+                    refused_spellings(ask, keys, target, PostReason::LookupRefused(why)).is_some()
+                );
                 ask.head = true;
-                assert!(refused_spellings(ask, keys, target, why).is_none());
+                assert!(
+                    refused_spellings(ask, keys, target, PostReason::LookupRefused(why)).is_none()
+                );
             },
         );
     }

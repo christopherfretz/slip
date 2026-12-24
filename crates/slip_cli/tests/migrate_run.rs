@@ -3243,6 +3243,9 @@ mod unwritten_roots;
 #[path = "migrate_run/block_scope_names.rs"]
 mod block_scope_names;
 
+#[path = "migrate_run/refused_openings.rs"]
+mod refused_openings;
+
 #[path = "migrate_run/closure_gap.rs"]
 mod closure_gap;
 
@@ -3411,6 +3414,20 @@ mod wp557_using_shadow;
 
 #[path = "migrate_run/wp580_using_enum.rs"]
 mod wp580_using_enum;
+#[path = "migrate_run/wp630_block_scope.rs"]
+mod wp630_block_scope;
+#[path = "migrate_run/wp630_definition_proposals.rs"]
+mod wp630_definition_proposals;
+#[path = "migrate_run/wp630_flipped_value.rs"]
+mod wp630_flipped_value;
+#[path = "migrate_run/wp630_kept_root.rs"]
+mod wp630_kept_root;
+#[path = "migrate_run/wp630_kiln_pin.rs"]
+mod wp630_kiln_pin;
+#[path = "migrate_run/wp630_known_base.rs"]
+mod wp630_known_base;
+#[path = "migrate_run/wp630_type_first.rs"]
+mod wp630_type_first;
 
 #[path = "migrate_run/wp474_rollback.rs"]
 mod wp474_rollback;
@@ -3438,6 +3455,8 @@ mod using_enum;
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
 
+#[path = "migrate_run/header_included_twice.rs"]
+mod header_included_twice;
 #[path = "migrate_run/tag_heads.rs"]
 mod tag_heads;
 
