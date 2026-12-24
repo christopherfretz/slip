@@ -127,6 +127,11 @@ struct NsInfo {
     stays_cause: Option<Cause>,
     /// Some declaration of it is `inline`.
     inline: bool,
+    /// The unit declares a function or a function template in it, in a
+    /// namespace nested in it by `inline` only, or names one there by a
+    /// using-declaration, whoever owns the declaration and wherever in the
+    /// unit it is. Kept on the outermost namespace of an inline set.
+    functions: bool,
     /// Its enclosing namespace entity (`None`: the global namespace, or
     /// not at namespace scope).
     parent: Option<DeclId>,
@@ -162,6 +167,27 @@ struct NsInfo {
     /// only when `ns`'s own classification (`listed`, or `own_view` via
     /// `stays` when owned) depended on an aborted probe.
     probe_cause: Option<Cause>,
+}
+
+/// Whether `d` declares a function or a function template, or is the shadow of
+/// one.
+fn is_function(ast: &Ast, d: DeclId) -> bool {
+    matches!(
+        ast.decls.get(ast.strip_shadow(d)).kind(),
+        DeclKind::Function | DeclKind::FunctionTemplate
+    )
+}
+
+/// The outermost namespace of the inline set that `ns` belongs to.
+fn inline_root(info: &HashMap<DeclId, NsInfo>, ns: DeclId) -> DeclId {
+    let mut at = ns;
+    while let Some(i) = info.get(&at)
+        && i.inline
+        && let Some(p) = i.parent
+    {
+        at = p;
+    }
+    at
 }
 
 impl NsInfo {
@@ -422,11 +448,10 @@ impl Walk<'_> {
     /// (`spec/digest.md` §3.4, addenda A1 and 2). With one view key (or
     /// under no namespace rule) the reference is `write_ref`'s. Else each
     /// found declaration gives the key of the part of `ns` that held it:
-    /// a member of `ns` or of its inline namespace set, its own view (of a
-    /// found shadow, the using-declaration's); one reached through
-    /// using-directives written there, the ownership of those directives;
-    /// anything else (a using-declaration in `ns` whose shadow Kiln does
-    /// not keep in this found set) every view key, counted. Nothing found
+    /// a member of `ns` or of its inline namespace set, its own view; one
+    /// reached through using-directives written there, the ownership of
+    /// those directives; anything else (a using-declaration in `ns`, whose
+    /// shadow Kiln does not keep) every view key, counted. Nothing found
     /// (an ill-formed name, [basic.lookup.qual]) takes every view key,
     /// counted. The keys sorted, duplicates removed: one is `Ref::unit`,
     /// two `Ref::views`.
@@ -507,14 +532,6 @@ impl Walk<'_> {
     /// already shadowed by clean directives in both views.
     fn route(&mut self, table: &Table, set: &[DeclId], f: DeclId) -> (Route, Option<Cause>) {
         let ast = self.ast;
-        // The found shadow names the using-declaration that put it there:
-        // that declaration is the member.
-        if let Some(u) = ast.shadow_using(f)
-            && self.enclosing_namespace(u).is_some_and(|c| set.contains(&c))
-        {
-            let (view, cause) = self.mapped_res(u);
-            return (Route::Views(vec![view]), cause);
-        }
         let e = self.entity(ast.strip_shadow(f));
         let Some(c) = self.enclosing_namespace(e) else { return (Route::Unknown, None) };
         if set.contains(&c) {
@@ -806,6 +823,7 @@ impl Walk<'_> {
                     stays,
                     stays_cause,
                     inline,
+                    functions: false,
                     parent,
                     member: [stays, false],
                     clean_member_mapped: false,
@@ -843,6 +861,20 @@ impl Walk<'_> {
                 continue;
             }
             let kind = ast.decls.get(d).kind();
+            if is_function(ast, d) {
+                let mut scope = ast.semantic_parent(d);
+                while let Some(c) = scope
+                    && ast.decls.get(c).kind() != DeclKind::Namespace
+                {
+                    scope = ast.semantic_parent(c);
+                }
+                if let Some(c) = scope {
+                    let set = inline_root(&info_of, self.entity(c));
+                    if let Some(i) = info_of.get_mut(&set) {
+                        i.functions = true;
+                    }
+                }
+            }
             if kind == DeclKind::UsingDirective
                 && let Some(scope) = self.directive_scope(d).map(NsScope::ns)
                 && let Some(t) = ast.using_target(d)
@@ -1071,6 +1103,15 @@ impl Walk<'_> {
             }
             _ => false,
         }
+    }
+
+    /// Whether the unit declares, anywhere up to its end, a function or a
+    /// function template in `ns` or in its inline namespace set, or in a
+    /// namespace that `ns` is an inline part of; true if that is not known.
+    pub(crate) fn ns_may_hold_function(&mut self, ns: DeclId) -> bool {
+        let ns = self.entity(ns);
+        let table = self.ns_table();
+        table.info.get(&inline_root(&table.info, ns)).is_none_or(|i| i.functions)
     }
 
     /// The view keys of namespace `ns` (its own key, and its other view's
@@ -1624,13 +1665,6 @@ pub(crate) fn counters(w: &Walk<'_>, counters: &mut Vec<slip_model::Counter>) {
 /// site: a dependent destructor name, a dependent member).
 pub(crate) fn found_of(w: &Walk<'_>, e: slip_kiln::kiln::ast::ExprId) -> Option<Vec<DeclId>> {
     found_list(w.ast, e)
-}
-
-/// What the qualifier of using-declaration `u` found: the entities its
-/// shadows stand for. The shadows themselves are what `u` puts in its own
-/// scope, and as found declarations they would name `u` (`Walk::route`).
-pub(crate) fn using_found(ast: &Ast, u: DeclId) -> Vec<DeclId> {
-    ast.using_shadows(u).map(|s| ast.strip_shadow(s)).collect()
 }
 
 /// [`found_of`] on an AST (for `spelling.rs`).

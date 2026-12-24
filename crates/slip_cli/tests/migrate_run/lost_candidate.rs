@@ -19,7 +19,7 @@
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::report;
 use super::wp584_comparisons::verified;
-use super::wp584_compilers::{code_at, gcc, published, with_linker};
+use super::wp584_compilers::{gcc, published, with_linker};
 use super::*;
 
 /// The candidate, and a check that is false before and after the move.
@@ -55,7 +55,8 @@ pub(super) struct Program {
     pub name: &'static str,
     pub dep: String,
     pub main: String,
-    /// GCC 13 gives the values of GCC 14, and is asked if there is one.
+    /// GCC 13 gives the values of GCC 14, and Clang 22 those of the Clang of
+    /// the tests. Each is asked if there is one.
     pub older: bool,
 }
 
@@ -71,15 +72,30 @@ fn holds(dep: &str, what: &str) -> String {
 const MODES: [(&str, &[&str]); 3] =
     [("engine", &["--judged-control"]), ("ladders", &["--site-ladders"]), ("ordinary", &[])];
 
-/// The value of `main` with Clang, with GCC 14 if there is one, and with GCC
-/// 13 if `older` and there is one.
-fn values(root: &Path, standard: &str, main: &Path, older: bool) -> Vec<i32> {
-    let mut compilers = vec![oracle::oracle().link()];
-    compilers.extend(gcc().map(|gcc| with_linker(&gcc)));
+/// A compiler rejects the program.
+pub(super) const REJECTED: i32 = -1;
+
+/// The value of `main` with Clang, with GCC 14 if there is one, and if
+/// `older` with the GCC 13 and the Clang 22 that there are. With each value:
+/// whether it is GCC's.
+fn values(root: &Path, standard: &str, main: &Path, older: bool) -> Vec<(bool, i32)> {
+    let mut compilers = vec![(false, oracle::oracle().link())];
+    compilers.extend(gcc().map(|gcc| (true, with_linker(&gcc))));
     if older {
-        compilers.extend(oracle::find_subject(&["g++-13"]).map(|gcc| with_linker(&gcc)));
+        for (is_gcc, name) in [(true, "g++-13"), (false, "clang++-22")] {
+            compilers.extend(oracle::find_subject(&[name]).map(|c| (is_gcc, with_linker(&c))));
+        }
     }
-    compilers.into_iter().map(|c| code_at(standard, root, c, main).unwrap()).collect()
+    let value = |mut compiler: std::process::Command| {
+        compiler.arg(format!("-std={standard}")).arg("-w").arg("-I").arg(root.join("src"));
+        let out = compiler.arg(main).arg("-o").arg(root.join("prog")).output().unwrap();
+        if !out.status.success() {
+            eprintln!("{}", String::from_utf8_lossy(&out.stderr));
+            return REJECTED;
+        }
+        proc::program(root.join("prog")).status().unwrap().code().unwrap()
+    };
+    compilers.into_iter().map(|(is_gcc, compiler)| (is_gcc, value(compiler))).collect()
 }
 
 /// The values of a program before and after the move.
@@ -88,8 +104,16 @@ pub(super) type Values = [i32; 2];
 /// Migrates each program in each mode, and compares its values with Clang and
 /// with GCC. All are published, and these are the images.
 pub(super) fn published_values(set: &str, programs: &[(Program, Values, Values)]) -> Vec<String> {
+    published_values_at(&["c++17", "c++20", "c++23"], set, programs)
+}
+
+pub(super) fn published_values_at(
+    standards: &[&str],
+    set: &str,
+    programs: &[(Program, Values, Values)],
+) -> Vec<String> {
     let mut images = Vec::new();
-    for standard in ["c++17", "c++20", "c++23"] {
+    for &standard in standards {
         for (p, clang, gcc) in programs {
             for (mode, options) in MODES {
                 let at = format!("{set}-{}-{mode}-{standard}", p.name);
@@ -111,9 +135,9 @@ pub(super) fn published_values(set: &str, programs: &[(Program, Values, Values)]
                 }
                 let before = values(&root, standard, &root.join("src/m.cpp"), p.older);
                 let after = values(&root, standard, &image, p.older);
-                let expected = [clang, gcc, gcc];
-                for (n, value) in before.iter().enumerate() {
-                    assert_eq!([*value, after[n]], *expected[n], "{at}, compiler {n}");
+                for ((is_gcc, before), (_, after)) in before.into_iter().zip(after) {
+                    let expected = if is_gcc { gcc } else { clang };
+                    assert_eq!([before, after], *expected, "{at}, GCC: {is_gcc}");
                 }
             }
         }
@@ -329,11 +353,11 @@ template <class T> struct K { friend int probe() { return 1; } };\n";
                 let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
                 assert!(patch.is_empty(), "{at}: {patch}");
                 let before = values(&root, standard, &root.join("src/m.cpp"), false);
-                assert!(before.iter().all(|&value| value == 7), "{at}: {before:?}");
+                assert!(before.iter().all(|&(_, value)| value == 7), "{at}: {before:?}");
                 let moved = root.join("moved.cpp");
                 fs::write(&moved, p.main.replace("legacy", "acme")).unwrap();
                 let after = values(&root, standard, &moved, false);
-                assert!(after.iter().all(|&value| value == 50), "{at}: {after:?}");
+                assert!(after.iter().all(|&(_, value)| value == 50), "{at}: {after:?}");
             }
         }
     }

@@ -1757,7 +1757,7 @@ impl Walk<'_> {
                     // the written qualifier (`own_spelling::using_qualifier`).
                     // R1 (WP-141): the scope names the namespace to find
                     // the declarations the shadows stand for.
-                    self.ns_refs.pending = Some(crate::ns_refs::using_found(ast, e));
+                    self.ns_refs.pending = Some(ast.using_shadows(e).collect());
                     self.write_canonical_nns(&mut s, q);
                     self.ns_refs.pending = None;
                 }

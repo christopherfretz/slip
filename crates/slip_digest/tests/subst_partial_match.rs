@@ -44,6 +44,8 @@ mod attempt_adl;
 mod attempt_builtin;
 #[path = "subst_partial_match/attempt_places.rs"]
 mod attempt_places;
+#[path = "subst_partial_match/attempt_view.rs"]
+mod attempt_view;
 #[path = "subst_partial_match/attempts.rs"]
 mod attempts;
 #[path = "subst_partial_match/indeterminate_attempt.rs"]

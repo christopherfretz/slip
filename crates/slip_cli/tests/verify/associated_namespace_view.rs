@@ -1,8 +1,10 @@
 //! The namespaces of a lookup that found nothing to select, in a failed
 //! substitution (`spec/digest.md` §2.5). A move puts `legacy` into `acme`, and
-//! a dependency, or a declaration that stays, opens `acme` as well. The
-//! namespace is then written from the class that brings it, or from the
-//! candidate found in it, and not from its own view.
+//! a dependency, or a declaration that stays, opens `acme` as well. If no
+//! namespace of the lookup holds a function by the end of the unit, each is
+//! written from the class that brings it. Else every one is written from its
+//! own view, and the image is refused though it may be right.
+//! `associated_namespace_refused` has the programs that need this.
 //!
 //! Every program states the value of its constant `value` before and after the
 //! move. Clang and GCC 14 check both, so a program that is verified is a right
@@ -48,7 +50,7 @@ const FITS: &str = "namespace acme { struct Any { template <class T> Any(const T
 
 /// What `slip verify` says of a program, and its value before and after.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Expect {
+pub(super) enum Expect {
     /// Verified. The value stays 7.
     Same,
     /// Verified by outcome. The value stays 7.
@@ -59,13 +61,15 @@ enum Expect {
     Refused,
     /// Refused, and the value goes from 7 to this one.
     Wrong(i32),
+    /// Refused, and the value goes from 7 to this one with GCC. Clang's stays.
+    WrongGcc(i32),
     /// Refused for this reason, and the value ends as this one.
     For(&'static str, i32),
 }
-use Expect::{Attempt, For, Outcome, Refused, Same, Wrong};
+use Expect::{Attempt, For, Outcome, Refused, Same, Wrong, WrongGcc};
 
 #[derive(Clone)]
-struct Program {
+pub(super) struct Program {
     name: String,
     /// The dependency's header, `dep/<name>.h`.
     dep: String,
@@ -75,7 +79,7 @@ struct Program {
 }
 
 /// The program that `legacy` moves in as a whole.
-fn moved(name: &str, dep: String, before: String, expect: Expect) -> Program {
+pub(super) fn moved(name: &str, dep: String, before: String, expect: Expect) -> Program {
     let after = before.replace("legacy", "acme");
     Program { name: name.to_owned(), dep, before, after, expect }
 }
@@ -85,9 +89,9 @@ fn checked(source: &str, ty: &str) -> String {
     format!("{source}\n{}", VALUE.replace("SCOPE", "").replace("TYPE", ty))
 }
 
-/// Compiles `<dir>/<name>.cpp` and compares its `value`. A program that has
-/// none is run.
-fn assert_value(f: &Fixture, standard: &str, dir: &str, name: &str, value: i32) {
+/// Compiles `<dir>/<name>.cpp` and compares its `value` with Clang and with
+/// GCC. A program that has none is run.
+fn assert_value(f: &Fixture, standard: &str, dir: &str, name: &str, values: [i32; 2]) {
     let text = std::fs::read_to_string(f.path(&format!("{dir}/{name}.cpp"))).unwrap();
     if !text.contains("constexpr int value") {
         let mut linkers = vec![oracle::oracle().link()];
@@ -97,7 +101,7 @@ fn assert_value(f: &Fixture, standard: &str, dir: &str, name: &str, value: i32) 
             gcc.env("PATH", std::env::var_os("PATH").unwrap());
             gcc
         }));
-        for mut compiler in linkers {
+        for (mut compiler, value) in linkers.into_iter().zip(values) {
             compiler.current_dir(f.path(dir)).arg(format!("-std={standard}"));
             compiler.args(["-w", "-o", "program"]).arg(format!("{name}.cpp"));
             let out = run_bounded(compiler);
@@ -108,10 +112,10 @@ fn assert_value(f: &Fixture, standard: &str, dir: &str, name: &str, value: i32) 
         return;
     }
     let check = format!("{dir}/{name}.value.cc");
-    f.write(&check, &format!("#include \"{name}.cpp\"\nstatic_assert(value == {value});\n"));
     let mut compilers = vec![oracle::oracle().compile()];
     compilers.extend(gcc().map(|gcc| gcc.command()));
-    for mut compiler in compilers {
+    for (mut compiler, value) in compilers.into_iter().zip(values) {
+        f.write(&check, &format!("#include \"{name}.cpp\"\nstatic_assert(value == {value});\n"));
         compiler.current_dir(f.path(dir)).arg(format!("-std={standard}"));
         compiler.args(["-w", "-fsyntax-only"]).arg(format!("{name}.value.cc"));
         let out = run_bounded(compiler);
@@ -190,7 +194,7 @@ fn check(name: &str, programs: &[Program], lines: &str) {
     check_at(&["c++20", "c++23"], name, programs, lines);
 }
 
-fn check_at(standards: &[&str], name: &str, programs: &[Program], lines: &str) {
+pub(super) fn check_at(standards: &[&str], name: &str, programs: &[Program], lines: &str) {
     let mut wrong = Vec::new();
     for &standard in standards {
         // `slip declare` reads at most 64 units.
@@ -199,17 +203,18 @@ fn check_at(standards: &[&str], name: &str, programs: &[Program], lines: &str) {
             let verdicts = verdicts(&f, programs, standard, lines);
             for (p, said) in programs.iter().zip(verdicts) {
                 let after = match p.expect {
-                    Wrong(value) | For(_, value) => value,
-                    Same | Outcome | Attempt | Refused => 7,
+                    Wrong(value) | For(_, value) => [value, value],
+                    WrongGcc(value) => [7, value],
+                    Same | Outcome | Attempt | Refused => [7, 7],
                 };
-                assert_value(&f, standard, "s", &p.name, 7);
+                assert_value(&f, standard, "s", &p.name, [7, 7]);
                 assert_value(&f, standard, "post", &p.name, after);
                 let as_expected = match p.expect {
                     Same => said == "verified",
                     Outcome => said == "by outcome",
                     Attempt => said == "derived_changed 1",
                     For(reason, _) => said == reason,
-                    Wrong(_) => said != "verified" && said != "by outcome",
+                    Wrong(_) | WrongGcc(_) => said != "verified" && said != "by outcome",
                     Refused => !["verified", "by outcome", "derived_changed 1"].contains(&&*said),
                 };
                 if !as_expected {
@@ -222,7 +227,9 @@ fn check_at(standards: &[&str], name: &str, programs: &[Program], lines: &str) {
 }
 
 /// The ways a class or an enumeration brings its namespace, with every
-/// content of the dependency's `acme`.
+/// content of the dependency's `acme`. The right image is refused if a
+/// namespace of the lookup holds a function: `legacy` itself, or the global
+/// one, which a class or a template declared there brings.
 #[test]
 fn a_namespace_is_written_from_the_class_that_brings_it() {
     let e = "namespace legacy { struct E { int v; }; }";
@@ -271,10 +278,22 @@ fn a_namespace_is_written_from_the_class_that_brings_it() {
         // The class of the dependency brings `acme` too, before and after.
         ("both", e.to_owned(), "Two<legacy::E, acme::P>"),
     ];
+    let in_legacy = ["friend", "local_class"];
+    let in_global = [
+        "argument",
+        "template_argument",
+        "base",
+        "virtual_base",
+        "nested_namespace",
+        "alias_template",
+        "both",
+    ];
     let mut programs = Vec::new();
     for (way, source, ty) in &ways {
+        let function = in_legacy.contains(way) || in_global.contains(way);
+        let empty = if function { Attempt } else { Same };
         let contents =
-            [("empty", EMPTY, Same), ("no_fit", NO_FIT, Attempt), ("seen", SEEN, Wrong(50))];
+            [("empty", EMPTY, empty), ("no_fit", NO_FIT, Attempt), ("seen", SEEN, Wrong(50))];
         for (what, acme, expect) in contents {
             let class = "namespace acme { struct P { }; }\n";
             // `acme` was found before as well.
@@ -294,14 +313,16 @@ fn a_namespace_is_written_from_the_class_that_brings_it() {
 }
 
 /// Two entities bring the namespace, and one of them stays. Or another class
-/// brings `acme` after the move than brought `legacy` before.
+/// brings `acme` after the move than brought `legacy` before. `Two` is global
+/// and brings the global namespace, which holds a function, so the right image
+/// is refused too.
 #[test]
 fn another_class_that_brings_the_destination_is_a_difference() {
     let two = "namespace legacy { struct S { }; struct E { int v; }; }";
     let apart = "namespace legacy { struct S { }; }\nnamespace acme { struct E { int v; }; }";
     let mut programs = Vec::new();
     for (what, acme, expect) in [
-        ("empty", EMPTY, Same),
+        ("empty", EMPTY, Attempt),
         ("no_fit", NO_FIT, Attempt),
         ("seen", SEEN, Wrong(50)),
         ("fits", FITS, Wrong(9)),
@@ -345,9 +366,13 @@ fn another_class_that_brings_the_destination_is_a_difference() {
 }
 
 /// The candidates that are found and do not fit, by the way lookup found
-/// them. `FOUND` is in `legacy`, or `legacy` names it.
+/// them: in `legacy`, or `legacy` names them. A candidate that the lookup finds
+/// in `legacy`, through a using-declaration too, moves with it, and the right
+/// image is refused if a dependency opens `acme`. A qualified call without
+/// template arguments is looked up where the template is defined, and one
+/// through a using-directive finds the candidate in the other namespace.
 #[test]
-fn a_route_is_written_from_the_candidate_it_leads_to() {
+fn a_candidate_in_the_moved_namespace_keeps_its_own_view() {
     let found = "struct Q { }; int hit(Q);";
     let other = "namespace other { struct Q { }; int hit(Q); }\n";
     let e = "struct E { int v; };";
@@ -400,8 +425,10 @@ fn a_route_is_written_from_the_candidate_it_leads_to() {
     ];
     let mut programs = Vec::new();
     for (way, (check, source)) in &ways {
+        let function = way.starts_with("adl") || ["ordinary", "ordinary_using"].contains(way);
+        let empty = if function { Attempt } else { Same };
         for (what, acme, expect) in
-            [("alone", "", Same), ("empty", EMPTY, Same), ("seen", SEEN, Wrong(50))]
+            [("alone", "", Same), ("empty", EMPTY, empty), ("seen", SEEN, Wrong(50))]
         {
             let dep = format!("{PRELUDE}{acme}{check}");
             programs.push(moved(&format!("{way}_{what}"), dep, source.clone(), expect));
@@ -413,9 +440,10 @@ fn a_route_is_written_from_the_candidate_it_leads_to() {
 /// The same with an inline namespace that the dependency opens as well, and
 /// with a template-id. A qualified call without template arguments records its
 /// candidates where the template is defined; a template-id records them in the
-/// failed substitution.
+/// failed substitution. The moved namespace holds a function in each, so the
+/// right image is refused too.
 #[test]
-fn a_route_through_an_inline_namespace_is_written_from_the_candidate() {
+fn a_candidate_in_an_inline_namespace_keeps_the_view_of_the_namespace() {
     const E: &str = "struct E { int v; };";
     const INLINE: &str = "namespace acme { inline namespace v1 { } }\n";
     const INLINE_SEEN: &str =
@@ -438,13 +466,13 @@ fn a_route_through_an_inline_namespace_is_written_from_the_candidate() {
     let direct_seen = format!("namespace acme {{ {candidate} }}\n");
     let through_seen = format!("namespace acme {{ inline namespace v1 {{ {candidate} }} }}\n");
     let programs = [
-        ("adl_empty", format!("{INLINE}{CHECK}"), &adl, Same),
+        ("adl_empty", format!("{INLINE}{CHECK}"), &adl, Attempt),
         ("adl_seen", format!("{INLINE_SEEN}{CHECK}"), &adl, Wrong(50)),
-        ("ordinary_empty", INLINE.to_owned(), &ordinary, Same),
+        ("ordinary_empty", INLINE.to_owned(), &ordinary, Attempt),
         ("ordinary_seen", INLINE_SEEN.to_owned(), &ordinary, Wrong(50)),
-        ("template_id_empty", EMPTY.to_owned(), &direct, Same),
+        ("template_id_empty", EMPTY.to_owned(), &direct, Attempt),
         ("template_id_seen", direct_seen, &direct, Wrong(50)),
-        ("template_id_inline_empty", INLINE.to_owned(), &through, Same),
+        ("template_id_inline_empty", INLINE.to_owned(), &through, Attempt),
         ("template_id_inline_seen", through_seen, &through, Wrong(50)),
     ]
     .map(|(name, dep, source, expect)| {
@@ -454,7 +482,8 @@ fn a_route_through_an_inline_namespace_is_written_from_the_candidate() {
 }
 
 /// `legacy` and the dependency's `acme` name the same function with a
-/// using-declaration or a using-directive.
+/// using-declaration or a using-directive. A using-declaration of a function
+/// puts one in the namespace, so the right image is refused too.
 #[test]
 fn a_using_declaration_is_not_mistaken_for_the_one_of_the_dependency() {
     let other =
@@ -472,9 +501,9 @@ fn a_using_declaration_is_not_mistaken_for_the_one_of_the_dependency() {
     let inline = "inline namespace v1 { using other::hit; }";
     // Whether both name it after the move, or the dependency alone.
     let ways = [
-        ("adl", CHECK, adl(declaration), declaration, Same),
+        ("adl", CHECK, adl(declaration), declaration, Attempt),
         ("adl_inline", CHECK, adl(inline), "using other::hit;", Attempt),
-        ("ordinary", "", in_legacy(declaration), declaration, Same),
+        ("ordinary", "", in_legacy(declaration), declaration, Attempt),
         ("ordinary_directive", "", in_legacy(directive), directive, Attempt),
     ];
     let mut programs = Vec::new();
@@ -803,7 +832,8 @@ int main() { return x == 7 ? n : 9; }
     check("selected-stays", &stays, "enumerate\n");
 }
 
-/// The destination is open in the owned sources already.
+/// The destination is open in the owned sources already. If `legacy` holds a
+/// function that the lookup finds, the right image is refused.
 #[test]
 fn a_declaration_that_stays_in_the_destination_is_no_difference() {
     let e = "struct E { int v; };";
@@ -826,8 +856,9 @@ fn a_declaration_that_stays_in_the_destination_is_no_difference() {
     ];
     let mut programs = Vec::new();
     for (way, (check, source)) in &ways {
+        let stays = if way.starts_with("adl") { Attempt } else { Same };
         for (what, acme, expect) in
-            [("stays", "namespace acme { struct R { }; }\n", Same), ("seen", SEEN, Wrong(50))]
+            [("stays", "namespace acme { struct R { }; }\n", stays), ("seen", SEEN, Wrong(50))]
         {
             let dep = format!("{PRELUDE}{check}");
             let source = format!("{acme}{source}");

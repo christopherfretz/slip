@@ -2701,15 +2701,24 @@ at the definition. No row then differs, verify accepts the image, and all
 three modes of `slip migrate` publish it. Only Clang's value changes
 (`slip_cli` `migrate_run::local_dependent_base`, C++17 to C++23).
 
-**Known wrong: a lookup after an operand that failed (WP-692).** In
-`decltype(T::nope + hit(t))` the first operand fails. Clang and the front
-end stop there, and the record of the failed substitution does not say
-that `hit(t)` was skipped. GCC goes on and looks `hit` up, after the move
-in the new namespace. A candidate there can make it instantiate a class
-earlier, which can change a value. No row differs, verify accepts the
-image as equal, and all three modes of `slip migrate` publish it. No
-constraint is needed (`slip_cli` `migrate_run::failed_operand`, C++17 to
-C++23; only GCC's value changes).
+**Known wrong: where the compilers differ.** This is a stated limit. Verify
+judges by the front end's reading, which follows Clang, and accepts these
+images, and all three modes of `slip migrate` publish them with a value that
+changes with GCC only. No real code is known that has them. (a) An operand
+fails, Clang and the front end stop there, and GCC goes on and looks a later
+name up, in the new namespace after the move. This holds where the failure is
+in another attempt (an alias, a default argument) or the attempt is a
+deduction, as `decltype(T::nope + hit(t))` in a return type (`slip_cli`
+`migrate_run::failed_operand`). (b) GCC instantiates a constexpr function at
+the end of the unit and finds a function that a dependency declares behind the
+use, if the lookup is in an attempt that another one asks for
+(`migrate_run::later_instantiation`). (c) A braced list meets a candidate of
+the new namespace whose parameter class it reaches only by an explicit
+constructor. By [over.match.list]/1 and CWG 2856 the call is then ambiguous.
+GCC follows that, so a check changes its answer, or a plain call no longer
+builds; Clang and the front end drop the candidate
+(`migrate_run::explicit_constructor`). Where one attempt has all of (a) or of
+(b), the image is refused (`digest.md` §2.5).
 
 This argument assumes the front end's demand is a function of the program.
 The demand-independence test of `digest.md` §14 is what checks it.

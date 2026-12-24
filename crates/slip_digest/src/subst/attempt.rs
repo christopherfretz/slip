@@ -122,12 +122,7 @@ fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
     }
     w.write_ref_opt(s, row.naming_class);
     w.write_ref_opt(s, row.udir);
-    // A lookup that selected nothing records every candidate it found, so its
-    // namespaces are written as `spec/verify.md` §2.1 rule 2 asks. One with a
-    // selection records the route to that selection only: a candidate the
-    // destination added and that lost is in no field, and the namespaces' own
-    // views are all that differs (`spec/digest.md` §2.5).
-    let all_found = row.entity.is_none() && row.found.is_none() && row.how != RefLookup::Builtin;
+    let closed = closed(w, row);
     s.opt(row.adl.is_some());
     if let Some(id) = row.adl {
         let adl = refs.adl_set_of(id);
@@ -139,9 +134,14 @@ fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
         // namespace, stays with the routes below.
         let mut scopes: Vec<(Vec<u8>, Vec<DeclId>)> = Vec::with_capacity(adl.namespaces().len());
         for (ns, bringers) in adl.namespaces_with_bringers() {
-            for (view, bringers) in by_view(w, ns, bringers, all_found) {
+            for (view, bringers) in by_view(w, bringers, closed) {
                 let mut key = Stream::new();
-                associated(w, &mut key, ns, view);
+                match view {
+                    Some((view, cause)) => {
+                        w.write_ns_in_view(key.opt(true), ns, view, cause);
+                    }
+                    None => scope(w, &mut key, ns),
+                }
                 s.absorb_stream(&key);
                 let key = key.as_bytes();
                 if let Some((_, all)) = scopes.iter_mut().find(|(k, _)| k.as_slice() == key) {
@@ -176,36 +176,48 @@ fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
         let routes = refs.routes_of(set);
         s.count(routes.len());
         for route in routes {
-            lookup_route(w, s, route, all_found);
+            lookup_route(w, s, route);
         }
     }
+}
+
+/// Whether no compiler can find, for this lookup or for one the row does not
+/// show, a function in an associated namespace: the lookup selected nothing,
+/// its routes are all recorded, and no associated namespace holds a function
+/// by the end of the unit. The end counts and not the point of the lookup,
+/// and any function and not the names looked up: a compiler may substitute
+/// again at the end of the unit, and may go on after the operand at which the
+/// front end stopped, in this attempt or in the one that asked for it. What
+/// is not known makes the row not closed.
+fn closed(w: &mut Walk<'_>, row: &SubstRef) -> bool {
+    let refs = &w.ast.written_refs;
+    // Where `write_ns_in_view` writes the plain reference there is no view.
+    if w.probe != 0 || !w.ns_rules() || crate::local::numbering_mode(w) {
+        return false;
+    }
+    if row.entity.is_some() || row.how == RefLookup::Builtin || !refs.subst_routes_complete(row) {
+        return false;
+    }
+    let Some(adl) = row.adl else { return false };
+    // The front end may leave the bringers of a namespace unrecorded: written
+    // by their views the namespace would then be in no field at all. No program
+    // is known that shows it.
+    refs.adl_set_of(adl)
+        .namespaces_with_bringers()
+        .all(|(ns, bringers)| !bringers.is_empty() && !w.ns_may_hold_function(ns))
 }
 
 /// The view a namespace is written in, with any cause of it: `None` for the
 /// namespace's own.
 type View = Option<(bool, Option<Cause>)>;
 
-/// The bringers of associated namespace `ns`, by the view it is written in:
-/// each bringer's own where `ns` has two views (`by_member`), else the
-/// namespace's.
-fn by_view(
-    w: &mut Walk<'_>,
-    ns: DeclId,
-    bringers: &[DeclId],
-    by_member: bool,
-) -> Vec<(View, Vec<DeclId>)> {
-    // Where `write_ns_in_view` writes the plain reference there is no view.
-    let views = w.probe == 0 && w.ns_rules() && !crate::local::numbering_mode(w);
-    let two = by_member
-        && views
-        && !bringers.is_empty()
-        && w.ast.decls.get(ns).kind() == DeclKind::Namespace
-        && w.ns_view_keys(ns).len() > 1;
-    let mut out: Vec<(View, Vec<DeclId>)> = Vec::new();
-    if !two {
-        out.push((None, bringers.to_vec()));
-        return out;
+/// The bringers of an associated namespace, by the view it is written in:
+/// in a closed row each bringer's own, else the namespace's.
+fn by_view(w: &mut Walk<'_>, bringers: &[DeclId], closed: bool) -> Vec<(View, Vec<DeclId>)> {
+    if !closed {
+        return vec![(None, bringers.to_vec())];
     }
+    let mut out: Vec<(View, Vec<DeclId>)> = Vec::new();
     for &b in bringers {
         let view = Some(w.entity_view_res(b));
         match out.iter_mut().find(|(v, _)| *v == view) {
@@ -216,31 +228,11 @@ fn by_view(
     out
 }
 
-/// Associated namespace `ns` in `view`; absent for the global namespace.
-fn associated(w: &mut Walk<'_>, s: &mut Stream, ns: DeclId, view: View) {
-    match view {
-        Some((view, cause)) => w.write_ns_in_view(s.opt(true), ns, view, cause),
-        None => scope(w, s, ns, None),
-    }
-}
-
-/// The scope of a route: absent for the global namespace.
-fn scope(w: &mut Walk<'_>, s: &mut Stream, decl: DeclId, found: Option<DeclId>) {
+fn scope(w: &mut Walk<'_>, s: &mut Stream, decl: DeclId) {
     let global = w.ast.decls.get(decl).kind() == DeclKind::TranslationUnit;
     s.opt(!global);
     if !global {
-        named(w, s, decl, found);
-    }
-}
-
-/// `decl`; a namespace is named to find `found` (`spec/digest.md` §3.4) if
-/// that is given.
-fn named(w: &mut Walk<'_>, s: &mut Stream, decl: DeclId, found: Option<DeclId>) {
-    match found {
-        Some(f) if w.ast.decls.get(decl).kind() == DeclKind::Namespace => {
-            w.write_ns_found(s, decl, &[f]);
-        }
-        _ => w.write_ref(s, decl),
+        w.write_ref(s, decl);
     }
 }
 
@@ -261,15 +253,14 @@ fn lookup_name(w: &mut Walk<'_>, s: &mut Stream, name: DeclName) {
     }
 }
 
-fn lookup_route(w: &mut Walk<'_>, s: &mut Stream, route: &Route, all_found: bool) {
+fn lookup_route(w: &mut Walk<'_>, s: &mut Stream, route: &Route) {
     let refs = &w.ast.written_refs;
-    let found = all_found.then_some(route.found);
     w.write_found_ref(s, w.entity(route.found));
     match route.kind {
-        RouteKind::Ordinary { scope: d, .. } => scope(w, s.uv(1), d, found),
-        RouteKind::AdlNamespace { ns } => scope(w, s.uv(2), ns, found),
+        RouteKind::Ordinary { scope: d, .. } => scope(w, s.uv(1), d),
+        RouteKind::AdlNamespace { ns } => scope(w, s.uv(2), ns),
         RouteKind::AdlFriend { class } => w.write_ref(s.uv(3), class),
-        RouteKind::Qualified { ns, .. } => scope(w, s.uv(4), ns, found),
+        RouteKind::Qualified { ns, .. } => scope(w, s.uv(4), ns),
         RouteKind::Member { class } => w.write_ref(s.uv(5), class),
     }
     w.write_refs(s, refs.route_udirs(route));
@@ -278,7 +269,7 @@ fn lookup_route(w: &mut Walk<'_>, s: &mut Stream, route: &Route, all_found: bool
     for &step in steps {
         match step {
             QualStep::Udir(d) => w.write_ref(s.uv(1), d),
-            QualStep::Inline(d) => named(w, s.uv(2), d, found),
+            QualStep::Inline(d) => w.write_ref(s.uv(2), d),
             QualStep::AnonRecord(d) => w.write_ref(s.uv(3), d),
         }
     }

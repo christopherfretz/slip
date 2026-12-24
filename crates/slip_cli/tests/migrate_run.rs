@@ -3417,8 +3417,12 @@ mod using_enum;
 
 #[path = "migrate_run/associated_namespace.rs"]
 mod associated_namespace;
+#[path = "migrate_run/explicit_constructor.rs"]
+mod explicit_constructor;
 #[path = "migrate_run/failed_operand.rs"]
 mod failed_operand;
+#[path = "migrate_run/later_instantiation.rs"]
+mod later_instantiation;
 #[path = "migrate_run/local_dependent_base.rs"]
 mod local_dependent_base;
 #[path = "migrate_run/lost_calls.rs"]
