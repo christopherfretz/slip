@@ -215,11 +215,17 @@ fn a_function_in_the_namespace_the_class_leaves_is_refused_beside_the_destinatio
 }
 
 /// KNOWN WRONG, a stated limit (`spec/verify.md` §4). Clang 19 keeps 7. GCC 13
-/// and GCC 14 go from 50 to 7 (`source`), from 9 to 7 (`source_late`), and
-/// from 7 to 9 (the others).
+/// and GCC 14 change the value.
 #[test]
 fn known_wrong_gcc_looks_a_name_up_where_clang_does_not() {
     check("known-wrong", &programs::known_wrong(), MOVE);
+}
+
+/// Every compiler goes from 7 to 50, or from 50 to 7. Only the ordinary mode
+/// publishes these (`migrate_run::failed_lookup`).
+#[test]
+fn a_trial_with_a_side_effect_is_refused() {
+    check("trial", &programs::a_trial_with_a_side_effect(), MOVE);
 }
 
 /// A stated limit (`spec/verify.md` §8). Every compiler keeps 7.
@@ -244,7 +250,11 @@ fn the_same_programs_are_accepted_if_nothing_else_opens_the_destination() {
     let programs: Vec<_> = [
         sample("use", programs::declared_behind_the_use(), &["function", "destructor"]),
         sample("way", programs::ways_into_the_namespace(), &["friend_of_a_template"]),
-        sample("operand", programs::behind_a_failed_operand(), &["sum", "argument", "concept"]),
+        sample(
+            "operand",
+            programs::behind_a_failed_operand(),
+            &["sum", "argument", "argument_after_alias", "concept"],
+        ),
         sample("operator", programs::built_in_operators(false), &["comparisons", "plain"]),
         sample("routes", programs::many_routes(), &["incomplete", "incomplete_order"]),
         sample(
@@ -253,7 +263,11 @@ fn the_same_programs_are_accepted_if_nothing_else_opens_the_destination() {
             &["nested_type", "member_argument", "completed_base"],
         ),
         sample("source", programs::the_namespace_the_class_leaves(), &["sum", "late"]),
-        sample("right", programs::right_images(), &["empty", "member_template", "call_empty"]),
+        sample(
+            "right",
+            programs::right_images(),
+            &["empty", "member_template", "another_namespace", "call_empty"],
+        ),
     ]
     .iter()
     .flatten()

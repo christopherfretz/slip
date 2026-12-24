@@ -64,6 +64,8 @@ impl Program {
         let dep = dep.flat_map(|l| [l, "\n"]).collect();
         let said = match self.said {
             CALL => BY_OUTCOME,
+            // The row that differs hides that the call is unaccounted here too.
+            _ if self.name.ends_with("argument_after_alias") => BY_OUTCOME,
             UNRESOLVED => UNRESOLVED,
             _ => VERIFIED,
         };
@@ -525,8 +527,8 @@ pub fn the_namespace_the_class_leaves() -> Vec<Program> {
 
 /// KNOWN WRONG, a stated limit: verify accepts these images, and the values
 /// change with GCC, which looks a name up where Clang does not. No row that
-/// differs records that lookup. A sixth form is `second_opened` of
-/// [`second_destination`]. Clang 7 and 7.
+/// differs records that lookup. Clang 7 and 7. One more is `second_opened` of
+/// [`second_destination`]. The table is in `spec/verify.md` §4.
 pub fn known_wrong() -> Vec<Program> {
     // GCC 50 and 7, and 9 and 7: nothing opens `acme`.
     let source = asked("source", "namespace legacy { int hit(const K<int> &); }\n", SUM, [50, 7]);
@@ -545,8 +547,145 @@ template <class T> constexpr int f(T t) { return g(t, 0); }";
     let requires = "template <class T> constexpr int f(T t) \
                     { if constexpr (requires { hit(t); }) return 9; else return 7; }";
     let requires = Late { name: "requires", user: [requires, LATE.user[1]], ..LATE };
-    let deduction = deduction.program([7, 9]);
-    [source, late, base, deduction, requires.program([7, 9])].map(|p| p.said(VERIFIED)).into()
+    let mut programs =
+        vec![source, late, base, deduction.program([7, 9]), requires.program([7, 9])];
+    programs.extend(behind_a_failure_no_row_shows());
+    programs.extend(declared_behind_an_inner_attempt());
+    programs.extend(explicit_constructor());
+    programs.push(ordinary_lookup());
+    programs.into_iter().map(|p| p.said(VERIFIED)).collect()
+}
+
+/// The function is in the destination, behind an operand that failed. The
+/// operand failed in an attempt of its own, or the check is itself a deduction.
+/// GCC 7 and 50.
+fn behind_a_failure_no_row_shows() -> Vec<Program> {
+    let alias = "template <class U> using al = decltype(miss(U()));\n";
+    let wrap = "template <class U> auto wrap(U u) -> decltype(hit(u));\n";
+    let class =
+        "template <class U, class Z = decltype(miss(U()))> struct D { using type = int; };\n";
+    let by =
+        |name, first: &str, expression| asked(name, &format!("{SEEN}{first}"), expression, [7, 50]);
+    // `X<T>::v` is 9 if the first `h` can be called, else 7.
+    let deduced = |name, first| {
+        let check = "template <class T> constexpr char (&h(...))[7];
+template <class T> struct X { static constexpr int v = sizeof(h<T>(0)); };
+";
+        let dep = format!("{PRELUDE}{SEEN}{first}{check}");
+        program(name, dep, format!("{CLASS}{VALUE}"), [7, 50])
+    };
+    let result = "template <class T> auto g(T) -> decltype(miss(T()) + hit(T()));
+template <class T> constexpr char (&h(int, decltype(g(T())) * = 0))[9];
+";
+    let bound = "template <class T> constexpr auto h(int) \
+                 -> char (&)[sizeof(miss(T()) + hit(T())) + 9];\n";
+    let default = "template <class T, class U = decltype(miss(T()) + hit(T()))> \
+                   constexpr char (&h(int))[9];\n";
+    let noexcept = "template <class T> constexpr char \
+                    (&h(int, char (*)[noexcept(miss(T()) + hit(T())) + 1] = 0))[9];\n";
+    vec![
+        by("alias", alias, "al<T>() + hit(T())"),
+        by("alias_and_call", &format!("{alias}{wrap}"), "al<T>() + wrap(T())"),
+        by("class_default", class, "(typename D<T>::type(), hit(T()))"),
+        deduced("return_type", result),
+        deduced("array_bound", bound),
+        deduced("template_default", default),
+        deduced("noexcept", noexcept),
+    ]
+}
+
+/// The function is declared behind the use, and the lookup is in an attempt
+/// that another one asks for. GCC 7 and 9.
+fn declared_behind_an_inner_attempt() -> [Program; 2] {
+    let class = "template <class U, class Z = void> struct Y { };
+template <class U> struct Y<U, decltype(void(hit(U())))> { using type = int; };";
+    let alias = "template <class U> using al = decltype(hit(U()));";
+    [("later_class", class, "typename Y<T>::type()"), ("later_alias", alias, "al<T>()")]
+        .map(|(name, first, asked)| Late { name, first, asked, ..LATE }.program([7, 9]))
+}
+
+/// A list `{}` meets a candidate of the destination that it reaches only by an
+/// explicit constructor. GCC counts it, and the call is ambiguous: 7 and 50.
+/// Clang drops it. The first is C++20.
+fn explicit_constructor() -> [Program; 2] {
+    let constraint = "template <class T> constexpr int g(T x) \
+                      { if constexpr (requires { k({}, x); }) return 7; else return 50; }";
+    let deduction = "template <class T> constexpr auto h(T x, int) -> decltype(k({}, x)) \
+                     { return 7; }
+template <class T> constexpr int h(T, long) { return 50; }
+template <class T> constexpr int g(T x) { return h(x, 0); }";
+    [("explicit_constraint", constraint), ("explicit_deduction", deduction)].map(|(name, check)| {
+        let dep = "struct X { explicit constexpr X() { } };
+struct Y { constexpr Y() { } };
+namespace acme { constexpr int k(X, int) { return 9; } }
+";
+        let main = format!(
+            "namespace legacy {{
+constexpr int k(Y, int) {{ return 7; }}
+{check}
+}}
+int main() {{ return legacy::g(0); }}
+"
+        );
+        program(name, dep.to_owned(), main, [7, 50])
+    })
+}
+
+/// The check moves, and its argument does not. Ordinary lookup finds the
+/// function of the destination, behind an operand that failed. GCC 7 and 50.
+fn ordinary_lookup() -> Program {
+    let main = format!(
+        "struct G {{ int v; }};
+namespace legacy {{
+{}}}
+constexpr int x = legacy::X<G>::v;
+constexpr int value = __builtin_constant_p(flag(Tag{{}})) ? 50 : x;
+int main() {{ return value; }}
+",
+        partial(SUM)
+    );
+    program("ordinary_lookup", format!("{PRELUDE}{SEEN}"), main, [7, 50])
+}
+
+/// KNOWN WRONG in the ordinary mode only, with every compiler. A candidate is
+/// tried and lost, and that instantiates `KS<int>`. Only then `St<int>::v` is
+/// defined, whose initializer has a side effect. The move adds the candidate
+/// (7 and 50) or loses it (50 and 7). Verify refuses both, because one image
+/// only defines `St<int>::v`. WP-609 is to stop the ordinary mode as well, and
+/// then the tests of both turn.
+pub fn a_trial_with_a_side_effect() -> Vec<Program> {
+    let start = |name, space: &str, check: &str, main: String, values| {
+        let dep = format!(
+            "inline int n = 7;
+template <class T> struct St {{ static int v; }};
+template <class T> int St<T>::v = (n = 50);
+template <class T> struct KS {{ char c[&St<T>::v ? 1 : 2]; }};
+template <class T> struct Box {{ }};
+namespace {space} {{ int hit(const KS<int> &); }}
+{check}"
+        );
+        Program { clang: values, ..program(name, dep, main, values) }
+    };
+    let moved = partial("hit(T())");
+    let ordinary = format!(
+        "struct G {{ int v; }};
+namespace legacy {{
+int hit(...);
+{moved}}}
+constexpr int x = legacy::X<G>::v;
+int main() {{ return x == 9 ? n : 1; }}
+"
+    );
+    let check = format!("int hit(...);\n{}", partial("(hit(T()), typename Box<T>::nope())"));
+    let source = format!(
+        "{CLASS}constexpr int x = X<legacy::E>::v;
+int main() {{ return x == 7 ? n : 1; }}
+"
+    );
+    vec![
+        start("ordinary_lookup_start", "acme", "", ordinary, [7, 50]).said("derived_only_post 1"),
+        start("source_start", "legacy", &check, source, [50, 7]).said("derived_only_pre 1"),
+    ]
 }
 
 /// Right images that verify refuses, a stated limit: no compiler finds a
@@ -560,7 +699,7 @@ pub fn right_images() -> Vec<Program> {
     let using = "namespace more { int hit(Any); }\nnamespace acme { using namespace more; }";
     let friend = "namespace acme { struct H { friend int hit(Any) { return 1; } }; }";
     let member = "miss(T()) + hit(typename T::Q())";
-    let base = ["", "namespace acme { namespace in { } }"];
+    let base = ["", "namespace acme { namespace in { } }\n"];
     let mut programs = vec![
         acme("empty", "ACME }"),
         acme("types", "ACME struct Q { }; enum class C { a }; using I = int; }"),

@@ -2663,22 +2663,51 @@ namespace of a class that moves, and a read-only file opens the destination of
 that class, the attempt differs for that reason alone (`digest.md` §2.5) and
 refuses the image, unless the selection it fed is shown unchanged (below).
 Otherwise nothing refuses the image, also when one attempt holds the whole of
-the lookup. Six forms are known, all of them constructed programs. In each a
-read-only file declares the function, Clang 19 keeps the value, and GCC 13 and
-GCC 14 change it.
+the lookup.
 
-| | The function | The lookup | Published by |
-|---|---|---|---|
-| 1 | in the namespace the class leaves, and nothing opens the destination | behind an operand that failed | every mode |
-| 2 | the same, declared behind the use | at the end of the unit | every mode |
-| 3 | in the destination of a second `relocate` line, and nothing opens that of the first | behind an operand that failed | no mode: a run takes one pair of names |
-| 4 | in the destination, declared behind the use | at the end of the unit, for a class of another namespace that the unit completes behind the use, with a base that moves | every mode |
-| 5 | in the destination, declared behind the use | at the end of the unit, in the return type of a function template that is tried | every mode |
-| 6 | in the destination, declared behind the use | at the end of the unit, in a `requires` expression of a function body | every mode |
+The known forms are in the table, all of them constructed programs. In each a
+read-only file declares the function. But for the last two rows, Clang 19
+keeps the value 7, and GCC 13 and GCC 14 change it as the table says. The value
+changes for one of three reasons:
 
-"Every mode" is the ordinary one, the site ladders and the judged engine. The
-tests pin the last two (`slip_cli` `verify` and `migrate_run`:
-`known_wrong_gcc_looks_a_name_up_where_clang_does_not*` and
+- *trying*: the check has the same answer, but to try a candidate has an effect
+  of its own. It instantiates the class of the parameter, and that defines a
+  friend function, or starts a static member whose initializer has a side
+  effect. Without that device the value stays with every compiler.
+- *check*: the check itself has another answer with GCC, and nothing else is
+  needed.
+- *list*: the check has another answer with GCC, but not for a name: both
+  compilers find the function. `{}` reaches the class of its parameter only by
+  an explicit constructor. GCC counts that candidate and finds the call
+  ambiguous ([over.match.list]/1, CWG 2856), and Clang drops it.
+
+| The function | The lookup | GCC | Reason | Published by | Program |
+|---|---|---|---|---|---|
+| in the namespace the class leaves, and nothing opens the destination | behind an operand that failed | 50, 7 | trying | every mode | `source` |
+| the same, declared behind the use | at the end of the unit | 9, 7 | check | every mode | `source_late` |
+| in the destination of a second `relocate` line, and nothing opens that of the first | behind an operand that failed | 7, 50 | trying | no mode: a run takes one pair of names | `second_opened` |
+| in the destination, declared behind the use | at the end of the unit, for a class of another namespace that the unit completes behind the use, with a base that moves | 7, 9 | check | every mode | `other_class` |
+| the same | at the end of the unit, in the return type of a function template that is tried | 7, 9 | check | every mode | `deduction` |
+| the same | at the end of the unit, in a `requires` expression of a function body | 7, 9 | check | every mode | `requires` |
+| the same | at the end of the unit, in an attempt that another one asks for: a partial specialisation, an alias template | 7, 9 | check | every mode | `later_class`, `later_alias` |
+| in the destination | behind an operand that failed in an attempt of its own: an alias template, also with the lookup in a call of a function template, a default argument of a class template | 7, 50 | trying | every mode | `alias`, `alias_and_call`, `class_default` |
+| the same | behind an operand that failed, in a deduction: a return type, an array bound, a default template argument, a `noexcept` in a parameter's type | 7, 50 | trying | every mode | `return_type`, `array_bound`, `template_default`, `noexcept` |
+| in the destination, found by ordinary lookup: the check moves, and the class of its argument does not | behind an operand that failed | 7, 50 | trying | every mode | `ordinary_lookup` |
+| in the destination, with a function of the moving namespace beside it | none that the compilers do differently | 7, 50 | list | every mode | `explicit_constraint`, `explicit_deduction` |
+| in the destination, found by ordinary lookup: the check moves, and the class of its argument does not | none that the compilers do differently: each tries the function and drops it | 7, 50, and so Clang | trying | the ordinary mode | `ordinary_lookup_start` |
+| in the namespace the class leaves | the same | 50, 7, and so Clang | trying | the ordinary mode | `source_start` |
+
+"Every mode" is the ordinary one, the site ladders and the judged engine. An
+inventory of the associated namespaces does not show the two forms of ordinary
+lookup. Verify refuses the last two rows, because one image only defines the
+static member (`derived_only_post`, `derived_only_pre`). So the ladders and the
+engine publish nothing there. The ordinary mode publishes them until WP-609.
+
+The programs are in `slip_cli`'s `tests/common/failed_lookup.rs`, and a module
+`failed_lookup` of `verify` and of `migrate_run` pins them
+(`known_wrong_gcc_looks_a_name_up_where_clang_does_not*`,
+`known_wrong_a_trial_with_a_side_effect_is_published_by_the_ordinary_mode_only`,
+and for `second_opened`
 `a_function_in_the_destination_of_a_second_line_is_refused_only_beside_the_first`).
 
 This argument assumes the front end's demand is a function of the program.
