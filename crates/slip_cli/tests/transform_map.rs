@@ -1996,3 +1996,39 @@ fn wp291_pack_parameter_outside_a_pack_free_generic_sibling() {
     assert_derived_refused(&t, &s, "finding derived_changed");
     nested::direct_pack_twins("c++17", lib);
 }
+
+/// Review probe (WP-622): an edit set swaps a call in the body of a C-linkage
+/// function and also moves the function's second declaration to another
+/// namespace. Rule S must not take the finding (verify.md 4.6).
+#[test]
+fn zz_wp622_rule_s_does_not_take_a_moved_declaration() {
+    let run = |name: &str, moved: bool| {
+        let t = Tree::new(name);
+        t.write(
+            "src/lib.h",
+            "#pragma once\nnamespace one { int y(); }\nnamespace two { int z(); }\nnamespace lib {\nint foo(int a, int b);\nint bar(int a, int b);\n\
+             extern \"C\" inline int k(int a, int b) { return foo(a, b); }\n}\n\
+             namespace one { extern \"C\" int k(int a, int b); }\n",
+        );
+        t.write("src/a.cpp", "#include \"lib.h\"\nint ua() { return lib::k(1, 2); }\n");
+        t.db(&[("src/a.cpp", "-std=c++17")]);
+        let pre = t.read("src/lib.h");
+        let s = site_run(&t, &example("swap_arguments.cpp"));
+        assert!(s.check.has_line("state verified_by_outcome"), "{}", s.check.stdout);
+        t.write("src/lib.h", &pre);
+        let mut set = s.set;
+        if moved {
+            let lo = pre.rfind("one {").unwrap() as u64;
+            let mut e = set.edits[0].clone();
+            (e.lo, e.hi) = (lo, lo + 3);
+            e.pieces = vec![slip_model::edits::Piece::Literal(b"two".to_vec())];
+            set.edits.push(e);
+            set.edits.sort_by_key(|e| (e.file, e.lo, e.hi));
+        }
+        check_with_set(&t, &set)
+    };
+    let right = run("zz-wp622-site-right", false);
+    assert!(right.has_line("state verified_by_outcome"), "{}", right.stdout);
+    let wrong = run("zz-wp622-site-moved", true);
+    assert!(wrong.has_line("state not_verified"), "{}{}", wrong.stdout, wrong.stderr);
+}
