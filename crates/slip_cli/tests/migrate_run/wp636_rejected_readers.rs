@@ -152,8 +152,9 @@ fn chain(count: usize) -> [String; 2] {
 }
 
 /// Each function of a chain costs a search. If the chain is longer than the
-/// budget, the last judgment is for a plan in which all that the rejected file reads stays, so `n.cpp` is
-/// published. `alone` functions stay one after the other.
+/// budget, the last judgment is for a plan in which all that the rejected file
+/// reads stays, so `n.cpp` is published. `alone` functions stay one after the
+/// other.
 #[test]
 fn wp636_a_chain_of_stays_does_not_end_the_run_for_another_file() {
     for (standard, budget, count, searches, alone) in [
@@ -185,7 +186,7 @@ fn wp636_a_chain_of_stays_does_not_end_the_run_for_another_file() {
 
 /// The same if each search takes two judgments: `acme::` is ambiguous in
 /// `n.cpp`, so it needs the second spelling, and each plan starts at the first.
-/// As many are kept for the last plan. STATED LIMIT: with a budget of 3 only
+/// As many are left for the last plan. STATED LIMIT: with a budget of 3 only
 /// one is left for it after the first search, and nothing is published.
 #[test]
 fn wp636_the_last_plan_of_a_chain_has_as_many_judgments_as_a_search_took() {

@@ -125,8 +125,7 @@ struct Engine<'a, 'b> {
     movers: BTreeSet<Digest>,
     counts: Counts,
     judges: u64,
-    /// What the searches before this one left of `--judge-rounds`, less what
-    /// is held back after a stay.
+    /// What the searches before this one left of `--judge-rounds`.
     budget: u64,
     /// The site and rung of every step offered so far.
     steps: BTreeMap<Delta, (Site, Rung)>,
@@ -229,7 +228,7 @@ pub(super) fn run(
     let mut engine = Engine {
         counts,
         judges: judged,
-        budget: p.budget(basis.args.judge_rounds),
+        budget: basis.args.judge_rounds.saturating_sub(judged),
         p: &mut p,
         basis,
         offers,
