@@ -184,6 +184,33 @@ int main() { return legacy::g() + legacy::h(); }
     }
 }
 
+/// The errors of the users have places of their own. They are still caused by
+/// the first one, which is in the text of the alias. The search with all
+/// proposals ends at the same six movers.
+#[test]
+fn wp636_the_users_of_a_type_that_is_lost_do_not_stay_for_their_own_errors() {
+    let users: String =
+        (0..6).map(|i| format!("int f{i}(T t) {{ return t.v + {i}; }}\n")).collect();
+    let calls: Vec<_> = (0..6).map(|i| format!("legacy::f{i}({{}})")).collect();
+    let main = format!(
+        "#include \"h.h\"\nnamespace legacy {{\n{users}}}\nint main() {{ return {}; }}\n",
+        calls.join(" + ")
+    );
+    let owned = "#pragma once\n#include \"dep/dep.h\"\nnamespace legacy { using T = TYPE(); }\n";
+    let extra = [("h.h", owned), ("dep/dep.h", ONLY)];
+    for standard in ["c++17", "c++20", "c++23"] {
+        let run = run("users", standard, &main, &extra, 21);
+        assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+        assert_eq!(causes(&run.root, &run.summary), ["diagnostic: legacy::T"]);
+        let flags = [&*format!("-std={standard}")];
+        let tag = format!("wp636-readers-users-ladders-{standard}");
+        let ladders = migrate_limited("40", &flags, &tag, &main, &extra, "", &["--site-ladders"]);
+        same_value(standard, &ladders.root, &ladders.summary, 21);
+        assert_eq!(run.side("movers").len(), 6);
+        assert_eq!(run.side("movers"), ladders.side("movers"));
+    }
+}
+
 /// STATED LIMIT, not wanted behaviour. With a second cause in the file, the
 /// users of the alias stay with it, although the alias would be enough.
 #[test]

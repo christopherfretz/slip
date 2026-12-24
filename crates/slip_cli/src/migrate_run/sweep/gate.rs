@@ -102,7 +102,9 @@ impl Projection {
             report,
             &evidence.diagnosed,
         );
-        for (at, &why) in &blame.failures {
+        // What a diagnostic holds back is decided by the first error of
+        // its reader (`Index::around`), not by every place that has one.
+        for (at, &why) in blame.failures.iter().filter(|(_, why)| **why != "diagnostic") {
             let (path, lo, ..) = coordinates(at);
             let near = self.survey.enclosing(path, lo, movers);
             blame.around.extend(near.into_iter().map(|key| (key, why)));

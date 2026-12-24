@@ -628,7 +628,7 @@ fn wp636_the_unit_around_the_place_of_an_error_stays() {
 namespace legacy {{ int u() {{ return static_cast<int>(ext::a) + MORE; }} }}
 int main() {{ return legacy::u(); }}\n"
             );
-            (name, text, "", 4, vec!["legacy::u()"], 2)
+            (name, text, "", 4, vec![vec!["legacy::u()"]], 2)
         })
         .collect();
     programs.push((
@@ -640,7 +640,7 @@ int main() { return legacy::f(); }\n"
             .into(),
         "",
         4,
-        vec!["legacy::f()"],
+        vec![vec!["legacy::f()"]],
         2,
     ));
     let kept = "#define UE(x) using FE::x;
@@ -652,11 +652,13 @@ int main() { return legacy::g(); }\n";
         ("kept-lambda", "auto make = [] { enum E { a = 4 }; return a; };", "legacy::make"),
         ("kept-function", "auto make() { enum E { a = 4 }; return a; }", "legacy::make()"),
     ] {
-        let units = vec!["legacy::FE", "legacy::g()", unit];
-        programs.push((name, kept.replace("MAKE", make), "stay legacy::a\n", 4, units, 2));
+        // `FE` has the first error. With it stays the opening of `UE(a)`, so
+        // the next image has no `a` for `g`, and `g` stays in a second step.
+        let steps = vec![vec!["legacy::FE", unit], vec!["legacy::g()"]];
+        programs.push((name, kept.replace("MAKE", make), "stay legacy::a\n", 4, steps, 2));
     }
     let beside = "namespace legacy { int unrelated() { return 0; } }\n";
-    for (name, text, policy, value, units, movers) in programs {
+    for (name, text, policy, value, steps, movers) in programs {
         let main = format!("#include \"dep/dep.h\"\n{PICK}\n{text}{beside}");
         for standard in STANDARDS {
             let extra = [("dep/dep.h", EXT)];
@@ -666,16 +668,34 @@ int main() { return legacy::g(); }\n";
             let right = run_of("0", "around");
             assert_eq!(right.stop(), "refusal_free", "{name}: {:?}", right.summary);
             assert_eq!(right.code, value, "{name}");
-            let stayed = stays(&right.summary);
-            let [(kept, "diagnostic", mains)] = &stayed[..] else { panic!("{name}: {stayed:?}") };
-            assert_eq!(BTreeSet::from_iter(kept), BTreeSet::from_iter(&units), "{name}");
-            assert_eq!(*mains, ["m.cpp"], "{name}");
+            let mut kept = Vec::new();
+            for (mut units, reason, mains) in stays(&right.summary) {
+                units.sort_unstable();
+                assert_eq!((reason, &mains[..]), ("diagnostic", &["m.cpp"][..]), "{name}");
+                kept.push(units);
+            }
+            assert_eq!(kept, steps, "{name}");
+            if steps.len() == 2 {
+                // Two steps, and the image of a run in which the policy keeps
+                // the same units from the start.
+                let by_policy =
+                    format!("{policy}stay legacy::FE\nstay legacy::g\nstay legacy::make\n");
+                let tag = format!("around-policy-{name}");
+                let at_once = run(&tag, standard, &main.replace("MORE", "0"), &extra, &by_policy);
+                assert!(stays(&at_once.summary).is_empty(), "{name}: {:?}", at_once.summary);
+                let edits = |patch: &str| -> Vec<String> {
+                    patch.lines().skip(2).map(str::to_owned).collect()
+                };
+                assert_eq!(edits(&right.patch), edits(&at_once.patch), "{name}");
+            }
             assert_eq!(right.side("movers").len(), movers, "{name}");
             gcc_agrees(standard, &right);
             let wrong = run_of("PICK()", "around-twin");
             assert_eq!(wrong.code, value + 5, "{name}");
             let file = ["legacy::pick(int)", "legacy::unrelated()"];
-            is_refused(&wrong, name, &[&kept[..]], "finding", &file);
+            let steps: Vec<_> = stays(&right.summary).into_iter().map(|stay| stay.0).collect();
+            let steps: Vec<_> = steps.iter().map(|units| &units[..]).collect();
+            is_refused(&wrong, name, &steps, "finding", &file);
         }
     }
 }
