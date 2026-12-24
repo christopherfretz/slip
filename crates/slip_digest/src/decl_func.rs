@@ -1132,6 +1132,13 @@ pub(crate) mod tests {
             assert_ne!(first, second, "{plain} {other}");
             assert_ne!(first, bytes(plain, plain, kind), "{plain} {other}");
         }
+        // Each default says its parameter. A later declaration has those of
+        // the earlier ones too: seven in both, 2 012 012 and 12 12 012.
+        let at = |a: &str| bytes(a, "int x(int, int, int);", DeclKind::Function);
+        assert_ne!(
+            at("int x(int, int, int = 1); int x(int = 1, int = 1, int); int x(int, int, int);"),
+            at("int x(int, int = 1, int = 1); int x(int, int, int); int x(int = 1, int, int);"),
+        );
         // What says nothing of the entity or of a use writes nothing.
         for (one, two, kind) in [
             ("int x(int);", "extern int x(const int y);", DeclKind::Function),
