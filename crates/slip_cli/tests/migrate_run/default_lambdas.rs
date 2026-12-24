@@ -3,7 +3,6 @@
 //! (`spec/digest-kinds.md` §7 "Shared nodes").
 use super::argument_texts::{Files, by_gcc, image};
 use super::wp571_split::{LADDERS, Run, migrate_at};
-use super::*;
 
 /// `main` calls `two::pick`. `declared` is the two declarations of `pick`, in
 /// their order. Only `legacy::user` moves, which has nothing to do with the
