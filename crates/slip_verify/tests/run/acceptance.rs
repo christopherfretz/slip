@@ -110,7 +110,7 @@ fn render(name: &str, a: &Acceptance) -> String {
 #[test]
 fn s7_4_acceptance_golden() {
     let mut out = String::new();
-    let shapes: [(&str, Report); 7] = [
+    let shapes: Vec<(&str, Report)> = vec![
         ("strict", plain(2, &[verified(1), verified(2)])),
         ("strict_and_by_outcome", plain(2, &[verified(1), tier_shard(2, 3, true)])),
         ("all_by_outcome", plain(2, &[tier_shard(1, 1, true), tier_shard(2, 2, true)])),

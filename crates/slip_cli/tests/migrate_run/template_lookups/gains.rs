@@ -130,9 +130,13 @@ fn wp730_a_template_that_gains_operators_stays_right_when_its_instantiations_kee
     }
 }
 
+/// Its name, its oldest standard, what it returns before and after, the
+/// program, and the rows of the refusal.
+type Twin = (String, &'static str, (i32, i32), Program, &'static [&'static str]);
+
 /// Wrong twins, and what each returns before and after. In the first the
 /// operator that arrives is called, and in the others it decides something.
-fn wrong() -> Vec<(String, &'static str, (i32, i32), Program, &'static [&'static str])> {
+fn wrong() -> Vec<Twin> {
     let call = &["finding/Changed"][..];
     let overload = &["binding/", "finding/Changed"][..];
     let mut twins = vec![

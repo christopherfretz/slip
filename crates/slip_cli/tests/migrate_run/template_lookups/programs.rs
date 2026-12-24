@@ -396,6 +396,47 @@ const LOOPS: [(&str, &str, &str); 3] = [
     ),
 ];
 
+/// The loop finds the operators of the global namespace, and after the move
+/// those of `acme`, which hide them. It uses the range's own.
+fn hides() -> Program {
+    let own = |template: &str| {
+        ("own.h", format!("{HEAD}#include \"dep/op.h\"\nnamespace $NS {{\n{template}}}\n"))
+    };
+    program([
+        main("return pick(other::R());"),
+        own(
+            "template <class T> int pick(const T &r) { int s = 0; for (int v : r) s += v; return s; }\n",
+        ),
+        (
+            "dep/op.h",
+            format!(
+                "{HEAD}namespace other {{
+struct It {{
+  const int *p;
+  bool operator!=(It b) const {{ return p != b.p; }}
+  It &operator++() {{ ++p; return *this; }}
+  int operator*() const {{ return *p; }}
+}};
+struct R {{
+  int a[3] = {{1, 2, 4}};
+  It begin() const {{ return {{a}}; }}
+  It end() const {{ return {{a + 3}}; }}
+}};
+struct W {{}};
+}}
+inline bool operator!=(other::W, other::W) {{ return false; }}
+inline other::W &operator++(other::W &w) {{ return w; }}
+inline int operator*(other::W) {{ return 0; }}
+namespace acme {{
+inline bool operator!=(other::R, other::R) {{ return false; }}
+inline other::R &operator++(other::R &r) {{ return r; }}
+inline int operator*(other::R) {{ return 0; }}
+}}\n"
+            ),
+        ),
+    ])
+}
+
 /// Right programs, and what each returns.
 fn right() -> Vec<(&'static str, i32, Program)> {
     let ostream = || ("dep/os.h", format!("{HEAD}namespace legacy {{\n{OSTREAM}}}\n"));
@@ -474,43 +515,8 @@ namespace legacy {{ struct Z {{}}; inline bool operator!=(Z, Z) {{ return false;
             ),
         ),
     ]);
-    // The loop finds the operators of the global namespace, and after the move
-    // those of `acme`, which hide them. It uses the range's own.
-    let hides = program([
-        main("return pick(other::R());"),
-        own(
-            "template <class T> int pick(const T &r) { int s = 0; for (int v : r) s += v; return s; }\n",
-        ),
-        (
-            "dep/op.h",
-            format!(
-                "{HEAD}namespace other {{
-struct It {{
-  const int *p;
-  bool operator!=(It b) const {{ return p != b.p; }}
-  It &operator++() {{ ++p; return *this; }}
-  int operator*() const {{ return *p; }}
-}};
-struct R {{
-  int a[3] = {{1, 2, 4}};
-  It begin() const {{ return {{a}}; }}
-  It end() const {{ return {{a + 3}}; }}
-}};
-struct W {{}};
-}}
-inline bool operator!=(other::W, other::W) {{ return false; }}
-inline other::W &operator++(other::W &w) {{ return w; }}
-inline int operator*(other::W) {{ return 0; }}
-namespace acme {{
-inline bool operator!=(other::R, other::R) {{ return false; }}
-inline other::R &operator++(other::R &r) {{ return r; }}
-inline int operator*(other::R) {{ return 0; }}
-}}\n"
-            ),
-        ),
-    ]);
     vec![
-        ("range-for-hides-the-operators-around-it", 7, hides),
+        ("range-for-hides-the-operators-around-it", 7, hides()),
         ("range-for-class", 7, loops[0].owned()),
         ("range-for-class-read-only", 7, loops[0].read_only()),
         ("range-for-lambda-in-class", 7, loops[1].owned()),
