@@ -83,7 +83,10 @@ impl Tree {
     fn run_under(&self, variables: &[(&str, &str)], options: &[&str]) -> (i32, String) {
         let mut cmd = proc::program(PathBuf::from(env!("CARGO_BIN_EXE_slip")));
         cmd.envs(variables.iter().copied());
-        cmd.args(["census", "start-up", "--db"]).arg(self.root.join("db.json"));
+        cmd.args(["census", "start-up"]);
+        if !options.contains(&"--db") {
+            cmd.arg("--db").arg(self.root.join("db.json"));
+        }
         if !options.contains(&"-j") {
             cmd.args(["-j", "2"]);
         }
@@ -173,6 +176,15 @@ fn starts_row(file: &str, object: &str, counts: [u64; 4], reason: &str) -> Strin
         "{{\"file\":\"{file}\",\"object\":{object},\"inst_runs\":{ir},\"inst_undeclared\":{iu},\
          \"other_runs\":{or},\"other_undeclared\":{ou},\"reason\":{reason}}}"
     )
+}
+
+/// The lines of a summary above and below the one that divides them.
+#[track_caller]
+fn parts(summary: &str) -> (&str, &str) {
+    let (above, below) =
+        summary.split_once("----- NAMES FROM YOUR CODE FROM HERE ON -----\n").expect(summary);
+    assert!(!below.contains("NAMES FROM YOUR CODE"), "{summary}");
+    (above, below)
 }
 
 fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
@@ -404,7 +416,7 @@ fn the_units_refused_only_because_of_undeclared_constants_are_apart() {
         assert!(summary.contains("of these in any case: 30.0 %"), "{summary}");
         assert!(summary.contains("only because of undeclared constants: 50.0 %"), "{summary}");
         assert!(summary.contains("counts too: 10.0 %"), "{summary}");
-        let (before, names) = summary.split_once("FROM YOUR CODE FROM HERE ON").unwrap();
+        let (before, names) = parts(&summary);
         assert!(names.contains("make in the 5 units that would be refused"), "{names}");
         let table = "are not named:\n        3  Beside::m\n        1  Alone::m\n";
         assert!(names.ends_with(table), "{names}");
@@ -538,6 +550,175 @@ fn the_object_of_a_unit_is_the_one_that_the_script_finds() {
     ] {
         assert!(text.contains(line), "{text}{}", String::from_utf8_lossy(&out.stderr));
     }
+}
+
+/// An entry of the first database and one of the second have the same number, and
+/// each has its own directory.
+#[test]
+fn a_unit_of_a_second_database_has_the_object_of_its_own_entry() {
+    let tree = Tree::new("two-databases", &[("g++", "c++20", ALONE); 2]);
+    let src = tree.root.join("src").display().to_string();
+    let mut options = Vec::new();
+    for (i, name) in ["a", "b"].into_iter().enumerate() {
+        let directory = tree.root.join(name);
+        fs::create_dir(&directory).unwrap();
+        let entry = format!(
+            r#"[{{"directory":"{}","file":"{src}/u{i}.cpp","arguments":["g++","-std=c++20","-o","x.o","-c","{src}/u{i}.cpp"]}}]"#,
+            directory.display()
+        );
+        let db = directory.join("db.json");
+        fs::write(&db, entry).unwrap();
+        options.extend(["--db".to_owned(), format!("{name}={}", db.display())]);
+    }
+    let options: Vec<&str> = options.iter().map(String::as_str).collect();
+    let summary = tree.count(&options);
+    assert_eq!(numbers(&summary), [2, 0, 2, 0], "{summary}");
+    let mut rows = tree.rows("starts.jsonl");
+    rows.sort();
+    let expected = [(0, "a"), (1, "b")].map(|(i, name)| {
+        let object = format!("\"{}\"", tree.root.join(name).join("x.o").display());
+        starts_row(&format!("{src}/u{i}.cpp"), &object, [1, 0, 0, 0], "null")
+    });
+    assert_eq!(rows, expected);
+}
+
+/// The rows of the table of first errors, below the line.
+#[track_caller]
+fn first_errors(name: &str, unit: (&str, &str, &str)) -> String {
+    let summary = Tree::new(name, &[unit]).count(&[]);
+    let (above, below) = parts(&summary);
+    assert_eq!(numbers(above), [1, 0, 0, 1], "{summary}");
+    assert!(!above.contains("Widget"), "{summary}");
+    below.split("FAILED units by their first error").nth(1).expect(below).to_owned()
+}
+
+#[test]
+fn a_name_in_an_error_directive_is_below_the_line() {
+    let table =
+        first_errors("directive", ("g++", "c++20", "#error WidgetEngine needs WidgetConfig\n"));
+    assert!(table.contains("1  WidgetEngine needs WidgetConfig"), "{table}");
+}
+
+#[test]
+fn a_name_in_the_message_of_a_static_assertion_is_below_the_line() {
+    let text = "static_assert(sizeof(int)==1, \"WidgetPool holds a Widget\");\n";
+    let table = first_errors("assertion", ("g++", "c++20", text));
+    assert!(table.contains("WidgetPool holds a Widget"), "{table}");
+}
+
+#[test]
+fn a_name_in_the_message_of_a_deprecated_function_is_below_the_line() {
+    let text = "[[deprecated(\"use WidgetPool\")]] void g(); void h(){ g(); }\n";
+    let table = first_errors("deprecated", ("g++ -Werror", "c++20", text));
+    assert!(table.contains("use WidgetPool"), "{table}");
+}
+
+/// `spec/landed/exec/WP-651.md` §4: no text of the user is above the line. One
+/// unusual word is in every place that a row or a message is made from. Another
+/// word there gives the same lines.
+#[test]
+fn no_text_of_the_user_is_above_the_line() {
+    let run = |word: &str| {
+        // Units that end with an error whose text has the word, with their options.
+        let failed = [
+            ("", format!("#error {word} needs {word}")),
+            ("", format!("#pragma GCC error \"{word}\"")),
+            ("", format!("static_assert(false, \"{word}\");")),
+            ("", format!("void g()=delete(\"{word}\"); void h(){{ g(); }}")),
+            ("", format!("#include <{word}/{word}.h>")),
+            ("", format!("import {word};")),
+            ("", format!("int x={word};")),
+            ("", format!("struct {word}{{ {word}()=delete; }}; {word} x;")),
+            ("", format!("constexpr int g(){{ throw \"{word}\"; }} constexpr int {word}=g();")),
+            ("", format!("int {word}(int); int x={word}();")),
+            ("", format!("void g() __attribute__((unavailable(\"{word}\"))); void h(){{ g(); }}")),
+            ("-Werror", format!("#warning {word}")),
+            ("-Werror", format!("[[deprecated(\"{word}\")]] void g(); void h(){{ g(); }}")),
+            ("-Werror", format!("[[nodiscard(\"{word}\")]] int g(); void h(){{ g(); }}")),
+            ("-Werror -Wall", format!("void h(){{ int {word}; }}")),
+        ];
+        // Units with a start of their own, and entries that are no unit.
+        let refused = format!(
+            "template<class T> struct {word}{{ static int m, k; }}; int f(); \
+             template<class T> int {word}<T>::m=f(); template<class T> int {word}<T>::k=3;"
+        );
+        let any_case = format!("{refused} int {word}_a=f(); int u(){{ return {word}<int>::m; }}\n");
+        let constant = format!("{refused} int {word}_a=f(); int u(){{ return {word}<int>::k; }}\n");
+        let tree = Tree::new(&format!("word-{word}"), &[]);
+        let prefix = tree.root.join(word).join("usr");
+        fake_gcc(&prefix, "13");
+        let triple = format!("{}-linux-gnu", std::env::consts::ARCH);
+        let install = prefix.join("lib/gcc").join(triple).join("13");
+        let install = format!("g++ --gcc-install-dir={}", install.display());
+        let toolchain = format!("/opt/{word}/{word}-g++ --gcc-toolchain={}", prefix.display());
+        let mut units: Vec<(String, &str)> = failed
+            .iter()
+            .map(|(options, text)| (format!("g++ {options}").trim_end().to_owned(), text.as_str()))
+            .collect();
+        units.extend([
+            (format!("/opt/{word}/g++"), &*any_case),
+            (format!("{word} -D{word}={word} -I{word}"), &*constant),
+            (install, &*any_case),
+            (toolchain, &*any_case),
+            (format!("/opt/{word}/cl"), &*any_case),
+            (format!("g++ --{word}"), &*any_case),
+            (format!("{word} g++"), &*any_case),
+            ("g++".to_owned(), &*any_case),
+        ]);
+        let src = tree.root.join(word).join("src");
+        fs::create_dir_all(&src).unwrap();
+        let mut entries = Vec::new();
+        for (i, (program, text)) in units.iter().enumerate() {
+            let main = src.join(format!("{word}{i}.cpp")).display().to_string();
+            fs::write(&main, text).unwrap();
+            let object = format!("{word}{i}.o");
+            let words = program.split(' ').chain(["-std=c++26", "-o", &object, "-c", &main]);
+            let words: Vec<String> = words.map(|w| format!("\"{w}\"")).collect();
+            entries.push(format!(
+                r#"{{"directory":"{}","file":"{main}","arguments":[{}]}}"#,
+                src.display(),
+                words.join(",")
+            ));
+        }
+        fs::remove_file(src.join(format!("{word}{}.cpp", units.len() - 1))).unwrap();
+        let db = tree.root.join(word).join("db.json");
+        fs::write(&db, format!("[{}]", entries.join(",\n"))).unwrap();
+        let (status, text) = tree.run(&["--db", &format!("{word}={}", db.display())]);
+        assert_eq!(status, 0, "{text}");
+        let summary = fs::read_to_string(tree.out().join("summary.txt")).unwrap();
+        let (above, below) = parts(&summary);
+        // The word did reach every place.
+        let rows = tree.rows("failed.jsonl");
+        assert_eq!(rows.len(), failed.len(), "{rows:#?}");
+        for row in &rows {
+            // The place has the word anyhow, in the name of the file.
+            let (_, message) =
+                row.split_once("\"message\":").unwrap().1.split_once(".cpp:").unwrap();
+            assert!(message.contains(word), "{row}");
+        }
+        for table in [
+            "C++ headers that were read",
+            "Compilers of the commands",
+            "FAILED units by",
+            "Entries of the database that are no unit",
+            "The undeclared constants",
+        ] {
+            let rows = below.split(table).nth(1).unwrap_or_else(|| panic!("{table}\n{below}"));
+            assert!(rows.split("\n\n").next().unwrap().contains(word), "{table}\n{below}");
+        }
+        // Neither the lines above, nor the terminal beside the lines below and the path.
+        assert!(!above.contains(word), "{above}");
+        let terminal = text.replace(below, "");
+        let path = tree.out().join("summary.txt").display().to_string();
+        assert!(!terminal.replace(&path, "").contains(word), "{terminal}");
+        // The time and the memory of a run are its own.
+        let (above, run) = above.split_once("\nThis run tried ").unwrap();
+        assert_eq!(run.trim_end().lines().count(), 2, "{run}");
+        (above.to_owned(), numbers(&summary))
+    };
+    let (above, counts) = run("Zyzzyva");
+    assert_eq!(counts, [19, 4, 0, 15], "{above}");
+    assert_eq!(run("Quixotic_Name"), (above, counts));
 }
 
 #[test]

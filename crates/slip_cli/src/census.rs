@@ -40,7 +40,8 @@ use crate::commands::{self, Failure, Result};
 use crate::migrate_run::placement::publish_file;
 use crate::status;
 
-/// The line of the summary after which names from the code that was read come.
+/// The line of the summary after which text of the user can come: names and
+/// paths, and the text of errors. No line before it has any.
 const NAMES: &str = "----- NAMES FROM YOUR CODE FROM HERE ON -----";
 
 /// Above this share of units that were not read, the count says little.
@@ -518,12 +519,18 @@ impl Count {
         let mut t = String::new();
         self.warnings(&mut t, plan, lost);
         self.numbers(&mut t, plan, lost);
-        self.tables(&mut t, left_out);
+        self.clang_levels(&mut t);
         run_line(&mut t, run);
+        let _ = writeln!(
+            t,
+            "\n{NAMES}\n\
+             The lines above have none, and no path and no text of an error."
+        );
+        self.tables(&mut t, left_out);
         if !self.constants.is_empty() {
             let _ = writeln!(
                 t,
-                "\n{NAMES}\n\
+                "\n\
                  The undeclared constants that templates make in the {} units that would be refused\n\
                  only because of undeclared constants, each with its number of these units. Those\n\
                  that no template makes are not named:",
@@ -670,12 +677,16 @@ impl Count {
         what_counts(t);
     }
 
-    fn tables(&self, t: &mut String, left_out: &LeftOut) {
+    fn clang_levels(&self, t: &mut String) {
         let _ = writeln!(t, "\nClang level of the units:");
         for (level, n) in &self.levels {
             let level = level.map_or_else(|| "unknown".to_owned(), |l| l.to_string());
             let _ = writeln!(t, "{n:>9}  {level}");
         }
+    }
+
+    /// The tables whose rows can have text of the user.
+    fn tables(&self, t: &mut String, left_out: &LeftOut) {
         if !self.libraries.is_empty() {
             let _ = writeln!(t, "\nC++ headers that were read, for each unit with an answer:");
             table(t, self.libraries.iter().map(|(headers, n)| (headers.clone(), *n)));
@@ -733,7 +744,8 @@ fn what_counts(t: &mut String) {
          Known to be too high, also \"in any case\": a variable of a template that is named only in\n\
          a template that nothing instantiates counts, and no compiler starts it. A member that is\n\
          marked `used` and not `constexpr` counts once its class is instantiated: g++ starts it,\n\
-         clang does not, and no compiler does if its value is a constant.\n\n\
+         clang does not, and no compiler does if its value is a constant or if it has no\n\
+         definition.\n\n\
          scripts/census-objects.py asks the objects of your build what your compiler starts, and\n\
          compares them with `starts.jsonl` unit by unit."
     );
@@ -775,7 +787,7 @@ fn table(t: &mut String, rows: impl Iterator<Item = (String, u64)>) {
 }
 
 /// The kind of an error: its text without the place, the quoted names and
-/// the numbers.
+/// the numbers. It can still have text of the user, as that of `#error`.
 fn class(message: &str) -> String {
     let line = message.lines().next().unwrap_or_default();
     let text = unplaced(line);
@@ -822,7 +834,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_class_has_no_name_and_no_number() {
+    fn a_class_has_no_place_no_quoted_name_and_no_number() {
         for (message, expected) in [
             ("/a/b.cpp:3:10: fatal error: 'c/d.h' file not found", "'...' file not found"),
             ("b.cpp:3:10: error: expected 12 arguments, have 3", "expected N arguments, have N"),

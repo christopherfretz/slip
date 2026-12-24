@@ -122,6 +122,8 @@ fn every_entry_of_a_database_is_in_the_numbers() {
     build.object("build/three.o", "unnamed_namespace", "");
     build.object("build/four.o", "constant_member", "");
     build.object("build/slim.o", "slim_lto", "");
+    // Two ordinary variables start in it, and none of a template.
+    build.object("build/ordinary.o", "ordinary_inline", "");
     fs::write(build.dir.join("build/none.o"), "").unwrap();
     fs::write(build.dir.join("build/secret.o"), "broken").unwrap();
     let dir = build.dir.join("build").display().to_string();
@@ -137,6 +139,7 @@ fn every_entry_of_a_database_is_in_the_numbers() {
         format!(r#"{{"directory":"{dir}","arguments":["g++","--output=none.o","a.cpp"]}}"#),
         format!(r#"{{"directory":"{dir}","command":"g++ -c a.cpp -o secret.o"}}"#),
         format!(r#"{{"directory":"{dir}","command":"g++ -c a.cpp -o gone.o"}}"#),
+        format!(r#"{{"directory":"{dir}","command":"g++ -c a.cpp -o ordinary.o"}}"#),
         format!(r#"{{"directory":"{dir}","command":"g++ -c a.cpp -o sub/../four.o"}}"#),
         format!(r#"{{"directory":"{dir}","command":"g++ -c a.cpp"}}"#),
         format!(r#"{{"directory":"{dir}","command":"g++ 'a.cpp -o a.o"}}"#),
@@ -147,28 +150,28 @@ fn every_entry_of_a_database_is_in_the_numbers() {
     let expected = "\
 Object files that start a variable of a template. Numbers only, no names.
 
-       13  entries of the database (the next three lines + objects)
+       14  entries of the database (the next three lines + objects)
         3  not understood
         1  without an output
         1  with the object of an entry before
         2    of all have a relative directory, taken from the database's own
-        8  objects (missing + not readable + read)
+        9  objects (missing + not readable + read)
         1  missing
         1  not readable: only LTO code, run again with NM=gcc-nm
         1  not readable: nm reports an error
-        5  read
+        6  read
         1    of these have no symbol at all
         0    of these listed by an LTO plugin
 
 Of the objects that were read:
-        1  low: a variable of a template starts, and one other with a guard (20.0 %)
-        2  mid: a variable of a template starts (40.0 %)
-        3  wide: mid, or one that is private to the file may start (60.0 %)
+        1  low: a variable of a template starts, and one other with a guard (16.7 %)
+        2  mid: a variable of a template starts (33.3 %)
+        3  wide: mid, or one that is private to the file may start (50.0 %)
 ";
     for jobs in ["1", "3"] {
         let (code, out, err) = build.run(&["--objects-from", "build/db.json", "-j", jobs]);
         assert_eq!((code, out.as_str()), (Some(0), expected), "{err}");
-        assert_eq!(err, "8 of 8 objects\n");
+        assert_eq!(err, "9 of 9 objects\n");
     }
     // Asked for the census too, whose directory has no line per unit.
     let (code, out, _) = build.run(&["--objects-from", "build/db.json", "--census", "build"]);
@@ -198,6 +201,7 @@ fn the_census_and_the_objects_are_joined_unit_by_unit() {
         // Only the census; the object only; the constant; neither.
         ("d", "constant_member", "", [2, 0, 0, 0], any),
         ("e", "dynamic_member", "", [0, 0, 1, 0], "null"),
+        ("e2", "dynamic_member", "", [0, 0, 1, 0], "null"),
         ("f", "dynamic_member", "", [0, 1, 0, 1], constants),
         ("g", "constant_member", "", [0, 1, 1, 0], constants),
         ("h", "unnamed_namespace", "", [0, 0, 0, 0], "null"),
@@ -214,31 +218,110 @@ fn the_census_and_the_objects_are_joined_unit_by_unit() {
     let (code, out, err) = build.run(&["--census", "build"]);
     let joined = "
 Joined with the census:
-       13  units that the census read (the next four lines + both read)
+       14  units that the census read (the next four lines + both read)
         1  lines of `starts.jsonl` that are not understood
         1  without an object
         1  with the object of a unit before
         2  with an object that is missing or not readable
-        8  both read
+        9  both read
 
 A variable of a template starts, of the units both read:
-        3  census yes, object yes (37.5 %)
-        1  census yes, object no (12.5 %)
-        1  census only as an undeclared constant, object yes (12.5 %)
-        1  census no, object yes (12.5 %)
-        2  object no, and the census has none or only undeclared constants (25.0 %)
+        3  census yes, object yes (33.3 %)
+        1  census yes, object no (11.1 %)
+        1  census only as an undeclared constant, object yes (11.1 %)
+        2  census no, object yes (22.2 %)
+        2  object no, and the census has none or only undeclared constants (22.2 %)
 
 The answer of the census, and in how many of these units the object says mid:
         2  refused, any_case                    1
         3  refused, constants                   2
         0  refused, ordinary_constants          0
-        3  not refused                          2
+        4  not refused                          3
 
-        3  confirmed: mid, and something else starts (37.5 %)
+        4  confirmed: mid, and something else starts (44.4 %)
 ";
     assert_eq!(code, Some(0), "{err}");
-    assert!(out.contains("\n       10  objects (missing + not readable + read)\n"), "{out}");
+    assert!(out.contains("\n       11  objects (missing + not readable + read)\n"), "{out}");
     assert!(out.ends_with(joined), "{out}");
+}
+
+/// One word is in every place that the script reads: paths, names of symbols, the
+/// commands, the fields, the arguments, the programs and what these print as an error.
+#[test]
+fn no_text_of_the_user_is_in_an_output() {
+    let build = Build::new();
+    let word = "Zyzzyva";
+    let dir = build.dir.join(word);
+    fs::create_dir(&dir).unwrap();
+    let guard = |name: &str| format!("0000000000000000 u {name}\n");
+    let (made, private) = ("_ZGVN7ZyzzyvaIiE1mE", "0000000000000000 b _ZN7ZyzzyvaIiE1kE\n");
+    build.object(
+        "Zyzzyva/Zyzzyva.o",
+        "dynamic_member",
+        &(guard(made) + &guard("_ZGV7Zyzzyva") + private),
+    );
+    fs::write(dir.join("broken.o"), "broken").unwrap();
+    let at = dir.display();
+    let entries = [
+        format!(
+            r#"{{"directory":"{at}","file":"{word}.cpp","command":"{word} -D{word} -o {word}.o"}}"#
+        ),
+        format!(r#"{{"directory":"{at}","arguments":["{word}"],"output":"broken.o"}}"#),
+        format!(r#"{{"directory":"{at}","arguments":["{word}"],"output":"{word}-gone.o"}}"#),
+        format!(r#"{{"directory":"{at}","command":"'{word}"}}"#),
+        format!(r#"{{"{word}":"{word}"}}"#),
+        format!(r#""{word}""#),
+    ];
+    fs::write(dir.join("db.json"), format!("[{}]", entries.join(","))).unwrap();
+    let row = |object: &str, reason: &str| {
+        format!(
+            r#"{{"file":"{at}/{word}.cpp","object":"{at}/{object}","inst_runs":1,"inst_undeclared":0,"other_runs":1,"other_undeclared":0,"reason":"{reason}"}}"#
+        )
+    };
+    let rows =
+        [row(&format!("{word}.o"), "any_case"), row("broken.o", "any_case"), row("x.o", word)];
+    fs::write(dir.join("starts.jsonl"), rows.join("\n") + "\n").unwrap();
+    fs::write(dir.join("bad.json"), word).unwrap();
+    // It says on the standard error what it read, and fails.
+    let loud = format!("python3 -I -c 'import sys; sys.exit(\"{word}\" + sys.argv[2])'");
+    let missing = format!("/{word}/{word}-nm");
+    let quote = format!("'{word}");
+    let (db, bad, census) = ("Zyzzyva/db.json", "Zyzzyva/bad.json", "Zyzzyva");
+    let both = ["--objects-from", db, "--census", census];
+    for (nm, args, code, message) in [
+        (NM, &both[..], 0, ""),
+        (&loud, &both, 0, ""),
+        (&missing, &both, 2, "the nm program cannot be run (FileNotFoundError)"),
+        // An error that the script does not expect: only its type and a line.
+        (&quote, &both, 2, "ValueError in line "),
+        (NM, &["--objects-from", bad], 2, "the database cannot be read (JSONDecodeError)"),
+        (NM, &["--objects-from", census], 2, "the database cannot be read (IsADirectoryError)"),
+        (NM, &["--census", "Zyzzyva/none"], 2, "the directory of --census has no `starts.jsonl`"),
+        (NM, &["--Zyzzyva"], 2, "the arguments are not understood, see --help"),
+        (
+            NM,
+            &["--objects-from", db, "-j", word],
+            2,
+            "the arguments are not understood, see --help",
+        ),
+    ] {
+        let mut cmd = proc::tool("python3");
+        cmd.args(["-I", "-B"]).arg(script()).args(args);
+        let out = cmd.env("NM", nm).current_dir(build.dir.join("")).output().unwrap();
+        let [stdout, stderr] = [out.stdout, out.stderr].map(|t| String::from_utf8(t).unwrap());
+        assert_eq!(out.status.code(), Some(code), "{nm} {args:?}\n{stdout}{stderr}");
+        assert!(!stdout.contains(word) && !stderr.contains(word), "{args:?}\n{stdout}{stderr}");
+        assert!(stderr.contains(message), "{args:?}\n{stderr}");
+        if code == 0 {
+            assert!(stdout.contains("        3  not understood\n"), "{stdout}");
+        }
+        if (nm, code) == (NM, 0) {
+            for line in ["1  not readable: nm reports", "1  low:", "1  lines of", "1  both read\n"]
+            {
+                assert!(stdout.contains(&format!("        {line}")), "{line}\n{stdout}");
+            }
+        }
+    }
 }
 
 #[test]
