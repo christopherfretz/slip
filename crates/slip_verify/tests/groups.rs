@@ -87,9 +87,14 @@ fn class_for(rng: &mut Rng) -> GroupClass {
 
 /// The mark "emitted unreferenced" (WP-155) of a new unit: on every third
 /// derived key, from the key alone, so that the generator draws what it
-/// drew before the mark.
+/// drew before the mark. Every fifth `tu` key is a friend an instantiation
+/// defines (WP-631).
 fn marked(class: GroupClass, k: u64) -> u64 {
-    if class == GroupClass::Derived && k.is_multiple_of(3) { Unit::EMITTED } else { 0 }
+    match class {
+        GroupClass::Derived if k.is_multiple_of(3) => Unit::EMITTED,
+        GroupClass::Tu if k.is_multiple_of(5) => Unit::INDETERMINATE | Unit::INJECTED_FRIEND,
+        _ => 0,
+    }
 }
 
 fn base(rng: &mut Rng) -> Image {
@@ -129,7 +134,7 @@ struct Coverage {
     straddling: u64,
     /// A group with an indeterminate unit and the same sum in both images.
     indeterminate_unchanged: u64,
-    findings: [u64; 8],
+    findings: [u64; FindingKind::COUNT],
     used: u64,
     only_pre: u64,
     only_post: u64,
@@ -201,6 +206,8 @@ fn edit(rng: &mut Rng, img: &mut Image, next_key: &mut u64, cov: &mut Coverage) 
                 GroupClass::Derived | GroupClass::Tu => GroupClass::Declared,
             };
             img[at].0 = class;
+            // Only a unit of the `tu` group is an injected friend's.
+            img[at].2.flags &= !Unit::INJECTED_FRIEND;
             img[at].1 = file_for(rng, class);
         }
     }
@@ -273,6 +280,7 @@ fn kind_index(kind: FindingKind) -> usize {
         FindingKind::DerivedIndeterminate => 5,
         FindingKind::DerivedOnlyPre => 6,
         FindingKind::DerivedOnlyPost => 7,
+        FindingKind::SideEffectUnplaced => 8,
     }
 }
 

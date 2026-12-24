@@ -67,6 +67,11 @@ const NAMES_CHANGED: &str = "names_changed";
 /// `m4-trusted-base-gaps.md` §4.3; WP-188).
 const STRINGS_CHANGED: &str = "strings_changed";
 
+/// Accepted changes to stringized literals in dependent calls.
+pub const DEFERRED_STRINGS: &str = "verify.relaxed.deferred_strings";
+/// Of those, the sites with no concrete instantiation in this command.
+pub const UNWITNESSED_STRINGS: &str = "verify.relaxed.unwitnessed_strings";
+
 /// How many `rebuilt file` lines the text shows (WP-118 R7.3).
 const REBUILT_FILE_MAX: usize = 100;
 
@@ -160,7 +165,7 @@ impl State {
 }
 
 /// The counters of §7.2 by kind, in the order of `FindingKind`'s numbers.
-const BY_KIND: [(FindingKind, &str); 8] = [
+const BY_KIND: [(FindingKind, &str); FindingKind::COUNT] = [
     (FindingKind::Changed, "verify.findings.changed"),
     (FindingKind::Removed, "verify.findings.removed"),
     (FindingKind::Added, "verify.findings.added"),
@@ -169,6 +174,7 @@ const BY_KIND: [(FindingKind, &str); 8] = [
     (FindingKind::DerivedIndeterminate, "verify.findings.derived_indeterminate"),
     (FindingKind::DerivedOnlyPre, "verify.findings.derived_only_pre"),
     (FindingKind::DerivedOnlyPost, "verify.findings.derived_only_post"),
+    (FindingKind::SideEffectUnplaced, "verify.findings.side_effect_unplaced"),
 ];
 
 /// The number of a finding kind in the format, as an index of [`BY_KIND`].
@@ -182,6 +188,7 @@ fn kind_index(kind: FindingKind) -> usize {
         FindingKind::DerivedIndeterminate => 5,
         FindingKind::DerivedOnlyPre => 6,
         FindingKind::DerivedOnlyPost => 7,
+        FindingKind::SideEffectUnplaced => 8,
     }
 }
 
@@ -196,13 +203,8 @@ pub(crate) fn kind_name(kind: FindingKind) -> &'static str {
         FindingKind::DerivedIndeterminate => "derived_indeterminate",
         FindingKind::DerivedOnlyPre => "derived_only_pre",
         FindingKind::DerivedOnlyPost => "derived_only_post",
+        FindingKind::SideEffectUnplaced => "side_effect_unplaced",
     }
-}
-
-/// An `indeterminate` or `derived_indeterminate` finding: one that has a
-/// cause (§4 step 5 "Causes", WP-279).
-fn is_indeterminate(kind: FindingKind) -> bool {
-    matches!(kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate)
 }
 
 /// The cause of each listed finding of `verdict`, from `shard`'s `causes`
@@ -285,12 +287,12 @@ fn counter(shard: &Shard, name: &str) -> Option<u64> {
 }
 
 /// The counts of the verdict's findings by kind (§7.2), checked against the
-/// verdict: `Err` (the reason, WP-114) if one of the eight is missing, if
+/// verdict: `Err` (the reason, WP-114) if one of the nine is missing, if
 /// they do not add up to `total`, if `verify.findings` is missing or is
 /// not `total` (the job writes it with every verdict, §7.2), or if the
 /// verdict lists more findings of a kind than its counter says.
-fn counts_by_kind(shard: &Shard, verdict: &Verdict) -> Result<[u64; 8], String> {
-    let mut counts = [0u64; 8];
+fn counts_by_kind(shard: &Shard, verdict: &Verdict) -> Result<[u64; FindingKind::COUNT], String> {
+    let mut counts = [0u64; FindingKind::COUNT];
     for (i, (_, name)) in BY_KIND.iter().enumerate() {
         counts[i] =
             counter(shard, name).ok_or_else(|| format!("the shard has no counter {name}"))?;
@@ -312,11 +314,11 @@ fn counts_by_kind(shard: &Shard, verdict: &Verdict) -> Result<[u64; 8], String> 
             verdict.total
         ));
     }
-    let mut listed = [0u64; 8];
+    let mut listed = [0u64; FindingKind::COUNT];
     for f in &verdict.findings {
         listed[kind_index(f.kind)] += 1;
     }
-    if let Some(i) = (0..8).find(|&i| listed[i] > counts[i]) {
+    if let Some(i) = (0..FindingKind::COUNT).find(|&i| listed[i] > counts[i]) {
         return Err(format!(
             "the shard's verdict lists {} findings of kind {}, its counter {}",
             listed[i],
@@ -355,6 +357,9 @@ fn rowless(shard: &Shard, rule: u64) -> u64 {
 /// or is emitted without a call starts or stops. No derived unit is left
 /// out: an operand or a substitution names what an answer was made of.
 ///
+/// A `side_effect_unplaced` finding (WP-631) is definite too: nothing in the
+/// image places its effect on the program. No tier waives it.
+///
 /// An indeterminate finding says that something was not recorded, which is
 /// evidence and no rejection: the image is published, and the summary names
 /// the reader as not verified. It is definite only where the part that was
@@ -374,7 +379,7 @@ struct Definite<'a> {
 }
 
 impl<'a> Definite<'a> {
-    fn of(shard: Option<&Shard>, verdict: &'a Verdict, counts: &[u64; 8]) -> Self {
+    fn of(shard: Option<&Shard>, verdict: &'a Verdict, counts: &[u64; FindingKind::COUNT]) -> Self {
         let mut definite = Self {
             count: 0,
             findings: &verdict.findings,
@@ -393,19 +398,23 @@ impl<'a> Definite<'a> {
         definite
     }
 
-    /// The listed ones.
+    /// The listed ones. The verdict does not say which of its indeterminate
+    /// findings are the counted ones. So one that has the same digest in both
+    /// images is left out, and any other is listed: also one with a digest in
+    /// one image only, which is a definition that stands there alone or a unit
+    /// that the other image records completely. That can list a unit too many,
+    /// and rejects nothing, for `count` decides that.
     fn listed(&self) -> impl Iterator<Item = &'a Finding> + '_ {
-        let differs = |f: &&Finding| {
-            self.recorded > 0
-                && is_indeterminate(f.kind)
-                && f.pre.zip(f.post).is_some_and(|(pre, post)| pre != post)
-        };
+        let differs = |f: &&Finding| self.recorded > 0 && f.kind.has_cause() && f.pre != f.post;
         self.findings.iter().filter(move |f| self.holds(f.kind) || differs(f))
     }
 
     fn holds(&self, kind: FindingKind) -> bool {
         match kind {
-            FindingKind::Changed | FindingKind::Removed | FindingKind::Added => true,
+            FindingKind::Changed
+            | FindingKind::Removed
+            | FindingKind::Added
+            | FindingKind::SideEffectUnplaced => true,
             FindingKind::DerivedChanged
             | FindingKind::DerivedOnlyPre
             | FindingKind::DerivedOnlyPost => !self.waived,
@@ -423,7 +432,7 @@ impl<'a> Definite<'a> {
 /// let a surplus of one source hide a finding that no rule covers. Only
 /// the uncapped counters cover findings beyond the verdict's limit.
 fn waiver_counts_agree(
-    counts: &[u64; 8],
+    counts: &[u64; FindingKind::COUNT],
     defaults: u64,
     sites: u64,
     pairs: u64,
@@ -437,6 +446,7 @@ fn waiver_counts_agree(
         && n(FindingKind::Changed).checked_add(n(FindingKind::DerivedChanged)) == Some(sites)
         && n(FindingKind::DerivedOnlyPre) == 0
         && n(FindingKind::DerivedOnlyPost) == 0
+        && n(FindingKind::SideEffectUnplaced) == 0
         && derived.checked_add(defaults).and_then(|n| waived_total(n, sites, pairs)) == Some(total)
 }
 
@@ -450,7 +460,11 @@ fn waived_total(indeterminate: u64, sites: u64, pairs: u64) -> Option<u64> {
 /// count. Without the section there is no waived count, though Rule S may
 /// still have accepted sites. The decoder checks section 49 against the
 /// mismatch verdict and its total.
-fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Result<(), String> {
+fn by_outcome_agrees(
+    shard: &Shard,
+    verdict: &Verdict,
+    counts: &[u64; FindingKind::COUNT],
+) -> Result<(), String> {
     let waived = counter(shard, "verify.outcome.waived");
     let Some(b) = &shard.by_outcome else {
         return match waived {
@@ -531,7 +545,7 @@ struct Judged<'s> {
     state: State,
     /// For `Verified`, `Mismatch` and `Unverifiable`: the verdict and its
     /// counts by kind.
-    verdict: Option<(&'s Verdict, [u64; 8])>,
+    verdict: Option<(&'s Verdict, [u64; FindingKind::COUNT])>,
     /// For a `Failed` shard the table refused (not one of status `failed`,
     /// whose own message stands): why (§7.1, WP-114).
     reason: Option<String>,
@@ -844,6 +858,13 @@ struct StringGroup {
     count: u64,
 }
 
+#[derive(Clone, Debug)]
+struct DeferredStrings {
+    main: Vec<u8>,
+    count: u64,
+    unwitnessed: u64,
+}
+
 /// An entry of `not_verified` (§7.1).
 #[derive(Clone, Debug)]
 struct NotVerified {
@@ -858,7 +879,7 @@ struct NotVerified {
     definite: u64,
     /// Its indeterminate findings whose recorded part differs.
     recorded: u64,
-    /// With D-1 verdicts, the listed indeterminate findings by cause.
+    /// With D-1 verdicts, the listed findings that have a cause, by cause.
     causes: BTreeMap<String, u64>,
     /// Of `definite`, the differences on a nomination: a key whose every
     /// unit is a using-directive or a namespace alias (counter
@@ -881,7 +902,7 @@ struct NotVerified {
     independent: Option<(State, String)>,
     /// A `mismatch`'s findings by kind, in the order of [`BY_KIND`]
     /// (`spec/verify.md` §7.4, WP-284).
-    kinds: [u64; 8],
+    kinds: [u64; FindingKind::COUNT],
     /// A `mismatch`'s strict findings from notes (`--strict-names`,
     /// `--strict-strings`).
     notes: u64,
@@ -1276,8 +1297,9 @@ struct PatternsFold {
     /// is per changed site and over the run (`m4-trusted-base-gaps.md` §3.3).
     by_site: BTreeMap<(Digest, u64), PatternSite>,
     participants: BTreeMap<u64, (Digest, Vec<u8>)>,
-    /// Some folded changed set site has `CHANGED_OWNED`: the closed world
-    /// backs it (`spec/verify.md` §1.1, §7.4; WP-284).
+    /// Some folded changed site, a set site or a deferred string site, has
+    /// `CHANGED_OWNED`: the closed world backs it (`spec/verify.md` §1.1,
+    /// §7.4; WP-284).
     any_owned: bool,
 }
 
@@ -1291,7 +1313,8 @@ pub struct PatternsReport {
     pub observers: u64,
     /// Total accepted pattern-pair records across folded observers.
     pub pairs: u64,
-    /// Total changed set sites across those records.
+    /// Total changed sites across those records: set sites, and string sites
+    /// that a pattern defers to its instantiations (WP-526).
     pub sites: u64,
     /// Per-key `pattern_accepted` notes for every distinct accepted pattern key
     /// with an exposed changed site (`CHANGED_EXPOSED`; WP-189 FR2 N-d: not for a
@@ -1299,7 +1322,7 @@ pub struct PatternsReport {
     /// since WP-189's interims were retired at Kiln pin `fba458ceb`),
     /// strictly ascending by `(file, name, key)` (WP-189 SF4).
     pub notes: Vec<AcceptedPatternNote>,
-    /// Changed set sites with `rows == 0` in every observer that accepted that
+    /// Changed sites with `rows == 0` in every observer that accepted that
     /// `(pattern, index)` (`pattern_unwitnessed` residue), strictly ascending
     /// by `(key, index, file, name)`.
     pub unwitnessed: Vec<UnwitnessedPattern>,
@@ -1417,6 +1440,8 @@ pub struct Report {
     /// With D-1 verdicts: the keys of each `mismatch` observer's listed
     /// definite findings ([`Definite`]), by observer (WP-264).
     migration_findings: BTreeMap<Digest, BTreeSet<Digest>>,
+    /// With them, too: its listed `side_effect_unplaced` findings (WP-631).
+    migration_unplaced: BTreeMap<Digest, BTreeSet<migration::Unplaced>>,
     /// Exact definite findings for the ladder judge only. The ordinary
     /// migration gate needs just their keys.
     ladder_findings: Option<BTreeMap<Digest, Vec<Finding>>>,
@@ -1471,6 +1496,9 @@ pub struct Report {
     /// The notes `strings_changed` of the `verified` and `mismatch` shards
     /// (`Accepted` entries with `strings > 0`), by key.
     strings: BTreeMap<Digest, StringGroup>,
+    /// Per-command proof counts. A specialization seen in one command
+    /// cannot witness another command's pattern.
+    deferred_strings: BTreeMap<u64, DeferredStrings>,
     /// Without a namespace rule, the `verified` and `mismatch` observers in
     /// which step 2r accepted a changed string literal, by plan position:
     /// how many (the sum of `Accepted.strings`). Each is accepted by outcome
@@ -1623,6 +1651,7 @@ impl Report {
             observers: BTreeSet::new(),
             migration_observers: None,
             migration_findings: BTreeMap::new(),
+            migration_unplaced: BTreeMap::new(),
             ladder_findings: None,
             states: [0; 7],
             compared: 0,
@@ -1645,6 +1674,7 @@ impl Report {
             pattern_residue: OnceCell::new(),
             names: BTreeMap::new(),
             strings: BTreeMap::new(),
+            deferred_strings: BTreeMap::new(),
             strings_by_outcome: BTreeMap::new(),
             entities_by_outcome: BTreeMap::new(),
             sites_by_outcome: BTreeMap::new(),
@@ -2017,7 +2047,7 @@ impl Report {
                 classes: Vec::new(),
                 overlay_read: None,
                 independent: None,
-                kinds: [0; 8],
+                kinds: [0; FindingKind::COUNT],
                 notes: 0,
                 tier_refused: None,
             },
@@ -2072,7 +2102,7 @@ impl Report {
         }
     }
 
-    /// Unwitnessed changed set sites across the run (`pattern_unwitnessed`
+    /// Unwitnessed changed sites across the run (`pattern_unwitnessed`
     /// residue, `m4-trusted-base-gaps.md` §3.3; WP-189), strictly ascending by
     /// `(key, index, file, name)`.
     pub fn unwitnessed_patterns(&self) -> Vec<UnwitnessedPattern> {
@@ -2099,7 +2129,7 @@ impl Report {
         out
     }
 
-    /// Whether any accepted changed set site has no witnessing observer
+    /// Whether any accepted changed site has no witnessing observer
     /// (`rows == 0` in every observer that accepted that `(pattern, index)`).
     pub fn has_unwitnessed_patterns(&self) -> bool {
         self.patterns.by_site.values().any(|s| !s.witnessed)
@@ -2395,6 +2425,17 @@ impl Report {
             if let Some(relaxed) = &s.relaxed {
                 self.check_relaxed(s, relaxed)?;
             }
+            // The counts and the sites say the same, so a note of a pattern
+            // without an instantiation never lacks its residue (§9.3).
+            let sites = s.relaxed.iter().flatten().flat_map(|a| &a.changed);
+            let (deferred, unwitnessed) = sites
+                .filter(|c| c.is_string())
+                .fold((0u64, 0u64), |(n, u), c| (n + 1, u + u64::from(c.rows == 0)));
+            if counter(s, DEFERRED_STRINGS).unwrap_or(0) != deferred
+                || counter(s, UNWITNESSED_STRINGS).unwrap_or(0) != unwitnessed
+            {
+                return Err("deferred string counts differ from the recorded sites".to_owned());
+            }
         }
         Ok(())
     }
@@ -2409,7 +2450,7 @@ impl Report {
                  strings is 0"
                 .to_owned());
         }
-        let any_changed = relaxed.iter().any(|a| !a.changed.is_empty());
+        let any_changed = relaxed.iter().any(|a| a.changed.iter().any(|c| !c.is_string()));
         let any_strings = relaxed.iter().any(|a| a.strings > 0);
         // G-str needs no namespace rule (WP-285); G-pat's changed set sites
         // do, and a used one.
@@ -2689,7 +2730,7 @@ impl Report {
         let (mut definite, mut recorded) = (0, 0);
         let mut by_cause = BTreeMap::<String, u64>::new();
         let (mut nominations, mut nominations_clear) = (0, 0);
-        let (mut kinds, mut tier_refused) = ([0; 8], None);
+        let (mut kinds, mut tier_refused) = ([0; FindingKind::COUNT], None);
         let (mut consequence, mut consequence_only) = (0, false);
         let mut not_waived = Vec::new();
         let mut classes = Vec::new();
@@ -2747,7 +2788,7 @@ impl Report {
                     row.keys = row.keys.saturating_add(c.keys);
                 }
                 for (f, cause) in verdict.findings.iter().zip(causes) {
-                    if is_indeterminate(f.kind) {
+                    if f.kind.has_cause() {
                         if self.migration_observers.is_some() {
                             let name = cause.unwrap_or(migration::NO_CAUSE).to_owned();
                             *by_cause.entry(name).or_default() += 1;
@@ -2777,6 +2818,16 @@ impl Report {
                         .entry(*observer)
                         .or_default()
                         .extend(definite.listed().filter_map(|f| f.key));
+                    for (f, cause) in verdict.findings.iter().zip(finding_causes(ours, verdict)) {
+                        if f.kind == FindingKind::SideEffectUnplaced {
+                            self.migration_unplaced.entry(*observer).or_default().insert(
+                                migration::Unplaced {
+                                    name: f.name.clone(),
+                                    cause: cause.unwrap_or_default().to_owned(),
+                                },
+                            );
+                        }
+                    }
                     if let Some(by_reader) = &mut self.ladder_findings {
                         by_reader.entry(*observer).or_default().extend(definite.listed().cloned());
                     }
@@ -2889,7 +2940,7 @@ impl Report {
                 classes: Vec::new(),
                 overlay_read,
                 independent: None,
-                kinds: [0; 8],
+                kinds: [0; FindingKind::COUNT],
                 notes: 0,
                 tier_refused: None,
             },
@@ -3360,6 +3411,11 @@ impl Report {
         for n in notes {
             self.note(index, main, n);
         }
+        if let Some(count) = counter(s, DEFERRED_STRINGS).filter(|&n| n > 0) {
+            let unwitnessed = counter(s, UNWITNESSED_STRINGS).unwrap_or(0);
+            self.deferred_strings
+                .insert(index, DeferredStrings { main: main.to_vec(), count, unwitnessed });
+        }
         let mut string_count = 0u64;
         for a in s.relaxed.as_deref().unwrap_or_default().iter().filter(|a| a.strings > 0) {
             self.string_note(index, main, a);
@@ -3791,7 +3847,7 @@ impl Report {
                     ("post", opt_digest(f.post.as_ref())),
                     ("where", f.location.as_ref().map_or(Value::Null, where_json)),
                 ];
-                if is_indeterminate(f.kind) {
+                if f.kind.has_cause() {
                     members.push(("cause", g.cause.clone().map_or(Value::Null, Value::Str)));
                 }
                 if let Some(field) = &g.field {
@@ -4034,7 +4090,7 @@ impl Report {
     /// groups descending then cause.
     fn cause_table(&self) -> Vec<CauseLine<'_>> {
         let mut by: BTreeMap<Option<&str>, (u64, u64)> = BTreeMap::new();
-        for g in self.groups.values().filter(|g| is_indeterminate(g.shown.kind)) {
+        for g in self.groups.values().filter(|g| g.shown.kind.has_cause()) {
             let row = by.entry(g.cause.as_deref()).or_default();
             row.0 += 1;
             if g.shown.pre.is_some() && g.shown.pre == g.shown.post {
@@ -4441,11 +4497,27 @@ impl Report {
                 ])
             })
             .collect();
-        obj(vec![
+        let mut report = vec![
             ("changed", uv(self.strings.len() as u64)),
             ("markers", uv(self.string_markers())),
             ("listed", Value::Array(listed)),
-        ])
+        ];
+        if !self.deferred_strings.is_empty() {
+            let commands = self
+                .deferred_strings
+                .iter()
+                .map(|(&index, row)| {
+                    obj(vec![
+                        ("index", uv(index)),
+                        ("main", bytes(&row.main)),
+                        ("count", uv(row.count)),
+                        ("unwitnessed", uv(row.unwitnessed)),
+                    ])
+                })
+                .collect();
+            report.push(("deferred", Value::Array(commands)));
+        }
+        obj(report)
     }
 
     /// §9.4 `agreement`.
@@ -5063,6 +5135,22 @@ impl Report {
     /// WP-188), when the run has a string note: one per key, at most
     /// [`TEXT_MAX`], then how many more.
     fn strings_text(&self, out: &mut String) {
+        for (index, row) in &self.deferred_strings {
+            let _ = writeln!(
+                out,
+                "note: observer deferred to instantiations {} (command {index}, {})",
+                path(&row.main),
+                row.count
+            );
+            if row.unwitnessed > 0 {
+                let _ = writeln!(
+                    out,
+                    "note: accepted with no instantiation observed {} (command {index}, {})",
+                    path(&row.main),
+                    row.unwitnessed
+                );
+            }
+        }
         let strings = self.sorted_strings();
         for (_, g) in strings.iter().take(TEXT_MAX) {
             let _ = writeln!(
@@ -6198,10 +6286,10 @@ mod tests {
         assert_eq!(waived_total(0, 0, u64::MAX / 2 + 1), None);
     }
 
-    // Counts by kind already rejects an impossible sum over all eight
+    // Counts by kind already rejects an impossible sum over all
     // kinds. Exercise each independent tier check directly as well.
-    fn waiver_counts(defaults: u64, sites: u64, derived: u64) -> [u64; 8] {
-        [0, 0, 0, defaults, sites, derived, 0, 0]
+    fn waiver_counts(defaults: u64, sites: u64, derived: u64) -> [u64; FindingKind::COUNT] {
+        [0, 0, 0, defaults, sites, derived, 0, 0, 0]
     }
 
     #[test]
@@ -6265,7 +6353,7 @@ mod tests {
     /// Each kind has its own check. None relies on another to notice.
     #[test]
     fn wp492_each_kind_of_finding_is_exact_on_its_own() {
-        let counts = [1, 5, 5, 2, 3, 4, 0, 0];
+        let counts = [1, 5, 5, 2, 3, 4, 0, 0, 0];
         assert!(waiver_counts_agree(&counts, 2, 4, 5, 20));
         for index in 0..counts.len() {
             let mut wrong = counts;
@@ -6312,8 +6400,37 @@ mod tests {
             for waived in [false, true] {
                 let row = Definite { count: 0, findings: &findings, recorded: 0, waived };
                 let keys: Vec<_> = row.listed().filter_map(|f| f.key).collect();
-                let named = !(is_indeterminate(kind) || derived && waived);
+                let undecided =
+                    matches!(kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate);
+                let named = !(undecided || derived && waived);
                 assert_eq!(keys, if named { vec![digest(1)] } else { vec![] }, "{kind:?}");
+            }
+        }
+    }
+
+    /// WP-609: where the verdict counts a recorded part that differs, the
+    /// indeterminate findings that can be the counted one are listed.
+    #[test]
+    fn a_recorded_part_that_differs_lists_its_unit() {
+        let digest = |b: u8| Digest([b; 32]);
+        for kind in [FindingKind::Indeterminate, FindingKind::DerivedIndeterminate] {
+            let of = |key, pre: Option<u8>, post: Option<u8>| Finding {
+                pre: pre.map(digest),
+                post: post.map(digest),
+                ..finding(kind, Some(digest(key)))
+            };
+            let findings = [
+                of(1, Some(8), Some(9)),
+                of(2, Some(8), Some(8)),
+                of(3, Some(8), None),
+                of(4, None, Some(8)),
+            ];
+            for (recorded, expected) in [(0, &[][..]), (1, &[1, 3, 4])] {
+                let row =
+                    Definite { count: recorded, findings: &findings, recorded, waived: false };
+                let keys: Vec<_> = row.listed().filter_map(|f| f.key).collect();
+                let expected: Vec<_> = expected.iter().copied().map(digest).collect();
+                assert_eq!(keys, expected, "{kind:?} {recorded}");
             }
         }
     }

@@ -113,6 +113,9 @@ pub(crate) struct UnitState {
     /// (`tokens.rs`), moved to the walk's record when the unit's stream is
     /// hashed ([`Walk::respell_unit`]).
     pub respelled: Vec<slip_kiln::kiln::ast::ExprId>,
+    /// The declarations that only make names visible its own stream holds
+    /// (`nominee.rs`).
+    pub nominees: Vec<DeclId>,
 }
 
 /// The state of the expression walk in a unit (`expr.rs`): put aside with
@@ -271,6 +274,7 @@ impl UnitState {
             s6_generic_lambda_body,
             s6_unevaluated,
             respelled,
+            nominees,
         } = self;
         respelled.clear();
         if locals.capacity() > 256 {
@@ -317,6 +321,7 @@ impl UnitState {
         local.clear_for_pool();
         *has_templated_stream = false;
         operands.clear_for_pool();
+        nominees.clear();
         *relax = None;
         // WP-189's G-pat state (S6 exclusions).
         *s6_lambda_requires = 0;
@@ -650,12 +655,19 @@ pub(crate) struct Walk<'a> {
     /// The operand unit of the entity's unit `units::write` wrote last,
     /// taken by `run_kept`.
     pub pending_operands: Option<(Hashed, crate::stream::Causes)>,
+    /// The declarations whose nominee units (`nominee.rs`) belong beside
+    /// that unit, taken by `run_kept`.
+    pub pending_nominees: Vec<DeclId>,
+    /// `nominee::Named`, made on first need.
+    pub block_names: Option<Arc<crate::nominee::Named>>,
     /// The operand units of the parts written since they were last taken
     /// (`demand::write_part`), taken by the arms' callers.
     pub part_operands: Vec<Written>,
     /// The operand unit of each content-keyed entity's stream
     /// (`Walk::content_hash`), read when its unit is written.
     pub content_operands: FastMap<DeclId, Option<(Hashed, crate::stream::Causes)>>,
+    /// `UnitState::nominees` of those that have any, kept with them.
+    pub content_nominees: FastMap<DeclId, Vec<DeclId>>,
     /// The ledger of written names (`operands::ledger`, WP-156 fix round
     /// 3), built once.
     pub ledger: Option<crate::operands::ledger::Ledger>,
@@ -967,6 +979,8 @@ pub(crate) struct ProbeMemos {
     content_emits: FastMap<DeclId, Vec<DeclId>>,
     content_causes: FastMap<DeclId, (Digest, crate::stream::Causes)>,
     content_relaxed: FastMap<DeclId, crate::relax::UnitRelaxOut>,
+    /// `Walk::content_nominees`, with `content`.
+    content_nominees: FastMap<DeclId, Vec<DeclId>>,
     /// `Walk::content_operands`, with `content` (WP-156 fix round 7).
     content_operands: FastMap<DeclId, Option<(Hashed, crate::stream::Causes)>>,
     const_memo: FastMap<u32, (Hashed, u32)>,
@@ -1077,8 +1091,11 @@ impl<'a> Walk<'a> {
             subst_counts: crate::subst::Counts::default(),
             in_root: false,
             pending_operands: None,
+            pending_nominees: Vec::new(),
+            block_names: None,
             part_operands: Vec::new(),
             content_operands: FastMap::default(),
+            content_nominees: FastMap::default(),
             ledger: None,
             order_names: None,
             op_clean_types: Vec::new(),
@@ -1272,6 +1289,7 @@ impl<'a> Walk<'a> {
         std::mem::swap(&mut self.content_causes, &mut self.probe_memos.content_causes);
         std::mem::swap(&mut self.content_relaxed, &mut self.probe_memos.content_relaxed);
         std::mem::swap(&mut self.content_operands, &mut self.probe_memos.content_operands);
+        std::mem::swap(&mut self.content_nominees, &mut self.probe_memos.content_nominees);
         std::mem::swap(&mut self.const_memo, &mut self.probe_memos.const_memo);
         std::mem::swap(&mut self.const_memo_by_value, &mut self.probe_memos.const_memo_by_value);
         std::mem::swap(&mut self.const_abort_memo, &mut self.probe_memos.const_abort_memo);
@@ -2110,6 +2128,7 @@ fn run_decided<R>(
     let mut order = crate::units::order_unit(&mut w);
     // Its operand unit: the ledger's (L0, `operands::order`).
     let order_operands = crate::operands::order(&mut w, &order);
+    let injected = crate::injected::units(&mut w, &written);
     // Free the ledger, operand type-scan cache, and presence masks once
     // `<order>`'s operand unit is finished, unless a caller (`trace.rs`)
     // keeps `w` for replay (WP-210).
@@ -2143,6 +2162,7 @@ fn run_decided<R>(
     }
     written.push(order);
     written.extend(order_operands);
+    written.extend(injected);
     if !w.rules.is_empty() {
         w.init_inclusions();
     }
@@ -2371,6 +2391,10 @@ fn write_queue(w: &mut Walk<'_>, written: &mut Vec<Written>, fed: &mut Vec<(usiz
             // Its operand unit (`operands.rs`, WP-156), written with its
             // stream.
             let operands = w.pending_operands.take();
+            // The units of what its block-scope declarations name
+            // (`nominee.rs`).
+            let nominees = std::mem::take(&mut w.pending_nominees);
+            let mut nominees = crate::nominee::units(w, &u, &nominees);
             // Its resolved units (`demand.rs`), after it.
             let mut resolved = Vec::new();
             crate::demand::resolved_units(w, e, &u, &mut resolved);
@@ -2383,6 +2407,7 @@ fn write_queue(w: &mut Walk<'_>, written: &mut Vec<Written>, fed: &mut Vec<(usiz
             let operands = operands.map(|h| crate::operands::unit(w, e, &u, h));
             written.push(u);
             written.extend(operands);
+            written.append(&mut nominees);
             written.append(&mut resolved);
         } else {
             w.hold_end(false);

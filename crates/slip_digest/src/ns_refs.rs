@@ -561,8 +561,8 @@ impl Walk<'_> {
         }
     }
 
-    /// R2: namespace `target` named whole by `d` (a using-directive at
-    /// namespace scope, or a namespace alias) (`spec/digest.md` §3.4).
+    /// R2: namespace `target` named whole by `d` (a using-directive or a
+    /// namespace alias) (`spec/digest.md` §3.4).
     pub(crate) fn write_ns_whole(&mut self, s: &mut Stream, d: DeclId, target: DeclId) {
         if self.probe > 0 || !self.ns_rules() || crate::local::numbering_mode(self) {
             self.write_ref(s, target);
@@ -578,7 +578,7 @@ impl Walk<'_> {
         }
         let ns = self.entity(self.ast.resolve_alias(target));
         // At namespace scope only: a directive or an alias at block scope
-        // is written as before (row B1).
+        // is a plain reference (digest §3.4; WP-602).
         if self.directive_scope(d).is_none() {
             self.write_ref(s, ns);
             return;

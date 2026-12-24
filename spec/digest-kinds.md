@@ -426,10 +426,26 @@ says so in its note.
   holds, §4.4 "Spellings", rule 4). It has no
   unit of its own, and what lookup found in its aliased type is the
   function's meaning even when nothing uses the alias;
-- a using-declaration, a using-directive and an empty declaration write
-  nothing: their effect is in the references resolved through them;
-- a `using enum` writes the enumeration it names, as a `ref`, then what
-  its qualifier holds as written (§4.4 "Spellings", rule 11);
+- a declaration that only makes names visible writes `tag DK` of its kind,
+  then what it names. A using-directive and a namespace alias write the
+  `ref` of the namespace, through any alias, and a `using enum` that of its
+  enumeration, then what its qualifier holds as written (§4.4 "Spellings",
+  rule 11). A namespace is a plain `ref` here, not a reading (digest §3.4
+  *Named whole*). A using-declaration writes what its qualifier holds (§4.4
+  "Spellings", rule 11), then the tag, then, as `ref*sorted`, the entities it
+  brings in, each behind any other using-declaration; a `using_if_exists`
+  that found nothing brings in none. One whose qualifier is dependent brings
+  in nothing yet, and writes the qualifier (`Nns`) and the name instead. None
+  of them has a unit of its own in a block, so what such a declaration names
+  is the function's meaning even when nothing is found through it; where the
+  function's own digest does not decide, it has a nominee unit, but for the
+  closures §11.12 names. A member using-declaration of a local class that is
+  not dependent writes neither tag nor entities: its shadows are units
+  ([WP-602](landed/digest-kinds/WP-602.md)). Where the class stands in a
+  lambda they are not, and nothing compares what the declaration names
+  (`verify.md` §8). The ordinary order of statements holds the order of
+  directives;
+- an empty declaration writes nothing;
 - a block-scope declaration of a function or of a variable with linkage
   (`DeclMisc` `misc-local-extern`) is written as a `ref`: the entity is a
   unit of the namespace it belongs to. A function's `ref` is followed by a
@@ -487,6 +503,8 @@ no other row takes it. Which key kind each `DeclKind` has is in §5.2.
 | 33 | `unresolved_if_exists` | the placeholder of a `using_if_exists` declaration whose name does not exist |
 | 34 | `substitution` | a substitution unit (digest §2.5, WP-267): what a committed key of Kiln's substitution table bound, read from its root; its parent is the unit of the key's template (a `PartialMatch` key: the partial specialisation), or the root for a sentinel |
 | 35 | `operands` | the operand unit (digest §2.4, §11.11): the operands written in a unit's holders of a written type; its parent is that unit |
+| 36 | `nominee` | a nominee unit (§11.12): what a block-scope declaration that only makes names visible names; its parent is the unit that holds the declaration |
+| 37 | `injected_friend` | a friend that an instantiation defines (digest §2.1a); its parent is the friend's unit |
 
 ### 3.2 Name
 
@@ -509,6 +527,7 @@ no other row takes it. Which key kind each `DeclKind` has is in §5.2.
 | 15 | `parameter` | `uv`: the parameter's index (a default argument unit) |
 | 16 | `substitution` | `uv`: the key's kind `k` (1 `PartialMatch`; 2 `Satisfaction`; 3 `DefaultArg`; 4 `Alias`; 5 `Deduction`; 6 `NttpType`; 7 `BaseClause`; 8 `VarInit`; 9 `ConstexprBody`; 0 a sentinel, digest §2.5) |
 | 17 | `operands` | nothing (an operand unit, §11.11) |
+| 18 | `injected_friend` | nothing (a friend that an instantiation defines, digest §2.1a) |
 
 A class's constructors and destructor are named `constructor` and
 `destructor`, never by the class name: renaming the class changes their
@@ -8102,6 +8121,52 @@ list (§5.5) of a class made by instantiation holds the keys of its member
 templates that are derived units, sorted with the others: a name moved
 in a member template's partly substituted signature changes its key,
 and so the class.
+
+### 11.12 Nominee units
+
+A block-scope declaration that only makes names visible (§2.4) is written
+in the stream it stands in. That stream does not always decide: the finding
+of an indeterminate unit is `indeterminate` whatever else differs in it, and
+a closure in a type, a template argument or a `noexcept` is in no stream of
+its unit, or only in that of the operand unit. There the declaration has a
+**nominee unit** (WP-602). A unit that is not derived has one for
+
+- each such declaration it holds, if it is indeterminate;
+- each such declaration its stream did not meet, if it is determinate.
+
+A member using-declaration of a local class that writes nothing (§2.4) has
+none. A declaration that an instantiation made has none unless the stream of its
+unit met it: the unit of the pattern holds its text. A declaration in a
+`static_assert` at namespace scope has none from the namespace's unit: where
+the assertion's stream meets it, the assertion's unit holds it.
+
+A closure in a type at namespace scope, or in a base or a member's type of a
+local class, has none when its unit's stream does not meet it. The type can be
+an alias's, a variable's, the type of a function's parameter or its return
+type, in a class's or an enumeration's head, or the operand of a `sizeof` in an
+assertion. (`using P = decltype([] { ... });` has one, and `using P = void
+(*)(decltype([] { ... })*);` has none.) A change there has no finding on the
+declaration. The unit that holds the type, or its operand unit, is
+indeterminate for the right image as for the wrong one. The namespace's operand
+unit can be `derived_changed`, for which the publication gate rejects the reader
+(WP-609). Where it is not, this is a known wrong result (`verify.md` §8).
+
+Its key: `KeyKind` `nominee` (§3.1), `Name` `local(n)` (§3.2), parent the
+unit's key, no discriminator. `n` counts the unit's nominee units from 0, first
+those its stream met, in that order, then the others in the order of the
+front end's declarations. No rule maps the key. It is in the file group and of
+the class of its unit. Its stream is what §2.4 writes for the declaration
+after the using-declaration's qualifier, and without what a `using enum`'s
+qualifier holds as written, with the causes of that alone. So it is
+indeterminate only when the front end recorded nothing of what is named, or
+when the dependent qualifier it writes is itself indeterminate, as one with a
+lambda in an argument is. Two nominee units of one key are a collision
+(`digest.md` §3.4), which makes both indeterminate: two assertions of one
+namespace that differ at most inside their lambdas have one key, and so have
+their nominee units.
+
+A nominee unit can be in one image alone, when its unit is indeterminate in
+one image alone. It is then a `removed` or an `added` finding.
 
 ## 12. Unsupported
 

@@ -9,9 +9,10 @@
 //! operator stays. The comparison would then take the template of `fb`. Before
 //! WP-611 no unit said which function a defaulted comparison calls, and
 //! `slip verify` called each image verified.
+use super::built::{gcc, with_linker};
 use super::wp438_judge::{run_that_stops, run_with_standard};
 use super::wp463_ladders::{report, rows};
-use super::wp584_compilers::{code_at, gcc, published, with_linker};
+use super::wp584_compilers::{code_at, published};
 use super::*;
 
 /// `E` has no comparison of its own, and `fb` has one that is never right.
@@ -50,7 +51,10 @@ fn migrate(
     };
     let main = root.join("src/m.cpp");
     let mut codes = vec![code_at(standard, &root, oracle::oracle().link(), &main).unwrap()];
-    codes.extend(gcc().map(|gcc| code_at(standard, &root, with_linker(&gcc), &main).unwrap()));
+    codes.extend(
+        gcc("a defaulted comparison")
+            .map(|gcc| code_at(standard, &root, with_linker(&gcc), &main).unwrap()),
+    );
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     (summary, patch, codes)
 }
@@ -73,7 +77,7 @@ fn migrated(tag: &str, standard: &str, dep: &str, main: &str, policy: &str) -> V
     let programs = [root.join("src/m.cpp"), image];
     let clang = programs.iter().map(|main| code_at(standard, &root, oracle::oracle().link(), main));
     let mut codes: Vec<_> = clang.map(Option::unwrap).collect();
-    if let Some(gcc) = gcc() {
+    if let Some(gcc) = gcc("a defaulted comparison") {
         let gcc = programs.iter().map(|main| code_at(standard, &root, with_linker(&gcc), main));
         codes.extend(gcc.map(Option::unwrap));
     }

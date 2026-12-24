@@ -2704,6 +2704,10 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
   leading `::`. Targets containing `#`, `\r`, `\n`, or NUL, and malformed `@…`
   targets, are rejected by `Policy::validate` (and therefore by `BasisRoot`
   binary and JSON decoders).
+  A pass after the first (`--passes`) looks the key up in its own input. If an
+  earlier pass changed the key, the target names nothing there and the pass is
+  abandoned (`policy_names_nothing`): the policy holds, and what that pass and
+  the later ones would have moved stays. `stay <name>` is not affected.
 - Duplicate `(directive, target)` entries, unknown directives and missing
   targets are parse errors naming the 1-based line number.
 - Parsed entries are sorted canonically by `(kind, target)`, the kinds in
@@ -2978,6 +2982,13 @@ compares an entity by what it names, so a changed callee inside `sizeof`
 rejects although the size is the same. The tier is the reader's own (section
 49), also when another reader's failure voids it for the run.
 
+A `side_effect_unplaced` finding is definite too, never in the outcome tier and
+never cleared: Kiln's tables do not order the effect against what reads it
+(`verify.md` §4 step 1b, WP-631), so no mode publishes it. In the
+first pass a reader that reads no edited file does not have it (`verify.md`
+§5.5). In a later pass of `--passes` it keeps it, because the image before is
+itself an edited one, and that pass is not published.
+
 An `indeterminate` or `derived_indeterminate` finding also rejects when both
 images have the unit indeterminate and its *recorded part differs*
 (`verify.md` §4 step 3, WP-609): what was not recorded is the same constant in
@@ -3022,7 +3033,7 @@ published, which is each that reads a file of the final edit; the run's last
 lines name the same ones. In every other round the member is empty. A row has
 the reader (`observer`, `main`), the `reasons` it is not accepted by itself
 (`verify.md` §7.1), its `findings` by kind, listed or not, and the `causes` of
-its listed indeterminate findings with their number. A row of
+its listed findings that have one (`verify.md` §4 step 5) with their number. A row of
 `publication.rejected` has the same members. The gate also
 repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md),
 and pins a mover that a stale row names (the image splits that entity),
@@ -3096,7 +3107,9 @@ holders only grow, so the loop ends. When no repair is left, the run stops
 main file, `reasons`, `findings` and `causes`), `no_pre_image` (observer and
 main file), `nomination_only`, `unverified`, `published_not_verified` (the
 members of `rejected`), `pins_added`, `pins_withdrawn`,
-`frozen_added` and `holders_added` (WP-264). The judge's accepted image (WP-438) is read the same way
+`frozen_added` and `holders_added` (WP-264). If a rejected reader lists a
+`side_effect_unplaced` finding, `unplaced` has a row for each: observer, main
+file, `finding`, the `name` of what the effect is on and its `cause`. The judge's accepted image (WP-438) is read the same way
 before it is published. One with a rejected reader is repaired by the same
 steps, and its judged sites are deferred, not pinned, so the next judge pass
 offers them again over the repaired basis; when no repair is left, the
@@ -4581,9 +4594,11 @@ site, including the name's role where Kiln distinguishes it. The exact edit
 correspondence identifies the obligation's range in the resulting overlay.
 The joined site has one spelling. Start with the highest rung required by
 any reader and choose one candidate at that rung that meets the independent
-checks for every reader. If several distinct candidates remain, order their
-exact byte strings lexicographically. Try the first. Any retry advances to a
-later rung. When no common candidate is available, advance past that rung.
+checks for every reader. Candidates with the same bytes, and for an
+insertion the same bound token, are one candidate, also when two readers
+expect different entities of it. If several distinct candidates remain, order
+their exact byte strings lexicographically. Try the first. Any retry advances
+to a later rung. When no common candidate is available, advance past that rung.
 Order and identity are independent of worker completion. Existing overlap,
 group and claim-joining checks still apply to conflicts outside this choice.
 The full-path rungs use the path of the recorded view without a reader's

@@ -6,9 +6,15 @@
 use super::wp571_split::{LADDERS, migrate_at};
 use super::*;
 
+#[path = "definitions_without_a_row.rs"]
+mod definitions_without_a_row;
+
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const MODES: [(&str, &[&str]); 2] =
     [("ordinary", &[]), ("ladders", &["--site-ladders", "--judge-rounds", "20"])];
+const JUDGED: (&str, &[&str]) = ("judged", &["--judged-control"]);
+/// For [`migrate_at`], which sets the number of rounds itself.
+const ALL_MODES: [(&str, &[&str]); 3] = [MODES[0], ("ladders", LADDERS), JUDGED];
 
 struct End {
     /// The exit value before the move and after; `None` when nothing moves.
@@ -547,9 +553,17 @@ fn one_image(tag: &str, entity: &str, user: &str, body: &str, row: &str) {
             // The ladders' record keeps no row: their judge gives the reader up.
             if options.is_empty() {
                 let [rows] = &end.rejected[..] else { panic!("{tag}: {:?}", end.rejected) };
-                assert!(rows.contains(&(row.to_owned(), 1)), "{tag} {standard}: {rows:?}");
-                let definite = |(kind, _): &&(String, u64)| !kind.ends_with("indeterminate");
-                assert_eq!(rows.iter().filter(definite).count(), 1, "{tag} {standard}: {rows:?}");
+                // A friend that a declaration outside a function names too has
+                // the row of WP-631 beside the one of this gate.
+                let friend = user.contains("Set<T>") && !entity.starts_with("template <class T>");
+                let mut expected = vec![row];
+                expected.extend(friend.then_some("side_effect_unplaced"));
+                let mut definite = rows.clone();
+                definite.retain(|(kind, _)| !kind.ends_with("indeterminate"));
+                definite.sort();
+                let expected: Vec<_> =
+                    expected.iter().map(|kind| ((*kind).to_owned(), 1)).collect();
+                assert_eq!(definite, expected, "{tag} {standard}: {rows:?}");
             }
         }
     }
@@ -823,19 +837,36 @@ fn a_definition_of_one_image_is_refused_also_where_the_program_is_right() {
     }
 }
 
-/// The same move without a label, and with a friend that nothing calls.
+/// The same move without a label.
 #[test]
 fn a_definition_of_one_image_that_nothing_can_name_is_published() {
     let plain = "template <class T> struct Reg { static int r() { return 50; } };";
-    for (name, entity, user) in
-        [("plain", plain, "(void)&Reg<T>::r"), ("uncalled", ENTITIES[2].1, ENTITIES[2].2)]
-    {
-        let dep = CANDIDATE.replace("@ENTITY@", entity).replace("@USE@", user);
-        let main = format!("{CHOSEN}int main() {{ return legacy::h(legacy::S()); }}\n");
-        for standard in STANDARDS {
-            for (mode, options) in MODES {
-                let end = migrate(&format!("{name}-{mode}"), standard, options, &dep, &main);
-                assert_eq!(end.exits, (7, Some(7)), "{name} {mode} {standard}: {}", end.out);
+    let dep = CANDIDATE.replace("@ENTITY@", plain).replace("@USE@", "(void)&Reg<T>::r");
+    let main = format!("{CHOSEN}int main() {{ return legacy::h(legacy::S()); }}\n");
+    for standard in STANDARDS {
+        for (mode, options) in MODES {
+            let end = migrate(&format!("plain-{mode}"), standard, options, &dep, &main);
+            assert_eq!(end.exits, (7, Some(7)), "{mode} {standard}: {}", end.out);
+        }
+    }
+}
+
+/// A right move, 7 and 7, that is lost until WP-711 compares the definitions
+/// of both images: a friend that nothing calls. The row is the one of WP-631,
+/// which a friend has that a declaration outside its class names.
+#[test]
+fn lost_move_a_friend_of_one_image_that_nothing_calls_is_refused() {
+    let (_, entity, user, _) = ENTITIES[2];
+    let dep = CANDIDATE.replace("@ENTITY@", entity).replace("@USE@", user);
+    let main = format!("{CHOSEN}int main() {{ return legacy::h(legacy::S()); }}\n");
+    for standard in STANDARDS {
+        for (mode, options) in MODES {
+            let end = migrate(&format!("uncalled-{mode}"), standard, options, &dep, &main);
+            assert_eq!(end.exits, (7, None), "{mode} {standard}: {}", end.patch);
+            assert_eq!(end.frozen, ["verify_rejected"], "{mode} {standard}");
+            if options.is_empty() {
+                let row = ("side_effect_unplaced".to_owned(), 1);
+                assert_eq!(end.rejected, [[row]], "{standard}");
             }
         }
     }
@@ -868,6 +899,76 @@ fn a_missing_directive_of_a_declared_destination_is_refused() {
             let twin = run("undeclared", DIRECTIVE);
             assert_eq!(twin.exits, (7, Some(7)), "{mode} {standard}");
             assert!(twin.patch.contains("using namespace ::acme;"), "{}", twin.patch);
+        }
+    }
+}
+
+/// Before the move and after it the program returns 7, because `g` only names a
+/// function that is defined nowhere: `constructor` says nothing of it. Refused
+/// by the first forms of WP-609. Where a definition follows, it inherits the
+/// attribute in one image only, and no mode publishes that image.
+#[test]
+fn an_attribute_of_a_block_scope_declaration_counts_only_with_a_definition() {
+    let user = "extern void zk() __attribute__((constructor))";
+    let dep = CANDIDATE.replace("@ENTITY@", "").replace("@USE@", user);
+    let extra = [("dep/d.h", &dep[..])];
+    let undefined = format!("{CHOSEN}int main() {{ return legacy::h(legacy::S()); }}\n");
+    let defined = format!(
+        "{CHOSEN}namespace legacy {{ inline int e() {{ return f(S(), 0); }} }}\n\
+         int n = 7;\nnamespace acme {{ void zk() {{ n = 50; }} }}\n\
+         int main() {{ legacy::e(); return n; }}\n"
+    );
+    for standard in STANDARDS {
+        for (mode, options) in ALL_MODES {
+            for (name, main, moves) in
+                [("undefined", &undefined, true), ("defined", &defined, false)]
+            {
+                let tag = format!("wp609-attribute-{name}-{mode}-{standard}");
+                let run = migrate_at(standard, &tag, main, &extra, "", options, None);
+                assert_eq!((run.code, !run.patch.is_empty()), (7, moves), "{tag}");
+            }
+        }
+    }
+}
+
+/// `b.cpp` has a macro whose text WP-610 lets a reader accept, and a dependent
+/// call that finds `acme::f` only when `S` moves. The equal texts answer for the
+/// macro alone: the changed row of `pick` rejects the reader in the ordinary
+/// mode and in the judged engine. The site ladders publish the macro's new text
+/// and leave `S` where it is. The image with all of it moved returns 50, with
+/// Clang 19 and with GCC 13, at each of these standards. Without `acme::f` the
+/// class moves in every mode, and the macro in all but the ordinary one, which
+/// leaves it as it is.
+#[test]
+fn a_reader_with_equal_texts_is_still_refused_by_a_changed_row() {
+    let macros = "#pragma once\nint check(const char *text, int value);\n\
+        #define EXPECT(V) check(#V, V)\n\
+        namespace legacy { namespace detail {\n\
+        inline int Take(int) { return 3; }\ninline int Take(long) { return 4; }\n} }\n\
+        #define EXPECT_TAKE(E) EXPECT(legacy::detail::Take(E))\n";
+    let library = "#include \"t.h\"\nint check(const char *text, int value) { return text[0] ? value : -1; }\n";
+    let main = "#include \"t.h\"\nint b();\nint main() { return EXPECT_TAKE(1) + b() - 7; }\n";
+    let reader = "#include \"t.h\"\n#include \"dep/d.h\"\n\
+        namespace legacy { struct S { }; inline int f(S, long) { return 0; } }\n\
+        template <class T> int pick(T t) { return f(t, 0); }\n\
+        int b() { legacy::S s; return EXPECT_TAKE(1) + EXPECT_TAKE(1L) + pick(s) - 3; }\n";
+    for standard in STANDARDS {
+        for (mode, options) in ALL_MODES {
+            for (name, finds) in [("f", true), ("g", false)] {
+                let dep = format!(
+                    "namespace acme {{ template <class T> int {name}(T, int) {{ return 50; }} }}\n"
+                );
+                let extra =
+                    [("t.h", macros), ("lib.cpp", library), ("b.cpp", reader), ("dep/d.h", &dep)];
+                let tag = format!("wp609-equal-texts-{name}-{mode}-{standard}");
+                let run = migrate_at(standard, &tag, main, &extra, "", options, None);
+                assert_eq!(run.code, 0, "{tag}");
+                let added: Vec<_> = run.patch.lines().filter(|l| l.starts_with('+')).collect();
+                let moves =
+                    |text: &str| added.iter().any(|l| l.contains("acme") && l.contains(text));
+                let expected = (mode == "ladders" || !finds && mode == "judged", !finds);
+                assert_eq!((moves("EXPECT("), moves("struct S")), expected, "{tag}: {}", run.patch);
+            }
         }
     }
 }

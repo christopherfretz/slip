@@ -355,8 +355,8 @@ fn runs_or_used(w: &Walk<'_>, f: DeclId) -> bool {
 }
 
 /// Function `f` has one of those attributes, or an assembler label (WP-609:
-/// a declaration of another name may have the same). A label says something
-/// of `f` only where `f` has a definition: a block-scope declaration with one
+/// a declaration of another name may have the same). Both say something of
+/// `f` only where `f` has a definition: a block-scope declaration with one
 /// just names a function that is elsewhere.
 fn attributed(w: &Walk<'_>, f: DeclId) -> bool {
     runs_or_used(w, f) || w.ast.inherited_attr(f, AttrKind::ASM_LABEL).is_some()
@@ -454,10 +454,11 @@ fn hosts<'w>(w: &'w mut Walk<'_>) -> &'w HashSet<DeclId> {
         let ast = w.ast;
         let mut set = HashSet::new();
         for d in ast.decls.ids() {
-            if ast.decls.function(d).is_none() || !w.is_local(d) || !attributed(w, d) {
-                continue;
-            }
-            if !runs_or_used(w, d) && crate::units::defining_decl(w, d).is_none() {
+            if ast.decls.function(d).is_none()
+                || !w.is_local(d)
+                || !attributed(w, d)
+                || crate::units::defining_decl(w, d).is_none()
+            {
                 continue;
             }
             // A declaration met again ends the climb: what is above it is
