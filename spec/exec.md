@@ -455,7 +455,9 @@ section says.
   the tokens that can be had without waiting, at most `-j` of them, and
   uses one thread for each, at least one. They go back when that work ends.
   `migrate run` without `-j` reduces on one thread. No result depends on the
-  number of threads.
+  number of threads. A measuring aid, not an option: when
+  `SLIP_REDUCE_THREADS` names a directory, `migrate run` appends the number of
+  threads of each reduce to a file there; what cannot be written is dropped.
 - **Release** is by `Drop`, on every path: normal completion, error, panic,
   a job killed by a cap or a timeout.
 - **No jobserver announced** (no `MAKEFLAGS`, or none of the words above):

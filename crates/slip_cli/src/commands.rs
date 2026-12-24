@@ -213,10 +213,31 @@ pub(crate) fn with_threads<T>(tokens: &Pool, f: impl FnOnce(usize) -> T) -> T {
     f(held.len().max(1))
 }
 
+/// The environment variable that names a directory where `migrate run`
+/// appends one line per reduce: the number of threads it was given. Unset or
+/// empty: nothing is written. A measuring aid for tests, which can see
+/// threads that live for milliseconds only by chance; no result depends on it.
+const REDUCE_THREADS_ENV: &str = "SLIP_REDUCE_THREADS";
+
 /// [`with_threads`] for a reduce of `migrate run`, which without `-j` uses
 /// one thread.
 pub(crate) fn with_reduce_threads<T>(run: &RunArgs, f: impl FnOnce(usize) -> T) -> T {
-    with_threads(&token_pool(Some(run.jobs.unwrap_or(1))), f)
+    with_threads(&token_pool(Some(run.jobs.unwrap_or(1))), |threads| {
+        if let Some(dir) = std::env::var_os(REDUCE_THREADS_ENV).filter(|d| !d.is_empty()) {
+            record_reduce_threads(Path::new(&dir), threads);
+        }
+        f(threads)
+    })
+}
+
+/// Appends the line of one reduce to `<dir>/<pid>.tsv` ([`REDUCE_THREADS_ENV`]).
+/// A line that cannot be written is dropped.
+fn record_reduce_threads(dir: &Path, threads: usize) {
+    // test-scratch: one case owner: the CLI test supplies a private output tree.
+    let path = dir.join(format!("{}.tsv", std::process::id()));
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = f.write_all(format!("{threads}\n").as_bytes());
+    }
 }
 
 // ----- plan (§8.1) ------------------------------------------------------------
@@ -775,9 +796,10 @@ fn toolchain_to_json(tc: &HostToolchain) -> json::Value {
 
 #[cfg(test)]
 mod tests {
-    use super::with_threads;
+    use super::{record_reduce_threads, with_threads};
     use slip_exec::jobserver::Pool;
     use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::path::Path;
 
     /// `spec/exec.md` §3: `-j` threads only where the jobserver gives a
     /// token for each, and every token is back however the work ends.
@@ -796,5 +818,10 @@ mod tests {
         let held = one.acquire();
         assert_eq!(with_threads(&one, |n| n), 1);
         drop(held);
+    }
+
+    #[test]
+    fn a_record_that_cannot_be_written_is_dropped() {
+        record_reduce_threads(Path::new("/dev/null/no-directory"), 3);
     }
 }

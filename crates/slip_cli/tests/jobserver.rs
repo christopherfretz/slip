@@ -516,7 +516,9 @@ finally:
 /// and the threads of its reduces are never more than 3 at once, every slot
 /// is back, and the patch is the one of a run without `-j`, which reduces
 /// on one thread. A reduce has work for a thread per 64 units, so for 4
-/// here.
+/// here, and gets 3 each time: the slots of the workers before it are back.
+/// That is the run's own record (`SLIP_REDUCE_THREADS`); a look from outside
+/// catches threads this short only by chance, so it is an upper bound.
 #[test]
 fn reduce_threads_of_a_migration_hold_slots() {
     const UNITS: usize = 193;
@@ -534,6 +536,8 @@ fn reduce_threads_of_a_migration_hold_slots() {
                         Project::new(&root, jobs.map_or("plain", |_| "jobs"), UNITS, false);
                     let common = "namespace legacy {\ninline int f() { return 0; }\n}\n";
                     std::fs::write(project.dir.join("common.h"), common).unwrap();
+                    let recorded = project.dir.join("reduce-threads");
+                    std::fs::create_dir(&recorded).unwrap();
                     for i in 0..UNITS {
                         let text = format!(
                             "#include \"common.h\"\nnamespace legacy {{\nint g{i}() {{ return f(); }}\n}}\n"
@@ -549,6 +553,7 @@ fn reduce_threads_of_a_migration_hold_slots() {
                     slip.args(jobs.map(|n| ["-j", n]).into_iter().flatten());
                     slip.current_dir(&project.dir)
                         .env("SLIP_HARNESS", "1")
+                        .env("SLIP_REDUCE_THREADS", &recorded)
                         .env("MAKEFLAGS", server.makeflags())
                         .env_remove("CARGO_MAKEFLAGS")
                         .env_remove("SLIP_JOBSERVER_STRICT")
@@ -569,9 +574,18 @@ fn reduce_threads_of_a_migration_hold_slots() {
                     let (status, stderr) = slip.end();
                     assert!(status.success(), "{mode}: {status} {stderr}");
                     assert_eq!(warnings(&stderr), [""; 0]);
+                    let given: Vec<String> = std::fs::read_dir(&recorded)
+                        .unwrap()
+                        .flat_map(|file| {
+                            let lines = std::fs::read_to_string(file.unwrap().path()).unwrap();
+                            lines.lines().map(str::to_owned).collect::<Vec<_>>()
+                        })
+                        .collect();
                     // On one thread it is the main thread that reduces.
-                    let want = jobs.map_or(0..=0, |_| 2..=3);
-                    assert!(want.contains(&threads), "{mode} -j {jobs:?}: {threads} threads");
+                    let (want, most) = jobs.map_or(("1", 0), |_| ("3", 3));
+                    assert!(!given.is_empty(), "{mode} -j {jobs:?}: no reduce");
+                    assert!(given.iter().all(|n| n == want), "{mode} -j {jobs:?}: {given:?}");
+                    assert!(threads <= most, "{mode} -j {jobs:?}: {threads} threads");
                     for record in project.records() {
                         assert!(record.run.workers_max <= 3, "{mode}: {:?}", record.run);
                     }
