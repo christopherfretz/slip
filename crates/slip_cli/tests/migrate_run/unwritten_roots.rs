@@ -2,6 +2,7 @@
 //! cites a recorded ladder site of the key, and without one the first opening
 //! (`spec/landed/migrate/WP-465.md`, "Repair before another judgment").
 use super::wp438_judge::run_with_options;
+use super::wp571_split::with_one_pass;
 use super::*;
 
 /// `T` is declared and defined in two openings. Each is kept for a macro line
@@ -114,15 +115,23 @@ fn wp568_an_opening_judged_back_is_cited_before_a_later_reference() {
     assert_eq!(cited, ("rung_zero".into(), "legacy { int x; }".into()));
 }
 
-/// The first unwritten opening is another one, and a reference stayed too. In a
-/// run of one pass `x` stays before the first image (WP-726) and no opening of
-/// it is judged.
+const SECOND: &str = "#define D1 int x1; int y1;\nnamespace legacy { D1 extern int x; }\n\
+    #pragma GCC poison acme\nnamespace legacy { int x; }\nint *k = &legacy::x;\n";
+
+/// The first unwritten opening is another one, and a reference stayed too. `x`
+/// stays before the first image (WP-726), and its file is not written.
 #[test]
 fn wp568_an_opening_judged_back_is_cited_before_the_first_opening() {
-    let main = "#define D1 int x1; int y1;\nnamespace legacy { D1 extern int x; }\n\
-                #pragma GCC poison acme\nnamespace legacy { int x; }\nint *k = &legacy::x;\n";
+    let extra = [("b.cpp", "namespace legacy { int spare; }\nint main() { return 3; }\n")];
+    let end = (&["namespace acme { int spare; }"][..], [1, 3], 3);
+    with_one_pass("wp568-second", SECOND, &extra, "stay legacy::x1\n", &["legacy::x"], end);
+}
+
+/// The same program where the opening is written and judged back.
+#[test]
+fn wp568_an_opening_judged_back_is_cited_before_the_first_opening_with_two_passes() {
     let cited =
-        hold_and_cited("second", main, "stay legacy::x1\n", "legacy::x", &["--passes", "2"]);
+        hold_and_cited("second", SECOND, "stay legacy::x1\n", "legacy::x", &["--passes", "2"]);
     assert_eq!(cited, ("rung_zero".into(), "legacy { int x; }".into()));
 }
 

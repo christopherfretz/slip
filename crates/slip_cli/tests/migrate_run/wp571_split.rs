@@ -18,6 +18,45 @@ pub(super) const LADDERS: &[&str] = &["--site-ladders"];
 /// opening that is not written stays before it (WP-726).
 const REPAIR: &[&str] = &["--site-ladders", "--passes", "2"];
 
+/// The end with one pass of a program whose split is judged with two. The units
+/// `stay` have an opening that is not written, and stay before the first image
+/// is judged. `written` are the new lines, `moved` and `code` the movers and what
+/// the program returns.
+pub(super) fn with_one_pass(
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+    stay: &[&str],
+    (written, [moved, stayed], code): (&[&str], [u64; 2], i32),
+) {
+    for standard in ["c++17", "c++20", "c++23"] {
+        for mode in ["--judged-control", "--site-ladders"] {
+            let tag = format!("{tag}-one-pass-{standard}{mode}");
+            let run = migrate_at(standard, &tag, main, extra, policy, &[mode], None);
+            let stop = if written.is_empty() { "base_verified" } else { "refusal_free" };
+            assert_eq!((run.stop(), run.code), (stop, code), "{tag}: {:?}", run.summary);
+            let ladders = wp463_ladders::report(&run.summary);
+            let [step] = rows(ladders, "unwritten_openings") else { panic!("{tag}: {ladders:?}") };
+            let mut names: Vec<_> =
+                rows(step, "units").iter().map(|u| get_str(u, "name").unwrap()).collect();
+            names.sort_unstable();
+            assert_eq!(names, stay, "{tag}");
+            assert!(rows(&run.summary, "refutations").is_empty(), "{tag}: {:?}", run.summary);
+            if let Some(control) = ladders.get("judged_control") {
+                assert_eq!(get_u64(control, "judgments"), Some(1), "{tag}");
+                assert!(rows(control, "stays").is_empty(), "{tag}: {control:?}");
+            }
+            let census = get_field(&run.summary, "stayer_census").unwrap();
+            let counts = ["movers", "stayers"].map(|side| get_u64(census, side).unwrap());
+            assert_eq!(counts, [moved, stayed], "{tag}");
+            let new = |l: &&str| l.starts_with('+') && !l.starts_with("+++");
+            let lines: Vec<_> = run.patch.lines().filter(new).map(|l| &l[1..]).collect();
+            assert_eq!(lines, written, "{tag}");
+        }
+    }
+}
+
 pub(super) struct Run {
     pub(super) root: case_scratch::Scratch,
     pub(super) summary: Value,
@@ -370,6 +409,34 @@ fn wp571_no_image_splits_an_entity() {
 /// site has no candidate, but the declaration's opening is still written.
 #[test]
 fn wp571_a_refused_opening_keeps_the_declaration() {
+    refused_openings_of_a_definition(|name, main, extra, policy| {
+        let stayed = match name {
+            "between" => 3,
+            "not-called" => 1,
+            _ => 2,
+        };
+        let end = (&[][..], [0, stayed], 0);
+        with_one_pass(
+            &format!("wp571-refused-{name}"),
+            main,
+            extra,
+            policy,
+            &["legacy::user()"],
+            end,
+        );
+    });
+}
+
+/// The same programs where a judgment finds the split.
+#[test]
+fn wp571_a_refused_opening_keeps_the_declaration_with_two_passes() {
+    refused_openings_of_a_definition(|name, main, extra, policy| {
+        let run = migrate(&format!("wp571-refused-{name}"), main, extra, policy, REPAIR, None);
+        run.refuted_to_nothing("acme::user()");
+    });
+}
+
+fn refused_openings_of_a_definition(check: impl Fn(&str, &str, &[(&str, &str)], &str)) {
     let ext = "namespace ext { inline int k(long) { return 1; } }";
     let around = format!("{ext} inline int k(...) {{ return 2; }}\n");
     let include = "#include \"h1.h\"\n";
@@ -414,8 +481,7 @@ fn wp571_a_refused_opening_keeps_the_declaration() {
     ];
     for (name, main, other, header, policy) in programs {
         let extra: Vec<_> = [("b.cpp", other.as_str())].into_iter().chain(header).collect();
-        let run = migrate(&format!("wp571-refused-{name}"), &main, &extra, policy, REPAIR, None);
-        run.refuted_to_nothing("acme::user()");
+        check(name, &main, &extra, policy);
     }
 }
 
@@ -423,6 +489,28 @@ fn wp571_a_refused_opening_keeps_the_declaration() {
 /// but the declaration shares a macro body with a function that stays.
 #[test]
 fn wp571_a_definition_named_by_an_argument() {
+    definitions_named_by_an_argument(|name, main, extra, _| {
+        let tag = format!("wp571-argument-{name}");
+        let kept = if name == "function" { "legacy::f()" } else { "legacy::v" };
+        with_one_pass(&tag, main, extra, "stay legacy::keep\n", &[kept], (&[], [0, 2], 3));
+        // Planning holds both without ladders.
+        let run = migrate(&format!("{tag}-plain"), main, extra, "stay legacy::keep\n", &[], None);
+        assert!(run.patch.is_empty() && run.side("movers").is_empty(), "{name}");
+        assert!(run.splits("kept_via").is_empty(), "{name}: {:?}", run.summary);
+    });
+}
+
+/// The same programs where a judgment finds the split.
+#[test]
+fn wp571_a_definition_named_by_an_argument_with_two_passes() {
+    definitions_named_by_an_argument(|name, main, extra, entity| {
+        let tag = format!("wp571-argument-{name}-ladder");
+        let run = migrate(&tag, main, extra, "stay legacy::keep\n", REPAIR, None);
+        run.refuted_to_nothing(entity);
+    });
+}
+
+fn definitions_named_by_an_argument(check: impl Fn(&str, &str, &[(&str, &str)], &str)) {
     let user = ("b.cpp", "#include \"fwd.h\"\nint main() { return legacy::keep(); }\n");
     for (name, declare, read, define, entity) in [
         ("function", "int f();", "f()", "int HEAD(f)() { return 3; }", "acme::f()"),
@@ -434,17 +522,7 @@ fn wp571_a_definition_named_by_an_argument() {
         );
         let main = format!("#include \"fwd.h\"\nnamespace legacy {{ {define} }}\n");
         let extra = [("fwd.h", header.as_str()), user];
-        for (mode, options) in [("plain", &[][..]), ("ladder", REPAIR)] {
-            let tag = format!("wp571-argument-{name}-{mode}");
-            let run = migrate(&tag, &main, &extra, "stay legacy::keep\n", options, None);
-            if mode == "ladder" {
-                run.refuted_to_nothing(entity);
-            } else {
-                // Planning holds both without ladders.
-                assert!(run.patch.is_empty() && run.side("movers").is_empty(), "{name}");
-                assert!(run.splits("kept_via").is_empty(), "{name}: {:?}", run.summary);
-            }
-        }
+        check(name, &main, &extra, entity);
     }
 }
 

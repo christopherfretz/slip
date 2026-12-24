@@ -22,7 +22,12 @@ pub(super) fn control(summary: &Value) -> &Value {
 /// The units that stay because their opening is not written (WP-726), for each
 /// plan. No image was judged before.
 fn unwritten(summary: &Value) -> Vec<Vec<&str>> {
-    let steps = rows(report(summary), "unwritten_openings").iter();
+    let steps = match report(summary).get("unwritten_openings").unwrap() {
+        // More than one pass: the rule is off.
+        Value::Null => &[],
+        steps => &steps.as_array().unwrap()[..],
+    };
+    let steps = steps.iter();
     let names = |step| {
         let mut names: Vec<_> =
             rows(step, "units").iter().map(|u| get_str(u, "name").unwrap()).collect();
@@ -523,16 +528,22 @@ fn wp636_an_empty_opening_is_written_though_every_mover_stays() {
 BOTH(legacy)
 ";
     let user = "namespace legacy { void f(); }\nint main() { legacy::f(); }\n";
+    // With two passes `f` stays only after a judgment, which the file with the
+    // declaration caused.
     for standard in STANDARDS {
-        let run = run("empty", standard, main, &[("b.cpp", user)], "");
-        assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-        assert_eq!(stays(&run.summary), [(vec!["legacy::f()"], "opening", vec![])]);
-        assert!(run.side("movers").is_empty(), "{:?}", run.summary);
-        let edits: Vec<_> = run.patch.lines().filter(|l| l.starts_with(['+', '-'])).collect();
-        let edits = &edits[2..];
-        assert_eq!(edits, ["-#define OPEN namespace legacy", "+#define OPEN namespace acme"]);
-        let text = fs::read_to_string(run.root.join("stdout")).unwrap();
-        assert!(text.contains(" 0 movers, 1 stayers"), "{text}");
+        for (passes, stay) in [("1", ("opening", vec![])), ("2", ("split", vec!["b.cpp"]))] {
+            let options = [JUDGED, &["--passes", passes]].concat();
+            let tag = format!("wp636-empty-{passes}-{standard}");
+            let run = migrate_at(standard, &tag, main, &[("b.cpp", user)], "", &options, None);
+            assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+            assert_eq!(stays(&run.summary), [(vec!["legacy::f()"], stay.0, stay.1)]);
+            assert!(run.side("movers").is_empty(), "{:?}", run.summary);
+            let edits: Vec<_> = run.patch.lines().filter(|l| l.starts_with(['+', '-'])).collect();
+            let edits = &edits[2..];
+            assert_eq!(edits, ["-#define OPEN namespace legacy", "+#define OPEN namespace acme"]);
+            let text = fs::read_to_string(run.root.join("stdout")).unwrap();
+            assert!(text.contains(" 0 movers, 1 stayers"), "{text}");
+        }
     }
 }
 
