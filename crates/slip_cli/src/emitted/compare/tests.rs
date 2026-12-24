@@ -452,6 +452,31 @@ fn wp713_all_that_differ_name_what_stays() {
     assert_eq!(movers, BTreeSet::from(["legacy::f".to_owned(), "legacy::h".to_owned()]));
 }
 
+/// §10: an entity in which only a text and its length differ is no reason to
+/// refuse, so what it is written with does not stay for another one that is.
+#[test]
+fn wp713_a_text_and_its_length_name_nothing() {
+    let map = map(&["legacy::f()", "legacy::g()"], &[]);
+    let size = |n: usize| format!("movl\t${n}, %esi");
+    let program = |f: &str, g: &str, text: &str, length: usize, slot: &str| {
+        let slot = format!("movq\t{slot}(%rsp), %rdi");
+        format!("{}{}", printing(f, &size(length), text, ""), function(g, &[&slot, "ret"]))
+    };
+    let source = program("_ZN6legacy1fEv", "_ZN6legacy1gEv", OLD, OLD.len(), "88");
+    let named = |length: usize, slot: &str| {
+        let image = program("_ZN4acme1fEv", "_ZN4acme1gEv", "::acme::f() == 4", length, slot);
+        let found = said(&source, &image, &map);
+        let Verdict::Differs { movers, .. } = found.verdict else { panic!("{found:?}") };
+        movers
+    };
+    let length = "::acme::f() == 4".len();
+    assert_eq!(named(length, "80"), BTreeSet::from(["legacy::g".to_owned()]));
+    // A number that is not the length does name it.
+    let both = BTreeSet::from(["legacy::f".to_owned(), "legacy::g".to_owned()]);
+    assert_eq!(named(length + 3, "80"), both);
+    assert_eq!(named(length + 3, "88"), BTreeSet::from(["legacy::f".to_owned()]));
+}
+
 /// §2: the map holds what the image moves. One that leaves something of it
 /// where it was, or moves more, is not equal.
 #[test]

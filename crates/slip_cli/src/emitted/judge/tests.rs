@@ -217,16 +217,16 @@ int f() { struct legacy::S *p = nullptr; return which(p); }
             )
             .unwrap();
             let readers = [Reader { observer: &reader, inputs: Some([main.clone()].into()) }];
-            let say = |image: &str| {
+            let answer = |image: &str| {
                 let changed = [(main.clone(), image.as_bytes().to_vec())].into();
                 let near = [dir.to_path_buf()].into();
                 let map = |_: &Observer| Ok(functions(&[], &stay));
                 let said = judge.compare(&readers, &changed, &near, &map, &|_| 0).unwrap();
                 said[&reader.id].clone()
             };
-            let said = say(&image);
+            let said = answer(&image);
             assert!(why(&said).contains(expected), "{compiler} {standard}: {said:?}");
-            let same = say(&format!("{text}// changed\n"));
+            let same = answer(&format!("{text}// changed\n"));
             assert!(matches!(same, Answer::Same(_)), "{compiler} {standard}: {same:?}");
         }
     }

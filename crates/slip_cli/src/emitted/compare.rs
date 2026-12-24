@@ -305,7 +305,7 @@ pub(crate) fn compare(
         out.verdict = Verdict::Differs { first, why, movers };
     } else if let Some((first, why)) = differs(&p, &q, moved, &mut out) {
         let mut movers = moved.named(&first);
-        movers.extend(differing(&p, &q).flat_map(|name| moved.named(name)));
+        movers.extend(differing(&p, &q).into_iter().flat_map(|name| moved.named(name)));
         out.verdict = Verdict::Differs { first, why, movers };
     } else if !out.unexplained.is_empty() {
         out.verdict = Verdict::Strings;
@@ -345,15 +345,51 @@ fn entities<'a>(
     names.map(|name| (name.as_str(), p.entities.get(name), q.entities.get(name)))
 }
 
-/// The names of all entities that differ by more than texts. A number that
-/// changed counts, also one that is the length of a text: what stays for it in
-/// a reader that is refused anyway does no harm.
-fn differing<'a>(p: &'a Emitted, q: &'a Emitted) -> impl Iterator<Item = &'a str> {
-    let same = |a: Parts<'_>, b: Parts<'_>| {
-        let mut rest = Rest::default();
-        a.zip(b).is_some_and(|(a, b)| rest.add(a, b)) && rest.numbers.is_empty()
+/// The changed text whose length each number of `rest` is, or the first number
+/// that is none. The texts are those of `entity` and of the named constants it
+/// refers to.
+fn lengths(
+    p: &Emitted,
+    entity: &str,
+    rest: &Rest,
+    rests: &BTreeMap<&str, Rest>,
+) -> Result<Vec<(Pair, (u64, u64))>, (u64, u64)> {
+    if rest.numbers.is_empty() {
+        return Ok(Vec::new());
+    }
+    let refers = |name: &str| {
+        p.entities[entity].iter().any(|part| part.lines.iter().any(|l| refers(l, name)))
     };
-    entities(p, q).filter(move |&(_, a, b)| !same(a, b)).map(|(name, ..)| name)
+    let near: Vec<&Pair> = rests
+        .iter()
+        .filter(|(name, other)| !other.strings.is_empty() && (**name == entity || refers(name)))
+        .flat_map(|(_, other)| &other.strings)
+        .collect();
+    let of = |&(a, b): &(u64, u64)| {
+        let is = |(x, y): &&&Pair| {
+            let (x, y) = (length(x), length(y));
+            (x, y) == (a, b) || (x + 1, y + 1) == (a, b)
+        };
+        near.iter().find(is).map(|pair| ((*pair).clone(), (a, b))).ok_or((a, b))
+    };
+    rest.numbers.iter().map(of).collect()
+}
+
+/// The names of all entities that differ by more than texts and their
+/// lengths.
+fn differing<'a>(p: &'a Emitted, q: &'a Emitted) -> BTreeSet<&'a str> {
+    let (mut names, mut rests) = (BTreeSet::new(), BTreeMap::new());
+    for (entity, a, b) in entities(p, q) {
+        let mut rest = Rest::default();
+        if a.zip(b).is_some_and(|(a, b)| rest.add(a, b)) {
+            rests.insert(entity, rest);
+        } else {
+            names.insert(entity);
+        }
+    }
+    let other = rests.iter().filter(|(entity, rest)| lengths(p, entity, rest, &rests).is_err());
+    names.extend(other.map(|(entity, _)| *entity));
+    names
 }
 
 /// The first entity that differs by more than texts and their lengths.
@@ -392,26 +428,13 @@ fn differs(
     if let Some(found) = exchanged(p, q) {
         return Some(found);
     }
-    let mut lengths: Vec<(Pair, (u64, u64))> = Vec::new();
-    for (entity, rest) in rests.iter().filter(|(_, rest)| !rest.numbers.is_empty()) {
-        // Its own constants, and those of the named ones it refers to.
-        let refers = |name: &str| {
-            p.entities[*entity].iter().any(|part| part.lines.iter().any(|l| refers(l, name)))
-        };
-        let near: Vec<&Pair> = rests
-            .iter()
-            .filter(|(name, other)| !other.strings.is_empty() && (*name == entity || refers(name)))
-            .flat_map(|(_, other)| &other.strings)
-            .collect();
-        for &(a, b) in &rest.numbers {
-            let of = near.iter().find(|(x, y)| {
-                let (x, y) = (length(x), length(y));
-                (x, y) == (a, b) || (x + 1, y + 1) == (a, b)
-            });
-            let Some(pair) = of else {
+    let mut found = Vec::new();
+    for (entity, rest) in &rests {
+        match lengths(p, entity, rest, &rests) {
+            Ok(pairs) => found.extend(pairs),
+            Err((a, b)) => {
                 return Some(((*entity).to_owned(), format!("the operand {a} became {b}")));
-            };
-            lengths.push(((*pair).clone(), (a, b)));
+            }
         }
     }
     for pair in rests.values().flat_map(|rest| &rest.strings) {
@@ -420,7 +443,7 @@ fn differs(
         let list = if explained { &mut out.texts } else { &mut out.unexplained };
         list.entry(pair.clone()).or_default().uses += 1;
     }
-    for (pair, numbers) in lengths {
+    for (pair, numbers) in found {
         for list in [&mut out.texts, &mut out.unexplained] {
             if let Some(changed) = list.get_mut(&pair) {
                 changed.lengths.insert(numbers);
