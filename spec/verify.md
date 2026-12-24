@@ -2653,6 +2653,34 @@ the difference the unit is on both sides and differs
 (`crates/slip_digest/tests/differ/_/resolved-spec-observed-both-sides`,
 `resolved-spec-addr-deferred`, `resolved-spec-addr-deferred-dtor-member`).
 
+**Known wrong: where the compilers differ.** A stated limit. Verify judges by
+the front end's reading, which follows Clang. GCC also looks a name up where
+Clang does not: behind an operand that failed, and at the end of the unit,
+where it instantiates a function that Clang instantiated at its first use. A
+function that only such a lookup finds can change a value with GCC alone, and
+no unit records that lookup. If a failed attempt has a row that names the
+namespace of a class that moves, and a read-only file opens the destination of
+that class, the attempt differs for that reason alone (`digest.md` §2.5) and
+refuses the image, unless the selection it fed is shown unchanged (below).
+Otherwise nothing refuses the image, also when one attempt holds the whole of
+the lookup. Six forms are known, all of them constructed programs. In each a
+read-only file declares the function, Clang 19 keeps the value, and GCC 13 and
+GCC 14 change it.
+
+| | The function | The lookup | Published by |
+|---|---|---|---|
+| 1 | in the namespace the class leaves, and nothing opens the destination | behind an operand that failed | every mode |
+| 2 | the same, declared behind the use | at the end of the unit | every mode |
+| 3 | in the destination of a second `relocate` line, and nothing opens that of the first | behind an operand that failed | no mode: a run takes one pair of names |
+| 4 | in the destination, declared behind the use | at the end of the unit, for a class of another namespace that the unit completes behind the use, with a base that moves | every mode |
+| 5 | in the destination, declared behind the use | at the end of the unit, in the return type of a function template that is tried | every mode |
+| 6 | in the destination, declared behind the use | at the end of the unit, in a `requires` expression of a function body | every mode |
+
+"Every mode" is the ordinary one, the site ladders and the judged engine. The
+tests pin the last two (`slip_cli` `verify` and `migrate_run`:
+`known_wrong_gcc_looks_a_name_up_where_clang_does_not*` and
+`a_function_in_the_destination_of_a_second_line_is_refused_only_beside_the_first`).
+
 This argument assumes the front end's demand is a function of the program.
 The demand-independence test of `digest.md` §14 is what checks it.
 
@@ -5421,6 +5449,14 @@ pub fn ownership_pending_blocks(declared: &Declared) -> bool;  // slip_verify::r
   of one such function. WP-613 is to cure this.
   (`lost_move_*` in `migrate_run/block_scope_names.rs`,
   `rules/views/b1-block-scope`.)
+
+- **A failed lookup in a namespace that a dependency also opens** (WP-753). A
+  right image is refused if a failed substitution looks a name up in the
+  namespaces of a class that moves and a read-only file opens its destination,
+  whatever that file declares there (`digest.md` §2.5), unless §4 step 3 shows
+  the selection unchanged. Many wrong images are refused for this reason only,
+  so a rule that accepts the right ones must tell them apart (`slip_cli`
+  `verify` and `migrate_run`, `failed_lookup`).
 
 - **A function that is indeterminate for another reason** (WP-602), such as
   one with an array of variable bound (`VariableArray`). Verify answers

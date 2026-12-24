@@ -1167,11 +1167,17 @@ using-directive, ADL set and routes (Kiln §18.14.12). References and child
 arguments use mapped entity keys. The ADL set's associated namespaces are
 written one entry per mapped scope: two namespaces a rule maps to one key
 (a namespace the edit split) are one entry, with their bringers united, so
-the split alone does not change the attempt. The routes still name each
+the split alone does not change the attempt
+(`subst_partial_match` `attempt_adl`). That is so where only owned code
+opens both. If a read-only file opens the destination of a class that
+moves, the entry is written from the namespace's own view and so has the
+dependency's key too: the attempt differs, whether a lookup finds
+something there or not (`verify.md` §8). A complete route set names each
 candidate lookup found and the namespace it was found in, so a candidate
-the moved half adds changes the attempt
-(`subst_partial_match` `attempt_adl`). Region entries use the ordinal, kind
-and parameter position from `subst_region`. An entry outside the region
+the moved half adds changes the attempt. An incomplete one (its flag is
+written with it), as where many using-directives lead to one namespace,
+names none, and only the entries can show such a candidate. Region
+entries use the ordinal, kind and parameter position from `subst_region`. An entry outside the region
 refuses with `substitution/attempt-entry`. A missing failure point or a
 failed-child index without a linked key refuses with `substitution/failure`.
 `Rejected` has no failure point. `subst_diverged` refuses with
