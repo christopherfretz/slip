@@ -113,12 +113,12 @@ fn prints(root: &Path, mut compiler: Command, main: &Path, standard: &str) -> St
 fn wp526_engine_refuses_a_string_that_a_constant_counts() {
     let gcc = gcc("a string that a constant counts");
     for standard in ["c++17", "c++20", "c++23"] {
-        for (mode, stop) in
-            [(JUDGED, "base_verified"), (LADDERS, "base_verified"), (&[], "base_verified")]
-        {
+        for mode in [JUDGED, LADDERS, &[]] {
             let tag = format!("wp526-counted-{standard}{}", mode.concat());
             let root = test_root(&tag);
             let summary = run_with_standard(&root, "40", COUNTED, "", &[], mode, standard);
+            let stop = get_str(&summary, "stop_reason");
+            assert_eq!(stop, Some("base_verified"), "{tag}: {summary:?}");
             let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
             assert!(patch.is_empty(), "{tag}: {patch}");
             if mode == JUDGED {
