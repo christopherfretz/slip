@@ -171,6 +171,15 @@ fn only_the_implicit_token(pool: &Pool, what: &str) {
     assert!(pool.try_acquire().is_none(), "{what}");
 }
 
+/// A socket `socket` in `dir`, whose own path may be longer than the 108
+/// bytes an address holds.
+fn bind_in(dir: &Path) -> std::os::unix::net::UnixListener {
+    use std::os::fd::AsRawFd as _;
+    let open = File::open(dir).unwrap();
+    let short = format!("/proc/self/fd/{}/socket", open.as_raw_fd());
+    std::os::unix::net::UnixListener::bind(short).unwrap()
+}
+
 /// §3 "An announced jobserver that cannot be used": another form, and a path
 /// that is missing or neither a fifo nor a character device, leave one job
 /// at a time. Nothing of the path is consumed.
@@ -180,8 +189,10 @@ fn unusable_jobserver_leaves_the_implicit_token() {
     let plain = dir.join("plain");
     std::fs::write(&plain, "++").unwrap();
     let missing = dir.join("missing");
-    let socket = dir.join("socket");
-    let _socket = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let socket = dir.join("longer-than-an-address-".repeat(5));
+    std::fs::create_dir(&socket).unwrap();
+    let _socket = bind_in(&socket);
+    let socket = socket.join("socket");
     for (path, reason) in [
         (plain.as_path(), "it is a regular file, neither a fifo nor a character device"),
         (&missing, "No such file or directory (os error 2)"),

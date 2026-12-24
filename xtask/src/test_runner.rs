@@ -1275,6 +1275,19 @@ pub fn install_signal_handlers() {
     }));
 }
 
+/// [`install_signal_handlers`] for the gate, whose children hold slots of the
+/// jobserver themselves (`cargo xtask transform`, and the `slip`s of its
+/// cases): they get the signal, not `SIGKILL`, and time to give their slots
+/// back, 5 s more than such a child allows its own children. The process
+/// then exits with 128 + the signal.
+pub fn install_gate_signal_handlers() {
+    let _ = signals::install_forwarding(
+        crate::corpus::STOP_GRACE + Duration::from_secs(5),
+        "xtask ci",
+        Box::new(|_| SCRATCH_REGISTRY.cleanup_all()),
+    );
+}
+
 /// Parses a scratch directory name of the exact form `xtask-ci-out-<pid>-<seq>`
 /// (canonical decimal `pid > 0` and `seq`), returning `pid`.
 fn parse_scratch_dir_pid(name: &str) -> Option<u32> {

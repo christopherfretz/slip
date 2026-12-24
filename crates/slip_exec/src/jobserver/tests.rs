@@ -15,7 +15,7 @@ mod scratch;
 #[path = "../../../../tests/common/slot_server.rs"]
 mod slot_server;
 
-use slot_server::{FORMS, SlotServer};
+use slot_server::{FORMS, Form, SlotServer};
 
 /// Runs `body` on a pool whose implicit token is taken and whose helper is
 /// slow, over a server of one slot, on both transports. When the pool is
@@ -38,10 +38,12 @@ fn slot_is_back_after(tag: &str, body: impl Fn(Pool, &mut SlotServer)) {
 #[test]
 fn pool_end_waits_for_a_byte_taken_for_an_abandoned_request() {
     slot_is_back_after("slip-jobserver-taken", |pool, server| {
+        let shared: Arc<Shared> = Arc::clone(pool.shared.as_ref().unwrap());
         let request = pool.request(|_| panic!("abandoned"));
         server.wait_held(1);
         drop(request);
         drop(pool);
+        assert_nothing_is_on_its_way(&shared);
     });
 }
 
@@ -57,8 +59,10 @@ fn pool_end_waits_for_a_token_nobody_receives() {
         while request.is_pending() {
             std::thread::yield_now();
         }
+        let shared: Arc<Shared> = Arc::clone(pool.shared.as_ref().unwrap());
         drop((rx, request));
         drop(pool);
+        assert_nothing_is_on_its_way(&shared);
     });
 }
 
@@ -153,7 +157,7 @@ fn byte_that_cannot_be_had_is_not_spun_on() {
 #[test]
 fn delivery_that_blocks_does_not_hang_the_end() {
     let dir = scratch::Scratch::in_temp("slip-jobserver-blocks").unwrap();
-    let mut server = SlotServer::start(slot_server::Form::Terminal, 1, dir.path());
+    let mut server = SlotServer::start(Form::Terminal, 1, dir.path());
     let pool = Pool::from_fifo(server.path()).unwrap();
     let _implicit = pool.acquire();
     let (go, wait) = mpsc::channel::<()>();
@@ -170,4 +174,149 @@ fn delivery_that_blocks_does_not_hang_the_end() {
     assert!(start.elapsed() >= SETTLE_BOUND);
     drop(go);
     server.wait_held(0);
+}
+
+/// §7: `release_all`, the last act of an interrupted process, comes while the
+/// helper has a byte in hand that nobody has accounted for. It returns once
+/// that byte is back too: the process ends right after it.
+///
+/// The helper holds the byte for half a second. Should this thread get no CPU
+/// for that long, the helper has delivered by then and there is nothing to
+/// wait for; no assertion depends on it.
+#[test]
+fn release_of_every_slot_waits_for_the_helpers_byte() {
+    let dir = scratch::Scratch::in_temp("slip-jobserver-release-all").unwrap();
+    for form in FORMS {
+        let mut server = SlotServer::start(form, 2, dir.path());
+        let pool = Pool::from_fifo(server.path()).unwrap();
+        let _implicit = pool.acquire();
+        let held = pool.acquire();
+        assert!(matches!(held.kind(), Kind::Pool(_)), "{form:?}");
+        pool.shared.as_ref().unwrap().slow_reader.store(500, SeqCst);
+        let (tx, rx) = mpsc::channel();
+        let request = pool.request(move |t| {
+            let _ = tx.send(t);
+        });
+        server.wait_held(2);
+        let returned = pool.release_all();
+        assert_nothing_is_on_its_way(pool.shared.as_ref().unwrap());
+        let delivered = rx.try_recv().ok();
+        assert_eq!(returned, 1 + usize::from(delivered.is_some()), "{form:?}");
+        assert_eq!(server.drain(0), server.all(), "{form:?}");
+        // Neither a second call nor the end of a token gives a slot twice.
+        assert_eq!(pool.release_all(), 0, "{form:?}");
+        drop((held, delivered, request));
+        assert_eq!(server.drain(2), [0; 0], "{form:?}");
+    }
+}
+
+/// The helper has no byte that the pool's record does not name. The kernel
+/// needs no time for this, so it is asked at once, not waited for.
+fn assert_nothing_is_on_its_way(shared: &Shared) {
+    let st = shared.lock();
+    assert!(!st.reading && !st.delivering, "the helper still has a byte");
+}
+
+/// §3 "A jobserver that fails later": a hung-up terminal refuses a slot with
+/// `EIO`. That is the end of the server, and nobody is left to miss the slot,
+/// so none counts as lost. A fifo stays open here, and takes it.
+#[test]
+fn slots_given_back_after_the_server_ended_are_not_lost() {
+    let dir = scratch::Scratch::in_temp("slip-jobserver-hung-up").unwrap();
+    for form in FORMS {
+        let mut server = SlotServer::start(form, 2, dir.path());
+        let pool = Pool::from_fifo(server.path()).unwrap();
+        let held = [pool.acquire(), pool.acquire(), pool.acquire()];
+        server.end();
+        drop(held);
+        let st = pool.shared.as_ref().unwrap().lock();
+        assert_eq!((st.ended, st.lost), (form == Form::Terminal, 0), "{form:?}");
+    }
+}
+
+/// §3.1: a fifo without room, which its reader empties a moment later. The
+/// slot waits for the room and is not dropped.
+#[test]
+fn slot_given_back_to_a_full_pool_waits_for_room() {
+    use std::io::{Read as _, Write as _};
+    // The one of `transport.rs`.
+    const ROOM_BOUND: Duration = Duration::from_secs(2);
+    let dir = scratch::Scratch::in_temp("slip-jobserver-full").unwrap();
+    // On a machine so loaded that the reader comes too late, the slot is lost
+    // as specified. That attempt says nothing.
+    for _ in 0..20 {
+        let mut server = SlotServer::start(Form::Fifo, 1, dir.path());
+        let pool = Pool::from_fifo(server.path()).unwrap();
+        let _implicit = pool.acquire();
+        let held = pool.acquire();
+        assert_eq!(held.kind(), Kind::Pool(0));
+        let mut filler = transport::open_to_inspect(server.path()).unwrap();
+        let mut filled = 0;
+        while let Ok(n) = filler.write(&[b'x'; 4096]) {
+            filled += n;
+        }
+        let start = Instant::now();
+        let given = std::thread::scope(|s| {
+            s.spawn(move || {
+                std::thread::sleep(Duration::from_millis(50));
+                filler.read_exact(&mut vec![0; filled]).unwrap();
+            });
+            drop(held);
+            start.elapsed()
+        });
+        if given < ROOM_BOUND {
+            assert!(given >= Duration::from_millis(50), "there was no room for {given:?}");
+            assert_eq!(server.drain(0), server.all());
+            assert_eq!(pool.shared.as_ref().unwrap().lock().lost, 0);
+            return;
+        }
+    }
+    panic!("the reader never got the CPU in time");
+}
+
+/// §3 "The path": the path is a fifo when it is looked at and may be a
+/// regular file when it is opened. No byte of the file is ever taken for a
+/// slot, and none is written to it.
+#[test]
+fn path_that_changes_between_the_look_and_the_open() {
+    let dir = scratch::Scratch::in_temp("slip-jobserver-swapped").unwrap();
+    let path = dir.join("pool");
+    let file = dir.join("file");
+    std::fs::write(&file, "++").unwrap();
+    // A slot of the fifo is the byte 0, one of the file would be a `+`.
+    let mut server = SlotServer::start(Form::Fifo, 1, dir.path());
+    let point_to = |target: &Path| {
+        let new = dir.join("new");
+        std::os::unix::fs::symlink(target, &new).unwrap();
+        std::fs::rename(&new, &path).unwrap();
+    };
+    point_to(server.path());
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let taken = std::thread::scope(|s| {
+        s.spawn(|| {
+            while !done.load(SeqCst) {
+                point_to(&file);
+                point_to(server.path());
+            }
+        });
+        let start = Instant::now();
+        let mut taken = (Some(0), 1);
+        while taken == (Some(0), 1) && start.elapsed() < Duration::from_millis(500) {
+            if let Ok(transport) = Transport::open(&path) {
+                taken.0 = transport.take_now().unwrap_or_default();
+                if let Some(slot) = taken.0 {
+                    let _ = transport.give(slot);
+                }
+            }
+            if let Ok(idle) = status(&path) {
+                taken.1 = idle;
+            }
+        }
+        // First of all, or the other thread would never end.
+        done.store(true, SeqCst);
+        taken
+    });
+    assert_eq!(taken, (Some(0), 1), "a slot and the idle ones: bytes of the file");
+    assert_eq!(std::fs::read(&file).unwrap(), b"++");
+    assert_eq!(server.drain(0), server.all());
 }

@@ -182,6 +182,18 @@ impl Slip {
         pids
     }
 
+    /// Waits until no worker has an open descriptor of `path`. A worker that
+    /// was only just made has every one of its parent's until it becomes the
+    /// program it is to run.
+    fn wait_no_worker_has(&self, path: &Path) {
+        let has = |pid: &String| {
+            let descriptors = std::fs::read_dir(format!("/proc/{pid}/fd")).into_iter().flatten();
+            descriptors.flatten().any(|fd| std::fs::read_link(fd.path()).is_ok_and(|p| p == path))
+        };
+        let what = "the workers to be without a descriptor of the job server";
+        wait_within(Duration::from_secs(20), what, || !self.workers().iter().any(has));
+    }
+
     /// Field `n` of `/proc/<pid>/stat` (numbered from 1, as proc(5) does).
     fn stat(&self, n: usize) -> i64 {
         let stat = std::fs::read_to_string(format!("/proc/{}/stat", self.0.id())).unwrap();
@@ -285,6 +297,7 @@ fn every_slot_is_back_after_each_of_many_runs() {
 
 /// §3 "The implicit token": eight jobs that wait, 3 slots, `-j 8`: exactly
 /// four run, and the server counts 3 slots out. `-j 2` lowers that to two.
+/// "The path": none of the jobs has been given the server's descriptor.
 #[test]
 fn jobs_at_once_are_the_slots_and_one() {
     let dir = scratch("bound");
@@ -295,6 +308,8 @@ fn jobs_at_once_are_the_slots_and_one() {
             let mut slip = Slip::start(project.parse(jobs, &server.makeflags()));
             wait_until("the jobs to start", || slip.workers().len() == at_once);
             server.wait_held(at_once - 1);
+            assert_eq!(slip.workers().len(), at_once, "{form:?} -j {jobs}");
+            slip.wait_no_worker_has(server.path());
             project.release_all();
             let (status, stderr) = slip.end();
             assert!(status.success(), "{stderr}");
@@ -369,6 +384,32 @@ fn server_that_ends_during_a_run() {
     let want = format!("slip: warning: jobserver fifo:{ended}: the server has ended (");
     assert!(warned[0].starts_with(&want), "{stderr}");
     assert!(warned[0].ends_with("); running one job at a time"), "{stderr}");
+}
+
+/// §3 "A jobserver that fails later": the server ends while every job runs, so
+/// `slip` learns it from the slots it gives back. A terminal that is hung up
+/// refuses them. Nobody misses them, so there is one warning, about the server,
+/// and none about slots. A fifo is still there for those who have it open.
+#[test]
+fn server_that_ends_before_its_slots_are_given_back() {
+    let dir = scratch("refused");
+    for form in FORMS {
+        let mut server = SlotServer::start(form, 2, dir.path());
+        let project = Project::new(dir.path(), &format!("p-{form:?}"), 3, true);
+        let mut slip = Slip::start(project.parse(3, &server.makeflags()));
+        wait_until("three jobs", || slip.workers().len() == 3);
+        server.wait_held(2);
+        let ended = server.path().display().to_string();
+        server.end();
+        project.release_all();
+        let (status, stderr) = slip.end();
+        assert!(status.success(), "{stderr}");
+        assert_eq!(project.jobs(), (3, 3), "{form:?}");
+        let said = format!("slip: warning: jobserver fifo:{ended}: the server has ended (");
+        let warned = warnings(&stderr);
+        assert_eq!(warned.len(), usize::from(form == Form::Terminal), "{form:?}: {stderr}");
+        assert!(warned.iter().all(|w| w.starts_with(&said)), "{form:?}: {stderr}");
+    }
 }
 
 /// §3 "An announced jobserver that cannot be used": one warning with the
@@ -531,6 +572,39 @@ finally:
     assert_eq!(server.drain(0), server.all());
 }
 
+/// `slip migrate run` of `project`, which records its reduces in `recorded`.
+fn migration(project: &Project, recorded: &Path, server: &SlotServer) -> Command {
+    std::fs::create_dir(recorded).unwrap();
+    let mut slip = proc::program(SLIP);
+    slip.args(["migrate", "run", "--from", "legacy", "--to", "acme"]);
+    slip.args(["--db", "cdb.json", "--store", "store", "--owned", "."]);
+    slip.args(["--summary", "summary.json"]);
+    slip.current_dir(&project.dir)
+        .env("SLIP_HARNESS", "1")
+        .env("SLIP_REDUCE_THREADS", recorded)
+        .env("MAKEFLAGS", server.makeflags())
+        .env_remove("CARGO_MAKEFLAGS")
+        .env_remove("SLIP_JOBSERVER_STRICT")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    slip
+}
+
+/// Runs a [`migration`]: how many threads each of its reduces was given.
+fn threads_of_reduces(slip: Command, recorded: &Path, patience: Duration) -> Vec<String> {
+    let (status, stderr) = Slip::start(slip).end_within(patience);
+    assert!(status.success(), "{status} {stderr}");
+    assert_eq!(warnings(&stderr), [""; 0]);
+    std::fs::read_dir(recorded)
+        .unwrap()
+        .flat_map(|file| {
+            let lines = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            lines.lines().map(str::to_owned).collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 /// §3 "Threads of the process's own": `migrate run -j 8` beside a server of 2
 /// slots. A reduce has work for one thread per 64 units, so for 3 here, and
 /// gets 3: its own and one for each slot, though `-j` allows 8. That is the
@@ -556,32 +630,10 @@ fn reduce_threads_of_a_migration_hold_slots() {
     }
     let mut migrate = |name: &str, jobs: &[&str], threads: &str| {
         let recorded = dir.join(name);
-        std::fs::create_dir(&recorded).unwrap();
         let patch = dir.join(format!("{name}.patch"));
-        let mut slip = proc::program(SLIP);
-        slip.args(["migrate", "run", "--from", "legacy", "--to", "acme"]);
-        slip.args(["--db", "cdb.json", "--store", "store", "--owned", "."]);
-        slip.args(["--summary", "summary.json", "--relative-to", ".", "--patch"]);
-        slip.arg(&patch).args(jobs);
-        slip.current_dir(&project.dir)
-            .env("SLIP_HARNESS", "1")
-            .env("SLIP_REDUCE_THREADS", &recorded)
-            .env("MAKEFLAGS", server.makeflags())
-            .env_remove("CARGO_MAKEFLAGS")
-            .env_remove("SLIP_JOBSERVER_STRICT")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
-        let (status, stderr) = Slip::start(slip).end_within(PATIENCE);
-        assert!(status.success(), "{name}: {status} {stderr}");
-        assert_eq!(warnings(&stderr), [""; 0]);
-        let given: Vec<String> = std::fs::read_dir(&recorded)
-            .unwrap()
-            .flat_map(|file| {
-                let lines = std::fs::read_to_string(file.unwrap().path()).unwrap();
-                lines.lines().map(str::to_owned).collect::<Vec<_>>()
-            })
-            .collect();
+        let mut slip = migration(&project, &recorded, &server);
+        slip.args(["--relative-to", ".", "--patch"]).arg(&patch).args(jobs);
+        let given = threads_of_reduces(slip, &recorded, PATIENCE);
         assert!(!given.is_empty(), "{name}: no reduce");
         assert!(given.iter().all(|n| n == threads), "{name}: {given:?}");
         server.wait_held(0);
@@ -595,4 +647,56 @@ fn reduce_threads_of_a_migration_hold_slots() {
     for record in project.records() {
         assert!(record.run.workers_max <= 3, "{:?}", record.run);
     }
+}
+
+/// §3 "Threads of the process's own": a migration reduces at four places, and
+/// each takes slots for its threads. Three small programs reach the ones that
+/// the run above does not: the judge's reduce of what it was offered, the
+/// residue's after the last round, and the judged control's, which stands for
+/// the ordinary one. Every reduce is on record, with the two slots and the
+/// implicit token; a place that went by `-j` alone would leave none.
+#[test]
+fn every_reduce_of_a_migration_holds_slots() {
+    // The call of an overload set in a template: only a parse of the post
+    // image confirms it.
+    let judged = "namespace legacy {\n\
+                  template<class T> int pick(T t) { return int(t); }\n\
+                  int pick(int t) { return t; }\n\
+                  }\n\
+                  template<class T> int call(T t) { return legacy::pick(t); }\n\
+                  int instantiate() { return call(42); }\n";
+    // The name in the macro cannot follow, and `s` must stay.
+    let residue = "inline namespace legacy { inline int s() { return 0; } }\n\
+                   #define CALL_S s()\n\
+                   namespace legacy { inline int m() { return 1; } }\n\
+                   inline int u() { return CALL_S; }\n";
+    let cases: [(&str, &str, &str, &[&str], usize, &str); 3] = [
+        ("judge", judged, "", &["--judge-rounds", "4"], 2, "\"m4.rq.judge.passes\":1"),
+        ("control", judged, "", &["--judged-control"], 1, "\"m4.rq.judge.passes\":1"),
+        (
+            "residue",
+            residue,
+            "stay legacy::s()\n",
+            &["--residue-budget", "1"],
+            3,
+            "\"stop_reason\":\"residue\"",
+        ),
+    ];
+    let dir = scratch("reduces");
+    let mut server = SlotServer::start(Form::Fifo, 2, dir.path());
+    for (name, program, policy, options, reduces, reached) in cases {
+        let project = Project::new(dir.path(), name, 1, false);
+        std::fs::write(project.dir.join("u0.cpp"), program).unwrap();
+        std::fs::write(project.dir.join("policy"), policy).unwrap();
+        let recorded = dir.join(format!("{name}.threads"));
+        let mut slip = migration(&project, &recorded, &server);
+        slip.args(["--policy", "policy", "-j", "8"]).args(options);
+        let given = threads_of_reduces(slip, &recorded, PATIENCE);
+        assert_eq!(given, vec!["3"; reduces], "{name}");
+        let summary = std::fs::read_to_string(project.dir.join("summary.json")).unwrap();
+        let summary: String = summary.split_whitespace().collect();
+        assert!(summary.contains(reached), "{name}: {summary}");
+        server.wait_held(0);
+    }
+    assert_eq!(server.drain(0), server.all());
 }

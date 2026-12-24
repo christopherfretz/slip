@@ -24,6 +24,8 @@
 //! mkdir <path>                  makes the directory (and its parents)
 //! symlink <target> <path>       makes <path> a symbolic link to <target>
 //! sleep <seconds>               sleeps
+//! hold <n> <seconds>            takes <n> slots of the jobserver as `slip` does (the first is the
+//!                               implicit one), sleeps, and gives them back
 //! spawn-sleep <seconds> <file>  starts `sleep <seconds>`, which inherits standard output
 //!                               and error, writes its pid to <file>, and goes on
 //! exit <n>                      ends with status <n> (default 0)
@@ -205,6 +207,17 @@ fn act(
             let s: u64 = rest.parse().map_err(|_| (98, format!("sleep: `{rest}`")))?;
             let _ = std::io::stdout().flush();
             std::thread::sleep(std::time::Duration::from_secs(s));
+        }
+        "hold" => {
+            let (slots, secs) = rest.split_once(' ').unwrap_or((rest, ""));
+            let bad = |_| (98, format!("hold: `{rest}`"));
+            let slots: usize = slots.parse().map_err(bad)?;
+            let secs: u64 = secs.parse().map_err(bad)?;
+            slip_exec::signals::install(Box::new(|| {}));
+            let pool = slip_exec::jobserver::Pool::from_env();
+            let held: Vec<_> = (0..slots).map(|_| pool.acquire()).collect();
+            std::thread::sleep(std::time::Duration::from_secs(secs));
+            drop(held);
         }
         "spawn-sleep" => {
             let (secs, file) = rest.split_once(' ').unwrap_or((rest, ""));

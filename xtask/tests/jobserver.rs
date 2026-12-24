@@ -12,15 +12,16 @@
 
 mod common;
 
-use common::Fixture;
-use common::slot_server::{Form, SlotServer};
+use common::slot_server::{FORMS, Form, SlotServer};
+use common::{Fixture, write_executable};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, ExitCode, Stdio};
+use std::time::{Duration, Instant};
 use xtask::jobserver::{self, Failure, Request};
 
 /// `O_NONBLOCK` on Linux.
@@ -377,4 +378,181 @@ fn through_the_executable() {
     assert_eq!(code, Some(1));
     assert_eq!(err, "xtask jobserver: SLIP_JOBS: `0` is not a positive integer\n");
     assert_eq!(fifo.count(), 4);
+}
+
+// ------------------------------------------------------- the commands that take slots
+
+/// `spec/exec.md` §3 "Limits": `xtask transform`, whose cases run at once,
+/// `xtask transform --clang-lint`, and an `xtask ci` that runs `transform`
+/// give back every slot when they are ended by `SIGTERM` or `SIGINT`: their
+/// own, and those of their children, which hold some themselves. (`xtask
+/// corpus` has its own tests, `corpus_stop.rs`, as has the test runner of
+/// `xtask ci`, `test_runner.rs`.)
+#[test]
+fn command_that_is_ended_gives_every_slot_back() {
+    const ROUNDS: usize = 5;
+    let f = Fixture::empty("js-transform");
+    // More cases than slots, so that some wait for one.
+    for i in 0..5 {
+        let case = format!("tests/transform/migrate/case{i}");
+        f.write(
+            &format!("{case}/test.txt"),
+            "spec: exec §3\nrun: migrate --from a --to b\nstate: verified\n",
+        );
+        f.write(&format!("{case}/expect.txt"), "state verified\n");
+        f.write(&format!("{case}/why.md"), "A name moves.\n");
+        f.write(&format!("{case}/pre/a.cpp"), "namespace a { int f(); }\n");
+        f.write(&format!("{case}/pre/fake.txt"), "== migrate *\nhold 2 120\n");
+        f.write(&format!("{case}/post/a.cpp"), "namespace b { int f(); }\n");
+    }
+    // Answers the canaries as a compiler does, and then holds every compile.
+    let clang = f.path("clang++");
+    write_executable(
+        &clang,
+        "#!/bin/sh\ncase \"$*\" in\n*ok.cpp*|*--version*) echo stand-in ;;\n\
+         *bad.cpp*|*tpl.cpp*) exit 1 ;;\n*) exec sleep 120 ;;\nesac\n",
+    )
+    .unwrap();
+    let slip = env!("CARGO_BIN_EXE_fake-slip");
+    // The gate's `transform` step needs a real compiler. Its `fmt` step runs
+    // one child in the same way, and here that child is `xtask transform`.
+    let cargo = f.path("cargo");
+    let transform = format!(
+        "#!/bin/sh\ncase \"$1\" in\nrun) exec env -u PWD '{xtask}' ci-env ;;\n\
+         fmt) CARGO_MANIFEST_DIR='{root}' exec '{xtask}' transform -j 8 --no-clang --slip '{slip}' ;;\n\
+         esac\n",
+        root = f.path("xtask").display(),
+        xtask = env!("CARGO_BIN_EXE_xtask"),
+    );
+    write_executable(&cargo, &transform).unwrap();
+    let commands: [&[&str]; 3] = [
+        &["transform", "-j", "8", "--no-clang", "--slip", slip],
+        &["transform", "-j", "8", "--clang-lint"],
+        &["ci", "--step", "fmt"],
+    ];
+    for form in FORMS {
+        let mut server = SlotServer::start(form, 3, f.root());
+        for (round, command) in (0..ROUNDS).flat_map(|r| commands.map(|c| (r, c))) {
+            for (signal, name) in [(15, "SIGTERM"), (2, "SIGINT")] {
+                let what = format!("{form:?} {round} {command:?} {name}");
+                let mut xtask = Command::new(env!("CARGO_BIN_EXE_xtask"));
+                xtask.args(command).current_dir(f.root());
+                for v in
+                    ["CARGO_MAKEFLAGS", "SLIP_JOBSERVER_STRICT", "SLIP_TEST_ROOT", "RUSTC_WRAPPER"]
+                {
+                    xtask.env_remove(v);
+                }
+                xtask
+                    .env("CARGO_MANIFEST_DIR", f.path("xtask"))
+                    .env("MAKEFLAGS", server.makeflags())
+                    .env("SLIP_CLANG", &clang)
+                    .env("CARGO", &cargo)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::piped());
+                let mut xtask = Ended(xtask.spawn().unwrap());
+                server.wait_held(3);
+                let (code, said) = xtask.end_by(signal);
+                assert_eq!(code, Some(128 + signal), "{what}: {said}");
+                let stopped =
+                    format!("xtask {}: run stopped by {name} (signal {signal})", command[0]);
+                assert!(said.contains(&stopped), "{what}: {said}");
+                assert_eq!(server.wait_held(0).unknown, 0, "{what}: {said}");
+            }
+        }
+        assert_eq!(server.drain(0), server.all(), "{form:?}");
+    }
+}
+
+/// `spec/harness.md` §5: `status` and `refill` have every idle slot in hand
+/// for a moment. A signal in that moment ends the command after it.
+#[test]
+fn look_at_the_pool_is_not_cut_short_by_a_signal() {
+    let f = Fixture::empty("js-look");
+    for signal in [15, 2] {
+        let dir = f.path(&signal.to_string());
+        std::fs::create_dir(&dir).unwrap();
+        let mut server = SlotServer::start(Form::Fifo, 3, &dir);
+        let mut look_on = Command::new(std::env::current_exe().unwrap());
+        look_on.args(["--exact", "look_that_takes_its_time", "--nocapture", "--test-threads=1"]);
+        look_on.env_remove("MAKEFLAGS").env(LOOK_DIR, &dir);
+        look_on.stdout(Stdio::null()).stderr(Stdio::piped());
+        let mut look_on = Ended(look_on.spawn().unwrap());
+        server.wait_held(3);
+        look_on.signal(signal);
+        // Time to end too early. No other outcome depends on it.
+        std::thread::sleep(Duration::from_millis(200));
+        std::fs::write(dir.join("go"), "").unwrap();
+        let (code, said) = look_on.end();
+        assert_eq!(code, Some(128 + signal), "{said}");
+        assert_eq!(server.drain(0), server.all(), "{said}");
+    }
+}
+
+/// Where [`look_that_takes_its_time`] finds its fifo; unset: it does nothing.
+const LOOK_DIR: &str = "SLIP_TEST_JOBSERVER_LOOK";
+
+/// Run by [`look_at_the_pool_is_not_cut_short_by_a_signal`] in a process of
+/// its own: a look at the pool that goes on until the file `go` is there.
+#[test]
+fn look_that_takes_its_time() {
+    let Some(dir) = std::env::var_os(LOOK_DIR).map(PathBuf::from) else { return };
+    jobserver::uncut(|| {
+        let mut fifo = OpenOptions::new().read(true).write(true).open(dir.join("fifo")).unwrap();
+        let mut slots = [0; 3];
+        fifo.read_exact(&mut slots).unwrap();
+        while !dir.join("go").exists() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        fifo.write_all(&slots).unwrap();
+    });
+    // As `main` ends.
+    slip_exec::signals::finish(ExitCode::SUCCESS);
+}
+
+/// A process of the test's own, ended with it.
+struct Ended(Child);
+
+impl Ended {
+    fn signal(&self, signal: i32) {
+        let pid = self.0.id().to_string();
+        let sent = Command::new("kill").args([format!("-{signal}"), pid]).status().unwrap();
+        assert!(sent.success());
+    }
+
+    /// Its exit code and standard error. Fails when it does not end.
+    fn end(&mut self) -> (Option<i32>, String) {
+        let start = Instant::now();
+        let status = loop {
+            if let Some(status) = self.0.try_wait().unwrap() {
+                break status;
+            }
+            assert!(start.elapsed() < Duration::from_mins(1), "it does not end");
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        let mut said = String::new();
+        // Its children have the pipe too, but none is left.
+        self.0.stderr.take().unwrap().read_to_string(&mut said).unwrap();
+        (status.code(), said)
+    }
+
+    fn end_by(&mut self, signal: i32) -> (Option<i32>, String) {
+        self.signal(signal);
+        self.end()
+    }
+}
+
+impl Drop for Ended {
+    /// Of a test that failed: `SIGTERM` first, so that it ends its children.
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            self.signal(15);
+            let start = Instant::now();
+            while matches!(self.0.try_wait(), Ok(None)) && start.elapsed() < Duration::from_secs(30)
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }

@@ -35,11 +35,12 @@ pub mod tree;
 pub use test_file::{Allow, Capability, Expected, Oracle, Symlink, Test, parse_test};
 
 use slip_exec::jobserver::Pool;
+use slip_exec::signals;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 /// The outcome of one test (§6). `Fail`, `Error`, `XPass` and `Killed` fail
 /// the gate; `XFail` and `Skip` do not (`Skip` becomes `Error` under
@@ -353,8 +354,47 @@ pub fn main(root: &Path, args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // Forwarded, not `SIGKILL` for the children: a `slip` that is running a
+    // case holds slots of the jobserver too, and gives them back if it can.
+    signals::install_forwarding(crate::corpus::STOP_GRACE, "xtask transform", Box::new(|_| {}));
     let ok = if opts.clang_lint { run_clang_lint(root, &opts) } else { run_all(root, &opts) };
-    if ok { ExitCode::SUCCESS } else { ExitCode::from(1) }
+    signals::finish(if ok { ExitCode::SUCCESS } else { ExitCode::from(1) })
+}
+
+/// Runs `case` on every test of `selected`, at most `-j` at once and each
+/// with a slot of the jobserver. Does not return once a signal has come:
+/// no other case starts, and the signal path ends the process when every
+/// slot is back (`spec/exec.md` §7).
+fn on_each<T: Send>(
+    selected: &[PathBuf],
+    jobs: Option<usize>,
+    case: impl Fn(&Path) -> T + Sync,
+) -> Vec<Option<T>> {
+    let pool = Pool::from_env();
+    let jobs = jobs.unwrap_or_else(|| pool.jobs()).min(selected.len()).max(1);
+    let next = AtomicUsize::new(0);
+    let results: Mutex<Vec<Option<T>>> = Mutex::new(selected.iter().map(|_| None).collect());
+    std::thread::scope(|s| {
+        for _ in 0..jobs {
+            s.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(dir) = selected.get(i) else { break };
+                    let token = pool.acquire();
+                    if signals::interrupted().is_some() {
+                        break;
+                    }
+                    let r = case(dir);
+                    drop(token);
+                    results.lock().unwrap_or_else(PoisonError::into_inner)[i] = Some(r);
+                }
+            });
+        }
+    });
+    if signals::interrupted().is_some() {
+        signals::exit_interrupted();
+    }
+    results.into_inner().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// One clang-lint outcome and the work directory it created, if any.
@@ -410,25 +450,7 @@ pub fn run_clang_lint(root: &Path, opts: &Options) -> bool {
         println!("{msg}");
         return false;
     }
-    let pool = Pool::from_env();
-    let jobs = opts.jobs.unwrap_or_else(|| pool.jobs()).min(selected.len()).max(1);
-    let next = AtomicUsize::new(0);
-    let results: Mutex<Vec<Option<LintRan>>> = Mutex::new(vec![None; selected.len()]);
-    std::thread::scope(|s| {
-        for _ in 0..jobs {
-            s.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(dir) = selected.get(i) else { break };
-                    let token = pool.acquire();
-                    let r = clang_lint_dir(dir, &base, &clang);
-                    drop(token);
-                    results.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[i] = Some(r);
-                }
-            });
-        }
-    });
-    let results = results.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let results = on_each(&selected, opts.jobs, |dir| clang_lint_dir(dir, &base, &clang));
     print_clang_lint_outcomes(root, opts, &selected, results)
 }
 
@@ -555,25 +577,8 @@ pub fn run_all(root: &Path, opts: &Options) -> bool {
         }
     }
 
-    let pool = Pool::from_env();
-    let jobs = opts.jobs.unwrap_or_else(|| pool.jobs()).min(selected.len()).max(1);
-    let next = AtomicUsize::new(0);
-    let reports: Mutex<Vec<Option<Ran>>> = Mutex::new(vec![None; selected.len()]);
-    std::thread::scope(|s| {
-        for _ in 0..jobs {
-            s.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(dir) = selected.get(i) else { break };
-                    let token = pool.acquire();
-                    let r = one(dir, &slip, &base, clang.as_deref(), opts.bless);
-                    drop(token);
-                    reports.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[i] = Some(r);
-                }
-            });
-        }
-    });
-    let reports = reports.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let reports =
+        on_each(&selected, opts.jobs, |dir| one(dir, &slip, &base, clang.as_deref(), opts.bless));
     print_outcomes(root, opts, &selected, reports)
 }
 

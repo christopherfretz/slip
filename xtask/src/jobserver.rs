@@ -12,11 +12,13 @@
 //! `--jobs`, else `$SLIP_JOBS`, else 8. The environment is a parameter so
 //! the tests never read the host's own.
 
-use slip_exec::jobserver;
+use slip_exec::{jobserver, signals};
 use std::ffi::OsString;
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 const USAGE: &str = "\
 usage: cargo xtask jobserver status [--fifo <path>] [--jobs <n>]
@@ -52,7 +54,7 @@ pub struct Request {
 /// `cargo xtask jobserver …`: [`run`], its line on stdout, an error as
 /// `xtask jobserver: <message>` on stderr.
 pub fn main(args: &[String], env: &dyn Fn(&str) -> Option<OsString>) -> ExitCode {
-    match run(args, env) {
+    signals::finish(match run(args, env) {
         Ok(line) => {
             println!("{line}");
             ExitCode::SUCCESS
@@ -65,7 +67,24 @@ pub fn main(args: &[String], env: &dyn Fn(&str) -> Option<OsString>) -> ExitCode
             eprintln!("xtask jobserver: {e}");
             ExitCode::from(1)
         }
+    })
+}
+
+/// Runs `look`, which takes every idle slot of a pool and puts it back. A
+/// signal that comes meanwhile ends the process when `look` is done, or
+/// those slots would be lost; one that came before, without a look.
+pub fn uncut<T>(look: impl FnOnce() -> T) -> T {
+    static LOOKING: Mutex<()> = Mutex::new(());
+    let looking = || LOOKING.lock().unwrap_or_else(PoisonError::into_inner);
+    // Runs before the process ends, and from then on nobody looks.
+    let wait = move |_| std::mem::forget(looking());
+    signals::install_forwarding(Duration::ZERO, "xtask jobserver", Box::new(wait));
+    let guard = looking();
+    if signals::interrupted().is_some() {
+        drop(guard);
+        signals::exit_interrupted();
     }
+    look()
 }
 
 /// Parses `args` (after `jobserver`), resolves the fifo and `<n>` from
@@ -151,12 +170,12 @@ pub fn inspect(request: &Request) -> Result<String, String> {
     check_fifo(fifo)?;
     let shown = fifo.display();
     if request.refill {
-        let r = jobserver::refill(fifo, request.jobs)
+        let r = uncut(|| jobserver::refill(fifo, request.jobs))
             .map_err(|e| format!("{shown}: cannot refill: {e}"))?;
         Ok(format!("jobserver: {shown}: {} idle, {} added", r.idle, r.added))
     } else {
-        let idle =
-            jobserver::status(fifo).map_err(|e| format!("{shown}: cannot read the pool: {e}"))?;
+        let idle = uncut(|| jobserver::status(fifo))
+            .map_err(|e| format!("{shown}: cannot read the pool: {e}"))?;
         Ok(format!("jobserver: {shown}: {idle} of {} tokens idle", request.jobs))
     }
 }

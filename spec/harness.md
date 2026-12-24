@@ -646,7 +646,9 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   Cargo's `build.rustc-workspace-wrapper` remains outside this environment
   check.
 - On `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT`, all live child process groups
-  are killed and reaped, all held jobserver tokens are returned, and active
+  get the signal, are killed if they have not ended 25 s later, and are
+  reaped (`spec/exec.md` §7: a child may hold tokens of its own); all held
+  jobserver tokens are returned, and active
   scratch directories and the session directory are removed; stale
   `xtask-ci-out-<dead pid>-*` directories are swept at step start (the
   sweeper can make a binary fail, never a missing record pass).
@@ -1214,6 +1216,10 @@ As `spec/exec.md` §3 "Inspection". Neither command blocks.
 The line goes to standard output, the fifo's path as given or resolved
 (`Path::display`).
 
+Both take every idle token for a moment and put it back. A signal
+(`spec/exec.md` §7) that comes in that moment ends the command after it,
+with exit status 128 + N; a second one 0.5 s later does not wait.
+
 - **Options.** `--fifo <path>` and `--jobs <n>`, each at most once, in any
   order, value as the next argument. A missing value, an empty `--fifo`, a
   repeated option, any other argument, and a missing or unknown command are
@@ -1489,7 +1495,10 @@ For each test, in byte order of paths:
    tree written when it does not permit is a `FAIL`.
 6. The oracles of §6.4.
 
-The runner takes job tokens as every harness command does (§5). It runs
+The runner takes job tokens as every harness command does (§5). When a
+signal ends it, it starts no other test, passes the signal on to the `slip`s
+that run, returns every token, and exits with 128 + N without a summary
+(`spec/exec.md` §7). It runs
 tests in parallel, each with `-j 2`, and prints one line per outcome that
 is not `PASS`, then `transform: <n> passed, <n> failed, …` with every
 outcome that occurred, then `oracles: <n> off, <n> skipped (--verbose
@@ -4177,7 +4186,9 @@ such tests prints which kind each root is, and fails in the same case.
   `<n>` from either source, a missing path, a regular file and a directory,
   a character device (refused with nothing taken), `SLIP_JOBSERVER_STRICT`
   (`spec/exec.md` §3), the usage errors, and the executable with the host's
-  variables cleared.
+  variables cleared; a signal during a look at the pool; and `transform`,
+  with and without `--clang-lint`, and `ci` around it, ended by `SIGTERM`
+  and `SIGINT` while every slot is held, on a fifo and on a pseudo-terminal.
 - `xtask/tests/perf.rs` — §7, over stores the test writes (plan, shards,
   run record built with `slip_model`), with golden output in
   `xtask/tests/golden/perf/`: path shapes, records disagreeing with their

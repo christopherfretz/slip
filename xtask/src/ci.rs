@@ -4527,7 +4527,7 @@ pub fn list_binaries(
 }
 
 pub fn main(root: &Path, args: &[String]) -> ExitCode {
-    test_runner::install_signal_handlers();
+    test_runner::install_gate_signal_handlers();
     if args.first().is_some_and(|a| a == "--list-binaries") {
         let [_, step] = args else {
             eprintln!("xtask ci: `--list-binaries` takes one step and nothing else\n{USAGE}");

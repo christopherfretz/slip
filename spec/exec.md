@@ -500,7 +500,13 @@ byte read after the scheduler stopped wanting it is written straight back.
 
 - A process killed by `SIGKILL` takes the bytes it holds with it. A fifo's
   pool is smaller from then on; a server behind a terminal can count them.
-  GNU make 4.4.1 does the same when `SIGTERM` ends it.
+  GNU make 4.4.1 does the same when `SIGTERM` ends it, and so does a `cargo`
+  (1.95.0) that compiles, for `SIGTERM` and `SIGINT`.
+- On `SIGINT`, `SIGTERM`, `SIGHUP` and `SIGQUIT`, `slip` and every
+  `cargo xtask` command that takes slots give back the ones they hold (§7).
+  These commands are `ci`, `corpus`, `transform` and `jobserver`. They pass
+  the signal on to their children and wait, so a `slip` they started gives
+  its own slots back; those of a compiling `cargo` or a `make` are lost.
 - A fifo whose server is gone looks like one whose slots are all in use:
   the run goes on with the slots that come back.
 - The value of a byte is kept by Slip, not by every client: GNU make writes
@@ -1239,6 +1245,12 @@ are the server's to restore, §3 "Inspection") and the store keeps a stale lock
 and `tmp/` entries (its own and its workers'), which the next run clears (§2).
 
 A worker does not handle signals; it dies with its process group.
+
+A command whose children are jobserver clients themselves (`cargo xtask ci`,
+`corpus` and `transform`) uses `signals::install_forwarding` instead. It
+sends the signal it got to every live child's process group, waits at most
+20 s (`ci`: 25 s) for them to end, and kills those left. Then it returns its
+own tokens, prints one line and exits with 128 + N.
 
 ### 7.1 The signal path
 
@@ -2229,17 +2241,20 @@ to standard output, exiting with status 0.
   release on drop, error and panic, `try_acquire`, channel requests,
   abandoned requests, `release_all` exactly once, a server that ends, other
   character devices, `status` and `refill` and their refusal of a character
-  device. `crates/slip_exec/src/jobserver/tests.rs` has the end of a pool at
-  the moments a test from outside cannot hit, and the wait after a read in
-  vain.
+  device. `crates/slip_exec/src/jobserver/tests.rs` has the end of a pool and
+  `release_all` at the moments a test from outside cannot hit, the wait
+  after a read in vain, slots given back to a hung-up terminal and to a full
+  fifo, and a path that names something else at each look.
 - `crates/slip_cli/tests/jobserver.rs` — §3 through whole `slip parse` runs
   on both transports: every slot back after each of 420 runs, early error
   exits included; the jobs at once; `SIGKILL`, `SIGTERM` and `SIGINT` while
-  slots are held; a server that ends during a run; an unusable jobserver,
-  plain and strict; other character devices; the controlling terminal, and
+  slots are held; no descriptor of the pool in a worker; a server that ends
+  during a run, and one that ends before its slots come back; an unusable
+  jobserver, plain and strict; other character devices; the controlling terminal, and
   the `SIGTTIN` of a background process group; the reduce threads and the
   jobs of `migrate run` with `-j 8` beside 2 slots, and its patch with and
-  without `-j`.
+  without `-j`; the slots of each of its reduces: the ordinary, the judge's,
+  the judged control's and the residue's.
 - `crates/slip_exec/tests/process.rs` — §4, §4.1: the process group, a kill
   reaching grandchildren, kill reasons, timeout, the rss cap on fake
   samples, `/proc` sampling, the wrapper's transparency and the cap, a zero
