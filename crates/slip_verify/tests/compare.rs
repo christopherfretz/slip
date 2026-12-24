@@ -2341,8 +2341,8 @@ fn declaring(rules: Vec<Rule>) -> slip_model::declared::Declared {
 }
 
 fn move_rule(parent: Parent, kind: KeyKind, name: &str, to: &str) -> Rule {
-    let name = |n: &str| Name::Identifier(n.as_bytes().to_vec());
-    let (name, to_name) = (name(name), name(to));
+    let ident = |n: &str| Name::Identifier(n.as_bytes().to_vec());
+    let (name, to_name) = (ident(name), ident(to));
     Rule { parent, kind, name, disc: None, to_parent: parent, to_name }
 }
 
