@@ -107,6 +107,11 @@ impl Ran {
     /// the comparison refuses it. The order at start-up names no unit, so
     /// the judged control keeps all that the reader reads.
     fn refused(&self, mode: &str, level: &str) {
+        self.refused_holding(mode, level, 1);
+    }
+
+    /// The same, where `units` move in the reader's file.
+    fn refused_holding(&self, mode: &str, level: &str, units: u64) {
         let judged = mode == "--judged-control";
         let stop = if judged { "base_verified" } else { "reader_not_accepted" };
         assert_eq!(get_str(&self.summary, "stop_reason"), Some(stop), "{}", self.at);
@@ -118,7 +123,12 @@ impl Ran {
         }
         assert!(get_str(reader, "reason").unwrap().contains(SAID), "{}: {reader:?}", self.at);
         let held = ["named_movers", "held_movers"].map(|key| get_u64(reader, key));
-        assert_eq!(held, [Some(0), Some(u64::from(judged))], "{}: {reader:?}", self.at);
+        assert_eq!(
+            held,
+            [Some(0), Some(if judged { units } else { 0 })],
+            "{}: {reader:?}",
+            self.at
+        );
     }
 }
 
@@ -262,6 +272,77 @@ int main() { return TRY(legacy::f(1000, 2000000000, 3)); }
                     let [reader] = rows(&ran.summary, "emitted") else { panic!("{}", ran.said) };
                     assert_eq!(get_str(reader, "result"), Some("equal"), "{}", ran.at);
                 }
+            }
+        }
+    }
+}
+
+/// Whether `compiler` writes something else for `main` when only the namespace
+/// has another name.
+fn depends_on_the_name(compiler: &Compiler, standard: &str, main: &str) -> bool {
+    let root = test_root(&format!("wp713-only-renamed-{}-{standard}", compiler.name));
+    let text = |space: &str| {
+        let file = root.join("m.cpp");
+        fs::write(&file, main.replace("legacy", space)).unwrap();
+        let mut build = (compiler.build)();
+        build.args([&format!("-std={standard}"), "-O2", "-fPIC", "-S", "-o"]);
+        let out = build.arg(root.join("m.s")).arg(&file).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let text = fs::read_to_string(root.join("m.s")).unwrap();
+        text.replace(&format!("{}{space}", space.len()), "?")
+    };
+    text("legacy") != text("acme")
+}
+
+/// §3, a limit: with `-fPIC` g++ orders the stack slots in which it keeps the
+/// addresses of `v0` to `v8` by their names. The image is right, and refused.
+/// The difference names no unit, so the judged control keeps all of the file
+/// back; the option publishes it.
+#[test]
+fn wp713_known_loss_stack_slots_in_the_order_of_names() {
+    let main = "namespace legacy { int v0 = 7, v1, v2, v3, v4, v5, v6, v7, v8; }
+int sum = 0;
+__attribute__((noipa)) void use(int *at) { sum += *at; }
+__attribute__((noipa)) bool more() { return sum != 0; }
+void f() {
+  if (more()) {
+    use(&legacy::v0); use(&legacy::v1); use(&legacy::v2); use(&legacy::v3); use(&legacy::v4);
+    use(&legacy::v5); use(&legacy::v6); use(&legacy::v7); use(&legacy::v8);
+  }
+  use(&legacy::v0); use(&legacy::v1); use(&legacy::v2); use(&legacy::v3); use(&legacy::v4);
+  use(&legacy::v5); use(&legacy::v6); use(&legacy::v7); use(&legacy::v8);
+}
+int main() { f(); return sum; }
+";
+    let flags = ["-O2", "-fPIC"];
+    let program = Program { tag: "slots", dep: "", main };
+    for compiler in gccs("stack slots in the order of names") {
+        for standard in ["c++17", "c++20", "c++23"] {
+            if !depends_on_the_name(&compiler, standard, main) {
+                eprintln!("skipped: {} orders the slots alike in {standard}", compiler.name);
+                continue;
+            }
+            for mode in LADDERS {
+                let ran = program.run_with(&compiler, standard, mode, &flags);
+                ran.refused_holding(mode, "verified", 9);
+                let [reader] = rows(&ran.summary, "unconfirmed") else { unreachable!() };
+                let why = get_str(reader, "reason").unwrap();
+                assert!(why.contains("(%rsp)"), "{}: {why}", ran.at);
+            }
+            let root = test_root(&format!("wp713-slots-released-{}-{standard}", compiler.name));
+            let file = root.join("src/m.cpp");
+            let release = format!("--publish-unconfirmed={}", file.display());
+            let options = ["--judged-control", &release];
+            let (code, said) = run_text(&root, "20", main, "", &[], (&options, standard), |db| {
+                compiled_by(db, compiler.path.to_str().unwrap());
+                let raw = fs::read_to_string(db).unwrap();
+                fs::write(db, raw.replace("\"-c\"", "\"-O2\", \"-fPIC\", \"-c\"")).unwrap();
+            });
+            assert_eq!(code, 5, "{said}");
+            for file in [file, published(&root)] {
+                let mut build = (compiler.build)();
+                build.args(flags);
+                assert_eq!(code_at(standard, &root, build, &file), Some(7), "{said}");
             }
         }
     }
